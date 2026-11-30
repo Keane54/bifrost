@@ -156,7 +156,8 @@ package enum ReviewsMenu {
 
     // The buttons of a To review row, in their order: Approve while the row offers it (it waits
     // while CI runs); Comment or Request changes while the row offers Claude's draft; Remove for a
-    // row that others approved; Review on a request that waits for the user (Try again on a failed
+    // row that others approved, with Review after it while a round can start (the PR may be in a
+    // repo the user owns); Review on a request that waits for the user (Try again on a failed
     // row) while a round can start, on a New commits row, and on a Looks good row with no Approve;
     // and Pause for a new request. Each button is also an item of the menu of the row, except an
     // Approve that waits.
@@ -166,7 +167,7 @@ package enum ReviewsMenu {
         if row.approve != nil { buttons.append(.approve) }
         if let draft = row.draft { buttons.append(draftItem(draft)) }
         switch state {
-        case .approvedByOthers: buttons.append(.remove)
+        case .approvedByOthers: buttons += row.reviewable ? [.remove, .review] : [.remove]
         case .newRequest: buttons += row.reviewable ? [.review, .pause] : [.pause]
         case .waitingForYou, .teamRequest, .newCommits:
             if row.reviewable { buttons.append(.review) }

@@ -378,6 +378,12 @@ struct ReviewsPanelTests {
             model.menuItems(reviewing) == [.openOnGitHub, .openSession, .stopSession])
         #expect(model.menuItems(blocked) == [.openOnGitHub])
         #expect(ReviewsMenu.buttons(try toReview(blocked.text, .waitingForYou)).isEmpty)
+        // A row that others approved has Remove on the left and the same Review on the right, and
+        // only while a round can start.
+        var approvedRow = try toReview(blocked.text, .approvedByOthers)
+        #expect(ReviewsMenu.buttons(approvedRow) == [.remove])
+        approvedRow.reviewable = true
+        #expect(ReviewsMenu.buttons(approvedRow) == [.remove, .review])
         model.choose(.review, for: new)
         model.choose(.tryAgain, for: failed)
         model.choose(.cancelReview, for: queued)

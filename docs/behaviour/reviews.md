@@ -704,7 +704,9 @@ Three things keep a PR off the panel altogether:
 - **Show team requests.** With it off, a request that only names one of your teams has no row,
   unless its review session is queued or running.
 - **Remove.** On a row that others approved, Remove hides the PR in Bifrost and changes nothing on
-  GitHub. It comes back when someone asks for your review again.
+  GitHub. It comes back when someone asks for your review again. The row also has Review, on the
+  right of Remove and with the same tip and action as on any other row, for a PR in a repo you own
+  that you still want to check. Review shows while a round can start.
 
 | Ignore entry refused | Reason |
 | --- | --- |
