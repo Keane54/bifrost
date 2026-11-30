@@ -367,6 +367,16 @@ private final class ConflictFixture {
         await show(.idle)
     }
 
+    // The person is done with the session, so its row goes idle. Bifrost takes that as the end of
+    // a turn and checks for an own request, and a poll starts no round while that check runs, so
+    // this waits until the follow of the rows has seen the idle row and the check has ended.
+    func personDone() async throws {
+        await show(.idle)
+        let row = try #require(deps.row(Self.id))
+        await waitUntil { self.rounds.sessions.sawFree(row) }
+        await waitUntil { self.rounds.ownRuns[self.pr] == nil }
+    }
+
     // A round of a new conflict that resolves the conflict and pushes the merge. The result is the
     // merge on feat.
     func resolvedRound(typed sends: Int? = nil) async throws -> CommitID {
@@ -1273,7 +1283,7 @@ extension ConflictRoundTests.Ends {
         await ended(run)
         #expect(f.mark == nil && f.store.state.prs[f.pr]?.round == nil)
         #expect(f.store.state.prs[f.pr]?.waiting == nil)
-        await f.show(.idle)
+        try await f.personDone()
         f.rounds.afterPoll(f.poll)
         #expect(f.rounds.queue.task(of: f.pr) != nil)
         await f.end()
@@ -1451,8 +1461,33 @@ extension ConflictRoundTests.Ends {
             if let discard = f.rounds.discards[f.pr] { await ended(discard) }
             f.rounds.discards[f.pr] = nil
         } else {
-            await f.show(.idle)
+            try await f.personDone()
         }
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) != nil)
+        await f.end()
+    }
+
+    // When the person is done, the idle row starts a check for an own request, and a poll that
+    // lands inside that check starts no round, the same as for any other work of the PR. That's
+    // why personDone waits for the check: on a slow machine a poll straight after the idle row
+    // lands inside it. The test starts the check the same way the follow of the rows does, so
+    // the poll is inside it every time.
+    @Test func aPollDuringTheCheckAfterAPersonsTurnStartsNoRound() async throws {
+        let f = try await ConflictFixture()
+        let first = try f.pollNow()
+        await f.sessionWorks()
+        try await f.endTurn(result: f.result(needsYou: "Only you can pick the line."))
+        await ended(first)
+        await f.show(.busy)
+        let base = try await f.pushMain(lineEleven: "line main again")
+        try f.github(head: f.head, base: base)
+        try await f.personDone()
+        f.rounds.checkOwnRequest(f.pr)
+        let check = try #require(f.rounds.ownRuns[f.pr])
+        f.rounds.afterPoll(f.poll)
+        #expect(f.store.state.queue.isEmpty && f.rounds.queue.task(of: f.pr) == nil)
+        await ended(check)
         f.rounds.afterPoll(f.poll)
         #expect(f.rounds.queue.task(of: f.pr) != nil)
         await f.end()

@@ -488,11 +488,16 @@ private final class RequestFixture {
     }
 
     // A turn of the person in the session: the row works, the session changes the files (work),
-    // and the row is idle again.
+    // and the row is idle again. Bifrost takes the idle row as the end of a turn and checks for an
+    // own request, so this also waits until the follow of the rows has seen the idle row and that
+    // check has ended. A click or a poll straight after would race the check otherwise.
     func personTurn(_ work: () throws -> Void) async throws {
         await show(.busy)
         try work()
         await show(.idle)
+        let row = try #require(deps.row(Self.id))
+        await waitUntil { self.rounds.sessions.sawFree(row) }
+        await waitUntil { self.rounds.ownRuns[self.pr] == nil }
     }
 
     // The own request that a turn of the person started ended: its line is in the Event log, and
@@ -1753,7 +1758,6 @@ extension RequestRoundTests.Discards {
                 toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
             try FileManager.default.removeItem(atPath: f.worktree + "/notes.txt")
         }
-        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
         #expect(await f.rounds.changesToDiscard(f.pr) == .nothing)
         #expect(f.store.state.prs[f.pr]?.waiting == nil)
         #expect(await f.rounds.discardChanges(f.pr, click: UserClick()) == .notNow)

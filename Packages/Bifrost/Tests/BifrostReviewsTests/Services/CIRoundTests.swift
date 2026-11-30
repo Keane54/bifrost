@@ -480,6 +480,16 @@ private final class CIFixture {
         await show(.idle)
     }
 
+    // The person is done with the session, so its row goes idle. Bifrost takes that as the end of
+    // a turn and checks for an own request, and a poll starts no round while that check runs, so
+    // this waits until the follow of the rows has seen the idle row and the check has ended.
+    func personDone() async throws {
+        await show(.idle)
+        let row = try #require(deps.row(Self.id))
+        await waitUntil { self.rounds.sessions.sawFree(row) }
+        await waitUntil { self.rounds.ownRuns[self.pr] == nil }
+    }
+
     // A round of a new failure that fixes line 11 and pushes the fix. The result is the head of
     // feat after the round.
     func fixedRound(typed sends: Int? = nil) async throws -> CommitID {
@@ -1503,7 +1513,7 @@ extension CIRoundTests.People {
         #expect(state.round == nil && state.waiting == nil && state.lastError == nil)
         #expect(state.ci?.chain == [next] && state.ci?.question == nil)
         #expect(state.ci?.handledHead == nil && state.ci?.handled == [])
-        await f.show(.idle)
+        try await f.personDone()
         f.rounds.afterPoll(f.poll)
         #expect(f.rounds.queue.task(of: f.pr) != nil)
         await f.end()

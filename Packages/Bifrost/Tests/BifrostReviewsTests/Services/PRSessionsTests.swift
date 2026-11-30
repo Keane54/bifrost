@@ -1310,7 +1310,7 @@ struct PRSessionsTests {
     // A request session that ends a turn (its row is idle with no box again, with a new last
     // activity) tells the owner, so an own request of the user can go. A later change of the
     // rows with the same free row tells nothing more; the next turn tells again, also after a
-    // box.
+    // box. sawFree only holds for the free row of the turn that the owner was last told about.
     @Test func aRequestSessionThatEndsATurnTellsTheOwner() async throws {
         let f = try await SessionsFixture()
         await f.startLive(f.requestEntry(.busy))
@@ -1320,6 +1320,8 @@ struct PRSessionsTests {
         f.sessions.start()
         await f.deps.show([f.requestEntry(.idle)])
         await waitUntil { freed.values == [f.pr] }
+        let first = try #require(f.deps.row(F.requestID))
+        #expect(f.sessions.sawFree(first))
         await f.deps.poll()
         #expect(freed.values == [f.pr])
         await f.deps.show([f.requestEntry(.waiting, waitingFor: "permission")]) { rows in
@@ -1331,6 +1333,8 @@ struct PRSessionsTests {
         #expect(freed.values == [f.pr])
         await f.deps.show([f.requestEntry(.idle)])
         await waitUntil { freed.values == [f.pr, f.pr] }
+        #expect(f.sessions.sawFree(try #require(f.deps.row(F.requestID))))
+        #expect(!f.sessions.sawFree(first))
         await f.end()
     }
 }

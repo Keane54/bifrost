@@ -151,6 +151,13 @@ package final class PRSessions {
         freeAt = free
     }
 
+    // True once the follow has seen this row free, so the end of its turn has reached
+    // requestFree. The follow runs in its own task and can lag the registry, so a test waits for
+    // this before it acts on what the end of the turn started.
+    package func sawFree(_ row: SessionRow) -> Bool {
+        freeAt[row.sessionId] == row.lastActivity
+    }
+
     // Stop the follow of the rows and the timer of the idle stops.
     package func stop() {
         idleFollow?.cancel()
