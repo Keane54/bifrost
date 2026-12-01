@@ -3,8 +3,8 @@ import Testing
 
 @testable import BifrostModuleHostCore
 
-// The lines between the module host and its parent. The parent parses them as JSON, but the hello
-// is pinned byte for byte anyway, so a change to its shape can't slip through.
+// The lines between the module host and its parent. Both sides parse them as JSON, but the lines
+// are pinned byte for byte anyway, so a change to their shape can't slip through.
 
 private func decode(_ text: String) throws -> HostMessage {
     try JSONDecoder().decode(HostMessage.self, from: Data(text.utf8))
@@ -14,10 +14,33 @@ private func line(_ reply: HostReply) throws -> String {
     String(decoding: try reply.encoded(), as: UTF8.self)
 }
 
+private func line(_ message: HostMessage) throws -> String {
+    String(decoding: try message.encoded(), as: UTF8.self)
+}
+
+private let passingSelfTest = SelfTestResult(
+    fds: .closed, read: .denied, socket: .denied, spawn: .denied)
+
 @Suite("Host protocol")
 struct HostProtocolTests {
-    @Test func aCodeLineDecodes() throws {
-        #expect(try decode(#"{"type":"code","source":"x"}"#) == .code("x"))
+    @Test func aCodeLineCarriesTheLocaleAndTimeZone() throws {
+        let load = CodeLoad(source: "x", locale: "en-GB", timeZone: "Europe/London")
+        let expected =
+            #"{"locale":"en-GB","source":"x","timeZone":"Europe/London","type":"code"}"#
+        #expect(try line(.code(load)) == expected)
+        #expect(try decode(expected) == .code(load))
+    }
+
+    // A code line without the locale or the time zone is a protocol 0 line, so it's refused.
+    @Test func aCodeLineWithoutLocaleOrTimeZoneIsRefused() {
+        let lines = [
+            #"{"source":"x","type":"code"}"#,
+            #"{"locale":"en-GB","source":"x","type":"code"}"#,
+            #"{"source":"x","timeZone":"Europe/London","type":"code"}"#,
+        ]
+        for text in lines {
+            #expect(throws: DecodingError.self) { try decode(text) }
+        }
     }
 
     // An event's value is any JSON, null included.
@@ -28,25 +51,88 @@ struct HostProtocolTests {
         let value: JSONValue = .object([
             "text": .string("abc"), "list": .array([.bool(true), .null, .number(1.5)]),
         ])
-        #expect(event == .event(handler: 3, value: value))
+        #expect(event == .event(handler: 3, value: value, seq: nil))
         #expect(try decode(#"{"type":"event","handler":4,"value":null}"#)
-            == .event(handler: 4, value: .null))
+            == .event(handler: 4, value: .null, seq: nil))
+    }
+
+    @Test func anEventHasASeqOnlyWhenGiven() throws {
+        #expect(try line(.event(handler: 3, value: .string("abc"), seq: 12))
+            == #"{"handler":3,"seq":12,"type":"event","value":"abc"}"#)
+        #expect(try line(.event(handler: 4, value: .null, seq: nil))
+            == #"{"handler":4,"type":"event","value":null}"#)
+        #expect(try decode(#"{"handler":3,"seq":12,"type":"event","value":"abc"}"#)
+            == .event(handler: 3, value: .string("abc"), seq: 12))
+    }
+
+    // A null value is still a value, so it goes out as "value":null rather than being left off.
+    @Test func resultLinesAreExact() throws {
+        #expect(try line(.result(id: 5, outcome: .value(.null)))
+            == #"{"id":5,"type":"result","value":null}"#)
+        let refused = HostMessage.result(
+            id: 5, outcome: .refused(code: "not-available-yet", message: "m"))
+        #expect(try line(refused)
+            == #"{"error":{"code":"not-available-yet","message":"m"},"id":5,"type":"result"}"#)
+    }
+
+    @Test func everyMessageAndReplyRoundTrips() throws {
+        let nested: JSONValue = .object([
+            "text": .string("abc"), "list": .array([.bool(true), .null, .number(1.5)]),
+        ])
+        let messages: [HostMessage] = [
+            .code(CodeLoad(source: "render()", locale: "en-GB", timeZone: "Europe/London")),
+            .ping(7),
+            .event(handler: 3, value: nested, seq: 12),
+            .event(handler: 4, value: .null, seq: nil),
+            .result(id: 5, outcome: .value(nested)),
+            .result(id: 6, outcome: .value(.null)),
+            .result(id: 7, outcome: .refused(code: "not-available-yet", message: "Not yet")),
+        ]
+        for message in messages {
+            #expect(try JSONDecoder().decode(HostMessage.self, from: message.encoded()) == message)
+        }
+        let replies: [HostReply] = [
+            .hello(protocol: HostReply.protocolVersion, selfTest: passingSelfTest),
+            .batch([.array([.string("create"), .number(1), .string("Text"), .object([:])])]),
+            .pong(12),
+            .log("a \"b\"\nc"),
+            .call(id: 5, name: "storage.get", args: nested),
+        ]
+        for reply in replies {
+            #expect(try JSONDecoder().decode(HostReply.self, from: reply.encoded()) == reply)
+        }
+    }
+
+    @Test func aResultWithNeitherValueNorErrorIsRefused() {
+        #expect(throws: DecodingError.self) { try decode(#"{"id":5,"type":"result"}"#) }
+    }
+
+    // A result can't be a value and a refusal at once, so a line with both is refused too.
+    @Test func aResultWithBothValueAndErrorIsRefused() {
+        let text = #"{"error":{"code":"c","message":"m"},"id":5,"type":"result","value":1}"#
+        #expect(throws: DecodingError.self) { try decode(text) }
     }
 
     // A line with a type the host doesn't know, or with no type at all, is refused rather than
-    // skipped, so a parent that speaks another version finds out on its first line.
+    // skipped, so a parent that speaks another version finds out on its first line. A call only
+    // ever goes from the host to the parent, so the host refuses one, and the parent refuses a
+    // ping the same way.
     @Test func anUnknownTypeIsRefused() {
-        for text in [#"{"type":"eval","source":"x"}"#, #"{"source":"x"}"#] {
+        for text in [#"{"type":"eval","source":"x"}"#, #"{"source":"x"}"#, #"{"type":"call"}"#] {
             #expect(throws: DecodingError.self) { try decode(text) }
+        }
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(HostReply.self, from: Data(#"{"id":7,"type":"ping"}"#.utf8))
         }
     }
 
     @Test func theHelloLineIsExact() throws {
-        let result = SelfTestResult(fds: .closed, read: .denied, socket: .denied, spawn: .denied)
         let expected =
-            #"{"protocol":0,"selfTest":{"fds":"closed","read":"denied","socket":"denied","#
+            #"{"protocol":1,"selfTest":{"fds":"closed","read":"denied","socket":"denied","#
             + #""spawn":"denied"},"type":"hello"}"#
-        #expect(try line(.hello(result)) == expected)
+        #expect(
+            try line(.hello(protocol: HostReply.protocolVersion, selfTest: passingSelfTest))
+                == expected)
     }
 
     // A whole number goes out without a fraction, and a newline in a log stays escaped, so every
@@ -56,5 +142,16 @@ struct HostProtocolTests {
         #expect(try line(.batch([op])) == #"{"ops":[["create",1,"Text",{}]],"type":"batch"}"#)
         #expect(try line(.pong(12)) == #"{"id":12,"type":"pong"}"#)
         #expect(try line(.log("a \"b\"\nc")) == #"{"text":"a \"b\"\nc","type":"log"}"#)
+        let call = HostReply.call(id: 5, name: "storage.get", args: .object(["key": .string("k")]))
+        #expect(
+            try line(call) == #"{"args":{"key":"k"},"id":5,"name":"storage.get","type":"call"}"#)
+    }
+
+    // The parent tells how a host ended by its exit code alone, so the numbers can't move.
+    @Test func theExitCodesAreFixed() {
+        let codes: [HostExitCode] = [
+            .inputClosed, .sandboxFailed, .selfTestFailed, .badLine, .engineFailed,
+        ]
+        #expect(codes.map(\.rawValue) == [0, 71, 72, 73, 74])
     }
 }

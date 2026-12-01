@@ -1,12 +1,14 @@
-// The test module of the host check: a text field, a line that shows the filter and 50 cards with
-// a button each, which makes a first tree of about 800 nodes. As it starts it also logs the globals
-// line and the import line, which the check app reads to prove what the host leaves out.
+// The test module of the host check: one panel with a text field, a line that shows the filter and
+// 50 cards with a button each, which makes a first tree of about 800 nodes. As it starts it also
+// logs the lines of checks.ts, which the check app reads to prove what the host gives a module and
+// what it leaves out.
 import { useState } from 'react'
 
 import { start } from './checks.ts'
 import { render } from './renderer.ts'
 
 // The host draws these by name, so here they're only strings.
+const Panel = 'Panel'
 const Stack = 'Stack'
 const Row = 'Row'
 const Card = 'Card'
@@ -37,20 +39,23 @@ function OpportunityCard({ index }: { index: number }) {
   )
 }
 
+// The root takes only panels, and "main" is the one panel in bifrost-module.json.
 function CardsApp() {
   const [filter, setFilter] = useState('')
   return (
-    <Stack gap={8}>
-      <TextField
-        label="Filter"
-        value={filter}
-        onChange={(text: unknown) => setFilter(String(text))}
-      />
-      <Text>Filter: {filter}</Text>
-      {Array.from({ length: 50 }, (_, index) => (
-        <OpportunityCard key={index} index={index} />
-      ))}
-    </Stack>
+    <Panel id="main">
+      <Stack gap={8}>
+        <TextField
+          label="Filter"
+          value={filter}
+          onChange={(text: unknown) => setFilter(String(text))}
+        />
+        <Text>Filter: {filter}</Text>
+        {Array.from({ length: 50 }, (_, index) => (
+          <OpportunityCard key={index} index={index} />
+        ))}
+      </Stack>
+    </Panel>
   )
 }
 

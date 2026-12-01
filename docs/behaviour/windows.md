@@ -150,6 +150,18 @@ has saved.
   (Default)" or "Overview 2 (Waiting)", so two Overviews are easy to tell apart. The name shows in
   the frame's title and in its tab of a stack, and a rename in the Panel menu shows straight away.
   The side bar's buttons for minimised frames show the title alone.
+- A module panel takes its title from its module's manifest, and while the module is loaded from a
+  folder in Developer mode, a small "Dev" badge follows the title (`docs/behaviour/modules.md`). A
+  module panel whose module isn't loaded is just called "Module", with no badge.
+
+Any panel can have badges like that one. The title bar shows the active panel's badges right after
+its title, or after the last tab of a stack, and before the lock glyph, so they change as you
+switch tabs. A badge is small text, size 10, in the text colour on the hover fill, with rounded
+corners and a height of 16 units. On a narrow frame the title or the tabs give way first, so even
+at the 200-unit minimum a badge shows whole and stays clear of the lock and the buttons. Each panel
+part can name its panels and give them badges (`PanelBodiesPart`'s `title(for:)` and
+`titleBadges(for:)`). The first part that names a panel wins, and `PanelTitle` names every panel
+that no part does.
 
 ## The Overviews and the dialog history in the UI state
 

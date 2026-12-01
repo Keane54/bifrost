@@ -1,12 +1,13 @@
 # Processes, the claude program and the environment: behaviour
 
 Bifrost runs a few programs of its own, mostly `claude` itself, and reads facts about others, such
-as which terminal app a session runs in. This page covers how it runs a program, which
-environment a child gets, how it finds claude when it starts, and how it reads the details of a
-process without starting a program.
+as which terminal app a session runs in. This page covers how it runs a program, how it talks to
+one that keeps running, which environment a child gets, how it finds claude when it starts, and
+how it reads the details of a process without starting a program.
 
 The code is in `BifrostFoundation` (`Services/ProcessRunner.swift`, `Services/ProcessLines.swift`,
-`Model/HomeLocator.swift` and `Model/AppIdentity.swift`) and in `BifrostSessions`
+`Services/CleanSpawn.swift`, `Services/ProcessChannel.swift`, `Model/HomeLocator.swift` and
+`Model/AppIdentity.swift`) and in `BifrostSessions`
 (`Services/ProcessInspector.swift`, `Services/ClaudeCLI.swift`, `Model/ChildEnvironment.swift` and
 `Model/LoginEnvironmentText.swift`). Where the native app deliberately differs from the Electron
 app, `docs/ports/process/DELIBERATE-DIFFERENCES.md` explains how and why.
@@ -85,6 +86,45 @@ work exactly as above; only the split into lines is its own.
 - After a stop the call doesn't wait for stdout to close. If the program ends by itself with no
   accepted line while a child of it still holds stdout open, the call ends at the time limit.
 - With no accepted line, or a program that didn't start, the result is nil.
+
+## Talking to a program that keeps running
+
+A module host keeps running for as long as its module does, and Bifrost talks to it in lines both
+ways. `ProcessChannel` is the long-lived sibling of the runner for that, and `CleanSpawn` is how
+it starts the program.
+
+- `CleanSpawn` uses posix_spawn rather than Foundation's `Process`, because `Process` can't reset
+  the signal handlers or the signal mask, so a child would start with whatever Bifrost ignores or
+  blocks. The child gets every signal at its default, an empty mask, utility QoS, an empty
+  environment and the folder `/`. It only gets its three pipes, as every other descriptor closes,
+  even one that isn't marked close-on-exec. That's the PTY start's flag set without
+  `POSIX_SPAWN_SETEXEC`.
+- The program needs an absolute path, since nothing is looked up on a `PATH` and the child starts
+  in `/`. The spawn runs on the blocking executor, like the runner's.
+- Lines go in and out without their LF, and the channel adds and strips it.
+- Nothing reads stdout until the caller asks for a line, and then only until it has one, 64 KiB at
+  a time. A child that writes faster than Bifrost reads fills the pipe and waits, so the pipe
+  itself is the back-pressure and an unread child uses no CPU.
+- The caller gives each read a line limit, and the read fails as soon as the unfinished line
+  passes it, so a child can't make Bifrost hold more than the limit and one read. A last line with
+  no LF at the end of stdout is dropped, as it may have been cut short.
+- Lines into the child go through a bounded outbox. `offer` refuses a line when the outbox is
+  full, and `send` waits its turn for room, so lines always keep their order. One pump writes the
+  outbox to stdin, and waits on the pipe when it's full.
+- A child that closes its stdin or ends gives the pump a broken pipe error, never a SIGPIPE, and
+  the outbox takes no more lines after that. Closing the outbox lets the lines already in it go
+  out, then closes stdin so the child sees the end.
+- Stderr is read all the time, but only its last bytes are kept, as many as the caller asks for,
+  to log when a host ends badly. Once the child has been reaped the tail holds everything it
+  wrote, even if a grandchild still holds stderr open.
+- The footprint comes from `proc_pid_rusage`, and there's none once the child has been reaped.
+- `kill()` sends SIGKILL only while the child hasn't been reaped. The reap, every signal and every
+  footprint read happen under one lock, so nothing ever goes to a pid that the system has handed
+  to another process.
+- A cancel ends every wait: a read gives no line, a waiting send gives false, and the pump stops
+  and closes stdin. A cancelled wait for the exit kills the child, so it still ends with the real
+  exit.
+- Dropping the channel closes its pipes, and kills and reaps a child that hasn't been reaped yet.
 
 ## The child environment
 

@@ -110,6 +110,9 @@ public struct Settings: Sendable, Equatable {
     // a save keeps each entry that a later version wrote. nil: no value.
     public var keys: JSONValue?
     package var setupDone = false
+    // Lets Bifrost Dev load a module from a folder on this Mac (Settings > Modules). Off, every
+    // module loaded from a folder stops, but the list of folders stays.
+    package var developerMode = false
     // The top-level fields of settings.json that this app does not know. A save writes them
     // again, so a file of a later app loses nothing.
     package var unknown = UnknownFields()
@@ -141,7 +144,7 @@ extension Settings: Codable {
         case reviewsTeamRequests, reviewsMaxSessions, reviewsPauseMinutes, reviewsPollMinutes
         case reviewsRequestModel, reviewsReviewModel, reviewsSignedCommits, reviewsAICoAuthor
         case reviewsIgnore
-        case terminalFont, dailyUpdate, keys, setupDone
+        case terminalFont, dailyUpdate, keys, setupDone, developerMode
     }
 
     // The lenient decode of StoredSettings.
@@ -187,6 +190,7 @@ extension Settings: Codable {
         try container.encodeIfPresent(dailyUpdate, forKey: .dailyUpdate)
         try container.encodeIfPresent(keys, forKey: .keys)
         try container.encode(setupDone, forKey: .setupDone)
+        try container.encode(developerMode, forKey: .developerMode)
         try unknown.encode(to: encoder)
     }
 }
@@ -282,6 +286,7 @@ package struct StoredSettings: Sendable, Equatable, Decodable {
         fields.settings.dailyUpdate = dailyUpdate.flatMap(DailySettings.init(json:))
         fields.settings.keys = keys
         fields.read(.setupDone, \.setupDone)
+        fields.read(.developerMode, \.developerMode)
         settings = fields.settings
         defaulted = fields.defaulted.sorted()
         laterVersion = nil

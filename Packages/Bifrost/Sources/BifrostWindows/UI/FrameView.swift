@@ -245,10 +245,10 @@ final class FrameView: NSView {
     // MARK: - State
 
     // Show the frame of the layout. The canvas sets the rect. suffixes gives the dim text after
-    // the title of a panel.
+    // the title of a panel, and badges the badges that show after the title of the active panel.
     func update(
         _ frame: LayoutFrame, titles: [PanelID: String], suffixes: [PanelID: String] = [:],
-        top: Bool, animated: Bool
+        badges: [PanelID: [String]] = [:], top: Bool, animated: Bool
     ) {
         if isHidden != frame.minimised { isHidden = frame.minimised }
         title = TitleText.joined(titles[frame.active] ?? frame.active.text, suffixes[frame.active])
@@ -258,7 +258,7 @@ final class FrameView: NSView {
         }
         titleBar.update(
             panels: frame.panels, active: frame.active, titles: titles, suffixes: suffixes,
-            locked: frame.locked)
+            badges: badges, locked: frame.locked)
         setTop(top, animated: animated)
     }
 

@@ -98,6 +98,17 @@ CI builds releases, as [`docs/release.md`](docs/release.md) explains.
 The session actions run the real `claude` on your real sessions, so try them on sessions named
 `bifrost-test-...` first.
 
+Modules only run in Bifrost Dev, and only once you've built its module host:
+
+    scripts/build-module-host.sh
+
+The script builds the host into `.build/module-host` and signs it ad hoc, and `scripts/check.sh`
+runs it too. Bifrost Dev looks for the host as it starts, so build the host first, or quit Bifrost
+Dev and open it again afterwards. Then turn on Developer mode in Settings > Modules and load a
+module's folder. The test module is a good first one: run `pnpm install --frozen-lockfile` and
+`node build.ts` in `tools/module-host-check/module`, then load its `dist` folder.
+[`docs/behaviour/modules.md`](docs/behaviour/modules.md) has the rest.
+
 ## Repo layout
 
 | Path | What |
@@ -107,6 +118,7 @@ The session actions run the real `claude` on your real sessions, so try them on 
 | `Config/` | Build settings and the Debug app's Info.plist |
 | `scripts/` | The check script, the test sandbox, the smoke test and the fake `claude` and `gh` |
 | `tools/bench/` | The performance bench |
+| `tools/module-host-check/` | The host check app, which runs the real module host the way Bifrost does, and the test module it runs |
 
 ## Docs
 
@@ -115,7 +127,8 @@ The session actions run the real `claude` on your real sessions, so try them on 
   [canvas and panels](docs/explainers/canvas-and-panels.html),
   [sessions and attach](docs/explainers/sessions-and-attach.html),
   [keyboard input](docs/explainers/keyboard-input.html),
-  [Live details and skills](docs/explainers/live-and-skills.html) and
-  [Reviews](docs/explainers/reviews.html).
+  [Live details and skills](docs/explainers/live-and-skills.html),
+  [Reviews](docs/explainers/reviews.html) and
+  [Heimdall and modules](docs/explainers/heimdall.html).
 - [`docs/release.md`](docs/release.md) explains releases.
 - [`docs/WRITING.md`](docs/WRITING.md) explains how to write the docs.

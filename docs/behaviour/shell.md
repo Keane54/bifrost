@@ -72,6 +72,13 @@ the dialog only opens by itself when the environment has `BIFROST_TEST_SETUP=1`.
 again on its back-off while a warning shows, the window becoming the key window counts as a focus
 for that back-off, and the quit stops the model.
 
+The shell also makes Heimdall's module hub with the window, so a module panel in a saved layout has
+its body from the start. In Bifrost Dev with its module host built, the hub runs a module loaded
+from a folder while Developer mode is on and one of the module's panels is open, and the shell
+hands it Developer mode every time the settings change. Any other build has no host, so nothing
+can run, and the hub never opens or creates its list of modules ("Settings > Modules" in
+`docs/behaviour/settings.md`).
+
 The session list counts as loaded from the first update of the registry, even one that carries an
 error, and never before it, so until then a chat says it's waiting for the session list. No later
 update replaces "claude not found".
@@ -91,8 +98,9 @@ View items that change how the window is shown.
   The window tells the services whether it's visible, meaning not closed, minimised, hidden or
   fully covered, so that a hidden window polls less often.
 - Closing the window detaches each chat and saves the layout. Quitting waits at most 2 s for the
-  last writes, the notified periods of the usage notification and the last save of the Reviews
-  store included, so a write that never finishes can't hold up the quit.
+  last writes, the notified periods of the usage notification, the last save of the Reviews store
+  and the list of modules loaded from a folder included, so a write that never finishes can't hold
+  up the quit. Its last step kills every module host, so no module process outlives Bifrost.
 - The app menu has About, Check for Updates…, Hide, Hide Others, Show All and Quit, and the Edit
   menu has the standard text items. The View menu has Window, Borderless and Fullscreen, then
   Zoom In, Zoom Out and Actual Size, and the Window menu has Close Panel, Minimize and Zoom.

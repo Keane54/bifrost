@@ -64,7 +64,8 @@ package enum SettingsSearch {
     // The rows of the shown sections, in the order of the tabs. general has the General rows that
     // the section shows. keys has one row for each key slot: the slot ID, the label and the key.
     // Reviews has each row (ReviewsSettingsRow). updates has the rows of
-    // Updates, and dailyUpdate the rows of Daily update. live and skills are the words of Live
+    // Updates, dailyUpdate the rows of Daily update, and modules the Developer mode row, which
+    // only a build with the module host shows. live and skills are the words of Live
     // details and of Skills, and each section gets one row with all its words. A section with no
     // rows is not in the index: a section that shows the later text, and Live details or Skills
     // with no words. The Slash commands section stays in the index with no command, so its title
@@ -72,7 +73,7 @@ package enum SettingsSearch {
     package static func index(
         general: [GeneralRow], slash: [String], keys: [SearchRow], live: [String],
         skills: [String], updates: [UpdatesRow] = [], dailyUpdate: [DailyUpdateRow] = [],
-        shown: Set<SettingsSection>
+        modules: [ModulesRow] = [], shown: Set<SettingsSection>
     ) -> [SearchSection] {
         // The rows of a section, or nil when the section has no rows.
         func rows(of section: SettingsSection) -> [SearchRow]? {
@@ -87,7 +88,9 @@ package enum SettingsSearch {
             case .dailyUpdate:
                 dailyUpdate.isEmpty
                     ? nil : dailyUpdate.map { SearchRow(id: $0.rawValue, text: $0.rawValue) }
-            case .modules: nil
+            case .modules:
+                modules.isEmpty
+                    ? nil : modules.map { SearchRow(id: $0.rawValue, text: $0.rawValue) }
             }
         }
         return SettingsSection.allCases.compactMap { section in

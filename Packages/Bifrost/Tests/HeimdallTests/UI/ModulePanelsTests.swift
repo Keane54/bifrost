@@ -1,0 +1,194 @@
+import AppKit
+import BifrostKeyboard
+import BifrostLayout
+import BifrostLook
+import BifrostTestSupport
+import SwiftUI
+import Testing
+
+@testable import Heimdall
+
+// The module panels on a hub that runs the fake host. The notice tests draw ModulePanelView
+// through the blocks' fixture, which turns accessibility on, and the event test hosts a real
+// panel body in a window, as the canvas does.
+
+private let mainPanel = PanelID.module(id: "ideas", panel: "main")
+
+@MainActor
+private func panelStyle() -> PanelStyle {
+    PanelStyle(
+        metrics: CanvasMetrics(interfaceScale: 100), transparency: ThemeTokens.defaultTransparency)
+}
+
+// The fake crashes when its code line holds CRASH, and draws "hi" otherwise.
+private let crashOrDraw =
+    "if (index($line, 'CRASH') >= 0) { exit 1; } "
+    + FakeModuleHost.lines([HubRig.drawLine(text: "hi")])
+
+// The first AppKit view of the type under the view.
+@MainActor
+private func firstView<T: NSView>(_ type: T.Type, in root: NSView) -> T? {
+    var next: [NSView] = [root]
+    while let view = next.popLast() {
+        if let found = view as? T { return found }
+        next += view.subviews
+    }
+    return nil
+}
+
+@MainActor
+@Suite("Module panels", .testTimeLimit, .tags(.window, .realProcess))
+struct ModulePanelsTests {
+    init() throws { try TestSandbox.require() }
+
+    @Test func aModulePanelHasItsManifestTitleAndTheDevBadge() async throws {
+        let rig = try HubRig()
+        defer { rig.remove() }
+        let folder = try rig.moduleFolder(
+            "ideas", panels: [("main", "Ideas"), ("side", "Side")], code: "draw()")
+        #expect(await rig.hub.load(folder: folder) == nil)
+        let panels = ModulePanels(hub: rig.hub, style: panelStyle)
+        #expect(panels.title(for: mainPanel) == "Ideas")
+        #expect(panels.title(for: .module(id: "ideas", panel: "side")) == "Side")
+        #expect(panels.titleBadges(for: mainPanel) == ["Dev"])
+        // A panel of a module that isn't loaded keeps the canvas's own title, Module, and has no
+        // badge.
+        let stray = PanelID.module(id: "notes", panel: "main")
+        #expect(panels.title(for: stray) == nil)
+        #expect(panels.titleBadges(for: stray) == [])
+        // So does a loaded module's panel once Developer mode is off.
+        rig.calls.developerMode = false
+        rig.hub.setDeveloperMode(false)
+        #expect(panels.title(for: mainPanel) == nil)
+        #expect(panels.titleBadges(for: mainPanel) == [])
+        // Every other panel is another part's.
+        #expect(panels.body(for: .settings) == nil)
+        #expect(panels.title(for: .settings) == nil)
+        #expect(panels.titleBadges(for: .settings) == [])
+    }
+
+    @Test func aNoticeShowsItsTextAndButton() async throws {
+        let rig = try HubRig(afterCode: crashOrDraw)
+        defer { rig.remove() }
+        let folder = try rig.moduleFolder("ideas", code: "CRASH()")
+        #expect(await rig.hub.load(folder: folder) == nil)
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(ModulePanelView(hub: rig.hub, module: "ideas", panel: "main", style: panelStyle))
+        rig.hub.panelOpened(mainPanel)
+        rig.hub.panelShown(mainPanel, true)
+        await shown.render { shown.element(ModuleNotice.crashed.text) != nil }
+        let reload = try #require(shown.element("Reload"))
+        #expect(reload.role == NSAccessibility.Role.button)
+        #expect(shown.element("Resume") == nil)
+
+        // Reload reads the rebuilt module.js and the module runs, so the notice goes.
+        try rig.writeCode("draw()", in: folder)
+        #expect(reload.press())
+        #expect(await rig.frames { rig.text() == "hi" })
+        await shown.render { shown.element(ModuleNotice.crashed.text) == nil }
+        #expect(shown.element("Reload") == nil)
+
+        // A panel of a module that isn't loaded has the notice and no button.
+        let stray = ShownBlocks([])
+        defer { stray.close() }
+        stray.show(ModulePanelView(hub: rig.hub, module: "notes", panel: "main", style: panelStyle))
+        rig.hub.panelOpened(.module(id: "notes", panel: "main"))
+        await stray.render { stray.element(ModuleNotice.notLoaded.text) != nil }
+        #expect(stray.elements.allSatisfy { $0.role != NSAccessibility.Role.button })
+    }
+
+    // The body the canvas gets: once it's in a window it draws the module, and a pick in its
+    // Select reaches the host as an event line.
+    @Test func aClickReachesTheHostAsAnEvent() async throws {
+        let select =
+            #"{"ops":[["create",1,"Panel",{"id":"main"}],["create",2,"Select",{"onChange":"#
+            + #"{"$fn":8},"options":[{"label":"Apple","value":"a"},{"label":"Banana","#
+            + #""value":"b"}],"value":"a"}],["append",1,2],["append",0,1]],"type":"batch"}"#
+        let rig = try HubRig(afterCode: FakeModuleHost.lines([select]))
+        defer { rig.remove() }
+        #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        UITestApp.prepare()
+        let panels = ModulePanels(hub: rig.hub, style: panelStyle)
+        let body = try #require(panels.body(for: mainPanel))
+        #expect(panels.body(for: mainPanel) === body)
+        #expect(body.identifier == FocusMark.control)
+        let frame = NSRect(x: 0, y: 0, width: 560, height: 420)
+        let window = BlockTestWindow(
+            contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSView(frame: frame)
+        body.frame = frame
+        window.contentView?.addSubview(body)
+
+        var menu: NSPopUpButton?
+        #expect(
+            await rig.frames {
+                body.layoutSubtreeIfNeeded()
+                menu = firstView(NSPopUpButton.self, in: body)
+                return menu != nil
+            })
+        let picker = try #require(menu)
+        picker.selectItem(at: 1)
+        picker.sendAction(picker.action, to: picker.target)
+        #expect(await waitUntil { rig.received(#"{"handler":8,"type":"event","value":"b"}"#) })
+
+        // The canvas takes the body out of the window, then releases it, and the module stops.
+        body.removeFromSuperview()
+        panels.releaseBody(for: mainPanel)
+        #expect(rig.hub.mirror(of: "ideas") == nil)
+    }
+
+    // Review Focus 5: a minimised frame hides a view around the body rather than taking it out
+    // of the window. The host tells the hub, which detaches the module, and when the frame shows
+    // again the body draws the tree as the shadow holds it, with the batch it missed.
+    @Test func aHiddenBodyDetachesAndRedrawsWhenItShows() async throws {
+        let rig = try HubRig(
+            afterCode: FakeModuleHost.lines([HubRig.drawLine(text: "first")])
+                + FakeModuleHost.waitForFile("go")
+                + FakeModuleHost.lines([
+                    #"{"ops":[["setText",3,"later"]],"type":"batch"}"#,
+                    FakeModuleHost.logLine("sent"),
+                ]))
+        defer { rig.remove() }
+        #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        UITestApp.prepare()
+        let panels = ModulePanels(hub: rig.hub, style: panelStyle)
+        let body = try #require(panels.body(for: mainPanel))
+        let frame = NSRect(x: 0, y: 0, width: 560, height: 420)
+        let window = BlockTestWindow(
+            contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSView(frame: frame)
+        // The frame view around the body, as the canvas has one.
+        let around = NSView(frame: frame)
+        window.contentView?.addSubview(around)
+        body.frame = frame
+        around.addSubview(body)
+        let session = try #require(rig.hub.sessions["ideas"])
+        #expect(session.shown == [mainPanel])
+        #expect(await rig.frames { rig.text() == "first" })
+
+        around.isHidden = true
+        #expect(await waitUntil { session.shown.isEmpty })
+        #expect(!session.attached)
+        // The detach reaches the runtime in a task, so the batch is only sent once it has.
+        await session.screen?.value
+        #expect(rig.make("go"))
+        #expect(await waitUntil { rig.log.values.contains("ideas: sent") })
+        for _ in 0..<10 {
+            rig.ticker.fire()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(rig.text() == "first")
+
+        around.isHidden = false
+        #expect(await waitUntil { session.shown == [mainPanel] })
+        #expect(await rig.frames { rig.text() == "later" })
+        body.removeFromSuperview()
+        #expect(session.shown.isEmpty)
+        panels.releaseBody(for: mainPanel)
+    }
+}

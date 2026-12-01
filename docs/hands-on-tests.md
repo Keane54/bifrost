@@ -1488,3 +1488,41 @@ pulse line. Use Bifrost Dev on your real home, with a few sessions running.
   then stop. Wait for a poll of the timer: the icon should stay still. Turn on Reduce Motion in
   System Settings, click Refresh again, and the icon should stay still.
   ([reviews R41](ports/reviews/DELIBERATE-DIFFERENCES.md))
+
+## Modules
+
+These checks load the host check's test module into Bifrost Dev on your real home. Get it ready
+first: run `pnpm install --frozen-lockfile` once and then `node build.ts` in
+`tools/module-host-check/module`, run `scripts/build-module-host.sh`, and only then build and open
+Bifrost Dev, as it looks for the module host when it starts.
+
+- [ ] Open Settings > Modules: Developer mode should be off, with nothing under it. Turn it on,
+  click "Load from folder…" and pick `tools/module-host-check/module/dist`. A "Host check" row
+  should show, with its folder starting with `~`. Click Open: the "Host check" panel should open
+  with a Dev badge after its title, a Filter field, a "Filter:" line and 50 cards, each with a
+  "Liked 0" button. A panel that draws at all means the host's sandbox self-test passed on the
+  real spawn path, as a failed one shows "Bifrost couldn't start this module safely, so it didn't
+  run it." instead. The Event log should have `host-check:` lines for the globals, every one
+  "undefined", then "import rejected", the environment with your own locale and time zone,
+  "call rejected: not-available-yet" and "call cap: too-many-calls".
+- [ ] Type quickly into the Filter field, then type with an input method that composes, such as
+  Japanese, and convert and confirm a word. No key press should go missing or come out of order,
+  the field should keep the composing underline until you confirm, and the "Filter:" line should
+  follow what's in the field each time.
+- [ ] Click a card's Liked button a few times: its count should go up by one with each click.
+- [ ] Minimise the Host check frame and restore it: the panel should come back just as you left
+  it, with the same filter and counts. Then close the panel and click Open on the module's row in
+  Settings > Modules: it should start afresh, with an empty filter and every count at 0.
+- [ ] With the Host check panel open, minimise Bifrost's window and restore it, then close the
+  window with Cmd-W and open it again from the Dock. Each time, click a card's Liked button: its
+  count should go up by one, and the panel should show what it did before.
+- [ ] Change a card's heading in `tools/module-host-check/module/src/app.tsx`, for example
+  "Opportunity" to "Idea", and run `node build.ts` again. The open panel should carry on with the
+  old code. Close it and open it again from Settings: it should say "This module's code has changed
+  since it was loaded." with a Reload button, and Reload should bring up the cards with the new
+  heading. Put `app.tsx` back, run `node build.ts` and click Reload on the module's row afterwards.
+- [ ] With the panel open, find `bifrost-module-host` in Activity Monitor: it should be using
+  roughly 15 to 20 MB. Quit Bifrost Dev, and the host should leave the list at the same time.
+- [ ] Open Bifrost Dev, open the Host check panel again from its row, then turn Developer mode
+  off: the panel should close and the list of modules should go. Turn it on again: the Host check
+  row should come back, and Open should start the module.

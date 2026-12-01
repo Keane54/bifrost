@@ -4,31 +4,46 @@ import JavaScriptCore
 
 // The module's JavaScript context, which lives on the main actor because JavaScriptCore runs a
 // context's work on the thread that calls into it. The context starts when the code arrives: the
-// host adds its few globals, runs the module, and from then on timers and events call back into
-// the same context.
+// host adds its few globals, runs the module, and from then on timers, events and the results of
+// the module's calls come back into the same context.
 @MainActor
 final class ModuleEngine {
     private var context: JSContext?
-    // The prelude's two hooks: fire(id) runs a timer and event(handler, json) hands an event to
-    // the module.
+    // The prelude's three hooks: fire(id) runs a timer, event(handler, json, seq) hands an event
+    // to the module and result(id, json) settles one of its calls.
     private var hooks: JSValue?
+    // The ids of the calls still waiting on a result, which is also how the host keeps a module to
+    // callsInFlight of them at once.
+    private var callsWaiting: Set<Int> = []
+    private var lastCall = 0
+
+    // What sendCall gives the prelude when the host turns a call down itself. The prelude rejects
+    // the call with the matching code: too-many-calls, call-too-large or bad-call.
+    private enum Refusal {
+        static let tooManyCalls = -1
+        static let tooLarge = -2
+        static let badCall = -3
+    }
 
     func handle(_ message: HostMessage) {
         switch message {
-        case .code(let source): run(source)
+        case .code(let load): run(load)
         case .ping(let id): HostOutput.send(.pong(id))
-        case .event(let handler, let value): deliver(value, to: handler)
+        case .event(let handler, let value, let seq): deliver(value, to: handler, seq: seq)
+        case .result(let id, let outcome): settle(id, outcome)
         }
     }
 
-    private func run(_ source: String) {
-        guard let context = JSContext() else {
-            HostOutput.send(.log("JavaScriptCore didn't start, so the module can't run"))
-            return
-        }
+    private func run(_ load: CodeLoad) {
+        // The host starts with an empty environment, so it has no time zone until the code brings
+        // one. JavaScriptCore and ICU read TZ the first time they need local time and keep what
+        // they found, so it goes in before the context starts.
+        setenv("TZ", load.timeZone, 1)
+        tzset()
+        guard let context = JSContext() else { HostExitCode.engineFailed.end() }
         self.context = context
         context.exceptionHandler = { _, exception in
-            HostOutput.send(.log("Uncaught " + Self.describe(exception)))
+            HostOutput.log("Uncaught " + Self.describe(exception))
         }
         // The timers run on the main queue, which is the main actor's, so a timer can't fire in
         // the middle of other JavaScript.
@@ -44,21 +59,67 @@ final class ModuleEngine {
             return true
         }
         let sendLog: @convention(block) (String) -> Void = { text in
-            HostOutput.send(.log(text))
+            HostOutput.log(text)
+        }
+        let sendCall: @convention(block) (String, String) -> Int = { [weak self] name, args in
+            self?.call(name, args: args) ?? Refusal.badCall
         }
         hooks = context.evaluateScript(Self.prelude)?
-            .call(withArguments: [startTimer, sendBatch, sendLog])
-        context.evaluateScript(source, withSourceURL: URL(string: "bifrost-module:///module.js"))
+            .call(withArguments: [
+                startTimer, sendBatch, sendLog, sendCall, load.locale, load.timeZone,
+            ])
+        let url = URL(string: "bifrost-module:///module.js")
+        context.evaluateScript(load.source, withSourceURL: url)
     }
 
     private func fire(_ id: Int) {
         hooks?.invokeMethod("fire", withArguments: [id])
     }
 
-    // An event before the code has run has no module to go to, so it's dropped.
-    private func deliver(_ value: JSONValue, to handler: Int) {
+    // An event before the code has run has no module to go to, so it's dropped. Only a field edit
+    // has a seq, and without one the module's third argument is undefined.
+    private func deliver(_ value: JSONValue, to handler: Int, seq: Int?) {
         guard let hooks, let json = try? JSONEncoder().encode(value) else { return }
-        hooks.invokeMethod("event", withArguments: [handler, String(decoding: json, as: UTF8.self)])
+        var arguments: [Any] = [handler, String(decoding: json, as: UTF8.self)]
+        if let seq { arguments.append(seq) }
+        hooks.invokeMethod("event", withArguments: arguments)
+    }
+
+    // Sends the module's call to the parent and gives its id, or a Refusal when the host turns it
+    // down. The host checks the call before the line goes out, so a module can't make it send a
+    // call the parent would take as the host going wrong.
+    private func call(_ name: String, args: String) -> Int {
+        guard (1...HostLimits.callNameCharacters).contains(name.utf16.count) else {
+            return Refusal.badCall
+        }
+        guard args.utf8.count <= HostLimits.callArgsBytes else { return Refusal.tooLarge }
+        // The args sit inside the call line's own braces, so they get one level less than the
+        // line's cap.
+        guard JSONNesting.isWithin(args.utf8, depth: HostLimits.nesting - 1),
+            let value = try? JSONDecoder().decode(JSONValue.self, from: Data(args.utf8)),
+            case .object = value
+        else { return Refusal.badCall }
+        guard callsWaiting.count < HostLimits.callsInFlight else { return Refusal.tooManyCalls }
+        // Ids stay within the protocol's whole numbers from 1 to 2^31 - 1.
+        lastCall = lastCall == Int(Int32.max) ? 1 : lastCall + 1
+        callsWaiting.insert(lastCall)
+        HostOutput.send(.call(id: lastCall, name: name, args: value))
+        return lastCall
+    }
+
+    // A result for an id that isn't waiting, one the host never sent or has settled already, is
+    // ignored, so a call can't be settled twice.
+    private func settle(_ id: Int, _ outcome: CallOutcome) {
+        let json: JSONValue =
+            switch outcome {
+            case .value(let value): .object(["value": value])
+            case .refused(let code, let message):
+                .object(["error": .object(["code": .string(code), "message": .string(message)])])
+            }
+        guard let hooks, callsWaiting.contains(id), let text = try? JSONEncoder().encode(json)
+        else { return }
+        callsWaiting.remove(id)
+        hooks.invokeMethod("result", withArguments: [id, String(decoding: text, as: UTF8.self)])
     }
 
     private static func describe(_ exception: JSValue?) -> String {
@@ -70,11 +131,12 @@ final class ModuleEngine {
     }
 
     // The globals the host adds, and nothing else: setTimeout, clearTimeout, queueMicrotask, a
-    // console that sends log lines and __bifrostSend for the batches. The module sets
-    // __bifrostOnEvent itself, and the host calls it with the handler and value of each event.
-    // The native functions come in as arguments, so the module can't reach them directly.
+    // console that sends log lines, __bifrostSend for the batches, __bifrostCall for calls to
+    // Bifrost and a frozen __bifrostEnvironment with the locale and time zone. The module sets
+    // __bifrostOnEvent itself, and the host calls it with the handler, value and seq of each
+    // event. The native functions come in as arguments, so the module can't reach them directly.
     private static let prelude = """
-        (function (startTimer, sendBatch, sendLog) {
+        (function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone) {
           'use strict';
           const timers = new Map();
           let nextTimer = 1;
@@ -107,6 +169,25 @@ final class ModuleEngine {
             if (!Array.isArray(ops)) throw new TypeError('__bifrostSend needs an array');
             if (!sendBatch(JSON.stringify(ops))) throw new TypeError('__bifrostSend needs JSON');
           };
+          globalThis.__bifrostEnvironment = Object.freeze({ locale, timeZone });
+          // Each waiting call keeps its promise's resolve and reject here until its result comes.
+          const calls = new Map();
+          const refusal = (code, message) => Object.assign(new Error(message), { code });
+          const refusals = new Map([
+            [-1, ['too-many-calls', 'A module can have 32 calls waiting at once']],
+            [-2, ['call-too-large', "A call's args can't be over 32 KB as JSON"]],
+            [-3, ['bad-call', 'A call needs a name of 1 to 64 characters and object args']],
+          ]);
+          globalThis.__bifrostCall = function (name, args) {
+            let json;
+            try {
+              json = JSON.stringify(args === undefined ? {} : args);
+            } catch {}
+            const id =
+              typeof name === 'string' && typeof json === 'string' ? sendCall(name, json) : -3;
+            if (id < 0) return Promise.reject(refusal(...refusals.get(id)));
+            return new Promise((resolve, reject) => calls.set(id, { resolve, reject }));
+          };
           return {
             fire(id) {
               const run = timers.get(id);
@@ -115,9 +196,18 @@ final class ModuleEngine {
                 run();
               }
             },
-            event(handler, json) {
+            event(handler, json, seq) {
               const onEvent = globalThis.__bifrostOnEvent;
-              if (typeof onEvent === 'function') onEvent(handler, JSON.parse(json));
+              if (typeof onEvent === 'function') onEvent(handler, JSON.parse(json), seq);
+            },
+            result(id, json) {
+              const call = calls.get(id);
+              if (call === undefined) return;
+              calls.delete(id);
+              const outcome = JSON.parse(json);
+              const error = outcome.error;
+              if (error === undefined) call.resolve(outcome.value);
+              else call.reject(refusal(error.code, error.message));
             },
           };
         })

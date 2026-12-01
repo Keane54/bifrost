@@ -1,0 +1,753 @@
+import BifrostFoundation
+import BifrostModuleHostCore
+import BifrostTestSupport
+import Darwin
+import Foundation
+import Testing
+
+@testable import Heimdall
+
+// The runtime on the fake host in the test sandbox. A ManualClock keeps the hello wait and the
+// watchdog still until a test moves it, and every wait for a run is bounded with ended().
+
+private let manifest = ModuleManifest(
+    id: "test-module", name: "Test", framework: 1,
+    panels: [ModulePanel(id: "main", title: "Main")])
+
+private func moduleCode(_ bytes: Data) -> ModuleCode {
+    ModuleCode(bytes: bytes, sha256: ModuleCode.sha256(of: bytes))
+}
+
+// A batch that draws the main panel with one Text that says "hi", and the ops it comes out as.
+private let panelBatch =
+    #"{"ops":[["create",1,"Panel",{"id":"main"}],["create",2,"Text",{}],["text",3,"hi"],"#
+    + #"["append",2,3],["append",1,2],["append",0,1]],"type":"batch"}"#
+private let panelOps: [ScreenOp] = [
+    .create(1, .panel, ["id": .string("main")]), .create(2, .text, [:]), .text(3, "hi"),
+    .place(parent: 2, child: 3, before: nil), .place(parent: 1, child: 2, before: nil),
+    .place(parent: 0, child: 1, before: nil),
+]
+
+private func callLine(_ id: Int) -> String {
+    #"{"args":{},"id":\#(id),"name":"storage.get","type":"call"}"#
+}
+
+// A router that never answers. It waits until the run ends and cancels it, so the task group can
+// still finish.
+private struct SilentCalls: CallRouter {
+    func answer(name: String, args: WireValue) async -> CallOutcome {
+        try? await Task.sleep(for: .seconds(3_600))
+        return .value(.null)
+    }
+}
+
+// A router that records each call and answers only once its gate opens, then says so.
+private final class GatedCalls: CallRouter {
+    let calls = Recorder<String>()
+    let gate = TestSignal()
+    let answered = TestSignal()
+
+    func answer(name: String, args: WireValue) async -> CallOutcome {
+        calls.record(name)
+        _ = await gate.value(within: testWaitLimit)
+        answered.send()
+        return .value(.string("late"))
+    }
+}
+
+// A router that answers every call with the same value.
+private struct FixedAnswer: CallRouter {
+    let value: WireValue
+
+    func answer(name: String, args: WireValue) async -> CallOutcome {
+        .value(value)
+    }
+}
+
+private let helloLine =
+    #"{"protocol":1,"selfTest":{"fds":"closed","read":"denied","socket":"denied","#
+    + #""spawn":"denied"},"type":"hello"}"#
+
+// A host made of the script alone, for a host that goes wrong before its hello.
+private func scriptHost(_ script: String, named name: String, in folder: TemporaryFolder)
+    throws -> ModuleRuntime
+{
+    let path = folder.appending(name)
+    try script.write(toFile: path, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+    return ModuleRuntime(
+        manifest: manifest, code: moduleCode(Data("render()".utf8)), hostPath: path,
+        environment: .current, limits: .standard, relay: ScreenRelay(wake: {}),
+        clock: ManualClock(), log: { _ in })
+}
+
+// One runtime on a fake host in its own folder, with a manual clock and a recorded log.
+private struct Rig {
+    let folder: TemporaryFolder
+    let fake: FakeModuleHost
+    let clock = ManualClock()
+    let log = Recorder<String>()
+    let relay = ScreenRelay(wake: {})
+    let runtime: ModuleRuntime
+
+    init(
+        protocol version: Int = 1, selfTestPassed: Bool = true, sendsHello: Bool = true,
+        answersPings: Bool = true, afterCode: String = "",
+        code: ModuleCode = moduleCode(Data("render()".utf8)), limits: ModuleLimits = .standard,
+        router: any CallRouter = UnavailableCalls()
+    ) throws {
+        folder = try TemporaryFolder()
+        fake = try FakeModuleHost(
+            in: folder, protocol: version, selfTestPassed: selfTestPassed,
+            sendsHello: sendsHello, answersPings: answersPings, afterCode: afterCode)
+        let log = self.log
+        runtime = ModuleRuntime(
+            manifest: manifest, code: code, hostPath: fake.path,
+            environment: HostEnvironment(locale: "en-GB", timeZone: "Europe/London"),
+            limits: limits, relay: relay, router: router, clock: clock,
+            log: { log.record($0) })
+    }
+
+    func start() -> Task<RuntimeEnd, Never> {
+        Task { [runtime] in await runtime.run() }
+    }
+
+    func received(_ line: String) -> Bool {
+        (try? fake.received().contains(line)) == true
+    }
+
+    // Makes the file the fake's waitForFile(_:) or handOver(first:then:) waits for.
+    func make(_ name: String) -> Bool {
+        FileManager.default.createFile(atPath: folder.appending(name), contents: Data())
+    }
+}
+
+// True when the pid is gone, reaped as well as ended.
+private func isGone(_ pid: pid_t) -> Bool {
+    let result = kill(pid, 0)
+    let code = errno
+    return result == -1 && code == ESRCH
+}
+
+@MainActor
+@Suite("module runtime", .testTimeLimit, .tags(.realProcess))
+struct ModuleRuntimeTests {
+    init() throws { try TestSandbox.require() }
+
+    // MARK: Starting
+
+    @Test func theFirstBatchReachesTheRelay() async throws {
+        let rig = try Rig(afterCode: FakeModuleHost.lines([panelBatch]))
+        defer { rig.folder.remove() }
+        #expect(await rig.runtime.attach().generation == 1)
+        let run = rig.start()
+        #expect(await waitUntil { rig.relay.hasPending })
+        let taken = rig.relay.take()
+        #expect(taken.map { $0.generation } == [1])
+        #expect(taken.map { $0.batch } == [CheckedBatch(ops: panelOps)])
+        let codeLine =
+            #"{"locale":"en-GB","source":"render()","timeZone":"Europe/London","type":"code"}"#
+        #expect(try rig.fake.received().first == codeLine)
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    @Test func codeThatDoesntMatchItsHashNeverStarts() async throws {
+        let rig = try Rig(
+            code: ModuleCode(
+                bytes: Data("render()".utf8), sha256: ModuleCode.sha256(of: Data("old()".utf8))))
+        defer { rig.folder.remove() }
+        #expect(await ended(rig.start()) == .failedToStart(.codeChanged))
+        #expect(!rig.fake.started)
+    }
+
+    // Load refuses both before it records a hash, so matching bytes like these weren't recorded
+    // by Load.
+    @Test func codeThatIsntUTF8OrIsEmptyNeverStarts() async throws {
+        for bytes in [Data([0x61, 0xff, 0x62]), Data()] {
+            let rig = try Rig(code: moduleCode(bytes))
+            defer { rig.folder.remove() }
+            #expect(await ended(rig.start()) == .failedToStart(.codeChanged))
+            #expect(!rig.fake.started)
+        }
+    }
+
+    // A 4 MB module.js of quotes passes its own cap, but escaped it's over the code line's.
+    @Test func codeOverItsCapsNeverStarts() async throws {
+        let quotes = Data(repeating: UInt8(ascii: "\""), count: 4 * 1_048_576)
+        let tooBig = Data(repeating: UInt8(ascii: "a"), count: 4 * 1_048_576 + 1)
+        for bytes in [quotes, tooBig] {
+            let rig = try Rig(code: moduleCode(bytes))
+            defer { rig.folder.remove() }
+            #expect(await ended(rig.start()) == .failedToStart(.codeTooLarge))
+            #expect(!rig.fake.started)
+        }
+    }
+
+    @Test func aHelloOfAnotherProtocolStopsBeforeTheCode() async throws {
+        let rig = try Rig(protocol: 0)
+        defer { rig.folder.remove() }
+        #expect(await ended(rig.start()) == .failedToStart(.protocolMismatch(0)))
+        #expect(try rig.fake.received() == [])
+    }
+
+    @Test func aFailedSelfTestStopsBeforeTheCode() async throws {
+        let rig = try Rig(selfTestPassed: false)
+        defer { rig.folder.remove() }
+        let probes = SelfTestResult(fds: .closed, read: .allowed, socket: .denied, spawn: .denied)
+        #expect(await ended(rig.start()) == .failedToStart(.selfTest(probes)))
+        #expect(try rig.fake.received() == [])
+    }
+
+    @Test func noHelloWithinFiveSecondsFails() async throws {
+        let rig = try Rig(sendsHello: false)
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await rig.clock.waitForSleepers(1))
+        rig.clock.advance(by: .seconds(5))
+        #expect(await ended(run) == .failedToStart(.noHello))
+        #expect(try rig.fake.received() == [])
+    }
+
+    // Only the sandbox and the engine have exit codes of their own before the hello.
+    @Test func aHostThatEndsBeforeItsHelloFailsToStart() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let cases: [(code: Int, failure: StartFailure)] = [(71, .sandbox), (1, .noHello)]
+        for (code, failure) in cases {
+            let runtime = try scriptHost(
+                "#!/bin/sh\nexit \(code)\n", named: "host-\(code)", in: folder)
+            #expect(await ended(Task { await runtime.run() }) == .failedToStart(failure))
+        }
+    }
+
+    // The first line must be a hello under the line cap, and the host is killed when it isn't.
+    @Test func aFirstLineThatIsntAHelloFails() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let scripts = [
+            "#!/bin/sh\necho '{\"id\":1,\"type\":\"pong\"}'\nexec /bin/sleep 60\n",
+            "#!/usr/bin/perl\n$| = 1; print 'x' x (2 * 1048576); sleep 60;\n",
+        ]
+        for (index, script) in scripts.enumerated() {
+            let runtime = try scriptHost(script, named: "host-\(index)", in: folder)
+            #expect(await ended(Task { await runtime.run() }) == .failedToStart(.badHello))
+        }
+    }
+
+    @Test func aMissingHostFailsToSpawn() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let runtime = ModuleRuntime(
+            manifest: manifest, code: moduleCode(Data("render()".utf8)),
+            hostPath: folder.appending("missing"), environment: .current, limits: .standard,
+            relay: ScreenRelay(wake: {}), clock: ManualClock(), log: { _ in })
+        #expect(await ended(Task { await runtime.run() }) == .failedToStart(.spawn(ENOENT)))
+    }
+
+    // I1, through the real spawn: a descriptor Bifrost left open on exec doesn't reach the host,
+    // or its self-test would fail and the module would never run.
+    @Test func theHostGetsNoDescriptorOfBifrost() async throws {
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines([FakeModuleHost.logLine("ran")])
+                + FakeModuleHost.exit(0))
+        defer { rig.folder.remove() }
+        let canary = open(rig.folder.appending("canary"), O_CREAT | O_RDWR, 0o600)
+        try #require(canary >= 0)
+        defer { close(canary) }
+        #expect(fcntl(canary, F_GETFD) & FD_CLOEXEC == 0)
+        #expect(await ended(rig.start()) == .crashed(.exited(0)))
+        #expect(rig.log.values.contains("ran"))
+    }
+
+    // MARK: Screen batches
+
+    @Test func aBadBatchPausesAndKillsTheHost() async throws {
+        let script = #"{"ops":[["create",1,"Script",{}]],"type":"batch"}"#
+        let rig = try Rig(afterCode: FakeModuleHost.lines([script]))
+        defer { rig.folder.remove() }
+        #expect(await ended(rig.start()) == .paused(.unknownBlock("Script")))
+        let pid = try #require(try rig.fake.pid())
+        #expect(isGone(pid))
+    }
+
+    // I3 and T1a: a decode this deep would run the actor's stack dry.
+    @Test func aDeeplyNestedLineIsRefusedBeforeDecoding() async throws {
+        let deep = String(repeating: "[", count: 100_000) + String(repeating: "]", count: 100_000)
+        let line =
+            #"{"ops":[["create",1,"Panel",{"id":"main","x":"# + deep + #"}]],"type":"batch"}"#
+        let rig = try Rig(afterCode: FakeModuleHost.lines([line]))
+        defer { rig.folder.remove() }
+        #expect(await ended(rig.start()) == .paused(.nestedTooDeep))
+    }
+
+    @Test func aLineOverTheCapPauses() async throws {
+        let rig = try Rig(
+            afterCode: FakeModuleHost.raw(
+                String(repeating: "x", count: 2 * 1_048_576), newline: false))
+        defer { rig.folder.remove() }
+        #expect(await ended(rig.start()) == .paused(.lineTooLong))
+    }
+
+    // A line that isn't JSON at all is refused like a bad batch, while JSON that isn't a reply is
+    // a host that broke the protocol.
+    @Test func aLineThatIsntAReplyEndsTheRun() async throws {
+        let cases: [(String, RuntimeEnd)] = [
+            ("not json", .paused(.notJSON)),
+            (#"{"type":"surprise"}"#, .protocolFault("bad-reply")),
+        ]
+        for (line, end) in cases {
+            let rig = try Rig(afterCode: FakeModuleHost.lines([line]))
+            defer { rig.folder.remove() }
+            #expect(await ended(rig.start()) == end)
+        }
+    }
+
+    // The clock doesn't move, so the bucket never refills: 20,000 ops go through and the next
+    // batch is refused.
+    @Test func aFloodIsCutByTheRateCap() async throws {
+        let flood =
+            #"{"ops":["#
+            + Array(repeating: #"["setText",3,"b"]"#, count: 100).joined(separator: ",")
+            + #"],"type":"batch"}"#
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines([panelBatch] + Array(repeating: flood, count: 300)))
+        defer { rig.folder.remove() }
+        #expect(await ended(rig.start()) == .paused(.tooFast))
+    }
+
+    // T1e
+    @Test func aTruncatedLastLineIsDropped() async throws {
+        let rig = try Rig(
+            afterCode: FakeModuleHost.raw(panelBatch, newline: false) + FakeModuleHost.exit(0))
+        defer { rig.folder.remove() }
+        _ = await rig.runtime.attach()
+        #expect(await ended(rig.start()) == .crashed(.exited(0)))
+        #expect(!rig.relay.hasPending)
+    }
+
+    @Test func aDetachedRuntimeKeepsItsShadow() async throws {
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines([panelBatch, FakeModuleHost.logLine("sent")]))
+        defer { rig.folder.remove() }
+        _ = await rig.runtime.attach()
+        await rig.runtime.detach()
+        let run = rig.start()
+        #expect(await waitUntil { rig.log.values.contains("sent") })
+        #expect(!rig.relay.hasPending)
+        let attach = await rig.runtime.attach()
+        #expect(attach.generation == 2)
+        #expect(attach.snapshot == CheckedBatch(ops: panelOps))
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // MARK: Calls and events
+
+    @Test func aCallGetsTheFixedRefusal() async throws {
+        let rig = try Rig(afterCode: FakeModuleHost.lines([callLine(1)]))
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        let refusal =
+            #"{"error":{"code":"not-available-yet","message":"This call isn't available in "#
+            + #"this version of Bifrost."},"id":1,"type":"result"}"#
+        #expect(await waitUntil { rig.received(refusal) })
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    @Test func thirtyTwoCallsCanWait() async throws {
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines(
+                (1...32).map(callLine) + [FakeModuleHost.logLine("sent")]),
+            router: SilentCalls())
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.log.values.contains("sent") })
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // A host never sends an id that's still waiting, or one outside the protocol's range.
+    @Test func aBadCallIDIsAFault() async throws {
+        let cases = [[callLine(1), callLine(1)], [callLine(0)], [callLine(2_147_483_648)]]
+        for lines in cases {
+            let rig = try Rig(afterCode: FakeModuleHost.lines(lines), router: SilentCalls())
+            defer { rig.folder.remove() }
+            #expect(await ended(rig.start()) == .protocolFault("bad-call-id"))
+        }
+    }
+
+    @Test func aSecondHelloIsAFault() async throws {
+        let rig = try Rig(afterCode: FakeModuleHost.lines([helloLine]))
+        defer { rig.folder.remove() }
+        #expect(await ended(rig.start()) == .protocolFault("second-hello"))
+    }
+
+    // An answer whose line the host would refuse, for its length or its depth, goes out as a
+    // call-too-large refusal instead.
+    @Test func aResultTheHostWouldRefuseIsRefusedHere() async throws {
+        var deep = WireValue.null
+        for _ in 0..<HostLimits.nesting { deep = .array([deep]) }
+        let refusal =
+            #"{"error":{"code":"call-too-large","message":"The answer to this call is too "#
+            + #"large to send to the module."},"id":1,"type":"result"}"#
+        for value in [WireValue.string(String(repeating: "a", count: 70_000)), deep] {
+            let rig = try Rig(
+                afterCode: FakeModuleHost.lines([callLine(1)]), router: FixedAnswer(value: value))
+            defer { rig.folder.remove() }
+            let run = rig.start()
+            #expect(await waitUntil { rig.received(refusal) })
+            await rig.runtime.stop()
+            #expect(await ended(run) == .stopped)
+        }
+    }
+
+    // A number that isn't finite has no JSON form, so the module hears that rather than that the
+    // answer was too large.
+    @Test func anAnswerWithNoJSONFormIsABadAnswer() async throws {
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines([callLine(1)]),
+            router: FixedAnswer(value: .number(.nan)))
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        let refusal =
+            #"{"error":{"code":"bad-answer","message":"The answer to this call couldn't be "#
+            + #"sent to the module."},"id":1,"type":"result"}"#
+        #expect(await waitUntil { rig.received(refusal) })
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // The run waits for its router, and an answer that comes once the run has ended is dropped,
+    // even while a child of the host still reads its stdin.
+    @Test func aResultAfterTheEndIsDropped() async throws {
+        let router = GatedCalls()
+        let rig = try Rig(
+            afterCode: FakeModuleHost.handOver(first: [callLine(1)], then: []), router: router)
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { router.calls.values == ["storage.get"] })
+        rig.runtime.kill()
+        router.gate.send()
+        #expect(await router.answered.wait(for: "the answer"))
+        #expect(rig.make("go"))
+        #expect(await ended(run) == .stopped)
+        #expect(rig.fake.late() == [])
+    }
+
+    @Test func aHostPastTheCallCapIsStopped() async throws {
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines((1...33).map(callLine)), router: SilentCalls())
+        defer { rig.folder.remove() }
+        #expect(await ended(rig.start()) == .protocolFault("too-many-calls"))
+    }
+
+    @Test func anEventGoesOutWithItsHandlerAndSeq() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        let event = ModuleEvent(handler: 3, value: .string("ab"), seq: 2)
+        #expect(!rig.runtime.send(event))
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        #expect(rig.runtime.send(event))
+        let line = #"{"handler":3,"seq":2,"type":"event","value":"ab"}"#
+        #expect(await waitUntil { rig.received(line) })
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+        #expect(!rig.runtime.send(event))
+    }
+
+    // RF2: a line the host would refuse would end it, so the event is dropped here instead.
+    @Test func anEventOverTheHostCapIsDropped() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        let paste = String(repeating: "a", count: 70_000)
+        #expect(!rig.runtime.send(ModuleEvent(handler: 3, value: .string(paste))))
+        var deep = WireValue.null
+        for _ in 0..<HostLimits.nesting { deep = .array([deep]) }
+        #expect(!rig.runtime.send(ModuleEvent(handler: 3, value: deep)))
+        #expect(rig.runtime.send(ModuleEvent(handler: 4, value: .null)))
+        #expect(await waitUntil { rig.received(#"{"handler":4,"type":"event","value":null}"#) })
+        #expect(try rig.fake.received().allSatisfy { !$0.contains(#""handler":3"#) })
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // A broken host can send a log line as long as a whole line, and only the host's own cap of
+    // it reaches the log, cut between two scalars.
+    @Test func aLogLineIsCutAtTheHostCap() async throws {
+        let euros = String(repeating: "\u{20AC}", count: 2_000)
+        let rig = try Rig(afterCode: FakeModuleHost.lines([FakeModuleHost.logLine(euros)]))
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { !rig.log.values.isEmpty })
+        #expect(rig.log.values == [String(repeating: "\u{20AC}", count: 1_365)])
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // The clock stands still, so three lines get through and two are dropped. A second later
+    // there's room for one more, and the count of the dropped ones goes first.
+    @Test func logLinesAreRateLimited() async throws {
+        var limits = ModuleLimits.standard
+        limits.logBurst = 3
+        limits.logPerSecond = 1
+        let burst = ["one", "two", "three", "four", "five"].map(FakeModuleHost.logLine)
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines(burst + [panelBatch])
+                + FakeModuleHost.waitForFile("go")
+                + FakeModuleHost.lines([FakeModuleHost.logLine("six")]),
+            limits: limits)
+        defer { rig.folder.remove() }
+        _ = await rig.runtime.attach()
+        let run = rig.start()
+        #expect(await waitUntil { rig.relay.hasPending })
+        #expect(rig.log.values == ["one", "two", "three"])
+        #expect(await rig.clock.waitForSleepers(1))
+        rig.clock.advance(by: .seconds(1))
+        #expect(rig.make("go"))
+        #expect(await waitUntil { rig.log.values.count == 5 })
+        let dropped = "Dropped 2 log lines because the module sent them too fast."
+        #expect(rig.log.values == ["one", "two", "three", dropped, "six"])
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // A count goes ahead of a line that gets through, but no sooner than a second after the last
+    // count, so a module that logs in a loop can't fill the log with counts. The setText batches
+    // only mark where the fake has got to.
+    @Test func theDroppedCountIsWrittenAtMostOnceASecond() async throws {
+        var limits = ModuleLimits.standard
+        limits.logBurst = 1
+        limits.logPerSecond = 4
+        let mark = #"{"ops":[["setText",3,"x"]],"type":"batch"}"#
+        let log = FakeModuleHost.logLine
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines([log("a"), log("b"), panelBatch])
+                + FakeModuleHost.waitForFile("1") + FakeModuleHost.lines([log("c"), log("d"), mark])
+                + FakeModuleHost.waitForFile("2") + FakeModuleHost.lines([log("e"), log("f"), mark])
+                + FakeModuleHost.waitForFile("3") + FakeModuleHost.lines([log("g"), mark]),
+            limits: limits)
+        defer { rig.folder.remove() }
+        _ = await rig.runtime.attach()
+        let run = rig.start()
+        let one = "Dropped 1 log line because the module sent it too fast."
+        let two = "Dropped 2 log lines because the module sent them too fast."
+        let steps: [(advance: Duration, log: [String])] = [
+            (.zero, ["a"]), (.milliseconds(250), ["a", one, "c"]),
+            (.milliseconds(250), ["a", one, "c", "e"]),
+            (.milliseconds(750), ["a", one, "c", "e", two, "g"]),
+        ]
+        for (index, step) in steps.enumerated() {
+            if index > 0 {
+                #expect(await rig.clock.waitForSleepers(1))
+                rig.clock.advance(by: step.advance)
+                #expect(rig.make("\(index)"))
+            }
+            #expect(await waitUntil { rig.relay.hasPending })
+            _ = rig.relay.take()
+            #expect(rig.log.values == step.log, "step \(index)")
+        }
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // A count still waiting when the run ends goes to the log then, ahead of the stderr tail.
+    @Test func aRunThatEndsWritesItsDroppedCount() async throws {
+        let lines = (1...500).map { FakeModuleHost.logLine("line \($0)") }
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines(lines)
+                + FakeModuleHost.crash(signal: SIGSEGV, stderr: "boom\n"))
+        defer { rig.folder.remove() }
+        #expect(await ended(rig.start()) == .crashed(.signalled(SIGSEGV)))
+        #expect(rig.log.values.count == 102)
+        let dropped = "Dropped 400 log lines because the module sent them too fast."
+        #expect(rig.log.values.suffix(2) == [dropped, "Host stderr:\nboom"])
+    }
+
+    // MARK: How a run ends
+
+    // A refused batch, a broken protocol and a start that never got going each say why in the
+    // log, with the code, so whoever wrote the module can find what went wrong. A name the module
+    // sent reaches it cleaned and cut to 64 scalars.
+    @Test func anEndLogsWhy() async throws {
+        let long = "Bad\u{202E}" + String(repeating: "x", count: 300)
+        let cut = "Bad" + String(repeating: "x", count: 61)
+        let cases: [(String, RuntimeEnd, String)] = [
+            (
+                #"{"ops":[["create",1,"Script",{}]],"type":"batch"}"#,
+                .paused(.unknownBlock("Script")),
+                "Paused because Bifrost refused a change it sent: unknown-block Script."
+            ),
+            (
+                #"{"ops":[["create",1,"\#(long)",{}]],"type":"batch"}"#,
+                .paused(.unknownBlock(cut)),
+                "Paused because Bifrost refused a change it sent: unknown-block \(cut)."
+            ),
+            (
+                #"{"type":"surprise"}"#, .protocolFault("bad-reply"),
+                "Stopped because of a protocol error: bad-reply."
+            ),
+        ]
+        for (line, end, logged) in cases {
+            let rig = try Rig(afterCode: FakeModuleHost.lines([line]))
+            defer { rig.folder.remove() }
+            #expect(await ended(rig.start()) == end)
+            #expect(rig.log.values == [logged])
+        }
+        let changed = try Rig(
+            code: ModuleCode(
+                bytes: Data("render()".utf8), sha256: ModuleCode.sha256(of: Data("old()".utf8))))
+        defer { changed.folder.remove() }
+        #expect(await ended(changed.start()) == .failedToStart(.codeChanged))
+        #expect(changed.log.values == ["Couldn't start: code-changed."])
+        let probes = SelfTestResult(fds: .closed, read: .allowed, socket: .denied, spawn: .denied)
+        #expect(
+            RuntimeEnd.failedToStart(.selfTest(probes)).logLine
+                == "Couldn't start: self-test fds=closed read=allowed socket=denied spawn=denied.")
+        for quiet in [RuntimeEnd.stopped, .crashed(.exited(1)), .overMemory(1), .hung] {
+            #expect(quiet.logLine == nil)
+        }
+    }
+
+    @Test func aCrashEndsWithItsSignal() async throws {
+        let rig = try Rig(
+            afterCode: FakeModuleHost.crash(signal: SIGSEGV, stderr: "the host fell over\n"))
+        defer { rig.folder.remove() }
+        #expect(await ended(rig.start()) == .crashed(.signalled(SIGSEGV)))
+        #expect(rig.log.values.contains { $0.contains("the host fell over") })
+    }
+
+    @Test func exitCodesMapToTheirEnds() async throws {
+        let cases: [(Int32, RuntimeEnd)] = [
+            (71, .failedToStart(.sandbox)), (74, .failedToStart(.engine)),
+            (73, .protocolFault("bad-line")), (0, .crashed(.exited(0))),
+        ]
+        for (code, end) in cases {
+            let rig = try Rig(afterCode: FakeModuleHost.exit(code))
+            defer { rig.folder.remove() }
+            #expect(await ended(rig.start()) == end, "exit \(code)")
+        }
+    }
+
+    @Test func aHostOverTheMemoryCapIsKilled() async throws {
+        var limits = ModuleLimits.standard
+        limits.footprintBytes = 48 * 1_048_576
+        let rig = try Rig(afterCode: FakeModuleHost.allocate(megabytes: 96), limits: limits)
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.log.values.contains("allocated") })
+        #expect(await rig.clock.waitForSleepers(1))
+        rig.clock.advance(by: .milliseconds(250))
+        let end = await ended(run)
+        guard case .overMemory(let footprint) = end else {
+            Issue.record("The run ended \(end)")
+            return
+        }
+        #expect(footprint > 48 * 1_048_576)
+    }
+
+    // The watchdog ticks once a second here, which is on time, so the sixth tick finds the fifth
+    // missed pong.
+    @Test func aHostThatStopsAnsweringIsKilled() async throws {
+        let rig = try Rig(answersPings: false)
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        for _ in 0..<6 {
+            #expect(await rig.clock.waitForSleepers(1))
+            rig.clock.advance(by: .seconds(1))
+        }
+        #expect(await ended(run) == .hung)
+    }
+
+    // Real hosts answer every ping, so ten seconds of ticks leave the host running. Each step
+    // waits until the fake has the ping, by when its pong is on the way.
+    @Test func answeredPingsKeepTheHostRunning() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        for id in 1...10 {
+            guard await rig.clock.waitForSleepers(1) else { break }
+            rig.clock.advance(by: .seconds(1))
+            guard await waitUntil({ rig.received(#"{"id":\#(id),"type":"ping"}"#) }) else { break }
+        }
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    @Test func stopKillsAndReapsTheHost() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        let pid = try #require(rig.runtime.pid)
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+        #expect(rig.runtime.pid == nil)
+        #expect(isGone(pid))
+    }
+
+    // Task 11 stops every module at once from the main actor, with no wait for the actors.
+    @Test func killEndsTheRunAsStopped() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        let pid = try #require(rig.runtime.pid)
+        rig.runtime.kill()
+        #expect(await ended(run) == .stopped)
+        #expect(isGone(pid))
+    }
+
+    // A stop ends stdout the same way a crash would, and it mustn't read as one: the host's stderr
+    // stays out of the log.
+    @Test func aStopLogsNoCrash() async throws {
+        let rig = try Rig(
+            afterCode: #"print STDERR "a warning from the host\n"; "#
+                + FakeModuleHost.lines([FakeModuleHost.logLine("ready")]))
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.log.values.contains("ready") })
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+        #expect(rig.log.values == ["ready"])
+    }
+
+    // The read can be waiting when the run ends, and the line that then wakes it reaches neither
+    // the router nor the screen. A child of the host keeps stdout open, so it can still send
+    // lines after the kill.
+    @Test func aLineAfterTheEndIsDropped() async throws {
+        let router = GatedCalls()
+        router.gate.send()
+        let rig = try Rig(
+            afterCode: FakeModuleHost.handOver(
+                first: [FakeModuleHost.logLine("handed over")], then: [callLine(1), panelBatch]),
+            router: router)
+        defer { rig.folder.remove() }
+        _ = await rig.runtime.attach()
+        let run = rig.start()
+        #expect(await waitUntil { rig.log.values.contains("handed over") })
+        rig.runtime.kill()
+        #expect(rig.make("go"))
+        #expect(await ended(run) == .stopped)
+        #expect(router.calls.values == [])
+        #expect(!rig.relay.hasPending)
+    }
+
+    @Test func aCancelledRunEndsStopped() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        let pid = try #require(rig.runtime.pid)
+        run.cancel()
+        #expect(await ended(run) == .stopped)
+        #expect(isGone(pid))
+        #expect(rig.log.values == [])
+    }
+}

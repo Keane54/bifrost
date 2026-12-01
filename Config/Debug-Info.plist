@@ -11,5 +11,7 @@
 	<string>$(BIFROST_RELEASES_URL)</string>
 	<key>BifrostFakeClaude</key>
 	<string>$(SRCROOT)/scripts/fake-claude/claude</string>
+	<key>BifrostModuleHost</key>
+	<string>$(SRCROOT)/.build/module-host/bifrost-module-host</string>
 </dict>
 </plist>

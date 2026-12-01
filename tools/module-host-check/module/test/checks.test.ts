@@ -1,9 +1,18 @@
-// Tests the two lines the module logs as it starts. The check app reads them from the host to prove
-// a module finds no way out: no network or process globals, and no dynamic import.
+// Tests the lines the module logs as it starts. The check app reads them from the host to prove a
+// module finds no way out (no network or process globals, no WebAssembly and no dynamic import),
+// gets the locale and time zone, and has its calls capped.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { IMPORT_PROBE, logGlobals, logImportCheck, start } from '../src/checks.ts'
+import {
+  CALLS_IN_FLIGHT,
+  IMPORT_PROBE,
+  logCallChecks,
+  logEnvironment,
+  logGlobals,
+  logImportCheck,
+  start,
+} from '../src/checks.ts'
 
 test('theGlobalsLineHoldsTheTypeOfEachGlobal', t => {
   const log = t.mock.method(console, 'log', () => {})
@@ -18,12 +27,95 @@ test('theGlobalsLineHoldsTheTypeOfEachGlobal', t => {
     'XMLHttpRequest',
     'WebSocket',
     'Worker',
+    'WebAssembly',
     'require',
     'process',
   ])
   // Node has some of these, so the line must show what's really there.
   assert.equal(globals.fetch, typeof fetch)
   assert.equal(globals.process, typeof process)
+})
+
+// The host turns WebAssembly off, so the check app expects "undefined" there. Node has it, which
+// shows the line reads the real global.
+test('globalsListsWebAssembly', t => {
+  const log = t.mock.method(console, 'log', () => {})
+  logGlobals()
+
+  const [line] = log.mock.calls[0].arguments as [string]
+  const globals = JSON.parse(line.slice('globals '.length))
+  assert.equal(globals.WebAssembly, 'object')
+})
+
+function loggedJSON(line: string, prefix: string) {
+  assert.ok(line.startsWith(prefix), line)
+  return JSON.parse(line.slice(prefix.length))
+}
+
+test('theEnvironmentLineShowsTheHourThere', t => {
+  const log = t.mock.method(console, 'log', () => {})
+  logEnvironment({ locale: 'en-GB', timeZone: 'Pacific/Auckland' })
+  logEnvironment({ locale: 'en-GB', timeZone: 'Nowhere/Else' })
+
+  const lines = log.mock.calls.map(call => call.arguments[0] as string)
+  assert.equal(lines.length, 2)
+  const environment = loggedJSON(lines[0], 'environment ')
+  // Midnight UTC on 1 January 1970 was noon in New Zealand.
+  assert.deepEqual(environment, {
+    defaultTimeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    hour: '12',
+    locale: 'en-GB',
+    timeZone: 'Pacific/Auckland',
+  })
+  assert.deepEqual(Object.keys(environment), ['defaultTimeZone', 'hour', 'locale', 'timeZone'])
+  // A zone Intl doesn't know still gives a line, with the reason in place of the hour.
+  const unknown = loggedJSON(lines[1], 'environment ')
+  assert.match(unknown.hour, /^error: /)
+  assert.equal(unknown.timeZone, 'Nowhere/Else')
+})
+
+test('theCallChecksLogTheirCodes', async t => {
+  const log = t.mock.method(console, 'log', () => {})
+  // Stands in for the host and Bifrost: the host refuses a call while its cap of calls wait for an
+  // answer, and Bifrost answers every call it gets, a moment later, with not-available-yet.
+  function stand(cap: number) {
+    const host = { calls: 0, waiting: 0, mostWaiting: 0 }
+    const refusal = () => Object.assign(new Error('Too many calls'), { code: 'too-many-calls' })
+    const call = () => {
+      host.calls += 1
+      if (host.waiting === cap) return Promise.reject(refusal())
+      host.waiting += 1
+      host.mostWaiting = Math.max(host.mostWaiting, host.waiting)
+      return new Promise((_, reject) => {
+        setTimeout(() => {
+          host.waiting -= 1
+          reject({ code: 'not-available-yet' })
+        }, 1)
+      })
+    }
+    return { host, call }
+  }
+
+  const right = stand(CALLS_IN_FLIGHT)
+  await logCallChecks(right.call)
+  // A host that caps one call too soon refuses the 32nd as well, and must not pass.
+  const tight = stand(CALLS_IN_FLIGHT - 1)
+  await logCallChecks(tight.call)
+
+  assert.deepEqual(
+    log.mock.calls.map(logged => logged.arguments),
+    [
+      ['call rejected: not-available-yet'],
+      ['call cap: too-many-calls'],
+      ['call rejected: not-available-yet'],
+      ['call cap: early 32'],
+    ],
+  )
+  // One call, then the burst of 33, which all went out before any of them was answered.
+  assert.equal(right.host.calls, 1 + CALLS_IN_FLIGHT + 1)
+  assert.equal(right.host.mostWaiting, CALLS_IN_FLIGHT)
+  assert.equal(right.host.waiting, 0)
+  assert.equal(tight.host.waiting, 0)
 })
 
 // Node can load a data: URL, so here the check has to say so. A check that always said rejected
@@ -64,11 +156,17 @@ test('theImportCheckCountsAThrowAsRejected', async t => {
 test('theFirstRenderDoesNotWaitForTheImportCheck', async t => {
   const lines: string[] = []
   t.mock.method(console, 'log', (line: string) => lines.push(line))
-  // An import that never settles stands in for a host whose loader hangs.
-  start(() => lines.push('render'), () => new Promise(() => {}))
+  // An import that never settles stands in for a host whose loader hangs, and a call that never
+  // settles for a Bifrost that doesn't answer.
+  start(() => lines.push('render'), {
+    load: () => new Promise(() => {}),
+    call: () => new Promise(() => {}),
+    environment: { locale: 'en-GB', timeZone: 'Europe/London' },
+  })
   await new Promise(resolve => setTimeout(resolve, 20))
 
-  assert.equal(lines.length, 2, JSON.stringify(lines))
+  assert.equal(lines.length, 3, JSON.stringify(lines))
   assert.ok(lines[0].startsWith('globals '), lines[0])
-  assert.equal(lines[1], 'render')
+  assert.ok(lines[1].startsWith('environment '), lines[1])
+  assert.equal(lines[2], 'render')
 })

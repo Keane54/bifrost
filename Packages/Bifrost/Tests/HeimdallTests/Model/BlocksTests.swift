@@ -1,0 +1,40 @@
+import BifrostModuleHostCore
+import Testing
+
+@testable import Heimdall
+
+// The building blocks of 1A and what each one takes.
+@Suite("Building blocks")
+struct BlocksTests {
+    @Test func everyKindHasASchema() {
+        let names: Set<String> = [
+            "Panel", "Stack", "Row", "Card", "Toolbar", "Text", "Heading", "Badge", "Stat",
+            "Button", "Segmented", "Select", "TextField", "List", "Loading", "EmptyState",
+            "ErrorLine",
+        ]
+        #expect(Set(BlockKind.allCases.map(\.rawValue)) == names)
+        for kind in BlockKind.allCases {
+            let schema = BlockSchema.of(kind, limits: .standard)
+            #expect(schema.required.isSubset(of: Set(schema.props.keys)), "\(kind)")
+        }
+        #expect(BlockSchema.of(.panel, limits: .standard).required == ["id"])
+        #expect(BlockSchema.of(.stat, limits: .standard).required == ["label", "value"])
+        #expect(BlockSchema.of(.emptyState, limits: .standard).required == ["title"])
+        #expect(BlockSchema.of(.segmented, limits: .standard).props["options"] == .options(2...8))
+        #expect(BlockSchema.of(.select, limits: .standard).props["options"] == .options(1...50))
+        let field = BlockSchema.of(.textField, limits: .standard)
+        #expect(field.props["maxLength"] == .int(1...10_000))
+        #expect(field.props["value"] == .text(max: 10_000, lines: true))
+        #expect(field.props["defaultValue"] == .text(max: 10_000, lines: true))
+        #expect(field.props["onChange"] == .handler)
+        #expect(BlockSchema.of(.text, limits: .standard).children == ChildRule.text)
+        #expect(BlockSchema.of(.stat, limits: .standard).children == ChildRule.none)
+        #expect(BlockSchema.of(.list, limits: .standard).children == ChildRule.blocks)
+    }
+
+    // A field's value goes back to the host in an event line, where every UTF-16 unit can take
+    // six bytes as a JSON escape, and the line has to fit the host's cap.
+    @Test func aFieldValueFitsTheHostLine() {
+        #expect(ModuleLimits.standard.fieldMax * 6 + 256 < HostLimits.lineBytes)
+    }
+}

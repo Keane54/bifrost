@@ -24,6 +24,12 @@ package enum GeneralRow: String, Sendable, CaseIterable {
     case introduction = "Introduction"
 }
 
+// The rows of Settings > Modules. Developer mode is the only row of its own, as the Load button
+// and the list of modules sit under its hint. The raw value is the label of the row.
+package enum ModulesRow: String, Sendable, CaseIterable {
+    case developerMode = "Developer mode"
+}
+
 // A row of the Settings panel that saves. The panel keeps the save state and the error of each
 // row, and drops them when the row goes away, for example when a search hides it
 // (docs/behaviour/settings.md, "Saving").
@@ -52,6 +58,11 @@ package struct SettingsRowID: Hashable, Sendable {
     // The row of a row of Settings > General.
     package static func general(_ row: GeneralRow) -> SettingsRowID {
         SettingsRowID(.general, .found(row.rawValue))
+    }
+
+    // The row of a row of Settings > Modules, which the search finds by its label.
+    package static func modules(_ row: ModulesRow) -> SettingsRowID {
+        SettingsRowID(.modules, .found(row.rawValue))
     }
 
     // True when the row shows. With no search (hits is nil), the rows of the active section show.

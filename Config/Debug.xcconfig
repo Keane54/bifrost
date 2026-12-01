@@ -15,8 +15,9 @@ PRODUCT_NAME = Bifrost Dev
 // Xcode adds an INFOPLIST_KEY_ setting to the Info.plist only for a key that macOS defines.
 // Thus the Sparkle key is in Config/Debug-Info.plist, and Xcode adds the generated keys to it.
 // That file also gives the debug test port the path of the fake claude of this repo
-// (BifrostFakeClaude, from SRCROOT). The bench runs only with that claude. The Release app has no
-// such key.
+// (BifrostFakeClaude, from SRCROOT). The bench runs only with that claude. It also names the module
+// host that scripts/build-module-host.sh builds (BifrostModuleHost), which Settings > Modules needs
+// to load a module from a folder. The Release app has neither key.
 INFOPLIST_FILE = Config/Debug-Info.plist
 BIFROST_APP_ICON = AppIconDev
 EXCLUDED_SOURCE_FILE_NAMES = AppIcon.icns

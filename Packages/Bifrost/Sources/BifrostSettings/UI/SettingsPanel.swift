@@ -139,8 +139,8 @@ package struct SettingsPanel: View {
 }
 
 // The rows of one section. hit is the match of the section during a search. A section that a
-// later build fills shows the later text. Live details and Skills are one search row each, so a
-// hit always shows the whole section.
+// later build fills shows the later text, as Modules does in a build with no module host. Live
+// details and Skills are one search row each, so a hit always shows the whole section.
 package struct SectionBody: View {
     let model: SettingsModel
     let section: SettingsSection
@@ -162,7 +162,7 @@ package struct SectionBody: View {
         case .reviews: ReviewsSection(model: model)
         case .updates: UpdatesSection(model: model)
         case .dailyUpdate: DailyUpdateSection(model: model)
-        case .modules: LaterSection(model: model)
+        case .modules: ModulesSection(model: model)
         }
     }
 }

@@ -126,6 +126,7 @@ private let storeSettings = """
       "accountUsage" : false,
       "animatedBackground" : true,
       "autoUpdate" : true,
+      "developerMode" : false,
       "escalationMinutes" : 10,
       "future" : {
         "list" : [
@@ -588,6 +589,7 @@ struct SettingsStoreTests {
         var fields = try #require(tree.fields, "the file is an object")
         fields["pollSeconds"] = 10
         // The settings that only this app has get their defaults.
+        fields["developerMode"] = false
         fields["reviewsAICoAuthor"] = false
         fields["reviewsFixCI"] = false
         fields["reviewsResolveConflicts"] = false

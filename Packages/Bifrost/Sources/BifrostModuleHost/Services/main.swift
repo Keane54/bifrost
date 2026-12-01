@@ -11,14 +11,20 @@ import Foundation
 // starts, and a clean fallback when the hardened runtime refuses the JIT isn't documented.
 setenv("JSC_useJIT", "0", 1)
 setenv("JSC_useWasm", "0", 1)
+// The parent starts the host with every signal back at its default, so a write to a parent that
+// stopped reading would end the host with SIGPIPE. Ignored, the write fails with EPIPE instead,
+// and HostOutput ends the host with exit 0, the same as an EOF.
+signal(SIGPIPE, SIG_IGN)
 
-guard bifrost_enter_sandbox(SandboxProfile.text) == 0 else { HostExit.sandboxFailed.end() }
+guard bifrost_enter_sandbox(SandboxProfile.text) == 0 else {
+    HostExitCode.sandboxFailed.end()
+}
 
 // The hello carries the real outcomes even when the self-test fails, so the parent can say which
 // probe got through.
 let selfTest = SelfTestProbe.run()
-HostOutput.send(.hello(selfTest))
-guard selfTest.passed else { HostExit.selfTestFailed.end() }
+HostOutput.send(.hello(protocol: HostReply.protocolVersion, selfTest: selfTest))
+guard selfTest.passed else { HostExitCode.selfTestFailed.end() }
 
 let engine = ModuleEngine()
 Thread { [engine] in LineReader.run(handingTo: engine) }.start()

@@ -30,6 +30,9 @@ public final class ShellWindow: NSObject, NSWindowDelegate, DisplayModeWindow {
     // True when the window becomes visible, false when it stops being visible: closed,
     // minimised, hidden or fully covered (the occlusion state of macOS).
     public var onVisible: ((Bool) -> Void)?
+    // True when the window is open and on screen, false once it's closed, minimised or hidden with
+    // the app. Unlike onVisible, a window that other windows cover still counts.
+    public var onShown: ((Bool) -> Void)?
     // True when the window becomes the key window, false when it stops being the key window.
     public var onKeyChange: ((Bool) -> Void)?
     // The window closes. The app detaches each chat and saves the layout. The sessions continue.
@@ -46,6 +49,7 @@ public final class ShellWindow: NSObject, NSWindowDelegate, DisplayModeWindow {
     // From the start of the full screen to its end.
     private var inFullScreen = false
     private var sentVisible: Bool?
+    private var sentShown: Bool?
     // The save of the bounds after the last move or resize. A burst of moves makes one wait.
     private let boundsSave: Debouncer
     // While the window is borderless: the task that follows the changes of the screens.
@@ -123,6 +127,7 @@ public final class ShellWindow: NSObject, NSWindowDelegate, DisplayModeWindow {
         isOpen = true
         present(window, showKind)
         sendVisibility()
+        sendShown()
         guard !shown else { return }
         shown = true
         if WindowShow.appliesSavedMode(savedMode, show: showKind) { modes.request(savedMode) }
@@ -314,14 +319,17 @@ public final class ShellWindow: NSObject, NSWindowDelegate, DisplayModeWindow {
 
     public func windowDidChangeOcclusionState(_ notification: Notification) {
         sendVisibility()
+        sendShown()
     }
 
     public func windowDidMiniaturize(_ notification: Notification) {
         send(false)
+        sendShown()
     }
 
     public func windowDidDeminiaturize(_ notification: Notification) {
         sendVisibility()
+        sendShown()
     }
 
     // A close saves the normal bounds at once.
@@ -330,11 +338,20 @@ public final class ShellWindow: NSObject, NSWindowDelegate, DisplayModeWindow {
         boundsSave.cancel()
         onBoundsChange?(normalBounds)
         send(false)
+        sendShown()
         onClose?()
     }
 
     private func sendVisibility() {
         send(window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible))
+    }
+
+    // Sends onShown only when it changes. A close clears isOpen first, so it sends false.
+    private func sendShown() {
+        let shown = isOpen && window.isVisible && !window.isMiniaturized
+        if sentShown == shown { return }
+        sentShown = shown
+        onShown?(shown)
     }
 
     // Sends a value only when it changes.

@@ -305,6 +305,9 @@ run_step resolve resolve_package
 run_step sandbox-selftest scripts/test-run-sandboxed.sh
 run_step tests --after resolve package_tests
 run_step package-release --after resolve package_release
+# The module host that Bifrost Dev's Settings > Modules runs a module in, built and signed ad hoc
+# into .build/module-host. It reuses the test step's build folder.
+run_step module-host --after resolve scripts/build-module-host.sh
 run_step build-debug xcode_build Debug "$debug_data"
 # The self-test of the release scripts. It needs the Sparkle tools that the Debug build resolves
 # into .build/spm. The test of the semantic-release config needs the pnpm packages, so CI runs it

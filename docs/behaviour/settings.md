@@ -12,12 +12,12 @@ labels (`SettingsRows.swift`), the search (`SettingsSearch`), the save tracker a
 (`SaveTracker.swift`), the slash list edits (`SlashList`) and the effects of a change
 (`SettingsEffects`). The panel that uses them is in `BifrostSettings/UI`, where `SettingsModel`
 holds the current tab, the search and the saves, `SettingsPanel` draws the panel with the shared
-rows of `SettingsRowViews.swift`, `GeneralSection`, `SlashSection`, `KeysSection`, `LiveSection`
-and `SkillsSection` draw their sections, `LiveModel` holds the state of Live details and the
-skills, and `SettingsPanels` gives the canvas its body. The shell makes the panel's model once
-the settings store opens, and hands it its links to the window and the services at that point
-(`SettingsLinks`, built by `Shell.settingsLinks`). The login
-item behind Start at login is in `BifrostSettings/Services` (`LoginItem.swift`). The rules of
+rows of `SettingsRowViews.swift`, `GeneralSection`, `SlashSection`, `KeysSection`, `LiveSection`,
+`SkillsSection` and `ModulesSection` draw their sections, `LiveModel` holds the state of Live
+details and the skills, and `SettingsPanels` gives the canvas its body. The shell makes the
+panel's model once the settings store opens, and hands it its links to the window and the
+services at that point (`SettingsLinks`, built by `Shell.settingsLinks`). The login item behind
+Start at login is in `BifrostSettings/Services` (`LoginItem.swift`). The rules of
 the key editor belong with the other key rules, in `BifrostKeyboard/Model` (`KeyEditor.swift`
 and `KeyRecording.swift`).
 
@@ -56,13 +56,13 @@ Settings has nine sections, shown as tabs in this order:
 | Daily update | The daily update reminder and the drafts Claude writes for each channel |
 | Live details | The Claude Code plugin that sends Bifrost its live session details |
 | Skills | The Bifrost skills plugin |
-| Modules | The installed modules |
+| Modules | Developer mode, which loads a module from a folder while you build it (Bifrost Dev only) |
 | Updates | Automatic updates of Bifrost |
 
-Every section works except Modules, which keeps its tab and shows "This section comes in a later
-build of Bifrost Dev." until the module system arrives (see "Still to come" at the end of this
-page), so every section is already where you'd expect it to be. This page covers General, Slash
-commands and Keys in full, and the other sections have their own pages: Reviews in
+Modules only has something to show in Bifrost Dev once its module host has been built. Any other
+build keeps the tab and shows "This section comes in a later build of Bifrost Dev." instead, so
+every section is already where you'd expect it to be. This page covers General, Slash commands,
+Keys and Modules in full, and the other sections have their own pages: Reviews in
 `docs/behaviour/reviews.md` ("Settings > Reviews"), the Daily update in
 `docs/behaviour/daily-update.md` ("Settings > Daily update"), Live details and Skills in
 `docs/behaviour/live.md` and `docs/behaviour/skills.md` ("Settings > Live details" and "Settings >
@@ -134,6 +134,9 @@ Each section offers the search a set of rows, and each row has a text:
 - A Keys row is found by the name of its action, such as "Take control", or by its key.
 - Live details and Skills are each one row made of their words: the title, the state line, the
   button labels and, for Skills, the name of each skill. So "hand-over" finds the Skills section.
+- Modules has one row, Developer mode, found by its label, and only in a build with the module
+  host. The Load button and the list of modules under it aren't searched, but they come with the
+  row while Developer mode is on.
 
 A section with no rows isn't searched at all. That's how a section that still shows the later-build
 text stays out of the results, even when you type its title, and it's also true of Live details
@@ -360,8 +363,59 @@ when a search hides that row, and that's also where the reason of a failed Reset
 Save never keeps Settings open with no error in sight. The full rules, with each reason, are in
 "Changing a key" in `docs/behaviour/keys.md`.
 
-## Still to come
+## Settings > Modules
 
-Only the Modules section is still to come. It arrives with the module system in phase 7, and
-until then its tab shows "This section comes in a later build of Bifrost Dev." in place of its
-rows.
+A module is an add-on panel that someone writes in JavaScript, and Bifrost runs each one in its own
+sandboxed process, the module host, while one of its panels is open. For now you can only load a
+module from a folder on your own Mac while you build it, and only in Bifrost Dev, so the whole
+section hangs off one switch that's off by default.
+
+The section only shows in a build that has the module host. `scripts/build-module-host.sh` builds
+it into `.build/module-host/bifrost-module-host` and signs it ad hoc, and Bifrost Dev finds it
+through the `BifrostModuleHost` key of `Config/Debug-Info.plist`, as long as that's an absolute
+path to a file it can run, not a link (`ModuleHostPath`). The Release app has no such key, and a
+Bifrost Dev whose host hasn't been built yet behaves the same way: the tab shows the later text,
+the search leaves it out, and Bifrost never opens or creates the list of modules described below.
+
+With the host there, the section is one row:
+
+- **Developer mode** is the usual check box, with the hint "Load a module from a folder on this
+  Mac while you build it. Turning this off stops those modules and unloads them." It saves straight
+  away like any other check box, and it's stored as `developerMode` in settings.json, off by
+  default.
+- While it's on, "Load from folder…" sits under the hint. It opens the system's folder picker as a
+  sheet on the window, with "Choose the folder that holds bifrost-module.json and module.js." at
+  the top and Load as its button. A folder that Bifrost won't load leaves the list as it was and
+  shows the reason under the button, in the error line's look with a close button, such as "That
+  folder has no bifrost-module.json." (the full list is `LoadRefusal` in Heimdall). The reason goes
+  when you close it, when a later load works, when Developer mode goes off or when Settings closes,
+  and cancelling the picker leaves it where it is.
+- Under that comes "No modules loaded from a folder yet.", or one row for each loaded module in
+  the order they were loaded. A row shows the module's name with its id beside it, the folder it
+  came from with your home folder shown as `~`, and Open, Reload and Remove on the right, which
+  drop under the folder when the panel's too narrow for both. Open opens every panel of the module,
+  Reload reads its folder again, and Remove takes it off the list and closes its panels. When a
+  start or a Reload can't read the module's folder, the reason shows under its row in the error
+  line's look with no close button, such as "Bifrost couldn't find this module's folder.", and it
+  stays until a later start or Reload can read the folder, or the module's removed. Bifrost also
+  looks for every module's folder each time the section shows, when Developer mode comes on and
+  when the list opens, so a folder that moves while Bifrost runs shows on its row without a start.
+  The folder text drops any character that could change how the row reads, such as a bidi
+  control.
+
+Turning Developer mode off stops every module that was loaded from a folder and closes its panels,
+but Bifrost keeps the list of folders, so they come back when you turn it on again (user decision,
+2026-11-30). The list lives in `Modules/dev-modules.json` in the support folder.
+
+Settings knows nothing about how modules run. The shell makes Heimdall's module hub with the window
+and hands the section its links (`ModulesLinks`, built by `Shell.moduleLinks`): whether there's a
+host, the rows, the folder picker and the load, Open, Reload and Remove, and the folder check. The
+shell also gives the hub Developer mode each time the settings change, and until the first time it
+does, a module panel restored at launch shows no notice, so it never says "isn't loaded" for a
+moment while the settings open. If Bifrost stops first, the hub counts Developer mode as off. A
+quit waits for the last save of the list along with the other stores, then kills every module
+host. Each line a module or its host logs reaches the Event log with the module's id in front,
+such as `ideas: ...`.
+
+What Load checks in a folder, how a module's panels run and what they say when something goes
+wrong are in `docs/behaviour/modules.md`.

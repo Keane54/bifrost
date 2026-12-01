@@ -16,7 +16,8 @@ package enum StoreEvent: Sendable, Equatable {
     // A write failed. The next save tries again.
     case saveFailed(what: String, error: FileError)
     // These keys of the file had values that the store cannot use, so they got their defaults
-    // (docs/behaviour/stores.md, settings.json). The keys are known field names.
+    // (docs/behaviour/stores.md, settings.json). The keys are known field names, or for the dev
+    // module list the entries it dropped, as modules[<index>] with the id in printable ASCII.
     case defaulted(file: String, keys: [String])
 }
 

@@ -4,6 +4,7 @@ import BifrostHealth
 import BifrostReviews
 import BifrostTestSupport
 import Foundation
+import Heimdall
 import Synchronization
 import Testing
 
@@ -42,10 +43,12 @@ private final class ShellScope {
 
     // environment: the env of the start, for example the key that asks for the Setup dialog.
     // noClaude: the PATH of the services has no claude. clock: the clock of the services.
-    // livePlugin: the plugin list of claude has Live details on (LivePluginRunner).
+    // livePlugin: the plugin list of claude has Live details on (LivePluginRunner). moduleHost:
+    // the module host of the start, which no test runs.
     init(
         environment: [String: String] = [:], noClaude: Bool = false,
-        clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false
+        clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
+        moduleHost: String? = nil
     ) async throws {
         UITestApp.prepare()
         fake = try FakeClaude()
@@ -75,7 +78,7 @@ private final class ShellScope {
         shell = Shell(
             start: Shell.Start(
                 title: "Bifrost Dev", testHome: true, headless: true, debugBuild: false,
-                environment: environment),
+                environment: environment, moduleHost: moduleHost),
             services: services, uiStore: uiStore, windowStore: windowStore,
             keys: KeyMap.defaults, menu: { _ in })
         shell.window.setPresentation = { [unowned self] in presentations.append($0) }
@@ -91,6 +94,7 @@ private final class ShellScope {
     // of the close, so the call ends after that save.
     func finish() async {
         shell.detach()
+        await shell.modules.waitForWrites()
         shell.window.window.close()
         services.stop()
         await services.usageAlertsSave?.value
@@ -151,10 +155,11 @@ private final class LivePluginRunner: CommandRunner {
 private func withShell(
     environment: [String: String] = [:], noClaude: Bool = false,
     clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
-    _ body: (ShellScope) async throws -> Void
+    moduleHost: String? = nil, _ body: (ShellScope) async throws -> Void
 ) async throws {
     let scope = try await ShellScope(
-        environment: environment, noClaude: noClaude, clock: clock, livePlugin: livePlugin)
+        environment: environment, noClaude: noClaude, clock: clock, livePlugin: livePlugin,
+        moduleHost: moduleHost)
     do {
         try await body(scope)
     } catch {
@@ -410,6 +415,63 @@ struct ShellTests {
             #expect(model.links.loginItemProblem() == nil)
             #expect(model.links.appFinder != nil)
             #expect(store.settings == BifrostSettings.Settings())
+        }
+    }
+
+    // Settings > Modules reaches the module hub through the links. With no module host the
+    // section keeps its later text. With one, a module loaded from a folder in the home shows its
+    // folder with "~" and without a hidden character while Developer mode is on, which the
+    // settings hand the hub, and the list empties when it goes off and comes back when it's on
+    // again. The host path names no file, and no panel of the module opens, so nothing starts.
+    @Test func theModuleLinksFollowTheHostAndDeveloperMode() async throws {
+        try await withShell { scope in
+            #expect(!scope.shell.settingsLinks().modules.available())
+            #expect(!scope.shell.modules.isAvailable)
+        }
+        try await withShell(moduleHost: "/nonexistent/bifrost-module-host") { scope in
+            let links = scope.shell.settingsLinks().modules
+            #expect(links.available())
+            let folder = scope.fake.home.appending(
+                path: "code/ide\u{202E}as", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let manifest = #"{"framework":1,"id":"ideas","name":"Ideas","#
+                + #""panels":[{"id":"main","title":"Ideas"}]}"#
+            try Data(manifest.utf8).write(to: folder.appending(path: "bifrost-module.json"))
+            try Data("void 0;\n".utf8).write(to: folder.appending(path: "module.js"))
+            var settings = BifrostSettings.Settings()
+            settings.developerMode = true
+            scope.shell.apply(settings)
+            #expect(await scope.shell.modules.load(folder: folder) == nil)
+            let row = DevModuleRow(id: "ideas", name: "Ideas", folder: "~/code/ideas")
+            #expect(links.rows() == [row])
+            settings.developerMode = false
+            scope.shell.apply(settings)
+            #expect(links.rows().isEmpty)
+            settings.developerMode = true
+            scope.shell.apply(settings)
+            #expect(links.rows() == [row])
+            // The section's folder check reaches the hub: a folder that's gone shows on its row.
+            try FileManager.default.removeItem(at: folder)
+            await links.checkFolders()
+            #expect(links.rows().first?.problem == "Bifrost couldn't find this module's folder.")
+            links.remove("ideas")
+            #expect(links.rows().isEmpty)
+        }
+    }
+
+    // A module panel restored at the start shows no notice while the settings open, but once the
+    // services stop before the settings store has opened, the settings that would turn Developer
+    // mode on can't come, so the panel says its module isn't loaded and stays open.
+    @Test func aModulePanelSaysNotLoadedWhenTheSettingsNeverOpen() async throws {
+        try await withShell(moduleHost: "/nonexistent/bifrost-module-host") { scope in
+            let panel = PanelID.module(id: "ideas", panel: "main")
+            scope.shell.layout.apply(.open(panel))
+            // A Reload waits for the list of modules to open, so the notice is read with it open.
+            #expect(await scope.shell.modules.reload("ideas") == .folderGone)
+            #expect(scope.shell.modules.notice(of: "ideas") == nil)
+            scope.services.stop()
+            #expect(await waitUntil { scope.shell.modules.notice(of: "ideas") == .notLoaded })
+            #expect(scope.shell.layout.layout.frame(of: panel) != nil)
         }
     }
 

@@ -67,6 +67,9 @@ public final class AppServices {
     public let sessions = SessionListModel()
     // These services exist after their step of start().
     public private(set) var settings: SettingsStore?
+    // True once the services stopped with no settings store. start() doesn't begin to open one
+    // after stop(), so whatever waits for the settings can stop waiting.
+    package private(set) var settingsWontOpen = false
     package private(set) var registry: RegistryService?
     // The session commands (New session, Stop, Resume, Resume all, Delete and Take control), on
     // the registry, after start() found claude.
@@ -410,6 +413,7 @@ public final class AppServices {
     // each job and refuses each later command, and sends nothing to a claude rm that runs.
     public func stop() {
         phase = .stopped
+        if settings == nil { settingsWontOpen = true }
         // The microphone closes at a quit.
         dictation.stopAll()
         for follow in follows { follow.cancel() }
@@ -432,6 +436,10 @@ public final class AppServices {
 
     // The files of the Daily update, in the Daily update folder of the shared home.
     package var dailyLayout: DailyLayout { DailyLayout(folder: sharedState.dailyUpdateFolder) }
+
+    // The support folder of the app, which holds the store files and the Modules folder of the
+    // modules loaded in Developer mode. A test home has its own.
+    package var supportFolder: URL { plan.settingsFile.deletingLastPathComponent() }
 
     // True when the app bounces its Dock icon for a reminder: not in a test home.
     package var bouncesDock: Bool { !plan.recordsNotifications }

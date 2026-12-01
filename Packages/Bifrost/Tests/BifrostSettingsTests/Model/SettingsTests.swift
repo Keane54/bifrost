@@ -17,6 +17,7 @@ private let defaultsJSON: JSONValue = [
     "accountUsage": false,
     "animatedBackground": true,
     "autoUpdate": true,
+    "developerMode": false,
     "escalationMinutes": 10,
     "interfaceScale": 100,
     "labels": "plain",
@@ -130,7 +131,7 @@ struct SettingsDecodeTests {
         settings.keys = ["open:key": "K"]
         settings.dailyUpdate = .defaults
         let fields = try #require(try encoded(settings).fields, "the JSON form is an object")
-        #expect(fields.count == 34)
+        #expect(fields.count == 35)
         let data = try JSONEncoder().encode(settings)
         #expect(try JSONDecoder().decode(Settings.self, from: data).unknown.values.isEmpty)
     }
@@ -308,6 +309,33 @@ struct ReviewsSettingsTests {
         let bad = stored(["reviewsResolveConflicts": "true", "reviewsFixCI": 1])
         #expect(!decodedSettings(bad).reviewsResolveConflicts && !decodedSettings(bad).reviewsFixCI)
         #expect(defaultedKeys(bad) == ["reviewsFixCI", "reviewsResolveConflicts"])
+    }
+}
+
+@Suite("Developer mode")
+struct DeveloperModeSettingTests {
+    // Developer mode is off in new settings and in a file from before it existed. A stored flag
+    // stays and saves under its own key, and anything else falls back to off and is listed.
+    @Test func developerModeIsOffByDefaultAndRoundTrips() throws {
+        #expect(!Settings().developerMode)
+        #expect(!decodedSettings(stored(["rowFlash": false])).developerMode)
+        #expect(savedField(Settings(), "developerMode") == false)
+        for flag in [true, false] {
+            let value = stored(["developerMode": .bool(flag)])
+            let settings = decodedSettings(value)
+            #expect(settings.developerMode == flag)
+            #expect(defaultedKeys(value) == [])
+            #expect(savedField(settings, "developerMode") == .bool(flag))
+            let data = try JSONEncoder().encode(settings)
+            #expect(try JSONDecoder().decode(Settings.self, from: data) == settings)
+        }
+        let bad = stored(["developerMode": "true"])
+        #expect(!decodedSettings(bad).developerMode)
+        #expect(defaultedKeys(bad) == ["developerMode"])
+        // A flag has no check, so an edit that turns it on passes as it is.
+        var on = Settings()
+        on.developerMode = true
+        #expect(try on.validated() == on)
     }
 }
 

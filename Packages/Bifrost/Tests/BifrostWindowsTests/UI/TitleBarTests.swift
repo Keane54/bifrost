@@ -114,6 +114,27 @@ struct TitleBarTests {
         #expect(open?.width == locked.map { $0.width + gained })
     }
 
+    // While the meter shows, the title still takes all the room between the meter and the
+    // buttons.
+    @Test func theTitleTakesTheRoomNextToTheMeter() throws {
+        let bar = TitleBarView()
+        let window = host(bar, width: 400)
+        defer { window.close() }
+        let settings = [panel("settings")]
+        bar.showMeter(0.5)
+        bar.update(panels: settings, active: settings[0], titles: titles, locked: false)
+        bar.layoutSubtreeIfNeeded()
+        let label = try #require(bar.titleLabel)
+        let text = bar.convert(label.alignmentRect(forFrame: label.frame), from: label.superview)
+        let meter = place(bar.meter, in: bar)
+        #expect(!bar.meter.isHidden && meter.width > 0)
+        let start = meter.maxX + TitleBarView.spacing + TitleBarView.textInset
+        #expect(abs(text.minX - start) <= 0.5)
+        let menu = place(bar.menuButton, in: bar)
+        let end = menu.minX - TitleBarView.spacing - TitleBarView.textInset
+        #expect(abs(text.maxX - end) <= 0.5)
+    }
+
     // The canvas gives each frame its panels at each change of the layout. The same panels,
     // titles and lock change no part of the title bar.
     @Test func theSameContentChangesNothing() {

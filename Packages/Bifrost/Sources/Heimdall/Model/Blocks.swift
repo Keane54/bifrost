@@ -1,0 +1,191 @@
+import BifrostModuleHostCore
+import BifrostSessions
+
+// The building blocks a module can use in 1A, by their wire names.
+package enum BlockKind: String, Sendable, CaseIterable {
+    case panel = "Panel"
+    case stack = "Stack"
+    case row = "Row"
+    case card = "Card"
+    case toolbar = "Toolbar"
+    case text = "Text"
+    case heading = "Heading"
+    case badge = "Badge"
+    case stat = "Stat"
+    case button = "Button"
+    case segmented = "Segmented"
+    case select = "Select"
+    case textField = "TextField"
+    case list = "List"
+    case loading = "Loading"
+    case emptyState = "EmptyState"
+    case errorLine = "ErrorLine"
+}
+
+// What a prop can hold.
+package enum PropType: Sendable, Equatable {
+    // A string of at most max UTF-16 units, on one line unless lines lets LF and tab in.
+    case text(max: Int, lines: Bool)
+    // A whole number in the range.
+    case int(ClosedRange<Int>)
+    case bool
+    // One of these strings.
+    case choice([String])
+    // One of ModuleIcons.names.
+    case icon
+    // An array of {"value": short, "label": short}, as many as the range allows, with no value
+    // twice.
+    case options(ClosedRange<Int>)
+    // A function of the module's, which comes as {"$fn": n}.
+    case handler
+}
+
+// What a block can hold: nothing, only text nodes, or any block but Panel.
+package enum ChildRule: Sendable, Equatable {
+    case none, text, blocks
+}
+
+// The props a block takes, the ones it can't do without, and what it can hold.
+package struct BlockSchema: Sendable, Equatable {
+    package let props: [String: PropType]
+    package let required: Set<String>
+    package let children: ChildRule
+
+    private init(_ props: [String: PropType], required: Set<String> = [], children: ChildRule) {
+        self.props = props
+        self.required = required
+        self.children = children
+    }
+
+    package static func of(_ kind: BlockKind, limits: ModuleLimits) -> BlockSchema {
+        let short = PropType.text(max: limits.shortText, lines: false)
+        let long = PropType.text(max: limits.longText, lines: true)
+        let field = PropType.text(max: limits.fieldMax, lines: true)
+        let gap = PropType.int(0...32)
+        return switch kind {
+        case .panel:
+            BlockSchema(["id": short], required: ["id"], children: .blocks)
+        case .stack:
+            BlockSchema(
+                ["gap": gap, "align": .choice(["leading", "center", "trailing"])],
+                children: .blocks)
+        case .row:
+            BlockSchema(
+                ["gap": gap, "align": .choice(["top", "center", "bottom"])], children: .blocks)
+        case .card:
+            BlockSchema(["title": short], children: .blocks)
+        case .toolbar:
+            BlockSchema([:], children: .blocks)
+        case .text:
+            BlockSchema(
+                ["tone": .choice(["normal", "dim", "strong"]), "lines": .int(1...20)],
+                children: .text)
+        case .heading:
+            BlockSchema(["level": .int(1...3)], children: .text)
+        case .badge:
+            BlockSchema(
+                ["tone": .choice(["neutral", "accent", "success", "warning", "danger"])],
+                children: .text)
+        case .stat:
+            BlockSchema(
+                ["label": short, "value": short], required: ["label", "value"], children: .none)
+        case .button:
+            BlockSchema(
+                [
+                    "label": short, "icon": .icon, "style": .choice(["primary", "plain"]),
+                    "disabled": .bool, "onPress": .handler,
+                ],
+                children: .text)
+        case .segmented:
+            BlockSchema(
+                ["options": .options(2...8), "value": short, "label": short, "onChange": .handler],
+                required: ["options"], children: .none)
+        case .select:
+            BlockSchema(
+                ["options": .options(1...50), "value": short, "label": short, "onChange": .handler],
+                required: ["options"], children: .none)
+        case .textField:
+            BlockSchema(
+                [
+                    "label": short, "placeholder": short, "defaultValue": field, "value": field,
+                    "valueSeq": .int(0...wireIDs.upperBound),
+                    "maxLength": .int(1...limits.fieldMax), "disabled": .bool,
+                    "onChange": .handler, "onSubmit": .handler,
+                ],
+                children: .none)
+        case .list:
+            BlockSchema(["gap": gap], children: .blocks)
+        case .loading:
+            BlockSchema(["label": short], children: .none)
+        case .emptyState:
+            BlockSchema(
+                ["title": short, "detail": long, "icon": .icon], required: ["title"],
+                children: .none)
+        case .errorLine:
+            BlockSchema([:], children: .text)
+        }
+    }
+}
+
+// The icons a module can name. Each is the raw value of one of Bifrost's own icons (IconName in
+// BifrostLook).
+package enum ModuleIcons {
+    package static let names: Set<String> = [
+        "check", "x", "copy", "plus", "info", "list", "eye", "activity", "gauge", "puzzle",
+        "message-square", "chevron-right",
+    ]
+}
+
+extension PropType {
+    // Checks the value of one prop of a node, where key is a name from the block's schema. A value
+    // of the wrong type or size refuses the prop, and a hidden character anywhere in it refuses
+    // the node.
+    func check(_ value: WireValue, key: String, node: NodeID, limits: ModuleLimits)
+        throws(BatchRefusal)
+    {
+        let refused = BatchRefusal.badProp(node, key)
+        switch (self, value) {
+        case (.text(let max, let lines), .string(let text)):
+            try checkText(text, max: max, lines: lines, node: node, tooLong: refused)
+        case (.int(let range), .number(let number)):
+            guard isWhole(number, in: range) else { throw refused }
+        case (.bool, .bool):
+            break
+        case (.choice(let names), .string(let name)):
+            guard names.contains(name) else { throw refused }
+        case (.icon, .string(let name)):
+            guard ModuleIcons.names.contains(name) else { throw refused }
+        case (.options(let range), .array(let items)):
+            guard range.contains(items.count) else { throw refused }
+            var seen: Set<String> = []
+            for item in items {
+                guard case .object(let fields) = item, fields.count == 2,
+                    case .string(let option)? = fields["value"],
+                    case .string(let label)? = fields["label"], seen.insert(option).inserted
+                else { throw refused }
+                for text in [option, label] {
+                    try checkText(
+                        text, max: limits.shortText, lines: false, node: node, tooLong: refused)
+                }
+            }
+        case (.handler, .object(let fields)):
+            guard fields.count == 1, case .number(let handler)? = fields["$fn"],
+                isWhole(handler, in: wireIDs)
+            else { throw refused }
+        default:
+            throw refused
+        }
+    }
+}
+
+// A string fits when it holds no more than max UTF-16 units and no character of
+// isUnsafeInText, where LF and tab are fine if lines lets them in.
+func checkText(_ text: String, max: Int, lines: Bool, node: NodeID, tooLong: BatchRefusal)
+    throws(BatchRefusal)
+{
+    guard text.utf16.count <= max else { throw tooLong }
+    for scalar in text.unicodeScalars where isUnsafeInText(scalar) {
+        if lines && (scalar == "\n" || scalar == "\t") { continue }
+        throw .hiddenCharacter(node)
+    }
+}

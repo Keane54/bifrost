@@ -8,9 +8,9 @@ purpose are listed in `docs/ports/stores/DELIBERATE-DIFFERENCES.md`.
 
 The shared file code is in `BifrostFoundation/Services` (`JSONFile`, `FileSaver` and `StoreLog`),
 and each store lives with its module: `SettingsStore` and `Settings` in `BifrostSettings`,
-`UIStateStore` and `UIState` in `BifrostLayout`, and `WindowStateStore` and `WindowState` in
-`BifrostWindows`. The registry's own file, `registry.json`, has its rules in
-`docs/behaviour/registry.md`.
+`UIStateStore` and `UIState` in `BifrostLayout`, `WindowStateStore` and `WindowState` in
+`BifrostWindows`, and `DevModuleStore` in `Heimdall`. The registry's own file, `registry.json`, has
+its rules in `docs/behaviour/registry.md`.
 
 ## The safe write
 
@@ -102,6 +102,10 @@ Two settings pick the apps of Open project and Open in terminal, which
   Zed, then the first terminal app of the installed list, and with none of them there's no
   default.
 
+Developer mode (`developerMode`) is a plain flag that's off by default. Only Bifrost Dev with its
+module host shows it, in Settings > Modules, and the modules it loads from a folder are kept apart
+from the settings, in `Modules/dev-modules.json` in the support folder.
+
 Every change to the settings is an edit, a closure that changes them, for example
 `try await store.edit { $0.rowFlash = false }`.
 
@@ -178,6 +182,25 @@ normal window, which means the window when it isn't full screen or borderless.
 - The file's origin is the top-left corner of the primary screen, with y going down, as in the
   Electron app. The shell converts the AppKit frames to and from this form, and it waits 500 ms
   after the last move or resize before it saves.
+
+## Modules/dev-modules.json
+
+This file remembers the modules loaded from a folder in Developer mode, so they come back after a
+restart and when Developer mode is turned on again (`DevModuleStore` in Heimdall). Only Bifrost Dev
+with its module host ever opens it, and `docs/behaviour/modules.md` says what a module is and how
+one loads.
+
+- It holds `version` 1 and `modules`, the list in the order the modules were loaded. Each entry has
+  the module's manifest (its id, name, framework and panels), the folder it came from and the
+  SHA-256 of the `module.js` that Load or Reload read.
+- Each entry is read on its own, so one that doesn't decode, has a manifest that Load would refuse
+  now or repeats an id goes alone, and the log names it as `modules[<index>]`, with the id when the
+  entry decoded. A file of another version opens with no modules, and one of a later version is
+  copied to `dev-modules.v<version>.backup.json` once, before the first save over it.
+- The `Modules` folder is made with the mode 0700, or set back to it, as the store opens. If that
+  fails, the list still opens but is never saved, so the file can't land in a folder that others
+  can list.
+- The list saves through one save task, as the UI state does, and a quit waits for its last save.
 
 A few Electron pieces had no place in a single native process and weren't carried over: the store
 of the main process, the IPC reads of the page, the IPC patch type (`Partial<Settings>`) and the

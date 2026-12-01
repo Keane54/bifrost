@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import BifrostModuleHostCore
@@ -33,5 +34,14 @@ struct SelfTestTests {
 
     @Test func anAllowedSpawnFails() {
         #expect(!result(spawn: .allowed).passed)
+    }
+
+    // A probe that failed for its own reasons, a missing file for one, proves nothing about the
+    // sandbox, so it counts against the host the same as a call that worked.
+    @Test func onlyARefusalCountsAsDenied() {
+        #expect(SelfTestResult.Outcome.of(failure: EPERM) == .denied)
+        #expect(SelfTestResult.Outcome.of(failure: EACCES) == .denied)
+        #expect(SelfTestResult.Outcome.of(failure: ENOENT) == .allowed)
+        #expect(SelfTestResult.Outcome.of(failure: 0) == .allowed)
     }
 }

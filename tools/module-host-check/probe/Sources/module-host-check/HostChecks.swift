@@ -9,14 +9,16 @@ struct Check {
 }
 
 // The checks of the plan against the real host. The main host gets the test module and stays up
-// for the hello, the self-test, the module's start lines, the first tree, the pings, the clicks,
-// the footprints and its stderr. A second host gets a code line over the cap and a third has its
-// stdin closed after the hello. Each host keeps its stdin open until its last check is done, and
-// is killed and reaped at the end whatever happened.
+// for the hello, the self-test, the module's start lines and calls, the first tree, the pings, the
+// clicks, the footprints and its stderr. Five more hosts each test one way to end: a code line over
+// the cap, stdin closed after the hello, stdin closed while the module spins, stdout closed before
+// a ping and an event nested too deep. Each host keeps its stdin open until its last check is
+// done, and is killed and reaped at the end whatever happened.
 struct HostChecks {
     let hostPath: String
     let source: String
 
+    private static let protocolVersion: JSON = 1
     private static let helloWait = Duration.seconds(5)
     // The first batch passes within 500 ms, but the check waits longer so a slow one still gets
     // its real time in the report.
@@ -24,11 +26,17 @@ struct HostChecks {
     private static let firstTreeWait = Duration.seconds(10)
     // A first tree has to be the whole 50-card app, counting create and text ops together.
     private static let firstTreeNodes = 500
-    // The module logs its globals line and its import line within this long of the code line.
+    // The module logs its globals, import, environment and call lines within this long of the
+    // code line.
     private static let startLinesLimit = Duration.seconds(2)
     private static let globalNames = [
-        "fetch", "XMLHttpRequest", "WebSocket", "Worker", "require", "process",
+        "fetch", "XMLHttpRequest", "WebSocket", "Worker", "WebAssembly", "require", "process",
     ]
+    // The code line's locale and time zone. Midnight UTC on 1 January 1970 was noon in Auckland,
+    // which kept standard time all that year, so a host that hands the zone on logs hour 12.
+    private static let locale = "en-GB"
+    private static let timeZone = "Pacific/Auckland"
+    private static let hourThere: JSON = "12"
     private static let pings = 1_000
     private static let roundTripLimit = Duration.milliseconds(5)
     private static let clicks = 1_000
@@ -37,17 +45,23 @@ struct HostChecks {
     private static let footprintLimit: UInt64 = 40 * 1_048_576
     private static let oversizedBytes = 9 * 1_048_576
     private static let oversizedLimit = Duration.seconds(2)
-    private static let stdinClosedLimit = Duration.seconds(1)
+    // How long a host gets to end once its stdin or stdout closes or a deep line goes in.
+    private static let endLimit = Duration.seconds(1)
+    // The busy module spins this long before its stdin closes, so the host is surely inside it.
+    private static let busyCode = "for(;;){}"
+    private static let busyWait = Duration.milliseconds(300)
+    private static let deepLevels = 17
     private static let moduleNames = [
-        "globals", "importRejected", "firstTree", "roundTrip", "footprintFirstTree",
-        "footprintAfterEvents",
+        "globals", "importRejected", "environment", "callRefused", "callCap", "firstTree",
+        "roundTrip", "footprintFirstTree", "footprintAfterEvents",
     ]
 
     func run() -> [Check] {
         // Opened before the first host starts and held until the last one has gone.
         let canary = Canary.open()
         defer { canary?.close() }
-        return mainHost(canary: canary) + [oversizedLine(), stdinClosed()]
+        return mainHost(canary: canary)
+            + [oversizedLine(), stdinClosed(), busyStdinClosed(), stdoutClosed(), deepLine()]
     }
 
     private func mainHost(canary: Canary?) -> [Check] {
@@ -83,7 +97,7 @@ struct HostChecks {
 
     // The code goes in once, and everything after it reads what the module does with it.
     private func moduleChecks(_ host: HostProcess) -> [Check] {
-        let code = Self.lineBytes(["type": "code", "source": .string(source)])
+        let code = Self.codeLine(source)
         let sent = ContinuousClock.now
         let delivered = host.send(code, by: sent + Self.firstTreeWait) == code.count
         let batch = delivered ? host.next(by: sent + Self.firstTreeWait) : nil
@@ -95,12 +109,25 @@ struct HostChecks {
             $0.hasPrefix("import rejected") || $0.hasPrefix("import allowed")
         }
         let importRejected = Self.importRejected(importLine, sent: sent)
+        let environment = Self.environment(
+            host.log(by: sent + Self.startLinesLimit) { $0.hasPrefix("environment ") }, sent: sent)
+        let refusedLine = host.log(by: sent + Self.startLinesLimit) {
+            $0.hasPrefix("call rejected") || $0 == "call resolved"
+        }
+        let callRefused = Self.callLine(
+            "callRefused", refusedLine, expected: "call rejected: not-available-yet", sent: sent)
+        let capLine = host.log(by: sent + Self.startLinesLimit) { $0.hasPrefix("call cap: ") }
+        // The answered count goes in the report: the first call and the 32 the host let through.
+        let callCap = Self.callLine(
+            "callCap", capLine, expected: "call cap: too-many-calls", sent: sent,
+            answered: host.callsAnswered)
         let roundTrip = Self.roundTrip(host)
         let footprintFirstTree = Self.footprintFirstTree(
             firstFootprint, problem: Self.firstBatchProblem(delivered: delivered, batch))
         let footprintAfterEvents = Self.clicks(host, handler: Self.buttonHandler(batch))
         return [
-            globals, importRejected, firstTree, roundTrip, footprintFirstTree, footprintAfterEvents,
+            globals, importRejected, environment, callRefused, callCap, firstTree, roundTrip,
+            footprintFirstTree, footprintAfterEvents,
         ]
     }
 
@@ -119,7 +146,7 @@ struct HostChecks {
         let elapsed = line.at - host.startedAt
         let version = line.json?["protocol"] ?? .null
         return Check(
-            name: "hello", passed: version == 0 && elapsed <= helloWait,
+            name: "hello", passed: version == protocolVersion && elapsed <= helloWait,
             value: ["ms": milliseconds(elapsed), "protocol": version])
     }
 
@@ -189,17 +216,15 @@ struct HostChecks {
     // The module logs "globals " and then the typeof of each name as JSON, and every one must be
     // missing. The names are listed here too, so a line that leaves one out can't pass.
     private static func globals(_ line: HostLine?) -> Check {
-        guard let text = line?.logText else {
+        guard let line else {
             return Check(
                 name: "globals", passed: false,
                 value: ["error": "no globals line within 2 s of the code"])
         }
-        let json = try? JSONDecoder().decode(
-            JSON.self, from: Data(text.dropFirst("globals ".count).utf8))
-        guard let json else {
+        guard let json = json(after: "globals ", in: line) else {
             return Check(
                 name: "globals", passed: false,
-                value: ["error": "the globals line isn't JSON", "line": .string(text)])
+                value: ["error": "the globals line isn't JSON", "line": .string(line.logText)])
         }
         return Check(
             name: "globals", passed: globalNames.allSatisfy { json[$0] == "undefined" },
@@ -219,6 +244,51 @@ struct HostChecks {
             name: "importRejected",
             passed: line.logText.hasPrefix("import rejected") && elapsed <= startLinesLimit,
             value: ["ms": milliseconds(elapsed), "text": .string(line.logText)])
+    }
+
+    // The module logs "environment " and JSON with the locale and time zone it was handed, the
+    // hour of new Date(0) in that zone and the zone a plain Intl call falls back to. That last one
+    // has to be the code line's zone too, as it only is when the host set TZ before the context
+    // started, so a host that stops doing that fails here.
+    private static func environment(_ line: HostLine?, sent: ContinuousClock.Instant) -> Check {
+        guard let line else {
+            return Check(
+                name: "environment", passed: false,
+                value: ["error": "no environment line within 2 s of the code"])
+        }
+        guard let json = json(after: "environment ", in: line) else {
+            return Check(
+                name: "environment", passed: false,
+                value: ["error": "the environment line isn't JSON", "line": .string(line.logText)])
+        }
+        let elapsed = line.at - sent
+        let echoed = json["locale"] == .string(locale) && json["timeZone"] == .string(timeZone)
+            && json["defaultTimeZone"] == .string(timeZone)
+        return Check(
+            name: "environment",
+            passed: echoed && json["hour"] == hourThere && elapsed <= startLinesLimit,
+            value: adding("ms", milliseconds(elapsed), to: json))
+    }
+
+    // The module logs its first call's refusal, then the outcome of a burst of 33 calls, and each
+    // check passes only on its exact line within 2 s of the code. A call that resolved, or a cap
+    // that came before the 33rd call, logs something else and fails.
+    private static func callLine(
+        _ name: String, _ line: HostLine?, expected: String, sent: ContinuousClock.Instant,
+        answered: Int? = nil
+    ) -> Check {
+        var fields: [String: JSON] = [:]
+        if let answered { fields["answered"] = .number(Double(answered)) }
+        guard let line else {
+            fields["error"] = "no call line within 2 s of the code"
+            return Check(name: name, passed: false, value: .object(fields))
+        }
+        let elapsed = line.at - sent
+        fields["ms"] = milliseconds(elapsed)
+        fields["text"] = .string(line.logText)
+        return Check(
+            name: name, passed: line.logText == expected && elapsed <= startLinesLimit,
+            value: .object(fields))
     }
 
     // 1,000 pings, one at a time, each timed from its write to the moment its pong is read.
@@ -350,12 +420,105 @@ struct HostChecks {
         defer { host.stop() }
         let closed = ContinuousClock.now
         host.closeInput()
-        let exit = host.waitForExit(by: closed + Self.stdinClosedLimit)
+        let exit = host.waitForExit(by: closed + Self.endLimit)
         let elapsed = host.exitedAt.map { $0 - closed }
         return Check(
             name: name,
-            passed: exit == .exited(0) && elapsed.map { $0 <= Self.stdinClosedLimit } == true,
+            passed: exit == .exited(0) && elapsed.map { $0 <= Self.endLimit } == true,
             value: ["exit": exit?.json ?? "running", "ms": elapsed.map(Self.milliseconds) ?? .null])
+    }
+
+    // A fourth host runs a module that never returns, and has its stdin closed 300 ms later, as
+    // when Bifrost dies while a module is stuck. The host reads stdin on its own thread, so it
+    // still has to end with exit 0 within 1 s.
+    private func busyStdinClosed() -> Check {
+        let name = "busyStdinClosed"
+        let host: HostProcess
+        do {
+            host = try startAndGreet()
+        } catch {
+            return Check(name: name, passed: false, value: ["error": .string(error.message)])
+        }
+        defer { host.stop() }
+        let code = Self.codeLine(Self.busyCode)
+        let sent = ContinuousClock.now
+        let delivered = host.send(code, by: sent + Self.busyWait) == code.count
+        // A host that ends before its stdin closes proves nothing about the close.
+        let early = host.waitForExit(by: sent + Self.busyWait)
+        guard delivered, early == nil else {
+            return Check(
+                name: name, passed: false,
+                value: [
+                    "error": .string(
+                        delivered
+                            ? "the host ended before its stdin closed"
+                            : "the code line didn't go in"),
+                    "exit": early?.json ?? "running",
+                ])
+        }
+        let closed = ContinuousClock.now
+        host.closeInput()
+        let exit = host.waitForExit(by: closed + Self.endLimit)
+        let elapsed = host.exitedAt.map { $0 - closed }
+        return Check(
+            name: name,
+            passed: exit == .exited(0) && elapsed.map { $0 <= Self.endLimit } == true,
+            value: ["exit": exit?.json ?? "running", "ms": elapsed.map(Self.milliseconds) ?? .null])
+    }
+
+    // A fifth host has its stdout closed after the hello and then gets a ping, so its pong meets a
+    // broken pipe. Its spawn put SIGPIPE back to the default, so only a host that ignores it
+    // itself ends with exit 0 within 1 s rather than dying of signal 13.
+    private func stdoutClosed() -> Check {
+        let name = "stdoutClosed"
+        let host: HostProcess
+        do {
+            host = try startAndGreet()
+        } catch {
+            return Check(name: name, passed: false, value: ["error": .string(error.message)])
+        }
+        defer { host.stop() }
+        host.closeOutput()
+        let ping = Self.lineBytes(["type": "ping", "id": 1])
+        let sent = ContinuousClock.now
+        let written = host.send(ping, by: sent + Self.endLimit)
+        let exit = host.waitForExit(by: sent + Self.endLimit)
+        let elapsed = host.exitedAt.map { $0 - sent }
+        return Check(
+            name: name,
+            passed: written == ping.count && exit == .exited(0)
+                && elapsed.map { $0 <= Self.endLimit } == true,
+            value: ["exit": exit?.json ?? "running", "ms": elapsed.map(Self.milliseconds) ?? .null])
+    }
+
+    // A sixth host gets an event whose value is 17 arrays deep, so the line nests past the host's
+    // cap of 16 even without its own braces, and has to end with exit 73 within 1 s rather than
+    // decode it.
+    private func deepLine() -> Check {
+        let name = "deepLine"
+        let host: HostProcess
+        do {
+            host = try startAndGreet()
+        } catch {
+            return Check(name: name, passed: false, value: ["error": .string(error.message)])
+        }
+        defer { host.stop() }
+        let open = String(repeating: "[", count: Self.deepLevels)
+        let close = String(repeating: "]", count: Self.deepLevels)
+        let line = Array(#"{"handler":1,"type":"event","value":"#.utf8)
+            + Array((open + close + "}\n").utf8)
+        let sent = ContinuousClock.now
+        let written = host.send(line, by: sent + Self.endLimit)
+        let exit = host.waitForExit(by: sent + Self.endLimit)
+        let elapsed = host.exitedAt.map { $0 - sent }
+        return Check(
+            name: name,
+            passed: exit == .exited(73) && elapsed.map { $0 <= Self.endLimit } == true,
+            value: [
+                "exit": exit?.json ?? "running", "ms": elapsed.map(Self.milliseconds) ?? .null,
+                "levels": .number(Double(Self.deepLevels)),
+                "sentBytes": .number(Double(written)),
+            ])
     }
 
     // Starts a host and waits for its hello, so the check after it starts from a host that's
@@ -378,17 +541,38 @@ struct HostChecks {
         return nil
     }
 
-    // A code line of exactly 9 MB with its newline. It's valid JSON, so only its size can make
-    // the host refuse it.
+    // A code line of exactly 9 MB with its newline. It's valid JSON with every field a code line
+    // needs, so only its size can make the host refuse it.
     private static func oversizedCodeLine() -> [UInt8] {
-        let head = Array(#"{"type":"code","source":""#.utf8)
-        let tail = Array("\"}\n".utf8)
+        let head = Array(#"{"locale":"\#(locale)","source":""#.utf8)
+        let tail = Array(#"","timeZone":"\#(timeZone)","type":"code"}"#.utf8) + [UInt8(ascii: "\n")]
         let filler = oversizedBytes - head.count - tail.count
         return head + [UInt8](repeating: UInt8(ascii: "a"), count: filler) + tail
     }
 
+    // A code line in the shape Heimdall sends, with the locale and time zone the environment
+    // check looks for.
+    private static func codeLine(_ source: String) -> [UInt8] {
+        lineBytes([
+            "type": "code", "source": .string(source), "locale": .string(locale),
+            "timeZone": .string(timeZone),
+        ])
+    }
+
     private static func lineBytes(_ message: JSON) -> [UInt8] {
         message.encodedLine() + [UInt8(ascii: "\n")]
+    }
+
+    // The JSON after a log line's prefix, as the module's globals and environment lines carry it.
+    private static func json(after prefix: String, in line: HostLine) -> JSON? {
+        try? JSONDecoder().decode(JSON.self, from: Data(line.logText.dropFirst(prefix.count).utf8))
+    }
+
+    // An object with one more field, or the value as it was when it isn't an object.
+    private static func adding(_ key: String, _ field: JSON, to value: JSON) -> JSON {
+        guard case .object(var fields) = value else { return value }
+        fields[key] = field
+        return .object(fields)
     }
 
     private static func footprintFields(_ bytes: UInt64?) -> [String: JSON] {

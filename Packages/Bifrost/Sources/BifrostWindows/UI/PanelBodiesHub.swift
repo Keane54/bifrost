@@ -1,10 +1,12 @@
 // The bodies and the titles of the panels of the canvas: the one PanelBodies of the canvas. It
 // joins the parts, for example the chat terminals, the Overview panels and the Settings panel
 // (SettingsPanels). The first part that gives a body for a panel makes the body of that panel.
-// Each other panel is a panel of a later phase, and it shows the text of LaterPanel. The titles
-// are the titles of panelTitle (PanelTitle) with the rows of now. The first part that gives a
-// title suffix for a panel gives the dim text after its title, for example the name of the tab
-// set of an Overview.
+// Each other panel is a panel of a later phase, and it shows the text of LaterPanel. The first
+// part that gives a title for a panel gives its title, for example a module panel's title from
+// its manifest, and every other panel takes its title from PanelTitle with the rows of now. The
+// first part that gives a title suffix for a panel gives the dim text after its title, for
+// example the name of the tab set of an Overview, and the first part that gives badges gives the
+// badges after it, for example "Dev" on a module that's in development.
 //
 // A part can come after the start (add(_:)), for example the Selected Item panel, which needs the
 // action runner of the services. Until then, a panel that waits for its part shows an empty body,
@@ -74,11 +76,15 @@ package final class PanelBodiesHub: PanelBodies {
     }
 
     package func title(for panel: PanelID) -> String {
-        PanelTitle.of(panel, rows: rows())
+        parts.lazy.compactMap { $0.title(for: panel) }.first ?? PanelTitle.of(panel, rows: rows())
     }
 
     package func titleSuffix(for panel: PanelID) -> String? {
         parts.lazy.compactMap { $0.titleSuffix(for: panel) }.first
+    }
+
+    package func titleBadges(for panel: PanelID) -> [String] {
+        parts.lazy.map { $0.titleBadges(for: panel) }.first { !$0.isEmpty } ?? []
     }
 
     package func releaseBody(for panel: PanelID) {

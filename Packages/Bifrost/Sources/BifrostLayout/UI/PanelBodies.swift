@@ -15,12 +15,16 @@ public protocol PanelBodies: AnyObject {
     // The dim text after the title in the tab and the frame, for example the name of the tab set
     // of an Overview, or nil. The default is nil.
     func titleSuffix(for panel: PanelID) -> String?
+    // The small badges after the title of the active panel, for example "Dev" on a module that's
+    // in development. The default is none.
+    func titleBadges(for panel: PanelID) -> [String]
     // The panel is in no frame now. The provider can stop the work of the body and drop it.
     func releaseBody(for panel: PanelID)
 }
 
 extension PanelBodies {
     public func titleSuffix(for panel: PanelID) -> String? { nil }
+    public func titleBadges(for panel: PanelID) -> [String] { [] }
 }
 
 // One part of the panel bodies, for example the chat terminals. The shell joins the parts into
@@ -29,12 +33,19 @@ extension PanelBodies {
 public protocol PanelBodiesPart: AnyObject {
     // The body view of the panel. The next calls give the same view until releaseBody.
     func body(for panel: PanelID) -> NSView?
+    // The title of a panel that the part makes, when the part knows it better than PanelTitle
+    // does, for example a module panel's title from its manifest. The default is nil.
+    func title(for panel: PanelID) -> String?
     // The dim text after the title of a panel that the part makes, or nil. The default is nil.
     func titleSuffix(for panel: PanelID) -> String?
+    // The badges after the title of a panel that the part makes. The default is none.
+    func titleBadges(for panel: PanelID) -> [String]
     // The panel is in no frame now.
     func releaseBody(for panel: PanelID)
 }
 
 extension PanelBodiesPart {
+    public func title(for panel: PanelID) -> String? { nil }
     public func titleSuffix(for panel: PanelID) -> String? { nil }
+    public func titleBadges(for panel: PanelID) -> [String] { [] }
 }

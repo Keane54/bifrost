@@ -11,14 +11,15 @@ import BifrostLook
 import BifrostSessions
 import BifrostSettings
 import BifrostWindows
+import Heimdall
 
 // The main window of the app and the parts that it joins: the window and its display modes, the
 // canvas and the side bar, the panel bodies (the chat terminals, the Overview panels, the Overview
 // Settings panels, the Settings panel, the Event log, the Usage HUD, the Show Info panels, the
 // Watchlist, the Reviews panel, the Service status panel, the Daily update (DailyUpdateHost),
-// Performance (PerformanceParts) and the text of a later build for each other panel), the release
-// notes dialog (ReleaseNotesHost), the window key filter and the key commands, the box alerts, the
-// session input and the two UI stores.
+// Performance (PerformanceParts), the module panels (ModulePanels) and the text of a later build
+// for each other panel), the release notes dialog (ReleaseNotesHost), the window key filter and
+// the key commands, the box alerts, the session input and the two UI stores.
 //
 // The start (docs/behaviour/shell.md, "The start order"): the delegate opens the two UI stores
 // after the one-time import of the Electron data, then makes the shell, then starts the services.
@@ -110,6 +111,15 @@ import BifrostWindows
 // A window close and a quit only detach: each chat sends SIGHUP to its attach child, and the
 // sessions continue. A closed window has no chats. A reopen makes them again.
 //
+// Modules: the shell makes Heimdall's module hub with the window, so a saved layout's module panel
+// gets its body at the start. The hub runs a module loaded from a folder only in a build with the
+// module host (Start.moduleHost, which only Bifrost Dev has) and only while Developer mode is on,
+// which apply(_:) hands it on each change of the settings, and which it hears is off if the
+// services stop before the settings open. Settings > Modules reaches the hub
+// through its links (moduleLinks()), Load from folder… asks for the folder with the system's
+// picker on the window, and the hosts' log lines reach the Event log in order. detach() kills
+// every host, so closing the shell never leaves a module process behind.
+//
 // Dictation: the chats share the dictation service of the services. The dictation key is the key of
 // the settings (Off gives none). Each chat that listens gives its voice level to the canvas, which
 // shows the green look on its frame. A window close and a quit stop each dictation and then the
@@ -147,16 +157,20 @@ public final class Shell {
         // The env of the app. With a test home, it can ask for the Setup dialog at the start
         // (SetupDialog.opensAtStart).
         let environment: [String: String]
+        // The module host that runs a module loaded from a folder, or nil in a build that has
+        // none (ModuleHostPath), where Settings > Modules keeps its later text.
+        let moduleHost: String?
 
         public init(
             title: String, testHome: Bool, headless: Bool, debugBuild: Bool,
-            environment: [String: String] = [:]
+            environment: [String: String] = [:], moduleHost: String? = nil
         ) {
             self.title = title
             self.testHome = testHome
             self.headless = headless
             self.debugBuild = debugBuild
             self.environment = environment
+            self.moduleHost = moduleHost
         }
     }
 
@@ -195,6 +209,8 @@ public final class Shell {
     let performance: PerformanceParts
     // The release notes dialog and What's new at the start.
     let releaseNotes: ReleaseNotesHost
+    // The modules loaded from a folder in Developer mode, and the bodies of their panels.
+    let modules: ModuleHub
     // The body of the Settings panel. It gets its model when the settings store opens.
     let settingsPanels = SettingsPanels()
     // The dialogs of the window, in their layer over the canvas.
@@ -230,6 +246,8 @@ public final class Shell {
     private var settingsOpen: Task<Void, Never>?
     private var liveAttach: Task<Void, Never>?
     private var versionFollow: Task<Void, Never>?
+    // The task that hands the log lines of the module hosts to the Event log.
+    private var moduleLogFollow: Task<Void, Never>?
     private var ptysAttached = false
     // False after a close of the window and before its reopen. A closed window has no chats.
     private var windowOpen = true
@@ -359,11 +377,30 @@ public final class Shell {
             clock: services.clock)
         self.performance = performance
         releaseNotes = ReleaseNotesHost(service: services.releaseNotes)
+        // The hub's frame clock follows the display of the window, which comes after the parts.
+        // Its log lines go through one stream, so they reach the Event log in order and a flood
+        // keeps only the newest.
+        weak var shellWindow: NSWindow?
+        let (moduleLines, moduleLog) = AsyncStream.makeStream(
+            of: String.self, bufferingPolicy: .bufferingNewest(256))
+        let modules = ModuleHub(
+            config: ModuleHubConfig(
+                hostPath: start.moduleHost, storeFolder: services.supportFolder),
+            developerMode: { [weak services] in
+                services?.settings?.settings.developerMode ?? false
+            },
+            open: { [layout] in layout.apply(.open($0)) },
+            close: { [layout] in layout.apply(.close($0)) }, clock: services.clock,
+            ticker: DisplayLinkTicker(window: { shellWindow }), log: { moduleLog.yield($0) })
+        self.modules = modules
+        let modulePanels = ModulePanels(
+            hub: modules,
+            style: { PanelStyle(metrics: metrics(), transparency: look.panelTransparency) })
         bodies = PanelBodiesHub(
             parts: [
                 chats, overviewPanels, OverviewSettingsPanels(model: overviews, look: look),
                 settingsPanels, eventLog, usageHUD, showInfo, watchlist, reviews, reviews.trust,
-                serviceStatus, dailyUpdate.panels, performance.panels,
+                serviceStatus, dailyUpdate.panels, performance.panels, modulePanels,
             ], look: look,
             rows: { [weak services] in services?.sessions.rows ?? [] },
             waiting: [.selectedItem])
@@ -401,6 +438,7 @@ public final class Shell {
             title: start.title, placement: placement, mode: windowStore.state.mode,
             show: WindowShow.show(testHome: start.testHome, headless: start.headless),
             content: content, clock: services.clock)
+        shellWindow = window.window
         #if DEBUG
         if WindowShow.actsAsKey(testHome: start.testHome, debugBuild: start.debugBuild) {
             window.window.actAsKeyForTestHome()
@@ -413,6 +451,10 @@ public final class Shell {
         filter = WindowKeyFilter(
             window: window.window, commands: commands, selection: selection, keys: keys)
         keyFilter = filter
+        let events = services.eventLog
+        moduleLogFollow = Task {
+            for await line in moduleLines { events.line(line) }
+        }
         wire()
         // The canvas has its size, so the start layout applies to the bounds of the area.
         layout.applyStartLayout(uiStore.state.current)
@@ -424,6 +466,7 @@ public final class Shell {
         settingsOpen?.cancel()
         liveAttach?.cancel()
         versionFollow?.cancel()
+        moduleLogFollow?.cancel()
     }
 
     // MARK: - The start
@@ -447,6 +490,13 @@ public final class Shell {
             Task { await windowStore.update(mode: mode) }
         }
         window.onVisible = { [weak self] visible in self?.visibilityChanged(visible) }
+        // A closed or minimised window may not draw, so its module panels stop taking the
+        // module's screen until it's back. A covered one keeps them, and a headless one counts as
+        // shown, as it does for the sessions.
+        window.onShown = { [weak self] shown in
+            guard let self else { return }
+            modules.setWindowShown(headless || shown)
+        }
         window.onKeyChange = { [weak self] key in self?.keyChanged(key) }
         window.onClose = { [weak self] in self?.closed() }
         alerts.showWindow = { [weak self] in self?.showForAlert() }
@@ -462,14 +512,21 @@ public final class Shell {
         motionFollow = Task { [weak self] in
             for await _ in options { self?.reduceMotionChanged() }
         }
-        // The settings of now first, then each change, until the store opens.
+        // The settings of now first, then each change, until the store opens. If the services
+        // stop before it does, it never will, so the module hub hears Developer mode is off and a
+        // restored module panel says its module isn't loaded rather than staying blank.
         let services = services
-        let opens = Observations { services.settings }
+        let opens = Observations { (services.settings, services.settingsWontOpen) }
         settingsOpen = Task { [weak self] in
-            for await store in opens {
-                guard let store else { continue }
-                self?.attachSettings(store)
-                return
+            for await (store, wontOpen) in opens {
+                if let store {
+                    self?.attachSettings(store)
+                    return
+                }
+                if wontOpen {
+                    self?.modules.setDeveloperMode(false)
+                    return
+                }
             }
         }
         // The controls when the services found claude, or none when they found no claude. Only
@@ -520,12 +577,12 @@ public final class Shell {
 
     // A quit: the normal bounds of an open window, the layout save, the close of the Reviews
     // store with its last saves, the close of the Daily update store with its last save, a
-    // settings write in flight and the save of the notified periods, for 2 s at most together
-    // (QuitWait). Then done runs. detach() comes after done. The closes of Reviews and of the
-    // Daily update start at once, so a slow step before them cannot use their time. The edit of
-    // the settings by Reviews comes before the wait for the settings writes. The save of the
-    // periods is the last one when the other waits end, so a change during those waits is in it
-    // too.
+    // settings write in flight, the last save of the modules loaded from a folder and the save
+    // of the notified periods, for 2 s at most together (QuitWait). Then done runs. detach()
+    // comes after done. The closes of Reviews and of the Daily update start at once, so a slow
+    // step before them cannot use their time. The edit of the settings by Reviews comes before
+    // the wait for the settings writes. The save of the periods is the last one when the other
+    // waits end, so a change during those waits is in it too.
     public func quit(_ done: @escaping @MainActor () -> Void) {
         let bounds = window.isOpen ? window.normalBounds : nil
         let settings = services.settings
@@ -533,20 +590,22 @@ public final class Shell {
         let dailyUpdate = dailyUpdate
         let daily = Task { await dailyUpdate.close() }
         QuitWait.run(
-            work: { [uiStore, windowStore, services] in
+            work: { [uiStore, windowStore, services, modules] in
                 if let bounds { await windowStore.update(bounds: bounds) }
                 await uiStore.saveNow()
                 await reviews?.value
                 await daily.value
                 await settings?.waitForWrites()
+                await modules.waitForWrites()
                 await services.usageAlertsSave?.value
             }, done: done)
     }
 
     // The last step of a quit: each chat stops its dictation and detaches (SIGHUP to each attach
     // child only), the dictation service stops, the live model reads and changes nothing more,
-    // the tasks of the action runner that did not end get a cancel, and the Daily update and the
-    // Performance monitor stop.
+    // the tasks of the action runner that did not end get a cancel, the Daily update and the
+    // Performance monitor stop, and every module host is killed, so no module process outlives
+    // Bifrost.
     public func detach() {
         windowOpen = false
         chats.detachAll()
@@ -555,6 +614,7 @@ public final class Shell {
         runner?.stop()
         dailyUpdate.stop()
         performance.stop()
+        modules.stopAll()
     }
 
     // The end of an update cycle of the updater (the release app only). The health log gets the
@@ -751,7 +811,8 @@ public final class Shell {
     // MARK: - The settings
 
     // The settings of the window: the canvas, the side bar, the tooltips, the panel bodies, the
-    // Row flash of the Overviews, the terminal font and the animated background.
+    // Row flash of the Overviews, the terminal font, the animated background and Developer mode,
+    // which starts or stops the modules loaded from a folder.
     public func apply(_ settings: BifrostSettings.Settings) {
         canvas.apply(CanvasSettings(settings, blur: .backdrop))
         sideBar.interfaceScale = settings.interfaceScale
@@ -771,6 +832,7 @@ public final class Shell {
             motion?.setSetting(settings.animatedBackground)
         }
         updateMotion()
+        modules.setDeveloperMode(settings.developerMode)
     }
 
     // A new key map of the settings, with the dictation key.
@@ -853,7 +915,48 @@ public final class Shell {
             dailyUpdate: DailyUpdateLinks(
                 readInventory: { [dailyUpdate] in await dailyUpdate.readInventory() },
                 unavailable: { [dailyUpdate] in dailyUpdate.unavailable },
-                openPanel: { [weak self] in self?.layout.apply(.open(.dailyUpdate)) }))
+                openPanel: { [weak self] in self?.layout.apply(.open(.dailyUpdate)) }),
+            modules: moduleLinks())
+    }
+
+    // The links of Settings > Modules to the module hub. The rows read the hub's observed list
+    // and problems, so the section follows each load, reload and removal. Each folder loses any
+    // character that could change how the row reads, then shows the home as "~".
+    private func moduleLinks() -> ModulesLinks {
+        let modules = modules
+        let home = services.home.path(percentEncoded: false)
+        return ModulesLinks(
+            available: { modules.isAvailable },
+            rows: {
+                modules.devModules.map { module in
+                    let id = module.manifest.id
+                    return DevModuleRow(
+                        id: id, name: module.manifest.name,
+                        folder: ModulesRows.shortFolder(
+                            withoutHiddenCharacters(module.folder), home: home),
+                        problem: modules.problem(of: id)?.text)
+                }
+            },
+            load: { [weak self] in
+                guard let folder = await self?.pickModuleFolder() else { return .cancelled }
+                return await modules.load(folder: folder).map { .refused($0.text) } ?? .loaded
+            },
+            open: { modules.openPanels(of: $0) }, reload: { await modules.reload($0)?.text },
+            remove: { modules.remove($0) }, checkFolders: { await modules.checkFolders() })
+    }
+
+    // The system's folder picker, as a sheet on the window, for Load from folder…. nil when the
+    // user cancels.
+    private func pickModuleFolder() async -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.message = ModulesRows.pickerMessage
+        panel.prompt = ModulesRows.pickerButton
+        guard await panel.beginSheetModal(for: window.window) == .OK else { return nil }
+        return panel.url
     }
 
     // Open the release notes dialog (Settings > Updates, and the test port).

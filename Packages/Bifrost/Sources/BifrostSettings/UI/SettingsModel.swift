@@ -27,6 +27,10 @@
 // and the slot of the last key save. So the state stays when SwiftUI makes the views of the
 // section again, for example at each change of the search.
 //
+// Settings > Modules reads the module system through its links (ModulesLinks), and keeps the
+// reason of a refused Load from folder… here (ModulesSectionState). The section and its search
+// row show only in a build with the module host.
+//
 // Settings > Live details and Settings > Skills read the state of Live details and of the skills
 // from the live model (LiveModel). The model gives the words of the two sections to the search
 // after each change (extraIndex(_:words:)), and each close of the panel lets the next open read
@@ -91,6 +95,8 @@ package struct SettingsLinks {
     // The Daily update: the read of the MCP servers, why it does not run, and the open of its
     // panel.
     package var dailyUpdate: DailyUpdateLinks
+    // The modules loaded from a folder, in a build with the module host (Settings > Modules).
+    package var modules: ModulesLinks
 
     @MainActor
     package init(
@@ -104,7 +110,7 @@ package struct SettingsLinks {
         onPanelOpen: @escaping @MainActor () -> Void = {},
         appVersion: String? = nil, reviews: ReviewsLinks = ReviewsLinks(),
         updates: UpdatesLinks = UpdatesLinks(),
-        dailyUpdate: DailyUpdateLinks = DailyUpdateLinks()
+        dailyUpdate: DailyUpdateLinks = DailyUpdateLinks(), modules: ModulesLinks = .none
     ) {
         self.confirm = confirm
         self.dialogShows = dialogShows
@@ -118,14 +124,16 @@ package struct SettingsLinks {
         self.reviews = reviews
         self.updates = updates
         self.dailyUpdate = dailyUpdate
+        self.modules = modules
     }
 }
 
 @MainActor
 @Observable
 package final class SettingsModel {
-    // The sections that show their rows. Each other section shows the later text, and the search
-    // does not look at it.
+    // The sections that show their rows in every build. Modules joins them only in a build with
+    // the module host (ModulesLinks.available). Each other section shows the later text, and the
+    // search does not look at it.
     package static let built: Set<SettingsSection> = [
         .general, .slash, .keys, .reviews, .dailyUpdate, .live, .skills, .updates,
     ]
@@ -176,6 +184,8 @@ package final class SettingsModel {
     // The state of Settings > Daily update that the settings file does not keep: the servers of
     // the last read and the proposal of the tools.
     @ObservationIgnored package let dailyUpdate = DailyUpdateSectionState()
+    // The state of Settings > Modules that the settings file does not keep: a refused load.
+    @ObservationIgnored package let modules = ModulesSectionState()
 
     // The host of the panel sets this: it ends the edit of the focused text field of the panel,
     // and the end of the edit saves the text before the call returns.
@@ -299,6 +309,7 @@ package final class SettingsModel {
         recording = nil
         keyErrorSlot = nil
         dailyUpdate.readError = nil
+        modules.loadError = nil
         searchText = ""
         queryChanged()
         wakeWaiters()
@@ -322,33 +333,38 @@ package final class SettingsModel {
 
     // MARK: - The search
 
-    // The rows of the sections that show their rows, in the order of the tabs.
+    // The rows of the sections that show their rows, in the order of the tabs. Settings >
+    // Modules shows its rows only in a build with the module host.
     package var index: [SearchSection] {
         let settings = store.settings
         let keys = KeyEditor.groups(KeyChanges(stored: settings.keys), settings.labels)
             .flatMap(\.rows)
             .map { SearchRow(id: $0.slot.text, text: $0.label, key: $0.binding) }
+        let modulesShown = links.modules.available()
         return SettingsSearch.index(
             general: GeneralSection.rows, slash: settings.slashCommands, keys: keys,
             live: extraWords[.live] ?? [], skills: extraWords[.skills] ?? [],
             updates: UpdatesSection.rows, dailyUpdate: DailyUpdateSection.rows,
-            shown: Self.built)
+            modules: modulesShown ? ModulesSection.rows : [],
+            shown: modulesShown ? Self.built.union([.modules]) : Self.built)
     }
 
     // The matches of the query, or nil with no search. Each row of the panel asks for the hits
     // in its body (isShown), so the model keeps the last search. It searches again only when the
-    // query, the settings or the words of a section changed: these are all the inputs of the
-    // search, so a kept result is the same as a new search.
+    // query, the settings, the words of a section or the module host changed: these are all the
+    // inputs of the search, so a kept result is the same as a new search.
     package var hits: [SearchHit]? {
         let (query, settings, extraWords) = (query, store.settings, extraWords)
+        let modulesShown = links.modules.available()
         if let last = lastSearch, last.query == query, last.settings == settings,
-            last.extraWords == extraWords
+            last.extraWords == extraWords, last.modulesShown == modulesShown
         {
             return last.hits
         }
         let hits = SettingsSearch.search(query, index)
         lastSearch = KeptSearch(
-            query: query, settings: settings, extraWords: extraWords, hits: hits)
+            query: query, settings: settings, extraWords: extraWords,
+            modulesShown: modulesShown, hits: hits)
         return hits
     }
 
@@ -357,6 +373,7 @@ package final class SettingsModel {
         var query: String
         var settings: Settings
         var extraWords: [SettingsSection: [String]]
+        var modulesShown: Bool
         var hits: [SearchHit]?
     }
 
@@ -623,7 +640,10 @@ package final class SettingsModel {
         if !text.isEmpty { announce(text) }
     }
 
+    // Developer mode going off also drops the reason of a refused load, which only shows while
+    // it's on.
     private func settingsChanged() {
+        if !store.settings.developerMode, modules.loadError != nil { modules.loadError = nil }
         if !rows.isEmpty { dropHiddenRows() }
     }
 

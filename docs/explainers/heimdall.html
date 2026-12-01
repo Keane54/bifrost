@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heimdall and modules</title>
+<style>
+  :root { --bg:#0a0a0a; --panel:#141414; --panel2:#1a1a1a; --edge:rgba(255,255,255,.12); --text:#d2d2d2;
+          --dim:#8a8a8a; --strong:#fff; --cyan:#8fdcec; --purple:#a78bfa; --green:#4ade80; --red:#f87171;
+          --amber:#fbbf24; --mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,sans-serif;
+         font-size:14px; line-height:1.55; padding:32px 24px 72px; overflow-x:hidden; }
+  .wrap { max-width:1080px; margin:0 auto; }
+  h1 { font-size:24px; margin:0 0 6px; color:var(--strong); }
+  h2 { font-size:17px; margin:44px 0 4px; color:var(--strong); }
+  h3 { font-size:14px; margin:0 0 4px; color:var(--strong); }
+  h2[id], h3[id], dt[id], #code-map { scroll-margin-top:16px; }
+  p { margin:0 0 10px; max-width:78ch; }
+  .sub { color:#a8a8a8; font-size:15px; max-width:80ch; margin-bottom:16px; }
+  .lead { color:#b4b4b4; margin-bottom:14px; max-width:84ch; }
+  code { font-family:var(--mono); font-size:12.5px; color:var(--cyan); overflow-wrap:anywhere; }
+  a.g { color:inherit; text-decoration:underline dotted rgba(255,255,255,.38); text-underline-offset:3px; }
+  a.g:hover { color:var(--strong); text-decoration-color:var(--cyan); }
+  .toc { margin:0 0 24px; font-size:13px; color:var(--dim); }
+  .toc ol { list-style:none; margin:4px 0 0; padding:0; display:flex; flex-wrap:wrap; gap:4px 18px; }
+  .toc a { color:var(--cyan); text-decoration:none; }
+  .toc a:hover { text-decoration:underline; }
+  .tldr { border:1px solid var(--edge); background:var(--panel); padding:16px 18px; display:grid;
+          grid-template-columns:repeat(3,1fr); gap:18px; }
+  .tldr b { display:block; color:var(--strong); margin-bottom:4px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
+  .card { border:1px solid var(--edge); background:var(--panel); padding:12px 14px; min-width:0; }
+  .card p { font-size:13px; margin:0; }
+  .card.go { border-left:3px solid var(--purple); }
+  .card.win { border-left:3px solid var(--green); }
+  .card.hit { border-left:3px solid var(--red); }
+  .layers { display:grid; grid-template-columns:1fr 56px 1.15fr 56px 1fr; margin-top:14px; }
+  .box { border:1px solid var(--edge); background:var(--panel); padding:12px 14px; min-width:0; font-size:13px; }
+  .box .where { color:var(--dim); font-size:12px; margin-bottom:8px; }
+  .box.app { border:2px solid var(--purple); } .box.app h3 { color:var(--purple); }
+  .box.cc { border:2px dashed var(--cyan); } .box.cc h3 { color:var(--cyan); }
+  .box.owner { border:2px solid var(--green); } .box.owner h3 { color:var(--green); }
+  .inner { border:1px solid var(--edge); background:#0f0f0f; padding:7px 10px; margin-top:8px; }
+  .inner .t { color:var(--strong); font-size:12px; }
+  .wall { margin-top:10px; border-top:1px solid var(--edge); padding-top:8px; color:var(--red); }
+  .arrow { display:flex; flex-direction:column; align-items:center; justify-content:center; color:var(--dim);
+           font-size:11px; text-align:center; gap:2px; padding:6px 0; }
+  .arrow b { color:var(--strong); font-size:20px; font-weight:400; }
+  .fig { border:1px solid var(--edge); background:var(--panel); margin-top:14px; overflow-x:auto; }
+  .fig svg { display:block; width:100%; min-width:700px; height:auto; }
+  .cap { color:var(--dim); font-size:12px; margin:6px 0 0; max-width:100ch; }
+  svg text { font-family:system-ui,-apple-system,sans-serif; font-size:13px; fill:var(--text);
+             paint-order:stroke; stroke:var(--panel); stroke-width:4px; stroke-linejoin:round; }
+  svg .m { font-family:var(--mono); font-size:12px; fill:var(--cyan); }
+  svg .d { fill:var(--dim); font-size:12px; }
+  svg .h { fill:var(--strong); font-weight:600; }
+  svg .rt { fill:var(--red); } svg .gt { fill:var(--green); } svg .pt { fill:var(--purple); }
+  svg .node { fill:var(--panel2); stroke:rgba(255,255,255,.25); }
+  svg .nt { fill:#0f0f0f; stroke:var(--edge); }
+  svg .pause { fill:#1f1212; stroke:var(--red); }
+  svg .life { stroke:rgba(255,255,255,.16); stroke-dasharray:4 5; }
+  svg .ln { stroke:#9a9a9a; stroke-width:1.4; fill:none; marker-end:url(#ah); }
+  svg .ln.back { stroke-dasharray:5 4; }
+  svg .ln.red { stroke:var(--red); marker-end:url(#ahr); }
+  svg .ln.cy { stroke:var(--cyan); stroke-dasharray:5 4; marker-end:url(#ahc); }
+  svg .ln.gr { stroke:var(--green); marker-end:url(#ahg); }
+  svg .bus { stroke:var(--red); stroke-width:1.4; fill:none; }
+  .scroll { overflow-x:auto; }
+  .scroll table { min-width:560px; }
+  table { border-collapse:collapse; width:100%; margin-top:12px; font-size:13px; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--edge); vertical-align:top; }
+  th { color:var(--dim); font-weight:500; font-size:12px; white-space:nowrap; }
+  .gloss { display:grid; grid-template-columns:190px 1fr; margin:12px 0 0; font-size:13px;
+           border-top:1px solid var(--edge); }
+  .gloss dt, .gloss dd { margin:0; padding:7px 10px; border-bottom:1px solid var(--edge); }
+  .gloss dt { color:var(--strong); }
+  .gloss dt:target, .gloss dt:target + dd { background:rgba(143,220,236,.08); }
+  @media (max-width:820px) {
+    body { padding:24px 16px 56px; }
+    .tldr, .grid2, .layers { grid-template-columns:1fr; }
+    .arrow { flex-direction:row; gap:8px; }
+    .arrow b { transform:rotate(90deg); }
+    .arrow br { display:none; }
+    .gloss { grid-template-columns:1fr; }
+    .gloss dt { border-bottom:0; padding-bottom:0; }
+    .gloss dd { padding-top:2px; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#9a9a9a"/></marker>
+  <marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#f87171"/></marker>
+  <marker id="ahc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#8fdcec"/></marker>
+  <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#4ade80"/></marker>
+</defs></svg>
+<div class="wrap">
+
+<h1>Heimdall and modules</h1>
+<p class="sub">A module is an add-on panel that someone writes in JavaScript. Bifrost runs each one in a
+process of its own, the module host, which a sandbox keeps away from your files, the network and other
+programs, and it draws the module's panels itself with its own building blocks, so they look and behave like
+any other panel. Heimdall is the part of Bifrost that sits in between: it starts and watches the host, checks
+everything the module asks for before it reaches the screen, and hands your clicks and typing back.</p>
+
+<nav class="toc" aria-label="Contents">On this page
+  <ol>
+    <li><a href="#picture">The big picture</a></li>
+    <li><a href="#host">Starting a host</a></li>
+    <li><a href="#runtime">The runtime</a></li>
+    <li><a href="#screen">The screen path</a></li>
+    <li><a href="#events">Events and text fields</a></li>
+    <li><a href="#wrong">When a module goes wrong</a></li>
+    <li><a href="#developer">Developer mode</a></li>
+    <li><a href="#code-map">Where the code lives</a></li>
+    <li><a href="#glossary">Glossary</a></li>
+  </ol>
+</nav>
+
+<div class="tldr">
+  <div><b>The host</b>A small program that runs one module's JavaScript in
+  <a class="g" href="#g-jsc">JavaScriptCore</a>, with the JIT and WebAssembly off, inside a
+  <a class="g" href="#g-sandbox">sandbox</a> that refuses files, the network and new processes. It talks to
+  Bifrost in JSON lines on its stdin and stdout, and it proves its sandbox works before it takes any code.</div>
+  <div><b>The runtime</b>One <a class="g" href="#g-actor">actor</a> for each running module, which starts the
+  host, checks every batch of screen changes against its <a class="g" href="#g-shadow">shadow tree</a>, keeps
+  an eye on the host's memory and pings, and kills the host the moment anything goes wrong.</div>
+  <div><b>The screen</b>Checked batches reach a <a class="g" href="#g-mirror">mirror tree</a> on the
+  <a class="g" href="#g-mainactor">main actor</a> at most once a frame, and Bifrost's
+  <a class="g" href="#g-block">building block</a> views draw it. Clicks and typing go back to the module as
+  events for the <a class="g" href="#g-handler">handler IDs</a> it gave its blocks.</div>
+</div>
+
+<h2 id="picture">The big picture</h2>
+<p class="lead">A module never runs inside Bifrost. Its code only ever reaches its own host, and the only things
+that come back are lines Heimdall reads and checks, so a module that floods, hangs or crashes costs that module
+and nothing else. Each part below has one job, and the parts only talk through lines with caps on them.</p>
+
+<div class="layers">
+  <div class="box app">
+    <h3>Bifrost Dev</h3>
+    <div class="where">the window, on the main actor</div>
+    <div class="inner"><div class="t">Settings &gt; Modules</div>Developer mode, Load from folder&hellip; and the
+    list of loaded modules</div>
+    <div class="inner"><div class="t">ModuleHub</div>one session for each module with a panel open: starts,
+    stops, notices</div>
+    <div class="inner"><div class="t">The panels</div>the mirror tree and the building block views that draw
+    it</div>
+  </div>
+  <div class="arrow"><b>&harr;</b>checked batches in,<br>events out</div>
+  <div class="box owner">
+    <h3>Heimdall's runtime</h3>
+    <div class="where">one ModuleRuntime actor for each run</div>
+    <div class="inner"><div class="t">The reader</div>every line the host writes: batches, pongs, log lines
+    and calls</div>
+    <div class="inner"><div class="t">The shadow tree</div>checks each batch whole before any of it reaches
+    the screen</div>
+    <div class="inner"><div class="t">The writer and the watchdog</div>the outbox into stdin, and the memory
+    and ping checks</div>
+  </div>
+  <div class="arrow"><b>&harr;</b>JSON lines<br>on three pipes</div>
+  <div class="box cc">
+    <h3>bifrost-module-host</h3>
+    <div class="where">its own process, one for each running module</div>
+    <div class="inner"><div class="t">The line reader</div>on its own thread, so an end of stdin always ends
+    the host</div>
+    <div class="inner"><div class="t">JavaScriptCore</div>no JIT, no WebAssembly, and only a few globals</div>
+    <div class="inner"><div class="t">module.js</div>draws by sending ops, and asks Bifrost through
+    calls</div>
+    <div class="wall">No files, no network, no processes, an empty environment</div>
+  </div>
+</div>
+<p class="cap">Only Bifrost Dev with its host built can run a module, and only while
+<a class="g" href="#g-devmode">Developer mode</a> is on. The Release app has no host and no module UI.</p>
+
+<h2 id="host">Starting a host</h2>
+<p class="lead">Every start of a module is a fresh host. Heimdall reads <code>module.js</code> again and checks it
+against the SHA-256 that Load recorded, then starts <code>bifrost-module-host</code> with nothing of Bifrost's
+own: no environment, the folder <code>/</code>, every signal back at its default with an empty mask, the utility
+QoS class, and only its three pipes, as every other descriptor closes. That's <code>CleanSpawn</code>, a
+<a class="g" href="#g-spawn">posix_spawn</a> start, because Foundation's <code>Process</code> can't reset the
+signals.</p>
+
+<div class="fig">
+<svg viewBox="0 0 1000 400" role="img" aria-label="The lines between Heimdall and a new host, from the spawn to the first batch">
+  <text x="120" y="28" class="h">Heimdall (ModuleRuntime)</text>
+  <text x="700" y="28" class="h">bifrost-module-host</text>
+  <line class="life" x1="200" y1="40" x2="200" y2="390"/>
+  <line class="life" x1="780" y1="40" x2="780" y2="390"/>
+  <line class="ln" x1="200" y1="64" x2="776" y2="64"/>
+  <text x="250" y="56" class="d">posix_spawn: empty environment, folder /, signals at their defaults, 3 pipes</text>
+  <rect class="nt" x="600" y="80" width="360" height="104" rx="4"/>
+  <text x="614" y="102">1. turn the JIT and WebAssembly off</text>
+  <text x="614" y="124">2. sandbox_init with Bifrost's own profile</text>
+  <text x="614" y="146">3. self-test: other fds, a file read,</text>
+  <text x="634" y="166">a TCP connect and a process start</text>
+  <line class="ln" x1="780" y1="208" x2="204" y2="208"/>
+  <text x="300" y="200" class="m">{"protocol":1,"selfTest":{...},"type":"hello"}</text>
+  <text x="214" y="228" class="d">within 5 s, protocol 1, every probe refused, or the module never runs</text>
+  <line class="ln" x1="200" y1="256" x2="776" y2="256"/>
+  <text x="250" y="248" class="m">{"locale":"en-GB","source":"...","timeZone":"...","type":"code"}</text>
+  <rect class="nt" x="600" y="270" width="360" height="62" rx="4"/>
+  <text x="614" y="292">set TZ, start the context, add the globals,</text>
+  <text x="614" y="312">then run module.js</text>
+  <line class="ln gr" x1="780" y1="352" x2="204" y2="352"/>
+  <text x="300" y="344" class="m">{"ops":[...],"type":"batch"}  log  call  pong</text>
+  <line class="ln cy" x1="200" y1="378" x2="776" y2="378"/>
+  <text x="300" y="372" class="m">ping  event  result</text>
+</svg>
+</div>
+<p class="cap">The host keeps to this order: the JIT and WebAssembly go off before anything starts
+JavaScriptCore, the sandbox goes on before any input is read, and the <a class="g" href="#g-selftest">self-test</a>
+proves the sandbox works before the <a class="g" href="#g-hello">hello</a> goes out. A host whose self-test fails
+still says hello with the real outcomes, so Bifrost knows which probe got through, and then it exits.</p>
+
+<div class="grid2">
+  <div class="card go"><h3>The code line</h3><p>The code goes to the host once, as one line of up to 8 MiB that
+  also carries your locale and time zone, because the host has an empty environment and its sandbox keeps
+  preferences out. The host sets <code>TZ</code> before its context starts, so dates come out in your time,
+  and gives the module both on a frozen <code>__bifrostEnvironment</code>. After that, a line to the host can
+  be at most 64 KiB and a line from it at most 1 MiB.</p></div>
+  <div class="card go"><h3>The globals</h3><p>The module gets <code>setTimeout</code>,
+  <code>clearTimeout</code>, <code>queueMicrotask</code>, a <code>console</code> that sends log lines,
+  <code>__bifrostSend</code> for its screen changes and <code>__bifrostCall</code> for calls to Bifrost, which
+  every call answers with <code>not-available-yet</code> for now. There's no <code>fetch</code>, no
+  <code>WebSocket</code>, no workers, no WebAssembly, no module loader and no Node globals.</p></div>
+  <div class="card win"><h3>The host always ends</h3><p>The host reads stdin on a thread of its own and
+  queues each line for the module, up to 1,024 of them, so it never waits on the JavaScript. When Bifrost closes
+  its end, or dies, the read sees the end and the host exits at once, even while the module spins in a
+  loop.</p></div>
+  <div class="card hit"><h3>Lines it won't take</h3><p>A line that's too long, nested more than 16 deep, isn't
+  JSON, has a type the host doesn't know or is a second code line ends the host with exit 73, and so does a
+  queue that's full. Heimdall checks its own lines against the same caps first, so only a host that's gone
+  wrong ever meets one.</p></div>
+</div>
+
+<div class="scroll"><table>
+  <tr><th>Host exit</th><th>Meaning</th><th>What the panel says</th></tr>
+  <tr><td>0</td><td>stdin closed</td><td>Nothing after a stop. Otherwise Heimdall hadn't closed stdin, so
+  the module stopped unexpectedly</td></tr>
+  <tr><td>71</td><td>The sandbox didn't turn on</td><td>Bifrost couldn't start this module safely</td></tr>
+  <tr><td>72</td><td>The self-test found a way out</td><td>Bifrost couldn't start this module safely</td></tr>
+  <tr><td>73</td><td>A line the host won't take</td><td>This module stopped unexpectedly</td></tr>
+  <tr><td>74</td><td>No JavaScriptCore context</td><td>This module couldn't start</td></tr>
+</table></div>
+
+<h2 id="runtime">The runtime</h2>
+<p class="lead">Each run of a module is one <code>ModuleRuntime</code>, an <a class="g" href="#g-actor">actor</a>
+that owns the host from its spawn to its reap. Once the hello has passed and the code has gone, the reader, the
+writer, the <a class="g" href="#g-watchdog">watchdog</a> and any calls all run in one task group, so whatever
+ends the run kills the host, the host's end closes its stdout, the reader stops, and the rest of the group is
+cancelled and waited for before the host is reaped.</p>
+
+<div class="grid2">
+  <div class="card go"><h3>The reader</h3><p>It takes the host's lines one at a time, up to 1 MiB, and
+  checks the nesting on the raw bytes before any decode, as the decoder recurses once a level and an actor runs
+  on a small stack. A batch goes to the screen path, a pong to the watchdog, a log line to the Event log at a
+  capped rate, and a call to its own child task. A second hello is the host breaking the protocol.</p></div>
+  <div class="card go"><h3>The writer</h3><p>Every line to the host after the code, an event, a ping or a
+  call's result, goes through one <a class="g" href="#g-outbox">outbox</a> of 64 lines, and one pump writes
+  them into stdin in order. When the host stops reading, the pipe fills and the pump waits, a full outbox turns
+  events and pings away and a result waits for room, so Bifrost never holds more than that.</p></div>
+  <div class="card go"><h3>The watchdog</h3><p>About every 250 ms the watchdog reads the host's footprint, the
+  memory figure Activity Monitor shows, and kills the host over 256 MB, since macOS has no memory cap of its own
+  for a process. Every second it sends a ping, and five missed pongs in a row kill a host that stopped
+  responding. A tick that comes more than two pings late means the Mac slept or
+  <a class="g" href="#g-appnap">App Nap</a> held Bifrost's timers, so the count starts again rather than blame
+  the module.</p></div>
+  <div class="card go"><h3>The first end wins</h3><p>How the run ended is kept under one lock with the
+  channel, so a stop, the watchdog, a refused batch or a quit can each end it, and only the first counts.
+  <code>kill()</code> and <code>send(_:)</code> work from any thread without waiting for the actor, and a kill
+  that comes while the host is still spawning lands as soon as the spawn is done.</p></div>
+</div>
+
+<h2 id="screen">The screen path</h2>
+<p class="lead">A module describes its screen as a tree of nodes and sends changes to it in
+<a class="g" href="#g-batch">batches</a> of ops: create a block or a text node, put a child in a parent, remove
+it, update props, set text, hide or show. Heimdall keeps its own copy of that tree, the
+<a class="g" href="#g-shadow">shadow tree</a>, and every batch has to pass it before any of the batch reaches
+the screen.</p>
+
+<div class="fig">
+<svg viewBox="0 0 1000 330" role="img" aria-label="A batch goes from module.js through the reader, the caps and the shadow tree to the relay, then the frame clock, the mirror tree and the views">
+  <text x="10" y="24" class="d">in the host</text>
+  <text x="210" y="24" class="d">Heimdall's runtime, an actor</text>
+  <text x="840" y="24" class="d">between the two</text>
+  <rect class="node" x="10" y="36" width="160" height="94" rx="4"/>
+  <text x="24" y="62" class="h">module.js</text>
+  <text x="24" y="84" class="d">its renderer sends</text>
+  <text x="24" y="104" class="m">__bifrostSend(ops)</text>
+  <line class="ln" x1="170" y1="83" x2="206" y2="83"/>
+  <rect class="node" x="208" y="36" width="180" height="94" rx="4"/>
+  <text x="222" y="62" class="h">The reader</text>
+  <text x="222" y="84" class="d">a line up to 1 MiB,</text>
+  <text x="222" y="104" class="d">16 deep, then decode</text>
+  <line class="ln" x1="388" y1="83" x2="418" y2="83"/>
+  <rect class="node" x="420" y="36" width="180" height="94" rx="4"/>
+  <text x="434" y="62" class="h">The caps</text>
+  <text x="434" y="84" class="d">20,000 ops a batch,</text>
+  <text x="434" y="104" class="d">and the rate bucket</text>
+  <line class="ln" x1="600" y1="83" x2="630" y2="83"/>
+  <rect class="node" x="632" y="36" width="180" height="94" rx="4"/>
+  <text x="646" y="62" class="h">The shadow tree</text>
+  <text x="646" y="84" class="d">the whole batch, or</text>
+  <text x="646" y="104" class="d">none of it</text>
+  <line class="ln gr" x1="812" y1="83" x2="838" y2="83"/>
+  <rect class="node" x="840" y="36" width="150" height="94" rx="4"/>
+  <text x="854" y="62" class="h">The relay</text>
+  <text x="854" y="84" class="d">holds checked</text>
+  <text x="854" y="104" class="d">batches for a frame</text>
+  <path class="bus" d="M298,130 V156 M510,130 V156 M722,130 V156 M90,156 H722"/>
+  <line class="ln red" x1="90" y1="156" x2="90" y2="196"/>
+  <rect class="pause" x="10" y="198" width="180" height="94" rx="4"/>
+  <text x="24" y="224" class="h rt">Pause</text>
+  <text x="24" y="246" class="d">kill the host, keep the</text>
+  <text x="24" y="266" class="d">last good tree on screen</text>
+  <text x="420" y="188" class="d">on the main actor</text>
+  <line class="ln" x1="915" y1="130" x2="915" y2="196"/>
+  <rect class="node" x="840" y="198" width="150" height="94" rx="4"/>
+  <text x="854" y="224" class="h">Frame clock</text>
+  <text x="854" y="246" class="d">at most once</text>
+  <text x="854" y="266" class="d">a frame</text>
+  <line class="ln" x1="840" y1="245" x2="814" y2="245"/>
+  <rect class="node" x="632" y="198" width="180" height="94" rx="4"/>
+  <text x="646" y="224" class="h">The mirror tree</text>
+  <text x="646" y="246" class="d">one observable object</text>
+  <text x="646" y="266" class="d">for each node</text>
+  <line class="ln" x1="632" y1="245" x2="602" y2="245"/>
+  <rect class="node" x="420" y="198" width="180" height="94" rx="4"/>
+  <text x="434" y="224" class="h">Block views</text>
+  <text x="434" y="246" class="d">redraw only the nodes</text>
+  <text x="434" y="266" class="d">that changed</text>
+  <text x="210" y="316" class="d">A line that's too long, too deep or not JSON pauses the module as well.</text>
+</svg>
+</div>
+
+<div class="grid2">
+  <div class="card win"><h3>What the shadow tree checks</h3><p>Every op is checked on the tree itself: its
+  shape and IDs, a block name Bifrost knows, each prop against the block's schema, the children a block can
+  hold, text caps and hidden characters, the cap of 5,000 nodes and a depth of 24. The root only takes
+  <code>Panel</code> nodes, each drawing one of the manifest's panels once, and a batch that leaves a node made
+  but never placed is refused. Each change logs its undo as it goes, so a refused batch rolls back to exactly
+  the tree before it, and a batch costs what its ops cost rather than the size of the tree.</p></div>
+  <div class="card hit"><h3>Why a pause means a restart</h3><p>A refused batch leaves the module's own tree and
+  the shadow tree out of step, so every later batch would be refused too. Instead Heimdall kills the host,
+  leaves the last good tree on screen, dimmed and with its events off, and shows Resume, which starts a fresh
+  host that draws itself again from nothing.</p></div>
+</div>
+
+<h3 style="margin-top:22px">From the relay to the views</h3>
+<p>The runtime posts each checked batch to its <a class="g" href="#g-relay">screen relay</a>, which only wakes
+the <a class="g" href="#g-frameclock">frame clock</a> when it goes from empty to holding something, so a burst of
+batches asks for one frame. The frame clock runs on the window's display link only while a batch waits, and
+applies everything waiting to the module's <a class="g" href="#g-mirror">mirror tree</a> in one go. Each node of
+the mirror is its own observable object, and an op only ever touches the nodes it names, so SwiftUI redraws just
+the views that read them. A <code>List</code> block builds only the rows in view.</p>
+
+<p>A module only sends its screen while one of its panels shows. Once none does, because they're in minimised
+frames or back tabs of stacks, or Bifrost's window is closed, minimised or hidden with the app, the runtime
+<a class="g" href="#g-attach">detaches</a> from the screen, though the shadow tree still takes every batch, and a
+panel that shows again attaches with a snapshot: the ops that build the shadow tree as it is now. A window that's
+only covered keeps its panels attached, so the relay keeps its waiting batches to 2 MiB of the lines they came
+in. Past that it drops them, and the next frame attaches again for a snapshot, so memory can't grow while no
+frame comes.
+Each attach has a <a class="g" href="#g-generation">generation</a>, and the frame clock applies only the batches
+of the mirror's own generation, drops older ones that the snapshot already holds, and keeps newer ones waiting
+until the mirror resets to them. A new run gets a new relay as well, so nothing of the old run can land on the
+new tree.</p>
+
+<h2 id="events">Events and text fields</h2>
+<p class="lead">A module's function props come over the wire as <code>{"$fn": n}</code>, and the mirror node keeps
+that <a class="g" href="#g-handler">handler ID</a>. A click or a choice makes a <code>ModuleEvent</code> with the
+handler and a value, and the view hands it through the hub to the runtime's <code>send(_:)</code>, which
+encodes the line, checks it against the host's cap and offers it to the outbox, all without a hop onto the
+actor, so events reach the module in the order they happened.</p>
+
+<div class="grid2">
+  <div class="card go"><h3>What goes back</h3><p>A Button's <code>onPress</code> sends no value, a Segmented or
+  Select's <code>onChange</code> sends the option's value, and a TextField sends its text with
+  <code>onChange</code> and, on Return, <code>onSubmit</code>. A Segmented or Select only moves once the module
+  sends its new value, so the screen always shows what the module holds.</p></div>
+  <div class="card hit"><h3>What doesn't</h3><p>Under a notice nothing goes at all, and the blocks are off, so a
+  field gives up the focus. An event that can't go, because the outbox is full or its line would be over the
+  host's 64 KiB, is dropped rather than end the host.</p></div>
+</div>
+
+<h3 style="margin-top:22px">Text fields</h3>
+<p>Typing makes a round trip through the module, which could easily lose a key press or swap two. So a field owns
+its text while it has the focus: each edit goes out with the next number of the field's
+<a class="g" href="#g-seq">seq</a>, the module's renderer echoes the last seq it saw as <code>valueSeq</code>
+with any <code>value</code> it sends, and Bifrost only applies a value that has caught up with the typing.</p>
+
+<div class="scroll"><table>
+  <tr><th>What happens</th><th>The field shows</th><th>Why</th></tr>
+  <tr><td>You type <code>a</code>, then <code>b</code></td><td><code>ab</code></td><td>Two edits go out, seq 1
+  and seq 2</td></tr>
+  <tr><td>The module's answer to the first edit arrives: <code>a</code> with valueSeq 1</td><td><code>ab</code></td>
+  <td>1 is older than the last edit typed, so the value is dropped</td></tr>
+  <tr><td>Its answer to the second arrives: <code>ab</code> with valueSeq 2</td><td><code>ab</code></td><td>It has
+  caught up, so it goes in</td></tr>
+  <tr><td>The field loses the focus, and the module sets <code>xyz</code></td><td><code>xyz</code></td><td>A field
+  without the focus takes any value at once</td></tr>
+</table></div>
+<p class="cap">While an <a class="g" href="#g-ime">input method is composing</a>, nothing goes either way: the
+edit waits until the composition ends, and so does a value from the module, which then gets its check again. A
+field never holds more than its <code>maxLength</code>, and Undo works on the field's own history, with the module
+hearing about the text it puts back like any other edit.</p>
+
+<h2 id="wrong">When a module goes wrong</h2>
+<p class="lead">Every way a run can end, other than a stop, shows as a notice across the top of the module's
+panels, with the button that would help. What the module last drew stays underneath, dimmed and with its events
+off.</p>
+
+<div class="scroll"><table>
+  <tr><th>The run ended</th><th>The notice</th><th>Button</th></tr>
+  <tr><td>A batch was refused</td><td>This module was paused because it sent more changes than Bifrost
+  allows.</td><td>Resume</td></tr>
+  <tr><td>A second pause within 2 minutes of a Resume</td><td>This module was stopped because it kept sending
+  more changes than Bifrost allows. Close its panel and open it again to restart it.</td><td>None</td></tr>
+  <tr><td>The host crashed, exited by itself or broke the protocol</td><td>This module stopped
+  unexpectedly.</td><td>Reload</td></tr>
+  <tr><td>The footprint went over 256 MB</td><td>This module was stopped because it used too much
+  memory.</td><td>Reload</td></tr>
+  <tr><td>Five pongs missed</td><td>This module stopped responding, so Bifrost stopped it.</td><td>Reload</td></tr>
+  <tr><td><code>module.js</code> changed since Load</td><td>This module's code has changed since it was
+  loaded.</td><td>Reload</td></tr>
+  <tr><td>The sandbox or the self-test failed</td><td>Bifrost couldn't start this module safely, so it didn't
+  run it.</td><td>Reload</td></tr>
+  <tr><td>Any other failed start</td><td>This module couldn't start.</td><td>Reload</td></tr>
+</table></div>
+<p class="cap">Two more notices come from the hub rather than a run: "This module isn't loaded. Load it again from
+Settings &gt; Modules." for a panel whose module isn't in the list or while Developer mode is off, and "Bifrost
+couldn't find this module's folder." when a start finds the folder gone. <code>docs/behaviour/modules.md</code>
+has every cap.</p>
+
+<h2 id="developer">Developer mode</h2>
+<p class="lead">For now a module can only come from a folder on your own Mac while you build it, in Bifrost Dev,
+behind <a class="g" href="#g-devmode">Developer mode</a> in Settings &gt; Modules, which is off by default.</p>
+<div class="grid2">
+  <div class="card go"><h3>Load from folder</h3><p>Load reads <code>bifrost-module.json</code> and
+  <code>module.js</code> from one open folder, with a cap on each, checks the manifest and that the code is
+  UTF-8 and not empty, and records the code's SHA-256. Nothing in the folder ever runs inside Bifrost. The list
+  of loaded modules lives in <code>Modules/dev-modules.json</code>, and every start checks the code against the
+  recorded hash again, so a rebuilt module needs a Reload.</p></div>
+  <div class="card go"><h3>On and off</h3><p>Turning Developer mode off stops every module and closes its
+  panels, but keeps the list, so the modules come back when it's turned on again. A module runs while any of its
+  panels is open and stops when the last one closes, and Bifrost kills every host as it quits, once its last
+  saves are done.</p></div>
+</div>
+<p>The host for Bifrost Dev comes from <code>scripts/build-module-host.sh</code>, which builds it into
+<code>.build/module-host</code> and signs it ad hoc with the hardened runtime. Bifrost Dev finds it through the
+<code>BifrostModuleHost</code> key of its Info.plist as it starts. The check app in
+<code>tools/module-host-check</code> runs the real host the same way Heimdall does and proves the sandbox, the
+protocol and the caps on it, as the test sandbox can't start a host of its own.</p>
+
+<h2 id="code-map">Where the code lives</h2>
+<div class="scroll"><table>
+  <tr><th>Piece</th><th>Files</th></tr>
+  <tr><td>The host program</td><td><code>BifrostModuleHost/Services/main.swift</code>,
+  <code>LineReader.swift</code>, <code>ModuleEngine.swift</code>, <code>SelfTestProbe.swift</code>,
+  <code>HostOutput.swift</code>, and the <code>sandbox_init</code> shim in
+  <code>BifrostModuleHostSandbox</code></td></tr>
+  <tr><td>The protocol, the profile and the caps they share</td><td><code>BifrostModuleHostCore/Model/HostProtocol.swift</code>,
+  <code>SandboxProfile.swift</code>, <code>SelfTest.swift</code>, <code>HostExitCode.swift</code>,
+  <code>JSONNesting.swift</code></td></tr>
+  <tr><td>The spawn and the channel</td><td><code>BifrostFoundation/Services/CleanSpawn.swift</code>,
+  <code>ProcessChannel.swift</code></td></tr>
+  <tr><td>The runtime</td><td><code>Heimdall/Services/ModuleRuntime.swift</code>, <code>Watchdog.swift</code>,
+  <code>ScreenRelay.swift</code>, <code>CallRouter.swift</code>, <code>ModuleCode.swift</code></td></tr>
+  <tr><td>The rules</td><td><code>Heimdall/Model/ShadowTree.swift</code>, <code>ScreenOp.swift</code>,
+  <code>Blocks.swift</code>, <code>ModuleLimits.swift</code>, <code>RateBucket.swift</code>,
+  <code>FieldValueRule.swift</code>, <code>FieldText.swift</code>, <code>ModuleManifest.swift</code>,
+  <code>ModuleNotice.swift</code></td></tr>
+  <tr><td>The screen</td><td><code>Heimdall/UI/FrameClock.swift</code>, <code>MirrorTree.swift</code>,
+  <code>ModulePanels.swift</code>, <code>ModulePanelView.swift</code> and the blocks in
+  <code>Heimdall/UI/Blocks</code></td></tr>
+  <tr><td>Loading and the list</td><td><code>Heimdall/Services/DevFolder.swift</code>,
+  <code>DevModuleStore.swift</code>, <code>Heimdall/UI/ModuleHub.swift</code></td></tr>
+  <tr><td>The wiring</td><td><code>BifrostApp/UI/Shell.swift</code>,
+  <code>BifrostApp/Services/ModuleHostPath.swift</code>,
+  <code>BifrostSettings/UI/ModulesSection.swift</code></td></tr>
+  <tr><td>The check app and the test module</td><td><code>tools/module-host-check</code>,
+  <code>scripts/module-host-check/build.sh</code></td></tr>
+  <tr><td>The rules in words</td><td><code>docs/behaviour/modules.md</code>,
+  <code>docs/behaviour/settings.md</code> (Settings &gt; Modules), <code>docs/behaviour/process.md</code> (the
+  channel)</td></tr>
+</table></div>
+
+<h2 id="glossary">Glossary</h2>
+<dl class="gloss">
+  <dt id="g-actor">Actor</dt><dd>A Swift type whose state only one task can touch at a time. Each running module
+  has one, <code>ModuleRuntime</code>, so its work never runs on the main actor.</dd>
+  <dt id="g-appnap">App Nap</dt><dd>The macOS feature that slows the timers of an app you can't see, to save
+  power. A sleeping Mac does the same to every timer.</dd>
+  <dt id="g-attach">Attach and detach</dt><dd>Whether a running module sends its screen to Bifrost. A panel that
+  shows attaches and gets a snapshot of the shadow tree, and the module detaches once none of its panels
+  shows.</dd>
+  <dt id="g-batch">Batch</dt><dd>One line from the host with a list of ops that change the module's tree. Heimdall
+  takes a batch whole or not at all.</dd>
+  <dt id="g-block">Building block</dt><dd>One of the kinds of node Bifrost can draw for a module, such as
+  <code>Card</code>, <code>Button</code> or <code>TextField</code>, each with its own props and its own
+  view.</dd>
+  <dt id="g-devmode">Developer mode</dt><dd>The switch in Settings &gt; Modules, off by default, that lets Bifrost
+  Dev load a module from a folder and run it.</dd>
+  <dt id="g-frameclock">Frame clock</dt><dd><code>FrameClock</code>, which applies the batches waiting in every
+  module's relay to its mirror tree at most once a frame, and only runs while a batch waits.</dd>
+  <dt id="g-generation">Generation</dt><dd>The number of an attach. A mirror tree only takes batches sent under
+  its own, so a batch the snapshot already holds can't be applied twice.</dd>
+  <dt id="g-handler">Handler ID</dt><dd>The number a module gives one of its functions, such as a button's
+  <code>onPress</code>. An event names it, and the module looks the function up.</dd>
+  <dt id="g-hello">Hello</dt><dd>The host's first line, with its protocol version and the self-test's
+  outcomes.</dd>
+  <dt id="g-ime">Input method composing</dt><dd>When an input method, such as the one for Japanese, shows text
+  you're still building with an underline. It isn't your text until you confirm it.</dd>
+  <dt id="g-jsc">JavaScriptCore</dt><dd>The JavaScript engine that comes with macOS. The host runs it with the
+  JIT and WebAssembly turned off.</dd>
+  <dt id="g-mainactor">Main actor</dt><dd>The Swift concurrency name for the main thread, where the window and
+  all its state live.</dd>
+  <dt id="g-mirror">Mirror tree</dt><dd><code>MirrorTree</code>, the main actor's copy of a module's tree, made of
+  observable nodes that the building block views draw.</dd>
+  <dt id="g-outbox">Outbox</dt><dd>The queue of up to 64 lines waiting to go into the host's stdin, in
+  order.</dd>
+  <dt id="g-spawn">posix_spawn</dt><dd>The system call that starts a program, with attributes for its signals,
+  its descriptors and its QoS class that Foundation's <code>Process</code> doesn't offer.</dd>
+  <dt id="g-relay">Screen relay</dt><dd><code>ScreenRelay</code>, which carries checked batches from a runtime to
+  the main actor, with the generation each was sent under.</dd>
+  <dt id="g-sandbox">Sandbox</dt><dd>The deny-by-default profile the host gives <code>sandbox_init</code> before it
+  reads anything. It lets the host read the system's frameworks and time zone data, and nothing else of
+  yours.</dd>
+  <dt id="g-selftest">Self-test</dt><dd>The four probes the host runs once its sandbox is on: any descriptor
+  past the three pipes, a read of <code>/etc/passwd</code>, a TCP connect and a process start. Only a clear
+  refusal of each counts as a pass.</dd>
+  <dt id="g-seq">Seq and valueSeq</dt><dd>The number of a text field's last edit, sent with each change, and the
+  number the module echoes back with a value, which tells Bifrost whether the value has caught up with your
+  typing.</dd>
+  <dt id="g-shadow">Shadow tree</dt><dd><code>ShadowTree</code>, Heimdall's own copy of a module's tree in the
+  runtime. Every batch is checked against it before the screen sees any of it.</dd>
+  <dt id="g-watchdog">Watchdog</dt><dd><code>Watchdog</code>, which reads a host's memory and pings it, and asks
+  the runtime to kill a host that uses too much or stops answering.</dd>
+</dl>
+
+</div>
+</body>
+</html>

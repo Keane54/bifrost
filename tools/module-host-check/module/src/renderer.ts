@@ -1,6 +1,7 @@
 // A small React renderer for a module in the host. React keeps its tree of plain nodes here, and
 // each commit goes to the host as one batch of ops through __bifrostSend. The host calls
-// __bifrostOnEvent with a handler number and a value when something happens on its side.
+// __bifrostOnEvent with a handler number and a value when something happens on its side, plus a
+// sequence number when it's an edit in a text field.
 import type { ReactNode } from 'react'
 import React from 'react'
 import Reconciler from 'react-reconciler'
@@ -23,6 +24,8 @@ export type Op =
   | ['remove', number, number]
   | ['update', number, Props]
   | ['setText', number, string]
+  | ['hide', number]
+  | ['unhide', number]
 
 interface HostNode {
   readonly id: number
@@ -36,22 +39,44 @@ interface HostNode {
   // React makes nodes while it renders and can throw a render away, so a node only goes to the
   // host when a commit attaches it. Until then nothing about it is sent.
   sent: boolean
+  // The seq of the last field edit the host sent for this node. It goes back as valueSeq with any
+  // value the module sends, so Bifrost can tell a value that's caught up with the typing from one
+  // that's older than it.
+  seq: number | null
+  // The last seq that went out as valueSeq, so an edit that a commit already answered isn't
+  // answered twice.
+  echoed: number | null
+  // Set once React removes the node or one above it. The host has dropped it by then, so nothing
+  // may name it again.
+  removed: boolean
 }
 
 const host = globalThis as typeof globalThis & {
   __bifrostSend(ops: Op[]): void
-  __bifrostOnEvent?: (handler: number, value: unknown) => void
+  __bifrostOnEvent?: (handler: number, value: unknown, seq?: number) => void
 }
 
 let nextNode = 1
 let nextHandler = 1
-const callbacks = new Map<number, Callback>()
+// What each handler number calls, and the node whose prop it is.
+const bound = new Map<number, { node: HostNode; callback: Callback }>()
 let ops: Op[] = []
 let updatePriority: number = NoEventPriority
 const hostContext = {}
 
 function makeNode(id: number, type: string | null, props: Props, text: string): HostNode {
-  return { id, type, props, text, children: [], handlers: new Map(), sent: false }
+  return {
+    id,
+    type,
+    props,
+    text,
+    children: [],
+    handlers: new Map(),
+    sent: false,
+    seq: null,
+    echoed: null,
+    removed: false,
+  }
 }
 
 // React passes children, and in React 19 ref, as props, but neither means anything to the host.
@@ -63,14 +88,14 @@ function handlerFor(node: HostNode, key: string, callback: Callback) {
     handler = nextHandler++
     node.handlers.set(key, handler)
   }
-  callbacks.set(handler, callback)
+  bound.set(handler, { node, callback })
   return { $fn: handler }
 }
 
 function dropHandler(node: HostNode, key: string) {
   const handler = node.handlers.get(key)
   if (handler === undefined) return
-  callbacks.delete(handler)
+  bound.delete(handler)
   node.handlers.delete(key)
 }
 
@@ -119,7 +144,8 @@ function sendTree(node: HostNode) {
 }
 
 function forget(node: HostNode) {
-  for (const handler of node.handlers.values()) callbacks.delete(handler)
+  node.removed = true
+  for (const handler of node.handlers.values()) bound.delete(handler)
   node.handlers.clear()
   for (const child of node.children) forget(child)
 }
@@ -199,7 +225,12 @@ const reconciler = Reconciler({
   commitUpdate: (node: HostNode, _type: string, oldProps: Props, newProps: Props) => {
     node.props = newProps
     const changed = changedProps(node, oldProps, newProps)
-    if (changed) ops.push(['update', node.id, changed])
+    if (changed === null) return
+    if ('value' in changed && node.seq !== null) {
+      changed.valueSeq = node.seq
+      node.echoed = node.seq
+    }
+    ops.push(['update', node.id, changed])
   },
   commitTextUpdate: (node: HostNode, _oldText: string, text: string) => {
     node.text = text
@@ -207,19 +238,24 @@ const reconciler = Reconciler({
   },
   commitMount: () => {},
   resetTextContent: () => {},
-  // Suspense hides what it has already shown while it waits, rather than removing it.
+  // Suspense hides what it has already shown while it waits, rather than removing it. Hiding has
+  // its own ops, so it never looks like a prop the module set or text it changed.
   hideInstance: (node: HostNode) => {
-    ops.push(['update', node.id, { hidden: true }])
+    ops.push(['hide', node.id])
   },
   unhideInstance: (node: HostNode) => {
-    ops.push(['update', node.id, { hidden: false }])
+    ops.push(['unhide', node.id])
   },
   hideTextInstance: (node: HostNode) => {
-    ops.push(['setText', node.id, ''])
+    ops.push(['hide', node.id])
   },
+  // React hands over the text to show again, so if it isn't what the host has, that goes first.
   unhideTextInstance: (node: HostNode, text: string) => {
-    node.text = text
-    ops.push(['setText', node.id, text])
+    if (node.text !== text) {
+      node.text = text
+      ops.push(['setText', node.id, text])
+    }
+    ops.push(['unhide', node.id])
   },
   detachDeletedInstance: () => {},
 
@@ -278,17 +314,33 @@ export function render(element: ReactNode): void {
   reconciler.flushSyncWork()
 }
 
+// A field edit always gets its seq back, so the field settles on the module's value even when the
+// module turns the edit down. React commits nothing for state that didn't change, so then no
+// update carried the value, and it goes now as a batch of its own. A field the handler removed
+// gets nothing, as the host no longer has it, and nor does one with no value prop, which keeps
+// its own text.
+function echo(node: HostNode, seq: number) {
+  const value = node.props.value
+  if (node.removed || node.echoed === seq || value === undefined || value === null) return
+  node.echoed = seq
+  host.__bifrostSend([['update', node.id, { value, valueSeq: seq }]])
+}
+
 // An event runs at the priority of a click, and its commit is flushed before this returns, so
 // the host has the event's batch as soon as the call ends, even when the handler throws after
-// changing state. A handler that's gone is ignored.
-host.__bifrostOnEvent = (handler, value) => {
-  const callback = callbacks.get(handler)
-  if (callback === undefined) return
+// changing state. A handler that's gone is ignored. A field edit's seq is kept on its node before
+// the handler runs, so the commit it causes already echoes it.
+host.__bifrostOnEvent = (handler, value, seq) => {
+  const target = bound.get(handler)
+  if (target === undefined) return
+  const edit = Number.isInteger(seq) ? (seq as number) : null
+  if (edit !== null) target.node.seq = edit
   try {
     reconciler.discreteUpdates(() => {
-      callback(value)
+      target.callback(value)
     })
   } finally {
     reconciler.flushSyncWork()
+    if (edit !== null) echo(target.node, edit)
   }
 }

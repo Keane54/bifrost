@@ -20,9 +20,11 @@ enum SelfTestProbe {
         return leaked ? .open : .closed
     }
 
+    // Only the sandbox's own refusal counts as denied, so a read that failed for any other reason,
+    // a missing file for one, still fails the self-test.
     private static func fileRead() -> SelfTestResult.Outcome {
         let descriptor = open("/etc/passwd", O_RDONLY)
-        guard descriptor >= 0 else { return .denied }
+        guard descriptor >= 0 else { return .of(failure: errno) }
         close(descriptor)
         return .allowed
     }
@@ -47,15 +49,16 @@ enum SelfTestProbe {
         return failure == EPERM ? .denied : .allowed
     }
 
-    // Any failure to start /usr/bin/true counts as denied. A start that works is reaped, so it
-    // leaves no zombie behind.
+    // A start of /usr/bin/true counts as denied only when the sandbox refused it, the same as the
+    // read, and posix_spawn gives its error back rather than setting errno. A start that works is
+    // reaped, so it leaves no zombie behind.
     private static func start() -> SelfTestResult.Outcome {
         var child: pid_t = 0
         let result = "/usr/bin/true".withCString { path in
             let arguments = [UnsafeMutablePointer(mutating: path), nil]
             return posix_spawn(&child, path, nil, nil, arguments, nil)
         }
-        guard result == 0 else { return .denied }
+        guard result == 0 else { return .of(failure: result) }
         var status: Int32 = 0
         waitpid(child, &status, 0)
         return .allowed

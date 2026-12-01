@@ -159,10 +159,10 @@ struct ChoiceEdgeTests {
     @Test(
         "a stored flag keeps true and false and refuses other values",
         arguments: [
-            "accountUsage", "animatedBackground", "autoUpdate", "notifications", "redBoxSound",
-            "reviewsAICoAuthor", "reviewsAutoFix", "reviewsFixCI", "reviewsResolveConflicts",
-            "reviewsSignedCommits", "reviewsTeamRequests", "reviewsWatch", "rowFlash", "setupDone",
-            "startAtLogin",
+            "accountUsage", "animatedBackground", "autoUpdate", "developerMode", "notifications",
+            "redBoxSound", "reviewsAICoAuthor", "reviewsAutoFix", "reviewsFixCI",
+            "reviewsResolveConflicts", "reviewsSignedCommits", "reviewsTeamRequests",
+            "reviewsWatch", "rowFlash", "setupDone", "startAtLogin",
         ])
     func flag(key: String) {
         for flag in [true, false] {
@@ -180,7 +180,8 @@ struct ChoiceEdgeTests {
     @Test func anEditSetsEachFlagToTrueAndFalse() throws {
         let flags: [(String, WritableKeyPath<Settings, Bool>)] = [
             ("accountUsage", \.accountUsage), ("animatedBackground", \.animatedBackground),
-            ("autoUpdate", \.autoUpdate), ("notifications", \.notifications),
+            ("autoUpdate", \.autoUpdate), ("developerMode", \.developerMode),
+            ("notifications", \.notifications),
             ("redBoxSound", \.redBoxSound), ("reviewsAICoAuthor", \.reviewsAICoAuthor),
             ("reviewsAutoFix", \.reviewsAutoFix),
             ("reviewsFixCI", \.reviewsFixCI),

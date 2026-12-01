@@ -54,6 +54,19 @@ let package = Package(
     ],
     targets: [
         module("BifrostFoundation"),
+        // The module host's message types, sandbox profile and self-test rule. It uses no other
+        // module, because the host links nothing but Foundation and JavaScriptCore, and it sits up
+        // here so Heimdall can use it.
+        module("BifrostModuleHostCore"),
+        // sandbox.h is in no Swift module and sandbox_init is deprecated, so the host makes that
+        // one call through this small C target.
+        .target(name: "BifrostModuleHostSandbox"),
+        // The module host, one process for each running module, which runs the module's
+        // JavaScript in its own sandbox and talks JSON lines with its parent.
+        .executableTarget(
+            name: "BifrostModuleHost",
+            dependencies: ["BifrostModuleHostCore", "BifrostModuleHostSandbox"],
+            swiftSettings: features),
         module("BifrostLayout", ["BifrostFoundation"]),
         .target(
             name: "BifrostLook",
@@ -82,6 +95,15 @@ let package = Package(
             [
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostSessions",
             ]),
+        // Heimdall runs add-on modules: it starts each one's host, checks every change the module
+        // sends against its own copy of the tree, and draws the module's panels with Bifrost's
+        // building blocks.
+        module(
+            "Heimdall",
+            [
+                "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
+                "BifrostSessions", "BifrostModuleHostCore",
+            ]),
         // The Settings panel opens and closes in the layout. Settings > Live details and
         // Settings > Skills use the controls of BifrostLive.
         module(
@@ -106,27 +128,16 @@ let package = Package(
                 "BifrostChat", "BifrostDailyUpdate",
             ]),
         // The app module joins the features: the services of the app, the shell of the window,
-        // the start and the debug test port and bench.
+        // the start and the debug test port and bench. The shell runs Heimdall's module hub and
+        // hands Settings > Modules its links, so Settings itself never uses Heimdall.
         module(
             "BifrostApp",
             [
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostLive", "BifrostReviews", "BifrostSettings",
                 "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostHealth",
-                "BifrostDailyUpdate", .product(name: "SwiftTerm", package: "SwiftTerm"),
+                "BifrostDailyUpdate", "Heimdall", .product(name: "SwiftTerm", package: "SwiftTerm"),
             ]),
-        // The module host's message types, sandbox profile and self-test rule. It uses none of the
-        // modules above, because the host links nothing but Foundation and JavaScriptCore.
-        module("BifrostModuleHostCore"),
-        // sandbox.h is in no Swift module and sandbox_init is deprecated, so the host makes that
-        // one call through this small C target.
-        .target(name: "BifrostModuleHostSandbox"),
-        // The module host, one process for each running module, which runs the module's
-        // JavaScript in its own sandbox and talks JSON lines with its parent.
-        .executableTarget(
-            name: "BifrostModuleHost",
-            dependencies: ["BifrostModuleHostCore", "BifrostModuleHostSandbox"],
-            swiftSettings: features),
         // The shared fakes and helpers of the tests. The app never links it.
         module(
             "BifrostTestSupport",
@@ -158,6 +169,13 @@ let package = Package(
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostSessions",
             ],
             resources: [.copy("Fixtures")]),
+        // Heimdall's tests drive a fake host, as the test sandbox can't start the real one.
+        tests(
+            "Heimdall",
+            [
+                "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
+                "BifrostSessions", "BifrostModuleHostCore",
+            ]),
         // The settings and the state files of the Daily update, as the Electron app wrote them.
         tests(
             "BifrostDailyUpdate", ["BifrostFoundation", "BifrostSessions"],
@@ -201,7 +219,7 @@ let package = Package(
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostLive", "BifrostReviews", "BifrostSettings",
                 "BifrostDictation", "BifrostChat", "BifrostWindows", "BifrostHealth",
-                "BifrostDailyUpdate",
+                "BifrostDailyUpdate", "Heimdall",
             ],
             resources: [.copy("Services/Import/Fixtures")]),
         tests("BifrostModuleHostCore", []),

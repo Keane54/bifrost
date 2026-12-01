@@ -48,14 +48,15 @@ struct HostStartError: Error {
 
 // One running host, started the way Heimdall will start it: posix_spawn with an empty
 // environment, POSIX_SPAWN_CLOEXEC_DEFAULT so it gets the three pipes on 0 to 2 and nothing else,
-// and the utility QoS class. All the waiting happens on this one thread through poll, which
-// watches the host's stdout, its stderr, its exit and, while a send is stuck, its stdin, so a host
-// that writes while the check app writes can't deadlock the two.
+// every signal back at its default with an empty mask, and the utility QoS class. All the waiting
+// happens on this one thread through poll, which watches the host's stdout, its stderr, its exit
+// and, while a send is stuck or an answer waits, its stdin, so a host that writes while the check
+// app writes can't deadlock the two.
 final class HostProcess {
     let pid: pid_t
     let startedAt: ContinuousClock.Instant
     private var input: Int32
-    private let output: Int32
+    private var output: Int32
     private let errors: Int32
     // A kqueue that turns readable when the host exits, so poll can wait for the exit as well.
     private let exitWatch: Int32
@@ -67,6 +68,14 @@ final class HostProcess {
     // any time, before or after the line a check is waiting for.
     private var pending: [HostLine] = []
     private(set) var logs: [HostLine] = []
+    // The answers to the host's calls that haven't gone in yet. The check app answers every call
+    // the way Heimdall does while it has no calls to offer, and the answers wait while a send is
+    // going on or left a line part way, so the two never interleave.
+    private var answers: [UInt8] = []
+    // True from the start of a send until its line is all in, and after a line that went in only
+    // part way, until a later one goes in whole.
+    private var partway = false
+    private(set) var callsAnswered = 0
     private(set) var errorBytes: [UInt8] = []
     private(set) var status: HostExit?
     private(set) var exitedAt: ContinuousClock.Instant?
@@ -101,11 +110,20 @@ final class HostProcess {
             posix_spawn_file_actions_destroy(&actions)
             posix_spawnattr_destroy(&attributes)
         }
+        // The check app ignores SIGPIPE, and without the reset the host would inherit that and
+        // look as if it handled a broken pipe itself.
+        var everySignal = sigset_t()
+        sigfillset(&everySignal)
+        var noSignal = sigset_t()
+        sigemptyset(&noSignal)
+        let flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK
         let setUp = [
             posix_spawn_file_actions_adddup2(&actions, input[0], 0),
             posix_spawn_file_actions_adddup2(&actions, output[1], 1),
             posix_spawn_file_actions_adddup2(&actions, errors[1], 2),
-            posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)),
+            posix_spawnattr_setflags(&attributes, Int16(flags)),
+            posix_spawnattr_setsigdefault(&attributes, &everySignal),
+            posix_spawnattr_setsigmask(&attributes, &noSignal),
             posix_spawnattr_set_qos_class_np(&attributes, QOS_CLASS_UTILITY),
         ]
         var pid: pid_t = 0
@@ -170,6 +188,15 @@ final class HostProcess {
     // back short when the host stops reading or has gone, which shows up as a broken pipe, so the
     // check app ignores SIGPIPE.
     func send(_ bytes: [UInt8], by deadline: ContinuousClock.Instant) -> Int {
+        // Answers that are waiting go in first, so the line can't land in the middle of one.
+        while !answers.isEmpty && input >= 0 && !partway {
+            writeAnswers()
+            if !answers.isEmpty && !pump(by: deadline, writing: true) { return 0 }
+        }
+        // Answers wait for the whole send, a full pipe before the first byte included, as one that
+        // went in part way while the line waited would have the line land in the middle of it.
+        let wasPartway = partway
+        partway = true
         var sent = 0
         while sent < bytes.count && input >= 0 {
             let count = bytes.withUnsafeBytes { buffer in
@@ -183,6 +210,10 @@ final class HostProcess {
                 break
             }
         }
+        // A line that never goes in whole leaves the input broken, so no answer follows it, and a
+        // line that never started leaves the input as it was.
+        partway = sent > 0 ? sent < bytes.count : wasPartway
+        writeAnswers()
         return sent
     }
 
@@ -211,6 +242,15 @@ final class HostProcess {
         input = -1
     }
 
+    // Closes the check app's end of the host's stdout, as when a parent stops reading, so the
+    // host's next write meets a broken pipe.
+    func closeOutput() {
+        guard output >= 0 else { return }
+        close(output)
+        output = -1
+        outputOpen = false
+    }
+
     func waitForExit(by deadline: ContinuousClock.Instant) -> HostExit? {
         while status == nil {
             guard pump(by: deadline) else { break }
@@ -231,7 +271,7 @@ final class HostProcess {
         // The host held the only other ends, so these reads run to EOF.
         while outputOpen && readOutput(at: .now) {}
         while errorsOpen && readErrors() {}
-        for descriptor in [output, errors, exitWatch] { close(descriptor) }
+        for descriptor in [output, errors, exitWatch] where descriptor >= 0 { close(descriptor) }
     }
 
     // Waits until the host has written something, has exited or, when writing, can take more
@@ -244,7 +284,8 @@ final class HostProcess {
         if status == nil {
             watched.append(pollfd(fd: exitWatch, events: Int16(POLLIN), revents: 0))
         }
-        if writing && input >= 0 {
+        let answering = !answers.isEmpty && !partway
+        if (writing || answering) && input >= 0 {
             watched.append(pollfd(fd: input, events: Int16(POLLOUT), revents: 0))
         }
         let left = deadline - .now
@@ -261,6 +302,7 @@ final class HostProcess {
             default: break
             }
         }
+        writeAnswers()
         return true
     }
 
@@ -295,7 +337,42 @@ final class HostProcess {
     private func take(_ bytes: ArraySlice<UInt8>, at: ContinuousClock.Instant) {
         let line = HostLine(bytes, at: at, index: linesRead)
         linesRead += 1
-        if line.type == "log" { logs.append(line) } else { pending.append(line) }
+        switch line.type {
+        case "log": logs.append(line)
+        case "call": answer(line)
+        default: pending.append(line)
+        }
+    }
+
+    // Every call gets the refusal Heimdall gives while it has no calls to offer, as soon as the
+    // check app reads it. A call with no id has nothing to answer to.
+    private func answer(_ call: HostLine) {
+        guard let id = call.json?["id"] else { return }
+        let result: JSON = [
+            "type": "result", "id": id,
+            "error": [
+                "code": "not-available-yet",
+                "message": "This call isn't available in this version of Bifrost.",
+            ],
+        ]
+        answers += result.encodedLine() + [UInt8(ascii: "\n")]
+        callsAnswered += 1
+        writeAnswers()
+    }
+
+    // Writes what the host will take of the waiting answers without blocking, and leaves the rest
+    // for the next pump. A host that has gone takes nothing more, so its answers are dropped.
+    private func writeAnswers() {
+        while !answers.isEmpty && input >= 0 && !partway {
+            let count = answers.withUnsafeBytes { write(input, $0.baseAddress, $0.count) }
+            if count > 0 {
+                answers.removeFirst(count)
+            } else if count < 0 && errno == EPIPE {
+                answers.removeAll()
+            } else if !(count < 0 && errno == EINTR) {
+                break
+            }
+        }
     }
 
     private func reap() {
