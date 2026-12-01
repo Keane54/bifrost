@@ -5,7 +5,9 @@ import Synchronization
 // Reviews state and the Daily update state). The lock is an exclusive flock on a lock file in the
 // folder, with no wait. The lock file stays open until release, and the system frees the lock
 // when the process ends, also after a crash. flock locks an open file description, so a second
-// take of the lock file is refused also in the same process.
+// take of the lock file is refused also in the same process. That's also why the release unlocks
+// before it closes: a child that a fork starts shares the description until its exec, and a close
+// alone would leave the lock with the child's copy.
 package final class FileLock: Sendable {
     package enum Failure: Error, Sendable, Equatable {
         // Another holder has the lock: another copy of Bifrost.
@@ -66,12 +68,24 @@ package final class FileLock: Sendable {
         return FileLock(file)
     }
 
-    // Free the lock: close the lock file. A second call does nothing.
+    // Free the lock and close the lock file. A second call does nothing.
     package func release() {
         let open = file.withLock { file in
             defer { file = -1 }
             return file
         }
-        if open >= 0 { close(open) }
+        if open >= 0 { Self.unlockAndClose(open) }
     }
+
+    // Unlock a lock file this process holds, then close it. LOCK_UN on any descriptor of the open
+    // file description frees the lock for every copy of it, so a forked child that hasn't reached
+    // its exec yet can't keep the lock after the close.
+    static func unlockAndClose(_ lockFile: Int32) {
+        _ = flock(lockFile, LOCK_UN)
+        close(lockFile)
+    }
+
+    // The test seam: the open lock file, so a test can copy it the way a fork does. -1 after the
+    // release.
+    var descriptor: Int32 { file.withLock { $0 } }
 }

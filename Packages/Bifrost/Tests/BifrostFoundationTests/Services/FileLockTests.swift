@@ -30,6 +30,22 @@ struct FileLockTests {
         try FileLock.take(lockFile).release()
     }
 
+    // A child that forkpty starts shares the lock's open file description until its exec, so the
+    // release has to free the lock while that copy is still open, or a new take in that window is
+    // held. A duplicate of the descriptor stands in for the child's copy.
+    @Test func theReleaseFreesTheLockWhileAForkedCopyIsOpen() throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let lockFile = folder.url.appending(path: "store/.lock")
+        let lock = try FileLock.take(lockFile)
+        let copy = fcntl(lock.descriptor, F_DUPFD_CLOEXEC, 0)
+        try #require(copy >= 0)
+        defer { close(copy) }
+        lock.release()
+        #expect(lock.descriptor == -1)
+        try FileLock.take(lockFile).release()
+    }
+
     // A folder and a lock file that are there get the private modes.
     @Test func theTakeSetsThePrivateModes() throws {
         let folder = try TemporaryFolder()

@@ -276,11 +276,12 @@ package final class UnixSocketListener {
         unlink(socketPath)
     }
 
-    // Free the lock of the lock file. A second call does nothing.
+    // Free the lock of the lock file. It unlocks before the close, as FileLock does, so a forked
+    // child that still shares the lock file can't keep the lock. A second call does nothing.
     private func releaseLock() {
         guard let lockFile else { return }
         self.lockFile = nil
-        Darwin.close(lockFile)
+        FileLock.unlockAndClose(lockFile)
     }
 
     // MARK: - The life of the listener
@@ -392,7 +393,7 @@ package final class UnixSocketListener {
                 }
             }
         } catch {
-            if let lockFile { Darwin.close(lockFile) }
+            if let lockFile { FileLock.unlockAndClose(lockFile) }
             throw error
         }
         return lockFile
