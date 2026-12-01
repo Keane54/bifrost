@@ -137,7 +137,8 @@ private final class BodyReader: NSObject, URLSessionDataDelegate, Sendable {
     private let maxBytes: Int
     private let state = Mutex(State())
 
-    init(maxBytes: Int) { self.maxBytes = maxBytes }
+    // The cap is clamped, so a negative cap acts as 0 and maxBytes + 1 can't overflow.
+    init(maxBytes: Int) { self.maxBytes = min(max(maxBytes, 0), Int.max - 1) }
 
     // Starts the task, or answers at once when it already ended (a cancel before the start).
     func start(

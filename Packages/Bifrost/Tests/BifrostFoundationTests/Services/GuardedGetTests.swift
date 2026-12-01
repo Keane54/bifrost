@@ -17,6 +17,8 @@ private enum StubAnswer: Sendable {
     // The headers and the first byte of the body, then the connection drops. The answer has a
     // content type, or the URL loading system holds the response back to guess one from the body.
     case brokenBody(status: Int)
+    // The headers and then nothing more, so the read of the body waits until the time limit.
+    case stalledBody(status: Int)
     // No answer at all, so the request waits until its time limit.
     case silent
 }
@@ -88,6 +90,13 @@ private final class StubProtocol: URLProtocol {
             client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client.urlProtocol(self, didLoad: Data("{".utf8))
             client.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+        case .stalledBody(let status):
+            guard
+                let response = HTTPURLResponse(
+                    url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"])
+            else { return }
+            client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         case .silent:
             break
         }
@@ -118,9 +127,10 @@ private func stubbed() -> URLSessionConfiguration {
 private let cap = 1000
 
 private func get(
-    _ answer: StubAnswer, headers: [String: String] = [:], timeout: Duration = .seconds(5)
+    _ answer: StubAnswer, headers: [String: String] = [:], timeout: Duration = .seconds(5),
+    onStart: (@Sendable () -> Void)? = nil
 ) async -> GuardedGet.Answer? {
-    StubProtocol.reset(answer)
+    StubProtocol.reset(answer, onStart: onStart)
     return await GuardedGet(configuration: stubbed).get(
         pageURL, headers: headers, timeout: timeout, maxBytes: cap)
 }
@@ -155,14 +165,15 @@ struct GuardedGetTests {
     @Test func aWholeAnswerComesBackWhenTheCallerIsLate() async {
         let body = Data("{}".utf8)
         StubProtocol.reset(.answer(status: 200, headers: [:], body: body)) {
-            // Holds the queue of the caller before the answer goes out, and frees it after the
-            // limit has passed.
+            // Holds the queue of the caller before the answer goes out, and frees it a second
+            // after the limit. The limit leaves the stub plenty of time to send the answer on a
+            // busy runner, so only a lost body can fail the test.
             readerQueue.suspend()
-            DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(1)) {
+            DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(3)) {
                 readerQueue.resume()
             }
         }
-        let answer = await LateReader().get(timeout: .milliseconds(500))
+        let answer = await LateReader().get(timeout: .seconds(2))
         #expect(answer == GuardedGet.Answer(status: 200, body: body, tooLarge: false))
     }
 
@@ -181,6 +192,30 @@ struct GuardedGetTests {
 
     @Test func aFetchErrorIsNoAnswer() async {
         #expect(await get(.failure) == nil)
+    }
+
+    @Test func aServerThatNeverAnswersGivesNoAnswerAtTheLimit() async {
+        #expect(await get(.silent, timeout: .milliseconds(200)) == nil)
+    }
+
+    // A cancel ends the request at once, long before its limit.
+    @Test func aCancelledGetGivesNoAnswerAtOnce() async {
+        let (started, reached) = AsyncStream<Void>.makeStream()
+        let clock = ContinuousClock()
+        let begin = clock.now
+        let fetch = Task {
+            await get(.silent, timeout: .seconds(60)) { reached.yield() }
+        }
+        for await _ in started { break }
+        fetch.cancel()
+        #expect(await fetch.value == nil)
+        #expect(clock.now - begin < .seconds(30))
+    }
+
+    // Headers and then no body: the limit ends the read, and the caller keeps the status.
+    @Test func aBodyThatStallsGivesTheStatusAndNoBodyAtTheLimit() async {
+        let answer = await get(.stalledBody(status: 200), timeout: .seconds(2))
+        #expect(answer == GuardedGet.Answer(status: 200, body: nil, tooLarge: false))
     }
 
     // A failed read of the body gives no body, so the caller keeps the status it already has.
