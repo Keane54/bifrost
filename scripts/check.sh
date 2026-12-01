@@ -43,7 +43,13 @@ fi
 cd "$root" || exit 1
 
 logs=".build/check"
-products=".build/xcode/Build/Products"
+# The Debug and Release builds each get their own DerivedData folder. In one folder they share the
+# SDK stat cache and the generated module maps, so each build made the other compile every module
+# again, and CI couldn't reuse its cached Release build.
+debug_data=".build/xcode"
+release_data=".build/xcode-release"
+debug_products="$debug_data/Build/Products/Debug"
+release_products="$release_data/Build/Products/Release"
 mkdir -p "$logs" || exit 1
 
 finish() {
@@ -93,14 +99,14 @@ run_step() {
 # (GitHub sets CI=true), the build skips that check. The CI job holds no secret, and
 # Package.resolved pins each package. A local run keeps the prompt of Xcode, so a person must
 # trust each new plug-in.
+# Usage: xcode_build <configuration> <DerivedData folder>
 xcode_build() {
-    set -- -configuration "$1"
+    set -- -configuration "$1" -derivedDataPath "$2"
     if [ "${CI:-}" = true ]; then
         set -- "$@" -skipPackagePluginValidation
     fi
     xcodebuild -project Bifrost.xcodeproj -scheme Bifrost "$@" \
-        -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/xcode \
-        -clonedSourcePackagesDirPath .build/spm build
+        -destination 'platform=macOS,arch=arm64' -clonedSourcePackagesDirPath .build/spm build
 }
 
 # The Release app has the bundle ID of the Electron app. After the build, the LaunchServices
@@ -189,7 +195,7 @@ has_each_name() {
 # have each Debug-only name. So a missing, moved or stripped binary does not pass.
 check_release_symbols() {
     release_app=$1
-    debug_app="$root/$products/Debug/Bifrost Dev.app"
+    debug_app="$root/$debug_products/Bifrost Dev.app"
     if ! debug_types=$(python3 -I scripts/debug_only_names.py --require "$debug_type_floor" \
         Packages/Bifrost/Sources App); then
         echo "debug_only_names.py: no complete list of the Debug-only types"
@@ -220,9 +226,9 @@ $debug_only_members"
 # The result is the result of the build and of the symbol check. A failure of lsregister does
 # not change it. The step log records the result of lsregister.
 build_release() {
-    xcode_build Release
+    xcode_build Release "$release_data"
     build_status=$?
-    release_app="$root/$products/Release/Bifrost.app"
+    release_app="$root/$release_products/Bifrost.app"
     if [ -d "$release_app" ]; then
         "$lsregister" -u "$release_app"
         ls_status=$?
@@ -241,15 +247,15 @@ build_release() {
 # ever. The step reads the PTYProcess object files of the Debug and the Release build with nm and
 # objdump. It changes no file.
 fork_child() {
-    objects=.build/xcode/Build/Intermediates.noindex/Bifrost.build
+    objects=Build/Intermediates.noindex/Bifrost.build
     scripts/check-fork-child.sh 'PTYProcessC11forkAndExec' \
-        "$objects/Debug/BifrostSessions.build/Objects-normal/arm64/PTYProcess.o" \
-        "$objects/Release/BifrostSessions.build/Objects-normal/arm64/PTYProcess.o"
+        "$debug_data/$objects/Debug/BifrostSessions.build/Objects-normal/arm64/PTYProcess.o" \
+        "$release_data/$objects/Release/BifrostSessions.build/Objects-normal/arm64/PTYProcess.o"
 }
 
 # Expects exit 2 from smoke.sh: it must refuse the Release app and not start it.
 refuse_release() {
-    scripts/smoke.sh "$products/Release/Bifrost.app"
+    scripts/smoke.sh "$release_products/Bifrost.app"
     [ "$?" -eq 2 ]
 }
 
@@ -299,18 +305,18 @@ run_step resolve resolve_package
 run_step sandbox-selftest scripts/test-run-sandboxed.sh
 run_step tests --after resolve package_tests
 run_step package-release --after resolve package_release
-run_step build-debug xcode_build Debug
+run_step build-debug xcode_build Debug "$debug_data"
 # The self-test of the release scripts. It needs the Sparkle tools that the Debug build resolves
 # into .build/spm. The test of the semantic-release config needs the pnpm packages, so CI runs it
 # (ci.yml).
 run_step release-selftest --after build-debug scripts/test-release.sh
 run_step bundled-selftest --after build-debug \
-    scripts/test-check-bundled.sh "$products/Debug/Bifrost Dev.app"
-run_step bundled --after build-debug scripts/check-bundled.sh "$products/Debug/Bifrost Dev.app"
+    scripts/test-check-bundled.sh "$debug_products/Bifrost Dev.app"
+run_step bundled --after build-debug scripts/check-bundled.sh "$debug_products/Bifrost Dev.app"
 run_step build-release build_release
 run_step fork-child --after build-debug,build-release fork_child
 run_step smoke-debug --after build-debug \
-    scripts/run-sandboxed.sh scripts/smoke.sh "$products/Debug/Bifrost Dev.app"
+    scripts/run-sandboxed.sh scripts/smoke.sh "$debug_products/Bifrost Dev.app"
 run_step refuse-release --after build-release refuse_release
 
 if [ -n "$failed" ]; then

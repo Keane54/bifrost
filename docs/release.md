@@ -82,7 +82,8 @@ secrets at all, and the job that holds the secrets builds nothing and runs no np
    checks that `main` hasn't moved, builds the Release app with the version from the check job,
    checks its Sparkle settings, and uploads the unsigned app and its version as a workflow
    artifact. The app goes into a `ditto` ZIP first, because an artifact doesn't keep the symbolic
-   links and file modes inside `Sparkle.framework`.
+   links and file modes inside `Sparkle.framework`. CI keeps its builds between runs to save
+   time, but this job only restores the package checkouts and always builds the app from scratch.
 3. **Sign** runs on a fresh `macos-26` runner in the `release` environment, which holds the signing
    secrets and only allows `main`. Its token can only read, and it runs nothing but GitHub's own
    actions, Apple's tools and the repo's scripts. It checks that `main` hasn't moved, downloads the

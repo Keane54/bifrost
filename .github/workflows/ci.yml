@@ -54,6 +54,51 @@ jobs:
             'Packages/Bifrost/Package.resolved') }}
           restore-keys: spm-${{ runner.os }}-
 
+      # The builds of check.sh, SwiftPM's in .build/pkg and Xcode's Debug and Release builds, stay
+      # between runs: each run restores the newest earlier build and a passing run saves its own,
+      # about 1 GB compressed. The name has the Xcode build and the files that hold build
+      # settings, so a new compiler or a settings change builds from scratch. The Release
+      # workflow never uses it.
+      - name: Name the build cache
+        id: build-cache
+        env:
+          SETTINGS_HASH: >-
+            ${{ hashFiles(
+            'Bifrost.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
+            'Packages/Bifrost/Package.resolved', 'Packages/Bifrost/Package.swift',
+            'Bifrost.xcodeproj/project.pbxproj', 'Config/*.xcconfig') }}
+        run: |
+          xcode=$(xcodebuild -version | awk '/^Build version/ { print $3 }')
+          if [ -z "$xcode" ]; then
+            echo "::error::xcodebuild -version gave no build version."
+            exit 1
+          fi
+          echo "prefix=build-$RUNNER_OS-xcode-$xcode-$SETTINGS_HASH-" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/pkg
+            .build/xcode
+            .build/xcode-release
+            .build/ci-build-times.json
+          key: ${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.build-cache.outputs.prefix }}
+
+      # Checkout gives every file a new time, so this puts back the time each unchanged file had
+      # when the restored build was saved, and the builds only compile what changed. It deletes a
+      # build it can't vouch for, so the run builds from scratch rather than fail.
+      - name: Put back the file times of the restored build
+        run: python3 -I scripts/ci_build_times.py restore
+
+      # Xcode's build system has a switch to ignore a file's device and inode numbers, which every
+      # checked out and restored file gets new. New inodes alone didn't cause a rebuild in a test
+      # on a Mac, but a fresh runner's disk can also have a new device number, so this rules it
+      # out and Xcode goes by the time and size alone.
+      - name: Let Xcode reuse the restored build
+        run: defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
+
       # The live-mod step of check.sh runs the mod's TypeScript in Node, which needs 24 or later
       # to strip the types. It installs nothing, so there's no cache.
       - name: Setup Node.js
@@ -76,8 +121,12 @@ jobs:
       # the Release app that check.sh built, so a key that the build cut fails here.
       - name: Check the Sparkle settings of the Release app
         run: >-
-          scripts/release/check-sparkle.sh .build/xcode/Build/Products/Release/Bifrost.app
-          Config/Release.xcconfig
+          scripts/release/check-sparkle.sh
+          .build/xcode-release/Build/Products/Release/Bifrost.app Config/Release.xcconfig
+
+      # The cache saves after the last step, so this writes the file times it needs first.
+      - name: Save the file times of the build
+        run: python3 -I scripts/ci_build_times.py save
 
       - name: Upload the logs of the checks
         if: failure()
