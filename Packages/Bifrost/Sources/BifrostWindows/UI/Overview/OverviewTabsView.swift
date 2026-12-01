@@ -6,7 +6,7 @@
 //   field "Tab name" in place of the tab. Each end of the rename saves the name, except Esc
 //   (TabRename).
 // - A right-click on a tab opens the tab menu (OverviewTabMenu) on the Bifrost menu of the
-//   window, at the click point. The tab bar knows the frame of each tab (TabFrames), so the host
+//   window, at the click point. The tab bar knows the frame of each tab (ItemFrames), so the host
 //   finds the tab under the click.
 // - The Add tab button is off at 12 tabs, and its tooltip then gives the reason.
 // - No tab and no button is focusable (the section "The UI" of the architecture design). Only
@@ -164,35 +164,6 @@ package struct TabItem: Identifiable {
     package let showMenu: () -> Void
 }
 
-// The frames of the tabs and of the visible part of the tab list, in the coordinates of the tab
-// bar (top left origin). The host finds the tab under a right-click with them.
-@MainActor
-package final class TabFrames {
-    nonisolated static let space = "overview-tabs"
-    package var tabs: [String: CGRect] = [:]
-    package var visible: CGRect = .zero
-    // The host of the tab bar.
-    weak var host: NSView?
-
-    // The tab at the point, or nil. A tab that the list scrolled out of view is not at a point.
-    package func tab(at point: CGPoint) -> String? {
-        guard visible.contains(point) else { return nil }
-        return tabs.first { $0.value.contains(point) }?.key
-    }
-
-    // The rect of the tab in screen coordinates, or nil.
-    func screenRect(of tab: String) -> NSRect? {
-        guard let host, let window = host.window, let rect = tabs[tab] else { return nil }
-        let local =
-            host.isFlipped
-            ? rect
-            : NSRect(
-                x: rect.minX, y: host.bounds.height - rect.maxY, width: rect.width,
-                height: rect.height)
-        return window.convertToScreen(host.convert(local, to: nil))
-    }
-}
-
 // The Add tab button: on or off, the text of its tooltip and its action.
 @MainActor
 package struct AddTabButton {
@@ -207,8 +178,10 @@ package struct OverviewTabsView: View {
     private let look: PanelLook
     // The rename of this tab bar. The host keeps the view, so the view keeps one rename.
     package let rename: TabRename
-    // The frames of the tabs, for the tab menu.
-    package let frames = TabFrames()
+    // The frames of the tabs by their IDs, for the tab menu.
+    package let frames = ItemFrames<String>()
+    // The coordinate space of the frames: the tab bar.
+    nonisolated static let tabSpace = "overview-tabs"
 
     package init(model: OverviewModel, panel: PanelID, look: PanelLook) {
         self.model = model
@@ -264,11 +237,12 @@ package struct OverviewTabsView: View {
                         } else {
                             TabButton(item: item, metrics: metrics)
                                 .onGeometryChange(for: CGRect.self) {
-                                    $0.frame(in: .named(TabFrames.space))
+                                    $0.frame(in: .named(OverviewTabsView.tabSpace))
                                 } action: { [frames] in
-                                    frames.tabs[item.id] = $0
+                                    frames.items[item.id] = $0
                                 }
-                                .onDisappear { [frames] in frames.tabs[item.id] = nil }
+                                .onAppear { [frames] in frames.itemAppeared(item.id) }
+                                .onDisappear { [frames] in frames.itemLeft(item.id) }
                         }
                     }
                 }
@@ -277,7 +251,7 @@ package struct OverviewTabsView: View {
             .scrollIndicators(.never)
             .focusable(false)
             .onGeometryChange(for: CGRect.self) {
-                $0.frame(in: .named(TabFrames.space))
+                $0.frame(in: .named(OverviewTabsView.tabSpace))
             } action: { [frames] in
                 frames.visible = $0
             }
@@ -286,7 +260,7 @@ package struct OverviewTabsView: View {
         .padding(.trailing, metrics.points(4))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .font(Font(Fonts.ui(metrics.points(12), weight: .medium) as CTFont))
-        .coordinateSpace(.named(TabFrames.space))
+        .coordinateSpace(.named(OverviewTabsView.tabSpace))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tabs")
     }
@@ -591,8 +565,9 @@ package final class OverviewTabsHost: PassiveHostingView<OverviewTabsView> {
         guard let window else { return false }
         var point = convert(event.locationInWindow, from: nil)
         if !isFlipped { point.y = bounds.height - point.y }
-        guard let tab = rootView.frames.tab(at: point) else { return false }
         let view = rootView
+        let shown = view.model.config(view.panel).tabs.map(\.id)
+        guard let tab = view.frames.item(at: point, among: shown) else { return false }
         OverviewTabMenu.show(
             model: view.model, panel: view.panel, tab: tab, rename: view.rename,
             at: .point(window.convertPoint(toScreen: event.locationInWindow)), in: window)

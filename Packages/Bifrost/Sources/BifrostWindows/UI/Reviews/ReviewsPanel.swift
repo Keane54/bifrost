@@ -13,7 +13,9 @@ import SwiftUI
 package struct ReviewsPanel: View {
     package let model: ReviewsPanelModel
     // The frames of the rows, for the row menu and Cmd+click (ReviewsHost).
-    package let frames = ReviewRowFrames()
+    package let frames = ItemFrames<PRKey>()
+    // The coordinate space of the frames: the panel.
+    nonisolated static let rowSpace = "reviews-panel"
 
     package init(model: ReviewsPanelModel) {
         self.model = model
@@ -36,7 +38,7 @@ package struct ReviewsPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .font(model.style.font)
         .foregroundStyle(ThemeTokens.text.color)
-        .coordinateSpace(.named(ReviewRowFrames.space))
+        .coordinateSpace(.named(ReviewsPanel.rowSpace))
         .focusable(false)
         .focusEffectDisabled()
     }
@@ -77,22 +79,23 @@ package struct ReviewsPanel: View {
                         model: model, row: row, first: index == 0, rowFlash: rowFlash,
                         style: model.style)
                         .onGeometryChange(for: CGRect.self) {
-                            $0.frame(in: .named(ReviewRowFrames.space))
+                            $0.frame(in: .named(ReviewsPanel.rowSpace))
                         } action: {
-                            frames.rows[row.id] = $0
+                            frames.items[row.id] = $0
                         }
-                        .onDisappear { frames.rows[row.id] = nil }
+                        .onAppear { frames.itemAppeared(row.id) }
+                        .onDisappear { frames.itemLeft(row.id) }
                 }
             }
         }
         .scrollIndicators(.automatic)
         .focusable(false)
         .onGeometryChange(for: CGRect.self) {
-            $0.frame(in: .named(ReviewRowFrames.space))
+            $0.frame(in: .named(ReviewsPanel.rowSpace))
         } action: {
             frames.visible = $0
         }
-        .onDisappear { frames.visible = .zero }
+        .onDisappear { frames.listLeft() }
     }
 
     // The hint of the automatic comment handling, with Open Settings.
@@ -238,21 +241,5 @@ private struct OpenSettingsButton: View {
         Button(label, action: action)
             .buttonStyle(RowButtonStyle(tone: .plain, style: style))
             .focusable(false)
-    }
-}
-
-// The frames of the rows and of the visible part of the list, in the coordinates of the panel
-// (top left origin). The host finds the row under a right-click or a Cmd+click with them.
-@MainActor
-package final class ReviewRowFrames {
-    nonisolated static let space = "reviews-panel"
-    package var rows: [PRKey: CGRect] = [:]
-    package var visible: CGRect = .zero
-
-    // The PR of the row at the point, or nil. A row that the list scrolled out of view is not at
-    // a point.
-    package func row(at point: CGPoint) -> PRKey? {
-        guard visible.contains(point) else { return nil }
-        return rows.first { $0.value.contains(point) }?.key
     }
 }

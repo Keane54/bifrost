@@ -105,15 +105,21 @@ final class MouseDriver {
         if let last = points.last { up(at: last, in: view) }
     }
 
-    // A right or other-button press, drag or release, or a scroll, at a point in the coordinates
-    // of the view, given straight to the view that a press there hits. AppKit gives a drag and a
-    // release to the view of the press, which is that view when the test sends them at the point
-    // of the press. A control gets the event too, as only a left press runs the event loop of a
-    // control. The result is the view that got the event.
+    // A right or other-button press, drag or release, a scroll or a cursor update, at a point in
+    // the coordinates of the view, given straight to the view that a press there hits. AppKit
+    // gives a drag and a release to the view of the press, which is that view when the test sends
+    // them at the point of the press, and a cursor update to the view under the pointer. A
+    // control gets the event too, as only a left press runs the event loop of a control. The
+    // result is the view that got the event.
     @discardableResult
     func send(_ type: NSEvent.EventType, at point: CGPoint, in view: NSView) -> NSView? {
         let windowPoint = view.convert(point, to: nil)
-        let made = type == .scrollWheel ? scroll(at: windowPoint) : event(type, at: windowPoint)
+        let made: NSEvent? =
+            switch type {
+            case .scrollWheel: scroll(at: windowPoint)
+            case .cursorUpdate: cursorUpdate(at: windowPoint)
+            default: event(type, at: windowPoint)
+            }
         guard let hit = hitView(at: point, in: view), let made else { return nil }
         switch type {
         case .rightMouseDown: hit.rightMouseDown(with: made)
@@ -123,9 +129,19 @@ final class MouseDriver {
         case .otherMouseDragged: hit.otherMouseDragged(with: made)
         case .otherMouseUp: hit.otherMouseUp(with: made)
         case .scrollWheel: hit.scrollWheel(with: made)
+        case .cursorUpdate: hit.cursorUpdate(with: made)
         default: return nil
         }
         return hit
+    }
+
+    // A cursor update at a point of the window, as AppKit sends one when the pointer moves into a
+    // cursor rect.
+    func cursorUpdate(at windowPoint: NSPoint) -> NSEvent? {
+        NSEvent.enterExitEvent(
+            with: .cursorUpdate, location: windowPoint, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)
     }
 
     // A scroll of a few points at a point of the window. NSEvent can't make a scroll, so it comes

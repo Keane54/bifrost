@@ -113,7 +113,7 @@ struct OverviewTabsTests {
         let host = p.body.tabBar
         host.layoutSubtreeIfNeeded()
         await waitUntil(sourceLocation: sourceLocation) {
-            !host.rootView.frames.tabs.isEmpty
+            host.rootView.tabs.contains { host.rootView.frames.isPlaced($0.id) }
         }
         let event = try #require(
             NSEvent.mouseEvent(
@@ -493,13 +493,32 @@ struct OverviewTabsTests {
         #expect(try driver.root.list.state.rows.first?.id == "rename")
     }
 
+    // A right-click on a tab still opens its menu after the Overview was out of the window, as it
+    // is while another tab of its frame is in front. SwiftUI emptied the tab frames when the host
+    // left the window and gave none back when it returned at the same size.
+    @Test func aTabKeepsItsMenuAfterTheOverviewWasOutOfTheWindow() async throws {
+        let p = try await OverviewParts(rows: Self.rows)
+        let host = p.body.tabBar
+        host.layoutSubtreeIfNeeded()
+        await waitUntil { !host.rootView.frames.items.isEmpty }
+        let content = try #require(p.body.superview)
+        p.body.removeFromSuperview()
+        #expect(host.window == nil)
+        content.addSubview(p.body)
+        #expect(host.window === p.window)
+        #expect(!host.rootView.frames.items.isEmpty)
+        let driver = try await click(p, at: NSPoint(x: 6, y: 11))
+        defer { driver.menu.close() }
+        #expect(driver.menu.isOpen)
+    }
+
     // A right-click on the Add tab button or on the empty space after the tabs shows no menu.
     @Test func aRightClickOutsideTheTabsShowsNoMenu() async throws {
         let p = try await OverviewParts(rows: Self.rows)
         let width = p.body.tabBar.bounds.width
         let plus = try await click(p, at: NSPoint(x: width - 10, y: 11))
         #expect(!plus.menu.isOpen)
-        let tabs = p.body.tabBar.rootView.frames.tabs.values
+        let tabs = p.body.tabBar.rootView.frames.items.values
         let end = try #require(tabs.map(\.maxX).max())
         let empty = try await click(p, at: NSPoint(x: end + 20, y: 11))
         #expect(!empty.menu.isOpen)
@@ -513,7 +532,7 @@ struct OverviewTabsTests {
         p.model.menu = driver.menu
         let host = p.body.tabBar
         host.layoutSubtreeIfNeeded()
-        await waitUntil { !host.rootView.frames.tabs.isEmpty }
+        await waitUntil { !host.rootView.frames.items.isEmpty }
         tabs(p).tabs[0].showMenu()
         #expect(driver.menu.isOpen)
         let rect = try #require(host.rootView.frames.screenRect(of: "t1"))

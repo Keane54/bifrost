@@ -490,7 +490,8 @@ action reaches Claude Code.</p>
   <a class="g" href="#g-owned">owned</a> session, asking first only while the session is working. It then waits,
   for 20 seconds at most, until the next poll shows the row as <a class="g" href="#g-parked">parked</a>, and the
   session stays locked meanwhile, so a Delete straight after it can't run a second stop. Resume runs <code>claude --bg --resume</code>,
-  waits for the row to run again and restarts its chat window, so an ended window attaches again.</p></div>
+  waits for the row to run again, restarts its chat window so an ended window attaches again, and then opens
+  the chat just as Open would. Resume all brings sessions back without opening any of them.</p></div>
   <div class="card hit"><h3>Take control</h3><p>Take control moves an <a class="g" href="#g-external">external</a>
   session, one running in a terminal of its own, into Bifrost. After you confirm, Bifrost opens the chat window
   with its loader, checks that the process is still the same <code>claude</code>, sends it SIGTERM (the only

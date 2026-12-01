@@ -150,8 +150,8 @@ struct RunPlanTests {
         }
     }
 
-    @Test func resumeRestartsTheAttachOfAnOpenChatWindow() {
-        #expect(plan(.resume, parked) == .call(.resume, confirm: nil, after: .restartChat))
+    @Test func resumeRestartsTheAttachOfAnOpenChatWindowAndOpensIt() {
+        #expect(plan(.resume, parked) == .call(.resume, confirm: nil, after: .restartAndOpenChat))
     }
 
     @Test func showInfoOpensTheShowInfoPanelOfTheRow() {

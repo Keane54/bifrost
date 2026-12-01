@@ -463,6 +463,31 @@ struct ActionRunnerTests {
         #expect(h.calls.signals == [.signal(5151, SIGTERM)])
     }
 
+    // Resume on a parked row opens its chat once the resumed row runs, as Open does, and Resume
+    // all opens nothing (user decision, 2026-12-01).
+    @Test func resumeOpensTheChatOnceTheRowRunsAndResumeAllDoesNot() async throws {
+        let h = try await ActionsHarness(
+            store: RegistryStore(lastActive: [s2]), all: [Entry.stopped(s1), Entry.stopped(s2)])
+        h.runner.run(.resume, s1)
+        await waitUntil { h.calls.claudeRuns.count == 1 }
+        #expect(!h.chatOpen(s1))
+        await h.deps.show([Entry.running(s1, pid: 6161)]) { rows in
+            rows.contains { $0.sessionId == s1 && $0.kind == .owned && $0.pid == 6161 }
+        }
+        await h.settle()
+        #expect(h.runner.error == nil)
+        #expect(h.chatOpen(s1))
+        h.runner.runGlobal(.resumeAll)
+        await waitUntil { h.calls.claudeRuns.count == 2 }
+        await h.deps.show([Entry.running(s1, pid: 6161), Entry.running(s2, pid: 7171)]) { rows in
+            rows.contains { $0.sessionId == s2 && $0.kind == .owned && $0.pid == 7171 }
+        }
+        await h.settle()
+        #expect(h.runner.notice == "Resumed 1 session.")
+        #expect(h.calls.claudeRuns.last?.contains(s2) == true)
+        #expect(!h.chatOpen(s2))
+    }
+
     // A Take control that the quit of the app cancels ends the loader and closes the chat.
     @Test func aCancelledTakeControlEndsTheLoaderAndClosesTheChat() async throws {
         let h = try await ActionsHarness(active: [Entry.interactive(s3)])

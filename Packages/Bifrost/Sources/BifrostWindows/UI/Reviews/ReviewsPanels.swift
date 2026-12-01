@@ -65,6 +65,7 @@ package final class ReviewsPanels: PanelBodiesPart {
         model.start()
         let host = ReviewsHost(rootView: ReviewsPanel(model: model))
         host.sizingOptions = []
+        host.rootView.frames.host = host
         self.host = host
         return host
     }
@@ -118,7 +119,8 @@ package final class ReviewsHost: PassiveHostingView<ReviewsPanel> {
     package func row(at event: NSEvent) -> PRKey? {
         var point = convert(event.locationInWindow, from: nil)
         if !isFlipped { point.y = bounds.height - point.y }
-        return rootView.frames.row(at: point)
+        let model = rootView.model
+        return rootView.frames.item(at: point, among: model.rows(model.tab).map(\.id))
     }
 
     // Show the row menu of the row under the event. False when no row is there.

@@ -10,8 +10,8 @@ import Observation
 // A body that takes each press, as a terminal or a SwiftUI control does: the press does not go
 // up the responder chain to the frame. It can be the first responder. It counts each time it
 // leaves its window, and the right and other-button presses it gets, so a test can tell when a
-// press meant for another frame reached it. It takes the drags, the releases of those buttons
-// and the scrolls too, and keeps their kinds in order.
+// press meant for another frame reached it. It takes the drags, the releases of those buttons,
+// the scrolls and the cursor updates too, and keeps their kinds in order.
 final class FakeBody: NSView {
     private(set) var leftWindow = 0
     private(set) var rightPresses = 0
@@ -27,6 +27,7 @@ final class FakeBody: NSView {
     override func otherMouseDragged(with event: NSEvent) { passedOn.append(event.type) }
     override func otherMouseUp(with event: NSEvent) { passedOn.append(event.type) }
     override func scrollWheel(with event: NSEvent) { passedOn.append(event.type) }
+    override func cursorUpdate(with event: NSEvent) { passedOn.append(event.type) }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)

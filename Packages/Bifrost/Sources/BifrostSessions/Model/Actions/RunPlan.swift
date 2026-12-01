@@ -16,10 +16,12 @@ package enum ApiCall: Sendable, Equatable {
 
 // What the runner does with the chat window after a call that did not fail. Take control opens
 // its chat window before the call, with the loader. After the call, the runner restarts the
-// chat, because an ended terminal attaches again only after a restart. After a good Stop, the
-// runner closes the chat window and keeps the selection, because the session stays in the list.
+// chat, because an ended terminal attaches again only after a restart. Resume restarts the chat
+// too and then opens it the way Open does, once its row runs again (user decision, 2026-12-01).
+// After a good Stop, the runner closes the chat window and keeps the selection, because the
+// session stays in the list.
 package enum AfterCall: Sendable {
-    case none, closeChat, closeWindow, restartChat
+    case none, closeChat, closeWindow, restartChat, restartAndOpenChat
 }
 
 // The next step of an Open from a click on a notification.
@@ -86,7 +88,7 @@ package enum RunPlan: Sendable, Equatable {
         case .watchColour:
             guard case .colour(let colour) = arg else { return .none }
             return call(.watchColour(colour))
-        case .resume: return .call(.resume, confirm: nil, after: .restartChat)
+        case .resume: return .call(.resume, confirm: nil, after: .restartAndOpenChat)
         case .takeControl:
             return .call(
                 .takeControl, confirm: Confirm.text(.takeControl, row, ctx.labels),

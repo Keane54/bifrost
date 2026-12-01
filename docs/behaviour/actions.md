@@ -165,7 +165,7 @@ fit the action.
 | Stop session | The session stops, after a confirmation only while it's working, and its chat window closes once the Stop has worked |
 | Delete session | The session is deleted after a confirmation, and its chat window closes |
 | Take control | The session is taken over after a confirmation, and its chat restarts |
-| Resume | The session resumes, and its chat restarts so an open window attaches again |
+| Resume | The session resumes, and once its row runs again its chat opens, just as Open would ([actions X35](../ports/actions/DELIBERATE-DIFFERENCES.md)). A window that was already open attaches again |
 | Set priority, Change colour, Open project | The action runs with the priority, colour or app you picked |
 | Add to watchlist | The session joins the watchlist in the colour you picked, or in light blue from a button or a key |
 | Interrupt, Copy session ID, Open in terminal, Remove from watchlist, Hand over | The action runs with no confirmation |
@@ -226,7 +226,10 @@ Once it has a plan, it opens the chat, the panel or the dialog, or runs the call
   starts. If it fails, the loader goes and the window closes. If it works, the chat restarts, and
   the loader waits for the chat's first output. The chat doesn't attach while the takeover runs,
   so its first attach is to the session that the takeover moved.
-- Resume restarts the chat, so an open window attaches again.
+- Resume restarts the chat, so an open window attaches again, and then opens the chat the way Open
+  or a double-click does. It only does that once the resumed row runs, which is when the resume
+  itself ends well, so if the row doesn't run again within the usual wait, Resume fails with its
+  normal error and nothing opens. Resume all opens nothing, however many sessions it brings back.
 - Hand over shows "Writing the hand-over note..." in the notice line while it waits for the note,
   and the session counts as running the whole time. After a good hand-over, the old session's
   chat window, if it's open, shows the new session instead, the new row is selected, and the old

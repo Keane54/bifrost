@@ -58,6 +58,17 @@ sessions with New session, and give each new session a `bifrost-test-` name.
 - [ ] Drag a frame by its title bar, and resize one by an edge, passing over the edges of other
   frames and over a terminal. The cursor should stay the one you started with until you let go.
   ([windows W15](ports/windows/DELIBERATE-DIFFERENCES.md))
+- [ ] Put the Reviews panel over part of a chat, then move the pointer around the Reviews panel,
+  its title bar included. It should be the arrow everywhere, never the chat's I-beam, and the
+  pointing hand over the PR number links of the rows. A right-click on a row should open its menu.
+  Click into the chat behind, then move the pointer again: the I-beam should only show over the
+  part of the chat you can see, and the Reviews panel should still show the arrow.
+- [ ] With two frames overlapping, rest the pointer on every edge and every corner of both. Each
+  should show its resize cursor, the one on top wherever the two overlap. Lock one of them from
+  its Panel menu: it should show the arrow all over, edges included.
+- [ ] Open a dialog, such as the confirmation of Stop on a working `bifrost-test-` row, while a
+  chat sits behind it. The pointer should be the arrow over the whole backdrop, and the I-beam
+  only in the dialog's text fields.
 - [ ] Quit Bifrost, edit ui-state.json so that a frame has a position or size with half units
   (such as 100.5), then start Bifrost again. The frame should show fully inside the canvas, at
   most 1 unit higher or further left than the Electron app would put it.
@@ -436,6 +447,10 @@ one. What opens can depend on the default apps of your Mac.
   first: its chat window should close and the other chat should stay. Make a Stop fail if you can:
   the window should stay with the message. Kill a session's process by hand: its window should stay
   with the closing line. ([actions X34](ports/actions/DELIBERATE-DIFFERENCES.md))
+- [ ] Choose Resume on a parked `bifrost-test-` session whose chat isn't open. Once the row runs
+  again, its chat should open, just as Open would. Then, at a time when Resume all only has
+  `bifrost-test-` sessions to bring back, use it: they should come back, and no chat should open.
+  ([actions X35](ports/actions/DELIBERATE-DIFFERENCES.md))
 - [ ] Stop a `bifrost-test-` session and at once open its row menu. Delete session... should be
   greyed out with "Another action is still running on this session." Keep the menu open: when the
   row turns grey (parked), a second or two later, Delete session... should turn on in the open
@@ -1014,6 +1029,10 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   click Refresh. If GitHub has the comment, the row should say You commented and the panel should
   lock; if not, the buttons should come back. Either way, nothing should post twice.
   ([reviews R42](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Scroll To review down, then stack another panel onto the Reviews frame so Reviews is the
+  tab behind. Let some PRs above the ones you can see go, or remove them, then bring the Reviews
+  tab back and right-click a row: the menu should be for that row, and Cmd+click should open that
+  PR.
 
 ## Settings and files
 

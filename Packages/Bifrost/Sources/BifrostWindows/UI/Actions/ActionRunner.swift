@@ -462,6 +462,11 @@ package final class ActionRunner {
             case .closeWindow:
                 if let session = SessionID(sessionId) { layout.apply(.close(.chat(session))) }
             case .restartChat: chats?.terminal(sessionId)?.restart()
+            // The resume only ends well once the row runs again, so the open finds it ready. A
+            // resume that times out fails with its own error and opens nothing.
+            case .restartAndOpenChat:
+                chats?.terminal(sessionId)?.restart()
+                run(.open, sessionId)
             case .none: break
             }
             // The restart comes first, so an ended chat waits again. The chat does not attach while

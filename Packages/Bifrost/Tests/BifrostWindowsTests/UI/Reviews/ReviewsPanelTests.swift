@@ -103,6 +103,16 @@ private func mine(_ text: String, _ claude: ClaudeState) throws -> ReviewRow {
         review: RowText.status(.pending, cut: false), status: RowText.claude(claude))
 }
 
+// The first scroll view under the view, depth first: the one of a SwiftUI ScrollView.
+@MainActor
+private func firstScrollView(in view: NSView) -> NSScrollView? {
+    for sub in view.subviews {
+        if let scroll = sub as? NSScrollView { return scroll }
+        if let found = firstScrollView(in: sub) { return found }
+    }
+    return nil
+}
+
 @MainActor
 @Suite("the Reviews panel", .serialized, .testTimeLimit, .tags(.window))
 struct ReviewsPanelTests {
@@ -1054,9 +1064,9 @@ struct ReviewsPanelTests {
         #expect(
             await waitUntil {
                 host.layoutSubtreeIfNeeded()
-                return host.rootView.frames.rows[pr] != nil
+                return host.rootView.frames.isPlaced(pr)
             })
-        let rect = try #require(host.rootView.frames.rows[pr])
+        let rect = try #require(host.rootView.frames.items[pr])
         func event(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags, y: CGFloat)
             -> NSEvent?
         {
@@ -1081,6 +1091,128 @@ struct ReviewsPanelTests {
         let below = rect.maxY + 40
         #expect(!host.showMenu(try #require(event(.rightMouseDown, [], y: below))))
         #expect(!p.menu.isOpen && p.opener.calls.count == 1)
+    }
+
+    // A row that the list no longer draws can't take a right-click. With the list scrolled down,
+    // the panel out of its window and rows above gone, the rows move up when it comes back, and a
+    // right-click where a row was finds the row the list draws there now, or none.
+    @Test func aRowTheListNoLongerDrawsTakesNoRightClick() async throws {
+        let p = Parts()
+        let keys = try (1...60).map { try key("owner-a/repo-a#\($0)") }
+        p.feed.snapshot.toReview = try keys.map { try toReview($0.text, .teamRequest) }
+        let host = try p.host()
+        let frames = host.rootView.frames
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 420), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        #expect(
+            await waitUntil {
+                host.layoutSubtreeIfNeeded()
+                return frames.isPlaced(keys[0]) && !frames.visible.isEmpty
+            })
+        let scroll = try #require(firstScrollView(in: host))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 1000))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        // The row that the list draws at the top of its view, once that's a later row.
+        let top = CGPoint(x: frames.visible.midX, y: frames.visible.minY + 4)
+        func atTop(_ pr: PRKey) -> Bool {
+            frames.isPlaced(pr) && frames.items[pr]?.contains(top) == true
+        }
+        #expect(
+            await waitUntil {
+                host.layoutSubtreeIfNeeded()
+                return keys[20...].contains { atTop($0) }
+            })
+        // Enough rows go that the old row ends up far above the view, past anything the list
+        // would still draw there.
+        let gone = 15
+        let index = try #require(keys.firstIndex { atTop($0) })
+        try #require(index >= gone && index + gone < keys.count)
+        let old = keys[index]
+        let place = try #require(frames.items[old])
+        try #require(place.height * CGFloat(gone) > frames.visible.height * 1.5)
+        window.contentView = NSView()
+        #expect(host.window == nil)
+        p.feed.snapshot.toReview.removeFirst(gone)
+        window.contentView = host
+        #expect(
+            await waitUntil {
+                host.layoutSubtreeIfNeeded()
+                return frames.isPlaced(keys[index + gone])
+            })
+        var point = CGPoint(x: place.midX, y: place.midY)
+        if !host.isFlipped { point.y = host.bounds.height - point.y }
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: .rightMouseDown, location: host.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let found = host.row(at: event)
+        #expect(found != old || frames.isPlaced(old))
+        #expect(found.map { frames.isPlaced($0) } ?? true)
+        host.rightMouseDown(with: event)
+        #expect(p.menu.isOpen == (found != nil))
+        p.menu.close()
+    }
+
+    // The Reviews panel over a chat, as in the report on 1.4.0. Over a My PRs row the chat's
+    // frame takes no hit, no cursor update gets through to its terminal and the Reviews frame owns
+    // the arrow there, so the terminal's I-beam can't show through. A right-click on the row opens
+    // its menu, and it still does after another tab of the frame was in front: SwiftUI emptied
+    // the row frames when the host left the window and gave none back when it returned.
+    @Test func overAChatAMyPRsRowKeepsThePointerAndItsMenu() async throws {
+        let p = Parts()
+        let pr = try key("owner-a/repo-a#1")
+        p.feed.snapshot.mine = [try mine(pr.text, .conflicts(nil))]
+        let host = try p.host()
+        host.rootView.model.tab = .mine
+        let f = CanvasFixture()
+        defer { f.close() }
+        f.bodies.given[panel("reviews")] = host
+        // The chat behind has a stand-in for its terminal, and the Reviews panel covers most of it.
+        let chat = f.open("watchlist", at: rect(100, 100, 700, 500))
+        let reviews = f.open("reviews", at: rect(300, 150, 600, 450))
+        let terminal = try #require(f.bodies.views[panel("watchlist")])
+        #expect(
+            await waitUntil {
+                host.layoutSubtreeIfNeeded()
+                return host.rootView.frames.isPlaced(pr)
+            })
+        let row = try #require(host.rootView.frames.items[pr])
+        var local = CGPoint(x: row.midX, y: row.midY)
+        if !host.isFlipped { local.y = host.bounds.height - local.y }
+        let point = f.canvas.convert(local, from: host)
+        #expect(f.view(chat).frame.contains(point))
+        #expect(f.mouse.hitView(at: point, in: f.canvas)?.isDescendant(of: host) == true)
+        #expect(f.view(chat).hitTest(point) == nil)
+        #expect(f.view(chat).hitTest(CGPoint(x: 150, y: 300)) === terminal)
+        let updated = f.mouse.send(.cursorUpdate, at: point, in: f.canvas)
+        #expect(updated?.isDescendant(of: host) == true)
+        let inFrame = f.view(reviews).convert(point, from: f.canvas)
+        let cursors = f.view(reviews).cursorAreas.filter { $0.rect.contains(inFrame) }
+        #expect(cursors.count == 1 && cursors.first?.cursor === NSCursor.arrow)
+        f.mouse.down(at: point, in: f.canvas, type: .rightMouseDown)
+        #expect(p.menu.isOpen)
+        p.menu.close()
+        // Another tab of the frame comes to the front, so the host leaves the window, then the
+        // Reviews tab comes back at the same size.
+        let settings = f.open("settings", at: rect(400, 650, 300, 100))
+        f.model.apply(.stack(settings, onto: reviews))
+        #expect(host.window == nil)
+        f.model.apply(.activate(panel("reviews")))
+        #expect(host.window === f.window)
+        #expect(
+            await waitUntil {
+                host.layoutSubtreeIfNeeded()
+                return host.rootView.frames.isPlaced(pr)
+            })
+        f.mouse.down(at: point, in: f.canvas, type: .rightMouseDown)
+        #expect(p.menu.isOpen)
+        p.menu.close()
+        #expect(terminal.rightPresses == 0 && terminal.passedOn.isEmpty)
     }
 
     // A refused store shows its message in place of the rows, with no tabs: another copy, a

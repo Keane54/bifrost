@@ -514,11 +514,12 @@ final class FrameView: NSView {
     }
 
     // The buttons are above the resize handles, so a press near a corner hits the button. The
-    // handles are above the title bar and the body.
+    // handles are above the title bar and the body. A point that a frame on top covers is never a
+    // hit here.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, let superview else { return nil }
         let p = convert(point, from: superview)
-        guard bounds.contains(p) else { return nil }
+        guard bounds.contains(p), !isCovered(at: point) else { return nil }
         if let button = titleBar.button(at: titleBar.convert(p, from: self)) { return button }
         if edge(at: p) != nil { return self }
         let hit = super.hitTest(point)
@@ -526,6 +527,21 @@ final class FrameView: NSView {
             return self
         }
         return hit ?? self
+    }
+
+    // True when a frame above this one covers the point, which is in the canvas's coordinates.
+    // When nothing in a frame uses a mouse event, a cursor update for example, AppKit hands it to
+    // whatever a hit test finds under the frame at that point before it reaches the canvas, so a
+    // chat terminal behind the Reviews panel got the cursor updates over the panel and showed its
+    // I-beam. Refusing covered points means nothing a frame leaves can land in a frame behind it.
+    private func isCovered(at point: NSPoint) -> Bool {
+        guard let siblings = superview?.subviews,
+            let index = siblings.firstIndex(where: { $0 === self })
+        else { return false }
+        return siblings[(index + 1)...].contains { view in
+            guard let above = view as? FrameView else { return false }
+            return !above.isHidden && above.frame.contains(point)
+        }
     }
 
     private func focus() {
@@ -581,14 +597,22 @@ final class FrameView: NSView {
     }
 
     override func resetCursorRects() {
-        guard !locked else { return }
+        for area in cursorAreas { addCursorRect(area.rect, cursor: area.cursor) }
+    }
+
+    // The resize cursors on the handles and the arrow over the rest of the frame, with no
+    // overlap. The frame owns the arrow because a view's cursor rects don't know about the views
+    // in front of it, so a chat terminal behind put its I-beam over this frame. A view in the body
+    // with a cursor of its own, like a terminal or a text field, still shows it over its area.
+    var cursorAreas: [(rect: CGRect, cursor: NSCursor)] {
+        guard !locked else { return [(bounds, .arrow)] }
         let w = bounds.width
         let h = bounds.height
         let c = metrics.points(Self.cornerSize)
         let e = metrics.points(Self.edgeSize)
         let side = max(0, w - c * 2)
         let tall = max(0, h - c * 2)
-        let rects: [(CGRect, NSCursor.FrameResizePosition)] = [
+        let handles: [(CGRect, NSCursor.FrameResizePosition)] = [
             (CGRect(x: c, y: 0, width: side, height: e), .top),
             (CGRect(x: c, y: h - e, width: side, height: e), .bottom),
             (CGRect(x: 0, y: c, width: e, height: tall), .left),
@@ -598,9 +622,18 @@ final class FrameView: NSView {
             (CGRect(x: 0, y: h - c, width: c, height: c), .bottomLeft),
             (CGRect(x: w - c, y: h - c, width: c, height: c), .bottomRight),
         ]
-        for (rect, position) in rects {
-            addCursorRect(rect, cursor: .frameResize(position: position, directions: .all))
+        // The middle runs between the side handles, and a band above and below it fills the
+        // space between the corners.
+        let arrow: [CGRect] = [
+            CGRect(x: e, y: c, width: max(0, w - e * 2), height: tall),
+            CGRect(x: c, y: e, width: side, height: max(0, c - e)),
+            CGRect(x: c, y: h - c, width: side, height: max(0, c - e)),
+        ]
+        var areas: [(rect: CGRect, cursor: NSCursor)] = handles.map { rect, position in
+            (rect: rect, cursor: NSCursor.frameResize(position: position, directions: .all))
         }
+        for rect in arrow where !rect.isEmpty { areas.append((rect: rect, cursor: .arrow)) }
+        return areas
     }
 
     @objc private func menuClicked() {
