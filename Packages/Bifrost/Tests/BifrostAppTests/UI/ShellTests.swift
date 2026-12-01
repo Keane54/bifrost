@@ -660,7 +660,7 @@ struct ShellTests {
     // alerts (a headless window counts as focused), a click on one shows the window and opens the
     // Reviews panel, and the confirms of the automatic comment handling, of the merge conflicts
     // and of the failing CI in Settings reach the Reviews part, which records each consent. A
-    // turn-off of Watch GitHub closes the Review panel and the Answer panel.
+    // turn-off of Watch GitHub closes the Review panel and the Proposals panel.
     @Test func theShellJoinsReviewsToTheWindow() async throws {
         try await withShell { scope in
             let shell = scope.shell
@@ -692,14 +692,14 @@ struct ShellTests {
             #expect(parts.ciConsent == true)
             let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
             shell.reviews.draft.open(pr)
-            shell.reviews.answer.open(pr)
+            shell.reviews.proposals.open(pr)
             #expect(shell.layout.layout.frame(of: .reviewDraft) != nil)
             #expect(shell.layout.layout.frame(of: .answer) != nil)
             _ = try await settings.edit { $0.reviewsWatch = false }
             #expect(await waitUntil { parts.store == nil })
             #expect(shell.layout.layout.frame(of: .reviewDraft) == nil)
             #expect(shell.layout.layout.frame(of: .answer) == nil)
-            #expect(shell.reviews.draft.flow == nil && shell.reviews.answer.flow == nil)
+            #expect(shell.reviews.draft.flow == nil && shell.reviews.proposals.flow == nil)
             await shell.reviews.draft.task?.value
             await parts.closeForQuit().value
         }

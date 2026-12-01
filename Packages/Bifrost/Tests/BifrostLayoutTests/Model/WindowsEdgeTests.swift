@@ -122,7 +122,7 @@ struct IdEdgeTests {
     @Test(
         "each kind has its default frame size",
         arguments: [
-            (PanelKind.answer, 560.0, 420.0), (.chat, 720, 480), (.dailyUpdate, 560, 520),
+            (PanelKind.answer, 780.0, 560.0), (.chat, 720, 480), (.dailyUpdate, 560, 520),
             (.eventLog, 640, 360), (.heimdall, 520, 520), (.module, 560, 420),
             (.overview, 760, 360), (.overviewSettings, 360, 420), (.performance, 520, 460),
             (.reviewDraft, 700, 560), (.reviews, 480, 420), (.selectedItem, 360, 300),

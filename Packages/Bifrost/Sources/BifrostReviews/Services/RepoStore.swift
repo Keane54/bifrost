@@ -526,6 +526,59 @@ package final class RepoStore {
         await reset(pr, to: head, status: nil).didReset
     }
 
+    // Put these paths of the worktree of the PR back as they are at the head: a path the head has
+    // comes back from it, and one it doesn't have (a new file) goes. A round calls it for the files
+    // of its held changes, which sit in commits of their own by then, so only its fix stays in the
+    // worktree. Each path's file is checked against the turn's record (markLeftovers) right before
+    // it goes back, so a file a person edited since then stays as it is, and with no record, or a
+    // worktree that isn't on the head, nothing changes. One path that fails doesn't stop the rest,
+    // and the record keeps the failed ones as the round's. The result is the failed paths, for the
+    // Event log, and the log says why.
+    package func putBack(_ pr: PRKey, paths: [String], to head: CommitID) async -> [String] {
+        guard !paths.isEmpty, known[pr] != nil, await worktreeHead(pr) == head else { return [] }
+        let listed = await git.run(.treeEntries(head, paths), in: .clone(pr.repo))
+        guard listed.succeeded, let entries = TreeEntry.listing(listed.stdout) else {
+            Self.logger.error(
+                """
+                Bifrost couldn't read the head of \(pr.text, privacy: .private) to put held files \
+                back. \(Self.reason(listed), privacy: .private)
+                """)
+            return paths
+        }
+        let worktree = layout.worktree(pr.repo, number: pr.number).plainPath
+        let folders = folders
+        var failed: [String] = []
+        for path in paths {
+            // A person's edit since the turn stays, also one that came during this loop.
+            let stamp = await stamps(of: [path], in: pr)[path]
+            guard let recorded = known[pr]?[path], stamp == recorded else { continue }
+            if entries[path] != nil {
+                let result = await git.run(.checkoutPaths(head, [path]), in: .worktree(pr))
+                guard !result.succeeded else { continue }
+                Self.logger.error(
+                    """
+                    Bifrost couldn't put a held file of \(pr.text, privacy: .private) back. \
+                    \(Self.reason(result), privacy: .private)
+                    """)
+            } else {
+                let file = worktree + "/" + path
+                let failure = await BlockingExecutor.run { () -> FileError? in
+                    do throws(FileError) {
+                        try folders.remove(file)
+                    } catch {
+                        return error
+                    }
+                    return nil
+                }
+                guard let failure else { continue }
+                Self.logger.error("\(failure.message, privacy: .private)")
+            }
+            failed.append(path)
+        }
+        if !failed.isEmpty { await markLeftovers(pr, only: Set(failed)) }
+        return failed
+    }
+
     // A commit of an own request that did not reach GitHub: HEAD and the index of the worktree go
     // back to the head, and the files stay, so the change of the user is in the worktree as
     // changes again. A worktree at the head stays as it is.

@@ -143,6 +143,29 @@ struct DailyUpdateSectionTests {
         #expect(section.set(tool: update, on: true) == nil)
     }
 
+    // The write tools of Ticket edits (Settings > Reviews) belong to the board, so a new ticket
+    // source, or none, takes them away. The ticked fields stay.
+    @Test func aNewSourceClearsTheWriteTools() async throws {
+        let calls = Calls()
+        let p = try await SettingsParts()
+        p.model.links = links(calls)
+        let section = DailyUpdateSection(model: p.model)
+        await section.findServers()
+        let edits = TicketEdits(
+            fields: [.criteria, .title], tools: [.criteria: "mcp__board__update_item"])
+        for next in ["plugin:slack:slack", ""] {
+            #expect(await section.choose(server: "board")?.value == true)
+            let saving = p.model.save(section.id(.source)) { settings in
+                DailyUpdateSection.change(&settings) { $0.ticketEdits = edits }
+            }
+            #expect(await saving.value)
+            #expect(p.store.settings.dailyUpdate?.ticketEdits == edits)
+            #expect(await section.choose(server: next)?.value == true)
+            #expect(p.store.settings.dailyUpdate?.ticketEdits.tools == [:])
+            #expect(p.store.settings.dailyUpdate?.ticketEdits.fields == [.criteria, .title])
+        }
+    }
+
     @Test func aFailedReadSaysWhy() async throws {
         let p = try await SettingsParts()
         p.model.links = links(Calls(), read: .failed)

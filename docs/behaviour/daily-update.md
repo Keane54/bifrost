@@ -3,7 +3,8 @@
 The Daily update is a reminder plus a draft. On the days you pick, Bifrost reminds you in the
 morning to post a short team update, and it asks Claude to draft that update from the tickets that
 moved on your board and the PRs you merged. You read the draft, change it if you like, and post it
-yourself to a Slack channel. Bifrost never changes the board, and it posts nothing without a click.
+yourself to a Slack channel. The daily update never changes the board, and Bifrost posts nothing
+without a click.
 
 This page covers the settings and their section in Settings, the reminder schedule, the panel, the
 state of the day and the run that asks Claude for the drafts. The rules live in
@@ -59,7 +60,9 @@ tools list below ticks the ones whose names only read. Those ticks are a proposa
 until you click Use these tools, and you can change the ticks first. After that, each tick saves at
 once. A tool whose name has a write word stays unticked with the note "Bifrost never lets the run
 use this tool", and a tool with neither kind of word says "May change things". The list shows each
-tool by its name after the server's prefix.
+tool by its name after the server's prefix. Ticket edits in Settings > Reviews use this board too,
+so a new ticket source, or none, also clears the write tools picked there (see "Ticket edits" in
+`reviews.md`).
 
 The format is a box of several lines for your template, where bold is `**text**`, and Add example
 adds up to three more boxes for earlier updates. Each box saves when you leave it, and Esc puts the

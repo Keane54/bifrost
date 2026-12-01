@@ -26,7 +26,7 @@ private func samples() throws -> [GitCommand] {
         .clone(try #require(URL(string: "https://github.com/owner-a/repo-a.git"))),
         .fetch(refspec: "+refs/pull/7/head:refs/bifrost/pr/7"),
         .worktreeAdd(folder, try commit()), .worktreePrune, .resetHard(try commit()),
-        .resetIndex(try commit()), .clean,
+        .resetIndex(try commit()), .clean, .checkoutPaths(try commit(), ["src/a.swift"]),
         .status, .add(["src/a.swift"]), .commit(message: "Fix the thing"),
         .mergeTree(base: try commit(), ours: try commit(other), theirs: try commit()),
         .mergeTreeNames(ours: try commit(other), theirs: try commit()),
@@ -41,6 +41,9 @@ private func samples() throws -> [GitCommand] {
         .changedPaths(try commit(), try commit(other)), .push(try push()),
         .isAncestor(try commit(), of: try commit(other)), .revList(try commit(), max: 20),
         .mergeBase(try commit(), try commit(other)), .unpublished(number: 7),
+        .addHeld([".github/workflows/ci.yml"]), .heldRefs(number: 7),
+        .updateRef(HeldRef(number: 7, commit: try commit())),
+        .deleteRef(HeldRef(number: 7, commit: try commit())),
     ]
 }
 
@@ -55,6 +58,7 @@ private func caseName(_ command: GitCommand) -> String {
     case .resetHard: "resetHard"
     case .resetIndex: "resetIndex"
     case .clean: "clean"
+    case .checkoutPaths: "checkoutPaths"
     case .status: "status"
     case .add: "add"
     case .commit: "commit"
@@ -81,13 +85,17 @@ private func caseName(_ command: GitCommand) -> String {
     case .revList: "revList"
     case .unpublished: "unpublished"
     case .mergeBase: "mergeBase"
+    case .addHeld: "addHeld"
+    case .updateRef: "updateRef"
+    case .deleteRef: "deleteRef"
+    case .heldRefs: "heldRefs"
     }
 }
 
 @Suite("the git commands of Reviews", .testTimeLimit)
 struct GitCommandTests {
     @Test func eachCaseHasASample() throws {
-        #expect(Set(try samples().map(caseName)).count == 33)
+        #expect(Set(try samples().map(caseName)).count == 38)
     }
 
     @Test func thePushHasOneFormAndNoForce() throws {
@@ -100,7 +108,9 @@ struct GitCommandTests {
             let args = command.arguments
             #expect(!args.contains { $0.lowercased().contains("force") }, "\(caseName(command))")
             #expect(!args.contains { $0.hasPrefix("--mirror") || $0.hasPrefix("--delete") })
-            #expect(!args.contains("-f") && !args.contains("-d"), "\(caseName(command))")
+            #expect(!args.contains("-f"), "\(caseName(command))")
+            // Only the drop of a held ref deletes, and its form is pinned below.
+            #expect(!args.contains("-d") || caseName(command) == "deleteRef")
             // Only the push command pushes.
             let pushes = args.contains("push") || args.contains("send-pack")
             #expect(pushes == (caseName(command) == "push"), "\(caseName(command))")
@@ -160,8 +170,8 @@ struct GitCommandTests {
         let clone = GitPlace.clone(try pr().repo)
         let worktree = GitPlace.worktree(try pr())
         let workTree: Set = [
-            "resetHard", "resetIndex", "clean", "status", "add", "commit", "writeTree",
-            "lsFilesStage", "headTree", "checkAttrFilter", "hashObject",
+            "resetHard", "resetIndex", "clean", "checkoutPaths", "status", "add", "addHeld",
+            "commit", "writeTree", "lsFilesStage", "headTree", "checkAttrFilter", "hashObject",
         ]
         for command in try samples() {
             let name = caseName(command)
@@ -229,6 +239,9 @@ struct GitCommandTests {
             #expect(GitCommand.add(["ok.txt", path]).isRefused, "\(path)")
         }
         #expect(!GitCommand.add(["ok.txt", "src/a.swift"]).isRefused)
+        // A checkout of no path would move HEAD to the commit.
+        #expect(GitCommand.checkoutPaths(try commit(), []).isRefused)
+        #expect(!GitCommand.checkoutPaths(try commit(), ["src/a.swift"]).isRefused)
         #expect(GitCommand.commitTree(tree: "-x", parents: [], message: "M").isRefused)
         #expect(GitCommand.commitTree(tree: "HEAD", parents: [], message: "M").isRefused)
         #expect(!GitCommand.commitTree(tree: other, parents: [], message: "M").isRefused)
@@ -252,6 +265,42 @@ struct GitCommandTests {
             #expect(command.arguments.contains(flag), "\(caseName(command))")
         }
         #expect(RepoGit.config.contains("submodule.recurse=false"))
+    }
+
+    // A held add is the same git add with the rule of a held commit, so it takes a workflow path
+    // that a fix's add refuses, and refuses everything else a fix's add refuses.
+    @Test func addHeldTakesAWorkflowPathAndRefusesTheRest() {
+        let workflow = ".github/workflows/ci.yml"
+        #expect(!GitCommand.addHeld([workflow]).isRefused)
+        #expect(GitCommand.add([workflow]).isRefused)
+        #expect(GitCommand.addHeld([]).isRefused)
+        for path in [".claude/x", "-A", ".git/config", "../x", ".gitmodules"] {
+            #expect(GitCommand.addHeld([workflow, path]).isRefused, "\(path)")
+        }
+        let paths = [workflow, "src/a.swift"]
+        #expect(GitCommand.addHeld(paths).arguments == GitCommand.add(paths).arguments)
+        #expect(GitCommand.addHeld(paths).needsWorkTree)
+    }
+
+    // A held commit lives under refs/bifrost/held/<number>/<commit>. update-ref never follows a
+    // symbolic ref, and the drop names the commit, so it only deletes a ref that still holds it.
+    @Test func theHeldRefCommandsHaveFixedForms() throws {
+        let ref = HeldRef(number: 7, commit: try commit())
+        let name = "refs/bifrost/held/7/\(head)"
+        #expect(ref.name == name)
+        #expect(HeldRef.prefix(7) == "refs/bifrost/held/7/")
+        #expect(GitCommand.updateRef(ref).arguments == ["update-ref", "--no-deref", name, head])
+        #expect(
+            GitCommand.deleteRef(ref).arguments == ["update-ref", "--no-deref", "-d", name, head])
+        #expect(
+            GitCommand.heldRefs(number: 7).arguments == [
+                "for-each-ref", "--format=%(objectname) %(refname)", "refs/bifrost/held/7/",
+            ])
+        let commands: [GitCommand] = [.updateRef(ref), .deleteRef(ref), .heldRefs(number: 7)]
+        for command in commands {
+            #expect(!command.needsWorkTree && !command.usesNetwork && !command.isRefused)
+            #expect(GitPlace.clone(try pr().repo).allows(command), "\(caseName(command))")
+        }
     }
 
     @Test func theAncestorAndRevListFormsAreExact() throws {

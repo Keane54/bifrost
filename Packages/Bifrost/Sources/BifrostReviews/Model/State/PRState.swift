@@ -237,6 +237,9 @@ package struct PRState: Sendable, Equatable, StoredValue {
     package var handleOlder = false
     // A Handle Copilot comments click that waits for its round.
     package var handleCopilot = false
+    // An Ask for changes or Redo it click that waits for its round, so the round still takes only
+    // the answered items after a restart (RoundTrigger.rework). File: reworkOnly, only when true.
+    package var reworkOnly = false
     // The reviewers that Bifrost asked for a new review, by login, each with the head commit of
     // the request. File: rerequested.
     package var askedReviewers: [String: CommitID] = [:]
@@ -275,6 +278,12 @@ package struct PRState: Sendable, Equatable, StoredValue {
     // The items of a failed or a stopped request round, oldest first, each one time. They wait
     // for Try again, Handle now or a newer trusted comment.
     package var held: [NodeID] = []
+    // The sentFrom mark (Question.sentFrom) of each item whose question went while a reply of an
+    // earlier Apply may still be on GitHub: a held item whose new held change the round couldn't
+    // keep, a sharer a rework dropped, or an item the user handled. The item's next question takes
+    // it back, so its Apply still looks before it posts. A held item keeps it while it's held, any
+    // other for a day (pruneSentFrom). File: keptSentFrom, only when there's one.
+    package var keptSentFrom: [NodeID: KeptSentFrom] = [:]
     // The GitHub update time of the PR at the last full read of a request round.
     package var checkedAt: Date?
     // The conflict attempt on the last pair of a head and a base. File: conflict.
@@ -320,6 +329,7 @@ package struct PRState: Sendable, Equatable, StoredValue {
         reviewSession = object.read("review", &lost, SessionRef.init(stored:dropped:))
         handleOlder = object.flag("handleOlder", &lost)
         handleCopilot = object.flag("handleCopilot", &lost)
+        reworkOnly = object.flag("reworkOnly", &lost)
         askedReviewers = object.map(
             "rerequested", &lost, key: { $0.isEmpty ? nil : $0 }, \.commitID)
         lastError = object.read("lastError", &lost, \.string)
@@ -339,6 +349,8 @@ package struct PRState: Sendable, Equatable, StoredValue {
         questions = object.map(
             "questions", &lost, key: NodeID.init, Question.init(stored:dropped:))
         held = Self.newest(unique(object.list("held", &lost, \.nodeID)))
+        keptSentFrom = object.map(
+            "keptSentFrom", &lost, key: NodeID.init, KeptSentFrom.init(stored:dropped:))
         checkedAt = object.read("checkedAt", &lost, \.time)
         conflict = object.read("conflict", &lost, ConflictMark.init(stored:dropped:))
         ci = object.read("ci", &lost, CIMark.init(stored:dropped:))
@@ -385,11 +397,23 @@ package struct PRState: Sendable, Equatable, StoredValue {
         if let ci { fields["ci"] = ci.stored }
         if markInDoubt { fields["markInDoubt"] = .bool(true) }
         if resolveNow { fields["resolveNow"] = true }
+        if reworkOnly { fields["reworkOnly"] = true }
+        if !keptSentFrom.isEmpty { fields["keptSentFrom"] = .stored(keptSentFrom) }
         if let leftOutSince {
             fields["leftOutSince"] = .time(leftOutSince)
             if leftOutNoted { fields["leftOutNoted"] = .bool(true) }
         }
         return .object(fields)
+    }
+
+    // A round spends the rework click (reworkOnly) only when it took every item the user has
+    // answered. A rework the user asked for while another round ran or posted keeps the click, so
+    // its own round still takes only the answered items after a restart.
+    package mutating func spendRework(took items: some Sequence<NodeID>) {
+        let took = Set(items)
+        if questions.allSatisfy({ $0.value.answer == nil || took.contains($0.key) }) {
+            reworkOnly = false
+        }
     }
 
     // Add the items to the held items. Each item shows one time, at its newest place. The newest
@@ -400,11 +424,41 @@ package struct PRState: Sendable, Equatable, StoredValue {
         held = Self.newest(held.filter { !new.contains($0) } + added)
     }
 
+    // The workflow-scope reason of a refused Apply only means something while a pending card
+    // holds a workflow change that Apply could still push, so it goes once none does: after I'll
+    // handle it, or once the card has gone out of date.
+    package mutating func dropStaleScopeReason() {
+        guard lastError == ProposalTexts.noWorkflowScope else { return }
+        let pending = questions.values.contains { question in
+            guard question.answer == nil, !question.outOfDate,
+                case .change(let held) = question.ask
+            else { return false }
+            return held.touchesWorkflow
+        }
+        if !pending { lastError = nil }
+    }
+
+    // Put the sentFrom mark of the item's question aside as the question goes, when it has one.
+    package mutating func keepSentFrom(_ item: NodeID, now: Date) {
+        guard let from = questions[item]?.sentFrom else { return }
+        keptSentFrom[item] = KeptSentFrom(from: from, at: now)
+    }
+
+    // A kept mark of an item that isn't held goes a day after it was put aside, so a thread that
+    // never comes back doesn't keep it for good.
+    package mutating func pruneSentFrom(now: Date) {
+        let held = Set(self.held)
+        keptSentFrom = keptSentFrom.filter {
+            held.contains($0.key) || now.timeIntervalSince($0.value.at) < KeptSentFrom.limit
+        }
+    }
+
     // Drop the outbox: each item whose writes all went is handled, with the time that the round
-    // read as its reply time, and the other items of the outbox are held. The result is the
-    // items that it handled.
+    // read as its reply time, and with hold the other items of the outbox are held. An applying
+    // outbox passes hold false, so its items keep their proposals for the next Apply, all but the
+    // ones that went (dropApplied). The result is the items that it handled.
     @discardableResult
-    package mutating func dropOutbox(now: Date) -> Set<NodeID> {
+    package mutating func dropOutbox(now: Date, hold: Bool) -> Set<NodeID> {
         guard let outbox else { return [] }
         var states: [NodeID: [PostState]] = [:]
         var order: [NodeID] = []
@@ -419,9 +473,36 @@ package struct PRState: Sendable, Equatable, StoredValue {
         }
         let finished = Set(done)
         held.removeAll { finished.contains($0) }
-        hold(order.filter { !finished.contains($0) })
+        if hold { self.hold(order.filter { !finished.contains($0) }) }
+        dropApplied(outbox)
         self.outbox = nil
         return finished
+    }
+
+    // The proposals that an applying outbox sent (OutboxRules.applied) leave the questions, so no
+    // later Apply posts them a second time. One whose answer may have gone keeps its card with the
+    // outbox's start (Question.sentFrom), so its next Apply looks on GitHub before it posts. Any
+    // other outbox changes nothing.
+    package mutating func dropApplied(_ outbox: Outbox) {
+        guard outbox.applying else { return }
+        for item in OutboxRules.applied(outbox) { questions[item] = nil }
+        for item in OutboxRules.maybeSent(outbox) {
+            guard let question = questions[item] else { continue }
+            questions[item]?.sentFrom = min(question.sentFrom ?? outbox.startedAt, outbox.startedAt)
+        }
+    }
+
+    // The held commits the PR still needs: each one a question holds, and the one an applying
+    // outbox has yet to push. Every other held ref of the PR can go (HeldChanges.prune).
+    package var heldCommits: Set<CommitID> {
+        var commits: Set<CommitID> = []
+        for question in questions.values {
+            if case .change(let change) = question.ask { commits.insert(change.commit) }
+        }
+        for post in outbox?.posts ?? [] where outbox?.applying == true {
+            if case .commit(_, _, let commit?) = post.write { commits.insert(commit) }
+        }
+        return commits
     }
 
     private static func newest(_ items: [NodeID]) -> [NodeID] {
@@ -473,6 +554,30 @@ package struct WaitsForYou: Sendable, Equatable {
         self.fileCount = max(fileCount ?? files.count, names.count)
         self.kind = kind
     }
+}
+
+// The sentFrom mark of an item with no question now (PRState.keptSentFrom): the start of the
+// Apply whose reply may be on GitHub, and when the mark was put aside. File: {from, at}.
+package struct KeptSentFrom: Sendable, Equatable, StoredValue {
+    // How long the mark of an item that isn't held waits for the item's next question.
+    package static let limit: TimeInterval = 24 * 60 * 60
+
+    package var from: Date
+    package var at: Date
+
+    package init(from: Date, at: Date) {
+        self.from = from
+        self.at = at
+    }
+
+    package init?(stored value: JSONValue, dropped: inout DroppedFields) {
+        guard let object = StoredObject(value, place: "prs.keptSentFrom"),
+            let from = object["from"]?.time, let at = object["at"]?.time
+        else { return nil }
+        self.init(from: from, at: at)
+    }
+
+    package var stored: JSONValue { ["from": .time(from), "at": .time(at)] }
 }
 
 // The items in their order, each one time at its first place.

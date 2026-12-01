@@ -9,7 +9,8 @@
 //
 // The ticket source picker lists the servers of the last read (Find servers). The read starts a
 // short claude run, so only the button starts it. A new server saves with no tools: its
-// proposed read tools wait in the tools list until the user uses them (ToolProposalDraft).
+// proposed read tools wait in the tools list until the user uses them (ToolProposalDraft). The
+// write tools of Ticket edits (Settings > Reviews) belong to the old board too, so they go.
 //
 // When the Daily update does not run (another copy of Bifrost holds it, or the app found no
 // claude), the line at the top of the section says why.
@@ -162,14 +163,15 @@ package struct DailyUpdateSection: View {
         }
     }
 
-    // Choose the ticket source. A new server saves with no tools, and its proposed read tools
-    // wait for the confirm. A server that is not connected is refused. nil: no change saved.
+    // Choose the ticket source. A new server saves with no tools and no write tools for ticket
+    // edits, and its proposed read tools wait for the confirm. A server that is not connected is
+    // refused. nil: no change saved.
     @discardableResult
     package func choose(server name: String?) -> Task<Bool, Never>? {
         guard let name, !name.isEmpty else {
             state.proposal = nil
             guard daily.source.server != nil else { return nil }
-            return commit(.source) { $0.source = DailySource() }
+            return commit(.source) { Self.setSource(&$0, DailySource()) }
         }
         guard name != daily.source.server else { return nil }
         if let server = state.inventory?.server(named: name) {
@@ -182,7 +184,13 @@ package struct DailyUpdateSection: View {
         } else {
             state.proposal = nil
         }
-        return commit(.source) { $0.source = DailySource(server: name) }
+        return commit(.source) { Self.setSource(&$0, DailySource(server: name)) }
+    }
+
+    // A new board, with none of the old board's write tools.
+    private static func setSource(_ settings: inout DailySettings, _ source: DailySource) {
+        settings.source = source
+        settings.ticketEdits.tools = [:]
     }
 
     // Tick or untick a tool. While a proposal waits, the tick changes the proposal only. A tool

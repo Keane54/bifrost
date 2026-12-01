@@ -1,5 +1,5 @@
 // The CI question of each way that a CI round stops (docs/behaviour/reviews.md, "My PRs"): the
-// text of the Answer panel and the line for the Event log.
+// text of the Proposals panel and the line for the Event log.
 import BifrostFoundation
 import BifrostTestSupport
 import Testing

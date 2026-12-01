@@ -15,7 +15,7 @@ package enum CIDecision: Sendable, Equatable {
     case fix(CommitPlan, ChecksState)
     // The failure is flaky or comes from the infrastructure: Bifrost re-runs the failed jobs.
     case retry
-    // A question for the user, for the Answer panel.
+    // A question for the user, for the Proposals panel.
     case needsYou(String)
 }
 
@@ -140,7 +140,7 @@ package enum CIResult {
         return line
     }
 
-    // The question of a needs-you result for the Answer panel: text that is not blank, at most
+    // The question of a needs-you result for the Proposals panel: text that is not blank, at most
     // Question.maxText UTF-16 units, with no control or text-direction character other than a
     // line break.
     private static func question(_ value: JSONValue?) throws(ResultRefusal) -> String {

@@ -16,11 +16,13 @@
 //   runs (ReviewRowActions), so nothing to its left moves (user decision, 2026-11-25).
 // - Line 2 of My PRs: the review status with its square, the reviewers in the colours of their
 //   opinions, the notes (later Copilot comments, older comments), then at the right the Claude
-//   state with its tip. Needs you has the red box of the Overview before its text.
+//   state with its tip and the row's buttons (ReviewsMenu.buttons). A row that needs you has the
+//   red box of the Overview before its text, and the Review button of a row where proposals wait
+//   is green, as it's the next step there.
 // - The left part of line 2 shrinks first, so the text at the right always shows.
 // - A new request flashes while the Row flash setting is on: a red layer behind the row whose
 //   opacity goes from 1 to 0.25 and back in 1 s, as the brackets of the red box of the Overview.
-//   The box of Needs you flashes the same way.
+//   The red box of a My PRs row flashes the same way.
 // - A plain click on the row goes to the model. The host gives Cmd+click and the menu. No part of
 //   the row takes the focus.
 import BifrostFoundation
@@ -151,7 +153,8 @@ struct ReviewRowView: View {
                     Button(ReviewsMenu.buttonLabel(item, row)) {
                         model.choose(item, for: row.id)
                     }
-                    .buttonStyle(RowButtonStyle(tone: .plain, style: style))
+                    .buttonStyle(
+                        RowButtonStyle(tone: ReviewRowActions.tone(item, row), style: style))
                     .disabled(!model.isEnabled(item, row))
                     .focusable(false)
                 }
@@ -250,7 +253,7 @@ struct ReviewRowActions: View {
                         model.choose(item, for: row.id)
                     }
                 }
-                .buttonStyle(RowButtonStyle(tone: tone(item), style: style))
+                .buttonStyle(RowButtonStyle(tone: Self.tone(item, row), style: style))
                 .disabled(!live || !model.isEnabled(item, row))
                 .focusable(false)
                 .tip(live ? model.tip(item, row) : nil)
@@ -258,15 +261,17 @@ struct ReviewRowActions: View {
         }
     }
 
-    // The tone of a button: each result of Claude has its colour, Remove is dim, and Review on a
-    // new request is strong.
-    private func tone(_ item: ReviewsMenuItem) -> RowButtonStyle.Tone {
+    // The tone of a button on either tab: each result of Claude has its colour, Remove is dim,
+    // Review on a new request is strong, and Review on a My PRs row where proposals wait is green,
+    // as it's the next step there.
+    static func tone(_ item: ReviewsMenuItem, _ row: ReviewRow) -> RowButtonStyle.Tone {
         switch item {
         case .approve: .tinted(.green)
         case .comment: .tinted(.amber)
         case .requestChanges: .tinted(.red)
         case .remove: .dim
         case .review where row.state == .toReview(.newRequest): .strong
+        case .answerClaude: .tinted(.green)
         default: .plain
         }
     }
@@ -423,7 +428,8 @@ private struct PRNumberLink: View {
 // A small button of the panel: a border, a dark fill, the strong text colour under the pointer
 // and the press tint of the panel during a press. dim gives the dim text colour (Remove), strong
 // the strong text colour (Review on a new request), and tinted the colour of a result of Claude
-// for the text and the border (Approve, Comment, Request changes). A disabled button is faint.
+// for the text and the border (Approve, Comment, Request changes, and the green Review of a My PRs
+// row where proposals wait). A disabled button is faint.
 struct RowButtonStyle: ButtonStyle {
     enum Tone {
         case plain, dim, strong

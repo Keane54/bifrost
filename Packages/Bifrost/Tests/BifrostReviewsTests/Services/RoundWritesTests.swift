@@ -255,3 +255,34 @@ struct RoundWritesTests {
         await f.end()
     }
 }
+
+extension RoundWritesTests {
+    // A round that was posting when Bifrost quit saved its outcome already, so an item of it the
+    // user sent back after that is a click it never took: the end of its writes keeps the rework
+    // click, so the rework's own round still takes only that item after a restart.
+    @Test func aResumedPostingRoundKeepsALaterReworkClick() async throws {
+        let f = try await WritesFixture {
+            WritesData.github(head: $0, threads: [WritesData.thread("PRRT_2")])
+        }
+        let (sent, other) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let seen = [sent: Rows.at(-120), other: Rows.at(-120)]
+        await f.save(
+            f.outbox(
+                [try Posts.reply("PRRT_2", "No change needed."), try Posts.resolve("PRRT_2")],
+                seen: [other: Rows.at(-120)]),
+            posting: true, items: seen)
+        let pr = f.pr
+        await f.store.update { state in
+            state.prs[pr]?.questions[sent] = Question(
+                text: "Keep it?", ask: .reply("Ok."), place: "src/a.swift", at: Rows.at(-30),
+                answer: "Shorter, please.", seenUntil: Rows.at(-60))
+            state.prs[pr]?.reworkOnly = true
+        }
+        await f.writes.resume(pr)
+        let state = try #require(f.state)
+        #expect(state.round == nil && state.outbox == nil && state.handled[other] != nil)
+        #expect(state.reworkOnly && state.questions[sent]?.answer == "Shorter, please.")
+        await f.end()
+    }
+}
+

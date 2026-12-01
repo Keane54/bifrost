@@ -130,6 +130,8 @@ struct ReviewsStateTests {
             question.url?.absoluteString
                 == "https://github.com/owner-a/repo-b/pull/7#discussion_r1")
         #expect(question.answer == nil)
+        // The Electron question has only its text, so it reads as a plain question.
+        #expect(question.ask == .question(.asked) && question.line == nil && !question.outOfDate)
         #expect(try fixing.held == [node("PRRT_kwDOexample17")])
         #expect(try fixing.askedReviewers == ["reviewer-a": commit("e")])
         #expect(fixing.checkedAt == time(1_794_002_950_000))
@@ -510,6 +512,87 @@ struct ReviewsStateTests {
         let read = PRState(stored: .object(unknown), dropped: &dropped)
         #expect(read.round == nil && read.conflict == prState.conflict && read.ci == prState.ci)
         #expect(dropped.sorted == ["prs.round"])
+    }
+
+    // An Ask for changes or Redo it click waits in the file as reworkOnly, only while it's set, so
+    // a record with no click keeps the form an older release wrote and reads back the same.
+    @Test func reworkOnlyIsSavedOnlyWhileItIsSet() throws {
+        var dropped = DroppedFields()
+        var prState = PRState()
+        #expect(prState.stored.object?["reworkOnly"] == nil)
+        prState.reworkOnly = true
+        #expect(prState.stored.object?["reworkOnly"] == true)
+        #expect(PRState(stored: prState.stored, dropped: &dropped) == prState)
+        prState.reworkOnly = false
+        #expect(prState.stored.object?["reworkOnly"] == nil)
+        #expect(!PRState(stored: prState.stored, dropped: &dropped).reworkOnly)
+        let older = try stored(FixtureFiles.data("state-request-round")).state
+        #expect(older.prs.values.allSatisfy { !$0.reworkOnly })
+        #expect(dropped.sorted.isEmpty)
+    }
+
+    // A round spends the rework click only when it took every item the user answered, so a
+    // rework asked for while another round ran keeps it through that round.
+    @Test func aRoundSpendsTheReworkClickOnlyWhenItTookEveryAnsweredItem() throws {
+        let (sent, other) = (try node("PRRT_1"), try node("PRRT_2"))
+        var prState = PRState()
+        prState.reworkOnly = true
+        prState.questions[sent] = Question(
+            text: "Keep it?", ask: .reply("Ok."), place: "src/a.swift", at: time(1_000),
+            answer: "Shorter, please.", seenUntil: time(500))
+        prState.questions[other] = Question(
+            text: "Rename it?", ask: .reply("Done."), place: "src/b.swift", at: time(1_000),
+            seenUntil: time(500))
+        prState.spendRework(took: [other])
+        #expect(prState.reworkOnly)
+        prState.spendRework(took: [sent])
+        #expect(!prState.reworkOnly)
+    }
+
+    // The workflow scope's reason stays only while a pending card holds a workflow change that
+    // Apply could still push, so a card that went out of date, or was handled, lets it go.
+    @Test func aScopeReasonGoesWithItsLastWorkflowCard() throws {
+        let held = HeldChange(
+            owner: try node("PRRT_1"), commit: try commit("a"), base: try commit("b"),
+            message: "ci: read-only", paths: [".github/workflows/ci.yml"],
+            stat: DiffStat(files: 1, added: 1, removed: 0))
+        var prState = PRState()
+        prState.lastError = ProposalTexts.noWorkflowScope
+        prState.questions[try node("PRRT_1")] = Question(
+            text: "Make it read-only.", ask: .change(held), place: "ci.yml", at: time(1_000),
+            seenUntil: time(500))
+        prState.dropStaleScopeReason()
+        #expect(prState.lastError == ProposalTexts.noWorkflowScope)
+        prState.questions[try node("PRRT_1")]?.outOfDate = true
+        prState.dropStaleScopeReason()
+        #expect(prState.lastError == nil)
+        prState.lastError = "The push failed."
+        prState.dropStaleScopeReason()
+        #expect(prState.lastError == "The push failed.")
+    }
+
+    // The sentFrom mark of an item with no question waits in the file only while there's one. A
+    // held item keeps it while it's held, and any other item for a day after it was put aside.
+    @Test func aKeptSentFromIsSavedWhileThereIsOneAndAgesOutOfHeld() throws {
+        var dropped = DroppedFields()
+        var prState = PRState()
+        #expect(prState.stored.object?["keptSentFrom"] == nil)
+        let (held, recent, old) = (try node("PRRT_1"), try node("PRRT_2"), try node("PRRT_3"))
+        let (from, day) = (time(1_794_000_000_000), KeptSentFrom.limit)
+        prState.keptSentFrom[held] = KeptSentFrom(from: from, at: from)
+        #expect(
+            prState.stored.object?["keptSentFrom"]
+                == ["PRRT_1": ["from": 1_794_000_000_000, "at": 1_794_000_000_000]])
+        #expect(PRState(stored: prState.stored, dropped: &dropped) == prState)
+        #expect(dropped.sorted.isEmpty)
+        let now = from.addingTimeInterval(2 * day)
+        prState.held = [held]
+        prState.keptSentFrom[recent] = KeptSentFrom(from: from, at: now.addingTimeInterval(-60))
+        prState.keptSentFrom[old] = KeptSentFrom(from: from, at: now.addingTimeInterval(-day))
+        prState.hold([try node("PRRT_4")])
+        #expect(prState.keptSentFrom.count == 3)
+        prState.pruneSentFrom(now: now)
+        #expect(Set(prState.keptSentFrom.keys) == [held, recent])
     }
 
     // A record of a PR that drops a field, or that is not an object, puts its conflict mark in

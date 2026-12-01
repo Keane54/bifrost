@@ -24,9 +24,9 @@
 //    changesNotOnGitHub (Needs you). Only then does the round change the folders of the session:
 //    the worktree of the last round at the new head (placeWorktree), the round folder with no
 //    file of the last round (roundFolder), and the files of the round, each with the round ID of
-//    a new token in its name (RoundFiles): the input file, the full diff (when it is not too
-//    large),
-//    the mode file and the rules. The first round starts the session with the sandbox
+//    a new token in its name (RoundFiles): the input file (with an item's earlier proposal and the
+//    diff of its held change), the full diff (when it is not too large), the mode file and the
+//    rules. The first round starts the session with the sandbox
 //    (RequestSandbox) in the worktree, with --restricted, so no settings file of the user or of
 //    the PR head changes its rules. A later round types its prompt into the live session, or
 //    resumes the stopped session. The session stays after the round. The start of the turn
@@ -42,12 +42,16 @@
 // 7. The strict check of the result (RequestResult) against the changes of the worktree, and the
 //    check that each "by" commit is a commit of the PR. Then a fresh read: a closed PR posts
 //    nothing.
-// 8. The outcome: each Needs you item gets its question with the place of the item, each No action
-//    item is handled, and each answered question of the round goes. In the same save, the round
-//    goes to the posting phase with the outbox of its writes (OutboxRules.plan); a failed save
-//    writes nothing. The worktree keeps the fix for the commit.
+// 8. The held changes, before any reset touches the worktree: each change of a proposal becomes a
+//    commit of only its paths on the round's head, kept under its own ref (HeldChanges). Then the
+//    outcome: each Needs you item gets its question with the place of the item, each proposal its
+//    question with its ask (ProposalRules), each No action item is handled, and each answered
+//    question of the round goes. An item whose held change Bifrost couldn't keep is held instead.
+//    In the same save, the round goes to the posting phase with the outbox of its writes
+//    (OutboxRules.plan); a failed save writes nothing. The worktree keeps the fix for the commit.
 // 9. The writes (RoundWrites): the fix commit, the push, the replies, the resolves and the new
-//    review requests. Then the round ends.
+//    review requests. Then the round ends, the held changes move onto the head the push left,
+//    and the refs that no question names go.
 // A failure from step 3 on holds the items of the round (chosen). A failure before the turn
 // starts does not reset the worktree. After the turn, a reset runs only while no person uses the
 // session and the worktree has no change that no round made (resetAfterTurn,
@@ -117,6 +121,10 @@ final class RequestRound {
     private let model: ModelChoice
     // The setting "Sign commits through GitHub" at the start of the round. The outbox keeps it.
     private let signed: Bool
+    // The co-author that each commit of the round names, from "Add an AI co-author line to
+    // commits" at its start. The held changes are committed with it at once, and the fix commit
+    // takes the setting again when it's made (RoundWrites.commitMessage).
+    private let coAuthor: CoAuthor?
     // The setting "Handle comments on my PRs automatically". The consent of the state completes
     // the gate (ReviewsState.allowsAutoFix).
     private let autoFix: () -> Bool
@@ -128,7 +136,7 @@ final class RequestRound {
 
     init(
         pr: PRKey, parts: Parts, trigger: RoundTrigger, model: ModelChoice, signed: Bool,
-        autoFix: @escaping () -> Bool, hooks: RoundHooks,
+        coAuthor: CoAuthor?, autoFix: @escaping () -> Bool, hooks: RoundHooks,
         holdHalts: @escaping () -> Void, releaseHalts: @escaping () -> Bool
     ) {
         self.pr = pr
@@ -136,6 +144,7 @@ final class RequestRound {
         self.trigger = trigger
         self.model = model
         self.signed = signed
+        self.coAuthor = coAuthor
         self.autoFix = autoFix
         self.hooks = hooks
         self.holdHalts = holdHalts
@@ -211,8 +220,7 @@ final class RequestRound {
         guard let input = written else { throw .failed(.startFailed) }
         let row = begun.row
         let (time, taken) = (parts.now(), Set(chosen))
-        let seen = Dictionary(
-            items.map { ($0.id, full.newestTime(of: $0.id) ?? $0.since) }) { first, _ in first }
+        let seen = Self.seen(items, in: full)
         await store.update { state in
             guard var prState = state.prs[pr], var round = prState.round else { return }
             round.phase = .running
@@ -229,6 +237,7 @@ final class RequestRound {
             // Only a turn that started spends the click and takes its items out of held.
             prState.handleOlder = false
             prState.handleCopilot = false
+            prState.spendRework(took: taken)
             prState.held.removeAll { taken.contains($0) }
             state.prs[pr] = prState
         }
@@ -239,7 +248,8 @@ final class RequestRound {
     }
 
     // A round whose session ran when Bifrost started: wait for its end, then check its result
-    // against the items, the head and the token that the state saved.
+    // against the items, the head and the token that the state saved. The answered proposals
+    // among the items come from the questions of the state, as the input of the round had them.
     func resume(_ round: ActiveRound) async throws(Stop) -> Ended {
         chosen = round.items.sorted { ($0.value, $0.key.text) < ($1.value, $1.key.text) }
             .map(\.key)
@@ -252,8 +262,10 @@ final class RequestRound {
         let files = RoundFiles(
             folder: repos.layout.inputFolder(pr.repo, number: pr.number), token: token)
         let input = RequestInput(
-            resumed: pr, round: token, headSHA: head, mergeBase: mergeBase,
-            itemIDs: chosen, files: RequestInput.Files(files, fullDiff: false))
+            resumed: pr, round: token, headSHA: head, mergeBase: mergeBase, itemIDs: chosen,
+            mustPropose: ProposalRules.mustPropose(
+                chosen, in: store.state.prs[pr]?.questions ?? [:]),
+            files: RequestInput.Files(files, fullDiff: false))
         let started = shared.resumedStart(since: round.startedAt, now: parts.now())
         return try await finish(input: input, session: id, startedAt: started, begun: nil)
     }
@@ -359,12 +371,27 @@ final class RequestRound {
             await end(full, spent: false)
             return .closed
         }
-        // With no fix to commit, the files of the session go now.
+        // The held changes come first, while the worktree still has every file of the session.
+        // Each held change sits in a commit of its own now, or Bifrost couldn't keep it, so the
+        // files of the round's changes go back to the head straight away, even while a person
+        // uses the session and the resets below wait: an own request can't push one without an
+        // Apply, and after a restart they don't look like a person's changes. Both steps run in a
+        // task of their own, as the record at the end of the turn does, so a Stop can't cut their
+        // git short and leave the held files behind.
+        let (held, left) = await Task {
+            let (held, putBack) = await self.holdChanges(outcome, head: input.headSHA)
+            return (held, await self.repos.putBack(self.pr, paths: putBack, to: input.headSHA))
+        }.value
+        if !left.isEmpty { parts.writes.event(ProposalTexts.putBackFailedEvent(pr, left)) }
+        // With no fix to commit, the other files of the session go now.
         if outcome.commit == nil { await resetAfterTurn(session, stoppedIt: blocked) }
-        let (added, outbox) = try await accept(outcome, full: full)
-        try await send(outbox)
+        let saved = try await accept(outcome, full: full, held: held)
+        let final = try await send(saved.outbox)
         await succeed()
-        return .accepted(outcome, added: added)
+        if let failure = saved.unkept { await failHeld(failure) }
+        await moveHeld(held, from: input.headSHA, onto: OutboxRules.pushedHead(final))
+        await pruneHeld()
+        return .accepted(outcome, added: saved.added)
     }
 
     // Reset the worktree after the turn (RequestSessionTurn.reset). The session of the round
@@ -375,7 +402,8 @@ final class RequestRound {
 
     // Step 7: the strict check of the bytes that ended the turn, against the changes of the
     // worktree. With no accepted bytes, a read of the file gives the reason, for the text only. A
-    // session that asked fails with blocked when its result is missing or bad.
+    // session that asked fails with blocked when its result is missing or bad. A good outcome
+    // comes back with its commit messages as Bifrost commits them (RequestOutcome.credited).
     private func result(_ accepted: Data?, input: RequestInput, blocked: Bool)
         async throws(RoundFailure) -> RequestOutcome
     {
@@ -399,7 +427,7 @@ final class RequestRound {
                 failure = .badResult(ResultRefusal("a by commit that is not in the pull request"))
                 break
             }
-            return outcome
+            return outcome.credited(coAuthor)
         case .failure(let refusal):
             failure = .badResult(refusal)
         }
@@ -419,40 +447,127 @@ final class RequestRound {
         return true
     }
 
-    // Step 8: the outcome in one save. A new outcome of an item ends its question. A Needs you
-    // item gets a new question, with its place and the quote of the request; a No action item is
-    // handled, with the time that the round read as its reply time. The round goes to the posting
-    // phase with the outbox of its writes, so the items of the writes wait in the outbox and no
-    // round starts on them by itself. The result is the count of the new questions and the
-    // outbox. A save that fails sends no write: the outbox goes, and its items wait in held.
-    private func accept(_ outcome: RequestOutcome, full: FullPR) async throws(Stop)
-        -> (added: Int, outbox: Outbox)
+    // Step 8, first part: a held commit of each change of the outcome on the round's head, by the
+    // item that owns it. A change with a file that someone edited after the turn isn't all the
+    // session's, so Bifrost doesn't keep it, and when git can't list those edits it keeps none.
+    // Each change Bifrost couldn't keep for a reason other than the commit rules gets a line in
+    // the Event log, which the row's text points to. putBack holds the paths of every change with
+    // no edit of a person, kept or not, for the round to put back to the head, and none when git
+    // couldn't list the edits (RepoStore.putBack also does nothing off the head, since the fix's
+    // commit takes the whole index).
+    private func holdChanges(_ outcome: RequestOutcome, head: CommitID) async
+        -> (held: [NodeID: Result<HeldChange, HeldFailure>], putBack: [String])
     {
+        let plans = outcome.heldPlans
+        guard !plans.isEmpty else { return ([:], []) }
+        let unknown = await repos.unknownChanges(pr)
+        var held: [NodeID: Result<HeldChange, HeldFailure>] = [:]
+        var clean: [HeldPlan] = []
+        for plan in plans {
+            guard let unknown else {
+                held[plan.owner] = .failure(.git("Bifrost couldn't read the changes of its copy."))
+                continue
+            }
+            let edited = plan.paths.filter(Set(unknown).contains)
+            if edited.isEmpty {
+                clean.append(plan)
+            } else {
+                held[plan.owner] = .failure(
+                    .git(
+                        "A file of the change has an edit that no round made: "
+                            + "\(edited.prefix(3).joined(separator: ", "))."))
+            }
+        }
+        let made = await HeldChanges(git: repos.git).snapshot(clean, head: head, pr: pr)
+        held.merge(made) { _, new in new }
+        for plan in plans {
+            if case .failure(.git(let reason))? = held[plan.owner] {
+                parts.writes.event(ProposalTexts.heldNotKeptEvent(pr, reason))
+            }
+        }
+        guard unknown != nil else { return (held, []) }
+        return (held, Array(Set(clean.flatMap(\.paths))).sorted())
+    }
+
+    // What accept saved: the count of the new questions, the outbox of the writes, and, when
+    // Bifrost couldn't keep a held change, why, for the row.
+    private struct Accepted {
+        let added: Int
+        let outbox: Outbox
+        let unkept: HeldFailure?
+    }
+
+    // Step 8: the outcome in one save. A new outcome of an item ends its question. A Needs you item
+    // gets a new question, with its place and the quote of the request, and so does a proposal,
+    // with its summary as the text, its line and its ask, and either keeps the sentFrom mark of the
+    // question it replaces; a No action item is handled, with the time that the round read as its
+    // reply time. A proposal whose held change Bifrost couldn't keep holds its item instead, so Try
+    // again works it again. The ticket keys come from the fresh read. The round goes to the posting
+    // phase with the outbox of its writes, so the items of the writes wait in the outbox and no
+    // round starts on them by itself. A save that fails sends no write: the outbox goes, and its
+    // items wait in held.
+    private func accept(
+        _ outcome: RequestOutcome, full: FullPR, held: [NodeID: Result<HeldChange, HeldFailure>]
+    ) async throws(Stop) -> Accepted {
         let (pr, time, signed, order) = (pr, parts.now(), signed, chosen)
+        let keys = TicketKeys.of(title: full.title, branch: full.headRef, body: full.body)
         // The stamps of the listed files from the record of the end of the turn, for the commit.
         let listed = outcome.commit?.paths ?? []
         // No record (a restart in the turn that left an own request file) gives an empty record:
         // each listed path then counts as changed, so no edit of a person goes into the fix.
         let stamps = listed.isEmpty ? nil : (repos.recordedStamps(pr, listed) ?? [:])
         var added = 0
+        var unkept: (items: [NodeID], failure: HeldFailure?) = ([], nil)
         let saved = await store.update { state in
             guard var prState = state.prs[pr], var round = prState.round, round.kind == .request,
                 let head = round.headSHA, let mergeBase = round.baseSHA
             else { return }
+            // A mark that waited too long goes before any item reads it.
+            prState.pruneSentFrom(now: time)
             for item in outcome.items {
+                // A reply of an earlier Apply may be on GitHub (Question.sentFrom), so the new
+                // question of the item keeps that mark, and its Apply still looks before it posts.
+                // An item with no new question (no action, or a held change the round can't keep)
+                // keeps it aside for its next one.
+                let sentFrom =
+                    prState.questions[item.id]?.sentFrom ?? prState.keptSentFrom[item.id]?.from
+                prState.keptSentFrom[item.id] = nil
                 prState.questions[item.id] = nil
                 let until = round.items[item.id] ?? time
                 switch item.outcome {
                 case .noAction:
                     prState.handled[item.id] = Handled(at: time, lastReplyAt: until)
+                    prState.keptSentFrom[item.id] = sentFrom.map {
+                        KeptSentFrom(from: $0, at: time)
+                    }
                 case .needsYou(let text):
                     prState.questions[item.id] = Self.question(
                         text, item: item.id, full: full, at: time, seenUntil: until)
+                    prState.questions[item.id]?.sentFrom = sentFrom
+                    added += 1
+                case .proposal(let plan):
+                    let change: HeldChange?
+                    switch Self.heldChange(of: plan, item: item.id, in: held) {
+                    case .success(let made):
+                        change = made
+                    case .failure(let failure):
+                        unkept.items.append(item.id)
+                        unkept.failure = unkept.failure ?? failure
+                        prState.keptSentFrom[item.id] = sentFrom.map {
+                            KeptSentFrom(from: $0, at: time)
+                        }
+                        continue
+                    }
+                    prState.questions[item.id] = Self.question(
+                        plan.summary, ask: ProposalRules.ask(for: plan, held: change, keys: keys),
+                        line: plan.line, item: item.id, full: full, at: time, seenUntil: until)
+                    prState.questions[item.id]?.sentFrom = sentFrom
                     added += 1
                 case .fixed, .noFix:
                     break
                 }
             }
+            prState.hold(unkept.items)
             prState.outbox = OutboxRules.plan(
                 outcome, order: order, full: full, seen: round.items, head: head,
                 mergeBase: mergeBase, startedAt: time, signed: signed)
@@ -465,17 +580,37 @@ final class RequestRound {
         hooks.changed()
         let prState = store.state.prs[pr]
         guard saved, prState?.round?.phase == .posting, let outbox = prState?.outbox else {
-            await store.update { $0.prs[pr]?.dropOutbox(now: time) }
+            await store.update { $0.prs[pr]?.dropOutbox(now: time, hold: true) }
             throw .wrote(.notSaved)
         }
-        return (added, outbox)
+        return Accepted(added: added, outbox: outbox, unkept: unkept.failure)
+    }
+
+    // The held change a proposal needs: none for a kind that has none, the change the round made
+    // for the item (or for the item its sameAs names), or why Bifrost couldn't keep it.
+    private static func heldChange(
+        of plan: ProposalPlan, item: NodeID, in held: [NodeID: Result<HeldChange, HeldFailure>]
+    ) -> Result<HeldChange?, HeldFailure> {
+        let owner: NodeID
+        switch plan.kind {
+        case .change: owner = item
+        case .sameChange(let other): owner = other
+        case .ticket, .reply, .choices: return .success(nil)
+        }
+        switch held[owner] {
+        case .success(let change)?: return .success(change)
+        case .failure(let failure)?: return .failure(failure)
+        case nil: return .failure(.git("The round has no held change for the item."))
+        }
     }
 
     // Step 9, and the writes of an earlier round: send the writes of the outbox. A cancel (a
-    // quit) keeps the state for the next start.
-    private func send(_ outbox: Outbox) async throws(Stop) {
+    // quit) keeps the state for the next start. The result is the outbox as the writes left it.
+    @discardableResult
+    private func send(_ outbox: Outbox) async throws(Stop) -> Outbox {
+        let final: Outbox
         do throws(RoundFailure) {
-            try await parts.writes.run(outbox, for: pr)
+            final = try await parts.writes.run(outbox, for: pr)
         } catch {
             try checkHalt()
             // The files of the fix with an edit that no round made, for the row.
@@ -483,6 +618,7 @@ final class RequestRound {
             throw .wrote(error)
         }
         hooks.changed()
+        return final
     }
 
     // Step 1: the writes of an earlier round. A halt does not cancel them (only a quit does), and
@@ -525,14 +661,83 @@ final class RequestRound {
         hooks.changed()
     }
 
-    // The question of a Needs you item for the Answer panel: the place of the item (the file and
-    // the line, or the author of the comment) and the quote of the request. Each text is cut to
-    // its limit before the save.
+    // A held change Bifrost couldn't keep held its items, while the round's other work went, and
+    // the row says so with the rule the commit broke, or points at the Event log for a git
+    // failure. succeed clears the error of the PR, so this comes after it.
+    private func failHeld(_ failure: HeldFailure) async {
+        let reason =
+            switch failure {
+            case .refused(let refusal): refusal.message
+            case .git: ProposalTexts.eventLogDetails
+            }
+        let (pr, text) = (pr, ProposalTexts.heldNotKept(reason))
+        await store.update { $0.prs[pr]?.lastError = text }
+        hooks.changed()
+    }
+
+    // After the writes, each held change the round made on its head moves onto the head the push
+    // left, so Apply later pushes it on top of the fix. One that doesn't come out the same there
+    // goes out of date, and one git couldn't move stays on the round's head for Apply to rebuild.
+    // With no push they all stay where they are. A shared change moves once, and every question
+    // that holds it follows.
+    private func moveHeld(
+        _ held: [NodeID: Result<HeldChange, HeldFailure>], from head: CommitID,
+        onto pushed: CommitID?
+    ) async {
+        guard let pushed, pushed != head else { return }
+        let changes = held.values.compactMap { try? $0.get() }.filter { $0.base == head }
+        let keeper = HeldChanges(git: repos.git)
+        var moved: [CommitID: Rebuilt] = [:]
+        for change in changes.sorted(by: { $0.owner.text < $1.owner.text }) {
+            do throws(HeldFailure) {
+                moved[change.commit] = try await keeper.rebuild(change, onto: pushed, pr: pr)
+            } catch {
+                Self.logger.error(
+                    """
+                    Bifrost couldn't move a held change of \(self.pr.text, privacy: .private) \
+                    onto the pushed fix. \(String(describing: error), privacy: .private)
+                    """)
+            }
+        }
+        guard !moved.isEmpty else { return }
+        let pr = pr
+        await store.update { state in
+            guard var questions = state.prs[pr]?.questions else { return }
+            for (id, question) in questions {
+                guard case .change(let change) = question.ask, let rebuilt = moved[change.commit]
+                else { continue }
+                switch rebuilt {
+                case .same(let new): questions[id]?.ask = .change(new)
+                case .outOfDate: questions[id]?.outOfDate = true
+                }
+            }
+            state.prs[pr]?.questions = questions
+            state.prs[pr]?.dropStaleScopeReason()
+        }
+        hooks.changed()
+    }
+
+    // Drop every held ref of the PR that it no longer needs (PRState.heldCommits): a change that
+    // moved onto the pushed head leaves its old ref behind, and so does a proposal whose item got
+    // a new outcome.
+    private func pruneHeld() async {
+        let keeping = store.state.prs[pr]?.heldCommits ?? []
+        await HeldChanges(git: repos.git).prune(pr, keeping: keeping)
+    }
+
+    // The question of a Needs you item or a proposal for the panel: the text (a proposal's
+    // summary), the ask and a proposal's line, the place of the item (the file and the line, or
+    // the author of the comment) and the quote of the request. Each text is cut to its limit
+    // before the save. The session only asks a plain question for a comment that wants it to
+    // break its rules, so one with no other ask is stored as off-limits.
     static func question(
-        _ text: String, item: NodeID, full: FullPR, at time: Date, seenUntil: Date
+        _ text: String, ask: Ask = .question(.offLimits), line: String? = nil, item: NodeID,
+        full: FullPR, at time: Date, seenUntil: Date
     ) -> Question {
         guard let request = full.request(of: item) else {
-            return Question(text: text, place: "A deleted comment", at: time, seenUntil: seenUntil)
+            return Question(
+                text: text, ask: ask, line: line, place: "A deleted comment", at: time,
+                seenUntil: seenUntil)
         }
         let place: String
         if request.inThread, let thread = full.threads.first(where: { $0.thread.id == item }) {
@@ -548,7 +753,7 @@ final class RequestRound {
             : body.utf16.count <= Question.maxQuote
                 ? body : body.cut(utf16: Question.maxQuote - 1) + "\u{2026}"
         return Question(
-            text: text, place: place.cut(utf16: Question.maxPlace),
+            text: text, ask: ask, line: line, place: place.cut(utf16: Question.maxPlace),
             author: request.comment.author.login.cut(utf16: Question.maxAuthor), body: quote,
             url: request.comment.url.flatMap { Question.commentURL($0.absoluteString) },
             kind: request.inThread ? .thread : .comment, at: time, seenUntil: seenUntil)
@@ -578,6 +783,10 @@ final class RequestRound {
             if spent {
                 prState.handleOlder = false
                 prState.handleCopilot = false
+                // A rework round that finds nothing to take spent its own click: what's still
+                // answered isn't work for any round. Any other round only spends what it took.
+                if trigger == .rework { prState.reworkOnly = false }
+                prState.spendRework(took: [])
             }
             prState.round = nil
             state.prs[pr] = prState
@@ -633,9 +842,21 @@ final class RequestRound {
             try await repos.roundFolder(pr)
         }
         let round = RoundFiles(folder: folder, token: token)
+        // The round takes its items in the same save that reads their questions, so from here on
+        // a click on one of them is refused (ProposalRules.takesAnswer) instead of going into an
+        // answer the input doesn't have, which this round's outcome would then drop.
+        var questions: [NodeID: Question] = [:]
+        let seen = Self.seen(items, in: full)
+        await store.update { state in
+            questions = state.prs[pr]?.questions ?? [:]
+            guard state.prs[pr]?.round?.kind == .request else { return }
+            state.prs[pr]?.round?.items = seen
+        }
+        hooks.changed()
+        let held = await heldDiffs(of: items, in: questions)
         let input = RequestInput(
-            full: full, items: items, questions: store.state.prs[pr]?.questions ?? [:],
-            round: token, viewer: viewer, baseSHA: fetched.base, headSHA: fetched.head,
+            full: full, items: items, questions: questions, heldDiffs: held, round: token,
+            viewer: viewer, baseSHA: fetched.base, headSHA: fetched.head,
             mergeBase: fetched.mergeBase, files: RequestInput.Files(round, fullDiff: diff != nil))
         let (skills, modeFile) = (parts.skills, Self.modeFile)
         let rules = await BlockingExecutor.run { () -> (mode: Data, rules: Data)? in
@@ -665,6 +886,29 @@ final class RequestRound {
             throw .inputFailed
         }
         return input
+    }
+
+    // Each item of the round with the newest GitHub time of its comments in the read.
+    private static func seen(_ items: [WorkItem], in full: FullPR) -> [NodeID: Date] {
+        Dictionary(items.map { ($0.id, full.newestTime(of: $0.id) ?? $0.since) }) { first, _ in
+            first
+        }
+    }
+
+    // The diff of each held change that a question of the round's items holds, by its commit, so
+    // the session can make the change again: the commit itself isn't in the worktree. One git
+    // can't read is left out, and the input says so with a null diff.
+    private func heldDiffs(of items: [WorkItem], in questions: [NodeID: Question]) async
+        -> [CommitID: String]
+    {
+        let keeper = HeldChanges(git: repos.git)
+        var diffs: [CommitID: String] = [:]
+        for item in items {
+            guard case .change(let held)? = questions[item.id]?.ask, diffs[held.commit] == nil
+            else { continue }
+            if let text = await keeper.diffText(held, pr: pr) { diffs[held.commit] = text }
+        }
+        return diffs
     }
 
     private func checkHalt() throws(Stop) {

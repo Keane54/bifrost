@@ -17,9 +17,10 @@ package enum RoundHalt: Sendable, Equatable {
     case userStop, requestGone, clonesRemoved
 }
 
-// Why a request round starts (Task 9). A review round has no trigger.
+// Why a request round starts (Task 9). A review round has no trigger. rework is Ask for changes
+// or Redo it on a proposal, a short round that only takes the items the user answered.
 package enum RoundTrigger: Sendable, Equatable {
-    case newWork, handleNow, copilot, tryAgain, answer
+    case newWork, handleNow, copilot, tryAgain, answer, rework
 }
 
 package struct QueuedJob: Sendable, Equatable {
@@ -97,6 +98,23 @@ package final class ReviewQueue {
             jobs.append(job)
         }
         wake()
+    }
+
+    // Give the waiting job of the PR and kind a new trigger when replaces says its own one can
+    // go. A job that already runs keeps its trigger, since its round may have chosen its items.
+    package func retrigger(
+        _ pr: PRKey, kind: PRSessionKind, to trigger: RoundTrigger,
+        when replaces: (RoundTrigger?) -> Bool
+    ) {
+        guard let index = jobs.firstIndex(where: { $0.pr == pr && $0.kind == kind }),
+            replaces(jobs[index].trigger)
+        else { return }
+        jobs[index].trigger = trigger
+    }
+
+    // The trigger of the waiting job of the PR and kind, or nil when none waits or it has none.
+    package func waitingTrigger(of pr: PRKey, kind: PRSessionKind) -> RoundTrigger? {
+        jobs.first { $0.pr == pr && $0.kind == kind }?.trigger
     }
 
     // Drop the waiting jobs of the PR, and cancel its running job.

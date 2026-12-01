@@ -52,7 +52,7 @@ package enum CIRule {
         return pr.ci == .running || (!mark.handled.isEmpty && pr.checks.jobKey == mark.handled)
     }
 
-    // The CI question that the row counts and the Answer panel shows: a question with no answer
+    // The CI question that the row counts and the Proposals panel shows: a question with no answer
     // on the head of the PR. allowed is false while the CI work is off or has no consent
     // (ReviewsState.allowsCIFix), and then the question is hidden.
     package static func visibleQuestion(

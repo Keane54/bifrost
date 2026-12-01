@@ -4,7 +4,8 @@
 // (the halts, the one start of an untrusted clone, Remove all clones) and the review part.
 // - A good poll queues a round for each PR of the user with new work only while the automatic
 //   rounds are on and the user confirmed them in this app (ReviewsState.allowsAutoFix). Handle
-//   now, Handle Copilot comments, Try again and an answer start one also with the gate closed.
+//   now, Handle Copilot comments, Try again and an answer start one also with the gate closed, and
+//   so do Ask for changes and Redo it on a proposal, whose round takes only the answered items.
 // - A round (RequestRound) sends the writes of an earlier outbox first, then works, then sends
 //   its own writes (RoundWrites). A round that was posting when Bifrost quit sends the rest of
 //   its writes at the next start.
@@ -17,6 +18,8 @@
 //   ends and after each poll, while no round of the PR runs and nobody uses the session
 //   (checkOwnRequest). A round that finds an own request file before it changes the worktree
 //   lets the own request go first, then starts again (settleRequest).
+// - After a round's outcome and after each poll, the PR's ticket proposals get the field's text
+//   now and after the change from the board (prepareTickets), so the card can show both.
 import BifrostFoundation
 import BifrostSessions
 import Foundation
@@ -84,12 +87,13 @@ extension ReviewRounds {
     // Act on the own request of the user on the PR (OwnRequests) in a task of ReviewRounds, while
     // no round of the PR runs and nobody uses its request session (it is idle with no box,
     // stopped or gone). A PR that the poll does not list as a PR of the user, a PR from a fork,
-    // a PR with a drop, and a PR whose own request runs get nothing. While Remove all clones runs
-    // or after stop(), nothing starts. The end of the task wakes the queue: no round of the PR
-    // starts while it runs (isReady).
+    // a PR with a drop or an Apply, and a PR whose own request runs get nothing. While Remove all
+    // clones runs or after stop(), nothing starts. The end of the task wakes the queue: no round
+    // of the PR starts while it runs (isReady).
     func checkOwnRequest(_ pr: PRKey, in poll: PollAnswer? = nil) {
-        guard !removing, !stopped, ownRuns[pr] == nil, drops[pr] == nil, discards[pr] == nil,
-            queue.runningJob(of: pr) == nil, store.state.prs[pr]?.round == nil,
+        guard !removing, !stopped, ownRuns[pr] == nil, applies[pr] == nil, drops[pr] == nil,
+            discards[pr] == nil, queue.runningJob(of: pr) == nil,
+            store.state.prs[pr]?.round == nil,
             let polled = (poll ?? answer())?.mine.first(where: { $0.key == pr }),
             !polled.isCrossRepository, !sessions.requestInUse(pr)
         else { return }
@@ -198,14 +202,14 @@ extension ReviewRounds {
     }
 
     // True when Discard these changes can run on the PR: its row waits for the user, and nothing
-    // can change its worktree now (no round, job, own request, drop, discard or kept outbox,
+    // can change its worktree now (no round, job, own request, Apply, drop, discard or kept outbox,
     // nobody uses its session, no Remove all clones). discarding: the call comes from the
     // discard itself.
     private func canDiscard(_ pr: PRKey, discarding: Bool = false) -> Bool {
         guard let prState = store.state.prs[pr] else { return false }
         return !removing && prState.waiting != nil && prState.round == nil
             && prState.outbox == nil && queue.runningJob(of: pr) == nil && ownRuns[pr] == nil
-            && drops[pr] == nil && (discarding || discards[pr] == nil)
+            && applies[pr] == nil && drops[pr] == nil && (discarding || discards[pr] == nil)
             && !sessions.requestInUse(pr)
     }
 
@@ -218,8 +222,12 @@ extension ReviewRounds {
     }
 
     // Try again on a PR of the user: one request round on the held and the older items, after
-    // the rest of the writes of an earlier round.
+    // the rest of the writes of an earlier round. The rest of an Apply's writes go through Apply
+    // instead when it can start now (tryApplyAgain), since it can rebuild its change on a branch
+    // that moved. The round still comes when a failed round left items in held, and it waits
+    // for the Apply.
     package func tryAgain(_ pr: PRKey) async {
+        if tryApplyAgain(pr), store.state.prs[pr]?.held.isEmpty != false { return }
         await queueRound(pr, trigger: .tryAgain)
     }
 
@@ -232,25 +240,27 @@ extension ReviewRounds {
             state.queue.removeAll { $0.pr == pr && $0.kind.isMine }
             state.prs[pr]?.handleOlder = false
             state.prs[pr]?.handleCopilot = false
+            state.prs[pr]?.reworkOnly = false
             state.prs[pr]?.resolveNow = false
         }
         changed()
     }
 
     // Don't send the rest, on a PR of the user whose writes stopped and wait for Try again (a
-    // kept outbox): the outbox goes, its done items are handled and the others wait in held, and
-    // the reason of the stop clears. Nothing goes to GitHub. A round that runs or posts, and an
-    // own request that runs, keep the outbox, and while Remove all clones runs nothing changes.
+    // kept outbox): the outbox goes, its done items are handled and the others wait in held (or,
+    // for an Apply, keep their proposals), and the reason of the stop clears. Nothing goes to
+    // GitHub. A round that runs or posts, and an own request or an Apply that runs, keep the
+    // outbox, and while Remove all clones runs nothing changes.
     package func dropOutbox(_ pr: PRKey, click: UserClick) async {
         guard !removing, store.state.prs[pr]?.round == nil,
             store.state.prs[pr]?.outbox != nil, queue.runningJob(of: pr) == nil,
-            ownRuns[pr] == nil
+            ownRuns[pr] == nil, applies[pr] == nil
         else { return }
         let time = now()
         let outbox = store.state.prs[pr]?.outbox
         await store.update { state in
             guard var prState = state.prs[pr], prState.round == nil else { return }
-            prState.dropOutbox(now: time)
+            prState.dropOutbox(now: time, hold: prState.outbox?.applying != true)
             prState.lastError = nil
             prState.waiting = nil
             state.prs[pr] = prState
@@ -261,52 +271,169 @@ extension ReviewRounds {
         if let outbox, outbox.own { await repos.uncommit(pr, to: outbox.headSHA) }
     }
 
-    // The answers of the user to the open questions of the PR. Each answer names an open
-    // question, and a text has from 1 to Question.maxAnswer characters after the trim; else
-    // nothing changes and the result is false. An item that the user handles is handled with the
-    // time of the question as its reply time. An answered item leaves the held items, so the
-    // round finds it as work, and the texts queue one request round (after the round that runs).
+    // The answers of the user to the open questions of the PR: a text for a question, a pick or
+    // the user's own option for choices, or I'll handle it. Each answer names an open question,
+    // a text has from 1 to Question.maxAnswer characters after the trim, and a text only goes
+    // to a card that takes an answer now (ProposalRules.takesAnswer), so a round or an Apply
+    // never loses it, and never to one whose thread the last poll shows resolved, which no round
+    // would take; else nothing changes and the result is false. An item that the user
+    // handles is handled with the time of the question as its reply time, its sentFrom mark
+    // waits for its next question (PRState.keptSentFrom), and the held ref of its change goes
+    // once no other question holds it. An answered item leaves the held items,
+    // so the round finds it as work, and the texts queue one request round (after the round that
+    // runs).
     @discardableResult
     package func answerQuestions(_ pr: PRKey, _ answers: [NodeID: QuestionAnswer]) async -> Bool {
         guard !removing, !answers.isEmpty, let prState = store.state.prs[pr] else {
             return false
         }
         var texts: [NodeID: String] = [:]
+        let resolved = resolvedThreads(pr)
         for (id, answer) in answers {
             guard let question = prState.questions[id], question.answer == nil else {
                 return false
             }
             if case .text(let raw) = answer {
                 let text = raw.trimmed()
-                guard !text.isEmpty, text.utf16.count <= Question.maxAnswer else { return false }
+                guard !text.isEmpty, text.utf16.count <= Question.maxAnswer,
+                    takesAnswer(id, prState, pr), !resolved.contains(id)
+                else { return false }
                 texts[id] = text
             }
         }
         let time = now()
         let queued = store.state.queue.contains { $0.pr == pr && $0.kind == .request }
+        let applying = applyItems[pr] ?? []
+        var (dropped, refused): (Set<CommitID>, Bool) = ([], false)
         await store.update { state in
-            guard var prState = state.prs[pr] else { return }
+            guard var prState = state.prs[pr],
+                texts.keys.allSatisfy({
+                    ProposalRules.takesAnswer($0, in: prState, applying: applying)
+                })
+            else {
+                refused = true
+                return
+            }
             for (id, answer) in answers {
                 guard let question = prState.questions[id] else { continue }
                 switch answer {
                 case .text: prState.questions[id]?.answer = texts[id]
                 case .handleMyself:
+                    prState.keepSentFrom(id, now: time)
                     prState.questions[id] = nil
                     prState.handled[id] = Handled(at: time, lastReplyAt: question.seenUntil)
+                    if case .change(let held) = question.ask { dropped.insert(held.commit) }
                 }
             }
             prState.held.removeAll { answers.keys.contains($0) }
+            prState.pruneSentFrom(now: time)
+            prState.dropStaleScopeReason()
+            dropped.subtract(prState.heldCommits)
             state.prs[pr] = prState
             if !texts.isEmpty && !queued {
                 state.queue.append(QueueEntry(pr: pr, kind: .request, at: time))
             }
         }
+        if refused { return false }
         changed()
         if !texts.isEmpty {
             setup.allowOneStart(pr.repo)
             queue.add(QueuedJob(pr: pr, kind: .request, since: time, trigger: .answer))
         }
+        // Only the refs of these commits go, so a round of the PR that holds new changes right
+        // now keeps them.
+        if !dropped.isEmpty, await repos.hasClone(pr.repo) {
+            await HeldChanges(git: repos.git).drop(dropped, of: pr)
+        }
         return true
+    }
+
+    // Ask for changes (notes) or Redo it (no notes) on an open proposal of the PR: the answer goes
+    // back to the session in a rework round, which takes only the answered items, even with the
+    // automatic rounds on, and has to give each one a new proposal. Every card that shares the
+    // held change gets the same answer and loses its out of date mark, so none of them can push
+    // the change the user just sent back. Notes have from 1 to Question.maxAnswer characters
+    // after the trim. Redo it is only for a proposal that's out of date, and its answer is
+    // ProposalRules.redoAnswer. The click stays in the state (reworkOnly), so a restart keeps the
+    // round's shape, and a request job that's already waiting becomes the rework round, unless a
+    // click of the user (Handle now, Handle Copilot comments or Try again) queued it, and then it
+    // takes the items along with its own work. A card whose thread the last poll shows resolved
+    // isn't work for any round, so it's never answered here and a click on it gives false. One
+    // that shares the change goes in the same save instead, card and all, so it can't push the
+    // change the user sent back either. The answered card still holds the commit, so the ref
+    // stays until the rework round prunes it. Nothing marks the dropped card handled, so a later
+    // round takes it as new work if its thread reopens, and its sentFrom mark waits for that
+    // (PRState.keptSentFrom). Every card of the change has to take an answer now
+    // (ProposalRules.takesAnswer), or none changes. Anything else changes nothing and gives false
+    // too.
+    @discardableResult
+    package func rework(_ pr: PRKey, item: NodeID, notes: String?) async -> Bool {
+        guard !removing, let prState = store.state.prs[pr],
+            let question = prState.questions[item], question.ask.isProposal,
+            question.answer == nil
+        else { return false }
+        let resolved = resolvedThreads(pr)
+        guard !resolved.contains(item) else { return false }
+        let group = ProposalRules.sharers(of: item, in: prState)
+        let items = group.filter { !resolved.contains($0) }
+        let left = group.filter(resolved.contains)
+        guard group.allSatisfy({ takesAnswer($0, prState, pr) }) else { return false }
+        let answer: String
+        if let notes {
+            answer = notes.trimmed()
+            guard !answer.isEmpty, answer.utf16.count <= Question.maxAnswer else { return false }
+        } else {
+            guard question.outOfDate else { return false }
+            answer = ProposalRules.redoAnswer
+        }
+        let (time, applying) = (now(), applyItems[pr] ?? [])
+        var asked = false
+        await store.update { state in
+            guard var prState = state.prs[pr],
+                group.allSatisfy({
+                    prState.questions[$0]?.answer == nil
+                        && ProposalRules.takesAnswer($0, in: prState, applying: applying)
+                })
+            else { return }
+            asked = true
+            for id in items {
+                prState.questions[id]?.answer = answer
+                prState.questions[id]?.outOfDate = false
+            }
+            for id in left {
+                prState.keepSentFrom(id, now: time)
+                prState.questions[id] = nil
+            }
+            prState.pruneSentFrom(now: time)
+            prState.dropStaleScopeReason()
+            prState.reworkOnly = true
+            prState.held.removeAll { items.contains($0) }
+            state.prs[pr] = prState
+            if !state.queue.contains(where: { $0.pr == pr && $0.kind == .request }) {
+                state.queue.append(QueueEntry(pr: pr, kind: .request, at: time))
+            }
+        }
+        guard asked else { return false }
+        changed()
+        setup.allowOneStart(pr.repo)
+        queue.add(QueuedJob(pr: pr, kind: .request, since: time, trigger: .rework))
+        queue.retrigger(pr, kind: .request, to: .rework) { trigger in
+            trigger == .newWork || trigger == .answer
+        }
+        return true
+    }
+
+    // True when the item's card can go back to the session now, with the items of the PR's
+    // running Apply.
+    private func takesAnswer(_ item: NodeID, _ prState: PRState, _ pr: PRKey) -> Bool {
+        ProposalRules.takesAnswer(item, in: prState, applying: applyItems[pr] ?? [])
+    }
+
+    // The threads of the PR that the last poll shows resolved. A thread the poll doesn't list
+    // counts as open. The panel reads it too, so a card on one offers no Ask for changes.
+    package func resolvedThreads(_ pr: PRKey) -> Set<NodeID> {
+        let polled = answer()?.mine.first { $0.key == pr }
+        return Set(polled?.threads.filter(\.isResolved).map(\.id) ?? [])
     }
 
     // Queue one request round of a PR of the user of the last poll that has no round and no
@@ -378,7 +505,7 @@ extension ReviewRounds {
 
     // One request round of the job on the services of the rounds. A job with no trigger (an
     // entry of the file) takes the click that the state saved. The outbox of the round keeps the
-    // setting of the signed commits of now.
+    // setting of the signed commits of now, and its held changes the co-author of now.
     private func makeRequestRound(_ job: QueuedJob) -> RequestRound {
         let pr = job.pr
         return RequestRound(
@@ -387,7 +514,7 @@ extension ReviewRounds {
                 store: store, github: github, repos: repos, setup: setup, sessions: sessions,
                 writes: writes, own: own, skills: skills, userHome: userHome, now: now),
             trigger: job.trigger ?? Self.requestTrigger(store.state.prs[pr]),
-            model: config.requestModel, signed: config.signedCommits,
+            model: config.requestModel, signed: config.signedCommits, coAuthor: config.coAuthor,
             autoFix: { [weak self] in self?.config.autoFix ?? false },
             hooks: roundHooks(pr),
             holdHalts: { [weak self] in self?.holdHalts(pr) },
@@ -409,6 +536,7 @@ extension ReviewRounds {
             case .accepted(_, let added):
                 if added > 0 { notify(.needsYou(pr, questions: added)) }
                 ended()
+                prepareTickets(pr)
             case .nothing, .closed:
                 break
             }
@@ -432,6 +560,88 @@ extension ReviewRounds {
         }
     }
 
+    // MARK: - The ticket texts
+
+    // The most ticket texts that one pass of a PR's read gets. The rest wait for the next read.
+    static let maxTicketPreps = 5
+
+    // After a poll: the ticket texts of each PR of the user that has proposals waiting for them.
+    func prepareTickets(_ poll: PollAnswer) {
+        for pr in poll.mine { prepareTickets(pr.key) }
+    }
+
+    // Read the texts of the PR's ticket proposals that need them (ticketsToPrepare) from the
+    // board, in a task of ReviewRounds (ticketPreps): one task for each PR, which takes the oldest
+    // maxTicketPreps and runs their jobs one after another. A call while the PR's read runs starts
+    // nothing beside it, but the read makes one more pass at its end (ticketPrepsAgain), so the
+    // proposals of a round that ended meanwhile don't wait for the next poll. A PR with nothing to
+    // read gets nothing, and after stop() nothing starts.
+    func prepareTickets(_ pr: PRKey) {
+        guard !stopped, let board else { return }
+        if ticketPreps[pr] != nil {
+            ticketPrepsAgain.insert(pr)
+            return
+        }
+        guard !Self.ticketsToPrepare(store.state.prs[pr], board: board).isEmpty else { return }
+        ticketPreps[pr] = Task {
+            repeat {
+                ticketPrepsAgain.remove(pr)
+                await prepareTicketsNow(pr)
+            } while ticketPrepsAgain.contains(pr) && !Task.isCancelled
+            ticketPrepsAgain.remove(pr)
+            ticketPreps[pr] = nil
+        }
+    }
+
+    // Each job asks the board for the field's text now and after the change, and the answer is
+    // saved only while the question still holds the same key, field and change, so a round that
+    // changed it in the meantime keeps its new form. A job that failed marks the edit
+    // (prepareFailed), so it isn't tried again by itself, and the board wrote why to the Event
+    // log. A field switched off while its job waited for a turn isn't a failure either: its card
+    // points at Settings, and a later read takes it once it's set up again. Nor is a stop: the
+    // edit waits for the next start. The new text loses any AI credit the job added, while a line
+    // the field already held stays, so the card shows what the apply job writes.
+    private func prepareTicketsNow(_ pr: PRKey) async {
+        guard let board else { return }
+        let chosen = Self.ticketsToPrepare(store.state.prs[pr], board: board)
+        for (id, edit) in chosen.prefix(Self.maxTicketPreps) {
+            if Task.isCancelled { return }
+            // An earlier job took a while, so the question or the settings may have moved on.
+            guard case .ticket(let now)? = store.state.prs[pr]?.questions[id]?.ask, now == edit,
+                board.canEdit(edit.field)
+            else { continue }
+            let texts = await board.prepare(key: edit.key, field: edit.field, change: edit.change)
+                .map(\.withoutCredit)
+            if Task.isCancelled { return }
+            if texts == nil && !board.canEdit(edit.field) { continue }
+            await store.update { state in
+                guard case .ticket(var saved)? = state.prs[pr]?.questions[id]?.ask,
+                    saved.key == edit.key, saved.field == edit.field, saved.change == edit.change
+                else { return }
+                if let texts { saved.texts = texts } else { saved.prepareFailed = true }
+                state.prs[pr]?.questions[id]?.ask = .ticket(saved)
+            }
+            changed()
+        }
+    }
+
+    // The ticket proposals of the PR whose texts Bifrost still needs, oldest first: no texts yet,
+    // no failed read, and a field the board can edit now. A field that can't be edited is left
+    // alone, so its card points at Settings, and a later read takes it once it's set up.
+    static func ticketsToPrepare(_ prState: PRState?, board: any TicketBoard)
+        -> [(id: NodeID, edit: TicketEdit)]
+    {
+        var waiting: [(id: NodeID, edit: TicketEdit, at: Date)] = []
+        for (id, question) in prState?.questions ?? [:] {
+            guard case .ticket(let edit) = question.ask, edit.texts == nil, !edit.prepareFailed,
+                board.canEdit(edit.field)
+            else { continue }
+            waiting.append((id, edit, question.at))
+        }
+        waiting.sort { ($0.at, $0.id.text) < ($1.at, $1.id.text) }
+        return waiting.map { ($0.id, $0.edit) }
+    }
+
     // MARK: - The ends
 
     // A failed request round: the round clears, its items wait in held, the click is spent, and
@@ -445,6 +655,11 @@ extension ReviewRounds {
         if case .readFailed = failure { readFailures[pr] = timeline.now() }
         await store.update { state in
             guard var prState = state.prs[pr] else { return }
+            // A round that's posting saved its outcome already, so an answered item now is a
+            // click that came after, which it never took.
+            let round = prState.round
+            let took = round?.phase == .posting ? [] : items + (round?.items.keys.map { $0 } ?? [])
+            prState.spendRework(took: took)
             prState.round = nil
             if failure.waitsForYou {
                 prState.keepWaiting(
@@ -466,23 +681,28 @@ extension ReviewRounds {
 
     // The PR of the user merged or closed: its request session, worktree, input folder and queue
     // entries (request, conflict and CI) go, and its request fields clear with its clicks, held
-    // items, questions, outbox, conflict mark and CI mark. The handled items and the asked
-    // reviewers stay. Nothing posts.
+    // items, questions, outbox, conflict mark and CI mark. The held changes go with their
+    // questions, so their refs leave the clone too. The handled items and the asked reviewers
+    // stay. Nothing posts.
     func dropRequest(_ pr: PRKey) async {
         readFailures[pr] = nil
         openReads[pr] = nil
         own.forgetRoundMark(pr)
         await sessions.remove(pr, .request)
         await repos.removePR(pr)
+        // With no clone there's no ref to drop, and git would only fail to list them.
+        if await repos.hasClone(pr.repo) { await HeldChanges(git: repos.git).dropAll(pr) }
         await store.update { state in
             state.queue.removeAll { $0.pr == pr && $0.kind.isMine }
             guard var prState = state.prs[pr] else { return }
             prState.handleOlder = false
             prState.handleCopilot = false
+            prState.reworkOnly = false
             prState.resolveNow = false
             prState.held = []
             prState.outbox = nil
             prState.questions = [:]
+            prState.keptSentFrom = [:]
             prState.requestSession = nil
             prState.waiting = nil
             prState.conflict = nil
@@ -498,10 +718,11 @@ extension ReviewRounds {
         changed()
     }
 
-    // The click that an entry of the file waits with: Handle now, Handle Copilot comments, or new
-    // work (an automatic round or an answer).
+    // The click that an entry of the file waits with: Handle now, Handle Copilot comments, Ask for
+    // changes or Redo it, or new work (an automatic round or an answer).
     static func requestTrigger(_ prState: PRState?) -> RoundTrigger {
         if prState?.handleOlder == true { return .handleNow }
-        return prState?.handleCopilot == true ? .copilot : .newWork
+        if prState?.handleCopilot == true { return .copilot }
+        return prState?.reworkOnly == true ? .rework : .newWork
     }
 }

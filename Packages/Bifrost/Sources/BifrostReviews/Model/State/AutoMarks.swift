@@ -78,7 +78,7 @@ package struct ConflictMark: StoredValue, Sendable, Equatable {
     }
 }
 
-// The question of the CI rounds for the Answer panel: the text, the head commit and the names of
+// The question of the CI rounds for the Proposals panel: the text, the head commit and the names of
 // the failed jobs that it is about. Claude asks it, or Bifrost asks it when the limits are
 // reached or a CI round fails. File: question of the CI mark, with text, head, jobs, at, byClaude
 // (only when true) and answer (only when the user answered).
@@ -162,7 +162,7 @@ package struct CIMark: StoredValue, Sendable, Equatable {
     package var handled: [JobID]
     // The head whose failed jobs Bifrost re-ran.
     package var retrying: CommitID?
-    // The question of the CI rounds for the Answer panel.
+    // The question of the CI rounds for the Proposals panel.
     package var question: CIQuestion?
     // The head whose CI the user fixes: no CI round starts on it.
     package var userHandles: CommitID?

@@ -37,18 +37,21 @@
 //
 // An own request of the user (OwnRequests, docs/behaviour/reviews.md, "Your own requests") runs
 // in a task of ReviewRounds while no round of the PR runs, and no round of the PR starts while it
-// runs. Like a posting round, a drop and Remove all clones wait for its writes.
+// runs. Like a posting round, a drop and Remove all clones wait for its writes. An Apply of the
+// user's proposals (ProposalApply, applies) works the same way, so its prune of held refs never
+// meets a round's snapshot of them.
 //
 // The tasks of the rounds have owners: the queue owns the task of each round, ReviewRounds the
-// task of each drop, of each own request and of Remove all clones, and PRSessions its claude
-// commands. stop() cancels the rounds and the own requests, and waitForEnd() waits for each of
-// those tasks, so no git, gh or claude of the rounds outlives Reviews.
+// task of each drop, of each own request, of each Apply, of each PR's ticket texts (ticketPreps)
+// and of Remove all clones, and PRSessions its claude commands. stop() cancels the rounds, the own
+// requests, the Applies and the ticket texts, and waitForEnd() waits for each of those tasks, so
+// no git, gh or claude of the rounds outlives Reviews.
 import BifrostFoundation
 import BifrostSessions
 import Foundation
 import OSLog
 
-// The answer of the user to one open question of Claude (the Answer panel).
+// The answer of the user to one open question of Claude (the Proposals panel).
 package enum QuestionAnswer: Sendable, Equatable {
     // The text goes into the input of the next round.
     case text(String)
@@ -67,11 +70,21 @@ package final class ReviewRounds {
         store: store, github: github, repos: repos, clock: clock, now: now,
         viewer: { [weak self] in self?.answer()?.viewer },
         eventLine: { [weak self] in self?.eventLine($0) },
-        inUse: { [weak self] in self?.sessions.requestInUse($0) ?? false })
+        inUse: { [weak self] in self?.sessions.requestInUse($0) ?? false },
+        coAuthor: { [weak self] in self?.config.coAuthor })
     // The own requests of the user (RequestRounds.swift).
     private(set) lazy var own = OwnRequests(
         store: store, repos: repos, writes: writes, now: now,
         signed: { [weak self] in self?.config.signedCommits ?? false },
+        eventLine: { [weak self] in self?.eventLine($0) },
+        changed: { [weak self] in self?.changed() })
+    // The Applies of the user's proposals (applyProposals, in ProposalApply.swift).
+    private(set) lazy var proposals = ProposalApply(
+        store: store, github: github, repos: repos, writes: writes,
+        board: { [weak self] in self?.board }, viewer: { [weak self] in self?.answer()?.viewer },
+        now: now, signed: { [weak self] in self?.config.signedCommits ?? false },
+        lacksWorkflowScope: { [weak self] in self?.lacksWorkflowScope() ?? false },
+        readScopes: { [weak self] in await self?.readScopes() },
         eventLine: { [weak self] in self?.eventLine($0) },
         changed: { [weak self] in self?.changed() })
     // The queue runs the round of each job (run).
@@ -94,6 +107,16 @@ package final class ReviewRounds {
     package var eventLine: @MainActor (String) -> Void = { _ in }
     // A new review round of the PR starts (ReviewWrites.forget). The default does nothing.
     package var reviewStarted: @MainActor (PRKey) -> Void = { _ in }
+    // The board that ticket proposals edit, which the app gives. With none, no ticket text is
+    // read.
+    package var board: (any TicketBoard)?
+    // True when the gh login's scopes are known and lack the workflow scope
+    // (ReviewsWatcher.lacksWorkflowScope), so Apply leaves a workflow change alone. The default
+    // says no.
+    package var lacksWorkflowScope: @MainActor () -> Bool = { false }
+    // Read the gh login's scopes again and wait for the answer (ReviewsWatcher.readScopesNow), so
+    // Apply of a workflow change goes by the scopes of now. The default does nothing.
+    package var readScopes: @MainActor () async -> Void = {}
 
     private static let logger = Logger(bifrost: "reviews")
 
@@ -133,8 +156,18 @@ package final class ReviewRounds {
     // The own request of each PR that runs now apart from a round (checkOwnRequest). Each one
     // leaves the list at its end.
     var ownRuns: [PRKey: Task<Void, Never>] = [:]
+    // The Apply of each PR that runs now apart from a round (applyProposals, checkApplies), with
+    // its end for each item it covered, and the items it covers. Each one leaves both lists at
+    // its end.
+    var applies: [PRKey: Task<[NodeID: ApplyEnd], Never>] = [:]
+    var applyItems: [PRKey: Set<NodeID>] = [:]
     // The discard of each PR that runs now (discardChanges). Each one leaves the list at its end.
     var discards: [PRKey: Task<DiscardOutcome, Never>] = [:]
+    // The read of the ticket texts of each PR that runs now (prepareTickets). Each one leaves the
+    // list at its end.
+    var ticketPreps: [PRKey: Task<Void, Never>] = [:]
+    // The PRs whose read got another call while it ran, so it reads again at its end.
+    var ticketPrepsAgain: Set<PRKey> = []
     // The checks for an own request file at the end of a request job (run), by number. Each one
     // leaves the list at its end.
     private var jobEndChecks: [Int: Task<Void, Never>] = [:]
@@ -195,6 +228,7 @@ package final class ReviewRounds {
                     next.hold(Self.ordered(round.items))
                     next.handleOlder = false
                     next.handleCopilot = false
+                    next.spendRework(took: round.items.keys)
                 }
                 // The round goes back to the queue.
                 func requeue() {
@@ -258,16 +292,21 @@ package final class ReviewRounds {
         stopped = true
         queue.stop()
         for run in ownRuns.values { run.cancel() }
+        for apply in applies.values { apply.cancel() }
         for check in jobEndChecks.values { check.cancel() }
+        for prep in ticketPreps.values { prep.cancel() }
         sessions.stop()
     }
 
-    // Wait until each round, each drop, a Remove all clones that runs and each claude command of
-    // the PR sessions ended. A round that stop() cancelled ends soon: each git waits for the end
-    // of its program, which a stop ends within RepoGit.stopGrace.
+    // Wait until each round, each drop, each Apply, a Remove all clones that runs, each read of
+    // ticket texts and each claude command of the PR sessions ended. A round that stop()
+    // cancelled ends soon: each git waits for the end of its program, which a stop ends within
+    // RepoGit.stopGrace, and a ticket job ends once its claude ended.
     package func waitForEnd() async {
         await queue.waitForEnd()
+        for prep in ticketPreps.values { await prep.value }
         for run in ownRuns.values { await run.value }
+        for apply in applies.values { _ = await apply.value }
         for check in jobEndChecks.values { await check.value }
         for discard in discards.values { _ = await discard.value }
         for drop in drops.values { await drop.value }
@@ -290,18 +329,22 @@ package final class ReviewRounds {
     // PR of the user with conflicts gets a conflict round while the automatic conflict rounds are
     // on, and each PR of the user with a new failure of GitHub Actions gets a CI round while the
     // CI work is on. The marks in doubt settle first (queueConflicts), and a queued entry of the
-    // PR stops the CI rule. Only a complete answer shows that a request went or a PR closed.
+    // PR stops the CI rule. Only a complete answer shows that a request went or a PR closed. An
+    // Apply that a quit cut off goes on before any of the PR's automatic work (checkApplies).
+    // Last, each PR of the user reads the texts of its ticket proposals that still need them.
     package func afterPoll(_ poll: PollAnswer) {
         guard !removing, !stopped else { return }
         queue.wake()
         clearLeftOut(poll)
         if !poll.toReviewCut && poll.errors.isEmpty { dropGone(poll, mine: false) }
         if !poll.mineCut && poll.errors.isEmpty { dropGone(poll, mine: true) }
+        checkApplies(poll)
         queueNewWork(poll)
         queueConflicts(poll)
         queueCIWork(poll)
         // A round that starts now lets a waiting own request go first itself.
         checkOwnRequests(poll)
+        prepareTickets(poll)
     }
 
     // A poll that lists an own PR ends the time that the search left it out.
@@ -340,10 +383,10 @@ package final class ReviewRounds {
             if work { keys.insert(pr) }
         }
         for pr in keys where !open.contains(pr) && drops[pr] == nil {
-            // A round that posts, or an own request, ends its writes first. The next poll drops
-            // the PR.
+            // A round that posts, an own request or an Apply ends its writes first. The next poll
+            // drops the PR.
             if state.prs[pr]?.round?.phase == .posting || ownRuns[pr] != nil
-                || discards[pr] != nil
+                || applies[pr] != nil || discards[pr] != nil
             {
                 continue
             }
@@ -395,9 +438,9 @@ package final class ReviewRounds {
             let since = noteLeftOut(pr)
             guard now().timeIntervalSince(since) >= leftOutSeconds else { return }
         }
-        // A round that posts, or an own request, ends its writes first.
+        // A round that posts, an own request or an Apply ends its writes first.
         if store.state.prs[pr]?.round?.phase == .posting || ownRuns[pr] != nil
-            || discards[pr] != nil
+            || applies[pr] != nil || discards[pr] != nil
         {
             openReads[pr] = nil
             return
@@ -529,8 +572,10 @@ package final class ReviewRounds {
     // The steps of Remove all clones (removeAll), in the task of the removal.
     private func removeAllNow(then removeClones: @MainActor () async -> String?) async -> String? {
         for pr in queue.waiting { queue.cancel(pr) }
-        // An own request ends its writes first, as a posting round does, and a discard ends.
+        // An own request or an Apply ends its writes first, as a posting round does, and a
+        // discard ends.
         for run in ownRuns.values { await run.value }
+        for apply in applies.values { _ = await apply.value }
         for discard in discards.values { _ = await discard.value }
         for drop in drops.values { await drop.value }
         let running = queue.running
@@ -547,15 +592,17 @@ package final class ReviewRounds {
             for entry in state.queue where entry.kind.isMine {
                 state.prs[entry.pr]?.handleOlder = false
                 state.prs[entry.pr]?.handleCopilot = false
+                state.prs[entry.pr]?.reworkOnly = false
                 state.prs[entry.pr]?.resolveNow = false
             }
             state.queue.removeAll()
             for (pr, prState) in state.prs {
-                // A request round that posts keeps its writes.
+                // A request round that posts keeps its writes. The items of an Apply keep their
+                // proposals, which go out of date at their next Apply now that the clone is gone.
                 if prState.round?.phase != .posting, let outbox = prState.outbox,
                     outbox.posts.contains(where: Self.needsClone)
                 {
-                    state.prs[pr]?.dropOutbox(now: time)
+                    state.prs[pr]?.dropOutbox(now: time, hold: !outbox.applying)
                 }
                 guard let round = prState.round, round.kind == .review || round.phase != .posting
                 else { continue }
@@ -633,10 +680,10 @@ package final class ReviewRounds {
     // MARK: - The queue
 
     // A job can start after the first poll, while its repository needs no trust step and no own
-    // request, discard or drop of its PR runs.
+    // request, Apply, discard or drop of its PR runs.
     private func isReady(_ job: QueuedJob) -> Bool {
-        guard answer() != nil, !removing, ownRuns[job.pr] == nil, discards[job.pr] == nil,
-            drops[job.pr] == nil
+        guard answer() != nil, !removing, ownRuns[job.pr] == nil, applies[job.pr] == nil,
+            discards[job.pr] == nil, drops[job.pr] == nil
         else { return false }
         // A round that runs or posts after a restart can always go on.
         switch store.state.prs[job.pr]?.round?.phase {
@@ -645,6 +692,17 @@ package final class ReviewRounds {
         }
         let repo = job.pr.repo
         return !setup.clones.needsTrust.contains(repo) || setup.hasOneStart(repo)
+    }
+
+    // A job that went on with a round of the state could have taken the place of the PR's entry
+    // of the same kind in the file, since the queue keeps one job of each and the start adds the
+    // round's job first. So once that round ended, an entry that's still there gets its job back,
+    // with the click the state saved, and it starts after this one.
+    private func requeueEntry(_ pr: PRKey, kind: PRSessionKind) {
+        guard let entry = store.state.queue.first(where: { $0.pr == pr && $0.kind == kind })
+        else { return }
+        let trigger = kind == .request ? Self.requestTrigger(store.state.prs[pr]) : nil
+        queue.add(QueuedJob(pr: pr, kind: kind, since: entry.at, trigger: trigger))
     }
 
     // The round of a job of the queue. At the end of a job on a PR of the user, an own request
@@ -681,6 +739,7 @@ package final class ReviewRounds {
                 // or ends it.
                 break
             }
+            requeueEntry(pr, kind: job.kind)
             return
         }
         guard store.state.queue.contains(where: { $0.pr == pr && $0.kind == job.kind }) else {
@@ -871,6 +930,7 @@ package final class ReviewRounds {
                     state.prs[pr]?.hold(items)
                     state.prs[pr]?.handleOlder = false
                     state.prs[pr]?.handleCopilot = false
+                    state.prs[pr]?.reworkOnly = false
                 case .conflict:
                     let mark = state.prs[pr]?.conflict
                     state.prs[pr]?.resolveNow = false

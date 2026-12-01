@@ -1,5 +1,6 @@
 import BifrostFoundation
 import Foundation
+import Observation
 import Synchronization
 
 // The failure of the open of the Reviews store. message is its text for the panel.
@@ -69,7 +70,10 @@ package final class ReviewsStoreLog: StoreLog {
 //   (SaveQueue) writes the newest state off the main actor. The ticket of the change gives
 //   whether the write that carried the change saved it, so a caller can save a plan before it
 //   acts on GitHub (update). A failed write logs one line, and the next change tries again.
+// - The state is observed, so a panel that shows it through a flow, such as the Proposals panel,
+//   follows each change of a round or a poll while it's open.
 @MainActor
+@Observable
 package final class ReviewsStore {
     // The change of a state that waits for its write: saved(_:) gives the result of that write.
     package struct SaveTicket: Sendable, Equatable {

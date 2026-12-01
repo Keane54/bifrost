@@ -25,6 +25,7 @@ private let defaultsJSON: JSONValue = [
     "pollSeconds": 2,
     "projectApp": .null,
     "redBoxSound": true,
+    "reviewsAICoAuthor": false,
     "reviewsAutoFix": true,
     "reviewsFixCI": false,
     "reviewsIgnore": [],
@@ -66,6 +67,7 @@ private struct FieldKind: Sendable, CustomTestStringConvertible {
 
 private let fieldKinds = [
     FieldKind(key: "rowFlash", kept: false, saved: false, refused: "false"),
+    FieldKind(key: "reviewsAICoAuthor", kept: true, saved: true, refused: "true"),
     FieldKind(key: "labels", kept: "space", saved: "space", refused: "Space"),
     FieldKind(key: "reviewsReviewModel", kept: "haiku", saved: "haiku", refused: "fable"),
     FieldKind(key: "terminalApp", kept: "warp", saved: "warp", refused: "finder"),
@@ -128,7 +130,7 @@ struct SettingsDecodeTests {
         settings.keys = ["open:key": "K"]
         settings.dailyUpdate = .defaults
         let fields = try #require(try encoded(settings).fields, "the JSON form is an object")
-        #expect(fields.count == 33)
+        #expect(fields.count == 34)
         let data = try JSONEncoder().encode(settings)
         #expect(try JSONDecoder().decode(Settings.self, from: data).unknown.values.isEmpty)
     }

@@ -2,7 +2,7 @@
 // of the user, and Claude reads the logs of the failed jobs in the one request session of the PR.
 // Claude decides fix, retry or needs-you in its result file, and Bifrost acts on it: it commits
 // and pushes the fix (RoundWrites, never force), re-runs the failed jobs, or asks the user (the CI
-// question of the Answer panel). Claude never commits, pushes or reaches GitHub, and Bifrost
+// question of the Proposals panel). Claude never commits, pushes or reaches GitHub, and Bifrost
 // trusts none of the logs and none of the result (CIResult). The coordinator (CIRounds) makes one
 // CIRound for each run of a job, and ends the round by how its steps stop. Each failure goes to
 // the CI question of the PR (CIStop), never to lastError.
@@ -24,7 +24,7 @@
 //    (prepare): the safety net first, then the worktree at the head, the round folder and the
 //    files of the round, each with the round ID of a new token in its name.
 // 6. The wait for the end of the turn on the result file of the round, at most the limit.
-// 7. needs-you: the copy goes back to the head, and the question goes to the Answer panel.
+// 7. needs-you: the copy goes back to the head, and the question goes to the Proposals panel.
 // 8. retry: the copy goes back to the head. A fresh read must show the same head and the same
 //    failed jobs, and the gate must be open. One save of the re-run (posting), then one re-run
 //    write for each workflow run of the failed jobs, in the order of the run IDs, each with the

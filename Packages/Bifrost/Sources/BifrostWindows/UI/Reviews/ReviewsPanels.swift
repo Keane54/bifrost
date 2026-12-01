@@ -2,10 +2,11 @@
 // panel, so the part has at most one body: a host of the SwiftUI panel with its model. The body
 // runs its display clock while it is in a frame, and a release stops it. The part also holds the
 // trust panel (TrustPanels), which the Trust buttons of the panel open, and gives the bodies of
-// the Review panel (ReviewDraftPanels) and of the Answer panel (AnswerPanels), which Answer Claude
-// opens. Comment and Request changes open the Review panel on Claude's draft. Approve on a finding
-// above a nit and See Claude's review open it on Claude's findings, and Approve on Claude's old
-// Approve draft opens it on that draft. When Reviews stops, the part closes these three panels.
+// the Review panel (ReviewDraftPanels) and of the Proposals panel (ProposalsPanels), which Review
+// on a My PRs row opens. Comment and Request changes open the Review panel on Claude's draft.
+// Approve on a finding above a nit and See Claude's review open it on Claude's findings, and
+// Approve on Claude's old Approve draft opens it on that draft. When Reviews stops, the part
+// closes these three panels.
 import AppKit
 import BifrostFoundation
 import BifrostLayout
@@ -21,9 +22,9 @@ package final class ReviewsPanels: PanelBodiesPart {
     package let links: ReviewsPanelLinks
     // The trust panel. The shell adds it to the panel bodies.
     package let trust: TrustPanels
-    // The Review panel and the Answer panel. This part gives their bodies.
+    // The Review panel and the Proposals panel. This part gives their bodies.
     package let draft: ReviewDraftPanels
-    package let answer: AnswerPanels
+    package let proposals: ProposalsPanels
     private let opener: any AppOpener
     private let look: PanelLook
     private let menu: @MainActor () -> BifrostMenu?
@@ -48,14 +49,14 @@ package final class ReviewsPanels: PanelBodiesPart {
         self.zone = zone
         trust = TrustPanels(links: links, look: look, clock: clock)
         draft = ReviewDraftPanels(links: links, look: look)
-        answer = AnswerPanels(links: links, opener: opener, look: look)
+        proposals = ProposalsPanels(links: links, opener: opener, look: look)
         links.openDraft = { [weak draft] in draft?.open($0) }
         links.openFindings = { [weak draft] in draft?.openFindings($0) }
-        links.openAnswer = { [weak answer] in answer?.open($0) }
+        links.openProposals = { [weak proposals] in proposals?.open($0) }
     }
 
     package func body(for panel: PanelID) -> NSView? {
-        if let body = draft.body(for: panel) ?? answer.body(for: panel) { return body }
+        if let body = draft.body(for: panel) ?? proposals.body(for: panel) { return body }
         guard panel == .reviews else { return nil }
         if let host { return host }
         let model = ReviewsPanelModel(
@@ -69,21 +70,21 @@ package final class ReviewsPanels: PanelBodiesPart {
     }
 
     package func titleSuffix(for panel: PanelID) -> String? {
-        draft.titleSuffix(for: panel) ?? answer.titleSuffix(for: panel)
+        draft.titleSuffix(for: panel) ?? proposals.titleSuffix(for: panel)
     }
 
     // Reviews stopped (Watch GitHub off, a stop or the quit): the trust panel, the Review panel
-    // and the Answer panel close.
+    // and the Proposals panel close.
     package func reviewsStopped() {
         trust.reviewsStopped()
         draft.reviewsStopped()
-        answer.reviewsStopped()
+        proposals.reviewsStopped()
     }
 
     // The panel is in no frame now: its body stops its clock and goes.
     package func releaseBody(for panel: PanelID) {
         draft.releaseBody(for: panel)
-        answer.releaseBody(for: panel)
+        proposals.releaseBody(for: panel)
         guard panel == .reviews, let host else { return }
         host.rootView.model.stop()
         self.host = nil

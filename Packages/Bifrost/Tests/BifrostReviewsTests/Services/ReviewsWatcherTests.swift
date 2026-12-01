@@ -628,6 +628,12 @@ struct ReviewsWatcherTests {
         harness.watcher.notify(.trustNeeded(try #require(RepoName("owner-a/repo-b"))))
         #expect(harness.notifier.shown.count == 3)
         #expect(harness.notifier.shown.allSatisfy { $0.source == .reviews })
+        // The notice of comments that need you counts them, with the PR.
+        let one = harness.notifier.shown[1]
+        #expect(one.title == "Comments need you")
+        #expect(one.body == "1 comment on \(key.text) needs you.")
+        harness.watcher.notify(.needsYou(key, questions: 3))
+        #expect(harness.notifier.shown.last?.body == "3 comments on \(key.text) need you.")
         await harness.end()
     }
 

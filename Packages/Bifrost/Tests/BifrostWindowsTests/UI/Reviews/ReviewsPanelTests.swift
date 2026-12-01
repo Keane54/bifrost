@@ -252,7 +252,7 @@ struct ReviewsPanelTests {
         p.feed.snapshot.toReview.append(try toReview("owner-a/repo-a#2", .newRequest))
         #expect(model.isHot(.toReview) && !model.isHot(.mine))
         p.feed.snapshot.mine.append(
-            try mine("owner-a/repo-c#5", .needsYou(comments: 2, ci: false)))
+            try mine("owner-a/repo-c#5", .proposals(proposals: 2, questions: 0)))
         #expect(model.isHot(.mine))
         p.feed.snapshot.mine = [try mine("owner-a/repo-c#6", .waitsForYou("Your change."))]
         #expect(model.isHot(.mine))
@@ -400,12 +400,12 @@ struct ReviewsPanelTests {
         #expect(p.feed.chats == ["bifrost-test-pr-4"])
     }
 
-    // The items of a My PRs row, in the order of the Electron menu: Answer Claude while Claude has
-    // open questions; Handle now and Handle Copilot comments while their items wait and Claude
+    // The items of a My PRs row, in the order of the Electron menu: Review while proposals or
+    // questions wait; Handle now and Handle Copilot comments while their items wait and Claude
     // waits, needs the user or failed; Try again on a failed row; Don't send the rest while the
     // writes of a stopped round wait; Cancel for a queued round; Stop session while a round runs.
     // A fork row has Open on GitHub only. Each item goes to the request rounds, Don't send the
-    // rest with a click, and Answer Claude opens the Answer panel.
+    // rest with a click, and Review opens the Proposals panel.
     @Test func theMyPRsItemsGoToTheRequestRounds() async throws {
         let p = Parts()
         let waiting = try key("owner-a/repo-a#1")
@@ -417,7 +417,7 @@ struct ReviewsPanelTests {
         var waitingRow = try mine(waiting.text, .waiting)
         waitingRow.waiting = 2
         waitingRow.laterCopilot = 1
-        var asksRow = try mine(asks.text, .needsYou(comments: 1, ci: false))
+        var asksRow = try mine(asks.text, .proposals(proposals: 0, questions: 1))
         asksRow.questions = 1
         var forkRow = try mine(fork.text, .fork)
         forkRow.waiting = 3
@@ -430,7 +430,7 @@ struct ReviewsPanelTests {
         ]
         p.feed.sessions[fixing] = SessionRow.test(sessionId: "bifrost-test-pr-5", state: .working)
         let answers = Recorder<PRKey>()
-        p.panels.links.openAnswer = { answers.record($0) }
+        p.panels.links.openProposals = { answers.record($0) }
         let model = try p.model()
         #expect(model.menuItems(waiting) == [.openOnGitHub, .handleNow, .handleCopilot])
         #expect(model.menuItems(asks) == [.openOnGitHub, .answerClaude])
@@ -571,7 +571,7 @@ struct ReviewsPanelTests {
         writesRow.unsentUpdates = true
         writesRow.unsavedFiles = 1
         let noFilesRow = try mine(noFiles.text, .waitsForYou("Ask Claude to try again."))
-        var asksRow = try mine(asks.text, .needsYou(comments: 1, ci: false))
+        var asksRow = try mine(asks.text, .proposals(proposals: 0, questions: 1))
         asksRow.questions = 1
         asksRow.unsavedFiles = 1
         p.feed.snapshot.mine = [heldRow, writesRow, noFilesRow, asksRow]
@@ -605,6 +605,56 @@ struct ReviewsPanelTests {
         #expect(ReviewsMenu.items(asks, hasSession: false).contains(.discardChanges))
         asks.unsavedFiles = 0
         #expect(ReviewsMenu.buttons(asks).isEmpty)
+    }
+
+    // A row where proposals or questions wait has one Review button, which opens their panel as a
+    // click on the row does. The menu item says Review too, but keeps its "answer-claude" ID so
+    // nothing saved under it changes. Review on a To review row is a different action that starts
+    // a round, and both keep working side by side.
+    @Test func aRowWithProposalsHasAReviewButton() throws {
+        let p = Parts()
+        let pr = try key("owner-a/repo-a#1")
+        let other = try key("owner-a/repo-b#2")
+        var asks = try mine(pr.text, .proposals(proposals: 3, questions: 0))
+        asks.questions = 3
+        asks.unsavedFiles = 2
+        var approved = try toReview(other.text, .approvedByOthers)
+        approved.reviewable = true
+        p.feed.snapshot.mine = [asks]
+        p.feed.snapshot.toReview = [approved]
+        let answers = Recorder<PRKey>()
+        p.panels.links.openProposals = { answers.record($0) }
+        let model = try p.model()
+        #expect(ReviewsMenu.buttons(asks) == [.answerClaude])
+        #expect(ReviewsMenu.buttonLabel(.answerClaude, asks) == "Review")
+        #expect(ReviewsMenuItem.answerClaude.rawValue == "answer-claude")
+        #expect(model.menuItems(pr) == [.openOnGitHub, .answerClaude])
+        #expect(
+            ReviewsMenu.rows([.answerClaude])
+                == [.item(MenuItemSpec(id: "answer-claude", label: "Review"))])
+        #expect(model.isEnabled(.answerClaude, asks))
+        model.choose(.answerClaude, for: pr)
+        #expect(answers.values == [pr] && p.feed.commands.isEmpty)
+        #expect(ReviewsMenu.buttons(approved) == [.remove, .review])
+        model.choose(.review, for: other)
+        #expect(p.feed.commands == [.review(other)] && answers.values == [pr])
+        // A question on its own gets the same button, and a row with nothing waiting gets none.
+        #expect(
+            ReviewsMenu.buttons(try mine(pr.text, .proposals(proposals: 0, questions: 1)))
+                == [.answerClaude])
+        #expect(ReviewsMenu.buttons(try mine(pr.text, .waiting)).isEmpty)
+        // Proposals whose tip gives a reason (a stopped Apply, or a change Bifrost couldn't keep)
+        // offer Try again too, as that reason says.
+        #expect(!ReviewsMenu.mineItems(asks, hasSession: false).contains(.tryAgain))
+        var stopped = try mine(
+            pr.text, .proposals(proposals: 3, questions: 0, reason: "The push stopped."))
+        stopped.questions = 3
+        #expect(ReviewsMenu.mineItems(stopped, hasSession: false).contains(.tryAgain))
+        // The workflow scope's reason is fixed by the scope and Apply, not by a round.
+        var scope = try mine(
+            pr.text, .proposals(proposals: 3, questions: 0, reason: ProposalTexts.noWorkflowScope))
+        scope.questions = 3
+        #expect(!ReviewsMenu.mineItems(scope, hasSession: false).contains(.tryAgain))
     }
 
     // The safety net of a CI round acts as the one of a conflict round: the row has Open session
@@ -963,7 +1013,7 @@ struct ReviewsPanelTests {
                 "Open on GitHub", "Open session", "Approve", "Comment", "Request changes",
                 "See Claude's review", "Review", "Try again", "Remove", "Cancel review",
                 "Stop session", "Pause",
-                "End pause now", "Answer Claude", "Handle now", "Handle Copilot comments",
+                "End pause now", "Review", "Handle now", "Handle Copilot comments",
                 "Resolve now", "Cancel", "Don't send the rest", "Discard these changes",
             ])
         model.choose(.pause, for: new)

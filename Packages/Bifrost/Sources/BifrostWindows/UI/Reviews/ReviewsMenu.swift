@@ -29,6 +29,8 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
     case stopSession = "stop-session"
     case pause
     case endPause = "end-pause"
+    // Opens the panel of the proposals and questions on a PR of the user. It shows as "Review",
+    // but keeps its old ID so nothing saved under it changes.
     case answerClaude = "answer-claude"
     case handleNow = "handle-now"
     case handleCopilot = "handle-copilot"
@@ -52,7 +54,7 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
         case .stopSession: "Stop session"
         case .pause: "Pause"
         case .endPause: "End pause now"
-        case .answerClaude: "Answer Claude"
+        case .answerClaude: "Review"
         case .handleNow: "Handle now"
         case .handleCopilot: "Handle Copilot comments"
         case .resolveNow: "Resolve now"
@@ -105,17 +107,17 @@ package enum ReviewsMenu {
     }
 
     // The items of a My PRs row, in their order: Open on GitHub; then, unless the PR comes from a
-    // fork, Open session while the PR has a session that is not parked; Answer Claude while Claude
-    // has open questions; Handle now while items wait for it and Handle Copilot comments while
-    // later Copilot threads wait (each while Claude waits, needs the user or failed, while the PR
-    // has conflicts and while a re-run of failed jobs waits for its result), and Handle now on
-    // each row whose work waits for the user, so a click clears the reason and the next round
+    // fork, Open session while the PR has a session that is not parked; Review while proposals or
+    // questions wait for the user; Handle now while items wait for it and Handle Copilot comments
+    // while later Copilot threads wait (each while Claude waits, needs the user or failed, while
+    // the PR has conflicts and while a re-run of failed jobs waits for its result), and Handle now
+    // on each row whose work waits for the user, so a click clears the reason and the next round
     // checks again; Resolve now after them while the row is resolvable; Try again after a failed
-    // round, and while an own request of the user that
-    // needs the user waits with its writes; Don't send the rest while the writes of a stopped
-    // round wait for Try again; Discard these changes on a row whose work waits for the user for
-    // files that Bifrost found in its copy, with no writes that wait; Cancel while a round waits
-    // in the queue; Stop session while a request, conflict or CI round runs.
+    // round, and while an own request of the user that needs the user waits with its writes;
+    // Don't send the rest while the writes of a stopped round wait for Try again; Discard these
+    // changes on a row whose work waits for the user for files that Bifrost found in its copy, with
+    // no writes that wait; Cancel while a round waits in the queue; Stop session while a request,
+    // conflict or CI round runs.
     static func mineItems(_ row: ReviewRow, hasSession: Bool) -> [ReviewsMenuItem] {
         var items: [ReviewsMenuItem] = [.openOnGitHub]
         guard case .mine(_, let claude) = row.state, claude != .fork else { return items }
@@ -123,7 +125,7 @@ package enum ReviewsMenu {
         if row.questions > 0 { items.append(.answerClaude) }
         let handles: Bool
         switch claude {
-        case .waiting, .needsYou, .waitsForYou, .unpushedChanges, .unpushedComments, .unpushedCI,
+        case .waiting, .proposals, .waitsForYou, .unpushedChanges, .unpushedComments, .unpushedCI,
             .askAgain, .error, .conflicts, .retryingCI:
             handles = true
         case .fixing, .resolvingConflicts, .fixingCI, .queued, .trustNeeded, .cloning, .fork:
@@ -135,7 +137,12 @@ package enum ReviewsMenu {
         // Resolve now starts a conflict round by hand (MyPRRules.isResolvable).
         if row.resolvable { items.append(.resolveNow) }
         switch claude {
+        // A row with proposals whose tip gives a reason (a stopped Apply, or a change Bifrost
+        // couldn't keep) offers Try again too, as that reason says. The workflow scope's reason
+        // doesn't: what fixes that is the scope and then Apply, not a round.
         case .error: items.append(.tryAgain)
+        case .proposals(_, _, let reason?) where reason != ProposalTexts.noWorkflowScope:
+            items.append(.tryAgain)
         case .waitsForYou where row.unsentUpdates, .unpushedChanges where row.unsentUpdates,
             .unpushedComments where row.unsentUpdates, .unpushedCI where row.unsentUpdates,
             .askAgain where row.unsentUpdates:
@@ -180,11 +187,13 @@ package enum ReviewsMenu {
         return buttons
     }
 
-    // The buttons of a My PRs row: Unpushed changes has Open session (while the PR has a session)
-    // and Discard changes, and Ask again has Discard edits. Each one is an item of the row menu.
+    // The buttons of a My PRs row: a row where proposals or questions wait has Review, which
+    // opens their panel, Unpushed changes has Open session (while the PR has a session) and
+    // Discard changes, and Ask again has Discard edits. Each one is an item of the row menu.
     package static func mineButtons(_ row: ReviewRow) -> [ReviewsMenuItem] {
-        guard case .mine(_, let claude) = row.state, row.unsavedFiles > 0, !row.unsentUpdates
-        else { return [] }
+        guard case .mine(_, let claude) = row.state else { return [] }
+        if case .proposals = claude { return [.answerClaude] }
+        guard row.unsavedFiles > 0, !row.unsentUpdates else { return [] }
         switch claude {
         case .unpushedChanges, .unpushedComments, .unpushedCI:
             return [.openSession, .discardChanges]

@@ -51,7 +51,8 @@ private enum Poll {
     }
 
     // A PR of the user that GitHub says has conflicts, with only the fields that the rows read.
-    static func conflicting(_ number: Int) -> [String: Any] {
+    // resolved: the IDs of its review threads that are resolved.
+    static func conflicting(_ number: Int, resolved: [String] = []) -> [String: Any] {
         let page = ["hasNextPage": false]
         let before = ["hasPreviousPage": false]
         return [
@@ -65,7 +66,15 @@ private enum Poll {
             "isCrossRepository": false, "reviewDecision": NSNull(),
             "comments": ["nodes": [Any](), "pageInfo": before] as [String: Any],
             "reviews": ["nodes": [Any](), "pageInfo": page] as [String: Any],
-            "reviewThreads": ["nodes": [Any](), "pageInfo": before] as [String: Any],
+            "reviewThreads": [
+                "nodes": resolved.map { id -> [String: Any] in
+                    [
+                        "id": id, "isResolved": true, "path": "src/a.swift", "line": 3,
+                        "comments": ["nodes": [Any](), "pageInfo": page] as [String: Any],
+                    ]
+                },
+                "pageInfo": before,
+            ] as [String: Any],
             "latestOpinionatedReviews": ["nodes": [Any](), "pageInfo": page] as [String: Any],
             "reviewRequests": ["nodes": [Any]()], "timelineItems": ["nodes": [Any]()],
             "pendingReviews": ["nodes": [Any]()],
@@ -135,11 +144,12 @@ private final class Harness {
     // holding gives the part a repo store whose git holds each clone (HoldingGit), and the
     // folder of the test as the home of the trust read. sessions gives the part a repo store
     // with the real git (its sources are missing, so each clone fails) and the parts of the PR
-    // sessions, so the review rounds run.
+    // sessions, so the review rounds run. board is the ticket board the app gives the part.
     init(
         _ toReview: [[String: Any]] = [Poll.pr(101)], mine: [[String: Any]] = [],
         state: String? = nil,
-        steps: WriteSteps = .system, holding: Bool = false, sessions: Bool = false
+        steps: WriteSteps = .system, holding: Bool = false, sessions: Bool = false,
+        board: (any TicketBoard)? = nil
     ) async throws {
         folder = try TemporaryFolder()
         let holding = holding ? try HoldingGit(in: folder) : nil
@@ -198,7 +208,7 @@ private final class Harness {
             health: health, storeLog: Recorder<StoreEvent>(), log: log, clock: clock,
             now: { wall.date }, focused: { false }, refused: {}, openPanel: {}, steps: steps,
             repos: repos, trustHome: holding == nil && !sessions ? nil : folder.url,
-            sessions: sessionParts, closed: { [closes] in closes.record(()) })
+            sessions: sessionParts, closed: { [closes] in closes.record(()) }, board: board)
         parts.start()
     }
 
@@ -319,6 +329,28 @@ private func sendRequestChanges(_ h: Harness) async throws -> PRKey {
     await hold.value
     #expect(writes.progress(pr) == nil)
     return pr
+}
+
+// Put a question of the ask on the PR's item, a minute old, and build the rows again with no
+// poll. The result is the item.
+@MainActor
+private func ask(_ h: Harness, _ pr: PRKey, _ ask: Ask, item: String = "PRRT_1") async throws
+    -> NodeID
+{
+    let store = try #require(h.parts.store)
+    let thread = try #require(NodeID(item))
+    let at = h.wall.date
+    await store.update { state in
+        var prState = state.prs[pr] ?? PRState()
+        prState.questions[thread] = Question(
+            text: "The reviewer wants the reply shorter.", ask: ask, line: "It's a fair point.",
+            place: "src/a.swift line 3", author: "user-b", body: "Shorten it.",
+            url: URL(string: "https://github.com/owner-a/repo-a/pull/55#discussion_r1"),
+            kind: .thread, at: at.addingTimeInterval(-60), seenUntil: at)
+        state.prs[pr] = prState
+    }
+    h.parts.watcher?.refreshTimes()
+    return thread
 }
 
 @MainActor
@@ -818,9 +850,9 @@ struct ShellReviewsTests {
         await h.end()
     }
 
-    // The Answer panel flow of a PR with a question about failed CI: a text answer queues one CI
-    // round, with the jobs waiting in the queue, and "I'll fix CI myself" marks the head as the
-    // head of the user and queues nothing.
+    // The Proposals panel flow of a PR with a question about failed CI: Send with a text answer
+    // queues one CI round, with the jobs waiting in the queue, and "I'll handle it" marks the head
+    // as the head of the user and queues nothing.
     @Test func aCIAnswerQueuesACIRound() async throws {
         let head = String(repeating: "a", count: 40)
         let file = """
@@ -836,21 +868,21 @@ struct ShellReviewsTests {
         let store = try #require(h.parts.store)
         let rounds = try #require(h.parts.rounds)
         rounds.queue.isReady = { _ in false }
-        let flow = try #require(h.parts.answerFlow(for: pr))
-        #expect(flow.ciQuestion?.question.text == "CI still fails. What next?")
-        flow.answerCI("Try the other job.")
-        #expect(await flow.submit())
+        let flow = try #require(h.parts.proposalsFlow(for: pr))
+        #expect(flow.card(.ci)?.summary == "CI still fails. What next?")
+        flow.setDraft(.ci, "Try the other job.")
+        await flow.send(.ci)
         #expect(store.state.prs[pr]?.ci?.question?.answer == "Try the other job.")
         #expect(store.state.queue.filter { $0.pr == pr && $0.kind == .ci }.count == 1)
-        // A second flow with the question gone offers nothing.
-        #expect(h.parts.answerFlow(for: pr)?.ciQuestion == nil)
+        #expect(flow.card(.ci)?.phase == .working)
+        // A second flow with the question answered has no CI card.
+        #expect(h.parts.proposalsFlow(for: pr)?.card(.ci) == nil)
         await store.update { state in
             state.queue = []
             state.prs[pr]?.ci?.question?.answer = nil
         }
-        let again = try #require(h.parts.answerFlow(for: pr))
-        again.handleCIMyself()
-        #expect(await again.submit())
+        let again = try #require(h.parts.proposalsFlow(for: pr))
+        await again.handleMyself(.ci)
         #expect(store.state.prs[pr]?.ci?.userHandles?.hex == head)
         #expect(store.state.prs[pr]?.ci?.question == nil)
         #expect(store.state.queue.isEmpty)
@@ -860,7 +892,8 @@ struct ShellReviewsTests {
     }
 
     // While the store is open, the Approve button has its flow, each open of the Review panel
-    // gets a new flow, and the Answer panel gets one while the rounds run. A turn-off drops them.
+    // gets a new flow, and the Proposals panel gets one while the rounds run. A turn-off drops
+    // them.
     @Test func thePanelsThatWriteFollowTheStore() async throws {
         let h = try await Harness(sessions: true)
         let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
@@ -869,10 +902,115 @@ struct ShellReviewsTests {
         #expect(h.parts.approver != nil)
         let first = try #require(h.parts.draftFlow())
         #expect(h.parts.draftFlow() !== first)
-        #expect(h.parts.answerFlow(for: pr)?.pr == pr)
+        #expect(h.parts.proposalsFlow(for: pr)?.pr == pr)
         try await h.unwatch()
         #expect(h.parts.approver == nil && h.parts.draftFlow() == nil)
-        #expect(h.parts.answerFlow(for: pr) == nil)
+        #expect(h.parts.proposalsFlow(for: pr) == nil)
+        await h.parts.setupTask?.value
+        await h.end()
+    }
+
+    // With the links to the open store, a click on a My PRs row with a proposal opens the
+    // Proposals panel on a flow of the store (ReviewsParts.proposalsFlow), titled "Proposals" with
+    // the PR after it, and the proposal's card with its three actions.
+    @Test func aRowWithProposalsOpensTheProposalsPanel() async throws {
+        let h = try await Harness([], mine: [Poll.conflicting(55)], sessions: true)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#55"))
+        try await h.watch()
+        let rounds = try #require(h.parts.rounds)
+        rounds.queue.isReady = { _ in false }
+        let thread = try await ask(h, pr, .reply("Thanks, I've shortened it."))
+        #expect(h.parts.watcher?.mine.first?.questions == 1)
+        let (parts, settings) = (h.parts, h.settings)
+        let links = ReviewsPanelLinks()
+        links.snapshot = {
+            ReviewsParts.snapshot(
+                settings: settings.settings, parts: parts, claudeMissing: false)
+        }
+        links.makeProposalsFlow = { parts.proposalsFlow(for: $0) }
+        let opened = Recorder<PanelID>()
+        links.openPanel = { opened.record($0) }
+        let panels = ReviewsPanels(
+            links: links, opener: FakeOpener(), look: PanelLook(), menu: { nil },
+            clock: ManualClock(), now: { Date() })
+        let model = ReviewsPanelModel(
+            links: links, opener: FakeOpener(), look: PanelLook(), menu: { nil },
+            clock: ManualClock(), now: { Date() })
+        model.click(pr, command: false)
+        #expect(opened.values == [.answer] && panels.proposals.pr == pr)
+        #expect(PanelTitle.of(.answer, rows: []) == "Proposals")
+        #expect(panels.titleSuffix(for: .answer) == "owner-a/repo-a #55")
+        let card = try #require(panels.proposals.cards.first)
+        #expect(card.id == .item(thread) && card.tag == .reply)
+        #expect(card.actions == [.apply, .askForChanges, .handleMyself])
+        #expect(panels.proposals.intro == "1 comment needs you, and there's a proposal for it.")
+        panels.releaseBody(for: .answer)
+        try await h.unwatch()
+        await h.parts.setupTask?.value
+        await h.end()
+    }
+
+    // Apply on a card goes to the rounds (ReviewRounds.applyProposals), which read the PR fresh
+    // before anything else: with no answer from GitHub, nothing is written and the card says why.
+    // The rounds and the cards read the workflow scope that the watcher knows, so a workflow
+    // change says what to run.
+    @Test func applyGoesThroughTheRounds() async throws {
+        let h = try await Harness([], mine: [Poll.conflicting(55)], sessions: true)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#55"))
+        h.github.scopes = .success(GitHubScopes(names: ["repo"]))
+        try await h.watch()
+        await h.parts.watcher?.scopesReadTask?.value
+        let rounds = try #require(h.parts.rounds)
+        rounds.queue.isReady = { _ in false }
+        #expect(rounds.lacksWorkflowScope())
+        let reply = try await ask(h, pr, .reply("Thanks, I've shortened it."))
+        let head = try #require(CommitID(String(repeating: "a", count: 40)))
+        let workflow = try await ask(
+            h, pr,
+            .change(
+                HeldChange(
+                    owner: try #require(NodeID("PRRT_2")), commit: head, base: head,
+                    message: "ci: read-only jobs", paths: [".github/workflows/ci.yml"],
+                    stat: DiffStat(files: 1, added: 1, removed: 1))),
+            item: "PRRT_2")
+        let flow = try #require(h.parts.proposalsFlow(for: pr))
+        #expect(flow.card(.item(workflow))?.phase == .noWorkflowScope)
+        #expect(flow.card(.item(reply))?.actions.contains(.apply) == true)
+        await flow.apply(.item(reply))
+        let card = try #require(flow.card(.item(reply)))
+        guard case .blocked(let reason) = card.phase else {
+            Issue.record("The card shows \(card.phase), not why Apply stopped.")
+            return
+        }
+        #expect(
+            reason.hasPrefix(
+                "Bifrost couldn't load this pull request from GitHub, so nothing was posted."))
+        #expect(h.github.calls.allSatisfy { if case .write = $0 { false } else { true } })
+        let store = try #require(h.parts.store)
+        #expect(store.state.prs[pr]?.questions[reply]?.answer == nil)
+        #expect(store.state.prs[pr]?.outbox == nil)
+        try await h.unwatch()
+        await h.parts.setupTask?.value
+        await h.end()
+    }
+
+    // The panel reads the threads the last poll shows resolved from the rounds, so a card on one
+    // offers no Ask for changes, which no round would take.
+    @Test func aCardOnAResolvedThreadOffersNoAskForChanges() async throws {
+        let h = try await Harness(
+            [], mine: [Poll.conflicting(55, resolved: ["PRRT_1"])], sessions: true)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#55"))
+        try await h.watch()
+        let rounds = try #require(h.parts.rounds)
+        rounds.queue.isReady = { _ in false }
+        let thread = try #require(NodeID("PRRT_1"))
+        #expect(rounds.resolvedThreads(pr) == [thread])
+        let resolved = try await ask(h, pr, .reply("Thanks, I've shortened it."))
+        let open = try await ask(h, pr, .reply("Thanks, I've shortened it."), item: "PRRT_2")
+        let flow = try #require(h.parts.proposalsFlow(for: pr))
+        #expect(flow.card(.item(resolved))?.actions == [.apply, .handleMyself])
+        #expect(flow.card(.item(open))?.actions == [.apply, .askForChanges, .handleMyself])
+        try await h.unwatch()
         await h.parts.setupTask?.value
         await h.end()
     }
@@ -893,6 +1031,23 @@ struct ShellReviewsTests {
         try await h.watch()
         #expect(h.parts.rounds !== rounds)
         #expect(h.parts.rounds?.sessions.currentInput === input)
+        await h.parts.setupTask?.value
+        await h.end()
+    }
+
+    // The rounds read the texts of ticket proposals through the board the app gives the part,
+    // and the rounds of a later open get the same board.
+    @Test func theRoundsGetTheTicketBoard() async throws {
+        let board = FakeTicketBoard()
+        let h = try await Harness(sessions: true, board: board)
+        try await h.watch()
+        let rounds = try #require(h.parts.rounds)
+        #expect(rounds.board === board)
+        try await h.unwatch()
+        await h.parts.setupTask?.value
+        try await h.watch()
+        #expect(h.parts.rounds !== rounds)
+        #expect(h.parts.rounds?.board === board)
         await h.parts.setupTask?.value
         await h.end()
     }
@@ -1188,5 +1343,17 @@ private func setupEnded(
         await done.wait(for: "the end of the set-up", sourceLocation: sourceLocation)
     } onCancel: {
         task.cancel()
+    }
+}
+
+// The Reviews settings reach the config of the rounds, the AI co-author line included.
+@Suite("the Reviews config of the settings", .testTimeLimit)
+struct ReviewsConfigOfSettingsTests {
+    @Test func theCoAuthorSettingReachesTheConfig() {
+        var settings = Settings()
+        #expect(!ReviewsConfig(settings).aiCoAuthor && ReviewsConfig(settings).coAuthor == nil)
+        settings.reviewsAICoAuthor = true
+        settings.reviewsRequestModel = .opus
+        #expect(ReviewsConfig(settings).coAuthor == CoAuthor(.opus))
     }
 }

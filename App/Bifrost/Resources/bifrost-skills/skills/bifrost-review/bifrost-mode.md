@@ -114,6 +114,8 @@ This section replaces section 6 of `SKILL.md`. It also changes the style point o
   of.
 - Never write a control character or a character that changes the direction of the text in a
   body. Name such a character in words, for example "U+202E".
+- Write no AI attribution in the summary or a body: no co-author trailer and no "Generated
+  with" line. Bifrost handles that.
 - The place: a finding on lines has `path`, `line` and `side`, and `startLine` for a range. Obey
   the line rules of "Write the review". A finding outside the hunks still gets its path and its
   line. A finding on the whole PR, for example a missing goal, has no place.

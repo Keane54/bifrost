@@ -18,6 +18,13 @@
 //
 // Remove all clones asks first, then deletes Bifrost's own copies of the repositories through
 // the Reviews services (ReviewsLinks.removeClones). A failure shows on its row.
+//
+// Ticket edits ticks the fields a proposal may edit and picks the board's write tool for each.
+// The values live in the Daily update block next to the board, so each change saves there, and
+// the picker offers the write tools of the board from the last read of the servers, which the
+// row's own Find servers starts as the one in Settings > Daily update does (the two share
+// DailyUpdateSectionState).
+import BifrostDailyUpdate
 import BifrostFoundation
 import BifrostLook
 import BifrostReviews
@@ -198,6 +205,10 @@ package struct ReviewsSection: View {
         "Bifrost sends each fix to GitHub with your gh login, and GitHub signs the commit, so it "
         + "shows as Verified. You don't need a signing key."
 
+    nonisolated package static let aiCoAuthorHint =
+        "Adds a Co-Authored-By line for the model that made the change to each commit Bifrost "
+        + "pushes. Some teams want this shown, so you can turn it on."
+
     nonisolated package static let workflowScopeHint =
         "Your GitHub login can't push changes to workflow files, so a merge or fix that touches "
         + "one will fail. Run gh auth refresh -h github.com -s workflow in a terminal to allow it."
@@ -274,6 +285,60 @@ package struct ReviewsSection: View {
         return true
     }
 
+    // MARK: - Ticket edits
+
+    // The Daily update block of now, which holds the board and the ticket edits. No block gives
+    // the defaults.
+    package var daily: DailySettings { model.store.settings.dailyUpdate ?? .defaults }
+
+    package func isTicked(_ field: BoardField) -> Bool {
+        daily.ticketEdits.fields.contains(field)
+    }
+
+    // The choices of a field's write tool picker.
+    package func toolChoices(for field: BoardField) -> [RowChoice<String>] {
+        ReviewsRows.toolChoices(
+            model.dailyUpdate.inventory, daily.source, saved: daily.ticketEdits.tools[field])
+    }
+
+    // Read the servers, so the pickers list the board's tools. It's the read of Settings > Daily
+    // update, with the same state, so its result and its failure show in both sections.
+    package func findServers() async {
+        await DailyUpdateSection(model: model).findServers()
+    }
+
+    // Tick or untick a field. nil: refused.
+    @discardableResult
+    package func set(field: BoardField, on: Bool) -> Task<Bool, Never>? {
+        commitTicketEdits { edits in
+            if on { edits.fields.insert(field) } else { edits.fields.remove(field) }
+        }
+    }
+
+    // Pick a field's write tool, or "" for none. nil: refused.
+    @discardableResult
+    package func choose(tool: String, for field: BoardField) -> Task<Bool, Never>? {
+        commitTicketEdits { $0.tools[field] = tool.isEmpty ? nil : tool }
+    }
+
+    // Check the change on the block of now as the Daily update section does, then save it on the
+    // newest settings. A refused change, such as a tool that isn't the board's, shows its reason
+    // on the row and saves nothing.
+    private func commitTicketEdits(
+        _ edit: @escaping (inout TicketEdits) -> Void
+    ) -> Task<Bool, Never>? {
+        let row = ReviewsSettingsRow.ticketEdits.row
+        var next = daily
+        edit(&next.ticketEdits)
+        if let reason = DailyUpdateRows.reason(next) {
+            model.refuse(row, reason: reason)
+            return nil
+        }
+        return model.save(row) { settings in
+            DailyUpdateSection.change(&settings) { edit(&$0.ticketEdits) }
+        }
+    }
+
     // The user changed the text of the field of the ignore list.
     package func editIgnore(_ text: String) {
         model.editDraft(
@@ -316,6 +381,7 @@ package struct ReviewsSection: View {
             confirmedRow(.resolveConflicts, hint: Self.resolveConflictsHint, style)
             confirmedRow(.fixCI, hint: Self.fixCIHint, style)
             checkRow(.signedCommits, hint: Self.signedCommitsHint, \.reviewsSignedCommits)
+            checkRow(.aiCoAuthor, hint: Self.aiCoAuthorHint, \.reviewsAICoAuthor)
             checkRow(.teamRequests, hint: nil, \.reviewsTeamRequests)
             NumberRow(
                 model: model, row: ReviewsSettingsRow.maxSessions.row,
@@ -334,6 +400,7 @@ package struct ReviewsSection: View {
             selectRow(.reviewModel, settings.reviewsReviewModel, Self.modelChoices) {
                 $0.reviewsReviewModel = $1
             }
+            ticketEditsRow(style)
             ignoreRow(settings.reviewsIgnore, style)
             RemoveClonesRow(section: self, style: style)
         }
@@ -380,6 +447,64 @@ package struct ReviewsSection: View {
             model: model, row: row.row, label: row.rawValue, value: value, choices: choices
         ) { [model] choice in
             model.save(row.row) { set(&$0, choice) }
+        }
+    }
+
+    // The row of Ticket edits: Find servers at the right of the label, then under the hint one
+    // line for each field, with its check box at the left and its write tool picker at the right.
+    // While a read runs the button is off and the reading line shows, and a failed read shows its
+    // reason until the next read.
+    private func ticketEditsRow(_ style: PanelStyle) -> some View {
+        let row = ReviewsSettingsRow.ticketEdits
+        let read = model.dailyUpdate
+        return SettingRow(
+            model: model, row: row.row, label: row.rawValue, hint: ReviewsRows.ticketEditsHint
+        ) {
+            Button(DailyUpdateRows.findServersButton) { Task { await findServers() } }
+                .buttonStyle(DialogButtonStyle(style: style))
+                .disabled(read.reading)
+        } detail: {
+            if read.reading {
+                Text(DailyUpdateRows.readingLine)
+                    .foregroundStyle(style.dim)
+                    .padding(.horizontal, style.points(12))
+                    .padding(.bottom, style.points(4))
+            }
+            ErrorLine(model: model, message: read.readError) { read.readError = nil }
+            VStack(alignment: .leading, spacing: style.points(4)) {
+                ForEach(BoardField.allCases, id: \.self) { field in
+                    ticketFieldLine(field, style)
+                }
+            }
+            .padding(.horizontal, style.points(12))
+            .padding(.bottom, style.points(8))
+        }
+    }
+
+    private func ticketFieldLine(_ field: BoardField, _ style: PanelStyle) -> some View {
+        let on = isTicked(field)
+        let tool = daily.ticketEdits.tools[field] ?? ""
+        return HStack(spacing: style.points(8)) {
+            Toggle(isOn: Binding(get: { on }, set: { set(field: field, on: $0) })) {
+                Text(ReviewsRows.label(field))
+            }
+            .toggleStyle(BifrostCheckboxStyle(metrics: style.metrics))
+            .fixedSize()
+            Spacer(minLength: 0)
+            Text(ReviewsRows.writeToolLabel).foregroundStyle(style.dim).fixedSize()
+            Picker(
+                ReviewsRows.writeToolLabel,
+                selection: Binding(get: { tool }, set: { choose(tool: $0, for: field) })
+            ) {
+                ForEach(toolChoices(for: field), id: \.self) { choice in
+                    Text(choice.text).tag(choice.value)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(model.isSaving)
         }
     }
 

@@ -65,8 +65,8 @@ extension ReviewRounds {
 
     // The CI rounds use the same rule (queueCIWork).
     func conflictBusy(_ pr: PRKey) -> Bool {
-        queue.runningJob(of: pr) != nil || ownRuns[pr] != nil || drops[pr] != nil
-            || discards[pr] != nil || sessions.requestInUse(pr)
+        queue.runningJob(of: pr) != nil || ownRuns[pr] != nil || applies[pr] != nil
+            || drops[pr] != nil || discards[pr] != nil || sessions.requestInUse(pr)
     }
 
     // The records that the read of the file could not read in full: each PR of the poll with such
@@ -136,8 +136,8 @@ extension ReviewRounds {
         }
         let state = store.state
         guard MyPRRules.isResolvable(polled, state.prs[pr] ?? PRState(), queue: state.queue),
-            queue.runningJob(of: pr) == nil, ownRuns[pr] == nil, drops[pr] == nil,
-            discards[pr] == nil
+            queue.runningJob(of: pr) == nil, ownRuns[pr] == nil, applies[pr] == nil,
+            drops[pr] == nil, discards[pr] == nil
         else { return }
         let time = now()
         // A click on a clone that needs trust gives one start, which claude judges.
@@ -198,6 +198,7 @@ extension ReviewRounds {
                 own: own, skills: skills, userHome: userHome, now: now),
             pair: polled.flatMap(Self.pair), title: polled?.title ?? "",
             clicked: store.state.prs[pr]?.resolveNow == true, model: config.requestModel,
+            coAuthor: config.coAuthor,
             allowed: { [weak self] in
                 guard let self else { return false }
                 return self.store.state.allowsConflictFix(self.config.resolveConflicts)

@@ -13,7 +13,8 @@ public enum PanelKind: String, Sendable, CaseIterable {
     // The size of a new frame of this kind when the memory has no rect for its panel.
     package var defaultSize: LayoutSize {
         switch self {
-        case .answer: LayoutSize(w: 560, h: 420)
+        // The Proposals panel: wide enough for a diff line and a card's buttons on one line.
+        case .answer: LayoutSize(w: 780, h: 560)
         case .chat: LayoutSize(w: 720, h: 480)
         case .dailyUpdate: LayoutSize(w: 560, h: 520)
         case .eventLog: LayoutSize(w: 640, h: 360)

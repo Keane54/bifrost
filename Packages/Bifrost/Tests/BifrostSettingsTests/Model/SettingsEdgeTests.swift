@@ -160,8 +160,9 @@ struct ChoiceEdgeTests {
         "a stored flag keeps true and false and refuses other values",
         arguments: [
             "accountUsage", "animatedBackground", "autoUpdate", "notifications", "redBoxSound",
-            "reviewsAutoFix", "reviewsFixCI", "reviewsResolveConflicts", "reviewsSignedCommits",
-            "reviewsTeamRequests", "reviewsWatch", "rowFlash", "setupDone", "startAtLogin",
+            "reviewsAICoAuthor", "reviewsAutoFix", "reviewsFixCI", "reviewsResolveConflicts",
+            "reviewsSignedCommits", "reviewsTeamRequests", "reviewsWatch", "rowFlash", "setupDone",
+            "startAtLogin",
         ])
     func flag(key: String) {
         for flag in [true, false] {
@@ -180,7 +181,8 @@ struct ChoiceEdgeTests {
         let flags: [(String, WritableKeyPath<Settings, Bool>)] = [
             ("accountUsage", \.accountUsage), ("animatedBackground", \.animatedBackground),
             ("autoUpdate", \.autoUpdate), ("notifications", \.notifications),
-            ("redBoxSound", \.redBoxSound), ("reviewsAutoFix", \.reviewsAutoFix),
+            ("redBoxSound", \.redBoxSound), ("reviewsAICoAuthor", \.reviewsAICoAuthor),
+            ("reviewsAutoFix", \.reviewsAutoFix),
             ("reviewsFixCI", \.reviewsFixCI),
             ("reviewsResolveConflicts", \.reviewsResolveConflicts),
             ("reviewsSignedCommits", \.reviewsSignedCommits),

@@ -1,8 +1,8 @@
 // The rules of the outbox of a request round (docs/behaviour/reviews.md, "The push and the
-// writes") over its stored form (Outbox): the plan of the writes of a checked outcome, the next
-// unsent write, the text of each reply, the drop of the writes of a fix that did not go, the
-// search for a reply that GitHub has already, the reviewers to ask again and the end of the
-// outbox in the PR state. RoundWrites runs the writes in the order of the plan.
+// writes") over its stored form (Outbox): the plan of the writes of a checked outcome or of an
+// Apply, the next unsent write, the text of each reply, the drop of the writes of a fix that did
+// not go, the search for a reply that GitHub has already, the reviewers to ask again and the end
+// of the outbox in the PR state. RoundWrites runs the writes in the order of the plan.
 import BifrostFoundation
 import Foundation
 
@@ -46,26 +46,107 @@ package enum OutboxRules {
             case .noFix(let reply)?: (text, by) = (reply, nil)
             default: continue
             }
-            if full.threads.contains(where: { $0.thread.id == item }) {
-                posts.append(
-                    OutboxPost(
-                        id: "reply:\(item.text)", state: .todo,
-                        write: .reply(item: item, text: text, by: by, comment: nil)))
-                posts.append(
-                    OutboxPost(
-                        id: "resolve:\(item.text)", state: .todo, write: .resolve(item: item)))
-            } else if let request = full.request(of: item) {
-                posts.append(
-                    OutboxPost(
-                        id: "comment:\(item.text)", state: .todo,
-                        write: .comment(
-                            item: item, quote: ReplyText.quoted(request.comment.body), text: text,
-                            by: by, comment: nil)))
-            }
+            posts += answer(item, text: text, by: by, full: full)
         }
         posts.append(OutboxPost(id: rerequestID, state: .todo, write: .rerequest(logins: nil)))
         return Outbox(
             headSHA: head, mergeBase: mergeBase, startedAt: startedAt, seen: seen, posts: posts)
+    }
+
+    // The writes of an Apply of a proposal (ProposalApply), in the order of plan. A held change
+    // brings its commit, made already, and its push, then each item gets a "Fixed by" reply and a
+    // resolve, or a PR comment with the quote. A held reply gets the same writes with its text,
+    // and no commit or push. Then the new review requests. An item that the fresh read doesn't
+    // have gets no write, but seen keeps every item of the Apply. The outbox sits on the change's
+    // base, or on the head of the read when there's no change. sent: the items whose answer may
+    // be on GitHub from an earlier Apply, with that Apply's start. Their answers start as
+    // sending and the outbox from the earliest of those starts, so the writes look on GitHub
+    // for them before they post anything (RoundWrites).
+    package static func planApply(
+        items: [NodeID], change: HeldChange?, reply: String?, full: FullPR, seen: [NodeID: Date],
+        startedAt: Date, signed: Bool, sent: [NodeID: Date] = [:]
+    ) -> Outbox {
+        var posts: [OutboxPost] = []
+        if let change {
+            posts.append(
+                OutboxPost(
+                    id: commitID, state: .done,
+                    write: .commit(
+                        paths: change.paths, message: change.message, commit: change.commit)))
+            posts.append(
+                OutboxPost(id: pushID, state: .todo, write: .push(commit: nil, signed: signed)))
+        }
+        let text = change == nil ? reply : nil
+        var done: Set<NodeID> = []
+        for item in items where done.insert(item).inserted {
+            var writes = answer(item, text: text, by: nil, full: full)
+            if sent[item] != nil, let first = writes.indices.first {
+                switch writes[first].write {
+                case .reply, .comment: writes[first].state = .sending
+                default: break
+                }
+            }
+            posts += writes
+        }
+        posts.append(OutboxPost(id: rerequestID, state: .todo, write: .rerequest(logins: nil)))
+        let head = change?.base ?? full.headSHA
+        let start = min(startedAt, sent.filter { items.contains($0.key) }.values.min() ?? startedAt)
+        return Outbox(
+            headSHA: head, mergeBase: head, startedAt: start, seen: seen, posts: posts,
+            applying: true)
+    }
+
+    // The answer to one item: its reply and resolve for a thread, its PR comment with the quote
+    // of the request for a top-level comment or a review body, and nothing for an item that the
+    // read doesn't have. A nil text is the "Fixed by" text.
+    private static func answer(_ item: NodeID, text: String?, by: CommitID?, full: FullPR)
+        -> [OutboxPost]
+    {
+        if full.threads.contains(where: { $0.thread.id == item }) {
+            return [
+                OutboxPost(
+                    id: "reply:\(item.text)", state: .todo,
+                    write: .reply(item: item, text: text, by: by, comment: nil)),
+                OutboxPost(id: "resolve:\(item.text)", state: .todo, write: .resolve(item: item)),
+            ]
+        }
+        guard let request = full.request(of: item) else { return [] }
+        return [
+            OutboxPost(
+                id: "comment:\(item.text)", state: .todo,
+                write: .comment(
+                    item: item, quote: ReplyText.quoted(request.comment.body), text: text, by: by,
+                    comment: nil))
+        ]
+    }
+
+    // The items of an applying outbox whose proposal went: its reply or PR comment is done, or,
+    // for an item the fresh read didn't have, the push is done or there's no push. Applying one
+    // of these again would post a second time, or push a change that's on the branch already.
+    package static func applied(_ outbox: Outbox) -> Set<NodeID> {
+        let pushes = outbox.posts.contains { if case .push = $0.write { true } else { false } }
+        let pushed = !pushes || pushDone(outbox)
+        let answered = answers(outbox)
+        return Set(outbox.seen.keys.filter { answered[$0].map { $0 == .done } ?? pushed })
+    }
+
+    // The items of an applying outbox whose reply or PR comment is sending: GitHub may have it,
+    // so the next Apply of the item looks for it first (Question.sentFrom).
+    package static func maybeSent(_ outbox: Outbox) -> Set<NodeID> {
+        Set(answers(outbox).filter { $0.value == .sending }.keys)
+    }
+
+    // The state of each item's reply or PR comment.
+    private static func answers(_ outbox: Outbox) -> [NodeID: PostState] {
+        var states: [NodeID: PostState] = [:]
+        for post in outbox.posts {
+            switch post.write {
+            case .reply(let item, _, _, _), .comment(let item, _, _, _, _):
+                states[item] = post.state
+            default: break
+            }
+        }
+        return states
     }
 
     // The index of the next write to run: the first that is not done or dropped.
@@ -108,6 +189,16 @@ package enum OutboxRules {
         }
     }
 
+    // The commit the branch has after the push: the fix, a merge of it with new commits on the
+    // branch, or the commit GitHub made for a signed fix. nil until the push is done, and with
+    // no push at all.
+    package static func pushedHead(_ outbox: Outbox) -> CommitID? {
+        for post in outbox.posts {
+            if case .push(let commit?, _) = post.write, post.state == .done { return commit }
+        }
+        return nil
+    }
+
     // The commit that a "Fixed by" text names: the commit that GitHub made for a signed fix, else
     // the fix commit of the round. After a merge, the text names the fix commit, which the merge
     // holds.
@@ -123,8 +214,23 @@ package enum OutboxRules {
 
     // The text that a reply or a PR comment sends, with each mention broken, or nil when its
     // "Fixed by" text has no commit on GitHub yet. The quote of a PR comment comes first. The
-    // quote was broken when the plan made it.
+    // quote was broken when the plan made it. The session's reply loses its AI credit here too
+    // (Attribution), so a reply stored before the read took it out never posts it, and a reply
+    // that was nothing but credit posts nothing.
     package static func body(of post: OutboxPost, in outbox: Outbox) -> String? {
+        body(of: post, in: outbox, strip: true)
+    }
+
+    // Every text that GitHub can hold for a reply or a PR comment that a quit or an unknown
+    // answer cut off: the body it sends now, and the body before the AI credit came out, which an
+    // earlier version of Bifrost sent.
+    package static func sentForms(of post: OutboxPost, in outbox: Outbox) -> [String] {
+        let now = body(of: post, in: outbox, strip: true)
+        let before = body(of: post, in: outbox, strip: false)
+        return (before == now ? [now] : [now, before]).compactMap { $0 }
+    }
+
+    private static func body(of post: OutboxPost, in outbox: Outbox, strip: Bool) -> String? {
         let text: String?
         let by: CommitID?
         let quote: String
@@ -136,7 +242,8 @@ package enum OutboxRules {
         }
         let sent: String
         if let text {
-            sent = text
+            sent = strip ? Attribution.strip(text) : text
+            if sent.trimmed().isEmpty { return nil }
         } else if let commit = by ?? (pushDone(outbox) ? fixCommit(outbox) : nil) {
             sent = ReplyText.fixedBy(commit)
         } else {

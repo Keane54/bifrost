@@ -224,8 +224,9 @@ read.</p>
   itself, and never on a PR whose CI is failing</td></tr>
   <tr><td>Handle now, Handle Copilot comments, or Try again</td><td>A request round on your PR</td><td>Takes the
   older and held items too</td></tr>
-  <tr><td>An answer in the Answer panel</td><td>A request round on just the questions you answered</td><td>Your
-  answer goes into the round's input</td></tr>
+  <tr><td>An answer or a pick in the Proposals panel, or Ask for changes or Redo it on a proposal</td><td>A
+  request round on just the cards you sent back</td><td>Your answer or notes go into the round's input, and
+  what comes back is a new proposal for you to check and apply</td></tr>
   <tr><td>A poll with new comments on your PR</td><td>A request round on the new work</td><td>Only while "Handle
   comments on my PRs automatically" is on <em>and</em> you confirmed it in this app (the
   <a class="g" href="#g-consent">consent</a>)</td></tr>
@@ -412,7 +413,7 @@ a review round must leave exactly one pending review and nothing else.</p>
   <code>ConflictRounds.swift</code>, <code>ConflictRound.swift</code>, <code>CIRounds.swift</code>, <code>CIRound.swift</code>,
   <code>RoundWrites.swift</code>, <code>Pusher.swift</code>, <code>SignedPusher.swift</code></td></tr>
   <tr><td>The clicks that write</td><td><code>Services/ApproveFlow.swift</code>, <code>DraftFlow.swift</code>,
-  <code>AnswerFlow.swift</code></td></tr>
+  <code>ProposalsFlow.swift</code>, <code>ProposalApply.swift</code></td></tr>
   <tr><td>The panels</td><td><code>BifrostWindows/UI/Reviews/</code>, and <code>BifrostApp/UI/ShellReviews.swift</code>
   (<code>ReviewsParts</code>, which joins them to the settings)</td></tr>
   <tr><td>The checks and the smoke test</td><td><code>scripts/check_forbidden.py</code>, <code>scripts/smoke.sh</code>,

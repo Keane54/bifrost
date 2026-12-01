@@ -253,6 +253,30 @@ struct WorkRuleTests {
         #expect(items(pr, state, autoFix: true) == ["PRRT_q", "PRRT_new"])
     }
 
+    // A rework round (Ask for changes or Redo it) takes only the answered items, also with the
+    // automatic rounds on and other new work open. A proposal that still waits for the user stays
+    // out, and so does the new comment, which gets a round of its own.
+    @Test func aReworkRoundTakesOnlyTheAnsweredItemsWithAutomaticRoundsOn() throws {
+        var state = PRState()
+        state.questions[try Rows.node("PRRT_sent")] = Question(
+            text: "The reviewer wants a shorter reply.", ask: .reply("It's fine as it is."),
+            line: "It's accurate.", place: "src/a.swift line 4", at: Rows.at(-30),
+            answer: "Say why it's safe.", seenUntil: Rows.at(-90))
+        state.questions[try Rows.node("PRRT_open")] = Question(
+            text: "The reviewer wants the cache gone.", ask: .reply("It's needed."),
+            line: "It's accurate.", place: "src/a.swift line 6", at: Rows.at(-30),
+            seenUntil: Rows.at(-90))
+        let pr = try full(
+            threads: [
+                try Rows.thread("PRRT_sent", by: member, at: Rows.at(-90)),
+                try Rows.thread("PRRT_open", by: member, at: Rows.at(-90)),
+                try Rows.thread("PRRT_new", by: member, at: Rows.at(-60)),
+            ])
+        #expect(items(pr, state, trigger: .rework) == ["PRRT_sent"])
+        #expect(items(pr, state, trigger: .rework, autoFix: false) == ["PRRT_sent"])
+        #expect(items(pr, state, trigger: .newWork) == ["PRRT_sent", "PRRT_new"])
+    }
+
     // A poll starts a round for a cut thread list that changed after the last full read, which
     // can hold work that the poll does not show.
     @Test func aCutThreadListAfterTheLastReadStartsARound() throws {

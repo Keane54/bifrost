@@ -157,4 +157,89 @@ struct DailySettingsTests {
             #expect(DailySettings(json: value) == nil)
         }
     }
+
+    // Ticket edits (docs/behaviour/reviews.md, "Ticket edits") live next to the board they use.
+    // A proposal may edit the acceptance criteria and the description by default, the title only
+    // once it's ticked, and no field has a write tool until the user picks one.
+    @Test func ticketEditsDefaultToTheCriteriaAndTheDescription() {
+        let edits = DailySettings.defaults.ticketEdits
+        #expect(edits == TicketEdits.defaults)
+        #expect(edits.fields == [.criteria, .description])
+        #expect(!edits.fields.contains(.title))
+        #expect(edits.tools.isEmpty)
+        #expect(BoardField.allCases.allSatisfy { edits.tool(for: $0) == nil })
+        #expect(read(["you": "me"]).ticketEdits == .defaults)
+        // A tool counts only for a ticked field.
+        let picked = TicketEdits(
+            fields: [.criteria], tools: [.criteria: "mcp__b__set_ac", .title: "mcp__b__set"])
+        #expect(picked.tool(for: .criteria) == "mcp__b__set_ac")
+        #expect(picked.tool(for: .title) == nil)
+    }
+
+    @Test func aToolOfAnotherServerDropsTheWriteTools() {
+        let update = "mcp__board-one__update_item"
+        func edits(_ tools: JSONValue, server: JSONValue = "board-one") -> TicketEdits {
+            read([
+                "source": ["server": server, "tools": []],
+                "ticketEdits": ["fields": ["criteria", "title"], "tools": tools],
+            ]).ticketEdits
+        }
+        #expect(edits(["criteria": .string(update)]).tools == [.criteria: update])
+        let other: JSONValue = "mcp__other__update_item"
+        #expect(edits(["criteria": .string(update), "title": other]).tools == [:])
+        #expect(edits(["criteria": .string(update), "status": .string(update)]).tools == [:])
+        #expect(edits(["criteria": .string(update), "title": 4]).tools == [:])
+        #expect(edits(["criteria": "mcp__board-one__"]).tools == [:])
+        // With no board there's nothing to write with.
+        #expect(edits(["criteria": .string(update)], server: .null).tools == [:])
+        // The ticked fields stay when the tools go.
+        #expect(edits(["title": "mcp__other__x"]).fields == [.criteria, .title])
+        // An edit can't give a field the tool of another server, or a tool with no board.
+        var edit = read(["source": ["server": "board-one", "tools": []]])
+        edit.ticketEdits.tools[.criteria] = update
+        #expect(edit.isValid)
+        edit.ticketEdits.tools[.title] = "mcp__other__update_item"
+        #expect(!edit.isValid)
+        var noBoard = DailySettings.defaults
+        noBoard.ticketEdits.tools[.criteria] = update
+        #expect(!noBoard.isValid)
+    }
+
+    @Test func aBadFieldListKeepsTheDefaults() {
+        func fields(_ list: JSONValue) -> Set<BoardField> {
+            read(["ticketEdits": ["fields": list]]).ticketEdits.fields
+        }
+        #expect(fields(["title"]) == [.title])
+        #expect(fields([]) == [])
+        #expect(fields(["criteria", "status"]) == TicketEdits.defaults.fields)
+        #expect(fields(["criteria", 3]) == TicketEdits.defaults.fields)
+        #expect(fields("criteria") == TicketEdits.defaults.fields)
+        #expect(read(["ticketEdits": 7]).ticketEdits == .defaults)
+    }
+
+    @Test func ticketEditsSurviveASave() throws {
+        var block = read(["source": ["server": "board-one", "tools": []]])
+        block.ticketEdits = TicketEdits(
+            fields: [.title, .criteria],
+            tools: [.criteria: "mcp__board-one__set_ac", .title: "mcp__board-one__update_item"])
+        #expect(block.isValid)
+        let saved = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(block))
+        #expect(
+            saved.fields?["ticketEdits"]
+                == [
+                    "fields": ["criteria", "title"],
+                    "tools": [
+                        "criteria": "mcp__board-one__set_ac",
+                        "title": "mcp__board-one__update_item",
+                    ],
+                ])
+        #expect(DailySettings(json: saved) == block)
+        let alone = try JSONDecoder().decode(
+            TicketEdits.self, from: JSONEncoder().encode(block.ticketEdits))
+        #expect(alone == block.ticketEdits)
+        // The defaults write no ticketEdits, so a block from before keeps its form on a save.
+        let plain = try JSONDecoder().decode(
+            JSONValue.self, from: JSONEncoder().encode(DailySettings.defaults))
+        #expect(plain.fields?["ticketEdits"] == nil)
+    }
 }

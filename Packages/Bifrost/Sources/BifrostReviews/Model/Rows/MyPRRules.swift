@@ -184,8 +184,9 @@ enum MyPRRules {
                 viewer: answer.viewer, state: prState, baseline: baseline, since: since)
             let status = Self.status(pr, viewer: answer.viewer, items: items)
             let ciQuestion = CIRule.visibleQuestion(pr, prState.ci, allowed: showsCI)
+            let asks = Self.openAsks(prState, ciQuestion: ciQuestion)
             let claude = Self.claude(
-                pr, prState, queue: state.queue, clones: clones, ciQuestion: ciQuestion)
+                pr, prState, queue: state.queue, clones: clones, asks: asks)
             let later = items.laterCopilot.count
             let waiting = items.older.count + (autoFix ? 0 : items.work.count)
             let row = ReviewRow(
@@ -198,7 +199,7 @@ enum MyPRRules {
                     waiting == 0 ? nil : RowText.older(waiting),
                 ].compactMap { $0 },
                 status: RowText.claude(claude), waiting: waiting, laterCopilot: later,
-                questions: Self.openQuestions(prState) + (ciQuestion == nil ? 0 : 1),
+                questions: asks.proposals + asks.questions,
                 unsentUpdates: Self.hasUnsentUpdates(prState),
                 unsavedFiles: prState.waiting?.fileCount ?? 0,
                 resolvable: Self.isResolvable(pr, prState, queue: state.queue))
@@ -215,9 +216,13 @@ enum MyPRRules {
         }.map(\.row)
     }
 
-    // The questions of Claude on comments that wait for an answer.
-    private static func openQuestions(_ prState: PRState) -> Int {
-        prState.questions.values.count(where: { $0.answer == nil })
+    // The proposals and questions that wait for the user: the unanswered ones on comments
+    // (ProposalRules.openCounts), with the CI question the row shows counted as one more question.
+    private static func openAsks(_ prState: PRState, ciQuestion: CIQuestion?)
+        -> (proposals: Int, questions: Int)
+    {
+        let open = ProposalRules.openCounts(prState)
+        return (open.proposals, open.questions + (ciQuestion == nil ? 0 : 1))
     }
 
     // True when Resolve now can start a conflict round: GitHub says that the PR has conflicts,
@@ -321,7 +326,8 @@ enum MyPRRules {
     //    conflicts and a CI round works on the failed checks.
     // 2. A round of the user's side waits in the queue. It waits for the clone of its repository
     //    while the clone runs, and for the trust of the user while the clone needs it.
-    // 3. Claude has open questions on comments, or the row shows the CI question (ciQuestion).
+    // 3. Proposals or questions wait for the user (asks, from openAsks, which counts the CI
+    //    question the row shows).
     // 4. The work waits for the user: an own request that did not go, or changes that no round
     //    made.
     // 5. The last round failed.
@@ -332,7 +338,7 @@ enum MyPRRules {
     // 9. Else Claude waits.
     static func claude(
         _ pr: PullRequest, _ prState: PRState, queue: [QueueEntry],
-        clones: CloneStates = CloneStates(), ciQuestion: CIQuestion? = nil
+        clones: CloneStates = CloneStates(), asks: (proposals: Int, questions: Int)
     ) -> ClaudeState {
         if let round = prState.round {
             switch round.kind {
@@ -346,9 +352,9 @@ enum MyPRRules {
             if clones.cloning.contains(repo) { return .cloning }
             return clones.needsTrust.contains(repo) ? .trustNeeded : .queued
         }
-        let questions = openQuestions(prState)
-        if questions > 0 || ciQuestion != nil {
-            return .needsYou(comments: questions, ci: ciQuestion != nil)
+        if asks.proposals + asks.questions > 0 {
+            return .proposals(
+                proposals: asks.proposals, questions: asks.questions, reason: prState.lastError)
         }
         if let waiting = prState.waiting {
             switch waiting.kind {

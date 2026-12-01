@@ -267,8 +267,10 @@ package enum RowText {
     // The Claude state on the right of a My PRs row.
     package static func claude(_ state: ClaudeState) -> RowLabel {
         switch state {
-        case .needsYou(let comments, let ci):
-            RowLabel(text: "Needs you", tone: .red, tip: needsYouTip(comments: comments, ci: ci))
+        case .proposals(let proposals, let questions, let reason):
+            RowLabel(
+                text: pending(proposals: proposals, questions: questions), tone: .amber,
+                tip: reason)
         case .waitsForYou(let reason):
             RowLabel(text: "Needs you", tone: .red, tip: reason)
         case .unpushedChanges:
@@ -316,14 +318,14 @@ package enum RowText {
         }
     }
 
-    // The tip of Needs you: the questions on comments, the CI question, or both.
-    private static func needsYouTip(comments: Int, ci: Bool) -> String {
-        let questions = count(comments, "comment", "comments")
-        if !ci { return "Claude needs your answer on \(questions). Click to answer." }
-        if comments == 0 {
-            return "Claude needs your help with the failed checks. Click to answer."
-        }
-        return "Claude needs your answer on \(questions) and on the failed checks. Click to answer."
+    // What waits on the row, such as "3 proposals pending", "2 proposals and 1 question pending"
+    // or "1 question pending". A kind with none left is dropped, so a row only names what's there.
+    private static func pending(proposals: Int, questions: Int) -> String {
+        let parts = [
+            proposals > 0 ? count(proposals, "proposal", "proposals") : nil,
+            questions > 0 ? count(questions, "question", "questions") : nil,
+        ]
+        return parts.compactMap { $0 }.joined(separator: " and ") + " pending"
     }
 
     // The cross after the title of a PR with failed checks.

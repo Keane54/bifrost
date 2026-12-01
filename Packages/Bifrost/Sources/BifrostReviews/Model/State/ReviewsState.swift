@@ -223,7 +223,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
             var finished: Set<NodeID> = []
             if let outbox = pr.outbox {
                 stopped = outbox.posts.contains { $0.state == .todo || $0.state == .sending }
-                finished = pr.dropOutbox(now: now)
+                finished = pr.dropOutbox(now: now, hold: true)
             }
             if let round = pr.round, round.kind == .request {
                 pr.hold(round.items.keys.filter { !finished.contains($0) }.inOrder(of: round))

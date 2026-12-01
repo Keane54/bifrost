@@ -1,0 +1,138 @@
+// The rules of the proposals a round stores (docs/behaviour/reviews.md, "The result and the
+// outcome" and "The push and the writes"): what each proposal of a checked result asks of the
+// user, which of them Apply takes, and how one the user sent back goes to the next round.
+import Foundation
+
+package enum ProposalRules {
+    // The answer Redo it sends for a proposal that went out of date. Only the session reads it,
+    // since the card just says it's reworking.
+    package static let redoAnswer =
+        "Someone pushed to the PR and the earlier change doesn't apply any more. Make it again on "
+        + "the new head."
+
+    // The items whose question is a proposal the user answered, with notes, Redo it, a pick or
+    // their own option. The user still applies what comes back, so the round's result must keep
+    // each of them a needs-you item (RequestResult).
+    package static func mustPropose(
+        _ items: some Sequence<NodeID>, in questions: [NodeID: Question]
+    ) -> Set<NodeID> {
+        Set(
+            items.filter { id in
+                questions[id].map { $0.ask.isProposal && $0.answer != nil } ?? false
+            })
+    }
+
+    // True when the item's card can go back to the session now (Ask for changes, Redo it, a
+    // pick, Something else or an answer), which ReviewRounds and the panel both ask. It can't
+    // while an Apply covers it (applying: the items of an Apply that runs), while an applying
+    // outbox holds it, running or kept after a stop, since the next round would send that outbox
+    // first, or once the request round of the PR has taken it, since that round's outcome
+    // replaces the question and the answer with it. A round has taken its items from the moment
+    // it reads the questions for its input, and a round that's posting saved its outcome already.
+    package static func takesAnswer(
+        _ item: NodeID, in prState: PRState, applying: Set<NodeID>
+    ) -> Bool {
+        if applying.contains(item) { return false }
+        if let outbox = prState.outbox, outbox.applying, outbox.seen[item] != nil { return false }
+        if let round = prState.round, round.kind == .request, round.phase != .posting,
+            round.items[item] != nil
+        {
+            return false
+        }
+        return true
+    }
+
+    // The ask the round stores for a proposal. A change takes the held change the round made for
+    // it, or for the item its sameAs names. A ticket edit only stays one when its key is one of
+    // the PR's own (TicketKeys), and otherwise, or when the PR names no key at all, it's a plain
+    // question that tells the user to update the ticket by hand, so a comment can never point an
+    // edit at another ticket. The round holds an item whose change Bifrost couldn't keep and never
+    // asks for it, so a change with no held change only falls back to an off-limits question,
+    // which has nothing to apply.
+    package static func ask(for plan: ProposalPlan, held: HeldChange?, keys: Set<String>) -> Ask {
+        switch plan.kind {
+        case .change, .sameChange:
+            guard let held else { return .question(.offLimits) }
+            return .change(held)
+        case .ticket(let ticket):
+            guard keys.contains(ticket.key) else { return .question(.unrelatedTicket) }
+            return .ticket(
+                TicketEdit(
+                    key: ticket.key, field: ticket.field, change: ticket.change,
+                    reply: ticket.reply))
+        case .reply(let reply):
+            return .reply(reply)
+        case .choices(let choices):
+            return .choices(choices)
+        }
+    }
+
+    // The items Apply all takes, in card order (the question's time, then its ID): each
+    // unanswered proposal that isn't out of date and is ready as it is. That's a held change, once
+    // for each commit since one Apply covers every item that shares it and never one the user sent
+    // back (sentBack), a held reply, and a ticket edit whose texts Bifrost has and whose field the
+    // board can edit now. Choices and plain questions wait for the user.
+    package static func applicable(_ prState: PRState, canEdit: (TicketField) -> Bool)
+        -> [NodeID]
+    {
+        var commits: Set<CommitID> = []
+        return open(prState).compactMap { id, question -> NodeID? in
+            switch question.ask {
+            case .change(let change):
+                !sentBack(change.commit, in: prState) && commits.insert(change.commit).inserted
+                    ? id : nil
+            case .reply: id
+            case .ticket(let edit): edit.texts != nil && canEdit(edit.field) ? id : nil
+            case .question, .choices: nil
+            }
+        }
+    }
+
+    // How many unanswered proposals and plain questions the PR has, for its row. Ask.isProposal
+    // decides which is which, and an out-of-date proposal still counts since it waits for Redo
+    // it. The CI question isn't stored here, so MyPRRules adds it to the questions.
+    package static func openCounts(_ prState: PRState) -> (proposals: Int, questions: Int) {
+        let open = prState.questions.values.filter { $0.answer == nil }
+        let proposals = open.count(where: \.ask.isProposal)
+        return (proposals, open.count - proposals)
+    }
+
+    // The item and every other card that holds the same held change, unanswered, out of date ones
+    // included: the cards one Ask for changes or Redo it answers together (ReviewRounds.rework),
+    // which the panel marks as reworking too. A card of another kind is on its own.
+    package static func sharers(of item: NodeID, in prState: PRState) -> [NodeID] {
+        guard case .change(let held)? = prState.questions[item]?.ask else { return [item] }
+        return prState.questions.compactMap { id, question -> NodeID? in
+            guard case .change(let other) = question.ask, other.commit == held.commit,
+                question.answer == nil
+            else { return nil }
+            return id
+        }
+    }
+
+    // True when an answered question holds the held commit: the user sent that change back, so
+    // no Apply may push it, even from a card that shares it and wasn't answered.
+    package static func sentBack(_ commit: CommitID, in prState: PRState) -> Bool {
+        prState.questions.values.contains { question in
+            guard question.answer != nil, case .change(let held) = question.ask else {
+                return false
+            }
+            return held.commit == commit
+        }
+    }
+
+    // The items whose questions hold the held commit, in card order, unanswered and not out of
+    // date: the items one Apply of that change replies to and resolves.
+    package static func sharing(_ commit: CommitID, in prState: PRState) -> [NodeID] {
+        open(prState).compactMap { id, question -> NodeID? in
+            if case .change(let change) = question.ask, change.commit == commit { id } else { nil }
+        }
+    }
+
+    // The unanswered questions that aren't out of date, in card order.
+    private static func open(_ prState: PRState) -> [(id: NodeID, question: Question)] {
+        prState.questions.filter { $0.value.answer == nil && !$0.value.outOfDate }
+            .sorted { ($0.value.at, $0.key.text) < ($1.value.at, $1.key.text) }
+            .map { (id: $0.key, question: $0.value) }
+    }
+}

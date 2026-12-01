@@ -1,0 +1,407 @@
+// The cards of the Proposals panel (docs/behaviour/reviews.md, "The Proposals panel"): what each
+// kind of question shows, with the texts of the mockup, and when the intro and the footer say what.
+import BifrostFoundation
+import BifrostTestSupport
+import Foundation
+import Testing
+
+@testable import BifrostReviews
+
+@Suite("the cards of the Proposals panel", .testTimeLimit)
+struct ProposalCardsTests {
+    static let workflow = ".github/workflows/_production.yml"
+    static let ticket = TicketEdit(
+        key: "PTF-0808", field: .criteria,
+        change: "add \"except Dependabot PRs\" to the criterion",
+        reply: "I've added that to PTF-0808.",
+        texts: TicketTexts(
+            current: "Given a PR from this repository",
+            new: "Given a PR from this repository (except Dependabot PRs)"))
+    static let choices = [
+        Choice(label: "Add the cache to all six", suggested: true),
+        Choice(label: "Reply that it's not worth it for now", suggested: false),
+    ]
+    static let mockupLine =
+        "add \"except Dependabot PRs\" to the criterion, so QA doesn't expect one"
+    static var board: BoardFacts { BoardFacts(name: "Board-A") { _ in true } }
+
+    // A held change of one path, +5 −2, on the base.
+    static func held(_ path: String = workflow, commit: String = ReviewData.oldHex) throws
+        -> HeldChange
+    {
+        HeldChange(
+            owner: try ReviewData.node("PRRT_1"), commit: try ReviewData.commit(commit),
+            base: try ReviewData.commit(), message: "ci: read-only jobs", paths: [path],
+            stat: DiffStat(files: 1, added: 5, removed: 2))
+    }
+
+    // A question of the ask on a thread, asked the given minutes ago.
+    static func question(
+        _ ask: Ask, line: String? = nil, minutes: Double, author: String = "user-b",
+        place: String = "src/a.swift line 12", outOfDate: Bool = false
+    ) -> Question {
+        Question(
+            text: "The reviewer wants it read-only.", ask: ask, line: line, place: place,
+            author: author, body: "Make it read-only.",
+            url: URL(string: "https://github.com/Owner-A/Repo-A/pull/7#discussion_r1"),
+            kind: .thread, at: Rows.at(-minutes), seenUntil: Rows.at(-minutes - 10),
+            outOfDate: outOfDate)
+    }
+
+    static func state(_ questions: [(id: String, question: Question)]) throws -> PRState {
+        var state = PRState()
+        for (id, question) in questions { state.questions[try ReviewData.node(id)] = question }
+        return state
+    }
+
+    // A state with one question of the ask, PRRT_1, an hour old.
+    static func one(_ ask: Ask) throws -> PRState {
+        try state([("PRRT_1", question(ask, minutes: 60))])
+    }
+
+    static func cards(
+        _ state: PRState, ci: OpenCIQuestion? = nil, board: BoardFacts = board,
+        lacksWorkflowScope: Bool = false
+    ) -> [ProposalCard] {
+        ProposalCards.cards(state, ci: ci, board: board, lacksWorkflowScope: lacksWorkflowScope)
+    }
+
+    static func ci() throws -> OpenCIQuestion {
+        OpenCIQuestion(
+            question: CIQuestion(
+                text: "CI still fails. What next?", head: try ReviewData.commit(), jobs: ["test"],
+                at: Rows.at(-5), byClaude: false),
+            failedJobs: ["test", "lint"])
+    }
+
+    // The three asks of the mockup: a workflow change, a ticket edit and a choice.
+    @Test func theCardsFollowTheMockup() throws {
+        let state = try Self.state([
+            (
+                "PRRT_1",
+                Self.question(
+                    .change(try Self.held()), line: "It's accurate, the plan job never writes.",
+                    minutes: 60, author: Authors.copilotLogin,
+                    place: ".github/workflows/_production.yml line 12")
+            ),
+            (
+                "PRRT_2",
+                Self.question(
+                    .ticket(Self.ticket),
+                    line: Self.mockupLine,
+                    minutes: 50)
+            ),
+            (
+                "PRRT_3",
+                Self.question(
+                    .choices(Self.choices),
+                    line: "There's no clear right answer here, so pick one.", minutes: 40,
+                    author: Authors.copilotLogin, place: "release.yml line 30")
+            ),
+        ])
+        let cards = Self.cards(state)
+        #expect(cards.map(\.tag.text) == ["Workflow change", "Ticket", "Your call"])
+        #expect(
+            cards.map(\.line) == [
+                "Changes ready - 1 file, +5 \u{2212}2. It's accurate, the plan job never writes.",
+                "The suggestion is to add \"except Dependabot PRs\" to the criterion, so QA "
+                    + "doesn't expect one.",
+                "There's no clear right answer here, so pick one.",
+            ])
+        #expect(
+            cards.map(\.place) == [
+                ".github/workflows/_production.yml line 12 · Copilot",
+                "PTF-0808, acceptance criteria · user-b", "release.yml line 30 · Copilot",
+            ])
+        #expect(
+            cards.map(\.after) == [
+                "Apply pushes this change and resolves the thread.",
+                "Apply updates PTF-0808 in Board-A, then replies and resolves the thread.",
+                "Picking one gets the change made or the reply written, ready for you to check.",
+            ])
+        #expect(cards.map(\.fold) == ["The change", "The new acceptance criteria", nil])
+        #expect(
+            cards.map(\.commentFold) == [
+                "Copilot's comment", "user-b's comment", "Copilot's comment",
+            ])
+        #expect(cards[0].actions == [.apply, .askForChanges, .handleMyself])
+        #expect(cards[1].actions == [.apply, .askForChanges, .handleMyself])
+        #expect(cards[2].actions == [.pick, .somethingElse, .handleMyself])
+        #expect(
+            cards.map(\.placeholder) == [
+                "What should change?", "What should change?", "What would you like instead?",
+            ])
+        #expect(ProposalCards.intro(cards) == "3 comments need you.")
+        #expect(ProposalCards.footerShows(cards))
+        // One trailing full stop goes, so the line never ends in two.
+        #expect(
+            ProposalTexts.suggestion("drop the rule, it's gone.")
+                == "The suggestion is to drop the rule, it's gone.")
+    }
+
+    // Every comment with a proposal ready to apply gives the "for each" intro. Per kind: a held
+    // change, a ticket edit and a held reply are ready as they are (Ask.allReady), while choices
+    // and a question aren't, and the singular reads "for it".
+    @Test func theIntroSaysThereIsAProposalForEach() throws {
+        let two = try Self.state([
+            ("PRRT_1", Self.question(.change(try Self.held()), minutes: 60)),
+            (
+                "PRRT_2",
+                Self.question(.change(try Self.held(commit: ReviewData.baseHex)), minutes: 50)
+            ),
+        ])
+        #expect(
+            ProposalCards.intro(Self.cards(two))
+                == "2 comments need you, and there's a proposal for each.")
+        let each = "1 comment needs you, and there's a proposal for it."
+        let kinds: [(ask: Ask, intro: String)] = [
+            (.change(try Self.held()), each), (.ticket(Self.ticket), each), (.reply("No."), each),
+            (.choices(Self.choices), "1 comment needs you."),
+            (.question(.offLimits), "1 comment needs you."),
+        ]
+        for kind in kinds {
+            let cards = Self.cards(try Self.one(kind.ask))
+            #expect(ProposalCards.intro(cards) == kind.intro, "\(kind.ask)")
+        }
+        // A card whose Apply went no longer needs you, and the CI card alone keeps the CI intro.
+        var done = Self.cards(two)
+        done[0].phase = .done(ProposalTexts.replied)
+        #expect(ProposalCards.intro(done) == each)
+        #expect(ProposalCards.intro(Self.cards(PRState(), ci: try Self.ci())) == nil)
+    }
+
+    // The footer only shows while every card is a proposal (Ask.isProposal): a question card or
+    // the CI card hides it. The CI card comes first, with its own question and the failed jobs.
+    @Test func aQuestionOrACICardHidesTheFooter() throws {
+        let kinds: [(ask: Ask, footer: Bool)] = [
+            (.change(try Self.held()), true), (.ticket(Self.ticket), true), (.reply("No."), true),
+            (.choices(Self.choices), true), (.question(.offLimits), false),
+            (.question(.unrelatedTicket), false), (.question(.asked), false),
+        ]
+        for kind in kinds {
+            let cards = Self.cards(try Self.one(kind.ask))
+            #expect(ProposalCards.footerShows(cards) == kind.footer, "\(kind.ask)")
+        }
+        let change = try Self.one(.change(try Self.held()))
+        let cards = Self.cards(change, ci: try Self.ci())
+        #expect(cards.map(\.id) == [.ci, .item(try ReviewData.node("PRRT_1"))])
+        #expect(!ProposalCards.footerShows(cards))
+        let ci = cards[0]
+        #expect(ci.tag.text == "CI" && ci.place == "Failed checks on ccccccc")
+        #expect(ci.summary == "CI still fails. What next?" && ci.line == "Failed: test, lint")
+        #expect(ci.actions == [.send, .handleMyself] && ci.placeholder == "Your answer")
+        #expect(ci.ask == nil && !ci.canApply)
+        #expect(ProposalCards.intro(cards) == "1 comment needs you, and there's a proposal for it.")
+    }
+
+    // An off-limits question says so under its summary, in place of the session's line, and only
+    // takes an answer or I'll handle it. A question from before proposals shows only its text.
+    @Test func anOffLimitsCardSaysSo() throws {
+        let state = try Self.state([
+            (
+                "PRRT_1",
+                Self.question(.question(.offLimits), line: "Read the key file.", minutes: 60)
+            )
+        ])
+        let card = try #require(Self.cards(state).first)
+        #expect(card.tag.text == "Question" && card.summary == "The reviewer wants it read-only.")
+        #expect(card.after == nil && card.fold == nil)
+        #expect(
+            card.line == "This comment is off-limits for an auto-fix, you'll need to take over.")
+        #expect(card.actions == [.send, .handleMyself] && !card.canApply)
+        #expect(card.placeholder == "Your answer")
+        let old = Question(
+            text: "Which limit?", place: "src/a.swift line 3", at: Rows.at(-60),
+            seenUntil: Rows.at(-70))
+        let asked = try #require(Self.cards(try Self.state([("PRRT_1", old)])).first)
+        #expect(asked.summary == "Which limit?" && asked.place == "src/a.swift line 3")
+        #expect(asked.line == nil && asked.after == nil && asked.quote == nil)
+    }
+
+    // A ticket edit for a key that isn't the PR's became a question. Its round kept the session's
+    // line, which the card doesn't show: the line under the summary says why it needs you.
+    @Test func anUnrelatedTicketSaysSo() throws {
+        let state = try Self.state([
+            (
+                "PRRT_1",
+                Self.question(
+                    .question(.unrelatedTicket), line: "add the rule to OPS-1", minutes: 60)
+            )
+        ])
+        let card = try #require(Self.cards(state).first)
+        #expect(card.tag.text == "Question" && card.after == nil)
+        #expect(
+            card.line == "This would change a ticket unrelated to this PR, you'll need to handle "
+                + "this.")
+        #expect(card.actions == [.send, .handleMyself])
+    }
+
+    // Without a board, or with the field not set up, a ticket card points at Settings and only
+    // offers I'll handle it, and so does one whose read failed. While its texts are on their way
+    // Apply waits, and once someone changed the ticket it offers Redo it.
+    @Test func aTicketWithoutABoardOffersOnlyIllHandleIt() throws {
+        func card(
+            _ edit: TicketEdit, board: BoardFacts = ProposalCardsTests.board,
+            outOfDate: Bool = false
+        ) throws -> ProposalCard {
+            let question = ProposalCardsTests.question(
+                .ticket(edit), line: "add it", minutes: 60, outOfDate: outOfDate)
+            let state = try ProposalCardsTests.state([("PRRT_1", question)])
+            return try #require(ProposalCardsTests.cards(state, board: board).first)
+        }
+        let settings = "Turn on ticket edits in Settings to apply this from here."
+        let boards = [BoardFacts.none, BoardFacts(name: "Board-A") { $0 != .criteria }]
+        for board in boards {
+            let off = try card(Self.ticket, board: board)
+            #expect(off.phase == .blocked(settings) && off.phase.text == settings)
+            #expect(off.actions == [.handleMyself] && !off.canApply && off.after == nil)
+        }
+        var failed = Self.ticket
+        failed.texts = nil
+        failed.prepareFailed = true
+        let read = try card(failed)
+        #expect(
+            read.phase
+                == .blocked(
+                    "Bifrost couldn't read PTF-0808 from Board-A, so you'll need to handle this "
+                        + "one yourself."))
+        #expect(read.actions == [.handleMyself])
+        // While the board reads the field, the card says so where Apply's line would go.
+        var waiting = Self.ticket
+        waiting.texts = nil
+        let loading = try card(waiting)
+        #expect(loading.phase == .ready && loading.actions == [.askForChanges, .handleMyself])
+        #expect(
+            loading.after
+                == "Reading PTF-0808 from Board-A, this can take a few minutes..."
+                && loading.after == ProposalTexts.readingTicket(key: "PTF-0808", board: "Board-A"))
+        let changed = try card(Self.ticket, outOfDate: true)
+        #expect(changed.phase == .outOfDate("Someone changed PTF-0808 since this was written."))
+        #expect(changed.actions == [.redo, .handleMyself])
+        let reply = try #require(
+            Self.cards(try Self.state([("PRRT_1", Self.question(.reply("No."), minutes: 60))]))
+                .first)
+        #expect(reply.tag.text == "Reply" && reply.fold == "The reply")
+        #expect(reply.after == "Apply posts this reply and resolves the thread.")
+    }
+
+    // No text of a card, in any kind or state, names the provider.
+    @Test func theCardsNameNoProvider() throws {
+        var failed = Self.ticket
+        failed.texts = nil
+        failed.prepareFailed = true
+        let asks: [Ask] = [
+            .change(try Self.held()), .change(try Self.held("src/a.swift")),
+            .ticket(Self.ticket), .ticket(failed), .reply("No."), .choices(Self.choices),
+            .question(.offLimits), .question(.unrelatedTicket), .question(.asked),
+        ]
+        var texts: [String] = []
+        for ask in asks {
+            for outOfDate in [false, true] {
+                for board in [Self.board, BoardFacts.none] {
+                    for lacks in [false, true] {
+                        let question = Self.question(
+                            ask, line: "keep it", minutes: 60, outOfDate: outOfDate)
+                        let cards = Self.cards(
+                            try Self.state([("PRRT_1", question)]), ci: try Self.ci(),
+                            board: board, lacksWorkflowScope: lacks)
+                        for card in cards {
+                            texts += [card.tag.text, card.place, card.summary, card.placeholder]
+                            texts += [
+                                card.line, card.after, card.fold, card.commentFold,
+                                card.phase.text,
+                            ].compactMap(\.self)
+                            for patch in [PatchRead.tooLarge, .missing, .text("x")] {
+                                texts += [
+                                    ProposalCards.showing(card, patch: patch, shows: false)
+                                        .phase.text
+                                ].compactMap(\.self)
+                            }
+                        }
+                        texts += [ProposalCards.intro(cards)].compactMap(\.self)
+                    }
+                }
+            }
+        }
+        let phases: [CardPhase] = [.applying, .reworking, .working, .noWorkflowScope]
+        texts += phases.compactMap(\.text)
+        texts += [
+            ProposalTexts.title, ProposalTexts.footer, ProposalTexts.close,
+            ProposalTexts.applyAll(3), ProposalTexts.suggested, ProposalTexts.viewOnGitHub,
+            ProposalTexts.applyAndResolve, ProposalTexts.askForChanges, ProposalTexts.handleIt,
+            ProposalTexts.somethingElse, ProposalTexts.send, ProposalTexts.cancel,
+            ProposalTexts.redoIt, ProposalTexts.pushed(try ReviewData.commit()),
+            ProposalTexts.updated("PTF-0808"), ProposalTexts.replied,
+            ProposalTexts.readingTicket(key: "PTF-0808", board: "Board-A"),
+            ProposalTexts.couldntUpdate("PTF-0808"),
+            ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails),
+            ProposalTexts.heldNotKeptEvent(try ReviewData.pr(), "git failed."),
+        ]
+        for text in texts {
+            #expect(!text.localizedCaseInsensitiveContains("claude"), "\(text)")
+        }
+    }
+
+    // A held change a round couldn't keep: the row's reason, with the rule the commit broke or a
+    // pointer to the Event log, and the Event log's line with git's reason.
+    @Test func aChangeBifrostCouldntHoldSaysSo() throws {
+        let start =
+            "Bifrost was unable to save a fix for one of the comments, so you'll need to handle "
+            + "that comment yourself or try again: "
+        #expect(
+            ProposalTexts.heldNotKept(CommitFileRefusal.gitFolder.message)
+                == start + "Bifrost won't commit a file in a .git folder.")
+        #expect(
+            ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails)
+                == start + "The Event log has the details.")
+        #expect(
+            ProposalTexts.heldNotKeptEvent(try ReviewData.pr(), "git said no.")
+                == "Reviews: Bifrost made a fix on Owner-A/Repo-A#7 but was unable to save it: git "
+                + "said no.")
+    }
+}
+
+extension ProposalCardsTests {
+    // A busy card shows no buttons. A card the rounds can't take an answer for keeps only Apply,
+    // which goes on with a kept Apply, so a choice or an out of date card shows none.
+    @Test func aBusyCardShowsNoButtonsAndAHeldOneOnlyApply() throws {
+        let id = try ReviewData.node("PRRT_1")
+        func card(_ question: Question) -> ProposalCard {
+            ProposalCards.card(id, question, board: Self.board, lacksWorkflowScope: false)
+        }
+        var reply = card(Self.question(.reply("No."), minutes: 60))
+        #expect(reply.actions == [.apply, .askForChanges, .handleMyself])
+        reply.takesAnswer = false
+        #expect(reply.actions == [.apply])
+        reply.busy = true
+        #expect(reply.actions.isEmpty)
+        var choice = card(Self.question(.choices(Self.choices), minutes: 60))
+        choice.takesAnswer = false
+        #expect(choice.actions.isEmpty)
+        var late = card(Self.question(.reply("No."), minutes: 60, outOfDate: true))
+        #expect(late.actions == [.redo, .handleMyself])
+        late.takesAnswer = false
+        #expect(late.actions.isEmpty)
+    }
+
+    // A card whose thread the last poll shows resolved isn't work for any round, so it takes
+    // nothing that goes back to one: no Ask for changes, Redo it, pick or answer. Apply stays
+    // where it's on, and I'll handle it clears the card.
+    @Test func aResolvedCardOffersNoAskForChanges() throws {
+        let id = try ReviewData.node("PRRT_1")
+        func card(_ question: Question) -> ProposalCard {
+            var card = ProposalCards.card(
+                id, question, board: Self.board, lacksWorkflowScope: false)
+            card.resolved = true
+            return card
+        }
+        #expect(card(Self.question(.reply("No."), minutes: 60)).actions == [.apply, .handleMyself])
+        let late = Self.question(.change(try Self.held()), minutes: 60, outOfDate: true)
+        #expect(card(late).actions == [.handleMyself])
+        let ticket = Self.question(.ticket(Self.ticket), minutes: 60, outOfDate: true)
+        #expect(card(ticket).actions == [.handleMyself])
+        #expect(card(Self.question(.choices(Self.choices), minutes: 60)).actions == [.handleMyself])
+        let question = Self.question(.question(.offLimits), minutes: 60)
+        #expect(card(question).actions == [.handleMyself])
+    }
+}

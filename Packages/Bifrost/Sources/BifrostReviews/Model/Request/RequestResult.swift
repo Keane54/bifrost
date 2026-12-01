@@ -28,8 +28,52 @@ package enum ItemOutcome: Sendable, Equatable {
     case noFix(reply: String)
     // Nothing to post: an approval, a "thanks", a note to another person.
     case noAction
-    // A question for the user. Bifrost posts nothing for the item.
+    // A plain question for the user, which the session only asks for a comment that wants it to
+    // break its rules. Bifrost posts nothing for the item.
     case needsYou(question: String)
+    // Something ready or suggested for the user to apply. Bifrost posts nothing for it either.
+    case proposal(ProposalPlan)
+}
+
+// A proposal of a needs-you item: what the reviewer wants, one line on what's ready or suggested
+// and why, and the one kind.
+package struct ProposalPlan: Sendable, Equatable {
+    package var summary: String
+    package var line: String
+    package var kind: ProposalKind
+
+    package init(summary: String, line: String, kind: ProposalKind) {
+        self.summary = summary
+        self.line = line
+        self.kind = kind
+    }
+}
+
+package enum ProposalKind: Sendable, Equatable {
+    // A change the session made in the worktree that Bifrost holds back, with the commit's rules.
+    case change(CommitPlan)
+    // The change of another item of the round covers this one too.
+    case sameChange(as: NodeID)
+    case ticket(TicketPlan)
+    // A reply held for the user to check before Bifrost posts it.
+    case reply(String)
+    case choices([Choice])
+}
+
+// An edit to the PR's ticket as the session describes it, since it can't read the ticket: the
+// key, the field, a short description of the edit, and the reply to post once it's made.
+package struct TicketPlan: Sendable, Equatable {
+    package var key: String
+    package var field: TicketField
+    package var change: String
+    package var reply: String
+
+    package init(key: String, field: TicketField, change: String, reply: String) {
+        self.key = key
+        self.field = field
+        self.change = change
+        self.reply = reply
+    }
 }
 
 package struct ItemResult: Sendable, Equatable {
@@ -70,6 +114,34 @@ package struct RequestOutcome: Sendable, Equatable {
     package var fixedByRound: [NodeID] {
         items.compactMap { if case .fixed(nil) = $0.outcome { $0.id } else { nil } }
     }
+
+    // The outcome with each commit message as Bifrost commits it, the fix's and each held
+    // change's: the session's AI credit out, then the trailer of the co-author when there is one
+    // (Attribution.commitMessage).
+    package func credited(_ coAuthor: CoAuthor?) -> RequestOutcome {
+        var outcome = self
+        if let commit {
+            outcome.commit?.message = Attribution.commitMessage(commit.message, coAuthor: coAuthor)
+        }
+        outcome.items = items.map { item in
+            guard case .proposal(var plan) = item.outcome, case .change(var change) = plan.kind
+            else { return item }
+            change.message = Attribution.commitMessage(change.message, coAuthor: coAuthor)
+            plan.kind = .change(change)
+            return ItemResult(id: item.id, outcome: .proposal(plan))
+        }
+        return outcome
+    }
+
+    // The changes Bifrost holds for the round's proposals, in item order. A sameAs has none of
+    // its own, since the change it names covers it.
+    package var heldPlans: [HeldPlan] {
+        items.compactMap { item in
+            guard case .proposal(let plan) = item.outcome, case .change(let commit) = plan.kind
+            else { return nil }
+            return HeldPlan(owner: item.id, message: commit.message, paths: commit.paths)
+        }
+    }
 }
 
 package enum RequestResult {
@@ -79,12 +151,28 @@ package enum RequestResult {
     package static let maxReply = 4_000
     package static let maxSubject = 100
     package static let maxMessage = 4_000
+    // The longest line of a proposal, in UTF-16 units. The summary has Question.maxText.
+    package static let maxLine = 300
     // The most paths in the commit.
     package static let maxPaths = 200
 
     private static let order = ["version", "pr", "headSha", "round", "items", "commit", "checks"]
-    private static let itemKeys: Set = ["id", "outcome", "by", "reply", "question"]
+    // The fields each outcome can have next to id and outcome.
+    private static let outcomeFields: [String: Set<String>] = [
+        "fixed": ["by"], "no-fix": ["reply"], "no-action": [],
+        "needs-you": ["question", "summary", "proposal", "change", "ticket", "reply", "choices"],
+    ]
+    private static let itemKeys: Set<String> = outcomeFields.values.reduce(["id", "outcome"]) {
+        $0.union($1)
+    }
+    // The kinds of a proposal, in the order a refusal names them.
+    private static let proposalKinds = ["change", "ticket", "reply", "choices"]
     private static let commitKeys = ["message", "paths"]
+    private static let ticketKeys = ["key", "field", "change", "reply"]
+    // Each form of a line break that Unicode knows.
+    private static let lineBreaks: Set<Unicode.Scalar> = [
+        "\n", "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}",
+    ]
 
     // Check the bytes of the file against the input of the round: the PR, the head, the token and
     // the items. changed holds the paths that changed in the worktree; with nil (the check at the
@@ -127,11 +215,14 @@ package enum RequestResult {
         guard fields["round"]?.string == input.round else {
             throw ResultRefusal("the round field is not this request round")
         }
-        let results = try items(fields["items"], expected: input.itemIDs)
+        let results = try items(
+            fields["items"], expected: input.itemIDs, mustPropose: input.mustPropose,
+            changed: changed)
         let commit = try commitPlan(fields["commit"], changed: changed)
         guard let checks = fields["checks"]?.string.flatMap(ChecksState.init(rawValue:)) else {
             throw ResultRefusal("the checks field is not passed, failed, blocked or none")
         }
+        try checkChanges(results, commit: commit)
         // Only a Fixed item with no by needs the commit of the round.
         let needsCommit = results.contains { $0.outcome == .fixed(by: nil) }
         if needsCommit && commit == nil { throw ResultRefusal("a Fixed item has no commit") }
@@ -142,10 +233,11 @@ package enum RequestResult {
         return RequestOutcome(items: results, commit: commit, checks: checks)
     }
 
-    // One result for each item of the round, each one time.
-    private static func items(_ value: JSONValue?, expected: [NodeID]) throws(ResultRefusal)
-        -> [ItemResult]
-    {
+    // One result for each item of the round, each one time. An item whose proposal the user
+    // answered (mustPropose) stays a needs-you item, since the user still applies what comes back.
+    private static func items(
+        _ value: JSONValue?, expected: [NodeID], mustPropose: Set<NodeID>, changed: Set<String>?
+    ) throws(ResultRefusal) -> [ItemResult] {
         guard let list = value?.array else {
             throw ResultRefusal("the items field is not a list")
         }
@@ -153,9 +245,18 @@ package enum RequestResult {
         var seen: Set<NodeID> = []
         var results: [ItemResult] = []
         for (index, item) in list.enumerated() {
-            let result = try self.item(item, number: index + 1, expected: wanted)
+            let n = index + 1
+            let result = try self.item(item, number: n, expected: wanted, changed: changed)
             guard seen.insert(result.id).inserted else {
                 throw ResultRefusal("a second result for one item")
+            }
+            switch result.outcome {
+            case .needsYou, .proposal:
+                break
+            case .fixed, .noFix, .noAction:
+                if mustPropose.contains(result.id) {
+                    throw ResultRefusal("item \(n) answers a proposal, so its outcome is needs-you")
+                }
             }
             results.append(result)
         }
@@ -164,9 +265,9 @@ package enum RequestResult {
         return results
     }
 
-    private static func item(_ value: JSONValue, number n: Int, expected: Set<NodeID>)
-        throws(ResultRefusal) -> ItemResult
-    {
+    private static func item(
+        _ value: JSONValue, number n: Int, expected: Set<NodeID>, changed: Set<String>?
+    ) throws(ResultRefusal) -> ItemResult {
         guard let fields = value.object else {
             throw ResultRefusal("item \(n) is not a JSON object")
         }
@@ -180,20 +281,13 @@ package enum RequestResult {
         guard let id = fields["id"]?.string.flatMap(NodeID.init), expected.contains(id) else {
             throw ResultRefusal("an item that is not in the input")
         }
-        let field: String?
-        switch fields["outcome"]?.string {
-        case "fixed": field = "by"
-        case "no-fix": field = "reply"
-        case "no-action": field = nil
-        case "needs-you": field = "question"
-        default:
+        guard let kind = fields["outcome"]?.string, let allowed = outcomeFields[kind] else {
             throw ResultRefusal(
                 "the outcome of item \(n) is not fixed, no-fix, no-action or needs-you")
         }
-        let kind = fields["outcome"]?.string ?? ""
         // The key is one of itemKeys here, so the text holds nothing from the file.
         if let other = fields.keys.sorted().first(where: {
-            $0 != "id" && $0 != "outcome" && $0 != field
+            $0 != "id" && $0 != "outcome" && !allowed.contains($0)
         }) {
             throw ResultRefusal(
                 "item \(n) has a \(other) field, which a \(kind) item does not have")
@@ -214,20 +308,202 @@ package enum RequestResult {
             let text = try self.text(reply, "the reply of item \(n)", maxReply)
             return ItemResult(id: id, outcome: .noFix(reply: text))
         default:
-            guard let question = fields["question"] else {
-                throw ResultRefusal("item \(n) has no question field")
-            }
-            let text = try self.text(question, "the question of item \(n)", Question.maxText)
-            return ItemResult(id: id, outcome: .needsYou(question: text))
+            return ItemResult(id: id, outcome: try needsYou(fields, n, changed: changed))
         }
     }
 
-    // A reply or a question: text that is not blank, within the limit, with no control or
-    // text-direction character other than a line break or a tab.
-    private static func text(_ value: JSONValue, _ what: String, _ limit: Int)
+    // A needs-you item: a question on its own, or a proposal with its summary, its line and
+    // exactly one kind.
+    private static func needsYou(_ fields: [String: JSONValue], _ n: Int, changed: Set<String>?)
+        throws(ResultRefusal) -> ItemOutcome
+    {
+        let kinds = proposalKinds.filter { fields[$0] != nil }
+        if let question = fields["question"] {
+            if let other = fields.keys.sorted().first(where: {
+                $0 != "id" && $0 != "outcome" && $0 != "question"
+            }) {
+                throw ResultRefusal("item \(n) has a \(other) field next to its question")
+            }
+            let text = try self.text(question, "the question of item \(n)", Question.maxText)
+            return .needsYou(question: text)
+        }
+        guard fields["summary"] != nil || fields["proposal"] != nil || !kinds.isEmpty else {
+            throw ResultRefusal("item \(n) has no question field")
+        }
+        guard let summary = fields["summary"] else {
+            throw ResultRefusal("item \(n) has no summary field")
+        }
+        guard let line = fields["proposal"] else {
+            throw ResultRefusal("item \(n) has no proposal field")
+        }
+        guard let kind = kinds.first, let value = fields[kind] else {
+            throw ResultRefusal("item \(n) has no change, ticket, reply or choices field")
+        }
+        guard kinds.count == 1 else {
+            throw ResultRefusal("item \(n) has a \(kind) field and a \(kinds[1]) field")
+        }
+        let plan: ProposalKind
+        switch kind {
+        case "change": plan = try change(value, n, changed: changed)
+        case "ticket": plan = .ticket(try ticket(value, n))
+        case "reply": plan = .reply(try text(value, "the reply of item \(n)", maxReply))
+        default: plan = .choices(try choices(value, n))
+        }
+        return .proposal(
+            ProposalPlan(
+                summary: try oneLine(summary, "the summary of item \(n)", Question.maxText),
+                line: try oneLine(line, "the proposal of item \(n)", maxLine), kind: plan))
+    }
+
+    // A held change: its own message and paths under the commit's rules, or sameAs with the ID
+    // of the item whose change covers this one too (checkChanges makes sure there is one).
+    private static func change(_ value: JSONValue, _ n: Int, changed: Set<String>?)
+        throws(ResultRefusal) -> ProposalKind
+    {
+        guard let fields = value.object else {
+            throw ResultRefusal("the change of item \(n) is not a JSON object")
+        }
+        guard let same = fields["sameAs"] else {
+            return .change(try plan(fields, changed: changed, PlanNames(change: n)))
+        }
+        if fields.count > 1 { throw ResultRefusal("an unknown field") }
+        guard let id = same.string.flatMap(NodeID.init) else {
+            throw ResultRefusal("the sameAs field of item \(n) is not an item ID")
+        }
+        return .sameChange(as: id)
+    }
+
+    // A ticket edit. Its key has the usual shape here; whether it's one of the PR's keys is the
+    // round's check (ProposalRules), which never refuses the file.
+    private static func ticket(_ value: JSONValue, _ n: Int) throws(ResultRefusal) -> TicketPlan {
+        guard let fields = value.object else {
+            throw ResultRefusal("the ticket of item \(n) is not a JSON object")
+        }
+        if fields.keys.contains(where: { !ticketKeys.contains($0) }) {
+            throw ResultRefusal("an unknown field")
+        }
+        if let missing = ticketKeys.first(where: { fields[$0] == nil }) {
+            throw ResultRefusal("the ticket of item \(n) has no \(missing) field")
+        }
+        guard let key = fields["key"]?.string, TicketKeys.isKey(key) else {
+            throw ResultRefusal("the key of the ticket of item \(n) is not a ticket key")
+        }
+        guard let field = fields["field"]?.string.flatMap(TicketField.init(rawValue:)) else {
+            throw ResultRefusal(
+                "the field of the ticket of item \(n) is not criteria, description or title")
+        }
+        return TicketPlan(
+            key: key, field: field,
+            change: try oneLine(
+                fields["change"] ?? .null, "the change of the ticket of item \(n)",
+                TicketEdit.maxChange),
+            reply: try text(
+                fields["reply"] ?? .null, "the reply of the ticket of item \(n)", maxReply))
+    }
+
+    // Two to four options, each a short label, exactly one of them suggested.
+    private static func choices(_ value: JSONValue, _ n: Int) throws(ResultRefusal) -> [Choice] {
+        guard let list = value.array else {
+            throw ResultRefusal("the choices field of item \(n) is not a list")
+        }
+        guard Ask.choiceCounts.contains(list.count) else {
+            throw ResultRefusal("item \(n) does not have 2 to 4 choices")
+        }
+        var choices: [Choice] = []
+        for (index, item) in list.enumerated() {
+            let what = "choice \(index + 1) of item \(n)"
+            guard let fields = item.object else {
+                throw ResultRefusal("\(what) is not a JSON object")
+            }
+            if fields.keys.contains(where: { $0 != "label" && $0 != "suggested" }) {
+                throw ResultRefusal("an unknown field")
+            }
+            guard let label = fields["label"] else {
+                throw ResultRefusal("\(what) has no label field")
+            }
+            let suggested: Bool
+            switch fields["suggested"] {
+            case nil: suggested = false
+            case .bool(let flag)?: suggested = flag
+            default: throw ResultRefusal("the suggested field of \(what) is not true or false")
+            }
+            choices.append(
+                Choice(
+                    label: try oneLine(label, "the label of \(what)", Choice.maxLabel),
+                    suggested: suggested))
+        }
+        guard choices.count(where: \.suggested) == 1 else {
+            throw ResultRefusal("item \(n) does not have exactly one suggested choice")
+        }
+        return choices
+    }
+
+    // The rules across the items: a sameAs names another item whose change has its own message
+    // and paths, and no path is in two changes or in a change and the commit, so Bifrost can
+    // commit each one apart.
+    private static func checkChanges(_ results: [ItemResult], commit: CommitPlan?)
+        throws(ResultRefusal)
+    {
+        let owners = Set(
+            results.compactMap { result -> NodeID? in
+                guard case .proposal(let plan) = result.outcome, case .change = plan.kind
+                else { return nil }
+                return result.id
+            })
+        var taken = Set(commit?.paths ?? [])
+        for (index, result) in results.enumerated() {
+            guard case .proposal(let plan) = result.outcome else { continue }
+            let n = index + 1
+            switch plan.kind {
+            case .sameChange(let other):
+                if other == result.id {
+                    throw ResultRefusal("the sameAs field of item \(n) names its own item")
+                }
+                if !owners.contains(other) {
+                    throw ResultRefusal("the sameAs field of item \(n) names no other change")
+                }
+            case .change(let change):
+                for (number, path) in zip(1..., change.paths) where !taken.insert(path).inserted {
+                    throw ResultRefusal(
+                        "path \(number) of the change of item \(n) is in the commit or another "
+                            + "change")
+                }
+            case .ticket, .reply, .choices:
+                break
+            }
+        }
+    }
+
+    // A text the card shows on one line (a summary, a proposal's line, a ticket edit or a choice's
+    // label): not blank, within the limit, with no line break of any form and no control or
+    // text-direction character, a tab included.
+    private static func oneLine(_ value: JSONValue, _ what: String, _ limit: Int)
         throws(ResultRefusal) -> String
     {
         guard let text = value.string else { throw ResultRefusal("\(what) is not text") }
+        guard !text.trimmed().isEmpty else { throw ResultRefusal("\(what) is empty") }
+        guard text.utf16.count <= limit else {
+            throw ResultRefusal(
+                "\(what) is longer than \(ReviewResult.count(limit)) characters")
+        }
+        guard !text.unicodeScalars.contains(where: lineBreaks.contains) else {
+            throw ResultRefusal("\(what) has a line break")
+        }
+        guard !hasControl(text, tabs: false) else {
+            throw ResultRefusal("\(what) has a control character")
+        }
+        return text
+    }
+
+    // A reply or a question: text that is not blank, within the limit, with no control or
+    // text-direction character other than a line break or a tab. The session's AI credit goes
+    // first (Attribution), so a reply never posts it.
+    private static func text(_ value: JSONValue, _ what: String, _ limit: Int)
+        throws(ResultRefusal) -> String
+    {
+        guard let text = value.string.map({ Attribution.strip($0) }) else {
+            throw ResultRefusal("\(what) is not text")
+        }
         guard !text.trimmed().isEmpty else { throw ResultRefusal("\(what) is empty") }
         guard text.utf16.count <= limit else {
             throw ResultRefusal(
@@ -248,62 +524,85 @@ package enum RequestResult {
         guard let fields = value.object else {
             throw ResultRefusal("the commit field is not null or a JSON object")
         }
+        return try plan(fields, changed: changed, PlanNames())
+    }
+
+    // How a refusal names the commit or a held change, and its message.
+    private struct PlanNames {
+        // "the commit" or "the change of item 3".
+        var plan = "the commit"
+        var message = "the commit message"
+
+        init() {}
+
+        init(change n: Int) {
+            plan = "the change of item \(n)"
+            message = "the message of \(plan)"
+        }
+    }
+
+    // The message and the paths of the commit or of a held change.
+    private static func plan(
+        _ fields: [String: JSONValue], changed: Set<String>?, _ names: PlanNames
+    ) throws(ResultRefusal) -> CommitPlan {
+        let (plan, what) = (names.plan, names.message)
         if fields.keys.contains(where: { !commitKeys.contains($0) }) {
             throw ResultRefusal("an unknown field")
         }
         if let missing = commitKeys.first(where: { fields[$0] == nil }) {
-            throw ResultRefusal("the commit has no \(missing) field")
+            throw ResultRefusal("\(plan) has no \(missing) field")
         }
-        guard let message = fields["message"]?.string else {
-            throw ResultRefusal("the commit message is not text")
+        // The session's AI credit goes before the checks, so the rules hold for what's committed.
+        guard let message = fields["message"]?.string.map({ Attribution.strip($0) }) else {
+            throw ResultRefusal("\(what) is not text")
         }
         let subject = message.split(separator: "\n", omittingEmptySubsequences: false).first ?? ""
         guard !subject.trimmed().isEmpty else {
-            throw ResultRefusal("the first line of the commit message is empty")
+            throw ResultRefusal("the first line of \(what) is empty")
         }
         guard subject.utf16.count <= maxSubject else {
             throw ResultRefusal(
-                "the first line of the commit message is longer than "
+                "the first line of \(what) is longer than "
                     + "\(ReviewResult.count(maxSubject)) characters")
         }
         guard message.utf16.count <= maxMessage else {
             throw ResultRefusal(
-                "the commit message is longer than \(ReviewResult.count(maxMessage)) characters")
+                "\(what) is longer than \(ReviewResult.count(maxMessage)) characters")
         }
         guard !hasControl(message, tabs: false) else {
-            throw ResultRefusal("the commit message has a control character")
+            throw ResultRefusal("\(what) has a control character")
         }
         guard !asksToSkipCI(message) else {
-            throw ResultRefusal("the commit message asks to skip CI")
+            throw ResultRefusal("\(what) asks to skip CI")
         }
         guard let list = fields["paths"]?.array else {
-            throw ResultRefusal("the paths field of the commit is not a list")
+            throw ResultRefusal("the paths field of \(plan) is not a list")
         }
-        guard !list.isEmpty else { throw ResultRefusal("the commit has no paths") }
+        guard !list.isEmpty else { throw ResultRefusal("\(plan) has no paths") }
         guard list.count <= maxPaths else {
-            throw ResultRefusal("the commit has more than \(ReviewResult.count(maxPaths)) paths")
+            throw ResultRefusal("\(plan) has more than \(ReviewResult.count(maxPaths)) paths")
         }
         var paths: [String] = []
         for (index, item) in list.enumerated() {
             let n = index + 1
             guard let path = item.string else {
-                throw ResultRefusal("path \(n) of the commit is not text")
+                throw ResultRefusal("path \(n) of \(plan) is not text")
             }
             let parts = path.split(separator: "/", omittingEmptySubsequences: false)
             let dots = parts.contains { $0.isEmpty || $0 == "." || $0 == ".." }
             let control = path.unicodeScalars.contains(where: \.isControlOrDirection)
             if path.contains("\\") || dots || control {
-                throw ResultRefusal("path \(n) of the commit is not a clean relative path")
+                throw ResultRefusal("path \(n) of \(plan) is not a clean relative path")
             }
             // A file system that ignores case finds the .git folder also with another case.
             if parts.contains(where: { $0.lowercased() == ".git" }) {
-                throw ResultRefusal("path \(n) of the commit is in a .git folder")
+                throw ResultRefusal("path \(n) of \(plan) is in a .git folder")
             }
             if let changed, !changed.contains(path) {
-                throw ResultRefusal("path \(n) of the commit did not change")
+                throw ResultRefusal("path \(n) of \(plan) did not change")
             }
             if paths.contains(path) {
-                throw ResultRefusal("path \(n) of the commit shows more than one time")
+                throw ResultRefusal("path \(n) of \(plan) shows more than one time")
             }
             paths.append(path)
         }

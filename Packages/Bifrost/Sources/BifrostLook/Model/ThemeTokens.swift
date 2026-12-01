@@ -98,6 +98,18 @@ package enum ThemeTokens {
     package static let ctxMid = TokenColour.rgb(0xd4, 0x73, 0x0a)
     package static let ctxHigh = TokenColour.rgb(0xdc, 0x26, 0x26)
 
+    // The cards of the Proposals panel, as the approved mockup has them: an added, a removed and
+    // a context line of a diff, each with the tint behind it, the words a ticket edit puts in,
+    // with theirs, and the tag of a choice.
+    package static let diffAdd = TokenColour.rgb(0xb5, 0xe3, 0xbc)
+    package static let diffAddTint = TokenColour.rgb(134, 196, 143, alpha: 0.10)
+    package static let diffRemove = TokenColour.rgb(0xf3, 0xa9, 0xa4)
+    package static let diffRemoveTint = TokenColour.rgb(240, 102, 94, alpha: 0.10)
+    package static let diffContext = TokenColour.rgb(0x9a, 0x9a, 0x9a)
+    package static let textInsert = TokenColour.rgb(0xc6, 0xef, 0xcc)
+    package static let textInsertTint = TokenColour.rgb(134, 196, 143, alpha: 0.18)
+    package static let choiceTag = TokenColour.rgb(0xc9, 0xa8, 0xf0)
+
     // The colours of a watched session, in the order of the colour picker. watchGreen (above) is
     // the green. A watched row has its colour at watchRowOpacity, and a stripe of the full colour
     // at its left edge.

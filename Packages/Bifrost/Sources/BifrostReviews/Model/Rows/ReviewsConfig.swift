@@ -12,6 +12,8 @@ package struct ReviewsConfig: Sendable, Equatable {
     package var fixCI: Bool
     package var teamRequests: Bool
     package var signedCommits: Bool
+    // "Add an AI co-author line to commits".
+    package var aiCoAuthor: Bool
     // The Row flash setting of the look. The panel applies it to the flash of a row.
     package var rowFlash: Bool
     package var notifications: Bool
@@ -25,8 +27,9 @@ package struct ReviewsConfig: Sendable, Equatable {
     package init(
         watch: Bool = false, autoFix: Bool = true, resolveConflicts: Bool = false,
         fixCI: Bool = false, teamRequests: Bool = true, signedCommits: Bool = false,
-        rowFlash: Bool = true, notifications: Bool = true, maxSessions: Int = 3,
-        pause: Duration = .seconds(3600), pollInterval: Duration = .seconds(120),
+        aiCoAuthor: Bool = false, rowFlash: Bool = true, notifications: Bool = true,
+        maxSessions: Int = 3, pause: Duration = .seconds(3600),
+        pollInterval: Duration = .seconds(120),
         requestModel: ModelChoice = .standard, reviewModel: ModelChoice = .standard,
         ignore: [IgnoreEntry] = []
     ) {
@@ -36,6 +39,7 @@ package struct ReviewsConfig: Sendable, Equatable {
         self.fixCI = fixCI
         self.teamRequests = teamRequests
         self.signedCommits = signedCommits
+        self.aiCoAuthor = aiCoAuthor
         self.rowFlash = rowFlash
         self.notifications = notifications
         self.maxSessions = maxSessions
@@ -45,4 +49,8 @@ package struct ReviewsConfig: Sendable, Equatable {
         self.reviewModel = reviewModel
         self.ignore = ignore
     }
+
+    // The co-author of each commit of a round, which runs on the model for request sessions: the
+    // model with the setting on, else nobody.
+    package var coAuthor: CoAuthor? { aiCoAuthor ? CoAuthor(requestModel) : nil }
 }

@@ -1,6 +1,6 @@
 // Why a CI round ended with no fix, no re-run and no question of Claude (docs/behaviour/
 // reviews.md, "My PRs"). A CI round never writes lastError: each stop becomes the CI question of
-// the PR for the Answer panel, so the user can tell Claude what to try next. The question names
+// the PR for the Proposals panel, so the user can tell Claude what to try next. The question names
 // no path and holds no text of git: detail gives the line of git or of GitHub for the Event log.
 // An empty question is a quiet end (a branch that moved or that someone rewrote: the new head is
 // a new chain). A re-run that GitHub may have made has no text that asks for a new try, because

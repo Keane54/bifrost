@@ -394,14 +394,12 @@ struct RowTextTests {
             "This pull request comes from a fork. Bifrost can't push there, so Claude leaves its "
             + "comments to you."
         let expected: [(ClaudeState, RowLabel)] = [
+            (.proposals(proposals: 1, questions: 0), label("1 proposal pending", .amber)),
             (
-                .needsYou(comments: 1, ci: false),
-                label("Needs you", .red, "Claude needs your answer on 1 comment. Click to answer.")
+                .proposals(proposals: 1, questions: 0, reason: "The push stopped."),
+                label("1 proposal pending", .amber, "The push stopped.")
             ),
-            (
-                .needsYou(comments: 2, ci: false),
-                label("Needs you", .red, "Claude needs your answer on 2 comments. Click to answer.")
-            ),
+            (.proposals(proposals: 0, questions: 2), label("2 questions pending", .amber)),
             (.fixing(1), label("Fixing 1", .plain, "Claude is working on 1 comment.")),
             (.fixing(3), label("Fixing 3", .plain, "Claude is working on 3 comments.")),
             (.queued, label("Queued", .dim, "Waiting for a free session slot.")),
@@ -482,8 +480,8 @@ struct RowTextTests {
         #expect(ClaudeState.unpushedCI.needsTheUser && ClaudeState.unpushedCI.waitsForUser)
     }
 
-    // The states of the conflict and CI work, and Needs you with a CI question, have the texts,
-    // the colours and the tips of the plan. Only Needs you needs the user.
+    // The states of the conflict and CI work, and a row whose only question is about failed CI,
+    // have the texts, the colours and the tips of the plan. Only the question needs the user.
     @Test func theNewStatesHaveTheirTexts() {
         let failure =
             "Claude left conflict markers in a file, so Bifrost didn't push the merge. Choose "
@@ -510,34 +508,29 @@ struct RowTextTests {
                     "Retrying CI", .dim,
                     "Bifrost re-ran the failed jobs and is waiting for the result.")
             ),
-            (
-                .needsYou(comments: 1, ci: false),
-                label("Needs you", .red, "Claude needs your answer on 1 comment. Click to answer.")
-            ),
-            (
-                .needsYou(comments: 0, ci: true),
-                label(
-                    "Needs you", .red,
-                    "Claude needs your help with the failed checks. Click to answer.")
-            ),
-            (
-                .needsYou(comments: 1, ci: true),
-                label(
-                    "Needs you", .red,
-                    "Claude needs your answer on 1 comment and on the failed checks. Click to "
-                        + "answer.")
-            ),
-            (
-                .needsYou(comments: 3, ci: true),
-                label(
-                    "Needs you", .red,
-                    "Claude needs your answer on 3 comments and on the failed checks. Click to "
-                        + "answer.")
-            ),
+            (.proposals(proposals: 0, questions: 1), label("1 question pending", .amber)),
         ]
         for (state, label) in expected {
             #expect(RowText.claude(state) == label, "\(state)")
-            #expect(state.needsTheUser == (label.text == "Needs you"), "\(state)")
+            let asks = if case .proposals = state { true } else { false }
+            #expect(state.needsTheUser == asks, "\(state)")
+        }
+    }
+
+    // The row says how many proposals and questions wait, naming only the kinds that are there,
+    // in amber with no tip. It still needs the user, so it keeps the red box and its place at the
+    // top.
+    @Test func theRowCountsProposalsAndQuestions() {
+        let expected: [(proposals: Int, questions: Int, text: String)] = [
+            (3, 0, "3 proposals pending"), (1, 0, "1 proposal pending"),
+            (2, 1, "2 proposals and 1 question pending"),
+            (1, 2, "1 proposal and 2 questions pending"), (0, 1, "1 question pending"),
+            (0, 2, "2 questions pending"),
+        ]
+        for (proposals, questions, text) in expected {
+            let state = ClaudeState.proposals(proposals: proposals, questions: questions)
+            #expect(RowText.claude(state) == label(text, .amber), "\(state)")
+            #expect(state.needsTheUser && !state.waitsForUser, "\(state)")
         }
     }
 }

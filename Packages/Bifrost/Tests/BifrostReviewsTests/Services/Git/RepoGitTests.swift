@@ -306,6 +306,38 @@ struct RepoGitTests {
         }
     }
 
+    // A held add goes through the same submodule guard as a fix's add, and the proof of one
+    // check stands in for its listings in the same way.
+    @Test func aHeldAddInARepositoryWithASubmoduleRunsNoGit() async throws {
+        let fake = try FakeLayout()
+        defer { fake.folder.remove() }
+        let paths = [".github/workflows/ci.yml"]
+        let linkInIndex = ExecResult(.exited(0), stdout: "160000 \(head) 0\tsub\0")
+        let refusing = FakeRunner { command in
+            command.arguments.contains("ls-files") ? linkInIndex : ExecResult(.exited(0))
+        }
+        let added = await git(refusing, layout: fake.layout)
+            .run(.addHeld(paths), in: .worktree(try pr()))
+        #expect(added.end == .notStarted)
+        #expect(added.stderr.contains("submodule"))
+        #expect(!refusing.commands.contains { $0.arguments.contains("add") })
+
+        let runner = FakeRunner(ExecResult(.exited(0)))
+        let repoGit = git(runner, layout: fake.layout)
+        func steps(_ proof: CommitProof?) async throws -> [String] {
+            let before = runner.commands.count
+            let result = await repoGit.run(.addHeld(paths), in: .worktree(try pr()), proof: proof)
+            #expect(result.end == .exited(0))
+            return runner.commands.dropFirst(before).map {
+                $0.arguments.contains("ls-files") ? "index"
+                    : $0.arguments.contains("ls-tree") ? "tree" : "add"
+            }
+        }
+        #expect(try await steps(nil) == ["index", "tree", "add"])
+        let proof = await repoGit.submoduleCheck(try pr()).proof
+        #expect(try await steps(proof) == ["add"])
+    }
+
     // The admin folder of the worktree in the clone must name the worktree of the PR, so a
     // worktree folder that git did not make for this clone runs no git.
     @Test func aWorktreeThatIsNotPartOfItsCloneRunsNoGit() async throws {

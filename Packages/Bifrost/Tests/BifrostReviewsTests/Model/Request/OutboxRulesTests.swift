@@ -101,6 +101,24 @@ struct OutboxRulesTests {
         #expect(found?.id == (try ReviewData.node("C_NEW")))
     }
 
+    // A reply sends its text without AI credit, and one that was nothing but credit sends
+    // nothing. A cut-off reply is looked for in both forms, since an earlier version sent the
+    // stored text with its credit (docs/behaviour/reviews.md, "AI credit").
+    @Test func aReplyLosesItsCreditAndIsLookedForInBothForms() throws {
+        let head = try ReviewData.commit()
+        let stored = "We keep it.\n\nCo-Authored-By: Claude <noreply@anthropic.com>"
+        let posts = [
+            try Posts.reply("PRRT_1", stored, .sending), try Posts.reply("PRRT_2", "Plain."),
+            try Posts.reply("PRRT_3", "Generated with Claude Code"),
+        ]
+        let outbox = Outbox(
+            headSHA: head, mergeBase: head, startedAt: Rows.at(-10), seen: [:], posts: posts)
+        #expect(OutboxRules.body(of: posts[0], in: outbox) == "We keep it.")
+        #expect(OutboxRules.sentForms(of: posts[0], in: outbox) == ["We keep it.", stored])
+        #expect(OutboxRules.sentForms(of: posts[1], in: outbox) == ["Plain."])
+        #expect(OutboxRules.body(of: posts[2], in: outbox) == nil)
+    }
+
     // A refusal of GitHub drops the outbox, because it would come again in each run, but not a
     // refusal for the rate limit. A failure of the network or of the login keeps the outbox.
     @Test func onlyARefusalThatComesAgainDropsTheOutbox() {
@@ -149,5 +167,160 @@ struct OutboxRulesTests {
                 id: OutboxRules.commitID, state: .sending,
                 write: .commit(paths: ["a.txt"], message: "fix", commit: nil)), at: 0)
         #expect(OutboxRules.commitOpen(committing))
+    }
+
+    // The pushed head is the commit the done push names: the fix, a merge with the branch, or
+    // the commit GitHub made for a signed fix. A push that isn't done, or no push, gives none.
+    @Test func thePushedHeadIsTheCommitOfTheDonePush() throws {
+        let (head, fix, merged) = (
+            try ReviewData.commit(), try ReviewData.commit(ReviewData.oldHex),
+            try ReviewData.commit(ReviewData.baseHex)
+        )
+        var outbox = Outbox(
+            headSHA: head, mergeBase: head, startedAt: Rows.now, seen: [:],
+            posts: [
+                OutboxPost(
+                    id: OutboxRules.commitID, state: .done,
+                    write: .commit(paths: ["a.txt"], message: "fix", commit: fix)),
+                OutboxPost(
+                    id: OutboxRules.pushID, state: .sending,
+                    write: .push(commit: nil, signed: false)),
+            ])
+        #expect(OutboxRules.pushedHead(outbox) == nil)
+        outbox.posts[1] = OutboxPost(
+            id: OutboxRules.pushID, state: .done, write: .push(commit: merged, signed: false))
+        #expect(OutboxRules.pushedHead(outbox) == merged)
+        outbox.posts[1].state = .dropped
+        #expect(OutboxRules.pushedHead(outbox) == nil)
+        outbox.posts.removeLast()
+        #expect(OutboxRules.pushedHead(outbox) == nil)
+    }
+
+    // An Apply of a held change starts with its commit made already, then its push, so no fix
+    // commit runs. Each item gets a "Fixed by" reply and a resolve, or a PR comment with the
+    // quote, and the outbox sits on the change's base. A held reply gets its own text and no
+    // commit or push, on the head of the read. The flag survives the file.
+    @Test func anApplyPlanStartsWithTheHeldCommitMade() throws {
+        let (head, base, held) = (
+            try ReviewData.commit(), try ReviewData.commit(ReviewData.baseHex),
+            try ReviewData.commit(ReviewData.oldHex)
+        )
+        let ids = try ["PRRT_1", "IC_1", "PRRT_9"].map(ReviewData.node)
+        let change = HeldChange(
+            owner: ids[0], commit: held, base: base, message: "ci: read-only",
+            paths: [".github/workflows/ci.yml"], stat: DiffStat(files: 1, added: 1, removed: 1))
+        let seen = [ids[0]: Rows.at(-120), ids[1]: Rows.at(-90), ids[2]: Rows.at(-60)]
+        let outbox = OutboxRules.planApply(
+            items: ids, change: change, reply: "Not used.", full: try Self.full(head), seen: seen,
+            startedAt: Rows.now, signed: true)
+        #expect(outbox.applying && !outbox.own && outbox.seen == seen)
+        #expect(outbox.headSHA == base && outbox.mergeBase == base)
+        #expect(
+            outbox.posts.map(\.id) == [
+                "commit", "push", "reply:PRRT_1", "resolve:PRRT_1", "comment:IC_1", "rerequest",
+            ])
+        #expect(outbox.posts.map(\.state) == [.done, .todo, .todo, .todo, .todo, .todo])
+        #expect(
+            outbox.posts[0].write
+                == .commit(paths: change.paths, message: change.message, commit: held))
+        #expect(outbox.posts[1].write == .push(commit: nil, signed: true))
+        #expect(outbox.posts[2].write == .reply(item: ids[0], text: nil, by: nil, comment: nil))
+        #expect(
+            outbox.posts[4].write
+                == .comment(
+                    item: ids[1], quote: "> Can @\u{200B}user-c look?\n> Line 2.", text: nil,
+                    by: nil, comment: nil))
+        #expect(!OutboxRules.commitOpen(outbox))
+        // The "Fixed by" text waits for the push, then names the held commit.
+        #expect(OutboxRules.body(of: outbox.posts[2], in: outbox) == nil)
+        var pushed = outbox
+        pushed.posts[1] = OutboxPost(
+            id: OutboxRules.pushID, state: .done, write: .push(commit: held, signed: false))
+        #expect(OutboxRules.body(of: pushed.posts[2], in: pushed) == "Fixed by \(held.short)")
+
+        let reply = OutboxRules.planApply(
+            items: [ids[0]], change: nil, reply: "Thanks @user-b, it stays.",
+            full: try Self.full(head), seen: [ids[0]: Rows.at(-120)], startedAt: Rows.now,
+            signed: true)
+        #expect(reply.applying && reply.headSHA == head && reply.mergeBase == head)
+        #expect(reply.posts.map(\.id) == ["reply:PRRT_1", "resolve:PRRT_1", "rerequest"])
+        #expect(
+            OutboxRules.body(of: reply.posts[0], in: reply) == "Thanks @\u{200B}user-b, it stays.")
+
+        var dropped = DroppedFields()
+        #expect(Outbox(stored: outbox.stored, dropped: &dropped) == outbox)
+        #expect(outbox.stored.object?["applying"] == .bool(true))
+        var plain = outbox
+        plain.applying = false
+        #expect(plain.stored.object?["applying"] == nil)
+        #expect(plain.stored.object?["stopped"] == nil)
+        var stopped = outbox
+        stopped.stopped = true
+        #expect(Outbox(stored: stopped.stored, dropped: &dropped) == stopped)
+        var damaged = outbox.stored.object ?? [:]
+        damaged["applying"] = "yes"
+        #expect(Outbox(stored: .object(damaged), dropped: &dropped) == nil)
+
+        // An answer that may be on GitHub from an earlier Apply starts as sending, and the outbox
+        // from that Apply's start, so the writes look for it before they post.
+        let again = OutboxRules.planApply(
+            items: ids, change: change, reply: nil, full: try Self.full(head), seen: seen,
+            startedAt: Rows.now, signed: false,
+            sent: [ids[1]: Rows.at(-20), try ReviewData.node("PRRT_7"): Rows.at(-90)])
+        #expect(again.startedAt == Rows.at(-20))
+        #expect(
+            again.posts.map(\.state) == [.done, .todo, .todo, .todo, .sending, .todo])
+    }
+
+    // An applying outbox that drops holds no item. An item whose writes all went is handled, an
+    // item whose reply went loses its proposal so it's never posted twice, an item whose reply
+    // may have gone (sending) keeps it with the outbox's start so the next Apply looks for the
+    // reply first, and an item whose reply never went keeps its proposal as it is. A round's
+    // outbox holds its open items as before.
+    @Test func anApplyOutboxThatDropsHoldsNoItem() throws {
+        let head = try ReviewData.commit()
+        let ids = try ["PRRT_1", "PRRT_2", "PRRT_3", "PRRT_4"].map(ReviewData.node)
+        let posts = [
+            try Posts.reply("PRRT_1", "Ok.", .done), try Posts.resolve("PRRT_1", .done),
+            try Posts.reply("PRRT_2", "Ok.", .done), try Posts.resolve("PRRT_2", .todo),
+            try Posts.reply("PRRT_3", "Ok.", .todo), try Posts.resolve("PRRT_3", .todo),
+            try Posts.reply("PRRT_4", "Ok.", .sending), try Posts.resolve("PRRT_4", .todo),
+            Posts.rerequest(),
+        ]
+        var state = PRState()
+        for id in ids {
+            state.questions[id] = Question(
+                text: "Keep it?", ask: .reply("Ok."), place: "src/a.swift", at: Rows.at(-30),
+                seenUntil: Rows.at(-60))
+        }
+        state.outbox = Outbox(
+            headSHA: head, mergeBase: head, startedAt: Rows.at(-10),
+            seen: Dictionary(uniqueKeysWithValues: ids.map { ($0, Rows.at(-60)) }), posts: posts,
+            applying: true)
+        #expect(OutboxRules.applied(try #require(state.outbox)) == [ids[0], ids[1]])
+        #expect(OutboxRules.maybeSent(try #require(state.outbox)) == [ids[3]])
+        var round = state
+        round.outbox?.applying = false
+
+        #expect(state.dropOutbox(now: Rows.now, hold: false) == [ids[0]])
+        #expect(state.outbox == nil && state.held.isEmpty)
+        #expect(state.handled[ids[0]] == Handled(at: Rows.now, lastReplyAt: Rows.at(-60)))
+        #expect(Set(state.questions.keys) == [ids[2], ids[3]])
+        #expect(state.questions[ids[2]]?.sentFrom == nil)
+        #expect(state.questions[ids[3]]?.sentFrom == Rows.at(-10))
+        // The stamp survives the file. A damaged one falls back to the question's own time, so
+        // the next Apply still looks on GitHub before it posts, and the log names the field.
+        let stamped = try #require(state.questions[ids[3]])
+        var dropped = DroppedFields()
+        #expect(Question(stored: stamped.stored, dropped: &dropped) == stamped)
+        #expect(dropped.sorted.isEmpty)
+        var fields = stamped.stored.object ?? [:]
+        fields["sentFrom"] = "soon"
+        let read = try #require(Question(stored: .object(fields), dropped: &dropped))
+        #expect(read.sentFrom == stamped.at && read.ask == stamped.ask)
+        #expect(dropped.sorted == ["prs.questions.sentFrom"])
+
+        #expect(round.dropOutbox(now: Rows.now, hold: true) == [ids[0]])
+        #expect(round.held == [ids[1], ids[2], ids[3]] && round.questions.count == 4)
     }
 }

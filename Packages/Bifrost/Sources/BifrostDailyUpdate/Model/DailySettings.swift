@@ -155,6 +155,8 @@ package struct DailySettings: Sendable, Equatable, Codable {
     package var model: ModelChoice
     package var format: DailyFormat
     package var areas: [WorkArea]
+    // The fields that a ticket proposal may edit on the board, and their write tools.
+    package var ticketEdits: TicketEdits
     // The fields of the block that this app does not know. A save writes them again.
     package var unknown = UnknownFields()
 
@@ -186,7 +188,7 @@ package struct DailySettings: Sendable, Equatable, Codable {
     package init(
         source: DailySource, you: String, mergedPrs: Bool, draftTime: ClockTime,
         deadline: ClockTime, days: Set<Int>, model: ModelChoice, format: DailyFormat,
-        areas: [WorkArea]
+        areas: [WorkArea], ticketEdits: TicketEdits = .defaults
     ) {
         self.source = source
         self.you = you
@@ -197,6 +199,7 @@ package struct DailySettings: Sendable, Equatable, Codable {
         self.model = model
         self.format = format
         self.areas = areas
+        self.ticketEdits = ticketEdits
     }
 }
 
@@ -204,7 +207,7 @@ package struct DailySettings: Sendable, Equatable, Codable {
 
 extension DailySettings {
     private enum Key: String, CodingKey {
-        case source, you, mergedPrs, draftTime, deadline, days, model, format, areas
+        case source, you, mergedPrs, draftTime, deadline, days, model, format, areas, ticketEdits
     }
 
     // The settings of a stored value. A value that is not an object gives nil. In an object, a bad
@@ -229,10 +232,12 @@ extension DailySettings {
         }
         if let format = object["format"]?.object { readFormat(format) }
         if let list = object["areas"]?.array { readAreas(list) }
+        if let edits = object["ticketEdits"]?.object { readTicketEdits(edits) }
     }
 
     private static let knownKeys = [
         "source", "you", "mergedPrs", "draftTime", "deadline", "days", "model", "format", "areas",
+        "ticketEdits",
     ]
 
     private mutating func readSource(_ object: [String: JSONValue]) {
@@ -249,6 +254,26 @@ extension DailySettings {
                 source.tools = names
             }
         }
+    }
+
+    // A bad list of fields keeps the default fields. The tools need the board, and one tool that
+    // isn't a tool name of the board, or a key that isn't a field, drops them all, as a bad tool
+    // drops the source's list: a ticket job never gets a tool that wasn't checked.
+    private mutating func readTicketEdits(_ object: [String: JSONValue]) {
+        if let list = object["fields"]?.array {
+            let fields = list.compactMap { $0.string.flatMap(BoardField.init(rawValue:)) }
+            if fields.count == list.count { ticketEdits.fields = Set(fields) }
+        }
+        guard let server = source.server, let map = object["tools"]?.object else { return }
+        let prefix = DailySource.toolPrefix(of: server)
+        var tools: [BoardField: String] = [:]
+        for (name, value) in map {
+            guard let field = BoardField(rawValue: name), let tool = value.string,
+                Self.isToolName(tool, prefix: prefix)
+            else { return }
+            tools[field] = tool
+        }
+        ticketEdits.tools = tools
     }
 
     // True for a name of the form mcp__<server>__<tool> with the prefix of the server.
@@ -323,9 +348,10 @@ extension DailySettings {
             let prefix = DailySource.toolPrefix(of: server)
             guard (1...Self.maxServer).contains(server.count),
                 source.tools.count <= Self.maxTools,
-                source.tools.allSatisfy({ Self.isToolName($0, prefix: prefix) })
+                source.tools.allSatisfy({ Self.isToolName($0, prefix: prefix) }),
+                ticketEdits.tools.values.allSatisfy({ Self.isToolName($0, prefix: prefix) })
             else { return false }
-        } else if !source.tools.isEmpty {
+        } else if !source.tools.isEmpty || !ticketEdits.tools.isEmpty {
             return false
         }
         return areas.allSatisfy {
@@ -353,6 +379,9 @@ extension DailySettings {
         try container.encode(model, forKey: .model)
         try container.encode(format, forKey: .format)
         try container.encode(areas, forKey: .areas)
+        // A block keeps the form it had until the user changes the ticket edits, so a save of an
+        // untouched block, the Electron app's included, writes no new field.
+        if ticketEdits != .defaults { try container.encode(ticketEdits, forKey: .ticketEdits) }
         try unknown.encode(to: encoder)
     }
 }

@@ -517,6 +517,53 @@ struct UIStateTests {
         #expect(try encoded(snapshot) == ["frames": [], "memory": ["module:ab:c:d": rectJSON]])
     }
 
+    // A snapshot saved when the Proposals panel (the ID answer) opened at 560 x 420 has no sizes
+    // field, so each rect of that panel, in the memory or in a frame, grows once to at least
+    // 780 x 560 where it was, and the panel opens at that size. The save writes the sizes, so a
+    // size the user sets after that stays, and a snapshot without the panel saves as before.
+    @Test func anOldProposalsRectGrowsOnceToItsNewSize() throws {
+        let empty = LayoutSnapshot(frames: [], memory: [:])
+        let answer = panel("answer")
+        let old: JSONValue = [
+            "frames": [
+                [
+                    "active": "answer", "locked": false, "minimised": false,
+                    "panels": ["settings", "answer"],
+                    "rect": ["h": 420, "w": 560, "x": 100, "y": 50],
+                ]
+            ],
+            "memory": ["answer": ["h": 420, "w": 560, "x": 10, "y": 20], "watchlist": rectJSON],
+        ]
+        let grown = loaded(old, else: empty)
+        #expect(grown.frames.first?.rect == rect(h: 560, w: 780, x: 100, y: 50))
+        #expect(
+            grown.memory == [
+                answer: rect(h: 560, w: 780, x: 10, y: 20), panel("watchlist"): theRect,
+            ])
+        let wide: JSONValue = [
+            "frames": [], "memory": ["answer": ["h": 300, "w": 900, "x": 0, "y": 0]],
+        ]
+        #expect(loaded(wide, else: empty).memory[answer] == rect(h: 560, w: 900, x: 0, y: 0))
+        var layout = WindowLayout(bounds: size(h: 800, w: 1200))
+        layout.apply(.load(LayoutSnapshot(frames: [], memory: grown.memory)))
+        layout.apply(.open(answer))
+        let frame = try #require(layout.frame(of: answer))
+        #expect(frame.rect == rect(h: 560, w: 780, x: 10, y: 20))
+        layout.apply(.setRect(frame.id, rect(h: 400, w: 600, x: 30, y: 40)))
+        layout.apply(.close(answer))
+        let saved = try encoded(layout.snapshot)
+        guard case .object(let fields) = saved else {
+            Issue.record("the snapshot does not encode as an object")
+            return
+        }
+        #expect(fields["sizes"] == 2)
+        var again = WindowLayout(bounds: size(h: 800, w: 1200))
+        again.apply(.load(loaded(saved, else: empty)))
+        again.apply(.open(answer))
+        #expect(again.frame(of: answer)?.rect == rect(h: 400, w: 600, x: 30, y: 40))
+        #expect(try encoded(snap()) == snapJSON())
+    }
+
     @Test("a snapshot keeps the frames in z-order with no IDs, and keeps the memory")
     func snapshotForm() throws {
         var layout = WindowLayout(bounds: size(h: 800, w: 1200))

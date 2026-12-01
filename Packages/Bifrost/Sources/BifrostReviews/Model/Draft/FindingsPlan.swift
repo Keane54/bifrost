@@ -109,11 +109,14 @@ package enum FindingsPlan {
     // The post of the ticks and the summary. The review text is the summary as the user typed it
     // (when it is not blank), then the paragraph of each ticked finding that has no line comment,
     // with a blank line between them. Each ticked finding on the diff gives its line comment.
-    // The ticks go in the order of the list, and a tick that is not a finding is ignored.
+    // The ticks go in the order of the list, and a tick that is not a finding is ignored. Each
+    // finding loses any AI credit first (Attribution), also one a mark stored before the read
+    // took it out, and a finding that was nothing but credit gives nothing.
     package static func post(_ findings: [Finding], ticked: Set<Int>, summary: String)
         -> ReviewPost
     {
-        let chosen = ticked.sorted().filter { findings.indices.contains($0) }.map { findings[$0] }
+        let chosen = ticked.sorted().filter { findings.indices.contains($0) }
+            .map { withoutCredit(findings[$0]) }.filter { !$0.body.trimmed().isEmpty }
         let summaryPart = summary.trimmed().isEmpty ? [] : [summary]
         let paragraphs = chosen.filter { $0.comment == nil }.map(\.paragraph)
         return ReviewPost(
@@ -150,6 +153,13 @@ package enum FindingsPlan {
         return fresh.pending == nil ? nil : .pendingReview
     }
 
+    // The finding with its body's AI credit taken out.
+    private static func withoutCredit(_ finding: Finding) -> Finding {
+        var finding = finding
+        finding.body = Attribution.strip(finding.body)
+        return finding
+    }
+
     // True when the mark offers its findings in the form: Claude's Approve mark with no draft,
     // and not a mark whose draft the user deleted.
     package static func offers(_ mark: RecommendationMark) -> Bool {
@@ -157,10 +167,10 @@ package enum FindingsPlan {
     }
 
     // True when each line comment of the post is the comment of one finding of the mark, and no
-    // finding gives two line comments.
+    // finding gives two line comments. The findings lose their AI credit as in post.
     package static func threadsAreFindings(_ post: ReviewPost, of mark: RecommendationMark) -> Bool
     {
-        var comments = mark.findings.compactMap(\.comment)
+        var comments = mark.findings.map(withoutCredit).compactMap(\.comment)
         for thread in post.threads {
             guard let index = comments.firstIndex(of: thread) else { return false }
             comments.remove(at: index)

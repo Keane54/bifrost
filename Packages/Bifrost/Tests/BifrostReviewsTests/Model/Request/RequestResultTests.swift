@@ -63,6 +63,43 @@ enum RequestData {
         change(&commit)
         fields["commit"] = .object(commit)
     }
+
+    static let summary = "Copilot wants the plan job to be read-only, so it can't push."
+    static let line = "It's accurate, the plan job never writes."
+
+    // The item at the index turned into a proposal: the summary, the line and the one kind.
+    static func propose(
+        _ fields: inout [String: JSONValue], _ index: Int, _ kind: String, _ value: JSONValue
+    ) {
+        item(&fields, index) { item in
+            item["outcome"] = "needs-you"
+            item["question"] = nil
+            item["reply"] = nil
+            item["summary"] = .string(summary)
+            item["proposal"] = .string(line)
+            item[kind] = value
+        }
+    }
+
+    // A held change of the paths.
+    static func change(_ paths: [String], message: String = "ci: read-only jobs") -> JSONValue {
+        ["message": .string(message), "paths": .array(paths.map(JSONValue.string))]
+    }
+
+    static let ticket: JSONValue = [
+        "key": "PTF-0808", "field": "criteria",
+        "change": "add 'except Dependabot PRs' to the first criterion",
+        "reply": "I've added that to the ticket.",
+    ]
+
+    static let choices: JSONValue = [
+        ["label": "Keep the cache", "suggested": true], ["label": "Drop it"],
+    ]
+
+    // count choices with numbers for labels, the one at suggested marked.
+    static func numbered(_ count: Int, suggested: Int) -> JSONValue {
+        .array((1...count).map { ["label": .string("\($0)"), "suggested": .bool($0 == suggested)] })
+    }
 }
 
 // One bad file and the refusal that it gets.
@@ -296,6 +333,321 @@ struct RequestResultTests {
                 == ResultRefusal("a commit with failed checks"))
         let blocked = RequestData.result { $0["checks"] = "blocked" }
         #expect(try RequestResult.check(blocked, input: input).get().checks == .blocked)
+    }
+}
+
+// The proposals of a needs-you item: a summary, one line and exactly one kind.
+extension RequestResultTests {
+    // Each kind gives its plan. Only a change with its own message and paths is a plan for a held
+    // change, and a sameAs points at one.
+    @Test func aProposalOfEachKindGivesItsPlan() throws {
+        let input = try RequestData.input()
+        let workflow = ".github/workflows/ci.yml"
+        let changed: Set = ["src/a.swift", workflow]
+        let data = RequestData.result {
+            RequestData.propose(&$0, 3, "change", RequestData.change([workflow]))
+            RequestData.propose(&$0, 2, "change", ["sameAs": "PRRT_4"])
+        }
+        let outcome = try RequestResult.check(data, input: input, changed: changed).get()
+        let four = try ReviewData.node("PRRT_4")
+        let plan = CommitPlan(message: "ci: read-only jobs", paths: [workflow])
+        #expect(outcome.items[2].outcome == .proposal(Self.plan(.sameChange(as: four))))
+        #expect(outcome.items[3].outcome == .proposal(Self.plan(.change(plan))))
+        #expect(
+            outcome.heldPlans == [HeldPlan(owner: four, message: plan.message, paths: plan.paths)])
+        let ticket = TicketPlan(
+            key: "PTF-0808", field: .criteria,
+            change: "add 'except Dependabot PRs' to the first criterion",
+            reply: "I've added that to the ticket.")
+        let reply = "Not worth it, the cache is tiny.\n\tIt's fine."
+        let choices = [
+            Choice(label: "Keep the cache", suggested: true),
+            Choice(label: "Drop it", suggested: false),
+        ]
+        let kinds: [(String, JSONValue, ProposalKind)] = [
+            ("ticket", RequestData.ticket, .ticket(ticket)),
+            ("reply", .string(reply), .reply(reply)),
+            ("choices", RequestData.choices, .choices(choices)),
+        ]
+        for (name, value, kind) in kinds {
+            let data = RequestData.result { RequestData.propose(&$0, 3, name, value) }
+            let outcome = try RequestResult.check(data, input: input, changed: changed).get()
+            #expect(outcome.items[3].outcome == .proposal(Self.plan(kind)), "\(name)")
+            #expect(outcome.heldPlans.isEmpty, "\(name)")
+        }
+    }
+
+    // The plain question still reads on its own, and nothing of a proposal can sit next to it.
+    @Test func aQuestionAloneStillReads() throws {
+        let input = try RequestData.input()
+        let outcome = try RequestResult.check(RequestData.result(), input: input).get()
+        #expect(outcome.items[3].outcome == .needsYou(question: "Keep the old name?"))
+        #expect(outcome.heldPlans.isEmpty)
+        for field in ["summary", "proposal", "change", "ticket", "reply", "choices"] {
+            let data = RequestData.result { RequestData.item(&$0, 3) { $0[field] = "x" } }
+            #expect(
+                RequestResult.check(data, input: input).failure
+                    == ResultRefusal("item 4 has a \(field) field next to its question"))
+        }
+    }
+
+    // A proposal needs its summary, its line and exactly one kind, and a refusal names the field.
+    @Test func aProposalNeedsTheSummaryTheLineAndOneKind() throws {
+        let input = try RequestData.input()
+        func reply(_ change: (inout [String: JSONValue]) -> Void) -> Data {
+            RequestData.result {
+                RequestData.propose(&$0, 3, "reply", "No.")
+                RequestData.item(&$0, 3, change)
+            }
+        }
+        let cases: [(String, Data)] = [
+            (
+                "item 4 has a reply field and a choices field",
+                reply { $0["choices"] = RequestData.choices }
+            ),
+            ("item 4 has no change, ticket, reply or choices field", reply { $0["reply"] = nil }),
+            ("item 4 has no summary field", reply { $0["summary"] = nil }),
+            ("item 4 has no proposal field", reply { $0["proposal"] = nil }),
+            ("the summary of item 4 is empty", reply { $0["summary"] = " " }),
+            ("the summary of item 4 is not text", reply { $0["summary"] = 5 }),
+            (
+                "the summary of item 4 is longer than 500 characters",
+                reply { $0["summary"] = .string(String(repeating: "s", count: 501)) }
+            ),
+            (
+                "the proposal of item 4 is longer than 300 characters",
+                reply { $0["proposal"] = .string(String(repeating: "p", count: 301)) }
+            ),
+            ("the reply of item 4 is empty", reply { $0["reply"] = "" }),
+            (
+                "item 3 has a summary field, which a no-action item does not have",
+                RequestData.result { RequestData.item(&$0, 2) { $0["summary"] = "x" } }
+            ),
+        ]
+        for (refusal, data) in cases {
+            #expect(RequestResult.check(data, input: input).failure == ResultRefusal(refusal))
+        }
+    }
+
+    // Bifrost commits each change and the round's fix apart, so no two of them share a path.
+    @Test func theChangesOfARoundMustNotShareAPath() throws {
+        let input = try RequestData.input()
+        let shared = ResultRefusal(
+            "path 2 of the change of item 4 is in the commit or another change")
+        let inCommit = RequestData.result {
+            RequestData.propose(&$0, 3, "change", RequestData.change(["b.txt", "src/a.swift"]))
+        }
+        #expect(RequestResult.check(inCommit, input: input).failure == shared)
+        let twoChanges = RequestData.result {
+            RequestData.propose(&$0, 2, "change", RequestData.change(["b.txt"]))
+            RequestData.propose(&$0, 3, "change", RequestData.change(["c.txt", "b.txt"]))
+        }
+        #expect(RequestResult.check(twoChanges, input: input).failure == shared)
+        let apart = RequestData.result {
+            RequestData.propose(&$0, 2, "change", RequestData.change(["b.txt"]))
+            RequestData.propose(&$0, 3, "change", RequestData.change(["c.txt"]))
+        }
+        #expect(try RequestResult.check(apart, input: input).get().heldPlans.count == 2)
+    }
+
+    // A change follows the rules of the commit, its paths included: each one changed in the
+    // worktree.
+    @Test func aChangePathMustHaveChanged() throws {
+        let input = try RequestData.input()
+        let data = RequestData.result {
+            RequestData.propose(&$0, 3, "change", RequestData.change(["b.txt"]))
+        }
+        #expect(
+            RequestResult.check(data, input: input, changed: ["src/a.swift"]).failure
+                == ResultRefusal("path 1 of the change of item 4 did not change"))
+        #expect(
+            RequestResult.check(data, input: input, changed: ["src/a.swift", "b.txt"]).failure
+                == nil)
+        let cases: [(String, JSONValue)] = [
+            ("the change of item 4 is not a JSON object", "b.txt"),
+            ("the change of item 4 has no paths", RequestData.change([])),
+            ("the change of item 4 has no message field", ["paths": ["b.txt"]]),
+            ("an unknown field", ["message": "m", "paths": ["b.txt"], "sameAs": "PRR_3"]),
+            (
+                "the message of the change of item 4 asks to skip CI",
+                RequestData.change(["b.txt"], message: "ci: it [skip ci]")
+            ),
+            ("path 1 of the change of item 4 is in a .git folder", RequestData.change([".git/x"])),
+        ]
+        for (refusal, value) in cases {
+            let data = RequestData.result { RequestData.propose(&$0, 3, "change", value) }
+            #expect(RequestResult.check(data, input: input).failure == ResultRefusal(refusal))
+        }
+    }
+
+    // sameAs names another item of this result whose change has its own message and paths: not
+    // the item itself, not an item with no change, and not a second sameAs.
+    @Test func sameAsMustNameAnotherChange() throws {
+        let input = try RequestData.input()
+        let noOther = "the sameAs field of item 4 names no other change"
+        let cases: [(String, (inout [String: JSONValue]) -> Void)] = [
+            (
+                "the sameAs field of item 4 names its own item",
+                { RequestData.propose(&$0, 3, "change", ["sameAs": "PRRT_4"]) }
+            ),
+            (noOther, { RequestData.propose(&$0, 3, "change", ["sameAs": "PRRT_9"]) }),
+            (noOther, { RequestData.propose(&$0, 3, "change", ["sameAs": "IC_2"]) }),
+            (
+                noOther,
+                {
+                    RequestData.propose(&$0, 1, "change", RequestData.change(["b.txt"]))
+                    RequestData.propose(&$0, 2, "change", ["sameAs": "IC_2"])
+                    RequestData.propose(&$0, 3, "change", ["sameAs": "PRR_3"])
+                }
+            ),
+            (
+                "the sameAs field of item 4 is not an item ID",
+                { RequestData.propose(&$0, 3, "change", ["sameAs": 4]) }
+            ),
+            (
+                "an unknown field",
+                { RequestData.propose(&$0, 3, "change", ["sameAs": "PRR_3", "note": "x"]) }
+            ),
+        ]
+        for (refusal, change) in cases {
+            #expect(
+                RequestResult.check(RequestData.result(change), input: input).failure
+                    == ResultRefusal(refusal))
+        }
+    }
+
+    // A ticket names a field Bifrost can edit and a key of the usual shape. Whether it's this
+    // PR's ticket is checked later, and that never refuses the file.
+    @Test func aTicketNeedsAKnownFieldAndTheKeyShape() throws {
+        let input = try RequestData.input()
+        func ticket(_ change: (inout [String: JSONValue]) -> Void) -> Data {
+            var fields = RequestData.ticket.object ?? [:]
+            change(&fields)
+            return RequestData.result { RequestData.propose(&$0, 3, "ticket", .object(fields)) }
+        }
+        let field = "the field of the ticket of item 4 is not criteria, description or title"
+        let key = "the key of the ticket of item 4 is not a ticket key"
+        let cases: [(String, (inout [String: JSONValue]) -> Void)] = [
+            (field, { $0["field"] = "status" }),
+            (key, { $0["key"] = "ptf-1" }),
+            (key, { $0["key"] = "A-1" }),
+            (key, { $0["key"] = "PTF-1 " }),
+            (key, { $0["key"] = .string("P" + String(repeating: "T", count: 36) + "-123") }),
+            ("the ticket of item 4 has no reply field", { $0["reply"] = nil }),
+            ("an unknown field", { $0["status"] = "Done" }),
+            ("the change of the ticket of item 4 has a line break", { $0["change"] = "a\nb" }),
+            (
+                "the change of the ticket of item 4 is longer than 300 characters",
+                { $0["change"] = .string(String(repeating: "c", count: 301)) }
+            ),
+            ("the reply of the ticket of item 4 is empty", { $0["reply"] = "" }),
+        ]
+        for (refusal, change) in cases {
+            #expect(
+                RequestResult.check(ticket(change), input: input).failure
+                    == ResultRefusal(refusal))
+        }
+        let notObject = RequestData.result { RequestData.propose(&$0, 3, "ticket", "PTF-1") }
+        #expect(
+            RequestResult.check(notObject, input: input).failure
+                == ResultRefusal("the ticket of item 4 is not a JSON object"))
+        let short = try RequestResult.check(ticket { $0["key"] = "X1-2" }, input: input).get()
+        guard case .proposal(let plan) = short.items[3].outcome, case .ticket(let edit) = plan.kind
+        else {
+            Issue.record("item 4 is not a ticket")
+            return
+        }
+        #expect(edit.key == "X1-2")
+        let longest = "P" + String(repeating: "T", count: 35) + "-123"
+        #expect(
+            RequestResult.check(ticket { $0["key"] = .string(longest) }, input: input).failure
+                == nil)
+    }
+
+    // Choices are two to four short labels with exactly one suggested.
+    @Test func choicesNeedTwoToFourAndOneSuggested() throws {
+        let input = try RequestData.input()
+        let counts = "item 4 does not have 2 to 4 choices"
+        let suggested = "item 4 does not have exactly one suggested choice"
+        let one: JSONValue = ["label": "One", "suggested": true]
+        let cases: [(String, JSONValue)] = [
+            (counts, [one]),
+            (counts, RequestData.numbered(5, suggested: 1)),
+            (suggested, RequestData.numbered(3, suggested: 0)),
+            (suggested, [one, one]),
+            ("the choices field of item 4 is not a list", "Keep it"),
+            ("choice 2 of item 4 is not a JSON object", [one, "Two"]),
+            ("the label of choice 2 of item 4 has a line break", [one, ["label": "Two\nlines"]]),
+            (
+                "the label of choice 2 of item 4 is longer than 100 characters",
+                [one, ["label": .string(String(repeating: "l", count: 101))]]
+            ),
+            (
+                "the suggested field of choice 1 of item 4 is not true or false",
+                [["label": "One", "suggested": "yes"], ["label": "Two"]]
+            ),
+            ("choice 1 of item 4 has no label field", [["suggested": true], ["label": "Two"]]),
+            ("an unknown field", [["label": "One", "suggested": true, "note": "x"], one]),
+        ]
+        for (refusal, value) in cases {
+            let data = RequestData.result { RequestData.propose(&$0, 3, "choices", value) }
+            #expect(RequestResult.check(data, input: input).failure == ResultRefusal(refusal))
+        }
+        let four = RequestData.result {
+            RequestData.propose(&$0, 3, "choices", RequestData.numbered(4, suggested: 2))
+        }
+        #expect(RequestResult.check(four, input: input).failure == nil)
+    }
+
+    // The card shows the summary and the line on one line each, so a line break is refused in
+    // either, in any of its forms.
+    @Test func aLineBreakIsRefusedInTheSummary() throws {
+        let input = try RequestData.input()
+        func reply(_ field: String, _ text: String) -> Data {
+            RequestData.result {
+                RequestData.propose(&$0, 3, "reply", "No.")
+                RequestData.item(&$0, 3) { $0[field] = .string(text) }
+            }
+        }
+        for text in ["Two\nlines", "Two\r\nlines", "Two\rlines", "Two\u{2028}lines"] {
+            #expect(
+                RequestResult.check(reply("summary", text), input: input).failure
+                    == ResultRefusal("the summary of item 4 has a line break"))
+            #expect(
+                RequestResult.check(reply("proposal", text), input: input).failure
+                    == ResultRefusal("the proposal of item 4 has a line break"))
+        }
+        #expect(
+            RequestResult.check(reply("summary", "A\ttab"), input: input).failure
+                == ResultRefusal("the summary of item 4 has a control character"))
+    }
+
+    // An item whose proposal the user answered comes back as needs-you, since the user still
+    // applies what the round makes of the answer: fixed, no-fix and no-action are refused, and a
+    // new proposal or a plain question passes. The other items keep every outcome.
+    @Test func anAnsweredProposalMustStayAProposal() throws {
+        var input = try RequestData.input()
+        input.mustPropose = [try ReviewData.node("PRRT_4")]
+        let changed: Set = ["src/a.swift"]
+        #expect((try? RequestResult.check(RequestData.result(), input: input).get()) != nil)
+        let reply = RequestData.result { RequestData.propose(&$0, 3, "reply", "No.") }
+        #expect((try? RequestResult.check(reply, input: input, changed: changed).get()) != nil)
+        let others: [[String: JSONValue]] = [
+            ["outcome": "fixed"], ["outcome": "no-fix", "reply": "No."], ["outcome": "no-action"],
+        ]
+        for other in others {
+            let data = RequestData.result {
+                RequestData.item(&$0, 3) { $0 = other.merging(["id": "PRRT_4"]) { old, _ in old } }
+            }
+            #expect(
+                RequestResult.check(data, input: input, changed: changed).failure
+                    == ResultRefusal("item 4 answers a proposal, so its outcome is needs-you"),
+                "\(other)")
+        }
+    }
+
+    private static func plan(_ kind: ProposalKind) -> ProposalPlan {
+        ProposalPlan(summary: RequestData.summary, line: RequestData.line, kind: kind)
     }
 }
 

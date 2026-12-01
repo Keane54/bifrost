@@ -69,12 +69,13 @@ struct PushTestRepo {
 
     func remove() { repo.folder.remove() }
 
-    // The fix commit of the files, written in the worktree, on the head.
-    func fix(_ files: [String: String]) async throws -> CommitID {
+    // The fix commit of the files, written in the worktree, on the head, with the message.
+    func fix(_ files: [String: String], message: String = "fix: the review comments")
+        async throws -> CommitID
+    {
         for (path, text) in files { try repo.write(path, text, in: repo.worktree) }
         return try await FixCommit.make(
-            paths: files.keys.sorted(), message: "fix: the review comments", head: head, pr: pr,
-            git: git)
+            paths: files.keys.sorted(), message: message, head: head, pr: pr, git: git)
     }
 
     // A commit of another person on feat of the source, with the file. The result is the new

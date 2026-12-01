@@ -35,7 +35,7 @@ package enum FixCommit {
             guard let object = await object(now, git, place), object.parents == [head],
                 subject(object.message) == subject(message), !object.signed
             else { throw .git("The worktree isn't on the head of the round.") }
-            try await checkMade(now, head: head, paths: paths, pr: pr, git: git)
+            try await checkMade(now, head: head, paths: paths, pr: pr, git: git, kind: .fix)
             return now
         }
         let checked = await CommitFileCheck.prove(paths, in: pr, git: git)
@@ -47,28 +47,29 @@ package enum FixCommit {
         guard made != head, let object = await object(made, git, place), object.parents == [head],
             !object.signed
         else { throw .git("git didn't make the fix commit on the head of the round.") }
-        try await checkMade(made, head: head, paths: paths, pr: pr, git: git)
+        try await checkMade(made, head: head, paths: paths, pr: pr, git: git, kind: .fix)
         return made
     }
 
-    // The check of the fix commit itself: each path that it changes from the head is a listed
-    // path that passes the path rule, and each listed path that it holds is a plain or an
-    // executable file (not a link and not a submodule) of at most CommitFileRule.maxFileBytes.
-    // Both reads use the objects of the clone, not the worktree.
-    private static func checkMade(
-        _ fix: CommitID, head: CommitID, paths: [String], pr: PRKey, git: RepoGit
+    // The check of a commit that git made, a fix commit or a held one: each path that it changes
+    // from the head is a listed path that passes the path rule of its kind, and each listed path
+    // that it holds is a plain or an executable file (not a link and not a submodule) of at most
+    // CommitFileRule.maxFileBytes. Both reads use the objects of the clone, not the worktree.
+    package static func checkMade(
+        _ commit: CommitID, head: CommitID, paths: [String], pr: PRKey, git: RepoGit,
+        kind: CommitKind
     ) async throws(FixCommitFailure) {
         let place = GitPlace.clone(pr.repo)
         let listed = Set(paths)
-        let changed = await git.run(.changedPaths(head, fix), in: place)
+        let changed = await git.run(.changedPaths(head, commit), in: place)
         guard changed.succeeded else { throw .git(RepoStore.reason(changed)) }
         for path in changed.stdout.split(separator: "\0").map(String.init) {
-            if let refusal = CommitFileRule.pathRefusal(path) { throw .refused(refusal) }
+            if let refusal = CommitFileRule.pathRefusal(path, for: kind) { throw .refused(refusal) }
             // A path that the session did not list: a listed path that became a folder.
             guard listed.contains(path) else { throw .refused(.link) }
         }
         guard !paths.isEmpty else { return }
-        let tree = await git.run(.treeSizes(fix, paths), in: place)
+        let tree = await git.run(.treeSizes(commit, paths), in: place)
         guard tree.succeeded else { throw .git(RepoStore.reason(tree)) }
         guard let entries = TreeEntry.listing(tree.stdout) else {
             throw .git("git gave a bad tree.")

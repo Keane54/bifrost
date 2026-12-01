@@ -53,6 +53,16 @@
 //   of a round follows the one rule of RequestSessionTurn.resetUnlessInUse.
 // - A CI round (CIRound) commits and pushes its fix through commit and push, with the same checks
 //   of the listed paths and of the push target, and with no outbox.
+// - The outbox of an Apply (Outbox.applying, ProposalApply) has its held commit made already, so
+//   no fix commit runs and the worktree is never reset. Its push stops on a branch that moved
+//   rather than merging, so a held commit never goes through the merge and its fix-commit check
+//   (Pusher.checkMerge): Apply rebuilds the change with the held rule and tries again instead. A
+//   push that doesn't go sends nothing else, since every reply of the outbox says the change went.
+//   When it drops, its items keep their proposals and aren't held. When it stays, it's marked
+//   stopped, so only a click sends the rest, and the next run clears the mark before any write.
+//   When it goes, the proposals that went leave the questions and one whose answer may have gone
+//   keeps its card with a mark to look for it first (PRState.dropApplied), and the held refs the
+//   PR no longer needs go, wherever the outbox runs from: Apply, Try again or a round.
 import BifrostFoundation
 import Foundation
 import OSLog
@@ -75,11 +85,15 @@ package final class RoundWrites {
     private let eventLine: (String) -> Void
     // True while a person can use the request session of the PR (PRSessions.requestInUse).
     private let inUse: (PRKey) -> Bool
+    // The co-author of a commit now, from "Add an AI co-author line to commits"
+    // (commitMessage).
+    private let coAuthor: () -> CoAuthor?
 
     package init(
         store: ReviewsStore, github: GitHubClient, repos: RepoStore, clock: any Clock<Duration>,
         now: @escaping () -> Date, viewer: @escaping () -> String?,
-        eventLine: @escaping (String) -> Void, inUse: @escaping (PRKey) -> Bool = { _ in false }
+        eventLine: @escaping (String) -> Void, inUse: @escaping (PRKey) -> Bool = { _ in false },
+        coAuthor: @escaping () -> CoAuthor? = { nil }
     ) {
         self.store = store
         self.github = github
@@ -89,6 +103,14 @@ package final class RoundWrites {
         self.viewer = viewer
         self.eventLine = eventLine
         self.inUse = inUse
+        self.coAuthor = coAuthor
+    }
+
+    // The message as Bifrost commits it now: any AI credit out, also from a message stored before
+    // the read took it out, then the trailer of the co-author when the setting is on
+    // (Attribution.commitMessage). Every commit of a session's change goes through it.
+    package func commitMessage(_ message: String) -> String {
+        Attribution.commitMessage(message, coAuthor: coAuthor())
     }
 
     // Send the writes of the outbox of the PR that are not done or dropped, in order. The caller
@@ -96,9 +118,23 @@ package final class RoundWrites {
     // last write, each done item is handled and the outbox goes; after a stop, the outbox goes
     // (its done items are handled, the others held) when the stop would come again in each run,
     // else it stays for Try again. The round of the state does not change. A cancel (a quit)
-    // stops at once, also in the fix commit or the push, and keeps the state as it is.
-    package func run(_ outbox: Outbox, for pr: PRKey) async throws(RoundFailure) {
+    // stops at once, also in the fix commit or the push, and keeps the state as it is. The
+    // result is the outbox as the writes left it, so a round can read the pushed head from it.
+    @discardableResult
+    package func run(_ outbox: Outbox, for pr: PRKey) async throws(RoundFailure) -> Outbox {
         guard let viewer = viewer() else { throw .readFailed(.notLoggedIn) }
+        var outbox = outbox
+        if outbox.applying && outbox.stopped {
+            // A click goes on with an Apply that stopped with a reason (its card, Try again or a
+            // round that sends it first), so its mark goes before any write and a quit from here
+            // on leaves the rest for the next poll.
+            outbox.stopped = false
+            let saved = await store.update { [outbox] state in
+                guard state.prs[pr]?.outbox != nil else { return }
+                state.prs[pr]?.outbox = outbox
+            }
+            guard saved, store.state.prs[pr]?.outbox == outbox else { throw .notSaved }
+        }
         let sending = OutboxSend(pr: pr, outbox: outbox, viewer: viewer, parts: self)
         let end: OutboxEnd
         let failure: RoundFailure?
@@ -119,12 +155,20 @@ package final class RoundWrites {
             }
         }
         await finish(pr, sending.outbox, end, asked: sending.asked)
+        // The proposals that went left the questions, so their held refs can go too. An Apply
+        // runs this only while no round of the PR runs, and a round only in its own job, so it
+        // never overlaps a round's snapshot of held changes.
+        if outbox.applying {
+            let keeping = store.state.prs[pr]?.heldCommits ?? []
+            await HeldChanges(git: repos.git).prune(pr, keeping: keeping)
+        }
         // The change of the user did not reach GitHub, and its outbox goes: it stays in the
         // worktree as changes.
         if outbox.own && end == .drop { await repos.uncommit(pr, to: outbox.headSHA) }
         // A round whose fix commit is made but not pushed (a conflict, a refusal, a drop of the
         // writes) leaves the fix as HEAD: the worktree goes back to the head of the round, so the
-        // next own request commits on it. A pushed fix stays.
+        // next own request commits on it. A pushed fix stays. A held commit was never in the
+        // worktree, so an applying outbox leaves the worktree alone.
         let posts = sending.outbox.posts
         let committed = posts.contains { post in
             // The commit ID is there once the commit was made (a dropped fix keeps it).
@@ -133,7 +177,9 @@ package final class RoundWrites {
         let pushed = posts.contains { post in
             if case .push = post.write { post.state == .done } else { false }
         }
-        if !outbox.own && end == .drop && committed && !pushed && !sending.resetBlocked {
+        if !outbox.own && !outbox.applying && end == .drop && committed && !pushed
+            && !sending.resetBlocked
+        {
             await resetWorktree(pr, to: outbox.headSHA, own: false)
         }
         if let failure {
@@ -144,6 +190,7 @@ package final class RoundWrites {
                 """)
             throw failure
         }
+        return sending.outbox
     }
 
     // At start: a request round that was posting when Bifrost quit sends the writes of its outbox
@@ -174,13 +221,16 @@ package final class RoundWrites {
     private enum OutboxEnd {
         // Each write went: the done items are handled, and the outbox goes.
         case done
-        // The outbox goes: its done items are handled, and the others are held.
+        // The outbox goes: its done items are handled, and the others are held, or keep their
+        // proposals for an applying outbox.
         case drop
         // The outbox stays for Try again: its done items are handled.
         case keep
     }
 
     // Save the end of the outbox, the reviewers that the writes asked, and each posted reply.
+    // An applying outbox that goes takes the proposals that went with it, and one that stays is
+    // marked stopped. Its proposals stay until it goes, so its card can send the rest.
     private func finish(
         _ pr: PRKey, _ outbox: Outbox, _ end: OutboxEnd, asked: [String: CommitID]
     ) async {
@@ -191,13 +241,15 @@ package final class RoundWrites {
             switch end {
             case .done:
                 OutboxRules.settle(&prState, outbox, now: time)
+                prState.dropApplied(outbox)
                 prState.outbox = nil
             case .drop:
                 prState.outbox = outbox
-                prState.dropOutbox(now: time)
+                prState.dropOutbox(now: time, hold: !outbox.applying)
             case .keep:
                 OutboxRules.settle(&prState, outbox, now: time)
                 prState.outbox = outbox
+                if outbox.applying { prState.outbox?.stopped = true }
             }
             prState.askedReviewers.merge(asked) { _, new in new }
             state.prs[pr] = prState
@@ -214,6 +266,9 @@ package final class RoundWrites {
     ) async {
         await store.update { state in
             guard var prState = state.prs[pr], prState.round?.kind == .request else { return }
+            // A posting round saved its outcome already, so an answered item now is a click that
+            // came after, which it never took.
+            prState.spendRework(took: prState.round?.phase == .posting ? [] : hold)
             prState.round = nil
             if let failure, failure.waitsForYou {
                 prState.waiting = WaitsForYou(
@@ -312,7 +367,7 @@ package final class RoundWrites {
         }
         if before == nil { before = await repos.pathStamps(pr, paths) }
         let fix = try await FixCommit.make(
-            paths: paths, message: message, head: head, pr: pr, git: repos.git)
+            paths: paths, message: commitMessage(message), head: head, pr: pr, git: repos.git)
         // A listed file that changed while git made the commit can be in it: the commit goes back
         // to changes, so no edit of a person goes to GitHub inside it.
         if let before {
@@ -353,15 +408,16 @@ package final class RoundWrites {
     ) async throws(PushRefusal) -> PushResult {
         let address = repos.address(of: pr.repo)
         if signed {
-            return try await SignedPusher(git: repos.git, address: address, github: github)
-                .push(fix, head: head, paths: paths, pr: pr, to: target)
+            return try await SignedPusher(
+                git: repos.git, address: address, github: github, coAuthor: coAuthor()
+            ).push(fix, head: head, paths: paths, pr: pr, to: target)
         }
         return try await Pusher(git: repos.git, address: address)
             .push(fix, head: head, pr: pr, to: target, onMove: onMove)
     }
 
     // A line for the Event log, with each secret hidden.
-    fileprivate func event(_ text: String) {
+    func event(_ text: String) {
         eventLine(TokenMask.mask(text, token: nil))
     }
 }
@@ -453,6 +509,9 @@ private final class OutboxSend {
     // MARK: - The writes
 
     private func commit(_ index: Int, paths: [String], message: String) async throws(WriteStop) {
+        // An Apply plans its held commit as made, and the worktree never held it, so a damaged
+        // file is the only way here. Nothing is committed from the worktree for it.
+        if outbox.applying { throw .drop(.commitFailed) }
         try await mark(index, .sending)
         let made: RoundWrites.CommitResult
         do throws(FixCommitFailure) {
@@ -518,7 +577,8 @@ private final class OutboxSend {
         let result: PushResult
         do throws(PushRefusal) {
             result = try await parts.push(
-                fix, head: outbox.headSHA, paths: paths, signed: signed, pr: pr, target: target)
+                fix, head: outbox.headSHA, paths: paths, signed: signed, pr: pr, target: target,
+                onMove: outbox.applying ? .stop : .merge)
         } catch {
             // A quit stopped git or gh: the push stays sending, and the next run checks the
             // branch first.
@@ -528,6 +588,9 @@ private final class OutboxSend {
                 parts.event("Reviews: the push of \(pr.text) stopped. \(who) said: \(detail)")
             }
             if error.keepsOtherWrites {
+                // Every reply of an applying outbox says the change went, so nothing else goes.
+                // Apply rebuilds the change on the new head and tries again.
+                if outbox.applying { throw .drop(.pushFailed(error)) }
                 OutboxRules.dropFix(&outbox)
                 conflict = error
                 return try await parts.save(outbox, for: pr)
@@ -547,15 +610,12 @@ private final class OutboxSend {
         guard let thread = full.threads.first(where: { $0.thread.id == item })?.thread else {
             return try await mark(index, .done)
         }
-        guard let body = OutboxRules.body(of: outbox.posts[index], in: outbox) else {
-            return try await mark(index, .dropped)
-        }
-        if cutOff.contains(outbox.posts[index].id),
-            let found = OutboxRules.sentComment(
-                body, in: thread.comments, viewer: viewer, since: outbox.startedAt)
-        {
+        if let found = sent(index, in: thread.comments) {
             setComment(index, found.id)
             return try await mark(index, .done)
+        }
+        guard let body = OutboxRules.body(of: outbox.posts[index], in: outbox) else {
+            return try await mark(index, .dropped)
         }
         try await beforeWrite(index)
         let node = try await send(.replyToThread(thread: item, body: body), index)
@@ -591,15 +651,12 @@ private final class OutboxSend {
 
     private func comment(_ index: Int, item: NodeID, full: FullPR) async throws(WriteStop) {
         guard full.request(of: item) != nil else { return try await mark(index, .done) }
-        guard let body = OutboxRules.body(of: outbox.posts[index], in: outbox) else {
-            return try await mark(index, .dropped)
-        }
-        if cutOff.contains(outbox.posts[index].id),
-            let found = OutboxRules.sentComment(
-                body, in: full.comments, viewer: viewer, since: outbox.startedAt)
-        {
+        if let found = sent(index, in: full.comments) {
             setComment(index, found.id)
             return try await mark(index, .done)
+        }
+        guard let body = OutboxRules.body(of: outbox.posts[index], in: outbox) else {
+            return try await mark(index, .dropped)
         }
         guard let node = full.id else { throw .keep(stopped(.badAnswer)) }
         try await beforeWrite(index)
@@ -640,6 +697,21 @@ private final class OutboxSend {
     }
 
     // MARK: - The steps
+
+    // The comment of the viewer on GitHub that holds the write at the index, when a quit or an
+    // unknown answer cut it off: its text now or, from an earlier version, before the AI credit
+    // came out of it (OutboxRules.sentForms).
+    private func sent(_ index: Int, in comments: [PRComment]) -> PRComment? {
+        guard cutOff.contains(outbox.posts[index].id) else { return nil }
+        for body in OutboxRules.sentForms(of: outbox.posts[index], in: outbox) {
+            if let found = OutboxRules.sentComment(
+                body, in: comments, viewer: viewer, since: outbox.startedAt)
+            {
+                return found
+            }
+        }
+        return nil
+    }
 
     // A fresh read of the head of the PR for an own outbox, with the checks that stop the writes
     // (as freshRead). It gives the push target, or nil when the head branch is not a branch name.

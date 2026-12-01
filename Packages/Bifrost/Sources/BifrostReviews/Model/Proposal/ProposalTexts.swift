@@ -1,0 +1,216 @@
+// Every text of the Proposals panel (docs/behaviour/reviews.md, "The Proposals panel"), each as
+// one constant or function so a reword is one line. None of them names the provider, since other
+// providers may come. The row's texts live in RowText.
+import Foundation
+
+package enum ProposalTexts {
+    // MARK: - The panel
+
+    package static let title = "Proposals"
+    package static let footer = "Nothing is pushed or posted until you apply it."
+    package static let close = "Close"
+
+    // "<n> comments need you, and there's a proposal for each." when every comment has a proposal
+    // that's ready to apply, else "<n> comments need you.", with the singular for one comment.
+    package static func intro(comments: Int, allProposals: Bool) -> String {
+        if comments == 1 {
+            return allProposals
+                ? "1 comment needs you, and there's a proposal for it." : "1 comment needs you."
+        }
+        return allProposals
+            ? "\(comments) comments need you, and there's a proposal for each."
+            : "\(comments) comments need you."
+    }
+
+    package static func applyAll(_ count: Int) -> String { "Apply all \(count)" }
+
+    // MARK: - Tags
+
+    package static let workflowTag = "Workflow change"
+    package static let codeTag = "Code change"
+    package static let ticketTag = "Ticket"
+    package static let choiceTag = "Your call"
+    package static let replyTag = "Reply"
+    package static let questionTag = "Question"
+    package static let ciTag = "CI"
+
+    // MARK: - The place
+
+    // The place of a comment, then its author: "src/a.swift line 12 · Copilot".
+    package static func place(_ place: String, author: String) -> String {
+        "\(place) · \(author)"
+    }
+
+    // The place of a ticket edit: "PTF-0808, acceptance criteria".
+    package static func ticketPlace(key: String, field: TicketField) -> String {
+        "\(key), \(fieldName(field))"
+    }
+
+    package static func fieldName(_ field: TicketField) -> String {
+        switch field {
+        case .criteria: "acceptance criteria"
+        case .description: "description"
+        case .title: "title"
+        }
+    }
+
+    package static let viewOnGitHub = "View on GitHub"
+
+    // MARK: - The proposal line
+
+    // "Changes ready - 1 file, +5 −2." then a space and the session's line, when there is one.
+    // The sign before the removed count is U+2212, as the mockup has it.
+    package static func changesReady(_ stat: DiffStat, _ line: String?) -> String {
+        let files = stat.files == 1 ? "1 file" : "\(stat.files) files"
+        let ready = "Changes ready - \(files), +\(stat.added) \u{2212}\(stat.removed)."
+        guard let line else { return ready }
+        return ready + " " + line
+    }
+
+    // "The suggestion is to <what>.", where <what> is the session's line with one trailing full
+    // stop dropped, since the mode file asks for a lower-case verb phrase with its reason.
+    package static func suggestion(_ proposal: String) -> String {
+        let what = proposal.hasSuffix(".") ? String(proposal.dropLast()) : proposal
+        return "The suggestion is to \(what)."
+    }
+
+    package static let suggested = "Suggested"
+
+    // MARK: - The after line
+
+    package static let afterChange = "Apply pushes this change and resolves the thread."
+    package static let afterReply = "Apply posts this reply and resolves the thread."
+    package static let afterChoice =
+        "Picking one gets the change made or the reply written, ready for you to check."
+
+    package static func afterTicket(key: String, board: String) -> String {
+        "Apply updates \(key) in \(board), then replies and resolves the thread."
+    }
+
+    // A ticket card's line while the board's prepare job reads the field's texts.
+    package static func readingTicket(key: String, board: String) -> String {
+        "Reading \(key) from \(board), this can take a few minutes..."
+    }
+
+    // MARK: - Folds
+
+    package static let changeFold = "The change"
+    package static let replyFold = "The reply"
+
+    package static func ticketFold(_ field: TicketField) -> String {
+        switch field {
+        case .criteria: "The new acceptance criteria"
+        case .description: "The new description"
+        case .title: "The new title"
+        }
+    }
+
+    package static func commentFold(_ author: String) -> String { "\(author)'s comment" }
+
+    // MARK: - Buttons and boxes
+
+    package static let applyAndResolve = "Apply and resolve"
+    package static let askForChanges = "Ask for changes"
+    package static let handleIt = "I'll handle it"
+    package static let somethingElse = "Something else"
+    package static let send = "Send"
+    package static let cancel = "Cancel"
+    package static let redoIt = "Redo it"
+
+    package static let askPlaceholder = "What should change?"
+    package static let choicePlaceholder = "What would you like instead?"
+    package static let answerPlaceholder = "Your answer"
+
+    // MARK: - What a card is doing
+
+    package static let applying = "Applying - pushing changes and resolving..."
+    package static let reworking = "Reworking this one with your notes, it shouldn't take long."
+    package static let working = "Working on it, shouldn't take long..."
+
+    package static func pushed(_ commit: CommitID) -> String {
+        "Pushed \(commit.short), replied and resolved the thread."
+    }
+
+    package static func updated(_ key: String) -> String {
+        "Updated \(key), replied and resolved the thread."
+    }
+
+    package static let replied = "Replied and resolved the thread."
+
+    // MARK: - Why a card can't apply
+
+    package static let outOfDate =
+        "Someone pushed to the PR and this change doesn't apply cleanly any more."
+
+    package static func ticketOutOfDate(_ key: String) -> String {
+        "Someone changed \(key) since this was written."
+    }
+
+    package static let noWorkflowScope =
+        "Bifrost can't push workflow files without the workflow scope on your GitHub login - run "
+        + "gh auth refresh -h github.com -s workflow, then apply it."
+
+    package static let tooLarge =
+        "This change is too large to display in-panel, so it can't be applied from here."
+
+    // For a patch with a byte that isn't UTF-8, or a real U+FFFD, which HeldPatch.files refuses.
+    package static let cantDisplay =
+        "Bifrost can't show you one of the files in this fix, so 'Apply' is disabled. Ask for "
+        + "changes, or handle the comment yourself."
+
+    package static let turnOnTicketEdits =
+        "Turn on ticket edits in Settings to apply this from here."
+
+    package static func couldntRead(key: String, board: String) -> String {
+        "Bifrost couldn't read \(key) from \(board), so you'll need to handle this one yourself."
+    }
+
+    package static func couldntUpdate(_ key: String) -> String {
+        "Bifrost couldn't update \(key), check the Event log for details."
+    }
+
+    // MARK: - Asks with no proposal
+
+    package static let offLimits =
+        "This comment is off-limits for an auto-fix, you'll need to take over."
+    package static let unrelatedTicket =
+        "This would change a ticket unrelated to this PR, you'll need to handle this."
+
+    // MARK: - The CI card
+
+    // The place of the question about failed CI: the first 7 characters of the head.
+    package static func ciPlace(_ head: CommitID) -> String {
+        "Failed checks on \(head.short)"
+    }
+
+    // The failed jobs, at most five, then the count of the rest. nil with no names.
+    package static func ciFailed(_ names: [String]) -> String? {
+        guard !names.isEmpty else { return nil }
+        let shown = names.prefix(5).joined(separator: ", ")
+        let more = names.count - 5
+        return "Failed: " + shown + (more > 0 ? " and \(more) more" : "")
+    }
+
+    // MARK: - A held change Bifrost couldn't keep
+
+    // The row's reason when a round couldn't hold one of its changes, then why (the rule a path
+    // broke, or eventLogDetails for a git failure), which brings its own full stop.
+    package static func heldNotKept(_ reason: String) -> String {
+        "Bifrost was unable to save a fix for one of the comments, so you'll need to handle that "
+            + "comment yourself or try again: \(reason)"
+    }
+
+    package static let eventLogDetails = "The Event log has the details."
+
+    // The Event log line when Bifrost couldn't put the files of a round's changes back after it
+    // held them, with the first few paths.
+    package static func putBackFailedEvent(_ pr: PRKey, _ paths: [String]) -> String {
+        "Reviews: Bifrost couldn't undo a proposed fix in its clone of \(pr.text), so these files "
+            + "are still changed there: \(paths.prefix(3).joined(separator: ", "))."
+    }
+
+    // The Event log line when a round couldn't hold one of its changes, with git's reason.
+    package static func heldNotKeptEvent(_ pr: PRKey, _ reason: String) -> String {
+        "Reviews: Bifrost made a fix on \(pr.text) but was unable to save it: \(reason)"
+    }
+}

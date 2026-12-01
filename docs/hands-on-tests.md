@@ -694,8 +694,8 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   at the pointer with only the items that fit the row: Open on GitHub everywhere, Open session and
   Stop session while the PR has a session, Review (Try again on a failed row), Cancel review on a
   queued review, Pause on a new request, End pause now on a paused row and Remove on a row
-  that others approved. On a My PRs row it should show Open on GitHub, then Answer Claude while
-  Claude has questions, Handle now and Handle Copilot comments while those comments wait, Try
+  that others approved. On a My PRs row it should show Open on GitHub, then Review while proposals
+  or questions are pending, Handle now and Handle Copilot comments while those comments wait, Try
   again after a failed round, Cancel on a queued round and Stop session while a round runs; a PR
   from a fork should show Open on GitHub only. Does it look and behave like the other Bifrost
   menus? Cmd+click and a click on the PR number should open the PR on GitHub, and a plain click
@@ -734,7 +734,7 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   own input.json still work. Both reads and writes of another PR's folders are refused. Stop and
   delete the sessions afterwards. ([reviews R29](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] On a test PR of yours, have your second account leave a comment that Claude can't decide
-  alone, and let a round run. Answer Claude in the Answer panel. The Overview should show one
+  alone, and let a round run. Answer its card in the Proposals panel. The Overview should show one
   `<repo>-<number>-request` session for both rounds, and its chat should hold the first round,
   then your answer typed in as a second `/bifrost-resolve-comments` message. Leave the session
   idle for 10 minutes so Bifrost stops it, then have them leave another comment: the next round
@@ -840,10 +840,11 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   Retrying CI, and GitHub should show one re-run of the failed jobs. Keep failing it until the
   limits are used up (two fixes and one re-run for each pushed commit): the row should show Needs
   you with the text about the limits, and Claude's session shouldn't get a new turn. Open the
-  Answer panel: the "Failed checks on" block should name the head and the failed jobs. Answer it,
-  and one round should start; on a new failure choose "I'll fix CI myself", and no round should
-  start on that head. In Settings, turning on "Fix failing CI automatically" should ask first. Is
-  each text clear? ([reviews R39](ports/reviews/DELIBERATE-DIFFERENCES.md))
+  Proposals panel: the CI card should say "Failed checks on" with the head and name the failed
+  jobs. Type an answer and click Send, and one round should start; on a new failure click "I'll
+  handle it", and no round should start on that head. In Settings, turning on "Fix failing CI
+  automatically" should ask first. Is each text clear?
+  ([reviews R39](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] On a scratch PR of yours, push a change to its base branch that conflicts with the PR. After
   the next poll that sees GitHub's conflict, the row should show "Has conflicts" in amber, with a
   tip that names Resolve now, and it should keep its place in its status group (no red box).
@@ -891,19 +892,104 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   clear? ([reviews R24](ports/reviews/DELIBERATE-DIFFERENCES.md),
   [reviews R25](ports/reviews/DELIBERATE-DIFFERENCES.md),
   [reviews R26](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] Type in the Review panel's summary and comments, and in an answer of the Answer panel.
+- [ ] Type in the Review panel's summary and comments, and in an answer box of the Proposals panel.
   Typing, the arrows, selection, Cmd+A, copy, paste and Cmd+Z should work as in any Mac text field,
   Space should type a space rather than start dictation, and none of Bifrost's single-key shortcuts
   should fire while you type. Does it feel like a normal text field?
 - [ ] Open the Review panel on a test PR and type in the summary, then click the row's button
-  again: the panel should come forward with your text still there. Open the Answer panel on another
-  PR too, then turn Watch GitHub off: both panels should close.
+  again: the panel should come forward with your text still there. Open the Proposals panel on
+  another PR too, then turn Watch GitHub off: both panels should close.
   ([reviews R27](ports/reviews/DELIBERATE-DIFFERENCES.md))
-- [ ] When Claude asks a question on one of your test PRs, click the row (or choose Answer Claude):
-  the Answer panel should list the question with the reviewer's comment and View on GitHub. Answer
-  one question and tick "I'll handle this one myself" on another, then Send to Claude: one request
-  round should start with your answer, and the other comment should count as handled with no
-  round. Does the panel read clearly? ([reviews R26](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] When Claude asks two questions on one of your test PRs, click the row (or choose Review):
+  the Proposals panel should show a Question card for each, with the place, View on GitHub and the
+  reviewer's comment folded away. Type an answer on one and click Send, then click "I'll handle
+  it" on the other: one request round should start with your answer, and the other comment should
+  count as handled with no round. Does the panel read clearly?
+  ([reviews R26](ports/reviews/DELIBERATE-DIFFERENCES.md),
+  [reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On a test PR of yours that changes a file under `.github/workflows`, ask Copilot for a review
+  until it leaves a comment on a line of that file (asking it to pin an action to a version works
+  well), then let a round take it: Handle now, or Handle Copilot comments for a later Copilot
+  review. Watch the PR's `<repo>-<number>-request` session in the Overview while it works. It
+  should edit the workflow file with no yellow box, and the row shouldn't say "Claude stopped to
+  ask for approval ...", because a stop there would mean no session can ever hold a workflow
+  change. The row should then keep its red box and say "1 proposal pending", with nothing on the
+  branch yet. Click Review: the card should have the "Workflow change" tag in amber, the file and
+  line with "Copilot", "Changes ready - 1 file, ..." with the session's reason, the diff open under
+  "The change" and "Copilot's comment" folded away. With "Sign commits through GitHub" off, click
+  Apply and resolve. The card should show "Applying - pushing changes and resolving..." and then
+  "Pushed <commit>, replied and resolved the thread.", and the branch should get one unsigned
+  commit with your git identity holding only that file, with a "Fixed by" reply that names it and
+  the thread resolved. Do it again with the setting on: this time the commit should be GitHub's
+  own, marked Verified. ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On a card with a held change, click Ask for changes. A "What should change?" box should open
+  with Cancel and Send, and Send should stay off until you type something; Cancel should close it
+  and send nothing. Ask for something different and click Send. The card should say "Reworking
+  this one with your notes, it shouldn't take long.", one short round should run in the PR's
+  request session for that comment alone, even with "Handle comments on my PRs automatically" on,
+  and the card should come back with a new diff that follows your notes, with nothing pushed.
+  ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Let a round fix one comment of a test PR and hold a change for another. Once its fix is
+  pushed, Apply on the held change should push on top of the fix, with the diff the card showed.
+  Get a second held change, push a commit that only touches another file from a different
+  checkout, and click Apply and resolve: Bifrost should rebuild the change on the new head and push
+  it with the same diff, never as a merge or a force push. Get a third, push a commit that changes
+  the same lines and click Apply: nothing should be pushed or posted, and the card should say
+  "Someone pushed to the PR and this change doesn't apply cleanly any more." with Redo it and I'll
+  handle it. Click Redo it: the card should say "Reworking this one with your notes, it shouldn't
+  take long." and come back with a new diff made on the new head. Is the out-of-date text clear?
+  ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Ticket proposals use the board of the daily update, so do this in Bifrost Dev on your real
+  home, with a test ticket and a test PR whose title or branch name has the ticket's key in the
+  case the board writes it (a branch like `ptf-0808-preview` gives no key). Have your second
+  account ask on the PR for a change to the ticket's acceptance criteria, before you've picked a
+  Write tool for Acceptance criteria in Settings > Reviews > Ticket edits, and let a round run. The
+  card should have the "Ticket" tag, "<key>, acceptance criteria · <author>" and "Turn on ticket
+  edits in Settings to apply this from here." in amber, with no Apply. Pick the Write tool (click
+  the row's Find servers first if the picker only offers "No tool") and click Refresh in the
+  Reviews panel. Once Bifrost has read the field, "The new acceptance criteria" should show the
+  new text with the words it adds tinted green and the words it takes out struck through in red,
+  then "The reply", with "Apply updates <key> in <board>, then replies and resolves the thread."
+  under the buttons and nothing changed on the board yet. The mockup only marked the new words, so
+  does the red help you see the edit or make the text harder to read?
+  ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Click Apply and resolve on that ticket card. The field on the board should hold exactly the
+  new text the card showed, nothing else on the ticket should change, and the card should say
+  "Updated <key>, replied and resolved the thread." with the reply on the thread and the thread
+  resolved. Get a second ticket proposal and edit its field on the board yourself before you click
+  Apply: nothing should be written or posted, and the card should say "Someone changed <key> since
+  this was written." with Redo it, which should read the field again with no round and show the
+  edit made to your new text. ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] With a `gh` login that has no `workflow` scope (`gh auth refresh -h github.com
+  --remove-scopes workflow` takes it away), click Refresh in the Reviews panel so Bifrost reads the
+  scopes again, then let a round hold a workflow change. The card should keep its diff, with Apply
+  and resolve, Ask for changes and I'll handle it, and "Bifrost can't push workflow files without
+  the workflow scope on your GitHub login - run gh auth refresh -h github.com -s workflow, then
+  apply it." in amber where the line about what Apply does would go. Apply now should push
+  nothing and keep that line, and the row's tip should say the same once the panel's closed. Run
+  that command, then click Apply and resolve with no Refresh: Bifrost reads the scopes again and
+  should push the change. The mockup showed this card compact with no buttons, so is it clearer
+  with the diff and the buttons kept?
+  ([reviews R40](ports/reviews/DELIBERATE-DIFFERENCES.md),
+  [reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Look at the diff of a held change in the Proposals panel. Each hunk should start with git's
+  "@@ -12,6 +12,8 @@" line in the dim colour of the unchanged lines, followed by the name of the
+  function or section git finds there, if any. The mockup had none of these lines, so do they help
+  you place the change or just add noise? ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] On a My PRs row with proposals pending, the Review button should be green, the same green as
+  Approve on a To review row. Does it look right next to the row's amber text?
+- [ ] On a home where the old Answer panel was opened before, so Bifrost remembers its smaller
+  size or a saved layout holds it, open the Proposals panel for the first time in this build. It
+  should open at 780 by 560 points where the old panel was, wide enough for a diff line and a
+  card's buttons to sit on one line. Drag it to another size, close it and open it again, then
+  quit and start Bifrost and load that layout: it should keep the size you gave it each time.
+  ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] With a proposal card open, resolve its thread on GitHub by hand, then click Refresh in the
+  Reviews panel. The card should then only offer Apply and resolve, where it could apply before,
+  and I'll handle it, with no Ask for changes or Redo it, and a choice's options or an answer box
+  greyed out, since no round takes a resolved thread. Until that poll the card should still show
+  every button, because it only knows what the last poll saw. Is it clear why the buttons went?
+  ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
 - [ ] On a PR where you're a requested reviewer and Claude finds only small points, click Review.
   When the round ends, the notification should say "Claude suggests approving …, but found 1 minor
   point for you to check." (or similar), and the row should say "Approval recommended" and "Claude

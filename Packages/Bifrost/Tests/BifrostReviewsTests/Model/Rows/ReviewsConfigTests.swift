@@ -14,7 +14,7 @@ struct ReviewsConfigTests {
     @Test func theDefaultsAreTheDefaultsOfTheSettings() {
         let config = ReviewsConfig()
         #expect(!config.watch && config.autoFix && config.teamRequests && !config.signedCommits)
-        #expect(!config.resolveConflicts && !config.fixCI)
+        #expect(!config.resolveConflicts && !config.fixCI && !config.aiCoAuthor)
         #expect(config.rowFlash && config.notifications)
         #expect(config.maxSessions == 3)
         #expect(config.pause == .seconds(3600) && config.pollInterval == .seconds(120))

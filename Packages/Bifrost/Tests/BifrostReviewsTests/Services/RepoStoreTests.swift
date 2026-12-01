@@ -414,6 +414,55 @@ extension RepoStoreTests.Worktrees {
         #expect(await f.store.unknownChanges(pr) == [])
     }
 
+    // putBack puts a round's held files back to the head: a changed file comes back, a deleted one
+    // returns and a new one goes, while a file a person edited since the turn's record stays. One
+    // path that fails doesn't stop the rest and comes back for the Event log, and with no record,
+    // or a worktree off the head, nothing changes.
+    @Test func putBackRestoresOnlyTheRoundsHeldFiles() async throws {
+        let f = try RepoFixture()
+        defer { f.folder.remove() }
+        let name = try repo("owner-a/repo-a")
+        let head = try await f.source(
+            name, files: ["a.txt": "one\n", "b.txt": "two\n", "c.txt": "three\n"])
+        try await f.store.ensureClone(name)
+        let pr = try #require(PRKey(text: "owner-a/repo-a#7"))
+        let path = try await f.store.prepareWorktree(pr, head: head).path(percentEncoded: false)
+        func text(_ file: String) -> String? {
+            try? String(contentsOfFile: path + file, encoding: .utf8)
+        }
+        try "round\n".write(toFile: path + "a.txt", atomically: false, encoding: .utf8)
+        #expect(await f.store.putBack(pr, paths: ["a.txt"], to: head) == [])
+        #expect(text("a.txt") == "round\n")
+        try FileManager.default.removeItem(atPath: path + "b.txt")
+        try "round\n".write(toFile: path + "c.txt", atomically: false, encoding: .utf8)
+        try "new\n".write(toFile: path + "d.txt", atomically: false, encoding: .utf8)
+        try FileManager.default.createDirectory(
+            atPath: path + "locked", withIntermediateDirectories: true)
+        try "new\n".write(toFile: path + "locked/n.txt", atomically: false, encoding: .utf8)
+        await f.store.markLeftovers(pr)
+        // A person edits c.txt after the turn, and locked's folder can't lose its file.
+        try "person\n".write(toFile: path + "c.txt", atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o555], ofItemAtPath: path + "locked")
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: path + "locked")
+        }
+        let other = try #require(CommitID(String(repeating: "e", count: 40)))
+        #expect(await f.store.putBack(pr, paths: ["a.txt"], to: other) == [])
+        #expect(text("a.txt") == "round\n")
+        let failed = await f.store.putBack(
+            pr, paths: ["a.txt", "b.txt", "c.txt", "d.txt", "locked/n.txt"], to: head)
+        #expect(failed == ["locked/n.txt"])
+        #expect(text("a.txt") == "one\n" && text("b.txt") == "two\n")
+        #expect(text("c.txt") == "person\n" && text("d.txt") == nil)
+        #expect(await f.store.changedPaths(pr) == ["c.txt", "locked/n.txt"])
+        #expect(
+            ProposalTexts.putBackFailedEvent(pr, failed)
+                == "Reviews: Bifrost couldn't undo a proposed fix in its clone of "
+                + "owner-a/repo-a#7, so these files are still changed there: locked/n.txt.")
+    }
+
     // A reset after a round runs only when the worktree has no change that no round made: a
     // change of a person keeps the whole worktree, and with only known changes the reset runs.
     @Test func resetIfKnownKeepsTheChangesOfAPerson() async throws {

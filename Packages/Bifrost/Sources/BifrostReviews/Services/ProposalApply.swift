@@ -1,0 +1,617 @@
+// Apply and resolve (docs/behaviour/reviews.md, "The push and the writes"). The click on a card is
+// the user's consent, so an Apply needs Reviews on but not "Handle comments on my PRs
+// automatically", and it sends exactly what the card showed:
+// - A held change goes to GitHub as its held commit, a fast-forward from its base, or for signed
+//   commits through the same createCommitOnBranch a fix uses. When the PR head moved, the change
+//   is rebuilt on the new head and only goes when its patch comes out byte for byte the same
+//   (HeldChanges.rebuild), and its questions hold the rebuilt change before anything goes, so the
+//   card's diff is the one that's pushed. Anything else sends the card out of date, a held commit
+//   that's gone and a git failure on the way included. A change that touches a workflow file
+//   waits, before any read or git, while the gh login lacks the workflow scope.
+// - A held reply posts the session's text, which the card showed in full.
+// - A ticket edit goes to the board first, through its apply job, which reads the field again and
+//   writes the new text the card showed only while the field still holds the text it showed as
+//   now. Then the session's reply goes as a held reply's does. A job that fails posts nothing and
+//   leaves the card as it was, so the next Apply asks the board again, and that's safe even when
+//   the job wrote before it failed: a field that holds the new text already counts as written,
+//   with no second write (TicketJobArgs.alreadyWritten).
+// - The writes go through an applying outbox (Outbox.applying) and RoundWrites, so the rules for
+//   half-done writes hold: a write that may have gone is never sent twice, and a kept outbox goes
+//   on as it is, never planned again. One that stopped with a reason waits for the next Apply of
+//   its item or Try again, and one that a quit cut off goes on after the next poll
+//   (ReviewRounds.checkApplies).
+// - Each Apply runs in a task of ReviewRounds apart from the queue, one for each PR, and only
+//   while nothing else of the PR runs, so its push and its prune of held refs never meet a round's.
+import BifrostFoundation
+import Foundation
+
+// How the Apply of one item ended, for its card.
+package enum ApplyEnd: Sendable, Equatable {
+    // The writes went. pushed: the commit the "Fixed by" reply names, or nil with no push.
+    case done(pushed: CommitID?)
+    // The PR moved under the change, or its held commit is gone, so it needs redoing.
+    case outOfDate
+    // The change touches a workflow file and the gh login has no workflow scope.
+    case noWorkflowScope
+    // Something else of the PR runs, Reviews is off, or there's nothing to apply now.
+    case notNow
+    // The board's apply job failed, so nothing was posted and the card stays as it was.
+    case ticketFailed
+    // The writes stopped or never started, with the row's text of the reason.
+    case failed(String)
+}
+
+@MainActor
+final class ProposalApply {
+    // How an Apply stops before its writes.
+    private enum Stop: Error {
+        case end(ApplyEnd)
+        // The change doesn't go on the branch as the user saw it, or its commit is gone.
+        case outOfDate
+    }
+
+    // How one send of an applying outbox ended. moved: the branch moved under the push.
+    private enum Sent {
+        case ended(ApplyEnd)
+        case moved
+    }
+
+    private let store: ReviewsStore
+    private let github: GitHubClient
+    private let repos: RepoStore
+    private let writes: RoundWrites
+    // The board that ticket edits go to now, if there's one.
+    private let board: () -> (any TicketBoard)?
+    // The login of the user, from the last good poll.
+    private let viewer: () -> String?
+    private let now: () -> Date
+    // The setting "Sign commits through GitHub" now. The outbox keeps it.
+    private let signed: () -> Bool
+    private let lacksWorkflowScope: () -> Bool
+    // Read the gh login's scopes again, for a workflow change while they lack the workflow scope.
+    private let readScopes: () async -> Void
+    // A line for the user in the Event log.
+    private let eventLine: (String) -> Void
+    private let changed: () -> Void
+
+    init(
+        store: ReviewsStore, github: GitHubClient, repos: RepoStore, writes: RoundWrites,
+        board: @escaping () -> (any TicketBoard)?, viewer: @escaping () -> String?,
+        now: @escaping () -> Date, signed: @escaping () -> Bool,
+        lacksWorkflowScope: @escaping () -> Bool, readScopes: @escaping () async -> Void,
+        eventLine: @escaping (String) -> Void, changed: @escaping () -> Void
+    ) {
+        self.store = store
+        self.github = github
+        self.repos = repos
+        self.writes = writes
+        self.board = board
+        self.viewer = viewer
+        self.now = now
+        self.signed = signed
+        self.lacksWorkflowScope = lacksWorkflowScope
+        self.readScopes = readScopes
+        self.eventLine = eventLine
+        self.changed = changed
+    }
+
+    // Apply the proposal of the item, or go on with the kept applying outbox that holds it. The
+    // caller runs it only while nothing else of the PR runs (ReviewRounds.applyProposals).
+    func apply(_ pr: PRKey, item: NodeID) async -> ApplyEnd {
+        guard let prState = store.state.prs[pr] else { return .notNow }
+        if let outbox = prState.outbox {
+            guard outbox.applying, outbox.seen[item] != nil else { return .notNow }
+            switch await send(outbox, pr, kept: true) {
+            case .ended(let end): return end
+            case .moved: return await moved(Self.heldCommit(outbox), pr, tries: 1)
+            }
+        }
+        guard let question = prState.questions[item], question.answer == nil else {
+            return .notNow
+        }
+        if question.outOfDate { return .outOfDate }
+        switch question.ask {
+        case .change(let change):
+            // The user sent this change back from a card that shares it, so it never goes, even
+            // from a card the rework left alone.
+            if ProposalRules.sentBack(change.commit, in: prState) { return .notNow }
+            return await applyChange(change, pr, tries: 2)
+        case .reply(let text): return await applyReply(text, item: item, pr)
+        case .ticket(let edit): return await applyTicket(edit, item: item, pr)
+        case .question, .choices: return .notNow
+        }
+    }
+
+    // Go on with the PR's kept applying outbox, as it is. tries: the new Applies left when the
+    // branch moved under its push. Try again, a click, gets one, which rebuilds the change on the
+    // new head. After a poll there are none and the change goes out of date, since only a click
+    // plans an Apply again.
+    func resume(_ pr: PRKey, tries: Int = 0) async {
+        guard let outbox = store.state.prs[pr]?.outbox, outbox.applying else { return }
+        if case .moved = await send(outbox, pr, kept: true) {
+            _ = await moved(Self.heldCommit(outbox), pr, tries: tries)
+        }
+    }
+
+    // The items that an Apply of the item covers: every item of the kept outbox that holds it,
+    // every item that shares its held change, or the item alone.
+    func covered(_ pr: PRKey, item: NodeID) -> [NodeID] {
+        guard let prState = store.state.prs[pr] else { return [item] }
+        if let outbox = prState.outbox, outbox.applying, outbox.seen[item] != nil {
+            return Array(outbox.seen.keys)
+        }
+        if case .change(let change)? = prState.questions[item]?.ask {
+            let sharing = ProposalRules.sharing(change.commit, in: prState)
+            if sharing.contains(item) { return sharing }
+        }
+        return [item]
+    }
+
+    // MARK: - The kinds
+
+    // A held change, on the branch as it is now, with its "Fixed by" replies. tries: the pushes
+    // left when the branch moves under one.
+    private func applyChange(_ held: HeldChange, _ pr: PRKey, tries: Int) async -> ApplyEnd {
+        // The scopes the card went by can be old (they're read at a start, a Refresh or a turn-on),
+        // so they're read once more before Apply gives up on a workflow change.
+        if held.touchesWorkflow && lacksWorkflowScope() {
+            await readScopes()
+            if lacksWorkflowScope() { return await scopeRefused(pr) }
+        }
+        let outbox: Outbox
+        let change: HeldChange
+        do throws(Stop) {
+            guard await HeldChanges(git: repos.git).exists(held, pr: pr) else { throw .outOfDate }
+            let full = try await read(pr)
+            change = try await place(held, full: full, pr: pr)
+            let prState = store.state.prs[pr] ?? PRState()
+            let items = ProposalRules.sharing(change.commit, in: prState)
+            guard !items.isEmpty else { throw .end(.notNow) }
+            outbox = OutboxRules.planApply(
+                items: items, change: change, reply: nil, full: full,
+                seen: Self.seen(items, prState), startedAt: now(), signed: signed(),
+                sent: Self.sent(items, prState))
+            try await save(outbox, pr)
+        } catch {
+            if Task.isCancelled { return .notNow }
+            switch error {
+            case .end(let end): return end
+            case .outOfDate: return await outOfDate(held.commit, pr)
+            }
+        }
+        switch await send(outbox, pr, kept: false) {
+        case .ended(let end): return end
+        case .moved: return await moved(change.commit, pr, tries: tries - 1)
+        }
+    }
+
+    // A held reply, posted as the session wrote it.
+    private func applyReply(_ text: String, item: NodeID, _ pr: PRKey) async -> ApplyEnd {
+        let outbox: Outbox
+        do throws(Stop) {
+            let full = try await read(pr)
+            let prState = store.state.prs[pr] ?? PRState()
+            guard let question = prState.questions[item], question.answer == nil,
+                !question.outOfDate, question.ask == .reply(text)
+            else { throw .end(.notNow) }
+            outbox = OutboxRules.planApply(
+                items: [item], change: nil, reply: text, full: full,
+                seen: Self.seen([item], prState), startedAt: now(), signed: signed(),
+                sent: Self.sent([item], prState))
+            try await save(outbox, pr)
+        } catch {
+            if Task.isCancelled { return .notNow }
+            if case .end(let end) = error { return end }
+            return .outOfDate
+        }
+        switch await send(outbox, pr, kept: false) {
+        case .ended(let end): return end
+        case .moved: return .outOfDate
+        }
+    }
+
+    // A ticket edit, written through the board, then the session's reply. Only a field the board
+    // can edit now, with the texts the card showed, goes. The PR checks of the writes run before
+    // the job, since a ticket that's written can't be taken back: the reply has to be able to
+    // follow it. The job reads the field again and writes the new text only while it still holds
+    // the text the card showed as now. changed: someone changed the field since, so nothing is
+    // written and the card goes out of date. A job that fails (nil) posts nothing and leaves the
+    // card as it was.
+    private func applyTicket(_ edit: TicketEdit, item: NodeID, _ pr: PRKey) async -> ApplyEnd {
+        guard let board = board(), board.canEdit(edit.field), let texts = edit.texts else {
+            return .notNow
+        }
+        let full: FullPR
+        do throws(Stop) {
+            full = try await read(pr)
+            try check(full)
+        } catch {
+            if Task.isCancelled { return .notNow }
+            if case .end(let end) = error { return end }
+            return .outOfDate
+        }
+        // The read took a moment, so the card may have moved on.
+        guard let question = store.state.prs[pr]?.questions[item], question.answer == nil,
+            !question.outOfDate, question.ask == .ticket(edit)
+        else { return .notNow }
+        // A text stored before Bifrost took AI credit out of it loses it here.
+        let write = await board.apply(
+            key: edit.key, field: edit.field, expected: texts.current,
+            new: texts.withoutCredit.new)
+        switch write {
+        case nil: return Task.isCancelled ? .notNow : .ticketFailed
+        case .changed?: return await ticketOutOfDate(edit, item: item, pr)
+        case .written?: break
+        }
+        // The ticket is written, so the reply's outbox is saved and sent even after a stop, which
+        // keeps it for the next poll rather than asking the board again. Its times come from the
+        // question as the re-check found it, since the card can change while the job runs (an
+        // I'll handle it, for one), and the reply still has to go.
+        let outbox = OutboxRules.planApply(
+            items: [item], change: nil, reply: edit.reply, full: full,
+            seen: [item: question.seenUntil], startedAt: now(), signed: signed(),
+            sent: question.sentFrom.map { [item: $0] } ?? [:])
+        do throws(Stop) {
+            try await save(outbox, pr)
+        } catch {
+            if case .end(let end) = error { return end }
+            return .outOfDate
+        }
+        switch await send(outbox, pr, kept: false) {
+        case .ended(let end): return end
+        case .moved: return .outOfDate
+        }
+    }
+
+    // MARK: - The steps
+
+    // A fresh read before any git: an open PR that isn't a fork. RoundWrites checks the rest
+    // before each write.
+    private func read(_ pr: PRKey) async throws(Stop) -> FullPR {
+        let full: FullPR
+        do throws(GitHubError) {
+            full = try await RequestQueries.full(pr, client: github)
+        } catch {
+            if Task.isCancelled { throw .end(.notNow) }
+            event("Reviews: Bifrost couldn't read \(pr.text). \(error.message)")
+            throw .end(.failed(RoundFailure.readFailed(error).message(for: .request)))
+        }
+        guard full.state == .open else {
+            throw .end(.failed(RoundFailure.prClosed.message(for: .request)))
+        }
+        guard !full.isCrossRepository else {
+            throw .end(.failed(RoundFailure.fork.message(for: .request)))
+        }
+        return full
+    }
+
+    // The checks RoundWrites makes on its fresh read before the writes, for a ticket edit, whose
+    // board write comes before them: the user's PR, a read that isn't cut short, so a reply that
+    // went can't hide, and no draft review of the user, which the reply would go into.
+    private func check(_ full: FullPR) throws(Stop) {
+        guard let viewer = viewer() else { throw .end(.notNow) }
+        guard full.author.lowercased() == viewer.lowercased() else {
+            throw .end(.failed(RoundFailure.notYours.message(for: .request)))
+        }
+        guard !full.truncated else {
+            throw .end(.failed(RoundFailure.tooManyComments.message(for: .request)))
+        }
+        guard !full.viewerPending else {
+            throw .end(.failed(RoundFailure.ownPending.message(for: .request)))
+        }
+    }
+
+    // The held change on the branch as GitHub has it now. A branch still at the base takes it as
+    // it is, and so does one that has the held commit already, or with signed commits GitHub's
+    // commit of it (the push of an earlier Apply whose writes stopped after it), where the push
+    // finds it and sends nothing. A branch with new commits on the base takes it rebuilt, but only
+    // when the patch comes out the same, and its questions hold the rebuilt change first.
+    // Anything else is out of date, and so is a git failure on the way, since a held commit that
+    // git lost can't go anywhere. A change that's going takes the message Bifrost commits now
+    // (RoundWrites.commitMessage), so one held before AI credit came out of it goes without.
+    private func place(_ held: HeldChange, full: FullPR, pr: PRKey) async throws(Stop)
+        -> HeldChange
+    {
+        guard let target = PushTarget(full) else {
+            throw .end(.failed(RoundFailure.pushFailed(.target).message(for: .request)))
+        }
+        let pusher = Pusher(git: repos.git, address: repos.address(of: pr.repo))
+        let remote: CommitID
+        do throws(PushRefusal) {
+            remote = try await pusher.fetchBranch(target.branch, pr: pr)
+        } catch {
+            if Task.isCancelled { throw .end(.notNow) }
+            if let detail = error.detail {
+                event("Reviews: the push of \(pr.text) stopped. git said: \(detail)")
+            }
+            throw .end(.failed(RoundFailure.pushFailed(error).message(for: .request)))
+        }
+        let message = writes.commitMessage(held.message)
+        let rebuilt: Rebuilt
+        do {
+            if remote == held.base {
+                guard message != held.message else { return held }
+                rebuilt = .same(
+                    try await HeldChanges(git: repos.git).reword(held, message: message, pr: pr))
+            } else {
+                if try await pusher.isAncestor(held.commit, of: remote, pr: pr) { return held }
+                guard try await pusher.isAncestor(held.base, of: remote, pr: pr) else {
+                    throw Stop.outOfDate
+                }
+                // Only a signed push can find GitHub's commit, so an unsigned one rebuilds.
+                if signed(), try await Self.landed(held, on: remote, pusher, pr) { return held }
+                rebuilt = try await HeldChanges(git: repos.git).rebuild(
+                    held, onto: remote, pr: pr, message: message)
+            }
+        } catch {
+            throw .outOfDate
+        }
+        guard case .same(let change) = rebuilt else { throw .outOfDate }
+        guard await replace(held.commit, with: change, pr) else {
+            throw .end(.failed(RoundFailure.notSaved.message(for: .request)))
+        }
+        return change
+    }
+
+    // Save the applying outbox while the PR has none. Nothing goes when the save fails, and the
+    // outbox leaves the state again.
+    private func save(_ outbox: Outbox, _ pr: PRKey) async throws(Stop) {
+        let saved = await store.update { state in
+            guard state.prs[pr] != nil, state.prs[pr]?.outbox == nil else { return }
+            state.prs[pr]?.outbox = outbox
+        }
+        guard saved, store.state.prs[pr]?.outbox == outbox else {
+            store.change { state in
+                if state.prs[pr]?.outbox == outbox { state.prs[pr]?.outbox = nil }
+            }
+            throw .end(.failed(RoundFailure.notSaved.message(for: .request)))
+        }
+        changed()
+    }
+
+    // Send the applying outbox. RoundWrites settles its end: the proposals that went leave the
+    // questions, their held refs go, and a drop keeps the others' proposals. kept: the outbox is
+    // in the state already. One that stopped with a reason loses the row's reason first, since
+    // the click goes on with it, and RoundWrites clears its mark.
+    private func send(_ outbox: Outbox, _ pr: PRKey, kept: Bool) async -> Sent {
+        if kept && outbox.stopped {
+            await store.update { $0.prs[pr]?.lastError = nil }
+            changed()
+        }
+        let final: Outbox
+        do throws(RoundFailure) {
+            final = try await writes.run(outbox, for: pr)
+        } catch {
+            if Task.isCancelled { return .ended(.notNow) }
+            changed()
+            switch error {
+            case .pushFailed(.moved), .pushFailed(.rewritten): return .moved
+            case .pushFailed(.workflowScope): return .ended(await scopeRefused(pr))
+            default:
+                let text = error.message(for: .request)
+                // An outbox that stays is marked stopped (RoundWrites) and waits for Try again or
+                // the next Apply of its item, and the row says why.
+                if store.state.prs[pr]?.outbox?.applying == true {
+                    await store.update { $0.prs[pr]?.lastError = text }
+                    changed()
+                }
+                return .ended(.failed(text))
+            }
+        }
+        // A scope refusal of an earlier Apply has its answer now.
+        if store.state.prs[pr]?.lastError == ProposalTexts.noWorkflowScope {
+            await store.update { $0.prs[pr]?.lastError = nil }
+        }
+        changed()
+        return .ended(.done(pushed: OutboxRules.fixCommit(final)))
+    }
+
+    // A workflow change that the gh login can't push: the card says so while the panel is open,
+    // and the row keeps the same text as its tip after that, until an Apply goes.
+    private func scopeRefused(_ pr: PRKey) async -> ApplyEnd {
+        await store.update { $0.prs[pr]?.lastError = ProposalTexts.noWorkflowScope }
+        changed()
+        return .noWorkflowScope
+    }
+
+    // The branch moved under the push of the held commit. While tries are left, a new Apply of
+    // the change rebuilds it on the new head, else it goes out of date.
+    private func moved(_ commit: CommitID?, _ pr: PRKey, tries: Int) async -> ApplyEnd {
+        guard let commit else { return .outOfDate }
+        var change: HeldChange?
+        for question in (store.state.prs[pr]?.questions ?? [:]).values
+        where question.answer == nil && !question.outOfDate {
+            if case .change(let held) = question.ask, held.commit == commit { change = held }
+        }
+        guard tries > 0, let change else { return await outOfDate(commit, pr) }
+        return await applyChange(change, pr, tries: tries)
+    }
+
+    // Every question that holds the old held commit takes the rebuilt change, so the card shows
+    // the patch that goes. The result is false when the save failed.
+    private func replace(_ old: CommitID, with new: HeldChange, _ pr: PRKey) async -> Bool {
+        let saved = await store.update { state in
+            guard var questions = state.prs[pr]?.questions else { return }
+            for (id, question) in questions {
+                if case .change(let change) = question.ask, change.commit == old {
+                    questions[id]?.ask = .change(new)
+                }
+            }
+            state.prs[pr]?.questions = questions
+        }
+        changed()
+        return saved
+    }
+
+    // Every question that holds the held commit goes out of date, so its card offers Redo it.
+    private func outOfDate(_ commit: CommitID, _ pr: PRKey) async -> ApplyEnd {
+        await store.update { state in
+            guard var questions = state.prs[pr]?.questions else { return }
+            for (id, question) in questions {
+                if case .change(let change) = question.ask, change.commit == commit {
+                    questions[id]?.outOfDate = true
+                }
+            }
+            state.prs[pr]?.questions = questions
+            state.prs[pr]?.dropStaleScopeReason()
+        }
+        changed()
+        return .outOfDate
+    }
+
+    // The ticket field changed since the card read it: the question goes out of date while it
+    // still holds the same edit, so its card offers Redo it.
+    private func ticketOutOfDate(_ edit: TicketEdit, item: NodeID, _ pr: PRKey) async
+        -> ApplyEnd
+    {
+        await store.update { state in
+            guard state.prs[pr]?.questions[item]?.ask == .ticket(edit) else { return }
+            state.prs[pr]?.questions[item]?.outOfDate = true
+        }
+        changed()
+        return .outOfDate
+    }
+
+    // A line for the Event log, with each secret hidden.
+    private func event(_ text: String) {
+        eventLine(TokenMask.mask(text, token: nil))
+    }
+
+    // The newest GitHub time of each item's comments when its round read them.
+    private static func seen(_ items: [NodeID], _ prState: PRState) -> [NodeID: Date] {
+        var times: [NodeID: Date] = [:]
+        for item in items { times[item] = prState.questions[item]?.seenUntil }
+        return times
+    }
+
+    // True when GitHub's signed commit of the held change is on the branch: a child of its base,
+    // among the newest commits, with its exact tree, as SignedPusher finds it. The push then finds
+    // it too and sends nothing, so the replies of an Apply that stopped after its push still go.
+    private static func landed(
+        _ held: HeldChange, on remote: CommitID, _ pusher: Pusher, _ pr: PRKey
+    ) async throws(PushRefusal) -> Bool {
+        let tree = try await pusher.object(held.commit, pr: pr).tree
+        for ids in try await pusher.newest(remote, pr: pr) where ids.count == 2 {
+            if ids[1] == held.base, try await pusher.object(ids[0], pr: pr).tree == tree {
+                return true
+            }
+        }
+        return false
+    }
+
+    // The start of an earlier Apply whose answer to the item may be on GitHub, for each item that
+    // has one (Question.sentFrom).
+    private static func sent(_ items: [NodeID], _ prState: PRState) -> [NodeID: Date] {
+        var times: [NodeID: Date] = [:]
+        for item in items { times[item] = prState.questions[item]?.sentFrom }
+        return times
+    }
+
+    // The held commit of an applying outbox, or nil for a held reply.
+    private static func heldCommit(_ outbox: Outbox) -> CommitID? {
+        for post in outbox.posts {
+            if case .commit(_, _, let commit?) = post.write { return commit }
+        }
+        return nil
+    }
+}
+
+extension ReviewRounds {
+    // Apply the items' proposals in the order given (the panel gives card order), in one task of
+    // ReviewRounds for the PR, apart from the queue. The result has an end for each item, and for
+    // each other item an Apply covered with it, such as the second item of a shared change. All
+    // are notNow unless Reviews is on (a poll came, and no stop), nothing else of the PR runs (no
+    // round, job, own request, other Apply, drop, discard or Remove all clones) and the PR has no
+    // outbox, or only a kept applying one whose items are all among these. While it runs, no
+    // round, own request or drop of the PR starts. The job check covers a round's last steps too,
+    // after its round clears, where it moves and prunes its held changes.
+    package func applyProposals(_ pr: PRKey, items: [NodeID]) async -> [NodeID: ApplyEnd] {
+        let notNow = Dictionary(items.map { ($0, ApplyEnd.notNow) }) { first, _ in first }
+        let proposals = proposals
+        let covered = Set(items.flatMap { proposals.covered(pr, item: $0) })
+        guard !items.isEmpty, mayApply(pr, items: covered) else { return notNow }
+        let ends = await startApply(pr, items: covered) {
+            var ends: [NodeID: ApplyEnd] = [:]
+            for item in items where ends[item] == nil {
+                if Task.isCancelled { break }
+                let group = proposals.covered(pr, item: item)
+                let end = await proposals.apply(pr, item: item)
+                for each in group + [item] { ends[each] = end }
+            }
+            return ends
+        }.value
+        return notNow.merging(ends) { _, end in end }
+    }
+
+    // The items that an Apply of the PR covers while it runs, for the cards. A stored outbox
+    // alone never counts, so no card spins after a quit.
+    package func applying(_ pr: PRKey) -> Set<NodeID> {
+        applyItems[pr] ?? []
+    }
+
+    // After a poll: the kept applying outbox of each PR of the user goes on when a quit or Watch
+    // GitHub off cut it off. One that stopped with a reason (Outbox.stopped) waits for the next
+    // Apply of its item or Try again, so a write that may have gone is never sent again by
+    // itself.
+    func checkApplies(_ poll: PollAnswer) {
+        for pr in poll.mine.map(\.key) {
+            guard let outbox = store.state.prs[pr]?.outbox, outbox.applying, !outbox.stopped
+            else { continue }
+            let items = Set(outbox.seen.keys)
+            guard mayApply(pr, items: items) else { continue }
+            let proposals = proposals
+            startApply(pr, items: items) {
+                await proposals.resume(pr)
+                return [:]
+            }
+        }
+    }
+
+    // Try again on a PR with a kept applying outbox: the rest of its writes go through an Apply
+    // in its task, as they are, with one rebuild of the change when the branch moved under its
+    // push. The result is false when there's no such outbox or the Apply can't start now, so the
+    // caller takes its usual path, whose round sends the rest first once it can.
+    func tryApplyAgain(_ pr: PRKey) -> Bool {
+        guard let outbox = store.state.prs[pr]?.outbox, outbox.applying else { return false }
+        let items = Set(outbox.seen.keys)
+        guard mayApply(pr, items: items) else { return false }
+        let proposals = proposals
+        startApply(pr, items: items) {
+            await proposals.resume(pr, tries: 1)
+            return [:]
+        }
+        return true
+    }
+
+    // True when an Apply of the items can start on the PR now (applyProposals).
+    func mayApply(_ pr: PRKey, items: Set<NodeID>) -> Bool {
+        guard !stopped, !removing, answer() != nil, applies[pr] == nil, ownRuns[pr] == nil,
+            drops[pr] == nil, discards[pr] == nil, queue.runningJob(of: pr) == nil,
+            let prState = store.state.prs[pr], prState.round == nil
+        else { return false }
+        guard let outbox = prState.outbox else { return true }
+        return outbox.applying && !outbox.seen.isEmpty
+            && Set(outbox.seen.keys).isSubset(of: items)
+    }
+
+    // Start an Apply of the PR in its task, with the items it covers. Its end leaves applies and
+    // wakes the queue, so a job of the PR that waited can start.
+    @discardableResult
+    private func startApply(
+        _ pr: PRKey, items: Set<NodeID>,
+        _ body: @escaping @MainActor () async -> [NodeID: ApplyEnd]
+    ) -> Task<[NodeID: ApplyEnd], Never> {
+        let task = Task {
+            let ends = await body()
+            applies[pr] = nil
+            applyItems[pr] = nil
+            changed()
+            queue.wake()
+            return ends
+        }
+        applies[pr] = task
+        applyItems[pr] = items
+        changed()
+        return task
+    }
+}

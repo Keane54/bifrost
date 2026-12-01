@@ -151,7 +151,7 @@ package enum RunResult {
     // Check the output of a good run against its input. Each area of the input shows exactly
     // once. The result holds only the known fields.
     package static func check(_ output: Data, input: RunInput) -> Result<DailyResult, RunFailure> {
-        guard let text = extract(output),
+        guard let text = extract(output, between: begin, and: end),
             let value = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)),
             let fields = value.object, fields["version"]?.wholeNumber == version
         else { return .failure(.badResult) }
@@ -185,8 +185,8 @@ package enum RunResult {
 
     // The text between the last line that is only the begin marker and the next line that is
     // only the end marker, in the result of a reply that is not an error. nil when a part is
-    // missing.
-    static func extract(_ output: Data) -> String? {
+    // missing. The ticket jobs use it with their own markers.
+    static func extract(_ output: Data, between begin: String, and end: String) -> String? {
         guard let reply = reply(output), reply.isError == false, let result = reply.result else {
             return nil
         }

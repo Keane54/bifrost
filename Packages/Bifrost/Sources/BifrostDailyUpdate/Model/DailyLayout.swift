@@ -17,6 +17,10 @@ package struct DailyLayout: Sendable, Equatable {
     package var exportFile: URL { file("settings.json") }
     // The files of the runs.
     package var runsFolder: URL { folder.appendingPathComponent("runs", isDirectory: true) }
+    // The folders of the ticket jobs of Reviews, which use the board of the Daily update.
+    package var ticketJobsFolder: URL {
+        folder.appendingPathComponent("ticket-jobs", isDirectory: true)
+    }
     // The lock file: the copy of Bifrost that holds the lock owns the state.
     package var lockFile: URL { file(".lock") }
 

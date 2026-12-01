@@ -277,9 +277,9 @@ package enum ReviewResult {
     // The summary: a text of at most maxSummary, with no control character or character that
     // changes the direction of the text, other than a line break or a tab. It goes to GitHub as
     // the body of the review, or into the Review panel as a finding. A text with only white space
-    // is no summary.
+    // is no summary. The session's AI credit goes first (Attribution), as for a body.
     private static func summaryOf(_ value: JSONValue?) throws(ResultRefusal) -> String {
-        guard let summary = value?.string else {
+        guard let summary = value?.string.map({ Attribution.strip($0) }) else {
             throw ResultRefusal("the summary field is not text")
         }
         guard summary.utf16.count <= maxSummary else {
@@ -380,11 +380,12 @@ package enum ReviewResult {
         return FindingPlace(path: path, line: line, side: side, startLine: start)
     }
 
-    // The body of a comment or a finding: a text that is not empty, of at most maxCommentBody.
+    // The body of a comment or a finding: a text that is not empty, of at most maxCommentBody,
+    // with the session's AI credit taken out first (Attribution).
     private static func bodyOf(_ value: JSONValue?, item: String) throws(ResultRefusal)
         -> String
     {
-        guard let body = value?.string else {
+        guard let body = value?.string.map({ Attribution.strip($0) }) else {
             throw ResultRefusal("the body of \(item) is not text")
         }
         guard !body.trimmed().isEmpty else {

@@ -267,7 +267,8 @@ This example asks Bifrost to commit two files:
     characters. It has no tab, no other control character and no character that changes the
     direction of the text. Never write `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`,
     `[actions skip]` or `skip-checks: true` in it: CI must run on GitHub after the push. Never
-    write a secret, a token, a key or a password in it.
+    write a secret, a token, a key or a password in it. Write no AI attribution in it: no
+    co-author trailer and no "Generated with" line. Bifrost handles that.
   - `paths`: from 1 to 200 paths. List each file that the change changed and that is now
     different from `headSha`, also a new file and a deleted file. Each path is relative to the
     current folder, with `/` between its parts, for example `src/cache.ts`. Write no `./`, no `..`

@@ -81,6 +81,29 @@ struct ReviewQueueTests {
         #expect(queue.waiting.isEmpty)
     }
 
+    // A second add keeps the waiting job and its trigger, so a click that needs its own shape
+    // gives the waiting job a new trigger instead, but only where its rule lets it.
+    @Test func aWaitingJobTakesANewTriggerOnlyWhereItMay() throws {
+        let queue = ReviewQueue(maxSessions: 1) { _ in }
+        queue.isReady = { _ in false }
+        let at = Date(timeIntervalSince1970: 10)
+        let automatic = QueuedJob(pr: try pr(1), kind: .request, since: at, trigger: .newWork)
+        let clicked = QueuedJob(pr: try pr(2), kind: .request, since: at, trigger: .handleNow)
+        let answered = QueuedJob(pr: try pr(3), kind: .request, since: at, trigger: .answer)
+        for job in [automatic, clicked, answered] {
+            queue.add(job)
+            queue.add(QueuedJob(pr: job.pr, kind: .request, since: at + 5, trigger: .rework))
+            queue.retrigger(job.pr, kind: .request, to: .rework) {
+                $0 == .newWork || $0 == .answer
+            }
+        }
+        #expect(queue.waitingTrigger(of: try pr(1), kind: .request) == .rework)
+        #expect(queue.waitingTrigger(of: try pr(2), kind: .request) == .handleNow)
+        #expect(queue.waitingTrigger(of: try pr(3), kind: .request) == .rework)
+        #expect(queue.waitingTrigger(of: try pr(1), kind: .review) == nil)
+        queue.stop()
+    }
+
     // A round that ends while its session waits for the user (Needs you) frees its slot, so the
     // next job starts. The queue counts rounds, not sessions.
     @Test func aSessionThatWaitsUsesNoSlot() async throws {

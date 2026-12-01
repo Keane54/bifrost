@@ -695,6 +695,18 @@ extension CIRoundTests.Rounds {
         await f.end()
     }
 
+    // With "Add an AI co-author line to commits" on, the fix carries one trailer for the model of
+    // request sessions after its message (docs/behaviour/reviews.md, "AI credit").
+    @Test func theFixNamesTheCoAuthorWithTheSettingOn() async throws {
+        let f = try await CIFixture(
+            config: ReviewsConfig(fixCI: true, aiCoAuthor: true, requestModel: .haiku))
+        let made = try await f.fixedRound()
+        #expect(
+            try await f.object(made).message.trimmed()
+                == "fix: correct line eleven\n\n" + CoAuthor(.haiku).trailer)
+        await f.end()
+    }
+
     // Claude asks for a re-run: Bifrost re-runs the failed jobs of each workflow run one time,
     // in the order of the run IDs, with the gap between two writes. The re-run counts, and the
     // row shows Retrying CI.
@@ -789,10 +801,10 @@ extension CIRoundTests.Rounds {
 
     // MARK: - The questions
 
-    // Claude asks the user: the question goes to the Answer panel with the head and the names of
+    // Claude asks the user: the question goes to the Proposals panel with the head and the names of
     // the failed jobs, the row needs the user, one notification goes out, and the copy goes back
     // to the head.
-    @Test func needsYouPutsTheQuestionInTheAnswerPanel() async throws {
+    @Test func needsYouPutsTheQuestionInTheProposalsPanel() async throws {
         let f = try await CIFixture()
         let round = try f.pollNow()
         await f.sessionWorks()
@@ -804,7 +816,7 @@ extension CIRoundTests.Rounds {
         #expect(open.question.head == f.head && open.question.jobs == ["test"])
         #expect(open.failedJobs == ["test"])
         #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
-        #expect(f.claude == .needsYou(comments: 0, ci: true))
+        #expect(f.claude == .proposals(proposals: 0, questions: 1))
         #expect(Rows.mine(f.poll, f.store.state, f.config).first?.questions == 1)
         #expect(try await f.branch() == f.head && f.polls.values.isEmpty)
         #expect(await f.worktreeHead() == f.head)
@@ -1301,7 +1313,7 @@ extension CIRoundTests.Writes {
         #expect(question.head == f.head && !question.byClaude && question.answer == nil)
         #expect(f.mark?.retrying == nil && f.mark?.retries == 1)
         #expect(f.store.state.prs[f.pr]?.round == nil && f.store.state.queue.isEmpty)
-        #expect(f.reruns.isEmpty && f.claude == .needsYou(comments: 0, ci: true))
+        #expect(f.reruns.isEmpty && f.claude == .proposals(proposals: 0, questions: 1))
         f.rounds.afterPoll(f.poll)
         #expect(f.rounds.queue.task(of: f.pr) == nil)
         await f.end()

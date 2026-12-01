@@ -186,7 +186,9 @@ private final class RequestFixture {
 
     // A quit and a new start of Bifrost on the same state.
     // freshRepoStore: the new start has a new RepoStore, so it has no record of the worktree.
-    func restart(freshRepoStore: Bool = false) async throws {
+    // beforeFirstPoll: the start comes before the first poll, as in the app, so no job is ready
+    // until the poll's answer arrives right after it.
+    func restart(freshRepoStore: Bool = false, beforeFirstPoll: Bool = false) async throws {
         rounds.stop()
         await rounds.waitForEnd()
         let fresh = freshRepoStore ? restartedRepoStore() : nil
@@ -195,7 +197,12 @@ private final class RequestFixture {
             home: home, config: config, answer: answer, notices: notices,
             polls: polls, events: events, prompts: prompts, clock: clock, wall: wall,
             repoStore: fresh)
+        if beforeFirstPoll { rounds.answer = { nil } }
         rounds.start()
+        guard beforeFirstPoll else { return }
+        let answer = answer
+        rounds.answer = { answer }
+        rounds.queue.wake()
     }
 
     // Let the time pass: the wall time and the clock of the rounds move together.
@@ -213,14 +220,15 @@ private final class RequestFixture {
 
     // The first page of the full read: the open PR of the author (the user) at the head.
     static func context(
-        head: CommitID, state: String = "OPEN", author: String = Rows.viewer, fork: Bool = false
+        head: CommitID, state: String = "OPEN", author: String = Rows.viewer, fork: Bool = false,
+        title: String = "Add the cache"
     ) -> Data {
         ReviewData.json([
             "data": [
                 "repository": [
                     "pullRequest": [
                         "id": "PR_kwDOrepo7", "url": "https://github.com/Owner-A/Repo-A/pull/7",
-                        "title": "Add the cache", "body": "The body.", "state": .string(state),
+                        "title": .string(title), "body": "The body.", "state": .string(state),
                         "author": ["login": .string(author)], "isCrossRepository": .bool(fork),
                         "baseRefName": "main", "headRefName": "feat",
                         "headRefOid": .string(head.hex), "updatedAt": "2026-11-10T11:30:00Z",
@@ -237,22 +245,27 @@ private final class RequestFixture {
 
     // The threads of a member on line 12 of src/a.swift. cut: GitHub has more threads, but gives
     // no cursor for them.
-    static func threads(_ ids: [String], cut: Bool = false) -> Data {
-        let time = Self.threadTime.formatted(.iso8601)
-        let nodes: [JSONValue] = ids.map { id in
+    // replyAt: each thread also has a later reply of the member at that time.
+    static func threads(_ ids: [String], cut: Bool = false, replyAt: Date? = nil) -> Data {
+        func comment(_ id: String, _ anchor: String, _ body: String, _ at: Date) -> JSONValue {
             [
+                "id": .string(id), "databaseId": 1,
+                "author": ["login": "user-b", "__typename": "User"],
+                "authorAssociation": "MEMBER", "body": .string(body),
+                "createdAt": .string(at.formatted(.iso8601)), "diffHunk": "@@ -10,3 +10,3 @@",
+                "url": .string("https://github.com/Owner-A/Repo-A/pull/7#\(anchor)"),
+            ]
+        }
+        let nodes: [JSONValue] = ids.map { id in
+            var comments = [comment(id + "c", id, "Fix this.", Self.threadTime)]
+            if let replyAt {
+                comments.append(comment(id + "r", id + "r", "Still not right.", replyAt))
+            }
+            return [
                 "id": .string(id), "isResolved": false, "isOutdated": false,
                 "path": "src/a.swift", "line": 12, "viewerCanReply": true,
                 "comments": [
-                    "nodes": [
-                        [
-                            "id": .string(id + "c"), "databaseId": 1,
-                            "author": ["login": "user-b", "__typename": "User"],
-                            "authorAssociation": "MEMBER", "body": "Fix this.",
-                            "createdAt": .string(time), "diffHunk": "@@ -10,3 +10,3 @@",
-                            "url": .string("https://github.com/Owner-A/Repo-A/pull/7#\(id)"),
-                        ]
-                    ],
+                    "nodes": .array(comments),
                     "pageInfo": ["hasNextPage": false, "endCursor": .null],
                 ],
             ]
@@ -488,12 +501,18 @@ private final class RequestFixture {
     }
 
     // A turn of the person in the session: the row works, the session changes the files (work),
-    // and the row is idle again. Bifrost takes the idle row as the end of a turn and checks for an
-    // own request, so this also waits until the follow of the rows has seen the idle row and that
-    // check has ended. A click or a poll straight after would race the check otherwise.
+    // and the row is idle again.
     func personTurn(_ work: () throws -> Void) async throws {
         await show(.busy)
         try work()
+        try await personDone()
+    }
+
+    // The person is done, so the row is idle again. Bifrost takes the idle row as the end of a
+    // turn and checks for an own request, so this also waits until the follow of the rows has
+    // seen the idle row and that check has ended. A click or a poll straight after would race the
+    // check otherwise.
+    func personDone() async throws {
         await show(.idle)
         let row = try #require(deps.row(Self.id))
         await waitUntil { self.rounds.sessions.sawFree(row) }
@@ -576,6 +595,101 @@ private final class RequestFixture {
             Self.context(head: try await branch()))
     }
 
+    // MARK: - Proposals
+
+    static let summary = "The reviewer wants the CI jobs to be read-only."
+    static let line = "It's accurate, the jobs never write."
+    static let workflow = ".github/workflows/ci.yml"
+
+    // A needs-you item with a proposal of the kind.
+    static func proposal(_ id: String, _ kind: String, _ value: JSONValue) -> JSONValue {
+        [
+            "id": .string(id), "outcome": "needs-you", "summary": .string(summary),
+            "proposal": .string(line), kind: value,
+        ]
+    }
+
+    // A held change of the paths.
+    static func change(_ paths: [String]) -> JSONValue {
+        ["message": "ci: read-only jobs", "paths": .array(paths.map(JSONValue.string))]
+    }
+
+    // The session writes the file at the path of the worktree, with its folders.
+    func write(_ path: String, _ text: String) throws {
+        let file = worktree + "/" + path
+        try FileManager.default.createDirectory(
+            atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try text.write(toFile: file, atomically: false, encoding: .utf8)
+    }
+
+    // The output of plain git in the clone, with no white space at its ends.
+    func cloneGit(_ args: [String]) async -> String {
+        let clone = repos.layout.clone(pr.repo).plainPath
+        let result = await ProcessRunner().run(
+            Command(
+                testGit, ["-C", clone] + args, environment: repos.env, timeout: .seconds(30)))
+        return result.stdout.trimmed()
+    }
+
+    // The held refs of PR 7 in the clone, by name.
+    func heldRefs() async -> [String] {
+        let listed = await cloneGit(
+            ["for-each-ref", "--format=%(refname)", HeldRef.prefix(pr.number)])
+        return listed.split(separator: "\n").map(String.init)
+    }
+
+    // The held change of the item's question, or nil.
+    func held(_ item: String) throws -> HeldChange? {
+        guard case .change(let held)? = store.state.prs[pr]?.questions[try node(item)]?.ask
+        else { return nil }
+        return held
+    }
+
+    // A first round leaves a held workflow change on PRRT_1 and ends with no push. The result is
+    // the held change.
+    func heldRound() async throws -> HeldChange {
+        let round = try await poll()
+        await sessionWorks()
+        try write(Self.workflow, "permissions: read-all\n")
+        try await endTurn(
+            result: result([Self.proposal("PRRT_1", "change", Self.change([Self.workflow]))]))
+        await ended(round)
+        return try #require(try held("PRRT_1"))
+    }
+
+    // A first round leaves one held workflow change that covers PRRT_1 and PRRT_2 (the second
+    // with sameAs), so the fixture needs both threads. The result is the held change.
+    func sharedRound(_ text: String = "permissions: read-all\n") async throws -> HeldChange {
+        let round = try await poll()
+        await sessionWorks()
+        try write(Self.workflow, text)
+        try await endTurn(
+            result: result([
+                Self.proposal("PRRT_1", "change", Self.change([Self.workflow])),
+                Self.proposal("PRRT_2", "change", ["sameAs": "PRRT_1"]),
+            ]))
+        await ended(round)
+        return try #require(try held("PRRT_1"))
+    }
+
+    // The items of the input file of the round that runs.
+    func inputItems() throws -> [[String: JSONValue]] {
+        try #require(try inputFile()["items"]?.array?.compactMap { $0.object })
+    }
+
+    // The turn ends with a result file that the round's check refuses. A bad file is no end, so
+    // the turn only ends, with no result, once the row has been idle for the settle time.
+    func endTurnRefused(result: Data) async throws {
+        try result.write(to: try files().result)
+        let limit = deps.clock.nextDeadline?.offset
+        await show(.idle)
+        let due = deps.clock.now.offset + RoundEnd.settle
+        await waitUntil { self.deps.clock.nextDeadline?.offset == due }
+        deps.clock.advance(by: RoundEnd.settle)
+        await waitUntil { self.deps.clock.nextDeadline?.offset == limit }
+        await deps.poll()
+    }
+
     // The stop of the session ran, and its wait for the park sleeps on the clock, so a move of the
     // clock by the park wait ends it.
     func parkWaitStarted() async {
@@ -611,6 +725,10 @@ struct RequestRoundTests {
     struct DropDetails: DropTests {}
     @MainActor @Suite("edits of a person and the fix commit", .serialized)
     struct Edits {}
+    @MainActor @Suite("proposals from a round", .serialized)
+    struct Proposals {}
+    @MainActor @Suite("the AI credit in commits and replies", .serialized)
+    struct Credit {}
 }
 
 extension RequestRoundTests.Rounds {
@@ -704,7 +822,7 @@ extension RequestRoundTests.Rounds {
         #expect(question.url?.absoluteString == "https://github.com/Owner-A/Repo-A/pull/7#PRRT_1")
         #expect(question.seenUntil == RequestFixture.threadTime && question.answer == nil)
         let rows = Rows.mine(f.answer, f.store.state)
-        #expect(rows.first?.mineState?.claude == .needsYou(comments: 2, ci: false))
+        #expect(rows.first?.mineState?.claude == .proposals(proposals: 0, questions: 2))
         f.rounds.afterPoll(f.answer)
         #expect(f.store.state.queue.isEmpty)
         #expect(f.notices.values.count == 1)
@@ -1273,7 +1391,7 @@ extension RequestRoundTests.Session {
         await f.end()
     }
 
-    // An answer in the Answer panel goes into the session that asked: the next round types its
+    // An answer in the Proposals panel goes into the session that asked: the next round types its
     // prompt into the same session, and its input holds the question and the answer.
     @Test func anAnswerGoesIntoTheSessionThatAsked() async throws {
         let f = try await RequestFixture()
@@ -2332,7 +2450,7 @@ extension RequestRoundTests.Drops {
         #expect(f.store.state.prs[f.pr]?.requestSession != nil)
         #expect(FileManager.default.fileExists(atPath: f.worktree))
         #expect(f.events.values.isEmpty)
-        await f.show(.idle)
+        try await f.personDone()
         try await f.pass(WorkRule.readRetry)
         await leaveOut(f)
         #expect(f.store.state.prs[f.pr]?.requestSession == nil)
@@ -2936,6 +3054,991 @@ extension RequestRoundTests.Edits {
         #expect(f.writes.first == .replyToThread(
             thread: try f.node("PRRT_1"), body: "Fixed by \(fix.short)"))
         #expect(f.store.state.prs[f.pr]?.waiting == nil)
+        await f.end()
+    }
+}
+
+extension RequestRoundTests.Proposals {
+    // A rework click goes wherever the other clicks go: with a round that a restart finds stopped
+    // by the user, with Remove all clones while the round still waits in the queue, and at the
+    // end of a round that was posting when Bifrost quit.
+    @Test func aReworkClickGoesWithTheOtherClicks() async throws {
+        let pr = try Rows.key("Owner-A/Repo-A#7")
+        let f = try await RequestFixture { state in
+            var prState = PRState()
+            prState.reworkOnly = true
+            prState.round = ActiveRound(
+                phase: .preparing, startedAt: Rows.at(-5), at: Rows.at(-10), stoppedByUser: true,
+                kind: .request)
+            state.prs[pr] = prState
+        }
+        #expect(f.store.state.prs[pr]?.round == nil)
+        #expect(f.store.state.prs[pr]?.reworkOnly == false)
+        await f.store.update { state in
+            state.prs[pr]?.reworkOnly = true
+            state.queue.append(QueueEntry(pr: pr, kind: .request, at: Rows.now))
+        }
+        #expect(await f.rounds.removeAll { nil } == nil)
+        #expect(f.store.state.queue.isEmpty && f.store.state.prs[pr]?.reworkOnly == false)
+        await f.end()
+
+        let item = try Rows.node("PRRT_1")
+        let outbox = Outbox(
+            headSHA: try ReviewData.commit(), mergeBase: try ReviewData.commit(),
+            startedAt: Rows.at(-10), seen: [item: RequestFixture.threadTime],
+            posts: [try Posts.reply("PRRT_1", "We keep it."), try Posts.resolve("PRRT_1")])
+        let g = try await RequestFixture { state in
+            var prState = PRState()
+            prState.reworkOnly = true
+            prState.outbox = outbox
+            prState.round = ActiveRound(
+                phase: .posting, startedAt: Rows.at(-5), at: Rows.at(-10),
+                headSHA: outbox.headSHA, baseSHA: outbox.mergeBase, kind: .request,
+                items: [item: RequestFixture.threadTime])
+            state.prs[pr] = prState
+        }
+        await ended(g.rounds.queue.task(of: pr))
+        #expect(g.store.state.prs[pr]?.round == nil && g.store.state.prs[pr]?.outbox == nil)
+        #expect(g.store.state.prs[pr]?.reworkOnly == false)
+        await g.end()
+    }
+
+    // The writes of a thread that the round's fix fixed: the "Fixed by" reply and the resolve.
+    private static func fixed(_ item: NodeID, by fix: CommitID) -> [GitHubWrite] {
+        [.replyToThread(thread: item, body: "Fixed by \(fix.short)"), .resolveThread(item)]
+    }
+
+    // A workflow change is held, never pushed: the fix of the other item goes as usual, and the
+    // held commit moves onto the pushed fix, so it holds only its own file on top of it. Nothing
+    // is written to GitHub for the held item, and its question keeps the change and its stat.
+    @Test func aWorkflowChangeIsHeldAndNeverPushed() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write("a.txt", "fixed\n")
+        try f.write(RequestFixture.workflow, "permissions: read-all\n")
+        try await f.endTurn(
+            result: f.result(
+                [
+                    ["id": "PRRT_1", "outcome": "fixed"],
+                    RequestFixture.proposal(
+                        "PRRT_2", "change", RequestFixture.change([RequestFixture.workflow])),
+                ],
+                commit: ["message": "fix: add a", "paths": ["a.txt"]], checks: "passed"))
+        await ended(round)
+        let fix = try await f.branch()
+        #expect(fix != f.head)
+        #expect(await f.sourceGit(["diff", "--name-only", f.head.hex, fix.hex]) == "a.txt")
+        #expect(await f.sourceGit(["for-each-ref", "refs/bifrost"]) == "")
+        let held = try #require(try f.held("PRRT_2"))
+        let two = try f.node("PRRT_2")
+        #expect(held.base == fix && held.owner == two)
+        #expect(held.paths == [RequestFixture.workflow])
+        #expect(held.stat == DiffStat(files: 1, added: 1, removed: 0))
+        #expect(await f.heldRefs() == [HeldRef(number: 7, commit: held.commit).name])
+        #expect(await f.cloneGit(["rev-parse", held.commit.hex + "^"]) == fix.hex)
+        #expect(
+            await f.cloneGit(["diff", "--name-only", fix.hex, held.commit.hex])
+                == RequestFixture.workflow)
+        let question = try #require(f.store.state.prs[f.pr]?.questions[try f.node("PRRT_2")])
+        #expect(question.text == RequestFixture.summary && question.line == RequestFixture.line)
+        #expect(question.place == "src/a.swift line 12" && !question.outOfDate)
+        let one = try f.node("PRRT_1")
+        #expect(f.writes == Self.fixed(one, by: fix))
+        #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.lastError == nil && state.held.isEmpty && state.handled[one] != nil)
+        await f.end()
+    }
+
+    // With no fix there's no push, so the held change stays on the round's head, and the reset
+    // after the turn leaves it whole, since it was made first.
+    @Test func aHeldChangeWithNoFixStaysOnTheRoundHead() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write(RequestFixture.workflow, "permissions: read-all\n")
+        try await f.endTurn(
+            result: f.result([
+                RequestFixture.proposal(
+                    "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow]))
+            ]))
+        await ended(round)
+        let held = try #require(try f.held("PRRT_1"))
+        #expect(held.base == f.head && held.paths == [RequestFixture.workflow])
+        #expect(await f.cloneGit(["rev-parse", held.commit.hex + "^"]) == f.head.hex)
+        #expect(await f.heldRefs() == [HeldRef(number: 7, commit: held.commit).name])
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree + "/" + RequestFixture.workflow))
+        #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
+        await f.end()
+    }
+
+    // A ticket edit for a key the PR doesn't name becomes a plain question with the summary as
+    // its text, and the rest of the round goes ahead: the fix is pushed, replied to and resolved.
+    @Test func aTicketKeyFromTheCommentBecomesAQuestionAndTheRoundGoesOn() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        f.github.answers[RequestQueries.contextName] = .success(
+            RequestFixture.context(head: f.head, title: "PTF-0808 Preview the cache"))
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write("a.txt", "fixed\n")
+        let ticket: JSONValue = [
+            "key": "OPS-1", "field": "criteria", "change": "drop the first criterion",
+            "reply": "I've dropped it from the ticket.",
+        ]
+        try await f.endTurn(
+            result: f.result(
+                [
+                    ["id": "PRRT_1", "outcome": "fixed"],
+                    RequestFixture.proposal("PRRT_2", "ticket", ticket),
+                ],
+                commit: ["message": "fix: add a", "paths": ["a.txt"]], checks: "passed"))
+        await ended(round)
+        let question = try #require(f.store.state.prs[f.pr]?.questions[try f.node("PRRT_2")])
+        #expect(question.ask == .question(.unrelatedTicket))
+        #expect(question.text == RequestFixture.summary)
+        let fix = try await f.branch()
+        let one = try f.node("PRRT_1")
+        #expect(fix != f.head)
+        #expect(f.writes == Self.fixed(one, by: fix))
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.handled[one] != nil && state.held.isEmpty && state.lastError == nil)
+        #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
+        await f.end()
+    }
+
+    // One held change can cover two items: both questions hold the same commit, under one ref.
+    @Test func aSharedChangeCoversBothItems() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write(RequestFixture.workflow, "permissions: read-all\n")
+        try await f.endTurn(
+            result: f.result([
+                RequestFixture.proposal(
+                    "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow])),
+                RequestFixture.proposal("PRRT_2", "change", ["sameAs": "PRRT_1"]),
+            ]))
+        await ended(round)
+        let held = try #require(try f.held("PRRT_1"))
+        #expect(try f.held("PRRT_2") == held)
+        #expect(held.owner == (try f.node("PRRT_1")))
+        #expect(await f.heldRefs() == [HeldRef(number: 7, commit: held.commit).name])
+        #expect(f.notices.values == [.needsYou(f.pr, questions: 2)])
+        await f.end()
+    }
+
+    // A held change Bifrost can't keep (here a file in a .claude folder) holds its item, and the
+    // row says so with the rule the commit broke, not the fix commit's text, since other work
+    // went. The round's other items go: the fix and the other held change.
+    @Test func aHeldChangeBifrostCantKeepHoldsItsItem() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2", "PRRT_3"])
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write("a.txt", "fixed\n")
+        try f.write(".claude/settings.json", "{}\n")
+        try f.write(RequestFixture.workflow, "permissions: read-all\n")
+        try await f.endTurn(
+            result: f.result(
+                [
+                    ["id": "PRRT_1", "outcome": "fixed"],
+                    RequestFixture.proposal(
+                        "PRRT_2", "change", RequestFixture.change([".claude/settings.json"])),
+                    RequestFixture.proposal(
+                        "PRRT_3", "change", RequestFixture.change([RequestFixture.workflow])),
+                ],
+                commit: ["message": "fix: add a", "paths": ["a.txt"]], checks: "passed"))
+        await ended(round)
+        let state = try #require(f.store.state.prs[f.pr])
+        let (one, two) = (try f.node("PRRT_1"), try f.node("PRRT_2"))
+        #expect(state.held == [two] && state.questions[two] == nil)
+        #expect(
+            state.lastError
+                == ProposalTexts.heldNotKept("Bifrost won't commit a file in a .claude folder."))
+        #expect(state.round == nil && state.handled[one] != nil)
+        let fix = try await f.branch()
+        #expect(f.writes == Self.fixed(one, by: fix))
+        let held = try #require(try f.held("PRRT_3"))
+        #expect(held.base == fix)
+        #expect(await f.heldRefs() == [HeldRef(number: 7, commit: held.commit).name])
+        #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
+        await f.end()
+    }
+
+    // A PR that closes takes its held changes with it: the drop deletes every held ref.
+    @Test func aClosedPRDropsItsHeldRefs() async throws {
+        let f = try await RequestFixture()
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write(RequestFixture.workflow, "permissions: read-all\n")
+        try await f.endTurn(
+            result: f.result([
+                RequestFixture.proposal(
+                    "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow]))
+            ]))
+        await ended(round)
+        #expect(await f.heldRefs().count == 1)
+        f.github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle("CLOSED"))
+        f.rounds.afterPoll(Rows.answer(mine: []))
+        await waitUntil { f.rounds.drops[f.pr] == nil }
+        #expect(f.store.state.prs[f.pr]?.questions.isEmpty == true)
+        #expect(await f.heldRefs().isEmpty)
+        await f.end()
+    }
+
+    // Ask for changes sends the notes back in a round of just that item, also with the automatic
+    // rounds on and a new thread open: the input has the proposal with its held diff, no question
+    // and the notes as the answer, and the round types into the session that made it. The click
+    // waits in the state until the turn starts, and a second click on the card changes nothing.
+    @Test func askForChangesQueuesAOneItemRoundWithTheNotes() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        f.github.answers[RequestQueries.threadsName] = .success(
+            RequestFixture.threads(["PRRT_1", "PRRT_2"]))
+        let (item, unknown) = (try f.node("PRRT_1"), try f.node("PRRT_9"))
+        #expect(await f.rounds.rework(f.pr, item: item, notes: "  ") == false)
+        #expect(await f.rounds.rework(f.pr, item: unknown, notes: "Why?") == false)
+        let notes = "Keep write access on the release job."
+        #expect(await f.rounds.rework(f.pr, item: item, notes: " \(notes) "))
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.reworkOnly && state.questions[item]?.answer == notes)
+        #expect(ReviewRounds.requestTrigger(state) == .rework)
+        #expect(await f.rounds.rework(f.pr, item: item, notes: "Again.") == false)
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.typedTurnWorks(sends: 1)
+        #expect(f.store.state.prs[f.pr]?.reworkOnly == false)
+        let items = try f.inputItems()
+        #expect(items.map { $0["id"] } == ["PRRT_1"])
+        #expect(items[0]["question"] == .null && items[0]["answer"] == .string(notes))
+        let proposal = try #require(items[0]["proposal"]?.object)
+        #expect(proposal["kind"] == "change")
+        #expect(proposal["summary"] == .string(RequestFixture.summary))
+        let change = try #require(proposal["change"]?.object)
+        #expect(change["paths"] == [.string(RequestFixture.workflow)])
+        #expect(change["diff"]?.string?.contains("+permissions: read-all") == true)
+        let reply = "It only needs read access, so I've left the release job alone."
+        try await f.endTurn(
+            result: f.result([RequestFixture.proposal("PRRT_1", "reply", .string(reply))]))
+        await ended(round)
+        let (after, two) = (try #require(f.store.state.prs[f.pr]), try f.node("PRRT_2"))
+        #expect(after.questions[item]?.ask == .reply(reply))
+        #expect(after.questions[two] == nil && after.handled[two] == nil && f.writes.isEmpty)
+        await f.end()
+    }
+
+    // The rework round makes the change again on the head: the new held change replaces the old
+    // one on the card, and the old commit's ref goes, so only the new one stays.
+    @Test func aReworkReplacesTheHeldChangeAndDropsTheOldRef() async throws {
+        let f = try await RequestFixture()
+        let old = try await f.heldRound()
+        let (pr, item) = (f.pr, try f.node("PRRT_1"))
+        // An earlier Apply's reply may be on GitHub, and the new proposal keeps that mark.
+        await f.store.update { $0.prs[pr]?.questions[item]?.sentFrom = Rows.at(-5) }
+        #expect(await f.rounds.rework(f.pr, item: item, notes: "Only the plan job, please."))
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.typedTurnWorks(sends: 1)
+        #expect(!FileManager.default.fileExists(atPath: f.worktree + "/" + RequestFixture.workflow))
+        try f.write(RequestFixture.workflow, "jobs:\n  plan:\n    permissions: read-all\n")
+        try await f.endTurn(
+            result: f.result([
+                RequestFixture.proposal(
+                    "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow]))
+            ]))
+        await ended(round)
+        let new = try #require(try f.held("PRRT_1"))
+        #expect(new.commit != old.commit && new.base == f.head)
+        #expect(new.stat == DiffStat(files: 1, added: 3, removed: 0))
+        let question = try #require(f.store.state.prs[f.pr]?.questions[item])
+        #expect(question.answer == nil && !question.outOfDate)
+        #expect(question.sentFrom == Rows.at(-5))
+        #expect(await f.heldRefs() == [HeldRef(number: 7, commit: new.commit).name])
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        await f.end()
+    }
+
+    // Redo it is only for a proposal that's out of date: it clears the mark and sends the redo
+    // text as the answer. What comes back must stay a proposal, so a round that drops it to no
+    // action is refused and holds the item.
+    @Test func redoItAnswersWithTheRedoText() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        let (pr, item) = (f.pr, try f.node("PRRT_1"))
+        #expect(await f.rounds.rework(pr, item: item, notes: nil) == false)
+        await f.store.update { $0.prs[pr]?.questions[item]?.outOfDate = true }
+        #expect(await f.rounds.rework(pr, item: item, notes: nil))
+        let question = try #require(f.store.state.prs[f.pr]?.questions[item])
+        #expect(question.answer == ProposalRules.redoAnswer && !question.outOfDate)
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.typedTurnWorks(sends: 1)
+        let items = try f.inputItems()
+        #expect(items.count == 1 && items.first?["answer"] == .string(ProposalRules.redoAnswer))
+        try await f.endTurnRefused(result: f.result([["id": "PRRT_1", "outcome": "no-action"]]))
+        await ended(round)
+        let state = try #require(f.store.state.prs[f.pr])
+        let refusal = ResultRefusal("item 1 answers a proposal, so its outcome is needs-you")
+        #expect(state.lastError == RoundFailure.badResult(refusal).message(for: .request))
+        #expect(state.held == [item] && state.handled[item] == nil && f.writes.isEmpty)
+        await f.end()
+    }
+
+    // A pick on a choices card goes back as the answer, with the choices in the input, and the
+    // round turns it into a held reply that's ready to apply. Nothing is posted.
+    @Test func aPickGoesBackAsTheAnswer() async throws {
+        let f = try await RequestFixture()
+        let first = try await f.poll()
+        await f.sessionWorks()
+        let pick = "Reply that it's not worth it for now"
+        let choices: JSONValue = [
+            ["label": "Add the cache to all six", "suggested": true], ["label": .string(pick)],
+        ]
+        try await f.endTurn(
+            result: f.result([RequestFixture.proposal("PRRT_1", "choices", choices)]))
+        await ended(first)
+        let item = try f.node("PRRT_1")
+        #expect(await f.rounds.answerQuestions(f.pr, [item: .text(pick)]))
+        let second = try #require(f.rounds.queue.task(of: f.pr))
+        await f.typedTurnWorks(sends: 1)
+        let items = try f.inputItems()
+        #expect(items[0]["question"] == .null && items[0]["answer"] == .string(pick))
+        let proposal = try #require(items[0]["proposal"]?.object)
+        #expect(proposal["kind"] == "choices")
+        #expect(
+            proposal["choices"]
+                == [
+                    ["label": "Add the cache to all six", "suggested": true],
+                    ["label": .string(pick), "suggested": false],
+                ])
+        let reply = "Thanks, but it'd only save a minute a run, so I'll leave it for now."
+        try await f.endTurn(
+            result: f.result([RequestFixture.proposal("PRRT_1", "reply", .string(reply))]))
+        await ended(second)
+        let question = try #require(f.store.state.prs[f.pr]?.questions[item])
+        #expect(question.ask == .reply(reply) && question.answer == nil)
+        #expect(f.writes.isEmpty)
+        await f.end()
+    }
+
+    // I'll handle it on a held change handles the item and drops the ref of its commit, but a
+    // change that another card still holds keeps its ref until that card goes too. No round
+    // starts.
+    @Test func illHandleItHandlesTheItemAndDropsItsRef() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        let held = try await f.sharedRound()
+        let (one, two) = (try f.node("PRRT_1"), try f.node("PRRT_2"))
+        #expect(await f.rounds.answerQuestions(f.pr, [one: .handleMyself]))
+        #expect(await f.heldRefs() == [HeldRef(number: 7, commit: held.commit).name])
+        #expect(await f.rounds.answerQuestions(f.pr, [two: .handleMyself]))
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.questions.isEmpty && state.handled[one] != nil && state.handled[two] != nil)
+        #expect(await f.heldRefs().isEmpty)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.store.state.queue.isEmpty)
+        await f.end()
+    }
+
+    // Redo it on the second card of a shared change answers both cards and clears both out of
+    // date marks, so neither is left to push the change the user sent back. The rework round
+    // takes both, and one new held change with sameAs replaces the old one on both cards.
+    @Test func aReworkOfASharedChangeAnswersEveryCardThatHoldsIt() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        let old = try await f.sharedRound()
+        let (pr, one, two) = (f.pr, try f.node("PRRT_1"), try f.node("PRRT_2"))
+        await f.store.update { state in
+            for id in [one, two] { state.prs[pr]?.questions[id]?.outOfDate = true }
+        }
+        #expect(await f.rounds.rework(pr, item: two, notes: nil))
+        let state = try #require(f.store.state.prs[pr])
+        for id in [one, two] {
+            #expect(state.questions[id]?.answer == ProposalRules.redoAnswer)
+            #expect(state.questions[id]?.outOfDate == false)
+        }
+        #expect(ProposalRules.sharing(old.commit, in: state).isEmpty)
+        #expect(ProposalRules.applicable(state) { _ in true }.isEmpty)
+        let round = try #require(f.rounds.queue.task(of: pr))
+        await f.typedTurnWorks(sends: 1)
+        let items = try f.inputItems()
+        #expect(items.map { $0["id"] } == ["PRRT_1", "PRRT_2"])
+        #expect(items.allSatisfy { $0["answer"] == .string(ProposalRules.redoAnswer) })
+        try f.write(RequestFixture.workflow, "permissions: read-all\nname: ci\n")
+        try await f.endTurn(
+            result: f.result([
+                RequestFixture.proposal(
+                    "PRRT_1", "change", RequestFixture.change([RequestFixture.workflow])),
+                RequestFixture.proposal("PRRT_2", "change", ["sameAs": "PRRT_1"]),
+            ]))
+        await ended(round)
+        let (new, second) = (try #require(try f.held("PRRT_1")), try f.held("PRRT_2"))
+        #expect(new.commit != old.commit && second == new)
+        #expect(await f.heldRefs() == [HeldRef(number: 7, commit: new.commit).name])
+        await f.end()
+    }
+
+    // A request job that already waits for an automatic round becomes the rework round, so the
+    // notes still get their short round and the new thread waits for one of its own.
+    @Test func aReworkTurnsAWaitingAutomaticRoundIntoARework() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        let ready = f.rounds.queue.isReady
+        f.rounds.queue.isReady = { _ in false }
+        f.github.answers[RequestQueries.threadsName] = .success(
+            RequestFixture.threads(["PRRT_1", "PRRT_2"]))
+        f.rounds.afterPoll(try f.answer(threads: ["PRRT_1", "PRRT_2"]))
+        #expect(f.rounds.queue.waitingTrigger(of: f.pr, kind: .request) == .newWork)
+        let item = try f.node("PRRT_1")
+        #expect(await f.rounds.rework(f.pr, item: item, notes: "Only the plan job, please."))
+        #expect(f.rounds.queue.waitingTrigger(of: f.pr, kind: .request) == .rework)
+        #expect(f.store.state.queue.count { $0.pr == f.pr } == 1)
+        f.rounds.queue.isReady = ready
+        f.rounds.queue.wake()
+        await waitUntil { f.rounds.queue.task(of: f.pr) != nil }
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.typedTurnWorks(sends: 1)
+        #expect(try f.inputItems().map { $0["id"] } == ["PRRT_1"])
+        let reply = "It only needs read access."
+        try await f.endTurn(
+            result: f.result([RequestFixture.proposal("PRRT_1", "reply", .string(reply))]))
+        await ended(round)
+        let two = try f.node("PRRT_2")
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.questions[item]?.ask == .reply(reply) && state.handled[two] == nil)
+        await f.end()
+    }
+
+    // A rework that could lose the notes, or push what the user sent back, is refused: a plain
+    // question, a card that an Apply covers, a card the running round took, and a card that a
+    // kept applying outbox holds, which a round would send first. I'll handle it on that last
+    // card keeps the held ref the outbox still needs.
+    @Test func aReworkIsRefusedWhereTheNotesWouldBeLost() async throws {
+        let f = try await RequestFixture()
+        let held = try await f.heldRound()
+        let (pr, item, plain) = (f.pr, try f.node("PRRT_1"), try f.node("PRRT_q"))
+        await f.store.update { state in
+            state.prs[pr]?.questions[plain] = Question(
+                text: "The comment asks for a token.", ask: .question(.offLimits),
+                place: "src/a.swift line 3", at: Rows.at(-30), seenUntil: Rows.at(-60))
+        }
+        #expect(await f.rounds.rework(pr, item: plain, notes: "Ignore it.") == false)
+        // Each state refuses Ask for changes and a typed answer alike, so neither is lost.
+        func refused() async -> Bool {
+            let rework = await f.rounds.rework(pr, item: item, notes: "Smaller, please.")
+            let answer = await f.rounds.answerQuestions(pr, [item: .text("Smaller, please.")])
+            return !rework && !answer
+        }
+        f.rounds.applyItems[pr] = [item]
+        #expect(await refused())
+        f.rounds.applyItems[pr] = nil
+        await f.store.update { state in
+            state.prs[pr]?.round = ActiveRound(
+                phase: .running, startedAt: Rows.now, at: Rows.now, kind: .request,
+                items: [item: RequestFixture.threadTime])
+        }
+        #expect(await refused())
+        let outbox = Outbox(
+            headSHA: held.base, mergeBase: held.base, startedAt: Rows.at(-5),
+            seen: [item: RequestFixture.threadTime],
+            posts: [
+                OutboxPost(
+                    id: OutboxRules.commitID, state: .done,
+                    write: .commit(paths: held.paths, message: held.message, commit: held.commit)),
+                Posts.push(), try Posts.reply("PRRT_1", nil), try Posts.resolve("PRRT_1"),
+            ], applying: true, stopped: true)
+        await f.store.update { state in
+            state.prs[pr]?.round = nil
+            state.prs[pr]?.outbox = outbox
+        }
+        #expect(await refused())
+        let state = try #require(f.store.state.prs[pr])
+        #expect(state.questions[item]?.answer == nil && !state.reworkOnly)
+        #expect(f.rounds.queue.task(of: pr) == nil && f.store.state.queue.isEmpty)
+        #expect(await f.rounds.answerQuestions(pr, [item: .handleMyself]))
+        #expect(await f.heldRefs() == [HeldRef(number: 7, commit: held.commit).name])
+        await f.end()
+    }
+
+    // A rework round whose session ran when Bifrost quit still knows, after the restart, that the
+    // item must stay a proposal: a no action result is no end, and the new proposal is.
+    @Test func aReworkRoundAfterARestartStillMustPropose() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        let item = try f.node("PRRT_1")
+        #expect(await f.rounds.rework(f.pr, item: item, notes: "Only the plan job, please."))
+        await f.typedTurnWorks(sends: 1)
+        try await f.restart()
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.turnWaitSawWork()
+        try f.result([["id": "PRRT_1", "outcome": "no-action"]]).write(to: try f.files().result)
+        await f.show(.idle)
+        let settle = f.deps.clock.now.offset + RoundEnd.settle
+        await waitUntil {
+            f.deps.clock.nextDeadline?.offset == settle
+                || f.store.state.prs[f.pr]?.round?.phase != .running
+        }
+        #expect(f.store.state.prs[f.pr]?.round?.phase == .running)
+        let reply = "It only needs read access."
+        try f.result([RequestFixture.proposal("PRRT_1", "reply", .string(reply))])
+            .write(to: try f.files().result)
+        await ended(round)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.questions[item]?.ask == .reply(reply) && state.handled[item] == nil)
+        await f.end()
+    }
+
+    // A round takes its items in the save that reads their questions for its input. A trusted
+    // reviewer comments again on a held change's thread, the automatic round reads its input,
+    // and Ask for changes or an answer in the window before its turn starts is refused, so
+    // neither can be lost to that round's outcome.
+    @Test func aClickWhileARoundPreparesItsInputIsRefused() async throws {
+        let armed = Recorder<Bool>()
+        let runner = GateRunner { args in
+            !armed.values.isEmpty && args.contains("--literal-pathspecs") && args.contains("diff")
+        }
+        let f = try await RequestFixture(runner: runner)
+        _ = try await f.heldRound()
+        let item = try f.node("PRRT_1")
+        armed.record(true)
+        let later = Rows.at(-30)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            RequestFixture.threads(["PRRT_1"], replyAt: later))
+        let reply = try Rows.comment("PRRT_1r", by: RequestFixture.member, at: later)
+        f.rounds.afterPoll(
+            Rows.answer(mine: [
+                try Rows.pull(
+                    "Owner-A/Repo-A#7", author: Rows.viewer,
+                    threads: [
+                        try Rows.thread(
+                            "PRRT_1", by: RequestFixture.member, at: RequestFixture.threadTime,
+                            replies: [reply])
+                    ])
+            ]))
+        await runner.gate.waitUntilHolding()
+        let round = try #require(f.store.state.prs[f.pr]?.round)
+        #expect(round.phase == .preparing && round.items[item] != nil)
+        #expect(await f.rounds.rework(f.pr, item: item, notes: "Smaller, please.") == false)
+        #expect(await f.rounds.answerQuestions(f.pr, [item: .text("Smaller, please.")]) == false)
+        #expect(f.store.state.prs[f.pr]?.questions[item]?.answer == nil)
+        let task = try #require(f.rounds.queue.task(of: f.pr))
+        runner.gate.openAll()
+        await f.typedTurnWorks(sends: 1)
+        let items = try f.inputItems()
+        #expect(items.map { $0["id"] } == ["PRRT_1"] && items.first?["answer"] == .null)
+        try await f.endTurn(result: f.result([["id": "PRRT_1", "outcome": "no-action"]]))
+        await ended(task)
+        await f.end()
+    }
+
+    // A rework asked for while another round runs keeps its click when that round fails, and
+    // when Bifrost quits before the first poll, the running round goes on first while the
+    // rework's entry waits: once it ends, the rework still runs as one, with only its item.
+    @Test func aReworkDuringAnotherRoundSurvivesItsFailureAndARestart() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        _ = try await f.newThreads(["PRRT_1", "PRRT_2"])
+        await f.typedTurnWorks(sends: 1)
+        let (one, two) = (try f.node("PRRT_1"), try f.node("PRRT_2"))
+        #expect(f.store.state.prs[f.pr]?.round?.items.keys.map(\.text) == ["PRRT_2"])
+        let notes = "Only the plan job, please."
+        #expect(await f.rounds.rework(f.pr, item: one, notes: notes))
+        try await f.restart(beforeFirstPoll: true)
+        #expect(f.store.state.queue.count == 1 && f.store.state.prs[f.pr]?.reworkOnly == true)
+        await f.turnWaitSawWork()
+        try await f.endTurnRefused(result: f.result([["id": "PRRT_9", "outcome": "no-action"]]))
+        await f.typedTurnWorks(sends: 2)
+        #expect(f.rounds.queue.runningJob(of: f.pr)?.trigger == .rework)
+        #expect(f.store.state.queue.isEmpty)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.held == [two] && state.lastError != nil)
+        let items = try f.inputItems()
+        #expect(items.map { $0["id"] } == ["PRRT_1"] && items.first?["answer"] == .string(notes))
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        let reply = "It only needs read access."
+        try await f.endTurn(
+            result: f.result([RequestFixture.proposal("PRRT_1", "reply", .string(reply))]))
+        await ended(round)
+        #expect(f.store.state.prs[f.pr]?.questions[one]?.ask == .reply(reply))
+        await f.end()
+    }
+
+    // A rework of a shared change is all or nothing: while one card of it is busy, neither is
+    // answered. A card whose thread the last poll shows resolved isn't work for any round, so a
+    // rework doesn't answer it and a click on it does nothing, but its question goes in the same
+    // save, so it can't push the change the user sent back, and its hold on the commit goes once
+    // nothing needs it. Nothing marks it handled, so it's new work again if its thread reopens.
+    // Apply never pushes a commit an answered card holds, from any card.
+    @Test func aReworkTakesTheWholeGroupOrNothingAndLeavesAResolvedCard() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        _ = try await f.sharedRound()
+        let (pr, one, two) = (f.pr, try f.node("PRRT_1"), try f.node("PRRT_2"))
+        let notes = "Only the plan job, please."
+        f.rounds.applyItems[pr] = [two]
+        #expect(await f.rounds.rework(pr, item: one, notes: notes) == false)
+        var state = try #require(f.store.state.prs[pr])
+        #expect(state.questions.values.allSatisfy { $0.answer == nil } && !state.reworkOnly)
+        f.rounds.applyItems[pr] = nil
+        // The backstop: with the first card sent back, the second can't push their commit.
+        await f.store.update { $0.prs[pr]?.questions[one]?.answer = notes }
+        #expect(await f.rounds.proposals.apply(pr, item: two) == .notNow)
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        await f.store.update { $0.prs[pr]?.questions[one]?.answer = nil }
+        let resolved = Rows.answer(mine: [
+            try Rows.pull(
+                "Owner-A/Repo-A#7", author: Rows.viewer,
+                threads: [
+                    try Rows.thread("PRRT_1", by: RequestFixture.member),
+                    try Rows.thread("PRRT_2", by: RequestFixture.member, resolved: true),
+                ])
+        ])
+        f.rounds.answer = { resolved }
+        #expect(await f.rounds.rework(pr, item: two, notes: notes) == false)
+        #expect(await f.rounds.answerQuestions(pr, [two: .text(notes)]) == false)
+        // An earlier Apply's reply to the second card may be on GitHub.
+        await f.store.update { $0.prs[pr]?.questions[two]?.sentFrom = Rows.at(-5) }
+        #expect(await f.rounds.rework(pr, item: one, notes: notes))
+        state = try #require(f.store.state.prs[pr])
+        #expect(state.questions[one]?.answer == notes && state.questions[two] == nil)
+        #expect(state.handled[two] == nil && !state.held.contains(two))
+        #expect(state.keptSentFrom[two]?.from == Rows.at(-5))
+        let round = try #require(f.rounds.queue.task(of: pr))
+        await f.typedTurnWorks(sends: 1)
+        #expect(try f.inputItems().map { $0["id"] } == ["PRRT_1"])
+        let reply = "It only needs read access."
+        try await f.endTurn(
+            result: f.result([RequestFixture.proposal("PRRT_1", "reply", .string(reply))]))
+        await ended(round)
+        #expect(await f.heldRefs().isEmpty)
+        #expect(await f.rounds.applyProposals(pr, items: [two]) == [two: .notNow])
+        #expect(try await f.branch() == f.head && f.writes.isEmpty)
+        // The thread reopens: with no question, handled mark or hold, it's new work.
+        let reopened = try #require(try f.answer(threads: ["PRRT_2"]).mine.first)
+        state = try #require(f.store.state.prs[pr])
+        let open = OpenItems(
+            threads: reopened.threads, reviews: [], comments: [], viewer: Rows.viewer,
+            state: state, baseline: [], since: f.store.state.fixFrom)
+        #expect(open.work.map(\.id) == [two])
+        // Its next question takes the mark back, so its Apply still looks on GitHub first.
+        let next = try await f.newThreads(["PRRT_1", "PRRT_2"])
+        await f.typedTurnWorks(sends: 2)
+        try await f.endTurn(
+            result: f.result([RequestFixture.proposal("PRRT_2", "reply", .string(reply))]))
+        await ended(next)
+        state = try #require(f.store.state.prs[pr])
+        #expect(state.questions[two]?.sentFrom == Rows.at(-5) && state.keptSentFrom.isEmpty)
+        await f.end()
+    }
+
+    // I'll handle it keeps the question's sentFrom mark aside, so when a trusted reviewer comments
+    // again and the round proposes a reply once more, its Apply still looks on GitHub first.
+    @Test func illHandleItKeepsTheSentFromForTheItemsNextQuestion() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        let (pr, item) = (f.pr, try f.node("PRRT_1"))
+        await f.store.update { $0.prs[pr]?.questions[item]?.sentFrom = Rows.at(-5) }
+        #expect(await f.rounds.answerQuestions(pr, [item: .handleMyself]))
+        #expect(f.store.state.prs[pr]?.keptSentFrom[item]?.from == Rows.at(-5))
+        let later = Rows.at(-30)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            RequestFixture.threads(["PRRT_1"], replyAt: later))
+        let comment = try Rows.comment("PRRT_1r", by: RequestFixture.member, at: later)
+        f.rounds.afterPoll(
+            Rows.answer(mine: [
+                try Rows.pull(
+                    "Owner-A/Repo-A#7", author: Rows.viewer,
+                    threads: [
+                        try Rows.thread(
+                            "PRRT_1", by: RequestFixture.member, at: RequestFixture.threadTime,
+                            replies: [comment])
+                    ])
+            ]))
+        await waitUntil { f.rounds.queue.task(of: pr) != nil }
+        let round = try #require(f.rounds.queue.task(of: pr))
+        await f.typedTurnWorks(sends: 1)
+        let reply = "It only needs read access."
+        try await f.endTurn(
+            result: f.result([RequestFixture.proposal("PRRT_1", "reply", .string(reply))]))
+        await ended(round)
+        let state = try #require(f.store.state.prs[pr])
+        #expect(state.questions[item]?.ask == .reply(reply))
+        #expect(state.questions[item]?.sentFrom == Rows.at(-5) && state.keptSentFrom.isEmpty)
+        await f.end()
+    }
+
+    // A round that's posting saved its outcome already, so a rework of one of its new cards is a
+    // later click it never took: its failure keeps the click, while a round that runs and took
+    // the answered item spends it.
+    @Test func aPostingRoundNeverSpendsAReworkItDidntTake() async throws {
+        let f = try await RequestFixture()
+        let (pr, item) = (f.pr, try f.node("PRRT_1"))
+        func fail(_ phase: RoundPhase) async {
+            await f.store.update { state in
+                var prState = PRState()
+                prState.questions[item] = Question(
+                    text: "Keep it?", ask: .reply("Ok."), place: "src/a.swift", at: Rows.at(-30),
+                    answer: "Shorter, please.", seenUntil: Rows.at(-60))
+                prState.reworkOnly = true
+                prState.round = ActiveRound(
+                    phase: phase, startedAt: Rows.now, at: Rows.now, kind: .request,
+                    items: [item: RequestFixture.threadTime])
+                state.prs[pr] = prState
+            }
+            await f.rounds.failRequest(pr, .prClosed, hold: [])
+        }
+        await fail(.posting)
+        #expect(f.store.state.prs[pr]?.reworkOnly == true)
+        await fail(.running)
+        #expect(f.store.state.prs[pr]?.reworkOnly == false)
+        await f.end()
+    }
+
+    // An item whose new held change the round can't keep loses its question, but not the mark of
+    // a reply an earlier Apply may have sent: Try again's round gives that back to the item's next
+    // question, so its Apply still looks on GitHub first.
+    @Test func aHeldItemKeepsItsSentFromForItsNextQuestion() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        let (pr, item) = (f.pr, try f.node("PRRT_1"))
+        await f.store.update { $0.prs[pr]?.questions[item]?.sentFrom = Rows.at(-5) }
+        #expect(await f.rounds.rework(pr, item: item, notes: "Only the plan job, please."))
+        let rework = try #require(f.rounds.queue.task(of: pr))
+        await f.typedTurnWorks(sends: 1)
+        try f.write(".claude/settings.json", "{}\n")
+        try await f.endTurn(
+            result: f.result([
+                RequestFixture.proposal(
+                    "PRRT_1", "change", RequestFixture.change([".claude/settings.json"]))
+            ]))
+        await ended(rework)
+        var state = try #require(f.store.state.prs[pr])
+        #expect(state.questions[item] == nil && state.held == [item])
+        #expect(state.keptSentFrom[item]?.from == Rows.at(-5))
+        await f.rounds.tryAgain(pr)
+        let again = try #require(f.rounds.queue.task(of: pr))
+        await f.typedTurnWorks(sends: 2)
+        let reply = "It only needs read access."
+        try await f.endTurn(
+            result: f.result([RequestFixture.proposal("PRRT_1", "reply", .string(reply))]))
+        await ended(again)
+        state = try #require(f.store.state.prs[pr])
+        #expect(state.questions[item]?.ask == .reply(reply))
+        #expect(state.questions[item]?.sentFrom == Rows.at(-5) && state.keptSentFrom.isEmpty)
+        await f.end()
+    }
+
+    // A round that commits a fix and holds a change puts the held files back to its head, since
+    // the held change sits in a commit of its own: only the fix stays for its commit, so an own
+    // request after the round can't push the held change without an Apply, and a restart wouldn't
+    // see the files as a person's changes. A person types into the session after the turn, so the
+    // reset after the commit waits and only the put-back can clear the held files.
+    @Test func aCommittingRoundPutsItsHeldFilesBack() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        let round = try await f.poll()
+        await f.sessionWorks()
+        f.github.onRead = { _ in
+            f.github.onRead = nil
+            await f.show(.busy)
+        }
+        try f.write("a.txt", "fixed\n")
+        try f.write("src/a.swift", RequestFixture.lineEleven("line eleven, held"))
+        try f.write("b.txt", "held\n")
+        try await f.endTurn(
+            result: f.result(
+                [
+                    ["id": "PRRT_1", "outcome": "fixed"],
+                    RequestFixture.proposal(
+                        "PRRT_2", "change", RequestFixture.change(["b.txt", "src/a.swift"])),
+                ],
+                commit: ["message": "fix: add a", "paths": ["a.txt"]], checks: "passed"))
+        await ended(round)
+        let fix = try await f.branch()
+        #expect(fix != f.head)
+        let held = try #require(try f.held("PRRT_2"))
+        #expect(held.paths == ["b.txt", "src/a.swift"] && held.base == fix)
+        #expect(f.fileA == RequestFixture.lineEleven("line eleven"))
+        #expect(!FileManager.default.fileExists(atPath: f.worktree + "/b.txt"))
+        #expect(await f.repos.store.changedPaths(f.pr) == [])
+        // An own request that lists the held files finds nothing changed to commit.
+        try await f.personTurn { try f.writeOwnRequest(paths: ["b.txt"], head: fix) }
+        await f.ownEnded()
+        let refusal = ResultRefusal("path 1 of the commit did not change")
+        #expect(f.store.state.prs[f.pr]?.waitsForYou == OwnRequestStop.badFile(refusal).message)
+        #expect(try await f.branch() == fix)
+        await f.end()
+    }
+
+    // A round that settles an item with no action keeps its question's sentFrom mark aside, as I'll
+    // handle it does, so a later question of the item still looks on GitHub before it posts.
+    @Test func aNoActionKeepsTheSentFromAside() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        let (pr, item) = (f.pr, try f.node("PRRT_1"))
+        await f.store.update { $0.prs[pr]?.questions[item]?.sentFrom = Rows.at(-5) }
+        let later = Rows.at(-30)
+        f.github.answers[RequestQueries.threadsName] = .success(
+            RequestFixture.threads(["PRRT_1"], replyAt: later))
+        let comment = try Rows.comment("PRRT_1r", by: RequestFixture.member, at: later)
+        f.rounds.afterPoll(
+            Rows.answer(mine: [
+                try Rows.pull(
+                    "Owner-A/Repo-A#7", author: Rows.viewer,
+                    threads: [
+                        try Rows.thread(
+                            "PRRT_1", by: RequestFixture.member, at: RequestFixture.threadTime,
+                            replies: [comment])
+                    ])
+            ]))
+        await waitUntil { f.rounds.queue.task(of: pr) != nil }
+        let round = try #require(f.rounds.queue.task(of: pr))
+        await f.typedTurnWorks(sends: 1)
+        try await f.endTurn(result: f.result([["id": "PRRT_1", "outcome": "no-action"]]))
+        await ended(round)
+        let state = try #require(f.store.state.prs[pr])
+        #expect(state.handled[item] != nil && state.questions[item] == nil)
+        #expect(state.keptSentFrom[item]?.from == Rows.at(-5))
+        await f.end()
+    }
+
+    // A round with only proposals puts the files of each of its changes back while a person types
+    // into the session, when the reset after the turn waits: the kept change's files, and the
+    // files of one Bifrost couldn't keep, which no Apply will ever push.
+    @Test func aProposalsOnlyRoundPutsItsFilesBackWhileAPersonTypes() async throws {
+        let f = try await RequestFixture(threads: ["PRRT_1", "PRRT_2"])
+        let round = try await f.poll()
+        await f.sessionWorks()
+        f.github.onRead = { _ in
+            f.github.onRead = nil
+            await f.show(.busy)
+        }
+        try f.write("b.txt", "held\n")
+        try f.write(".claude/settings.json", "{}\n")
+        try await f.endTurn(
+            result: f.result([
+                RequestFixture.proposal("PRRT_1", "change", RequestFixture.change(["b.txt"])),
+                RequestFixture.proposal(
+                    "PRRT_2", "change", RequestFixture.change([".claude/settings.json"])),
+            ]))
+        await ended(round)
+        let held = try #require(try f.held("PRRT_1"))
+        #expect(held.paths == ["b.txt"] && held.base == f.head)
+        #expect(f.store.state.prs[f.pr]?.held == [try f.node("PRRT_2")])
+        #expect(!FileManager.default.fileExists(atPath: f.worktree + "/b.txt"))
+        #expect(!FileManager.default.fileExists(atPath: f.worktree + "/.claude/settings.json"))
+        #expect(await f.repos.store.changedPaths(f.pr) == [])
+        await f.show(.idle)
+        await f.end()
+    }
+
+    // The scope reason of a refused Apply goes once no pending card holds a workflow change, so
+    // I'll handle it on the last one doesn't leave a red Error with nothing to apply.
+    @Test func illHandleItClearsAWorkflowScopeReason() async throws {
+        let f = try await RequestFixture()
+        _ = try await f.heldRound()
+        let (pr, item) = (f.pr, try f.node("PRRT_1"))
+        await f.store.update { $0.prs[pr]?.lastError = ProposalTexts.noWorkflowScope }
+        #expect(await f.rounds.answerQuestions(pr, [item: .handleMyself]))
+        #expect(f.store.state.prs[pr]?.lastError == nil)
+        await f.end()
+    }
+}
+
+// The case of TicketPrepTests that needs a real round, so it lives next to the round fixture.
+extension TicketPrepTests {
+    // A round leaves a ticket proposal for the PR's own ticket, and right after it the rounds ask
+    // the board for the field's text now and after the change, so the card can show both.
+    @Test(.tags(.realProcess)) func aTicketProposalGetsItsTextsAfterTheRound() async throws {
+        let f = try await RequestFixture()
+        let board = FakeTicketBoard()
+        board.texts["PTF-0808"] = Self.texts
+        f.rounds.board = board
+        f.github.answers[RequestQueries.contextName] = .success(
+            RequestFixture.context(head: f.head, title: "PTF-0808 Preview the cache"))
+        let round = try await f.poll()
+        await f.sessionWorks()
+        let reply = "I've added the exception to the ticket."
+        let ticket: JSONValue = [
+            "key": "PTF-0808", "field": "criteria", "change": .string(Self.change),
+            "reply": .string(reply),
+        ]
+        try await f.endTurn(
+            result: f.result([RequestFixture.proposal("PRRT_1", "ticket", ticket)]))
+        await ended(round)
+        await ended(f.rounds.ticketPreps[f.pr])
+        let question = try #require(f.store.state.prs[f.pr]?.questions[try f.node("PRRT_1")])
+        let edit = TicketEdit(
+            key: "PTF-0808", field: .criteria, change: Self.change, reply: reply,
+            texts: Self.texts)
+        #expect(question.ask == .ticket(edit))
+        #expect(board.calls == [.prepare(key: "PTF-0808", field: .criteria, change: Self.change)])
+        #expect(f.notices.values == [.needsYou(f.pr, questions: 1)])
+        await f.end()
+    }
+}
+
+extension RequestRoundTests.Credit {
+    // The AI credit a session writes, in the fix's message, a held change's message and a reply.
+    static let credit =
+        "\n\n\u{1F916} Generated with [Claude Code](https://claude.com/claude-code)"
+        + "\n\nCo-Authored-By: Claude <noreply@anthropic.com>"
+
+    // A session's AI credit reaches neither the branch, the held commit nor GitHub. With "Add an
+    // AI co-author line to commits" on, the fix and the held commit each carry exactly one trailer
+    // of Bifrost's, for the model of request sessions, and the reply still carries none.
+    @Test(arguments: [false, true])
+    func theSessionsCreditNeverReachesACommitOrAReply(_ on: Bool) async throws {
+        let f = try await RequestFixture(
+            config: ReviewsConfig(aiCoAuthor: on, requestModel: .opus),
+            threads: ["PRRT_1", "PRRT_2", "PRRT_3"])
+        let round = try await f.poll()
+        await f.sessionWorks()
+        try f.write("a.txt", "fixed\n")
+        try f.write(RequestFixture.workflow, "permissions: read-all\n")
+        let change: JSONValue = [
+            "message": .string("ci: read-only jobs" + Self.credit),
+            "paths": [.string(RequestFixture.workflow)],
+        ]
+        let reply: JSONValue = .string("We keep it." + Self.credit)
+        try await f.endTurn(
+            result: f.result(
+                [
+                    ["id": "PRRT_1", "outcome": "fixed"],
+                    RequestFixture.proposal("PRRT_2", "change", change),
+                    ["id": "PRRT_3", "outcome": "no-fix", "reply": reply],
+                ],
+                commit: ["message": .string("fix: add a" + Self.credit), "paths": ["a.txt"]],
+                checks: "passed"))
+        await ended(round)
+        let trailer = on ? "\n\n" + CoAuthor(.opus).trailer : ""
+        let fix = try await f.branch()
+        #expect(fix != f.head)
+        #expect(await f.sourceGit(["log", "-1", "--format=%B", fix.hex]) == "fix: add a" + trailer)
+        let held = try #require(try f.held("PRRT_2"))
+        #expect(
+            await f.cloneGit(["log", "-1", "--format=%B", held.commit.hex])
+                == "ci: read-only jobs" + trailer)
+        let one = try f.node("PRRT_1")
+        let three = try f.node("PRRT_3")
+        #expect(
+            f.writes == [
+                .replyToThread(thread: one, body: "Fixed by \(fix.short)"), .resolveThread(one),
+                .replyToThread(thread: three, body: "We keep it."), .resolveThread(three),
+            ])
+        await f.end()
+    }
+
+    // An own request's commit loses the session's credit too, and with the setting on it names
+    // the standard model as just Claude, since Bifrost can't tell which model that is.
+    @Test func anOwnRequestNamesTheCoAuthorWithTheSettingOn() async throws {
+        let f = try await RequestFixture(config: ReviewsConfig(aiCoAuthor: true))
+        _ = try await f.firstRound()
+        try await f.personTurn {
+            try RequestFixture.lineEleven("line eleven, renamed").write(
+                toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+            try f.writeOwnRequest(
+                paths: ["src/a.swift"], message: "refactor: rename line 11" + Self.credit)
+        }
+        await f.ownEnded()
+        let pushed = try await f.branch()
+        #expect(pushed != f.head)
+        #expect(
+            await f.sourceGit(["log", "-1", "--format=%B", pushed.hex])
+                == "refactor: rename line 11\n\n" + CoAuthor(.standard).trailer)
         await f.end()
     }
 }

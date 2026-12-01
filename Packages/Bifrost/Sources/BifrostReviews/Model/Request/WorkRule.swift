@@ -17,6 +17,8 @@
 //   or of an answer: all the work after Handle now or Try again, the later Copilot threads after
 //   Handle Copilot comments, and the answered questions. So a round that an answer starts takes no
 //   other new comment.
+// - A rework round (Ask for changes or Redo it on a proposal) takes only the answered items, with
+//   the automatic rounds on or off, so the user's notes get a short round of their own.
 // - A round takes at most maxItems items, the oldest first by the time of their first comment. A
 //   PR from a fork has no work: Bifrost can't push there.
 import Foundation
@@ -72,7 +74,9 @@ package enum WorkRule {
             threads: pr.prThreads, reviews: pr.reviews, comments: pr.comments, viewer: viewer,
             state: clicked, baseline: baseline, since: fixFrom)
         var chosen = open.work
-        if !autoFix && !clicked.handleOlder {
+        if trigger == .rework {
+            chosen = chosen.filter { state.questions[$0.id]?.answer != nil }
+        } else if !autoFix && !clicked.handleOlder {
             var plain = clicked
             plain.handleCopilot = false
             let later = Set(

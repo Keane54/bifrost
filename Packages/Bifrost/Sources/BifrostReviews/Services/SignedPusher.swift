@@ -29,10 +29,14 @@ package struct SignedPusher {
 
     private let pusher: Pusher
     private let github: GitHubClient
+    // The co-author of the commit now: GitHub's commit takes the message Bifrost commits
+    // (Attribution.commitMessage), so a fix stored before AI credit came out never sends it.
+    private let coAuthor: CoAuthor?
 
-    package init(git: RepoGit, address: URL, github: GitHubClient) {
+    package init(git: RepoGit, address: URL, github: GitHubClient, coAuthor: CoAuthor?) {
         pusher = Pusher(git: git, address: address)
         self.github = github
+        self.coAuthor = coAuthor
     }
 
     // Send the fix of the round on the head, with its listed paths, to the branch of the target
@@ -123,7 +127,8 @@ package struct SignedPusher {
             guard total <= CommitFileRule.maxSignedBytes else { throw .tooLarge }
             changes.append(FileChange(path: path, contents: bytes))
         }
-        let message = PushPlan.signedMessage(try await pusher.object(fix, pr: pr).message)
+        let stored = try await pusher.object(fix, pr: pr).message
+        let message = PushPlan.signedMessage(Attribution.commitMessage(stored, coAuthor: coAuthor))
         return SignedCommit(
             repo: pr.repo, branch: target.branch, expectedHead: head, headline: message.headline,
             body: message.body, changes: changes)

@@ -10,21 +10,22 @@ import Foundation
 package enum CommitFileCheck {
     // The first refusal for the paths of the worktree of the PR, or nil when Bifrost can commit
     // each of them. A failed git or file read refuses (unchecked). No path gives no refusal and
-    // runs no git. git runs pinned to the worktree (GitPlace.worktree).
-    @concurrent package static func check(_ paths: [String], in pr: PRKey, git: RepoGit) async
-        -> CommitFileRefusal?
-    {
-        await prove(paths, in: pr, git: git).refusal
+    // runs no git. git runs pinned to the worktree (GitPlace.worktree). The kind picks the path
+    // rule, so a held commit can take a workflow file, and every other check is the same for both.
+    @concurrent package static func check(
+        _ paths: [String], in pr: PRKey, git: RepoGit, kind: CommitKind = .fix
+    ) async -> CommitFileRefusal? {
+        await prove(paths, in: pr, git: git, kind: kind).refusal
     }
 
     // The same check, with the proof of its one submodule check. The proof is nil when the check
     // ran no submodule check, found a submodule, or could not check (the refusal is then set).
     // The caller uses it only with no refusal.
-    @concurrent package static func prove(_ paths: [String], in pr: PRKey, git: RepoGit) async
-        -> (refusal: CommitFileRefusal?, proof: CommitProof?)
-    {
+    @concurrent package static func prove(
+        _ paths: [String], in pr: PRKey, git: RepoGit, kind: CommitKind = .fix
+    ) async -> (refusal: CommitFileRefusal?, proof: CommitProof?) {
         for path in paths {
-            if let refusal = CommitFileRule.pathRefusal(path) { return (refusal, nil) }
+            if let refusal = CommitFileRule.pathRefusal(path, for: kind) { return (refusal, nil) }
         }
         guard !paths.isEmpty else { return (nil, nil) }
         let (holds, proof) = await git.submoduleCheck(pr)

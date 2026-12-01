@@ -559,6 +559,18 @@ extension ConflictRoundTests.Rounds {
         await f.end()
     }
 
+    // With "Add an AI co-author line to commits" on, the merge carries one trailer for the model
+    // of request sessions after Bifrost's message (docs/behaviour/reviews.md, "AI credit").
+    @Test func theMergeNamesTheCoAuthorWithTheSettingOn() async throws {
+        let f = try await ConflictFixture(
+            config: ReviewsConfig(resolveConflicts: true, aiCoAuthor: true, requestModel: .opus))
+        let merge = try await f.resolvedRound()
+        #expect(
+            try await f.object(merge).message.trimmed()
+                == "Merge main into feat\n\n" + CoAuthor(.opus).trailer)
+        await f.end()
+    }
+
     // A PR whose request session runs from an earlier round gets the prompt typed into that
     // session: no second claude --bg.
     @Test func aRoundSendsItsPromptIntoThePRSession() async throws {

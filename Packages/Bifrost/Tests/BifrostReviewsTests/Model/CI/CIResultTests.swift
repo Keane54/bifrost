@@ -167,7 +167,7 @@ struct CIResultTests {
         }
     }
 
-    // A needs-you result needs a question of 1 to 500 characters for the Answer panel, with no
+    // A needs-you result needs a question of 1 to 500 characters for the Proposals panel, with no
     // control character other than a line break. It has no commit and no checks.
     @Test func needsYouNeedsAQuestion() throws {
         let asked = "The deploy job needs a secret.\nShould I skip it in forks?"

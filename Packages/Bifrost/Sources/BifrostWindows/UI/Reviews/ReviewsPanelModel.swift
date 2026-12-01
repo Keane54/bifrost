@@ -8,7 +8,7 @@
 //   panel follows each change.
 // - The Trust needed strip lists each repository whose clone needs the trust of the user, with
 //   the count of its PRs that wait. Its Trust button opens the trust panel (TrustPanels).
-// - A click on a My PRs row with open questions of Claude opens the Answer panel. A click on
+// - A click on a My PRs row with proposals or questions opens the Proposals panel. A click on
 //   another row opens the chat of its PR session while the session works or needs the user, else
 //   it does nothing. Cmd+click opens the PR on GitHub: only its https address on github.com. A
 //   right-click or a Control-click shows the row menu (ReviewsMenu).
@@ -129,8 +129,8 @@ package final class ReviewsPanelLinks {
     package var openChat: @MainActor (String) -> Void = { _ in }
     // Open Settings > Reviews.
     package var openSettings: @MainActor () -> Void = {}
-    // Open the Answer panel of the open questions of Claude on the PR.
-    package var openAnswer: @MainActor (PRKey) -> Void = { _ in }
+    // Open the Proposals panel of the PR.
+    package var openProposals: @MainActor (PRKey) -> Void = { _ in }
     // Open the Review panel for Claude's draft of the PR.
     package var openDraft: @MainActor (PRKey) -> Void = { _ in }
     // Open the Review panel on Claude's findings of the PR.
@@ -143,8 +143,8 @@ package final class ReviewsPanelLinks {
     package var makeDraftFlow: @MainActor () -> DraftFlow? = { nil }
     // A new flow of the findings form of the Review panel, or nil while Reviews doesn't run.
     package var makeFindingsFlow: @MainActor () -> FindingsFlow? = { nil }
-    // A new flow of the Answer panel for the PR, or nil while Reviews doesn't run.
-    package var makeAnswerFlow: @MainActor (PRKey) -> AnswerFlow? = { _ in nil }
+    // A new flow of the Proposals panel for the PR, or nil while Reviews doesn't run.
+    package var makeProposalsFlow: @MainActor (PRKey) -> ProposalsFlow? = { _ in nil }
     // The check of Discard these changes: the changed files of the copy of the PR, or why the
     // discard can't run (ReviewRounds.changesToDiscard).
     package var changesToDiscard: @MainActor (PRKey) async -> DiscardOutcome = { _ in .notNow }
@@ -447,8 +447,8 @@ package final class ReviewsPanelModel {
     // MARK: - The actions
 
     // A click on the row of the PR. Cmd+click opens the PR on GitHub. A plain click on a My PRs
-    // row with open questions opens the Answer panel. Else a plain click opens the chat of the PR
-    // session while the session works or needs the user, else it does nothing.
+    // row with proposals or questions opens the Proposals panel. Else a plain click opens the chat
+    // of the PR session while the session works or needs the user, else it does nothing.
     package func click(_ pr: PRKey, command: Bool) {
         guard let row = row(pr) else { return }
         if command {
@@ -456,7 +456,7 @@ package final class ReviewsPanelModel {
             return
         }
         if row.tab == .mine && row.questions > 0 {
-            links.openAnswer(pr)
+            links.openProposals(pr)
             return
         }
         guard let session = links.session(pr), [.working, .needsYou].contains(session.state)
@@ -484,7 +484,7 @@ package final class ReviewsPanelModel {
         case .stopSession: links.run(.stopSession(pr))
         case .pause: links.run(.pause(pr))
         case .endPause: links.run(.endPause(pr))
-        case .answerClaude: links.openAnswer(pr)
+        case .answerClaude: links.openProposals(pr)
         case .handleNow: links.run(.handleNow(pr))
         case .handleCopilot: links.run(.handleCopilot(pr))
         case .resolveNow: links.run(.resolveNow(pr))

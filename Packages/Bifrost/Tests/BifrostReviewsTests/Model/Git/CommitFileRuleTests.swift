@@ -1,5 +1,5 @@
-// The path rule of a fix commit (docs/behaviour/reviews.md, "Safety"). Each compare ignores case,
-// because the default APFS volume ignores it.
+// The path rule of a fix commit and of a held commit (docs/behaviour/reviews.md, "What a fix commit
+// can hold"). Each compare ignores case, because the default APFS volume ignores it.
 import BifrostTestSupport
 import Testing
 
@@ -21,6 +21,23 @@ struct CommitFileRuleTests {
         ]
         for path in others {
             #expect(CommitFileRule.pathRefusal(path) == nil, "\(path.debugDescription)")
+        }
+    }
+
+    // A held commit waits for the user's Apply, so it's the one place a workflow or an action can
+    // go. Every other refusal stays the same for it.
+    @Test func aWorkflowPathIsRefusedInAFixAndAllowedOnlyInAHeldCommit() {
+        for path in [".github/workflows/ci.yml", ".GitHub/Actions/x/action.yml"] {
+            #expect(CommitFileRule.pathRefusal(path) == .workflow, "\(path.debugDescription)")
+            #expect(CommitFileRule.pathRefusal(path, for: .fix) == .workflow)
+            #expect(CommitFileRule.pathRefusal(path, for: .held) == nil, "\(path.debugDescription)")
+        }
+        let kept: [(String, CommitFileRefusal)] = [
+            (".git/config", .gitFolder), (".gitmodules", .submodule),
+            ("a/.claude/settings.json", .claudeFolder), ("../x", .outside),
+        ]
+        for (path, refusal) in kept {
+            #expect(CommitFileRule.pathRefusal(path, for: .held) == refusal, "\(path)")
         }
     }
 

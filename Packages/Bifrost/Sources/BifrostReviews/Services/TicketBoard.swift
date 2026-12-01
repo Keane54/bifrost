@@ -1,0 +1,28 @@
+// The ticket board that a ticket proposal edits (docs/behaviour/reviews.md, "Ticket edits"). The
+// board is the daily update's, and its two locked jobs live in BifrostDailyUpdate, which Reviews
+// can't import, so the rounds reach it through this protocol and BifrostApp joins the two.
+
+// What an apply job did: it wrote the new text, or it found the field changed since the prepare
+// job read it and wrote nothing.
+package enum TicketWrite: Sendable, Equatable {
+    case written, changed
+}
+
+@MainActor
+package protocol TicketBoard: AnyObject {
+    // The board's name, for the texts that name it, or nil when there's no board.
+    var name: String? { get }
+
+    // True when a proposal may edit the field now: there's a board, the field is ticked and it
+    // has a write tool that only changes things.
+    func canEdit(_ field: TicketField) -> Bool
+
+    // The field's whole text now and with the change made, read with the board's read tools.
+    // nil: the job failed and the Event log has why, or the caller stopped it.
+    func prepare(key: String, field: TicketField, change: String) async -> TicketTexts?
+
+    // Write new to the field if it still holds expected. nil: the job failed and the Event log
+    // has why, or the caller stopped it.
+    func apply(key: String, field: TicketField, expected: String, new: String) async
+        -> TicketWrite?
+}

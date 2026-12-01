@@ -2,11 +2,31 @@
 // runs only these cases, with the safe config items before them. The push has one form: a fast
 // forward of one commit to one branch, with no force, no delete and no other ref. No command
 // signs, and no command has the word "force": a worktree goes with worktreePrune after its folder
-// goes. Each list of paths comes after "--", and each other text that is not an ID comes after
-// --end-of-options, so a text can never read as an option. No command looks into a submodule
-// folder, which a session can write: status and diff ignore the submodules, and reset does not
-// go into them (RepoGit also refuses add and commit in a worktree with a submodule).
+// goes. Each list of paths comes after "--", and each other text that is not an ID, or a ref name
+// that Bifrost builds from a PR number, comes after --end-of-options, so a text can never read as
+// an option. No command looks into a submodule folder, which a session can write: status and diff
+// ignore the submodules, and reset does not go into them (RepoGit also refuses add and commit in
+// a worktree with a submodule).
 import Foundation
+
+// The local ref of a held commit of PR <number>: refs/bifrost/held/<number>/<commit>. The commit
+// waits there, unpushed, until the user applies it. The name is made only from the number and an
+// ID, so it can never read as an option or a pattern.
+package struct HeldRef: Sendable, Equatable {
+    package let number: Int
+    package let commit: CommitID
+
+    package init(number: Int, commit: CommitID) {
+        self.number = number
+        self.commit = commit
+    }
+
+    package var name: String { Self.prefix(number) + commit.hex }
+
+    // The start of every held ref name of one PR. It ends in "/", so no ref of PR 70 starts with
+    // the prefix of PR 7.
+    package static func prefix(_ number: Int) -> String { "refs/bifrost/held/\(number)/" }
+}
 
 // The target of a push: one commit to one branch of origin.
 package struct GitPush: Sendable, Equatable {
@@ -33,6 +53,9 @@ package enum GitCommand: Sendable, Equatable {
     case resetIndex(CommitID)
     // Remove each file that git does not track, also the ignored files and the nested clones.
     case clean
+    // Put these paths of the worktree back as they are in the commit, index and files. A path is
+    // a literal path, never a pattern, and each must be in the commit.
+    case checkoutPaths(CommitID, [String])
     // Each change of the worktree, also each new file, one entry for each path. The ignored files
     // are not listed: git add refuses them, and an ignored folder can hold very many files. The
     // submodules are not looked at: git would run the status of a submodule in its folder, with
@@ -40,6 +63,9 @@ package enum GitCommand: Sendable, Equatable {
     case status
     // Add these paths to the index. A path is a literal path, never a pattern.
     case add([String])
+    // The same add for a held commit, so the paths follow the held rule of CommitFileRule: a
+    // workflow or an action can go in, and nothing else that a fix refuses.
+    case addHeld([String])
     // Commit the index with the message, with the identity of the user. It never signs.
     case commit(message: String)
     // The tree of a merge of ours and theirs, with no worktree and no hook.
@@ -99,6 +125,13 @@ package enum GitCommand: Sendable, Equatable {
     // the PR that Bifrost fetched (refs/bifrost/pr/<number>) holds. No output means that GitHub
     // has every commit of HEAD. A missing ref makes the command fail.
     case unpublished(number: Int)
+    // Point a held ref at its commit. --no-deref writes the ref itself, never a ref that a
+    // symbolic ref names.
+    case updateRef(HeldRef)
+    // Drop a held ref, and only while it still names its commit, so a ref that moved stays.
+    case deleteRef(HeldRef)
+    // The object and the name of each held ref of PR <number>, one ref on each line.
+    case heldRefs(number: Int)
 
     // The argv after the config items of RepoGit.
     package var arguments: [String] {
@@ -119,12 +152,15 @@ package enum GitCommand: Sendable, Equatable {
         case .resetIndex(let commit):
             ["reset", "--mixed", "--quiet", "--no-recurse-submodules", commit.hex, "--"]
         case .clean: ["clean", "-ffdx", "--quiet"]
+        case .checkoutPaths(let commit, let paths):
+            ["--literal-pathspecs", "checkout", "--quiet", commit.hex, "--"] + paths
         case .status:
             [
                 "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all",
                 "--no-renames", "--ignore-submodules=all",
             ]
-        case .add(let paths): ["--literal-pathspecs", "add", "-A", "--"] + paths
+        case .add(let paths), .addHeld(let paths):
+            ["--literal-pathspecs", "add", "-A", "--"] + paths
         case .commit(let message):
             [
                 "commit", "--quiet", "--no-gpg-sign", "--no-verify", "--cleanup=whitespace", "-m",
@@ -193,6 +229,10 @@ package enum GitCommand: Sendable, Equatable {
                 "rev-list", "--max-count=1", "HEAD", "--not", "--remotes",
                 "refs/bifrost/pr/\(number)", "--",
             ]
+        case .updateRef(let ref): ["update-ref", "--no-deref", ref.name, ref.commit.hex]
+        case .deleteRef(let ref): ["update-ref", "--no-deref", "-d", ref.name, ref.commit.hex]
+        case .heldRefs(let number):
+            ["for-each-ref", "--format=%(objectname) %(refname)", HeldRef.prefix(number)]
         }
     }
 
@@ -200,8 +240,8 @@ package enum GitCommand: Sendable, Equatable {
     // worktree (GitPlace.worktree).
     package var needsWorkTree: Bool {
         switch self {
-        case .resetHard, .resetIndex, .clean, .status, .add, .commit, .writeTree, .lsFilesStage,
-            .headTree, .checkAttrFilter, .hashObject:
+        case .resetHard, .resetIndex, .clean, .checkoutPaths, .status, .add, .addHeld, .commit,
+            .writeTree, .lsFilesStage, .headTree, .checkAttrFilter, .hashObject:
             true
         default: false
         }
@@ -217,12 +257,16 @@ package enum GitCommand: Sendable, Equatable {
     }
 
     // A command that RepoGit never runs: git add with no path (it adds each change of the
-    // worktree), git add of a path that CommitFileRule refuses, and commit-tree of a tree that is
-    // not an object ID (a text that starts with "-" would read as an option).
+    // worktree), git add of a path that CommitFileRule refuses for that kind of commit, a checkout
+    // of no path (it would move HEAD to the commit), and commit-tree of a tree that is not an
+    // object ID (a text that starts with "-" would read as an option).
     package var isRefused: Bool {
         switch self {
         case .add(let paths):
             paths.isEmpty || paths.contains { CommitFileRule.pathRefusal($0) != nil }
+        case .addHeld(let paths):
+            paths.isEmpty || paths.contains { CommitFileRule.pathRefusal($0, for: .held) != nil }
+        case .checkoutPaths(_, let paths): paths.isEmpty
         case .commitTree(let tree, _, _): !CommitID.isObjectID(tree)
         default: false
         }

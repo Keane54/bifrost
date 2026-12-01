@@ -98,6 +98,8 @@ public struct Settings: Sendable, Equatable {
     // Send the fix commit of a request round through the API of the code host, so the host
     // signs the commit.
     package var reviewsSignedCommits = false
+    // Add one co-author trailer for the round's model to each commit that Reviews makes.
+    package var reviewsAICoAuthor = false
     // Entries of the form owner/repo or owner/*. The Reviews panel hides them.
     package var reviewsIgnore: [String] = []
     public var terminalFont = TerminalFont(family: "SF Mono", size: 13)
@@ -137,7 +139,8 @@ extension Settings: Codable {
         case panelTransparency, interfaceScale, animatedBackground, autoUpdate, slashCommands
         case reviewsWatch, reviewsAutoFix, reviewsResolveConflicts, reviewsFixCI
         case reviewsTeamRequests, reviewsMaxSessions, reviewsPauseMinutes, reviewsPollMinutes
-        case reviewsRequestModel, reviewsReviewModel, reviewsSignedCommits, reviewsIgnore
+        case reviewsRequestModel, reviewsReviewModel, reviewsSignedCommits, reviewsAICoAuthor
+        case reviewsIgnore
         case terminalFont, dailyUpdate, keys, setupDone
     }
 
@@ -178,6 +181,7 @@ extension Settings: Codable {
         try container.encode(reviewsRequestModel, forKey: .reviewsRequestModel)
         try container.encode(reviewsReviewModel, forKey: .reviewsReviewModel)
         try container.encode(reviewsSignedCommits, forKey: .reviewsSignedCommits)
+        try container.encode(reviewsAICoAuthor, forKey: .reviewsAICoAuthor)
         try container.encode(reviewsIgnore, forKey: .reviewsIgnore)
         try container.encode(terminalFont, forKey: .terminalFont)
         try container.encodeIfPresent(dailyUpdate, forKey: .dailyUpdate)
@@ -270,6 +274,7 @@ package struct StoredSettings: Sendable, Equatable, Decodable {
         fields.read(.reviewsRequestModel, \.reviewsRequestModel)
         fields.read(.reviewsReviewModel, \.reviewsReviewModel)
         fields.read(.reviewsSignedCommits, \.reviewsSignedCommits)
+        fields.read(.reviewsAICoAuthor, \.reviewsAICoAuthor)
         fields.read(.reviewsIgnore, \.reviewsIgnore, as: [Lenient<String>].self) { items in
             kept(items, limit: SettingsText.maxReviewsIgnore, SettingsText.cleanReviewsIgnore)
         }

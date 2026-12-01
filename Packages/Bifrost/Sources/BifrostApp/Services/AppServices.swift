@@ -142,7 +142,7 @@ public final class AppServices {
     @ObservationIgnored package var reviewsFocused: @MainActor () -> Bool = { false }
     @ObservationIgnored package var onReviewsClick: @MainActor () -> Void = {}
     // Reviews stopped: the shell closes the trust panel (its claude ends), the Review panel and
-    // the Answer panel.
+    // the Proposals panel.
     @ObservationIgnored package var onReviewsClose: @MainActor () -> Void = {}
 
     private let plan: StartPlan
@@ -583,6 +583,8 @@ public final class AppServices {
     // and the trust runs open on the PTY manager. The PR sessions run on claude, the registry and
     // the session commands, with the bundled skills; in a test home their names start with
     // bifrost-test-. The sandbox of a request session refuses the secret paths of the real home.
+    // Ticket proposals read and write the daily update's board through its ticket jobs, which
+    // run in the Daily update folder.
     private func makeReviews(_ claude: ClaudeRunner, settings: SettingsStore) -> ReviewsParts {
         let folder = sharedState.reviewsFolder
         let layout = ReviewsLayout(folder: folder)
@@ -604,7 +606,11 @@ public final class AppServices {
             openPanel: { [weak self] in self?.onReviewsClick() },
             repos: makeRepoStore(claude, layout: layout), ptys: ptys, trustHome: plan.sharedHome,
             sessions: sessions, closed: { [weak self] in self?.onReviewsClose() },
-            eventLine: { [weak self] in self?.eventLog.line($0) })
+            eventLine: { [weak self] in self?.eventLog.line($0) },
+            board: BoardTickets(
+                runner: TicketJobRunner(claude: claude, layout: dailyLayout, clock: clock),
+                settings: { settings.settings.dailyUpdate ?? .defaults },
+                eventLine: { [weak self] in self?.eventLog.line($0) }))
     }
 
     // The repo store of Reviews. Each clone comes from https://github.com/<owner>/<repo>.git. A

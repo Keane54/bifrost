@@ -8,9 +8,9 @@ import Testing
 
 // A test home for the runs of the Daily update, in the test sandbox. claude is the fake claude of
 // scripts/fake-claude with the test home as HOME and BIFROST_TEST_HOME, so it reads and writes
-// only files of the test home: fake-mcp-init.json (the probe), fake-daily-result.json (the run),
-// fake-daily-hang (a run that waits) and claude-calls.log (the arguments of each call). gh is a
-// FakeRunner: no gh runs. No test runs the real claude or uses a real model.
+// only files of the test home: fake-mcp-init.json (the probe), fake-daily-result.json (the run or
+// a ticket job), fake-daily-hang (a run that waits) and claude-calls.log (the arguments of each
+// call). gh is a FakeRunner: no gh runs. No test runs the real claude or uses a real model.
 @MainActor
 final class RunHome {
     let folder: TemporaryFolder
@@ -52,6 +52,11 @@ final class RunHome {
             calendar: calendar())
     }
 
+    // The runner of the ticket jobs.
+    func ticketRunner() -> TicketJobRunner {
+        TicketJobRunner(claude: claude, layout: layout, clock: clock)
+    }
+
     func write(_ name: String, _ text: String) throws {
         try Data(text.utf8).write(to: folder.url.appending(path: name))
     }
@@ -67,7 +72,8 @@ final class RunHome {
             .map(String.init)
     }
 
-    // The calls of the run of the drafts.
+    // The calls of the run of the drafts, and of the ticket jobs. A prompt with a line break goes
+    // on over the next lines of the log.
     var runCalls: [String] { calls.filter { $0.hasPrefix("-p --output-format json ") } }
 
     // The pid of the fake run that waits, once it wrote it.
@@ -81,6 +87,13 @@ final class RunHome {
     var runFolders: [String] {
         let names = try? FileManager.default.contentsOfDirectory(
             atPath: layout.runsFolder.path(percentEncoded: false))
+        return (names ?? []).sorted()
+    }
+
+    // The folders of the ticket jobs, by name.
+    var jobFolders: [String] {
+        let names = try? FileManager.default.contentsOfDirectory(
+            atPath: layout.ticketJobsFolder.path(percentEncoded: false))
         return (names ?? []).sorted()
     }
 }

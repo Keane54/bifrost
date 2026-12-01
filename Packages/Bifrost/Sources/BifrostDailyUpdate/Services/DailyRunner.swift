@@ -121,8 +121,9 @@ package final class DailyRunner {
         let folder: URL
         let skills: URL
         do throws(FileError) {
-            (folder, skills) = try await RunFolders.prepare(
-                layout, skills: self.skills, at: now, keep: Self.keptRuns)
+            folder = try await RunFolders.prepare(
+                in: layout.runsFolder, of: layout, at: now, keep: Self.keptRuns)
+            skills = try await RunFolders.real(self.skills)
         } catch {
             Self.logger.error(
                 "Bifrost cannot prepare the Daily update run: \(error.message, privacy: .private)")
@@ -209,26 +210,32 @@ package final class DailyRunner {
 }
 
 // The folders of the runs: runs/<UTC start time>, for example runs/20261118-093000, with mode
-// 0700. The names sort in the order of time. A name that is taken gets a number: -2, -3 and so
-// on. Only the folders with such a name are removed, never the new one.
+// 0700, and the ticket jobs' folders in ticket-jobs/ the same way. The names sort in the order of
+// time. A name that is taken gets a number: -2, -3 and so on. Only the folders with such a name
+// are removed, never the new one or a busy one.
 enum RunFolders {
     private static let maxTries = 100
     private static let logger = Logger(bifrost: "daily-update")
 
-    // Make the Daily update folder and runs/ (mode 0700), and a new folder for a run at now.
-    // Remove the oldest run folders, so keep folders stay. Give the real paths of the new folder
-    // and of the skills folder.
+    // Make the Daily update folder and runs (a folder in it, mode 0700 for both), and a new
+    // folder in runs for a run at now. Remove the oldest run folders there, so keep folders stay,
+    // and give the real path of the new folder. busy names the folders of jobs that still run,
+    // which stay on top of the keep, however old they are.
     @concurrent static func prepare(
-        _ layout: DailyLayout, skills: URL, at now: Date, keep: Int
-    ) async throws(FileError) -> (folder: URL, skills: URL) {
-        try await BlockingExecutor.run { () throws(FileError) -> (folder: URL, skills: URL) in
+        in runs: URL, of layout: DailyLayout, at now: Date, keep: Int, busy: Set<String> = []
+    ) async throws(FileError) -> URL {
+        try await BlockingExecutor.run { () throws(FileError) -> URL in
             try PrivateFolder.make(layout.folder)
-            try PrivateFolder.make(layout.runsFolder)
-            let run = try newFolder(in: layout.runsFolder, base: name(at: now))
-            prune(layout.runsFolder, keeping: run, keep: keep)
-            let folder = layout.runsFolder.appending(path: run, directoryHint: .isDirectory)
-            return (try realFolder(folder), try realFolder(skills))
+            try PrivateFolder.make(runs)
+            let run = try newFolder(in: runs, base: name(at: now))
+            prune(runs, keeping: busy.union([run]), keep: keep)
+            return try realFolder(runs.appending(path: run, directoryHint: .isDirectory))
         }
+    }
+
+    // The real path of a folder that's there, such as the skills folder.
+    @concurrent static func real(_ folder: URL) async throws(FileError) -> URL {
+        try await BlockingExecutor.run { () throws(FileError) -> URL in try realFolder(folder) }
     }
 
     // Write the input file with mode 0600.
@@ -274,14 +281,15 @@ enum RunFolders {
         throw .other("Bifrost found no free name for the run folder.")
     }
 
-    // Remove the oldest run folders, so keep folders stay with the new one. A failure goes to the
-    // log only: the run goes on.
-    private static func prune(_ runs: URL, keeping current: String, keep: Int) {
+    // Remove the oldest run folders, so keep folders stay with the new one. The folders in kept
+    // (the new one and the busy ones) always stay. A failure goes to the log only: the run goes
+    // on.
+    private static func prune(_ runs: URL, keeping kept: Set<String>, keep: Int) {
         let manager = FileManager.default
         let path = runs.path(percentEncoded: false)
         do {
             let names = try manager.contentsOfDirectory(atPath: path)
-                .filter { $0 != current && isRunName($0) }.sorted()
+                .filter { !kept.contains($0) && isRunName($0) }.sorted()
             for name in names.dropLast(max(keep - 1, 0)) {
                 try manager.removeItem(at: runs.appending(path: name))
             }

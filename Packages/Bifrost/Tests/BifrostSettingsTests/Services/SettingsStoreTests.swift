@@ -144,6 +144,7 @@ private let storeSettings = """
       "pollSeconds" : 2,
       "projectApp" : null,
       "redBoxSound" : true,
+      "reviewsAICoAuthor" : false,
       "reviewsAutoFix" : true,
       "reviewsFixCI" : false,
       "reviewsIgnore" : [
@@ -587,6 +588,7 @@ struct SettingsStoreTests {
         var fields = try #require(tree.fields, "the file is an object")
         fields["pollSeconds"] = 10
         // The settings that only this app has get their defaults.
+        fields["reviewsAICoAuthor"] = false
         fields["reviewsFixCI"] = false
         fields["reviewsResolveConflicts"] = false
         #expect(try readSaved(file) == .object(fields))

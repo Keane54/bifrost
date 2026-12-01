@@ -82,11 +82,12 @@ struct WindowLayoutTests {
         #expect(defaultSize(.reviewDraft) == size(h: 560, w: 700))
     }
 
+    // The Proposals panel keeps the panel ID "answer".
     @Test("the answer is a panel kind")
     func answer() {
         #expect(kind("answer") == .answer)
-        #expect(defaultSize(.answer) == size(h: 420, w: 560))
-        #expect(openedSize("answer") == size(h: 420, w: 560))
+        #expect(defaultSize(.answer) == size(h: 560, w: 780))
+        #expect(openedSize("answer") == size(h: 560, w: 780))
     }
 
     @Test("trust is a panel kind")

@@ -1,4 +1,5 @@
 import AppKit
+import BifrostDailyUpdate
 import BifrostFoundation
 import BifrostReviews
 import BifrostSessions
@@ -281,6 +282,75 @@ struct ReviewsSectionTests {
         // The good save of the row clears the reason, and the field keeps its text.
         #expect(p.model.error(of: row) == nil)
         #expect(p.model.draftText(ReviewsSection.ignoreDraftID) == "owner-b/*")
+    }
+
+    // Ticket edits (docs/behaviour/reviews.md, "Ticket edits"): the acceptance criteria and the
+    // description are ticked by default and the title isn't. Each tick and each write tool saves
+    // at once in the Daily update block, next to the board, and "No tool" takes a tool away.
+    @Test func theTitleIsOffByDefault() async throws {
+        let p = try await SettingsParts()
+        p.model.showTab(.reviews)
+        let section = ReviewsSection(model: p.model)
+        let row = ReviewsSettingsRow.ticketEdits.row
+        #expect(p.store.settings.dailyUpdate == nil)
+        #expect(BoardField.allCases.map(section.isTicked) == [true, true, false])
+        #expect(await section.set(field: .title, on: true)?.value == true)
+        let fields = p.store.settings.dailyUpdate?.ticketEdits.fields
+        #expect(fields == [.criteria, .description, .title])
+        #expect(await section.set(field: .criteria, on: false)?.value == true)
+        #expect(p.store.settings.dailyUpdate?.ticketEdits.fields == [.description, .title])
+        // The tools come from the board of the Daily update and its last read.
+        let tools = ["mcp__board__get_item", "mcp__board__update_item", "mcp__board__set_ac"]
+        p.model.dailyUpdate.inventory = MCPInventory(
+            servers: [MCPServer(name: "board", status: "connected", tools: tools)], tools: tools)
+        #expect(section.toolChoices(for: .criteria).map(\.value) == [""])
+        let board = DailySource(server: "board", tools: ["mcp__board__get_item"])
+        #expect(await p.model.save(row) { $0.dailyUpdate?.source = board }.value)
+        #expect(
+            section.toolChoices(for: .criteria).map(\.value)
+                == ["", "mcp__board__update_item", "mcp__board__set_ac"])
+        #expect(await section.choose(tool: "mcp__board__set_ac", for: .criteria)?.value == true)
+        let picked = p.store.settings.dailyUpdate?.ticketEdits.tools
+        #expect(picked == [.criteria: "mcp__board__set_ac"])
+        #expect(await section.choose(tool: "", for: .criteria)?.value == true)
+        #expect(p.store.settings.dailyUpdate?.ticketEdits.tools == [:])
+        // A tool that isn't the board's is refused on the row, and nothing saves.
+        #expect(section.choose(tool: "mcp__other__update_item", for: .title) == nil)
+        #expect(p.model.error(of: row) == DailyUpdateRows.settingsReason)
+        #expect(p.store.settings.dailyUpdate?.ticketEdits.tools == [:])
+        #expect(p.store.settings.dailyUpdate?.source == board)
+    }
+
+    // The row's Find servers runs the read of Settings > Daily update, so the pickers fill after
+    // a launch without a visit to that section, and a failed read says why.
+    @Test func findServersFillsThePickers() async throws {
+        let p = try await SettingsParts()
+        p.model.showTab(.reviews)
+        let tools = ["mcp__board__get_item", "mcp__board__update_item", "mcp__board__delete_item"]
+        let inventory = MCPInventory(
+            servers: [MCPServer(name: "board", status: "connected", tools: tools)], tools: tools)
+        let reads = Consents()
+        p.model.links.dailyUpdate = DailyUpdateLinks(readInventory: {
+            reads.count += 1
+            return .found(inventory)
+        })
+        let board = DailySource(server: "board", tools: ["mcp__board__get_item"])
+        let saving = p.model.save(ReviewsSettingsRow.ticketEdits.row) { settings in
+            DailyUpdateSection.change(&settings) { $0.source = board }
+        }
+        #expect(await saving.value)
+        let section = ReviewsSection(model: p.model)
+        #expect(p.model.dailyUpdate.inventory == nil)
+        #expect(section.toolChoices(for: .criteria).map(\.value) == [""])
+        await section.findServers()
+        #expect(reads.count == 1)
+        #expect(p.model.dailyUpdate.inventory == inventory)
+        #expect(
+            section.toolChoices(for: .criteria).map(\.value) == ["", "mcp__board__update_item"])
+        p.model.links.dailyUpdate = DailyUpdateLinks(readInventory: { .failed })
+        await section.findServers()
+        #expect(p.model.dailyUpdate.readError == DailyUpdateRows.readFailed)
+        #expect(DailyUpdateRows.findServersButton == "Find servers")
     }
 
     // A search for a label shows only the row of that label, and the field and the list of the

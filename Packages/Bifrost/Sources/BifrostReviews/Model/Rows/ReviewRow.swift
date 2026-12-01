@@ -50,9 +50,11 @@ package enum ReviewStatus: Sendable {
 
 // What Claude does on a PR of the user.
 package enum ClaudeState: Sendable, Equatable {
-    // Claude has questions for the user: the count of the open questions on comments, and true
-    // when the CI question shows (CIRule.visibleQuestion).
-    case needsYou(comments: Int, ci: Bool)
+    // Proposals or questions wait for the user. proposals counts the unanswered proposals, and
+    // questions the unanswered plain questions plus the CI question when the row shows it
+    // (CIRule.visibleQuestion), so the row can say "2 proposals and 1 question pending". reason
+    // is the PR's last error, such as why an Apply stopped, which the row's tip shows.
+    case proposals(proposals: Int, questions: Int, reason: String? = nil)
     // The work on the PR waits for the user, with the reason (PRState.waitsForYou): an own
     // request that Bifrost did not commit or push, or changes in the worktree that no round made.
     case waitsForYou(String)
@@ -97,11 +99,11 @@ package enum ClaudeState: Sendable, Equatable {
         }
     }
 
-    // True when the row needs the user: open questions, or work that waits for the user. The
-    // row then comes first, shows the red box, and makes the tab count red.
+    // True when the row needs the user: proposals or questions that wait, or work that waits for
+    // the user. The row then comes first, shows the red box, and makes the tab count red.
     package var needsTheUser: Bool {
         switch self {
-        case .needsYou, .waitsForYou, .unpushedChanges, .unpushedComments, .unpushedCI, .askAgain:
+        case .proposals, .waitsForYou, .unpushedChanges, .unpushedComments, .unpushedCI, .askAgain:
             true
         case .fixing, .resolvingConflicts, .fixingCI, .queued, .trustNeeded, .cloning, .waiting,
             .error, .retryingCI, .fork, .conflicts:
@@ -247,8 +249,8 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     // flash of a new request (flash).
     package var ci: CIState?
     // My PRs: the items that wait for Handle now, the threads of the later Copilot reviews, and
-    // the open questions of Claude. A CI question that the row shows counts as one question. The
-    // row menu reads them.
+    // the proposals and questions that wait for the user, where a CI question the row shows
+    // counts as one. The row menu reads them.
     package var waiting: Int
     package var laterCopilot: Int
     package var questions: Int

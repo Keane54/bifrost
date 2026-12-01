@@ -106,8 +106,8 @@ package struct RepoGit: Sendable {
 
     // Run the command at the place. A refused command (GitCommand.isRefused), a command that the
     // place does not allow, a command in a worktree that does not belong to its clone, and an add
-    // or a commit in a worktree with a submodule (holdsSubmodule) start no git. A CommitProof
-    // stands in for the listings of that check (see CommitProof). The clone and the
+    // (a held one too) or a commit in a worktree with a submodule (holdsSubmodule) start no git. A
+    // CommitProof stands in for the listings of that check (see CommitProof). The clone and the
     // checkout of a worktree download files, so they get the long limit. git gets SIGTERM at a
     // limit or a cancel, so that it removes its lock files, and SIGKILL when it still runs at the
     // end of stopGrace. After a cancel, the run ends only when git ended, so no git outlives its
@@ -123,17 +123,17 @@ package struct RepoGit: Sendable {
             return Self.notRun("Bifrost won't run git in a worktree that isn't part of its clone.")
         }
         switch (command, place) {
-        case (.add, .worktree(let pr)), (.commit, .worktree(let pr)):
+        // A held add gets the same guard and the same proof as a fix's add.
+        case (.add, .worktree(let pr)), (.addHeld, .worktree(let pr)), (.commit, .worktree(let pr)):
             let clear: Bool
             if let proof, proof.pr == pr {
                 // The index and the head of the worktree held no submodule at the proof. Only
                 // Bifrost runs git there, and the session cannot write the git folder, so
                 // nothing changes them between the proof and the add. The add changes the index,
                 // so the commit looks at the index again. The add cannot change the head.
-                if case .add = command {
-                    clear = true
-                } else {
-                    clear = await holdsSubmodule(pr, listing: [.lsFilesStage([])]) == false
+                switch command {
+                case .add, .addHeld: clear = true
+                default: clear = await holdsSubmodule(pr, listing: [.lsFilesStage([])]) == false
                 }
             } else {
                 clear = await holdsSubmodule(pr) == false

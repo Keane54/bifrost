@@ -1,0 +1,800 @@
+// The Proposals panel's flow (docs/behaviour/reviews.md, "The Proposals panel"): the cards of a
+// Reviews store in a temporary folder, and the clicks on them. The links are fakes that record
+// each call and change the store as the rounds would, so no round, git or GitHub call runs.
+import BifrostFoundation
+import BifrostTestSupport
+import Foundation
+import Testing
+
+@testable import BifrostReviews
+
+@MainActor
+private final class ProposalsFixture {
+    struct Rework: Equatable {
+        var item: NodeID
+        var notes: String?
+    }
+
+    // A patch of one workflow file that HeldPatch.files reads.
+    static let patch =
+        [
+            "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml",
+            "index 1111111..2222222 100644", "--- a/.github/workflows/ci.yml",
+            "+++ b/.github/workflows/ci.yml", "@@ -1,2 +1,2 @@", "-permissions: write-all",
+            "+permissions: read-all", " jobs:",
+        ].joined(separator: "\n") + "\n"
+
+    let folder: TemporaryFolder
+    let store: ReviewsStore
+    let pr: PRKey
+    let gate = TestGate()
+    // Each Apply, each answer or each rework waits at the gate while this is true.
+    var holdApply = false
+    var holdAnswer = false
+    var holdRework = false
+    // What each Apply answers. A done item's question leaves the store, as the rounds do it.
+    var ends: [NodeID: ApplyEnd] = [:]
+    var applied: [[NodeID]] = []
+    var reworked: [Rework] = []
+    var redone: [NodeID] = []
+    var answers: [[NodeID: QuestionAnswer]] = []
+    var ciAnswers: [QuestionAnswer] = []
+    var ci: OpenCIQuestion?
+    var running: Set<NodeID> = []
+    var resolved: Set<NodeID> = []
+    var lacksScope = false
+    var board = BoardFacts(name: "Board-A") { _ in true }
+    // The patch the clone gives for each held commit, and the commits it was asked for.
+    var patches: [CommitID: PatchRead] = [:]
+    var patchReads: [CommitID] = []
+
+    init() async throws {
+        folder = try TemporaryFolder()
+        let layout = ReviewsLayout(
+            folder: URL(filePath: folder.realPath + "/reviews", directoryHint: .isDirectory))
+        store = try await ReviewsStore.open(layout: layout, log: Recorder<StoreEvent>())
+        pr = try ReviewData.pr()
+    }
+
+    // The questions of PR 7, by item.
+    func ask(_ questions: [(id: String, question: Question)]) async throws {
+        let entries = try questions.map { (try ReviewData.node($0.id), $0.question) }
+        await store.update { [pr] state in
+            var prState = state.prs[pr] ?? PRState()
+            for (id, question) in entries { prState.questions[id] = question }
+            state.prs[pr] = prState
+        }
+    }
+
+    func question(_ id: String) throws -> Question? {
+        store.state.prs[pr]?.questions[try ReviewData.node(id)]
+    }
+
+    func flow() -> ProposalsFlow {
+        let links = ProposalsLinks(
+            apply: { [self] items in
+                applied.append(items)
+                if holdApply { await gate.pass() }
+                let done = ends.filter { if case .done = $0.value { true } else { false } }.keys
+                await store.update { [pr] state in
+                    for item in done { state.prs[pr]?.questions[item] = nil }
+                }
+                return ends
+            },
+            rework: { [self] item, notes in
+                reworked.append(Rework(item: item, notes: notes))
+                if holdRework { await gate.pass() }
+                // As the rounds do, every open card of a shared change gets the answer.
+                await store.update { [pr] state in
+                    guard let prState = state.prs[pr] else { return }
+                    for id in ProposalRules.sharers(of: item, in: prState) {
+                        state.prs[pr]?.questions[id]?.answer = notes ?? ProposalRules.redoAnswer
+                        state.prs[pr]?.questions[id]?.outOfDate = false
+                    }
+                }
+                return true
+            },
+            redoTicket: { [self] item in
+                redone.append(item)
+                return true
+            },
+            answer: { [self] list in
+                answers.append(list)
+                if holdAnswer { await gate.pass() }
+                await store.update { [pr] state in
+                    for (item, answer) in list {
+                        switch answer {
+                        case .text(let text): state.prs[pr]?.questions[item]?.answer = text
+                        case .handleMyself: state.prs[pr]?.questions[item] = nil
+                        }
+                    }
+                }
+                return true
+            },
+            answerCI: { [self] answer in
+                ciAnswers.append(answer)
+                return true
+            },
+            ciQuestion: { [self] in ci }, applying: { [self] in running },
+            lacksWorkflowScope: { [self] in lacksScope }, board: { [self] in board },
+            patch: { [self] held in
+                patchReads.append(held.commit)
+                return patches[held.commit] ?? .missing
+            },
+            resolved: { [self] in resolved })
+        return ProposalsFlow(pr: pr, store: store, links: links)
+    }
+
+    func end() async {
+        gate.openAll()
+        await ended(store.close())
+        folder.remove()
+    }
+}
+
+@MainActor
+@Suite("the Proposals panel flow", .testTimeLimit)
+struct ProposalsFlowTests {
+    private typealias Sample = ProposalCardsTests
+
+    private static func pushed() throws -> CommitID {
+        try #require(CommitID("4f2a91c" + String(repeating: "0", count: 33)))
+    }
+
+    // Apply waits for the patch to show, then the card says it's applying while the Apply runs
+    // and what went once it's done. The done card stays after the store drops its question.
+    @Test func applyShowsApplyingThenDone() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.change(held), line: "It's fine.", minutes: 60))
+        ])
+        let item = try ReviewData.node("PRRT_1")
+        let id = CardID.item(item)
+        let flow = f.flow()
+        #expect(flow.card(id)?.actions == [.askForChanges, .handleMyself])
+        f.patches[held.commit] = .text(ProposalsFixture.patch)
+        await flow.loadPatches()
+        #expect(flow.patches[held.commit] == .text(ProposalsFixture.patch))
+        #expect(flow.files[held.commit]?.map(\.path) == [".github/workflows/ci.yml"])
+        #expect(flow.card(id)?.canApply == true)
+        f.ends = [item: .done(pushed: try Self.pushed())]
+        f.holdApply = true
+        let task = Task { await flow.apply(id) }
+        try #require(await f.gate.waitUntilHolding(1))
+        let applying = try #require(flow.card(id))
+        #expect(applying.phase == .applying && applying.actions.isEmpty)
+        #expect(applying.phase.text == "Applying - pushing changes and resolving...")
+        f.gate.open()
+        await task.value
+        #expect(f.applied == [[item]] && f.store.state.prs[f.pr]?.questions[item] == nil)
+        let done = try #require(flow.card(id))
+        #expect(done.phase == .done("Pushed 4f2a91c, replied and resolved the thread."))
+        #expect(done.actions.isEmpty && flow.cards.count == 1)
+        #expect(ProposalCards.intro(flow.cards) == nil)
+        await f.end()
+    }
+
+    // A ticket edit's done card names the ticket, and a held reply's says it replied.
+    @Test func aTicketDoneSaysUpdated() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.ticket(Sample.ticket), minutes: 60)),
+            ("PRRT_2", Sample.question(.reply("No."), minutes: 50)),
+        ])
+        let (ticket, reply) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let flow = f.flow()
+        f.ends = [ticket: .done(pushed: nil)]
+        await flow.apply(.item(ticket))
+        f.ends = [reply: .done(pushed: nil)]
+        await flow.apply(.item(reply))
+        #expect(
+            flow.cards.map(\.phase) == [
+                .done("Updated PTF-0808, replied and resolved the thread."),
+                .done("Replied and resolved the thread."),
+            ])
+        await f.end()
+    }
+
+    // An Apply that stops says why on the card and leaves Apply on, so the next click goes
+    // again. A failed ticket job points at the Event log.
+    @Test func aFailedApplySaysWhyAndCanGoAgain() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.ticket(Sample.ticket), minutes: 60)),
+            ("PRRT_2", Sample.question(.reply("No."), minutes: 50)),
+        ])
+        let (ticket, reply) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let closed = RoundFailure.prClosed.message(for: .request)
+        f.ends = [ticket: .ticketFailed, reply: .failed(closed)]
+        let flow = f.flow()
+        await flow.applyAll()
+        let cards = flow.cards
+        #expect(
+            cards.map(\.phase) == [
+                .blocked("Bifrost couldn't update PTF-0808, check the Event log for details."),
+                .blocked(closed),
+            ])
+        #expect(cards.allSatisfy { $0.actions.first == .apply })
+        f.ends = [reply: .done(pushed: nil)]
+        await flow.apply(.item(reply))
+        #expect(f.applied == [[ticket, reply], [reply]])
+        #expect(flow.card(.item(reply))?.phase == .done("Replied and resolved the thread."))
+        await f.end()
+    }
+
+    // A card that's out of date offers Redo it and no Apply. A held change goes back to the
+    // session, so the card says it's reworking, and a ticket edit only has its field read again.
+    @Test func outOfDateOffersRedoIt() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.change(try Sample.held()), minutes: 60, outOfDate: true)),
+            ("PRRT_2", Sample.question(.ticket(Sample.ticket), minutes: 50, outOfDate: true)),
+        ])
+        let (change, ticket) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let flow = f.flow()
+        let card = try #require(flow.card(.item(change)))
+        #expect(
+            card.phase
+                == .outOfDate(
+                    "Someone pushed to the PR and this change doesn't apply cleanly any more."))
+        #expect(card.actions == [.redo, .handleMyself])
+        await flow.apply(.item(change))
+        #expect(f.applied.isEmpty)
+        await flow.redo(.item(change))
+        #expect(f.reworked == [ProposalsFixture.Rework(item: change, notes: nil)])
+        let reworking = try #require(flow.card(.item(change)))
+        #expect(reworking.phase == .reworking && reworking.actions.isEmpty)
+        #expect(
+            reworking.phase.text == "Reworking this one with your notes, it shouldn't take long.")
+        await flow.redo(.item(ticket))
+        #expect(f.redone == [ticket] && f.reworked.count == 1)
+        await f.end()
+    }
+
+    // Without the workflow scope a workflow change says what to run, and Apply stays on, since
+    // Apply reads the scopes again before it gives up. An Apply that only found out at the push
+    // says so too, and the click works once the login has the scope.
+    @Test func noWorkflowScopeSaysWhatToRunAndKeepsApply() async throws {
+        let f = try await ProposalsFixture()
+        let workflow = try Sample.held()
+        let code = try Sample.held("src/a.swift", commit: ReviewData.baseHex)
+        try await f.ask([
+            ("PRRT_1", Sample.question(.change(workflow), minutes: 60)),
+            ("PRRT_2", Sample.question(.change(code), minutes: 50)),
+        ])
+        let patch = PatchRead.text(ProposalsFixture.patch)
+        f.patches = [workflow.commit: patch, code.commit: patch]
+        let (first, second) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let flow = f.flow()
+        await flow.loadPatches()
+        f.lacksScope = true
+        let off = try #require(flow.card(.item(first)))
+        #expect(off.phase == .noWorkflowScope && off.canApply)
+        #expect(
+            off.phase.text
+                == "Bifrost can't push workflow files without the workflow scope on your GitHub "
+                + "login - run gh auth refresh -h github.com -s workflow, then apply it.")
+        #expect(off.actions == [.apply, .askForChanges, .handleMyself])
+        #expect(flow.card(.item(second))?.canApply == true)
+        #expect(flow.applyAllItems == [first, second])
+        f.lacksScope = false
+        f.ends = [first: .noWorkflowScope]
+        await flow.apply(.item(first))
+        let pushed = try #require(flow.card(.item(first)))
+        #expect(pushed.phase == .noWorkflowScope && pushed.canApply)
+        #expect(pushed.actions.first == .apply)
+        f.ends = [first: .done(pushed: try Self.pushed())]
+        await flow.apply(.item(first))
+        #expect(flow.card(.item(first))?.phase == .done(ProposalTexts.pushed(try Self.pushed())))
+        await f.end()
+    }
+
+    // Ask for changes opens the box, and Send takes the trimmed notes back to the session. The
+    // card says it's reworking while the store holds them, and shows the round's new proposal
+    // once there is one.
+    @Test func askForChangesShowsReworking() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([("PRRT_1", Sample.question(.change(try Sample.held()), minutes: 60))])
+        let item = try ReviewData.node("PRRT_1")
+        let id = CardID.item(item)
+        let flow = f.flow()
+        flow.askForChanges(id)
+        #expect(flow.asking == [id] && flow.card(id)?.placeholder == "What should change?")
+        flow.setDraft(id, "   ")
+        await flow.send(id)
+        #expect(f.reworked.isEmpty && flow.asking == [id])
+        flow.setDraft(id, " Keep write on the deploy job. ")
+        await flow.send(id)
+        let notes = "Keep write on the deploy job."
+        #expect(f.reworked == [ProposalsFixture.Rework(item: item, notes: notes)])
+        #expect(flow.card(id)?.phase == .reworking)
+        #expect(flow.asking.isEmpty && flow.draft(id).isEmpty)
+        let new = try Sample.held(commit: ReviewData.baseHex)
+        await f.store.update { [pr = f.pr] state in
+            state.prs[pr]?.questions[item]?.answer = nil
+            state.prs[pr]?.questions[item]?.ask = .change(new)
+        }
+        #expect(flow.card(id)?.phase == .ready && flow.card(id)?.ask == .change(new))
+        await f.end()
+    }
+
+    // While a card's Apply runs, or one this panel didn't start, the card takes no click: no
+    // second Apply, no Ask for changes or Send of notes typed before, no I'll handle it (which
+    // wouldn't stop the push), and Apply all leaves it alone.
+    @Test func aBusyCardTakesNoSecondClick() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.change(held), minutes: 60)),
+            ("PRRT_2", Sample.question(.reply("No."), minutes: 50)),
+        ])
+        f.patches[held.commit] = .text(ProposalsFixture.patch)
+        let (change, reply) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let flow = f.flow()
+        await flow.loadPatches()
+        flow.askForChanges(.item(change))
+        flow.setDraft(.item(change), "Keep write on the deploy job.")
+        f.ends = [change: .done(pushed: try Self.pushed())]
+        f.holdApply = true
+        let task = Task { await flow.apply(.item(change)) }
+        try #require(await f.gate.waitUntilHolding(1))
+        await flow.apply(.item(change))
+        await flow.send(.item(change))
+        flow.cancel(.item(change))
+        flow.askForChanges(.item(change))
+        await flow.handleMyself(.item(change))
+        await flow.applyAll()
+        #expect(f.applied == [[change]] && flow.asking.isEmpty)
+        #expect(f.answers.isEmpty && f.reworked.isEmpty)
+        f.running = [reply]
+        #expect(flow.card(.item(reply))?.phase == .applying)
+        await flow.apply(.item(reply))
+        f.gate.open()
+        await task.value
+        #expect(f.applied == [[change]])
+        await f.end()
+    }
+
+    // While a pick or an answer goes, its card takes no other click: no second pick, no Send
+    // and no I'll handle it.
+    @Test func aCardWaitingOnAnAnswerTakesNoOtherClick() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.choices(Sample.choices), minutes: 60)),
+            ("PRRT_2", Sample.question(.question(.offLimits), minutes: 50)),
+        ])
+        let (choice, question) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let flow = f.flow()
+        flow.somethingElse(.item(choice))
+        flow.setDraft(.item(choice), "Neither of them.")
+        flow.setDraft(.item(question), "Leave it as it is.")
+        f.holdAnswer = true
+        let picking = Task { await flow.pick(.item(choice), index: 0) }
+        try #require(await f.gate.waitUntilHolding(1))
+        await flow.pick(.item(choice), index: 1)
+        await flow.send(.item(choice))
+        await flow.handleMyself(.item(choice))
+        let sending = Task { await flow.send(.item(question)) }
+        try #require(await f.gate.waitUntilHolding(2))
+        await flow.send(.item(question))
+        await flow.handleMyself(.item(question))
+        let first = Sample.choices[0].label
+        #expect(
+            f.answers == [[choice: .text(first)], [question: .text("Leave it as it is.")]])
+        f.gate.openAll()
+        await picking.value
+        await sending.value
+        #expect(f.answers.count == 2)
+        #expect(flow.cards.map(\.phase) == [.working, .working])
+        await f.end()
+    }
+
+    // Apply all takes each card that's ready as it is, in card order: a held change once for both
+    // cards that share it, a held reply and a ticket edit with its texts. Choices, a question, a
+    // ticket edit still waiting for its texts and a change too large to show stay.
+    @Test func applyAllSendsOnlyTheApplicableCardsInOrder() async throws {
+        let f = try await ProposalsFixture()
+        let shared = try Sample.held()
+        let large = try Sample.held("src/b.swift", commit: ReviewData.baseHex)
+        var waiting = Sample.ticket
+        waiting.texts = nil
+        try await f.ask([
+            ("PRRT_1", Sample.question(.change(shared), minutes: 60)),
+            ("PRRT_2", Sample.question(.choices(Sample.choices), minutes: 55)),
+            ("PRRT_3", Sample.question(.reply("No."), minutes: 50)),
+            ("PRRT_4", Sample.question(.question(.offLimits), minutes: 45)),
+            ("PRRT_5", Sample.question(.ticket(waiting), minutes: 40)),
+            ("PRRT_6", Sample.question(.change(large), minutes: 35)),
+            ("PRRT_7", Sample.question(.ticket(Sample.ticket), minutes: 30)),
+            ("PRRT_8", Sample.question(.change(shared), minutes: 25)),
+        ])
+        f.patches = [shared.commit: .text(ProposalsFixture.patch), large.commit: .tooLarge]
+        let ids = try (1...8).map { try ReviewData.node("PRRT_\($0)") }
+        let flow = f.flow()
+        await flow.loadPatches()
+        #expect(flow.applyAllItems == [ids[0], ids[2], ids[6]])
+        #expect(flow.applyAllCount == 4 && flow.showsApplyAll)
+        #expect(ProposalTexts.applyAll(flow.applyAllCount) == "Apply all 4")
+        for item in [ids[0], ids[2], ids[6], ids[7]] { f.ends[item] = .done(pushed: nil) }
+        await flow.applyAll()
+        #expect(f.applied == [[ids[0], ids[2], ids[6]]])
+        let done = flow.cards.filter { if case .done = $0.phase { true } else { false } }
+        #expect(done.map(\.id) == [ids[0], ids[2], ids[6], ids[7]].map(CardID.item))
+        #expect(flow.applyAllCount == 0 && !flow.showsApplyAll)
+        await flow.applyAll()
+        #expect(f.applied.count == 1)
+        await f.end()
+    }
+
+    // A pick goes back as the answer with the option's label, and the card says it's on its way
+    // until the round settles the item.
+    @Test func pickSendsTheLabel() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([("PRRT_1", Sample.question(.choices(Sample.choices), minutes: 60))])
+        let item = try ReviewData.node("PRRT_1")
+        let flow = f.flow()
+        await flow.pick(.item(item), index: 5)
+        #expect(f.answers.isEmpty)
+        await flow.pick(.item(item), index: 1)
+        #expect(f.answers == [[item: .text("Reply that it's not worth it for now")]])
+        let card = try #require(flow.card(.item(item)))
+        #expect(card.phase == .working && card.actions.isEmpty)
+        #expect(card.phase.text == "Working on it, shouldn't take long...")
+        await f.store.update { [pr = f.pr] state in state.prs[pr]?.questions[item] = nil }
+        #expect(flow.card(.item(item)) == nil)
+        await f.end()
+    }
+
+    // Something else opens the box of a choice card, Cancel closes it and drops the text, and
+    // Send takes the user's own option back as the answer.
+    @Test func somethingElseSendsTheText() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([("PRRT_1", Sample.question(.choices(Sample.choices), minutes: 60))])
+        let item = try ReviewData.node("PRRT_1")
+        let id = CardID.item(item)
+        let flow = f.flow()
+        flow.setDraft(id, "Cache only the release workflow.")
+        await flow.send(id)
+        #expect(f.answers.isEmpty)
+        flow.somethingElse(id)
+        #expect(flow.asking == [id] && flow.card(id)?.placeholder == "What would you like instead?")
+        flow.cancel(id)
+        #expect(flow.asking.isEmpty && flow.draft(id).isEmpty)
+        flow.somethingElse(id)
+        flow.setDraft(id, "Cache only the release workflow.")
+        await flow.send(id)
+        #expect(f.answers == [[item: .text("Cache only the release workflow.")]])
+        #expect(flow.card(id)?.phase == .working && flow.asking.isEmpty)
+        await f.end()
+    }
+
+    // A question card's typed answer stays while the store changes around it, and Send needs no
+    // box to open. A text over the limit is cut.
+    @Test func aQuestionCardKeepsItsTypedAnswerWhenTheStoreChanges() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([("PRRT_1", Sample.question(.question(.offLimits), minutes: 60))])
+        let item = try ReviewData.node("PRRT_1")
+        let id = CardID.item(item)
+        let flow = f.flow()
+        flow.setDraft(id, String(repeating: "a", count: Question.maxAnswer + 5))
+        #expect(flow.draft(id).count == Question.maxAnswer)
+        flow.setDraft(id, "Leave it as it is.")
+        try await f.ask([("PRRT_2", Sample.question(.change(try Sample.held()), minutes: 10))])
+        #expect(flow.draft(id) == "Leave it as it is." && flow.cards.count == 2)
+        await flow.send(id)
+        #expect(f.answers == [[item: .text("Leave it as it is.")]])
+        #expect(flow.card(id)?.phase == .working && flow.draft(id).isEmpty)
+        await f.end()
+    }
+
+    // The CI card's text belongs to the CI question it was typed for: a new question starts with
+    // an empty box, so the old text never goes to it.
+    @Test func aCIAnswerResetsForANewCIQuestion() async throws {
+        let f = try await ProposalsFixture()
+        let first = try Sample.ci()
+        f.ci = first
+        let flow = f.flow()
+        #expect(flow.cards.map(\.id) == [.ci])
+        flow.setDraft(.ci, "Retry it.")
+        #expect(flow.draft(.ci) == "Retry it.")
+        var next = first
+        next.question = CIQuestion(
+            text: "The new head fails too. What next?",
+            head: try ReviewData.commit(ReviewData.oldHex), jobs: ["test"], at: Rows.at(-2),
+            byClaude: false)
+        f.ci = next
+        #expect(flow.draft(.ci).isEmpty && flow.drafts[.ci] == nil)
+        await flow.send(.ci)
+        #expect(f.ciAnswers.isEmpty)
+        flow.setDraft(.ci, "Skip the flaky test.")
+        await flow.send(.ci)
+        #expect(f.ciAnswers == [.text("Skip the flaky test.")])
+        await f.end()
+    }
+
+    // I'll handle it makes an item the user's, and the CI on this head too, and their cards go.
+    @Test func illHandleItHandsTheCardToTheUser() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([("PRRT_1", Sample.question(.change(try Sample.held()), minutes: 60))])
+        f.ci = try Sample.ci()
+        let item = try ReviewData.node("PRRT_1")
+        let flow = f.flow()
+        await flow.handleMyself(.item(item))
+        #expect(f.answers == [[item: .handleMyself]] && flow.card(.item(item)) == nil)
+        await flow.handleMyself(.ci)
+        #expect(f.ciAnswers == [.handleMyself])
+        await f.end()
+    }
+
+    // A patch too large to show can't be seen, so it can't be applied: Apply goes off with the
+    // reason, and Apply all leaves it out.
+    @Test func aDiffTooLargeToShowTurnsApplyOff() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([("PRRT_1", Sample.question(.change(held), minutes: 60))])
+        f.patches[held.commit] = .tooLarge
+        let id = CardID.item(try ReviewData.node("PRRT_1"))
+        let flow = f.flow()
+        await flow.loadPatches()
+        let card = try #require(flow.card(id))
+        #expect(
+            card.phase
+                == .blocked(
+                    "This change is too large to display in-panel, so it can't be applied from "
+                        + "here."))
+        #expect(!card.canApply && card.actions == [.askForChanges, .handleMyself])
+        #expect(flow.applyAllItems.isEmpty && flow.files[held.commit] == nil)
+        await flow.apply(id)
+        #expect(f.applied.isEmpty)
+        await f.end()
+    }
+
+    // A patch with a file that isn't UTF-8 shows as something else than the file, so Apply goes
+    // off with the reason too.
+    @Test func aFileBifrostCantDisplayTurnsApplyOff() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([("PRRT_1", Sample.question(.change(held), minutes: 60))])
+        let lossy = ProposalsFixture.patch.replacingOccurrences(
+            of: "read-all", with: "read-\u{FFFD}ll")
+        f.patches[held.commit] = .text(lossy)
+        let id = CardID.item(try ReviewData.node("PRRT_1"))
+        let flow = f.flow()
+        await flow.loadPatches()
+        let card = try #require(flow.card(id))
+        #expect(
+            card.phase
+                == .blocked(
+                    "Bifrost can't show you one of the files in this fix, so 'Apply' is "
+                        + "disabled. Ask for changes, or handle the comment yourself."))
+        #expect(!card.canApply && flow.files[held.commit] == nil)
+        await f.end()
+    }
+
+    // A held commit that git can't hand over any more (Remove all clones, or a gc) sends every
+    // card that holds it out of date in the store, as Apply would, so Redo it works. Each commit
+    // is read once.
+    @Test func aPatchThatWontLoadShowsOutOfDate() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.change(held), minutes: 60)),
+            ("PRRT_2", Sample.question(.change(held), minutes: 50)),
+        ])
+        let item = try ReviewData.node("PRRT_1")
+        let flow = f.flow()
+        await flow.loadPatches()
+        await flow.loadPatches()
+        #expect(f.patchReads == [held.commit] && flow.patches[held.commit] == .missing)
+        #expect(try f.question("PRRT_1")?.outOfDate == true)
+        #expect(try f.question("PRRT_2")?.outOfDate == true)
+        let card = try #require(flow.card(.item(item)))
+        #expect(
+            card.phase
+                == .outOfDate(
+                    "Someone pushed to the PR and this change doesn't apply cleanly any more."))
+        #expect(card.actions == [.redo, .handleMyself])
+        await flow.redo(.item(item))
+        #expect(f.reworked == [ProposalsFixture.Rework(item: item, notes: nil)])
+        await f.end()
+    }
+}
+
+extension ProposalsFlowTests {
+    // A card with a click on its way shows no buttons and stays out of Apply all. A card the
+    // running round took, or one a kept applying outbox holds, only keeps Apply, which goes on
+    // with that Apply.
+    @Test func aBusyCardShowsNoButtonsAndStaysOutOfApplyAll() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.reply("No."), minutes: 60)),
+            ("PRRT_2", Sample.question(.reply("Yes."), minutes: 50)),
+            ("PRRT_3", Sample.question(.reply("Maybe."), minutes: 40)),
+        ])
+        let (one, two, three) = (
+            try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"),
+            try ReviewData.node("PRRT_3")
+        )
+        let flow = f.flow()
+        #expect(flow.applyAllItems == [one, two, three] && flow.applyAllCount == 3)
+        flow.askForChanges(.item(one))
+        flow.setDraft(.item(one), "Shorter, please.")
+        f.holdRework = true
+        let sending = Task { await flow.send(.item(one)) }
+        try #require(await f.gate.waitUntilHolding(1))
+        let busy = try #require(flow.card(.item(one)))
+        #expect(busy.busy && busy.actions.isEmpty)
+        #expect(flow.applyAllItems == [two, three] && flow.applyAllCount == 2)
+        let head = try ReviewData.commit()
+        let outbox = Outbox(
+            headSHA: head, mergeBase: head, startedAt: Rows.at(-5),
+            seen: [three: Rows.at(-60)],
+            posts: [try Posts.reply("PRRT_3", "Maybe."), try Posts.resolve("PRRT_3")],
+            applying: true, stopped: true)
+        await f.store.update { [pr = f.pr] state in
+            state.prs[pr]?.round = ActiveRound(
+                phase: .running, startedAt: Rows.now, at: Rows.now, kind: .request,
+                items: [two: Rows.at(-60)])
+            state.prs[pr]?.outbox = outbox
+        }
+        #expect(flow.card(.item(two))?.actions == [.apply])
+        #expect(flow.card(.item(three))?.actions == [.apply])
+        f.gate.openAll()
+        await sending.value
+        #expect(flow.card(.item(one))?.phase == .reworking)
+        await f.end()
+    }
+
+    // Apply all takes a shared change through its oldest card, so while that card is busy the
+    // change stays out, and "Apply all <n>" doesn't count its newer card either: the count is
+    // what Apply all runs.
+    @Test func anOlderBusySharerKeepsItsChangeOutOfTheApplyAllCount() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.change(held), minutes: 60)),
+            ("PRRT_2", Sample.question(.change(held), minutes: 50)),
+            ("PRRT_3", Sample.question(.reply("No."), minutes: 40)),
+            ("PRRT_4", Sample.question(.reply("Yes."), minutes: 30)),
+        ])
+        f.patches = [held.commit: .text(ProposalsFixture.patch)]
+        let ids = try (1...4).map { try ReviewData.node("PRRT_\($0)") }
+        let flow = f.flow()
+        await flow.loadPatches()
+        #expect(flow.applyAllItems == [ids[0], ids[2], ids[3]] && flow.applyAllCount == 4)
+        flow.askForChanges(.item(ids[0]))
+        flow.setDraft(.item(ids[0]), "Only the plan job, please.")
+        f.holdRework = true
+        let sending = Task { await flow.send(.item(ids[0])) }
+        try #require(await f.gate.waitUntilHolding(1))
+        #expect(flow.card(.item(ids[1]))?.actions.contains(.apply) == true)
+        #expect(flow.applyAllItems == [ids[2], ids[3]] && flow.applyAllCount == 2)
+        #expect(ProposalTexts.applyAll(flow.applyAllCount) == "Apply all 2")
+        await flow.applyAll()
+        #expect(f.applied == [[ids[2], ids[3]]])
+        f.gate.openAll()
+        await sending.value
+        await f.end()
+    }
+
+    // A done end closes the card's Ask for changes box, and notes typed before a card went out of
+    // date go with Redo it instead of the fixed line.
+    @Test func aDoneEndClosesTheBoxAndRedoTakesTypedNotes() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.reply("No."), minutes: 60)),
+            ("PRRT_2", Sample.question(.reply("Yes."), minutes: 50)),
+        ])
+        let (one, two) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let flow = f.flow()
+        flow.askForChanges(.item(one))
+        flow.setDraft(.item(one), "Shorter, please.")
+        f.ends = [one: .done(pushed: nil)]
+        await flow.apply(.item(one))
+        #expect(flow.card(.item(one))?.phase == .done(ProposalTexts.replied))
+        #expect(!flow.asking.contains(.item(one)) && flow.draft(.item(one)).isEmpty)
+        flow.askForChanges(.item(two))
+        flow.setDraft(.item(two), " Say why it's safe. ")
+        await f.store.update { [pr = f.pr] state in
+            state.prs[pr]?.questions[two]?.outOfDate = true
+        }
+        await flow.redo(.item(two))
+        #expect(f.reworked == [ProposalsFixture.Rework(item: two, notes: "Say why it's safe.")])
+        #expect(flow.card(.item(two))?.phase == .reworking && flow.asking.isEmpty)
+        await f.end()
+    }
+
+    // Ask for changes on one card of a shared change answers both in the rounds, so both cards say
+    // they're reworking and the intro still counts both.
+    @Test func aReworkOfASharedChangeShowsEveryCardReworking() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.change(held), minutes: 60)),
+            ("PRRT_2", Sample.question(.change(held), minutes: 50)),
+        ])
+        let (one, two) = (try ReviewData.node("PRRT_1"), try ReviewData.node("PRRT_2"))
+        let flow = f.flow()
+        flow.askForChanges(.item(two))
+        flow.setDraft(.item(two), "Only the plan job, please.")
+        await flow.send(.item(two))
+        #expect(f.reworked.map(\.item) == [two])
+        #expect(flow.cards.map(\.id) == [.item(one), .item(two)])
+        #expect(flow.cards.allSatisfy { $0.phase == .reworking })
+        #expect(
+            ProposalCards.intro(flow.cards)
+                == ProposalTexts.intro(comments: 2, allProposals: true))
+        await f.end()
+    }
+
+    // A held commit that's gone sends its open cards out of date, but not one a kept applying
+    // outbox holds, since its next Apply goes on with that outbox.
+    @Test func aGoneCommitLeavesACardAKeptApplyHolds() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.change(held), minutes: 60)),
+            ("PRRT_2", Sample.question(.change(held), minutes: 50)),
+        ])
+        let one = try ReviewData.node("PRRT_1")
+        let outbox = Outbox(
+            headSHA: held.base, mergeBase: held.base, startedAt: Rows.at(-5),
+            seen: [one: Rows.at(-60)],
+            posts: [try Posts.reply("PRRT_1", nil), try Posts.resolve("PRRT_1")],
+            applying: true, stopped: true)
+        await f.store.update { [pr = f.pr] state in state.prs[pr]?.outbox = outbox }
+        let flow = f.flow()
+        await flow.loadPatches()
+        #expect(try f.question("PRRT_1")?.outOfDate == false)
+        #expect(try f.question("PRRT_2")?.outOfDate == true)
+        await f.end()
+    }
+
+    // The panel reads which threads the last poll shows resolved, and a card on one offers no Ask
+    // for changes, so the click can't quietly do nothing.
+    @Test func aResolvedThreadsCardOffersNoAskForChanges() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([("PRRT_1", Sample.question(.reply("No."), minutes: 60))])
+        let id = CardID.item(try ReviewData.node("PRRT_1"))
+        let flow = f.flow()
+        #expect(flow.card(id)?.actions == [.apply, .askForChanges, .handleMyself])
+        f.resolved = [try ReviewData.node("PRRT_1")]
+        #expect(flow.card(id)?.actions == [.apply, .handleMyself])
+        flow.askForChanges(id)
+        #expect(flow.asking.isEmpty)
+        await f.end()
+    }
+
+    // A reason a card shows already, the workflow scope's, isn't shown again under the intro,
+    // while any other reason of the PR is.
+    @Test func theScopeReasonShowsOnlyOnItsCard() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([("PRRT_1", Sample.question(.change(held), minutes: 60))])
+        f.lacksScope = true
+        let pr = f.pr
+        await f.store.update { $0.prs[pr]?.lastError = ProposalTexts.noWorkflowScope }
+        let flow = f.flow()
+        #expect(flow.card(.item(try ReviewData.node("PRRT_1")))?.phase == .noWorkflowScope)
+        #expect(flow.lastError == nil)
+        await f.store.update { $0.prs[pr]?.lastError = "The push stopped." }
+        #expect(flow.lastError == "The push stopped.")
+        await f.end()
+    }
+
+    // A workflow card whose held commit is gone goes out of date, and the scope reason it held
+    // the row with goes too, since nothing is left for Apply to push.
+    @Test func aWorkflowCardOutOfDateTakesTheScopeReasonWithIt() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([("PRRT_1", Sample.question(.change(held), minutes: 60))])
+        let pr = f.pr
+        await f.store.update { $0.prs[pr]?.lastError = ProposalTexts.noWorkflowScope }
+        let flow = f.flow()
+        await flow.loadPatches()
+        #expect(try f.question("PRRT_1")?.outOfDate == true)
+        #expect(f.store.state.prs[pr]?.lastError == nil)
+        await f.end()
+    }
+}

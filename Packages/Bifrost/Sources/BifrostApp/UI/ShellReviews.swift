@@ -45,12 +45,15 @@
 //   of its writes (RoundWrites.resume). The reason of git or of GitHub for a write that stopped
 //   goes to the Event log (eventLine). A repository whose trust step ended wakes the queue
 //   (RepoSetup.onTrusted). Remove all clones first stops the rounds, the queued rounds and the PR
-//   sessions.
+//   sessions. The rounds read the texts of ticket proposals through the board the app gives the
+//   part (BoardTickets), and the rounds of each open get the same one.
 // - The panels that write on a click (docs/behaviour/reviews.md, "Approve", "The Review panel"
-//   and "The Answer panel"): while the store is open, the Approve button approves through one
-//   ApproveFlow, each open of the Review panel gets a new DraftFlow, and each open of the Answer
-//   panel a new AnswerFlow, whose answers go to the request rounds. They read the viewer of the
-//   last good poll, ask for a poll after a write, and send the reason of GitHub to the Event log.
+//   and "The Proposals panel"): while the store is open, the Approve button approves through one
+//   ApproveFlow and each open of the Review panel gets a new DraftFlow. They read the viewer of
+//   the last good poll, ask for a poll after a write, and send the reason of GitHub to the Event
+//   log. While the rounds run, each open of the Proposals panel gets a new ProposalsFlow, whose
+//   clicks go to the rounds and whose cards read the board, the workflow scope the watcher knows
+//   and the held commits in the PR's clone.
 //   One ReviewWrites keeps the progress and the result of the approvals and of the sends of the
 //   Review panel. The watcher keeps the row of a PR with a progress (ReviewWrites.held) and reads
 //   the reviews that GitHub confirmed (ReviewWrites.reviewedHere), and the end of a progress
@@ -73,7 +76,8 @@ extension ReviewsConfig {
             watch: settings.reviewsWatch, autoFix: settings.reviewsAutoFix,
             resolveConflicts: settings.reviewsResolveConflicts, fixCI: settings.reviewsFixCI,
             teamRequests: settings.reviewsTeamRequests,
-            signedCommits: settings.reviewsSignedCommits, rowFlash: settings.rowFlash,
+            signedCommits: settings.reviewsSignedCommits, aiCoAuthor: settings.reviewsAICoAuthor,
+            rowFlash: settings.rowFlash,
             notifications: settings.notifications, maxSessions: settings.reviewsMaxSessions,
             pause: .seconds(settings.reviewsPauseMinutes * 60),
             pollInterval: .seconds(settings.reviewsPollMinutes * 60),
@@ -156,7 +160,7 @@ package final class ReviewsParts {
     @ObservationIgnored private let refused: @MainActor () -> Void
     @ObservationIgnored private let openPanel: @MainActor () -> Void
     // Reviews stopped (a turn-off, a stop or the quit): the trust panel (its claude ends), the
-    // Review panel and the Answer panel close.
+    // Review panel and the Proposals panel close.
     @ObservationIgnored private let closed: @MainActor () -> Void
     // A line for the Event log: the reason of git or of GitHub for a write of a request round
     // that stopped.
@@ -170,6 +174,8 @@ package final class ReviewsParts {
     @ObservationIgnored private let trustHome: URL?
     // The parts of the PR sessions. With none, no round runs.
     @ObservationIgnored private let sessionParts: SessionParts?
+    // The board that ticket proposals edit, for the rounds. With none, no ticket text is read.
+    @ObservationIgnored private let board: (any TicketBoard)?
     // The one worker of the opens and the closes of the store, the removals with no open store
     // and the edits of the settings. Each work starts after the work before it ended, so two
     // stores of one run never hold the lock together, and the quit waits for the last save.
@@ -195,7 +201,7 @@ package final class ReviewsParts {
     // panel at a click on a notification. steps are the steps of the safe writes of the store.
     // repos makes the clones, ptys opens the trust runs, and trustHome holds the .claude.json
     // of the trust read. closed runs at each close of Reviews. eventLine adds a line to the Event
-    // log.
+    // log. board is the ticket board of the rounds.
     package init(
         settings: SettingsStore, layout: ReviewsLayout, access: any GitHubAccess,
         notifier: any Notifier, health: HealthReporter, storeLog: any StoreLog,
@@ -204,7 +210,8 @@ package final class ReviewsParts {
         openPanel: @escaping @MainActor () -> Void, steps: WriteSteps = .system,
         repos: RepoStore? = nil, ptys: PTYManager? = nil, trustHome: URL? = nil,
         sessions: SessionParts? = nil, closed: @escaping @MainActor () -> Void = {},
-        eventLine: @escaping @MainActor (String) -> Void = { _ in }
+        eventLine: @escaping @MainActor (String) -> Void = { _ in },
+        board: (any TicketBoard)? = nil
     ) {
         self.settings = settings
         self.layout = layout
@@ -226,6 +233,7 @@ package final class ReviewsParts {
         sessionParts = sessions
         self.closed = closed
         self.eventLine = eventLine
+        self.board = board
     }
 
     isolated deinit {
@@ -622,15 +630,30 @@ package final class ReviewsParts {
             ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine)
     }
 
-    // A new flow for an open of the Answer panel of the PR, or nil while the rounds don't run.
-    // The answers go to the request rounds (ReviewRounds.answerQuestions).
-    package func answerFlow(for pr: PRKey) -> AnswerFlow? {
-        guard let store, let rounds else { return nil }
-        return AnswerFlow(
-            pr: pr, store: store,
-            send: { [weak rounds] answers in await rounds?.answerQuestions(pr, answers) ?? false },
+    // A new flow for an open of the Proposals panel of the PR, or nil while the rounds don't
+    // run. Apply, the answers and the reworks go to the rounds, the cards read the ticket board,
+    // the workflow scope of the gh login and the threads the last poll shows resolved, and a
+    // change card's patch comes from the PR's clone.
+    package func proposalsFlow(for pr: PRKey) -> ProposalsFlow? {
+        guard let open, let rounds = open.rounds, let repos else { return nil }
+        let (watcher, board) = (open.watcher, board)
+        let held = HeldChanges(git: repos.git)
+        let links = ProposalsLinks(
+            apply: { [weak rounds] in await rounds?.applyProposals(pr, items: $0) ?? [:] },
+            rework: { [weak rounds] in await rounds?.rework(pr, item: $0, notes: $1) ?? false },
+            redoTicket: { [weak rounds] in await rounds?.redoTicket(pr, item: $0) ?? false },
+            answer: { [weak rounds] in await rounds?.answerQuestions(pr, $0) ?? false },
+            answerCI: { [weak rounds] in await rounds?.answerCI(pr, $0) ?? false },
             ciQuestion: { [weak rounds] in rounds?.ciQuestion(of: pr) },
-            sendCI: { [weak rounds] in await rounds?.answerCI(pr, $0) ?? false })
+            applying: { [weak rounds] in rounds?.applying(pr) ?? [] },
+            lacksWorkflowScope: { [weak watcher] in watcher?.lacksWorkflowScope ?? false },
+            board: {
+                guard let board else { return .none }
+                return BoardFacts(name: board.name) { board.canEdit($0) }
+            },
+            patch: { await held.patch($0, pr: pr) },
+            resolved: { [weak rounds] in rounds?.resolvedThreads(pr) ?? [] })
+        return ProposalsFlow(pr: pr, store: open.store, links: links)
     }
 
     // The set-up of the clones of the open store, with its links to the watcher: the rows read
@@ -650,9 +673,10 @@ package final class ReviewsParts {
         return setup
     }
 
-    // The review rounds of the open store, with their links to the watcher, the setup and the
-    // review writes. Each good poll runs the setup, then goes to the rounds. The start of a new
-    // review round ends the confirmed review of its PR. nil when the part cannot start sessions.
+    // The review rounds of the open store, with their links to the watcher, the setup, the
+    // review writes and the ticket board. Each good poll runs the setup, then goes to the rounds.
+    // The start of a new review round ends the confirmed review of its PR. nil when the part
+    // cannot start sessions.
     private func makeRounds(
         _ store: ReviewsStore, setup: RepoSetup, watcher: ReviewsWatcher, writes: ReviewWrites
     ) -> ReviewRounds? {
@@ -671,6 +695,9 @@ package final class ReviewsParts {
         rounds.notify = { [weak watcher] in watcher?.notify($0) }
         rounds.eventLine = eventLine
         rounds.reviewStarted = { [weak writes] in writes?.forget($0) }
+        rounds.board = board
+        rounds.lacksWorkflowScope = { [weak watcher] in watcher?.lacksWorkflowScope ?? false }
+        rounds.readScopes = { [weak watcher] in await watcher?.readScopesNow() }
         setup.onTrusted = { [weak rounds] in rounds?.trusted($0) }
         watcher.answered = { [weak self, weak rounds] in
             self?.runSetup($0)
@@ -824,7 +851,7 @@ extension Shell {
         links.writes = { [weak services] in services?.reviews?.writes }
         links.makeDraftFlow = { [weak services] in services?.reviews?.draftFlow() }
         links.makeFindingsFlow = { [weak services] in services?.reviews?.findingsFlow() }
-        links.makeAnswerFlow = { [weak services] in services?.reviews?.answerFlow(for: $0) }
+        links.makeProposalsFlow = { [weak services] in services?.reviews?.proposalsFlow(for: $0) }
         links.changesToDiscard = { [weak services] pr in
             await services?.reviews?.rounds?.changesToDiscard(pr) ?? .notNow
         }

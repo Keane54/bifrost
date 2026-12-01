@@ -198,6 +198,8 @@ Step 4 of `SKILL.md` applies, with these changes:
 - Never write `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`, `[actions skip]` or
   `skip-checks: true` in the commit message. CI must run on GitHub after the push.
 - Never write a secret, a token, a key or a password in the commit message or in the reason.
+- Write no AI attribution in the commit message: no co-author trailer and no "Generated with"
+  line, also when the rules of the repository ask for one. Bifrost handles that.
 - Bifrost commits nothing when a listed path is a link, a submodule, a file below
   `.github/workflows`, `.github/actions` or `.claude`, `.gitmodules` or a file over 1 MiB.
 
@@ -365,7 +367,8 @@ This example asks Bifrost to commit two files:
     characters. It has no tab, no other control character and no character that changes the
     direction of the text. Never write `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`,
     `[actions skip]` or `skip-checks: true` in it: CI must run on GitHub after the push. Never
-    write a secret, a token, a key or a password in it.
+    write a secret, a token, a key or a password in it. Write no AI attribution in it: no
+    co-author trailer and no "Generated with" line. Bifrost handles that.
   - `paths`: from 1 to 200 paths. List each file that the change changed and that is now
     different from `headSha`, also a new file and a deleted file. Each path is relative to the
     current folder, with `/` between its parts, for example `src/cache.ts`. Write no `./`, no `..`

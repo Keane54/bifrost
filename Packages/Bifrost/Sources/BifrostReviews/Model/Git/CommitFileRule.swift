@@ -1,8 +1,15 @@
-// The rule of the paths of a fix commit (docs/behaviour/reviews.md, "What a fix commit can hold").
-// Bifrost never commits a path outside the worktree, a path in a .git folder, a workflow or an
-// action of GitHub, a path in a .claude folder at any depth, or the .gitmodules file.
+// The rule of the paths of a commit (docs/behaviour/reviews.md, "What a fix commit can hold").
+// Bifrost never commits a path outside the worktree, a path in a .git folder, a path in a .claude
+// folder at any depth, or the .gitmodules file. A workflow or an action of GitHub can go only in a
+// held commit, which waits for the user's Apply, and never in a round's own fix commit.
 // CommitFileCheck adds the checks of the files and of the index.
 import Foundation
+
+// Which commit a path is for: a round's own fix commit, or a held commit that Bifrost keeps under a
+// local ref until the user applies it.
+package enum CommitKind: Sendable {
+    case fix, held
+}
 
 // Why Bifrost does not commit a file.
 package enum CommitFileRefusal: Error, Sendable, Equatable {
@@ -10,7 +17,8 @@ package enum CommitFileRefusal: Error, Sendable, Equatable {
     case outside
     // The path has a .git part.
     case gitFolder
-    // The path is in .github/workflows or .github/actions at the root: GitHub runs these files.
+    // The path is in .github/workflows or .github/actions at the root: GitHub runs these files, so
+    // only a held commit can hold one.
     case workflow
     // The path has a .claude part: Claude Code reads its settings from these folders.
     case claudeFolder
@@ -59,8 +67,10 @@ package enum CommitFileRule {
     // The refusal of a path of the worktree, or nil. Each compare ignores case, because the
     // default APFS volume ignores it, and ignores the characters that show nothing (such as
     // U+200B), because git and the file system can drop them. A path is relative to the root of
-    // the worktree, with "/" between its parts.
-    package static func pathRefusal(_ path: String) -> CommitFileRefusal? {
+    // the worktree, with "/" between its parts. A held commit skips only the workflow refusal.
+    package static func pathRefusal(_ path: String, for kind: CommitKind = .fix)
+        -> CommitFileRefusal?
+    {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         if path.isEmpty
             || parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.hasPrefix("-") })
@@ -70,7 +80,9 @@ package enum CommitFileRule {
         let keys = parts.map(key)
         if keys.contains(".git") { return .gitFolder }
         if keys == [".gitmodules"] { return .submodule }
-        if keys.count >= 2, keys[0] == ".github", keys[1] == "workflows" || keys[1] == "actions" {
+        if kind == .fix, keys.count >= 2, keys[0] == ".github",
+            keys[1] == "workflows" || keys[1] == "actions"
+        {
             return .workflow
         }
         if keys.contains(".claude") { return .claudeFolder }

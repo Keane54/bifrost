@@ -3,6 +3,7 @@
 // it refuses a branch that is not at the expected head, else it makes its own commit of the
 // changes on that head.
 import BifrostFoundation
+import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -53,7 +54,7 @@ struct SignedPusherTests {
         let github = FakeGitHub()
         Self.playGitHub(github, f)
         let result = try await SignedPusher(
-            git: f.git, address: f.address, github: GitHubClient(access: github)
+            git: f.git, address: f.address, github: GitHubClient(access: github), coAuthor: nil
         ).push(fix, head: f.head, paths: ["a.txt"], pr: f.pr, to: try f.target)
         let made = try await f.branch()
         #expect(result.commit == made && made != fix)
@@ -72,11 +73,35 @@ struct SignedPusherTests {
         let none = FakeGitHub()
         await #expect(throws: PushRefusal.moved) {
             _ = try await SignedPusher(
-                git: g.git, address: g.address, github: GitHubClient(access: none)
+                git: g.git, address: g.address, github: GitHubClient(access: none), coAuthor: nil
             ).push(other, head: g.head, paths: ["a.txt"], pr: g.pr, to: try g.target)
         }
         #expect(none.calls.isEmpty)
         #expect(try await g.branch() == moved)
+    }
+
+    // A fix whose stored message still has AI credit sends GitHub the message Bifrost commits
+    // now: the credit goes, and with a co-author exactly one trailer of Bifrost's follows the body
+    // (docs/behaviour/reviews.md, "AI credit").
+    @Test func theSignedMessageLosesTheCreditAndGetsOneTrailer() async throws {
+        let f = try await PushTestRepo.make()
+        defer { f.remove() }
+        let stored =
+            "fix: the review comments\n\nThe body.\n\n"
+            + "Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>"
+        let fix = try await f.fix(["a.txt": "fixed\n"], message: stored)
+        let github = FakeGitHub()
+        Self.playGitHub(github, f)
+        let result = try await SignedPusher(
+            git: f.git, address: f.address, github: GitHubClient(access: github),
+            coAuthor: CoAuthor(.sonnet)
+        ).push(fix, head: f.head, paths: ["a.txt"], pr: f.pr, to: try f.target)
+        guard case .signed(let sent) = result.step else {
+            Issue.record("the push sent no signed commit")
+            return
+        }
+        #expect(sent.headline == "fix: the review comments")
+        #expect(sent.body == "The body.\n\n" + CoAuthor(.sonnet).trailer)
     }
 
     // GitHub refuses the signed commit because the token has no workflow scope: the branch is
@@ -90,7 +115,7 @@ struct SignedPusherTests {
         let github = FakeGitHub(answers: ["createCommitOnBranch": .failure(.refused(line))])
         await #expect(throws: PushRefusal.workflowScope(line)) {
             _ = try await SignedPusher(
-                git: f.git, address: f.address, github: GitHubClient(access: github)
+                git: f.git, address: f.address, github: GitHubClient(access: github), coAuthor: nil
             ).push(fix, head: f.head, paths: ["a.txt"], pr: f.pr, to: try f.target)
         }
         #expect(try await f.branch() == f.head)
@@ -108,7 +133,7 @@ struct SignedPusherTests {
         let runs = f.runner.all.count
         await #expect(throws: PushRefusal.fork) {
             _ = try await SignedPusher(
-                git: f.git, address: f.address, github: GitHubClient(access: github)
+                git: f.git, address: f.address, github: GitHubClient(access: github), coAuthor: nil
             ).push(fix, head: f.head, paths: ["a.txt"], pr: f.pr, to: target)
         }
         #expect(github.calls.isEmpty)
@@ -128,7 +153,7 @@ struct SignedPusherTests {
         let github = FakeGitHub()
         await #expect(throws: PushRefusal.tooLarge) {
             _ = try await SignedPusher(
-                git: f.git, address: f.address, github: GitHubClient(access: github)
+                git: f.git, address: f.address, github: GitHubClient(access: github), coAuthor: nil
             ).push(fix, head: f.head, paths: files.keys.sorted(), pr: f.pr, to: try f.target)
         }
         #expect(github.calls.isEmpty)
@@ -184,7 +209,7 @@ struct SignedPusherTests {
         let github = FakeGitHub()
         Self.playGitHub(github, f)
         let result = try await SignedPusher(
-            git: f.git, address: f.address, github: GitHubClient(access: github)
+            git: f.git, address: f.address, github: GitHubClient(access: github), coAuthor: nil
         ).push(fix, head: f.head, paths: paths, pr: f.pr, to: try f.target)
         guard case .signed(let commit) = result.step else {
             Issue.record("The step is \(result.step), not a signed commit.")
@@ -207,12 +232,12 @@ struct SignedPusherTests {
         let github = FakeGitHub()
         Self.playGitHub(github, f)
         _ = try await SignedPusher(
-            git: f.git, address: f.address, github: GitHubClient(access: github)
+            git: f.git, address: f.address, github: GitHubClient(access: github), coAuthor: nil
         ).push(fix, head: f.head, paths: ["a.txt"], pr: f.pr, to: try f.target)
         let made = try await f.branch()
         let none = FakeGitHub()
         let again = try await SignedPusher(
-            git: f.git, address: f.address, github: GitHubClient(access: none)
+            git: f.git, address: f.address, github: GitHubClient(access: none), coAuthor: nil
         ).push(fix, head: f.head, paths: ["a.txt"], pr: f.pr, to: try f.target)
         #expect(again == PushResult(step: .nothing(made), commit: made))
         #expect(none.calls.isEmpty)

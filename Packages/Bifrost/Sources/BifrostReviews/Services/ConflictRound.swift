@@ -122,6 +122,9 @@ final class ConflictRound {
     // True for a round of a Resolve now click: the setting does not gate it.
     private let clicked: Bool
     private let model: ModelChoice
+    // The co-author that the merge commit names, from "Add an AI co-author line to commits" at
+    // the start of the round.
+    private let coAuthor: CoAuthor?
     // The gate of an automatic round now: the setting and its consent
     // (ReviewsState.allowsConflictFix).
     private let allowed: () -> Bool
@@ -136,7 +139,7 @@ final class ConflictRound {
 
     init(
         pr: PRKey, parts: Parts, pair: Pair?, title: String, clicked: Bool, model: ModelChoice,
-        allowed: @escaping () -> Bool, hooks: RoundHooks
+        coAuthor: CoAuthor?, allowed: @escaping () -> Bool, hooks: RoundHooks
     ) {
         self.pr = pr
         self.parts = parts
@@ -144,6 +147,7 @@ final class ConflictRound {
         self.title = title
         self.clicked = clicked
         self.model = model
+        self.coAuthor = coAuthor
         self.allowed = allowed
         self.hooks = hooks
     }
@@ -502,7 +506,8 @@ final class ConflictRound {
     // the files, stops the round, so no part of it goes into the merge.
     private func commit(_ turn: Turn, _ names: Names) async throws(Stop) -> CommitID {
         try await checkNoPersonWork()
-        let message = ConflictRule.mergeMessage(base: names.base, branch: names.branch)
+        let message = Attribution.commitMessage(
+            ConflictRule.mergeMessage(base: names.base, branch: names.branch), coAuthor: coAuthor)
         let merge: CommitID
         do throws(ConflictFailure) {
             merge = try await ConflictMerge.commit(

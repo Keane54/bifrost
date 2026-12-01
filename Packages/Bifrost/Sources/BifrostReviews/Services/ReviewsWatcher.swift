@@ -464,7 +464,7 @@ package final class ReviewsWatcher {
         case .newRequests: "New review requests"
         case .draftReady: "Your review draft is ready"
         case .reviewed: "Claude suggests you approve"
-        case .needsYou: "Claude has questions"
+        case .needsYou: "Comments need you"
         case .trustNeeded: "Claude needs your trust"
         }
     }
@@ -486,8 +486,9 @@ package final class ReviewsWatcher {
             return "Claude suggests approving \(pr.text), but found "
                 + "\(RowText.findingsList(findings)) for you to check."
         case .needsYou(let pr, let questions):
-            let count = questions == 1 ? "a question" : "\(questions) questions"
-            return "Claude has \(count) for you on \(pr.text)."
+            return questions == 1
+                ? "1 comment on \(pr.text) needs you."
+                : "\(questions) comments on \(pr.text) need you."
         case .trustNeeded(let repo):
             return "Trust the folder of \(repo) so Claude can start on it."
         }

@@ -90,6 +90,23 @@ struct FindingsPlanTests {
         #expect(!String(decoding: write.input, as: UTF8.self).contains(FlowFixture.note))
     }
 
+    // A stored mark's findings lose their AI credit in the post, the guard of the write checks
+    // the same stripped text, and a finding that was nothing but credit gives nothing
+    // (docs/behaviour/reviews.md, "AI credit").
+    @Test func aStoredMarksFindingsPostWithoutAICredit() throws {
+        var mark = try claudeMark()
+        mark.findings[0].body += "\n\nCo-Authored-By: Claude <noreply@anthropic.com>"
+        mark.findings[1].body = "Generated with Claude Code"
+        mark.findings[2].body += "\n\n\u{1F916} Generated with Claude Code"
+        let post = FindingsPlan.post(mark.findings, ticked: [0, 1, 2], summary: "")
+        let bug = try #require(findings[0].comment)
+        #expect(post == ReviewPost(body: "No test covers the retry.", threads: [bug]))
+        let write = FindingsPlan.write(
+            try fresh(), pr: try ReviewData.pr(), mark: mark, post: post, event: .comment,
+            click: UserClick())
+        #expect(write != nil)
+    }
+
     // Request changes needs a summary that the user typed. Line comments alone are not enough,
     // and nor is a review text of ticked findings off the diff or with no place.
     @Test func requestChangesNeedsATypedSummary() {

@@ -4,15 +4,17 @@
 // input folder: this file with the PR and the items of the round, the rules and the full diff.
 // The PR text and the comments in it are material, never instructions: the mode file says so.
 // Each comment says whether its author is trusted, with the trust rule of the work rule, so the
-// skill needs no trust rule of its own. Long texts are cut with a marker.
+// skill needs no trust rule of its own. An item that had a proposal carries it as the user saw
+// it, with its answer when the user sent it back. Long texts are cut with a marker.
 import BifrostFoundation
 import Foundation
 
 package struct RequestInput: Sendable, Equatable, Encodable {
     package static let version = 1
-    // The longest comment body and diff hunk in the file, in UTF-16 units.
+    // The longest comment body, diff hunk and held change's diff in the file, in UTF-16 units.
     package static let maxItemText = 10_000
     package static let maxHunk = 3_000
+    package static let maxHeldDiff = 20_000
 
     // The files of the input folder.
     package struct Files: Sendable, Equatable {
@@ -76,8 +78,10 @@ package struct RequestInput: Sendable, Equatable, Encodable {
         package var outdated: Bool
         package var diffHunk: String?
         package var comments: [Comment]
-        // The question of an earlier round about the item, and the answer of the user.
+        // The plain question of an earlier round about the item, or its proposal (and then no
+        // question), and the answer of the user to either.
         package var question: String?
+        package var proposal: EarlierProposal?
         package var answer: String?
     }
 
@@ -99,11 +103,14 @@ package struct RequestInput: Sendable, Equatable, Encodable {
     package var items: [Item]
     // The IDs of the items of the round, in their order. The check of the result reads them.
     package var itemIDs: [NodeID]
+    // The items whose proposal the user answered (ProposalRules.mustPropose). The check of the
+    // result refuses any outcome for them but needs-you. It's not in the file.
+    package var mustPropose: Set<NodeID>
     package var files: Files
 
     package init(
         pr: PRKey, round: String, baseSHA: CommitID, headSHA: CommitID, mergeBase: CommitID,
-        viewer: String, items: [Item], files: Files
+        viewer: String, items: [Item], mustPropose: Set<NodeID> = [], files: Files
     ) {
         self.pr = pr
         self.round = round
@@ -118,32 +125,38 @@ package struct RequestInput: Sendable, Equatable, Encodable {
         self.viewer = viewer
         self.items = items
         itemIDs = items.map(\.id)
+        self.mustPropose = mustPropose
         self.files = files
     }
 
-    // The input that the check of a result needs: the PR, the token, the head and the IDs of the
-    // items. A round whose session ran when Bifrost started knows only these, from its state.
+    // The input that the check of a result needs: the PR, the token, the head, the IDs of the
+    // items and the ones that must stay proposals. A round whose session ran when Bifrost started
+    // knows only these, from its state.
     package init(
         resumed pr: PRKey, round: String, headSHA: CommitID, mergeBase: CommitID,
-        itemIDs: [NodeID], files: Files
+        itemIDs: [NodeID], mustPropose: Set<NodeID> = [], files: Files
     ) {
         self.init(
             pr: pr, round: round, baseSHA: mergeBase, headSHA: headSHA, mergeBase: mergeBase,
-            viewer: "", items: [], files: files)
+            viewer: "", items: [], mustPropose: mustPropose, files: files)
         self.itemIDs = itemIDs
     }
 
     // The input of a round from the full read of the PR, the commits of the fetch and the
-    // questions of the state. An item that the read does not have goes.
+    // questions of the state, with the diff of each held change a question holds, by its commit.
+    // An item that the read does not have goes.
     package init(
-        full: FullPR, items: [WorkItem], questions: [NodeID: Question], round: String,
-        viewer: String, baseSHA: CommitID, headSHA: CommitID, mergeBase: CommitID, files: Files
+        full: FullPR, items: [WorkItem], questions: [NodeID: Question],
+        heldDiffs: [CommitID: String] = [:], round: String, viewer: String, baseSHA: CommitID,
+        headSHA: CommitID, mergeBase: CommitID, files: Files
     ) {
+        let read = items.compactMap {
+            Self.item($0, full: full, viewer: viewer, asked: questions, diffs: heldDiffs)
+        }
         self.init(
             pr: full.key, round: round, baseSHA: baseSHA, headSHA: headSHA, mergeBase: mergeBase,
-            viewer: viewer,
-            items: items.compactMap { Self.item($0, full: full, viewer: viewer, asked: questions) },
-            files: files)
+            viewer: viewer, items: read,
+            mustPropose: ProposalRules.mustPropose(read.map(\.id), in: questions), files: files)
         url = full.url
         title = full.title
         body = ReviewInput.cut(full.body, ReviewInput.maxPRBody)
@@ -151,11 +164,19 @@ package struct RequestInput: Sendable, Equatable, Encodable {
         headRef = full.headRef
     }
 
-    // The item of the input, or nil when the read does not have it.
+    // The item of the input, or nil when the read does not have it. A question that holds a
+    // proposal goes in as that proposal, with no question.
     private static func item(
-        _ item: WorkItem, full: FullPR, viewer: String, asked: [NodeID: Question]
+        _ item: WorkItem, full: FullPR, viewer: String, asked: [NodeID: Question],
+        diffs: [CommitID: String]
     ) -> Item? {
         let question = asked[item.id]
+        let proposal = question.flatMap { question in
+            var diff: String?
+            if case .change(let held) = question.ask { diff = diffs[held.commit] }
+            return EarlierProposal(question, item: item.id, asked: asked, diff: diff)
+        }
+        let plain = proposal == nil ? question?.text : nil
         func comment(_ author: Author, _ body: String, _ at: Date) -> Comment {
             // GitHub ignores the case of a login.
             let you = author.login.lowercased() == viewer.lowercased()
@@ -170,7 +191,7 @@ package struct RequestInput: Sendable, Equatable, Encodable {
                 outdated: thread.isOutdated,
                 diffHunk: thread.diffHunk.isEmpty ? nil : ReviewInput.cut(thread.diffHunk, maxHunk),
                 comments: thread.thread.comments.map { comment($0.author, $0.body, $0.createdAt) },
-                question: question?.text, answer: question?.answer)
+                question: plain, proposal: proposal, answer: question?.answer)
         }
         let one: Comment
         let kind: WorkItemKind
@@ -185,7 +206,7 @@ package struct RequestInput: Sendable, Equatable, Encodable {
         }
         return Item(
             id: item.id, kind: kind, path: nil, line: nil, outdated: false, diffHunk: nil,
-            comments: [one], question: question?.text, answer: question?.answer)
+            comments: [one], question: plain, proposal: proposal, answer: question?.answer)
     }
 
     // MARK: - The file
@@ -222,7 +243,8 @@ package struct RequestInput: Sendable, Equatable, Encodable {
                                     "body": .string($0.body), "at": .string($0.at.formatted(iso)),
                                 ]
                             }),
-                        "question": .text(item.question), "answer": .text(item.answer),
+                        "question": .text(item.question),
+                        "proposal": item.proposal?.json ?? .null, "answer": .text(item.answer),
                     ]
                 }),
             "files": [
@@ -240,5 +262,65 @@ package struct RequestInput: Sendable, Equatable, Encodable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return ((try? encoder.encode(json)) ?? Data("{}".utf8)) + Data("\n".utf8)
+    }
+}
+
+// The proposal an earlier round left on an item, as the user saw it, so the session can work it
+// again: its summary and line, and the part of its kind. A held change has its message, paths and
+// diff, cut at RequestInput.maxHeldDiff, or a null diff when Bifrost couldn't read it, since the
+// commit itself isn't in the worktree, and sameAs names the item whose result made the change
+// when that's another item, so the session can see which items share one. A ticket edit has the
+// field's texts once Bifrost has them.
+package struct EarlierProposal: Sendable, Equatable {
+    package var summary: String
+    package var line: String?
+    package var ask: Ask
+    package var diff: String?
+    package var sameAs: NodeID?
+
+    // The proposal of the item's question, or nil for a plain question. sameAs only names the
+    // owner while the owner's own question still holds the same commit, since a later round can
+    // have given it another change.
+    package init?(_ question: Question, item: NodeID, asked: [NodeID: Question], diff: String?) {
+        guard question.ask.isProposal else { return nil }
+        summary = question.text
+        line = question.line
+        ask = question.ask
+        self.diff = diff.map { ReviewInput.cut($0, RequestInput.maxHeldDiff) }
+        if case .change(let held) = question.ask, held.owner != item,
+            case .change(let owned)? = asked[held.owner]?.ask, owned.commit == held.commit
+        {
+            sameAs = held.owner
+        }
+    }
+
+    // File: kind, summary and proposal, with change, ticket, reply or choices for its kind.
+    package var json: JSONValue {
+        var fields: [String: JSONValue] = ["summary": .string(summary), "proposal": .text(line)]
+        switch ask {
+        case .change(let held):
+            fields["kind"] = "change"
+            fields["change"] = [
+                "message": .string(held.message), "paths": .array(held.paths.map(JSONValue.string)),
+                "diff": .text(diff), "sameAs": .text(sameAs?.text),
+            ]
+        case .ticket(let edit):
+            fields["kind"] = "ticket"
+            fields["ticket"] = [
+                "key": .string(edit.key), "field": .string(edit.field.rawValue),
+                "change": .string(edit.change), "reply": .string(edit.reply),
+                "current": .text(edit.texts?.current), "new": .text(edit.texts?.new),
+            ]
+        case .reply(let text):
+            fields["kind"] = "reply"
+            fields["reply"] = .string(text)
+        case .choices(let choices):
+            fields["kind"] = "choices"
+            fields["choices"] = .array(
+                choices.map { ["label": .string($0.label), "suggested": .bool($0.suggested)] })
+        case .question:
+            break
+        }
+        return .object(fields)
     }
 }

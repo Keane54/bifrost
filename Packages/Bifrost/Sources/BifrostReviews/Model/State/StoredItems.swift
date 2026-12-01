@@ -40,8 +40,8 @@ package struct Handled: Sendable, Equatable, StoredValue {
     }
 }
 
-// A question of Claude about one item, for the Answer panel. The key of the item in the map is
-// its item ID.
+// What a round needs from the user about one item: a plain question, or a proposal to apply
+// (StoredProposals). The key of the item in the map is its item ID.
 package struct Question: Sendable, Equatable, StoredValue {
     // The kind of the item of the quote.
     package enum Kind: String, Sendable, Equatable {
@@ -50,14 +50,20 @@ package struct Question: Sendable, Equatable, StoredValue {
 
     // The limits in UTF-16 code units, as the Electron app counts them.
     package static let maxText = 500
+    package static let maxLine = 300
     package static let maxPlace = 300
     package static let maxAnswer = 2_000
     package static let maxQuote = 600
     package static let maxAuthor = 60
     package static let maxURL = 500
 
-    // The question. File: question.
+    // The question, or the summary of a proposal: what the reviewer wants. File: question.
     package var text: String
+    // A plain question or a proposal of one kind. File: ask, which an entry from before proposals
+    // doesn't have, so a missing one reads as .question(.asked).
+    package var ask: Ask
+    // What's ready or suggested and why, in one short sentence. File: proposal.
+    package var line: String?
     // The place of the item: the file and the line, or the author of the comment. File: where.
     package var place: String
     // The quote of the comment of the reviewer: its author, its text and its link. A bad part
@@ -71,12 +77,22 @@ package struct Question: Sendable, Equatable, StoredValue {
     package var answer: String?
     // The newest GitHub time of the comments of the item when the round read them.
     package var seenUntil: Date
+    // True once the PR has moved on and the proposal no longer applies as it is, so the card
+    // offers to redo it. File: outOfDate, only while it's true.
+    package var outOfDate: Bool
+    // The start of an Apply whose reply or PR comment for this proposal may have gone (it was
+    // sending when its outbox dropped). The next Apply looks on GitHub for it from then on before
+    // it posts anything. File: sentFrom, only when there's one.
+    package var sentFrom: Date?
 
     package init(
-        text: String, place: String, author: String? = nil, body: String? = nil, url: URL? = nil,
-        kind: Kind? = nil, at: Date, answer: String? = nil, seenUntil: Date
+        text: String, ask: Ask = .question(.asked), line: String? = nil, place: String,
+        author: String? = nil, body: String? = nil, url: URL? = nil, kind: Kind? = nil, at: Date,
+        answer: String? = nil, seenUntil: Date, outOfDate: Bool = false, sentFrom: Date? = nil
     ) {
         self.text = text
+        self.ask = ask
+        self.line = line
         self.place = place
         self.author = author
         self.body = body
@@ -85,9 +101,12 @@ package struct Question: Sendable, Equatable, StoredValue {
         self.at = at
         self.answer = answer
         self.seenUntil = seenUntil
+        self.outOfDate = outOfDate
+        self.sentFrom = sentFrom
     }
 
-    // A text over its limit, or an answer of the wrong form, refuses the question.
+    // A text over its limit, an answer or a proposal line of the wrong form, or a damaged ask
+    // refuses the question.
     package init?(stored value: JSONValue, dropped: inout DroppedFields) {
         guard let object = StoredObject(value, place: "prs.questions"),
             let text = object["question"]?.string, text.utf16.count <= Self.maxText,
@@ -98,8 +117,23 @@ package struct Question: Sendable, Equatable, StoredValue {
         if let answer, answer.string.map({ $0.utf16.count <= Self.maxAnswer }) != true {
             return nil
         }
+        let line = object["proposal"]
+        if let line, line.string.map({ $0.utf16.count <= Self.maxLine }) != true { return nil }
+        var ask = Ask.question(.asked)
+        if let stored = object["ask"] {
+            guard let read = Ask(stored: stored) else { return nil }
+            ask = read
+        }
+        // Without its time, an Apply could post a reply that may be on GitHub already, so a
+        // damaged one falls back to the question's own time and the next Apply still looks on
+        // GitHub before it posts. A mark the question carried over from an earlier one can be
+        // older than that, so the look may start a little late, but the log names the field.
+        var sentFrom = object.read("sentFrom", &dropped, \.time)
+        if sentFrom == nil, object["sentFrom"] != nil { sentFrom = at }
         self.init(
-            text: text, place: place, at: at, answer: answer?.string, seenUntil: seenUntil)
+            text: text, ask: ask, line: line?.string, place: place, at: at,
+            answer: answer?.string, seenUntil: seenUntil,
+            outOfDate: object.flag("outOfDate", &dropped), sentFrom: sentFrom)
         author = object.read("author", &dropped) { $0.string.flatMap(Self.limited(Self.maxAuthor)) }
         body = object.read("body", &dropped) { $0.string.flatMap(Self.limited(Self.maxQuote)) }
         url = object.read("url", &dropped) { $0.string.flatMap(Self.commentURL) }
@@ -109,8 +143,11 @@ package struct Question: Sendable, Equatable, StoredValue {
     package var stored: JSONValue {
         var fields: [String: JSONValue] = [
             "question": .string(text), "where": .string(place), "at": .time(at),
-            "answer": .text(answer), "seenUntil": .time(seenUntil),
+            "answer": .text(answer), "seenUntil": .time(seenUntil), "ask": ask.stored,
         ]
+        if let line { fields["proposal"] = .string(line) }
+        if outOfDate { fields["outOfDate"] = true }
+        if let sentFrom { fields["sentFrom"] = .time(sentFrom) }
         if let author { fields["author"] = .string(author) }
         if let body { fields["body"] = .string(body) }
         if let url { fields["url"] = .string(url.absoluteString) }
@@ -297,10 +334,22 @@ package struct Outbox: Sendable, Equatable, StoredValue {
     // as they are then, so an edit after that point never goes into the commit, also after a
     // restart. nil: no record (an outbox of an older version). File: stamps, missing = nil.
     package var stamps: [String: PathStamp]?
+    // True for the outbox of an Apply of a proposal (ProposalApply). Its held commit is made
+    // already, its push stops on a branch that moved so Apply can rebuild the change, and when it
+    // drops, its items keep their proposals instead of going to held. seen holds every item of
+    // the Apply. File: applying, only while it's true.
+    package var applying: Bool
+    // True once the writes of an applying outbox stopped with a reason and the outbox stayed, so
+    // it waits for a click (the next Apply of its item, Try again, or a round that sends it
+    // first) and the next poll leaves it alone. The click clears it before any write
+    // (RoundWrites.run), so a quit from then on, like a quit before any stop, leaves the writes
+    // for the next poll. File: stopped, only while it's true.
+    package var stopped: Bool
 
     package init(
         headSHA: CommitID, mergeBase: CommitID, startedAt: Date, seen: [NodeID: Date],
-        posts: [OutboxPost], own: Bool = false, stamps: [String: PathStamp]? = nil
+        posts: [OutboxPost], own: Bool = false, stamps: [String: PathStamp]? = nil,
+        applying: Bool = false, stopped: Bool = false
     ) {
         self.stamps = stamps
         self.headSHA = headSHA
@@ -309,6 +358,8 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         self.seen = seen
         self.posts = posts
         self.own = own
+        self.applying = applying
+        self.stopped = stopped
     }
 
     package init?(stored value: JSONValue, dropped _: inout DroppedFields) {
@@ -317,12 +368,9 @@ package struct Outbox: Sendable, Equatable, StoredValue {
             let startedAt = fields["startedAt"]?.time,
             let seenFields = fields["seen"]?.object, let items = fields["posts"]?.array
         else { return nil }
-        let own: Bool
-        switch fields["own"] {
-        case nil: own = false
-        case .bool(let flag)?: own = flag
-        default: return nil
-        }
+        guard let own = Self.flag(fields["own"]), let applying = Self.flag(fields["applying"]),
+            let stopped = Self.flag(fields["stopped"])
+        else { return nil }
         var seen: [NodeID: Date] = [:]
         for (text, value) in seenFields {
             guard let id = NodeID(text), let time = value.time else { return nil }
@@ -346,7 +394,7 @@ package struct Outbox: Sendable, Equatable, StoredValue {
         }
         self.init(
             headSHA: headSHA, mergeBase: mergeBase, startedAt: startedAt, seen: seen, posts: posts,
-            own: own, stamps: stamps)
+            own: own, stamps: stamps, applying: applying, stopped: stopped)
     }
 
     package var stored: JSONValue {
@@ -356,8 +404,20 @@ package struct Outbox: Sendable, Equatable, StoredValue {
             "posts": .array(posts.map(\.stored)),
         ]
         if own { fields["own"] = true }
+        if applying { fields["applying"] = true }
+        if stopped { fields["stopped"] = true }
         if let stamps { fields["stamps"] = .object(stamps.mapValues(\.stored)) }
         return .object(fields)
+    }
+
+    // A flag of the file that's there only while it's true: missing is false, and a value that
+    // isn't a bool gives nil, which drops the whole outbox.
+    private static func flag(_ value: JSONValue?) -> Bool? {
+        switch value {
+        case nil: false
+        case .bool(let flag)?: flag
+        default: nil
+        }
     }
 }
 

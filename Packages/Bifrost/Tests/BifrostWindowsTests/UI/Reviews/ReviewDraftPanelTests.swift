@@ -487,21 +487,22 @@ struct ReviewDraftPanelTests {
         await f.end()
     }
 
-    // A stop of Reviews (Watch GitHub off) closes the Review panel and the Answer panel, and
+    // A stop of Reviews (Watch GitHub off) closes the Review panel and the Proposals panel, and
     // their edits go. A second stop closes nothing.
-    @Test func aStopOfReviewsClosesTheReviewAndAnswerPanels() async throws {
+    @Test func aStopOfReviewsClosesTheReviewAndProposalsPanels() async throws {
         let f = try await DraftPanelFixture()
         let store = f.store
-        f.links.makeAnswerFlow = { pr in AnswerFlow(pr: pr, store: store) { _ in true } }
+        f.links.makeProposalsFlow = { pr in ProposalsFlow(pr: pr, store: store, links: .idle) }
         await f.open()
         #expect(f.draft.body(for: .reviewDraft) != nil)
         f.draft.flow?.summary = "My own summary."
-        f.panels.answer.open(f.pr)
-        #expect(f.panels.answer.body(for: .answer) != nil && f.panels.answer.flow != nil)
+        f.panels.proposals.open(f.pr)
+        #expect(
+            f.panels.proposals.body(for: .answer) != nil && f.panels.proposals.flow != nil)
         f.panels.reviewsStopped()
         #expect(f.closed.values == [.reviewDraft, .answer])
         #expect(f.draft.flow == nil && f.draft.pr == nil && f.draft.error == nil)
-        #expect(f.panels.answer.flow == nil && f.panels.answer.pr == nil)
+        #expect(f.panels.proposals.flow == nil && f.panels.proposals.pr == nil)
         f.panels.reviewsStopped()
         #expect(f.closed.values.count == 2 && f.written.isEmpty)
         await f.end()

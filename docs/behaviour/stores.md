@@ -152,6 +152,10 @@ panel will use.
   panel ID, or a rect that isn't finite or has no size. An active panel that isn't one of its
   frame's panels gives way to the first panel. `locked` and `minimised` are only true when the
   file says `true`.
+- A layout that holds the Proposals panel (the ID `answer`) saves `"sizes": 2` with it. One with
+  that panel and no `sizes`, saved before the panel's size went up (it used to open at 560 by
+  420), has each of its rects for that panel that's smaller than 780 by 560 grown to at least that
+  on load, keeping where it was, so the grow happens once and a size you set after it stays.
 - A state of more than 1,000,000 bytes of compact JSON is refused and logged, and nothing is
   written. The check counts the compact size of the text about to be written, so the state isn't
   encoded twice.
@@ -159,7 +163,8 @@ panel will use.
   window closes and when the app quits, `saveNow` saves any change at once and waits for the
   write.
 - A file that an older build wrote loads the same, and a save of the same state writes the same
-  bytes.
+  bytes. The one exception is the Proposals panel: a size or a frame for it that's smaller than 780
+  by 560 grows once to at least that (see "The Proposals panel" in `docs/behaviour/reviews.md`).
 
 ## window-state.json
 

@@ -114,14 +114,23 @@ Then give the item one outcome:
 | **Fixed** | Accurate and actionable, and the right fix is clear. | Change the code and commit. |
 | **No fix** | Not accurate, not actionable, or not relevant. | Write a reply that says why. |
 | **No action** | An approval, a "thanks", or a note to another person. | Nothing. Post nothing. |
-| **Needs you** | A decision that only the user can make. | Ask the user at the end (step 9). |
+| **Needs you** | A real decision with no single right answer. | Ask the user at the end (step 9). |
 
-Use **Needs you** only for a question that you cannot answer safely. For example:
+Use **Needs you** only for a real decision that has no single right answer and that only the user
+can make. For example:
 
 - a product or intent decision;
 - a requirement that is not in the code;
 - a trade-off that the user owns;
 - a request that conflicts with another reviewer.
+
+Give it as two to four options, with the one that you suggest. Never ask an open question.
+
+A fix that you are sure of, but that needs the user to agree, is Fixed, for example a product
+decision with one obvious answer. Make the fix, and say in the summary of step 7 that it needs the
+user to agree. The user confirms it there, before the push.
+
+In Bifrost mode, the mode file says how to write each of these outcomes.
 
 If the code already does what the comment asks, for example because a later commit changed it,
 find that commit. The outcome is Fixed, and the reply names that commit. If you cannot find the
@@ -129,7 +138,7 @@ commit, the outcome is No fix, and the reply says where the code now handles it.
 (`isOutdated`) often belongs here.
 
 If you are not sure that a comment is accurate, read more code. Never guess. If you are still not
-sure, the outcome is Needs you.
+sure, the outcome is Needs you, with the options and the one that you suggest.
 
 Handle all the other items before you ask about the Needs you items.
 
@@ -158,6 +167,7 @@ Show the user one summary:
 
 - each item: who asked, where (path and line, or "PR comment"), the outcome, the commit, and the
   exact reply that you will post;
+- each fix that needs the user to agree (step 4), with why, so they can confirm it here;
 - how many items you skipped, and why: outside the repository, another bot, waiting for the
   reviewer;
 - the result of each check;

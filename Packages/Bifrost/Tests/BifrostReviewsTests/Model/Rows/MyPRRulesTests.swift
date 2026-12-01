@@ -283,7 +283,10 @@ struct MyPRRulesTests {
             state.prs[key]?.questions[item] = Question(
                 text: "Which?", place: "src/a.swift line 1", at: R.at(-5), seenUntil: R.at(-5))
         }
-        #expect(try claude(state, pr) == .needsYou(comments: 2, ci: false))
+        // The last error still shows, in the tip of the row's proposals.
+        #expect(
+            try claude(state, pr)
+                == .proposals(proposals: 0, questions: 2, reason: "The push failed."))
         state.queue = [QueueEntry(pr: key, kind: .request, at: R.at(-1))]
         #expect(try claude(state, pr) == .queued)
         state.prs[key]?.round = ActiveRound(
@@ -503,10 +506,9 @@ struct MyPRRulesTests {
         #expect(try claudeState(pr, state) == .conflicts("It failed."))
     }
 
-    // A CI question on the head counts as one question, and the row shows Needs you with the
-    // tip of the failed checks, alone or with the questions on comments. Without the CI setting
-    // or its consent, the question hides. An answered question, or one on an older head, never
-    // shows.
+    // A CI question on the head counts as one question, alone or with the questions on comments.
+    // Without the CI setting or its consent, the question hides. An answered question, or one on
+    // an older head, never shows.
     @Test func aCIQuestionCountsAndHidesWithoutConsent() throws {
         let pr = try R.pull("owner-a/repo-a#1")
         var state = R.turnedOn()
@@ -519,23 +521,26 @@ struct MyPRRulesTests {
         state.prs[try key(), default: PRState()].ci = CIMark(
             chain: [try R.commit("a")], question: question)
         var shown = try row(pr, state, config)
-        #expect(shown.mineState?.claude == .needsYou(comments: 0, ci: true) && shown.questions == 1)
         #expect(
-            shown.status.tip == "Claude needs your help with the failed checks. Click to answer.")
+            shown.mineState?.claude == .proposals(proposals: 0, questions: 1)
+                && shown.questions == 1)
+        #expect(shown.status.text == "1 question pending" && shown.status.tip == nil)
         state.prs[try key()]?.questions[try R.node("PRRT_1")] = Question(
             text: "Which name?", place: "src/a.swift line 4", at: R.at(-5), seenUntil: R.at(-5))
         shown = try row(pr, state, config)
-        #expect(shown.mineState?.claude == .needsYou(comments: 1, ci: true) && shown.questions == 2)
+        #expect(
+            shown.mineState?.claude == .proposals(proposals: 0, questions: 2)
+                && shown.questions == 2)
 
         config.fixCI = false
         shown = try row(pr, state, config)
-        #expect(shown.mineState?.claude == .needsYou(comments: 1, ci: false))
+        #expect(shown.mineState?.claude == .proposals(proposals: 0, questions: 1))
         #expect(shown.questions == 1)
         config.fixCI = true
         for consent in [nil, false] as [Bool?] {
             state.ciConsent = consent
             shown = try row(pr, state, config)
-            #expect(shown.mineState?.claude == .needsYou(comments: 1, ci: false))
+            #expect(shown.mineState?.claude == .proposals(proposals: 0, questions: 1))
             #expect(shown.questions == 1)
         }
 
@@ -548,6 +553,78 @@ struct MyPRRulesTests {
         state.prs[try key()]?.ci?.question?.head = try R.commit("c")
         shown = try row(pr, state, config)
         #expect(shown.mineState?.claude == .waiting && shown.questions == 0)
+    }
+
+    // The question about failed CI counts as a question next to the proposals, never as a
+    // proposal, so the row names both kinds. openCounts leaves it to the row.
+    @Test func aCIQuestionCountsAsAQuestion() throws {
+        let pr = try R.pull("owner-a/repo-a#1")
+        var state = R.turnedOn()
+        state.ciConsent = true
+        var config = ReviewsConfig()
+        config.fixCI = true
+        state.prs[try key(), default: PRState()].ci = CIMark(
+            chain: [try R.commit("a")],
+            question: CIQuestion(
+                text: "Is the runner down?", head: try R.commit("a"), jobs: ["test"],
+                at: R.at(-5), byClaude: true))
+        state.prs[try key()]?.questions[try R.node("PRRT_1")] = asked(.reply("It's needed."))
+        var shown = try row(pr, state, config)
+        #expect(shown.mineState?.claude == .proposals(proposals: 1, questions: 1))
+        #expect(shown.questions == 2 && shown.status.text == "1 proposal and 1 question pending")
+        state.prs[try key()]?.questions[try R.node("PRRT_2")] = asked(.question(.offLimits))
+        shown = try row(pr, state, config)
+        #expect(shown.mineState?.claude == .proposals(proposals: 1, questions: 2))
+        #expect(shown.questions == 3 && shown.status.text == "1 proposal and 2 questions pending")
+        let counts = ProposalRules.openCounts(try #require(state.prs[try key()]))
+        #expect(counts.proposals == 1 && counts.questions == 1)
+    }
+
+    // Only an unanswered ask counts: every proposal kind as a proposal, also when it's gone out
+    // of date and waits for Redo it, and a plain question as a question. Once the user sends one
+    // back, with notes, a pick or an answer, it waits on the round and drops off the row.
+    @Test func answeredProposalsDontCount() throws {
+        let pr = try R.pull("owner-a/repo-a#1")
+        var state = R.turnedOn()
+        var questions: [NodeID: Question] = [:]
+        for (index, ask) in try proposalAsks().enumerated() {
+            questions[try R.node("PRRT_\(index + 1)")] = asked(ask)
+            questions[try R.node("PRRT_\(index + 11)")] = asked(ask, answer: "Make it smaller.")
+        }
+        var stale = asked(.reply("No."))
+        stale.outOfDate = true
+        questions[try R.node("PRRT_20")] = stale
+        questions[try R.node("PRRT_21")] = asked(.question(.offLimits))
+        questions[try R.node("PRRT_22")] = asked(.question(.asked), answer: "Leave it.")
+        state.prs[try key(), default: PRState()].questions = questions
+        let counts = ProposalRules.openCounts(try #require(state.prs[try key()]))
+        #expect(counts.proposals == 5 && counts.questions == 1)
+        let shown = try row(pr, state)
+        #expect(shown.mineState?.claude == .proposals(proposals: 5, questions: 1))
+        #expect(shown.questions == 6 && shown.status.text == "5 proposals and 1 question pending")
+        for id in questions.keys { state.prs[try key()]?.questions[id]?.answer = "Fine." }
+        let answered = try row(pr, state)
+        #expect(answered.mineState?.claude == .waiting && answered.questions == 0)
+    }
+
+    // A row where proposals wait still needs you, so it comes first, ahead of a newer row with
+    // changes requested, and keeps its amber text.
+    @Test func aRowWithProposalsComesFirst() throws {
+        let keys = try (1...3).map { try R.key("owner-a/repo-a#\($0)") }
+        let approval = try R.review("PRR_a", by: member, .approved)
+        let changes = try R.review("PRR_c", by: member, .changesRequested)
+        var state = R.turnedOn()
+        state.prs[keys[2], default: PRState()].questions[try R.node("PRRT_q")] = asked(
+            .reply("No."))
+        let answer = R.answer(mine: [
+            try R.pull(keys[0].text, updatedAt: R.at(-10), decisions: [changes]),
+            try R.pull(keys[1].text, updatedAt: R.at(-20)),
+            try R.pull(keys[2].text, updatedAt: R.at(-90), decisions: [approval]),
+        ])
+        let rows = R.mine(answer, state)
+        #expect(rows.map(\.id) == [keys[2], keys[0], keys[1]])
+        #expect(rows.first?.mineState?.claude == .proposals(proposals: 1, questions: 0))
+        #expect(rows.first?.status == RowLabel(text: "1 proposal pending", tone: .amber, tip: nil))
     }
 
     // After a re-run of the failed jobs of the head, the row shows Retrying CI while CI runs or
@@ -607,9 +684,11 @@ struct MyPRRulesTests {
                 base: R.base)
             return try row(pr, state, config).mineState?.claude
         }
-        #expect(try shown() == .needsYou(comments: 1, ci: true))
+        // The last error rides in the tip of the proposals.
+        let failed = "The push failed."
+        #expect(try shown() == .proposals(proposals: 0, questions: 2, reason: failed))
         state.prs[try key()]?.questions = [:]
-        #expect(try shown() == .needsYou(comments: 0, ci: true))
+        #expect(try shown() == .proposals(proposals: 0, questions: 1, reason: failed))
         state.prs[try key()]?.ci?.question = nil
         #expect(try shown() == .waitsForYou("Your change is still here."))
         state.prs[try key()]?.waiting?.kind = .unpushed
@@ -702,4 +781,26 @@ private func job(_ id: Int, _ outcome: CheckOutcome) throws -> HeadCheck {
 // The PR of the tests with its CI state and the checks of its head.
 private func withChecks(_ ci: CIState, _ checks: [HeadCheck]) throws -> PullRequest {
     try R.pull("owner-a/repo-a#1", ci: ci, checks: HeadChecks(checks: checks, onHead: true))
+}
+
+// A stored ask on an item of the PR, with the user's answer once they've sent it back.
+private func asked(_ ask: Ask, answer: String? = nil) -> Question {
+    Question(
+        text: "The reviewer wants the jobs read-only.", ask: ask, place: "src/a.swift line 4",
+        at: R.at(-5), answer: answer, seenUntil: R.at(-5))
+}
+
+// One ask of each proposal kind: a held change, a ticket edit, a held reply and a choice.
+private func proposalAsks() throws -> [Ask] {
+    let held = HeldChange(
+        owner: try R.node("PRRT_1"), commit: try R.commit("d"), base: try R.commit("c"),
+        message: "ci: read-only jobs", paths: [".github/workflows/ci.yml"],
+        stat: DiffStat(files: 1, added: 1, removed: 0))
+    let ticket = TicketEdit(
+        key: "OPS-1", field: .criteria, change: "add the read-only rule",
+        reply: "I've added that to the ticket.")
+    let choices = [
+        Choice(label: "Keep", suggested: true), Choice(label: "Drop", suggested: false),
+    ]
+    return [.change(held), .ticket(ticket), .reply("It's needed."), .choices(choices)]
 }

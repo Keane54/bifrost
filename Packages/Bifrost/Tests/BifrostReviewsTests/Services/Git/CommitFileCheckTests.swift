@@ -114,6 +114,28 @@ struct CommitFileCheckTests {
         #expect(await repo.check(["src/b.txt"]) == nil)
     }
 
+    // A held commit can take a workflow file, but the file checks still apply to it, so a link
+    // at that path is refused the same way.
+    @Test func aHeldCheckPassesAWorkflowFileAndKeepsTheFileChecks() async throws {
+        let workflow = ".github/workflows/ci.yml"
+        let repo = try await GitTestRepo.make(files: [workflow: "on: push\n"])
+        defer { repo.folder.remove() }
+        try repo.write(workflow, "on: pull_request\n")
+        #expect(
+            await CommitFileCheck.check([workflow], in: repo.pr, git: repo.git, kind: .held) == nil)
+        #expect(await CommitFileCheck.check([workflow], in: repo.pr, git: repo.git) == .workflow)
+        #expect(
+            await CommitFileCheck.check([workflow], in: repo.pr, git: repo.git, kind: .fix)
+                == .workflow)
+
+        let file = repo.worktree + "/" + workflow
+        try FileManager.default.removeItem(atPath: file)
+        try FileManager.default.createSymbolicLink(atPath: file, withDestinationPath: "/etc/hosts")
+        #expect(
+            await CommitFileCheck.check([workflow], in: repo.pr, git: repo.git, kind: .held)
+                == .link)
+    }
+
     // The path rule runs before git, so a refused path runs no git.
     @Test func thePathRuleComesFirst() async throws {
         let repo = try await GitTestRepo.make()

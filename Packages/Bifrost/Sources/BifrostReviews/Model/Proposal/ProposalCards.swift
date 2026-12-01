@@ -1,0 +1,342 @@
+// The cards of the Proposals panel (docs/behaviour/reviews.md, "The Proposals panel"): the card of
+// the question about failed CI first, then one card for each unanswered question of the PR,
+// oldest first. A card's texts come from what the round stored, the board and the gh login's
+// scopes. What only the panel knows, such as a running Apply or a patch that won't show, the flow
+// adds on top (ProposalsFlow).
+import Foundation
+
+// A card: an item's question, or the question about failed CI.
+package enum CardID: Hashable, Sendable {
+    case item(NodeID)
+    case ci
+
+    package var item: NodeID? {
+        if case .item(let item) = self { item } else { nil }
+    }
+}
+
+package enum CardTag: Sendable, Equatable {
+    case workflow, code, ticket, choice, reply, question, ci
+
+    package var text: String {
+        switch self {
+        case .workflow: ProposalTexts.workflowTag
+        case .code: ProposalTexts.codeTag
+        case .ticket: ProposalTexts.ticketTag
+        case .choice: ProposalTexts.choiceTag
+        case .reply: ProposalTexts.replyTag
+        case .question: ProposalTexts.questionTag
+        case .ci: ProposalTexts.ciTag
+        }
+    }
+}
+
+// Where a card is. outOfDate, noWorkflowScope and blocked come from the state, the board and the
+// gh login (ProposalCards), and the flow can set them after an Apply too. The flow keeps the
+// others, so a card never spins after a quit.
+package enum CardPhase: Sendable, Equatable {
+    case ready
+    // Its Apply runs.
+    case applying
+    // Its Apply went, with what went. The card stays until the panel closes.
+    case done(String)
+    // Ask for changes or Redo it went back to the session.
+    case reworking
+    // A pick or a typed answer went back to the session.
+    case working
+    // It doesn't apply as it is any more, so it offers Redo it.
+    case outOfDate(String)
+    // A workflow change that the gh login can't push.
+    case noWorkflowScope
+    // Why Apply is off, or why the last Apply stopped.
+    case blocked(String)
+
+    // The line that stands for the card's state, or nil while it's ready.
+    package var text: String? {
+        switch self {
+        case .ready: nil
+        case .applying: ProposalTexts.applying
+        case .done(let text), .outOfDate(let text), .blocked(let text): text
+        case .reworking: ProposalTexts.reworking
+        case .working: ProposalTexts.working
+        case .noWorkflowScope: ProposalTexts.noWorkflowScope
+        }
+    }
+
+    // True while the card waits on something that runs, or once it's done: it takes no click.
+    package var isSettled: Bool {
+        switch self {
+        case .applying, .done, .reworking, .working: true
+        case .ready, .outOfDate, .noWorkflowScope, .blocked: false
+        }
+    }
+}
+
+// A button of a card that does something now.
+package enum CardAction: Sendable, Equatable {
+    case apply, askForChanges, redo, pick, somethingElse, send, handleMyself
+}
+
+// What the cards need of the ticket board: its name, or nil with none, and whether a proposal may
+// edit a field now (TicketBoard.canEdit).
+package struct BoardFacts {
+    package var name: String?
+    package var canEdit: (TicketField) -> Bool
+
+    package init(name: String?, canEdit: @escaping (TicketField) -> Bool) {
+        self.name = name
+        self.canEdit = canEdit
+    }
+
+    package static var none: BoardFacts { BoardFacts(name: nil) { _ in false } }
+}
+
+package struct ProposalCard: Identifiable, Equatable {
+    package var id: CardID
+    package var tag: CardTag
+    // The place line: the file and line or the ticket and field, then the author.
+    package var place: String
+    package var url: URL?
+    // The comment's author as the card names them, Copilot as "Copilot".
+    package var author: String?
+    // The reviewer's comment, folded away. Only with an author to name the fold by.
+    package var quote: String?
+    // What the reviewer wants, or the question.
+    package var summary: String
+    // What's ready or suggested, and why, or why a question card needs you. The CI card has its
+    // failed jobs here.
+    package var line: String?
+    // What Apply or a pick does. A question card has none.
+    package var after: String?
+    // What the card applies or answers. nil for the CI card.
+    package var ask: Ask?
+    package var phase: CardPhase
+    // True when Apply goes from here now.
+    package var canApply: Bool
+    // True when Ask for changes goes back to the session. A ticket edit that can't be applied
+    // from here only offers I'll handle it.
+    package var canAskForChanges: Bool
+    // False while the rounds can't take an answer for the card (ProposalRules.takesAnswer),
+    // because an Apply or the running round holds it. Only Apply stays, since that's how a kept
+    // Apply of the card goes on. The flow sets it.
+    package var takesAnswer = true
+    // True while a click of the panel on the card is on its way, so it takes no other click. The
+    // flow sets it.
+    package var busy = false
+    // True when the last poll shows the card's thread resolved. No round takes it, so nothing the
+    // card could send back would ever be answered: it only keeps Apply, where that's on, and I'll
+    // handle it. The flow sets it.
+    package var resolved = false
+
+    // The buttons that do something now, in the card's order.
+    package var actions: [CardAction] {
+        if busy { return [] }
+        let all: [CardAction]
+        switch phase {
+        case .applying, .done, .reworking, .working: return []
+        case .outOfDate: all = [.redo, .handleMyself]
+        case .ready, .noWorkflowScope, .blocked:
+            switch tag {
+            case .choice: all = [.pick, .somethingElse, .handleMyself]
+            case .question, .ci: all = [.send, .handleMyself]
+            case .workflow, .code, .ticket, .reply:
+                all =
+                    (canApply ? [.apply] : []) + (canAskForChanges ? [.askForChanges] : [])
+                    + [.handleMyself]
+            }
+        }
+        let open = resolved ? all.filter { $0 == .apply || $0 == .handleMyself } : all
+        return takesAnswer ? open : open.filter { $0 == .apply }
+    }
+
+    // The placeholder of the card's text box.
+    package var placeholder: String {
+        switch tag {
+        case .choice: ProposalTexts.choicePlaceholder
+        case .question, .ci: ProposalTexts.answerPlaceholder
+        case .workflow, .code, .ticket, .reply: ProposalTexts.askPlaceholder
+        }
+    }
+
+    // The title of the open fold of what's proposed: the diff, the ticket's new text or the
+    // reply. A ticket edit's reply goes under replyFold too.
+    package var fold: String? {
+        switch ask {
+        case .change?: ProposalTexts.changeFold
+        case .ticket(let edit)?: ProposalTexts.ticketFold(edit.field)
+        case .reply?: ProposalTexts.replyFold
+        case .question?, .choices?, nil: nil
+        }
+    }
+
+    // The title of the closed fold of the reviewer's comment.
+    package var commentFold: String? {
+        guard quote != nil, let author else { return nil }
+        return ProposalTexts.commentFold(author)
+    }
+}
+
+package enum ProposalCards {
+    // The CI card first, then each unanswered question, oldest first.
+    package static func cards(
+        _ prState: PRState, ci: OpenCIQuestion?, board: BoardFacts, lacksWorkflowScope: Bool
+    ) -> [ProposalCard] {
+        let open = prState.questions.filter { $0.value.answer == nil }
+            .sorted { ($0.value.at, $0.key.text) < ($1.value.at, $1.key.text) }
+            .map { card($0.key, $0.value, board: board, lacksWorkflowScope: lacksWorkflowScope) }
+        return (ci.map { [card(ci: $0)] } ?? []) + open
+    }
+
+    // The card of an item's question. A change's Apply also needs its patch to show, which only
+    // the flow knows (showing).
+    package static func card(
+        _ id: NodeID, _ question: Question, board: BoardFacts, lacksWorkflowScope: Bool
+    ) -> ProposalCard {
+        let author = question.author.map(displayName)
+        var place = question.place
+        if question.kind == .thread, let author {
+            place = ProposalTexts.place(place, author: author)
+        }
+        var card = ProposalCard(
+            id: .item(id), tag: .question, place: place, url: question.url, author: author,
+            quote: author == nil ? nil : question.body, summary: question.text, line: nil,
+            after: nil, ask: question.ask, phase: .ready, canApply: false,
+            canAskForChanges: false)
+        switch question.ask {
+        case .question(let reason):
+            // Why it needs you goes under the summary. The session's line never shows here: an
+            // unrelated ticket keeps it from its round.
+            switch reason {
+            case .asked: break
+            case .offLimits: card.line = ProposalTexts.offLimits
+            case .unrelatedTicket: card.line = ProposalTexts.unrelatedTicket
+            }
+        case .change(let held):
+            card.tag = held.touchesWorkflow ? .workflow : .code
+            card.line = ProposalTexts.changesReady(held.stat, question.line)
+            card.after = ProposalTexts.afterChange
+            card.canAskForChanges = true
+            if question.outOfDate {
+                card.phase = .outOfDate(ProposalTexts.outOfDate)
+            } else {
+                // Without the workflow scope the card says what to run, and Apply stays on, since
+                // Apply reads the scopes again before it gives up (ProposalApply).
+                if held.touchesWorkflow && lacksWorkflowScope { card.phase = .noWorkflowScope }
+                card.canApply = true
+            }
+        case .ticket(let edit):
+            ticket(&card, edit, question, author: author, board: board)
+        case .reply:
+            card.tag = .reply
+            card.line = question.line
+            card.after = ProposalTexts.afterReply
+            card.canAskForChanges = true
+            if question.outOfDate {
+                card.phase = .outOfDate(ProposalTexts.outOfDate)
+            } else {
+                card.canApply = true
+            }
+        case .choices:
+            card.tag = .choice
+            card.line = question.line
+            card.after = ProposalTexts.afterChoice
+        }
+        return card
+    }
+
+    // A ticket edit goes from here only while the board can edit its field, its read didn't fail
+    // and the card has both texts to show. Without the board or the field it points at Settings,
+    // and after a failed read it's the user's, so either way it only offers I'll handle it.
+    private static func ticket(
+        _ card: inout ProposalCard, _ edit: TicketEdit, _ question: Question, author: String?,
+        board: BoardFacts
+    ) {
+        card.tag = .ticket
+        let place = ProposalTexts.ticketPlace(key: edit.key, field: edit.field)
+        card.place = author.map { ProposalTexts.place(place, author: $0) } ?? place
+        card.line = question.line.map(ProposalTexts.suggestion)
+        let editable = board.name.map { _ in board.canEdit(edit.field) } ?? false
+        if let name = board.name, editable {
+            // Until the board answers with the field's texts, the card says it's reading them
+            // rather than what Apply will do.
+            card.after =
+                edit.texts == nil && !edit.prepareFailed && !question.outOfDate
+                ? ProposalTexts.readingTicket(key: edit.key, board: name)
+                : ProposalTexts.afterTicket(key: edit.key, board: name)
+        }
+        card.canAskForChanges = editable && !edit.prepareFailed
+        if question.outOfDate {
+            card.phase = .outOfDate(ProposalTexts.ticketOutOfDate(edit.key))
+        } else if let name = board.name, editable {
+            if edit.prepareFailed {
+                card.phase = .blocked(ProposalTexts.couldntRead(key: edit.key, board: name))
+            } else {
+                card.canApply = edit.texts != nil
+            }
+        } else {
+            card.phase = .blocked(ProposalTexts.turnOnTicketEdits)
+        }
+    }
+
+    // The card of the question about failed CI, which keeps its own question text.
+    package static func card(ci: OpenCIQuestion) -> ProposalCard {
+        ProposalCard(
+            id: .ci, tag: .ci, place: ProposalTexts.ciPlace(ci.question.head), url: nil,
+            author: nil, quote: nil, summary: ci.question.text,
+            line: ProposalTexts.ciFailed(ci.failedJobs), after: nil, ask: nil, phase: .ready,
+            canApply: false, canAskForChanges: false)
+    }
+
+    // A change card with its patch as the flow read it, or nil while it loads. Apply only goes
+    // once the patch shows, since the user has to see what goes: a patch that's too large or
+    // that HeldPatch.files can't read turns it off with the reason, and one git can't hand over
+    // any more (the held commit is gone) sends the card out of date. A card that's already out
+    // of date stays so, and a missing scope keeps its own reason.
+    package static func showing(_ card: ProposalCard, patch: PatchRead?, shows: Bool)
+        -> ProposalCard
+    {
+        guard case .change? = card.ask, card.phase == .ready || card.phase == .noWorkflowScope
+        else { return card }
+        var card = card
+        switch patch {
+        case nil:
+            card.canApply = false
+        case .missing?:
+            card.phase = .outOfDate(ProposalTexts.outOfDate)
+            card.canApply = false
+        case .tooLarge?:
+            if card.phase == .ready { card.phase = .blocked(ProposalTexts.tooLarge) }
+            card.canApply = false
+        case .text?:
+            if !shows {
+                if card.phase == .ready { card.phase = .blocked(ProposalTexts.cantDisplay) }
+                card.canApply = false
+            }
+        }
+        return card
+    }
+
+    // The footer line shows only when every card is a proposal: a question card or the CI card
+    // means an answer that can start a round that pushes.
+    package static func footerShows(_ cards: [ProposalCard]) -> Bool {
+        cards.allSatisfy { $0.ask?.isProposal == true }
+    }
+
+    // The intro counts the comment cards that still need the user (not the CI card, and not a
+    // card whose Apply went). nil with none, so a panel with only the CI card keeps the CI intro.
+    package static func intro(_ cards: [ProposalCard]) -> String? {
+        let comments = cards.filter { card in
+            if card.id == .ci { return false }
+            if case .done = card.phase { return false }
+            return true
+        }
+        guard !comments.isEmpty else { return nil }
+        let ready = comments.allSatisfy { $0.ask?.allReady == true }
+        return ProposalTexts.intro(comments: comments.count, allProposals: ready)
+    }
+
+    // The name the card gives the comment's author: GitHub's Copilot login reads as "Copilot".
+    private static func displayName(_ login: String) -> String {
+        login == Authors.copilotLogin ? "Copilot" : login
+    }
+}
