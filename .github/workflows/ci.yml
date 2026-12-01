@@ -56,24 +56,31 @@ jobs:
 
       # The builds of check.sh, SwiftPM's in .build/pkg and Xcode's Debug and Release builds, stay
       # between runs: each run restores the newest earlier build and a passing run saves its own,
-      # about 1 GB compressed. The name has the Xcode build and the files that hold build
-      # settings, so a new compiler or a settings change builds from scratch. The Release
-      # workflow never uses it.
+      # about 1 GB compressed. The name starts with the Xcode build and the package versions, so a
+      # new compiler or a dependency update builds from scratch, and then has the files that hold
+      # build settings. A settings change, like a new target, falls back to the newest build with
+      # the same Xcode and packages, and SwiftPM and Xcode rebuild only what the change touches.
+      # The Release workflow never uses it.
       - name: Name the build cache
         id: build-cache
         env:
-          SETTINGS_HASH: >-
+          PACKAGES_HASH: >-
             ${{ hashFiles(
             'Bifrost.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
-            'Packages/Bifrost/Package.resolved', 'Packages/Bifrost/Package.swift',
-            'Bifrost.xcodeproj/project.pbxproj', 'Config/*.xcconfig') }}
+            'Packages/Bifrost/Package.resolved') }}
+          SETTINGS_HASH: >-
+            ${{ hashFiles(
+            'Packages/Bifrost/Package.swift', 'Bifrost.xcodeproj/project.pbxproj',
+            'Config/*.xcconfig') }}
         run: |
           xcode=$(xcodebuild -version | awk '/^Build version/ { print $3 }')
           if [ -z "$xcode" ]; then
             echo "::error::xcodebuild -version gave no build version."
             exit 1
           fi
-          echo "prefix=build-$RUNNER_OS-xcode-$xcode-$SETTINGS_HASH-" >> "$GITHUB_OUTPUT"
+          base="build-$RUNNER_OS-xcode-$xcode-$PACKAGES_HASH-"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "prefix=$base$SETTINGS_HASH-" >> "$GITHUB_OUTPUT"
 
       - name: Cache the builds
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -84,7 +91,9 @@ jobs:
             .build/xcode-release
             .build/ci-build-times.json
           key: ${{ steps.build-cache.outputs.prefix }}${{ github.sha }}
-          restore-keys: ${{ steps.build-cache.outputs.prefix }}
+          restore-keys: |
+            ${{ steps.build-cache.outputs.prefix }}
+            ${{ steps.build-cache.outputs.base }}
 
       # Checkout gives every file a new time, so this puts back the time each unchanged file had
       # when the restored build was saved, and the builds only compile what changed. It deletes a
