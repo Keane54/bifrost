@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 // One GET or HEAD request with the rules that every network read of Bifrost follows. Each request
 // has its own ephemeral URLSession with no cookies, no cache and no stored credentials, a time
@@ -38,26 +39,20 @@ package struct GuardedGet: Sendable {
         makeConfiguration = configuration
     }
 
-    // nil: no answer (a fetch error, a timeout, a redirect or a body that failed to read).
+    // nil when no response came: a fetch error, or the time limit before the response.
     package func get(
         _ url: URL, headers: [String: String], timeout: Duration, maxBytes: Int
     ) async -> Answer? {
-        let session = makeSession(timeout: timeout)
+        let reader = BodyReader(maxBytes: maxBytes)
+        let session = makeSession(timeout: timeout, delegate: reader)
         // The invalidation also releases the delegate.
         defer { session.invalidateAndCancel() }
-        let request = Self.request(url, method: "GET", headers: headers, timeout: timeout)
-        do {
-            let (bytes, response) = try await session.bytes(for: request)
-            guard let http = response as? HTTPURLResponse else { return nil }
-            if http.expectedContentLength > maxBytes {
-                return Answer(status: http.statusCode, body: Data(), tooLarge: true)
-            }
-            let body = await Self.read(bytes, maxBytes: maxBytes)
-            return Answer(
-                status: http.statusCode, body: body, tooLarge: (body?.count ?? 0) > maxBytes)
-        } catch {
-            // The error text can hold request data, so it goes nowhere.
-            return nil
+        let task = session.dataTask(
+            with: Self.request(url, method: "GET", headers: headers, timeout: timeout))
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { reader.start(task, answer: $0) }
+        } onCancel: {
+            task.cancel()
         }
     }
 }
@@ -66,7 +61,7 @@ extension GuardedGet {
     // One HEAD request with no extra header. The answer comes with the headers of the response,
     // and the body is never read. A redirect is refused, so its status is the answer.
     package func head(_ url: URL, timeout: Duration) async -> HeadAnswer {
-        let session = makeSession(timeout: timeout)
+        let session = makeSession(timeout: timeout, delegate: RedirectRefusal())
         defer { session.invalidateAndCancel() }
         let request = Self.request(url, method: "HEAD", headers: [:], timeout: timeout)
         do {
@@ -82,8 +77,8 @@ extension GuardedGet {
     }
 
     // A session of one request: no cookies, no cache, no stored credentials, the time limit for
-    // the whole request, and the refusal of each redirect.
-    private func makeSession(timeout: Duration) -> URLSession {
+    // the whole request, and a delegate that refuses each redirect.
+    private func makeSession(timeout: Duration, delegate: any URLSessionDelegate) -> URLSession {
         let seconds = timeout / .seconds(1)
         let configuration = makeConfiguration()
         configuration.httpCookieStorage = nil
@@ -94,8 +89,7 @@ extension GuardedGet {
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.timeoutIntervalForRequest = seconds
         configuration.timeoutIntervalForResource = seconds
-        return URLSession(
-            configuration: configuration, delegate: RedirectRefusal(), delegateQueue: nil)
+        return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
     // The request: the method, the headers and the user agent of Bifrost, and no cookie.
@@ -111,21 +105,6 @@ extension GuardedGet {
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         return request
     }
-
-    // The body, up to one byte over the cap, or nil when the read fails. The read stops at the
-    // first byte over the cap, so a large answer never fills the memory.
-    static func read(_ bytes: some AsyncSequence<UInt8, any Error>, maxBytes: Int) async -> Data? {
-        var body = Data()
-        do {
-            for try await byte in bytes {
-                body.append(byte)
-                if body.count > maxBytes { break }
-            }
-        } catch {
-            return nil
-        }
-        return body
-    }
 }
 
 // Refuses each redirect. The request then ends with the redirect answer, which is no success. The
@@ -138,5 +117,98 @@ private final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable 
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         completionHandler(nil)
+    }
+}
+
+// Takes the answer of one GET as it comes, up to one byte over the cap, and refuses each redirect.
+// The body used to come through bytes(for:), but that keeps the task suspended at the response
+// until the caller asks for the bytes, while the time limit keeps running. So a caller that got
+// its turn late, as on a busy CI runner, lost a body the server had already sent. Here the task
+// ends at the last byte, however late the caller is.
+private final class BodyReader: NSObject, URLSessionDataDelegate, Sendable {
+    private struct State {
+        var status: Int?
+        var body = Data()
+        var caller: CheckedContinuation<GuardedGet.Answer?, Never>?
+        // Set once the task has ended, so a caller that comes after the end still gets it.
+        var answer: GuardedGet.Answer??
+    }
+
+    private let maxBytes: Int
+    private let state = Mutex(State())
+
+    init(maxBytes: Int) { self.maxBytes = maxBytes }
+
+    // Starts the task, or answers at once when it already ended (a cancel before the start).
+    func start(
+        _ task: URLSessionTask, answer caller: CheckedContinuation<GuardedGet.Answer?, Never>
+    ) {
+        let answer = state.withLock { s in
+            if s.answer == nil { s.caller = caller }
+            return s.answer
+        }
+        if let answer { caller.resume(returning: answer) } else { task.resume() }
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse else {
+            finish(nil)
+            return completionHandler(.cancel)
+        }
+        if http.expectedContentLength > maxBytes {
+            finish(GuardedGet.Answer(status: http.statusCode, body: Data(), tooLarge: true))
+            return completionHandler(.cancel)
+        }
+        state.withLock { $0.status = http.statusCode }
+        completionHandler(.allow)
+    }
+
+    // The body stops at the first byte over the cap, so a large answer never fills the memory.
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let full = state.withLock { s -> GuardedGet.Answer? in
+            s.body.append(data.prefix(maxBytes + 1 - s.body.count))
+            guard s.body.count > maxBytes, let status = s.status else { return nil }
+            return GuardedGet.Answer(status: status, body: s.body, tooLarge: true)
+        }
+        guard let full else { return }
+        finish(full)
+        dataTask.cancel()
+    }
+
+    // An error after the response gives no body, so the caller keeps the status. The error text
+    // can hold request data, so it goes nowhere.
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?
+    ) {
+        let answer = state.withLock { s in
+            s.status.map {
+                GuardedGet.Answer(status: $0, body: error == nil ? s.body : nil, tooLarge: false)
+            }
+        }
+        finish(answer)
+    }
+
+    // The same refusal as RedirectRefusal, in the completion handler form for the same reason.
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+
+    // Gives the answer to the caller once. The first end counts, so the cancel after a full or
+    // too large answer changes nothing.
+    private func finish(_ answer: GuardedGet.Answer?) {
+        let caller = state.withLock { s -> CheckedContinuation<GuardedGet.Answer?, Never>? in
+            guard s.answer == nil else { return nil }
+            s.answer = .some(answer)
+            defer { s.caller = nil }
+            return s.caller
+        }
+        caller?.resume(returning: answer)
     }
 }

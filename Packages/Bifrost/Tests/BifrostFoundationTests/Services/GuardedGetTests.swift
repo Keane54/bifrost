@@ -14,6 +14,9 @@ private enum StubAnswer: Sendable {
     case answer(status: Int, headers: [String: String], body: Data)
     case redirect(to: String)
     case failure
+    // The headers and the first byte of the body, then the connection drops. The answer has a
+    // content type, or the URL loading system holds the response back to guess one from the body.
+    case brokenBody(status: Int)
     // No answer at all, so the request waits until its time limit.
     case silent
 }
@@ -32,11 +35,15 @@ private final class StubProtocol: URLProtocol {
     private struct State {
         var answer = StubAnswer.answer(status: 200, headers: [:], body: Data())
         var seen: [SeenRequest] = []
+        // Runs when a request reaches the stub, before the stub answers.
+        var onStart: (@Sendable () -> Void)?
     }
 
     private static let state = Mutex(State())
 
-    static func reset(_ answer: StubAnswer) { state.withLock { $0 = State(answer: answer) } }
+    static func reset(_ answer: StubAnswer, onStart: (@Sendable () -> Void)? = nil) {
+        state.withLock { $0 = State(answer: answer, onStart: onStart) }
+    }
     static var seen: [SeenRequest] { state.withLock { $0.seen } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -48,10 +55,11 @@ private final class StubProtocol: URLProtocol {
             url: url.absoluteString, method: request.httpMethod,
             headers: request.allHTTPHeaderFields ?? [:], timeout: request.timeoutInterval,
             handlesCookies: request.httpShouldHandleCookies)
-        let answer = Self.state.withLock { s in
+        let (answer, onStart) = Self.state.withLock { s in
             s.seen.append(seen)
-            return s.answer
+            return (s.answer, s.onStart)
         }
+        onStart?()
         guard url == pageURL else {
             send(status: 200, headers: [:], body: Data("other".utf8), url: url, to: client)
             return
@@ -71,6 +79,15 @@ private final class StubProtocol: URLProtocol {
             client.urlProtocolDidFinishLoading(self)
         case .failure:
             client.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+        case .brokenBody(let status):
+            guard
+                let response = HTTPURLResponse(
+                    url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"])
+            else { return }
+            client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client.urlProtocol(self, didLoad: Data("{".utf8))
+            client.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
         case .silent:
             break
         }
@@ -108,6 +125,21 @@ private func get(
         pageURL, headers: headers, timeout: timeout, maxBytes: cap)
 }
 
+// An actor on a queue that a test can hold, so the code after the answer of GuardedGet, which
+// runs on the actor of its caller, can be made to start late on purpose.
+private let readerQueue = DispatchSerialQueue(label: "guarded-get-tests.reader")
+
+private actor LateReader {
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+        readerQueue.asUnownedSerialExecutor()
+    }
+
+    func get(timeout: Duration) async -> GuardedGet.Answer? {
+        await GuardedGet(configuration: stubbed).get(
+            pageURL, headers: [:], timeout: timeout, maxBytes: cap)
+    }
+}
+
 @Suite("guarded get", .serialized)
 struct GuardedGetTests {
     @Test func aGoodAnswerComesBackWithItsStatus() async {
@@ -115,6 +147,23 @@ struct GuardedGetTests {
         let answer = await get(.answer(status: 200, headers: [:], body: body))
         #expect(answer == GuardedGet.Answer(status: 200, body: body, tooLarge: false))
         #expect(answer?.isSuccess == true)
+    }
+
+    // The server sends the whole answer at once, but the caller only gets its turn after the time
+    // limit, as on a busy CI runner where a task can wait seconds for a thread. The answer still
+    // comes back whole, because the limit is there for a slow server, not for a late caller.
+    @Test func aWholeAnswerComesBackWhenTheCallerIsLate() async {
+        let body = Data("{}".utf8)
+        StubProtocol.reset(.answer(status: 200, headers: [:], body: body)) {
+            // Holds the queue of the caller before the answer goes out, and frees it after the
+            // limit has passed.
+            readerQueue.suspend()
+            DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(1)) {
+                readerQueue.resume()
+            }
+        }
+        let answer = await LateReader().get(timeout: .milliseconds(500))
+        #expect(answer == GuardedGet.Answer(status: 200, body: body, tooLarge: false))
     }
 
     @Test func aStatusThatIsNot2xxComesBackAsNoSuccess() async {
@@ -134,20 +183,10 @@ struct GuardedGetTests {
         #expect(await get(.failure) == nil)
     }
 
-    // A failed read of the body gives no body, so the caller keeps the status it already has. The
-    // stream stands in for the bytes of a response that fails after its headers.
+    // A failed read of the body gives no body, so the caller keeps the status it already has.
     @Test func aFailedReadOfTheBodyGivesNoBody() async {
-        let failing = AsyncThrowingStream<UInt8, any Error> { continuation in
-            continuation.yield(UInt8(ascii: "{"))
-            continuation.finish(throwing: URLError(.networkConnectionLost))
-        }
-        #expect(await GuardedGet.read(failing, maxBytes: cap) == nil)
-        let good = AsyncThrowingStream<UInt8, any Error> { continuation in
-            continuation.yield(UInt8(ascii: "a"))
-            continuation.yield(UInt8(ascii: "b"))
-            continuation.finish()
-        }
-        #expect(await GuardedGet.read(good, maxBytes: cap) == Data("ab".utf8))
+        let answer = await get(.brokenBody(status: 200))
+        #expect(answer == GuardedGet.Answer(status: 200, body: nil, tooLarge: false))
     }
 
     @Test func theBodyIsReadUpToOneByteOverTheCap() async {
