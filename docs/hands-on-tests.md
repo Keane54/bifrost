@@ -560,6 +560,12 @@ one. What opens can depend on the default apps of your Mac.
   new prompt: its finished turn should notify again. Then turn Live details off in Settings and
   let the session finish a turn: that notifies as before.
   ([alerts A8](ports/alerts/DELIBERATE-DIFFERENCES.md))
+- [ ] Set the Escalation time in Settings > General to 1 minute. With Live details on, ask a
+  `bifrost-test-` session to start a background task that runs for 5 minutes or more, such as
+  `sleep 300` in the background, and click into another app while its turn finishes. You should
+  get one "Claude finished its turn." notification, then one Ping when the box turns red a minute
+  later, and nothing more while the task runs. Set the Escalation time back afterwards.
+  ([alerts A9](ports/alerts/DELIBERATE-DIFFERENCES.md))
 - [ ] In Settings > General, turn Notifications off and let a session finish its turn with another
   app in front: no notification should show. Turn Red box sound off and let a session need you:
   no sound should play.

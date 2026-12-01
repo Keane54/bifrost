@@ -1,5 +1,6 @@
-// Tests the prompt lines of the Live details mod (App/Bifrost/Resources/live-mod/hooks/register.ts)
-// against a fake engine, so it needs no Claude Code and opens no socket. Node 24 or later runs it
+// Tests the prompt and tool lines of the Live details mod
+// (App/Bifrost/Resources/live-mod/hooks/register.ts) against a fake engine, so it needs no
+// Claude Code and opens no socket. Node 24 or later runs it
 // as it is, as Node strips the types: node --test scripts/test-live-mod.ts
 //
 // The origin kinds are the ones Claude Code 2.1.332 hands a prompt.submit hook, and the person
@@ -91,6 +92,28 @@ test('a prompt that the machine starts sends person false', async () => {
 
 test('a hidden prompt never counts, even from the composer', async () => {
   assert.deepEqual(await flags(PERSON, { isMeta: true }), each(PERSON, [false]))
+})
+
+// Run one tool call through the mod's tool.call hook and return the kinds of the lines it sent.
+// The hook must hand the event on unchanged and return what the engine answered.
+async function toolCall(fields: Record<string, unknown>) {
+  sent.length = 0
+  const event = { tool: 'Bash', input: {}, ...fields }
+  const passedOn = Symbol('next')
+  const result = await hooks.get('tool.call')!(engine, event, e => {
+    assert.equal(e, event)
+    return passedOn
+  })
+  assert.equal(result, passedOn)
+  await new Promise(resolve => setImmediate(resolve))
+  return sent.map(line => line.kind)
+}
+
+test("a subagent's tool call sends no line, and the main agent's still does", async () => {
+  assert.deepEqual(await toolCall({ agentId: 'agent-1' }), [])
+  assert.deepEqual(await toolCall({ agentId: 'agent-1', tool: 'AskUserQuestion' }), [])
+  assert.deepEqual(await toolCall({}), ['tool.done'])
+  assert.deepEqual(await toolCall({ tool: 'AskUserQuestion' }), ['ask', 'tool.done'])
 })
 
 test('a prompt with no origin sends no line', async () => {

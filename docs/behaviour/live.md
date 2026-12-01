@@ -57,6 +57,12 @@ line only loses that field.
 | `stop.failure` | none that Bifrost reads | StopFailure |
 | `usage` | see below | a usage line |
 
+The mod sends `turn.start`, `turn.complete`, `ask` and `tool.done` only for the main agent, so a
+subagent's turns and tools never put the row back to work while the session still waits on you,
+for example at a permission prompt. A session that was already open when you updated Bifrost keeps
+its old copy of the mod, which still sends a subagent's tools, until you run `/reload-plugins` in it
+or restart it.
+
 The rest of the line rules:
 
 - A `usage` line holds the model, the context (`tokens`, `window`, `percent`), `costUsd`, the rate

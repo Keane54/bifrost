@@ -54,6 +54,9 @@ the boxes that the events set:
   a red prompt box only when it starts more than 1 s after the box, so an older poll that finishes
   late can't clear a new box, and a sample that isn't newer than the box is ignored.
 - A waiting status with a question gives a red prompt box, or confirms the one that's there.
+- On a live row a busy sample never clears a red prompt box, as only the mod's tool line or turn
+  start ends a prompt there. Background agents can keep the list switching between waiting and
+  busy while the prompt is still open, and clearing it would make each waiting sample a new box.
 - Without recent lines from the mod, the polls alone can end a turn: an idle sample that follows
   busy or waiting, on a row with no box, gives `needs-you` with a yellow box.
 - A row is live for 90 s after the last line from the mod. A usage line doesn't count as

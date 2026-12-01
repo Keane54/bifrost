@@ -246,7 +246,10 @@ export const register: Register = on => {
     return next(e)
   }).catch((_, e, next) => next(e))
 
+  // Only the main agent's tools count, like its turns. A subagent's tool line would put the row
+  // back to work while the session still waits on you, for example at a permission prompt.
   on('tool.call', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
     if (e.tool === 'AskUserQuestion') void send($, 'ask')
     const result = await next(e)
     void send($, 'tool.done', { tool: cut(e.tool) })

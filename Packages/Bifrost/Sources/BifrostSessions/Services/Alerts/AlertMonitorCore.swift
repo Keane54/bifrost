@@ -20,12 +20,12 @@ package struct AlertMonitorCore: Sendable {
 
     // An update of the rows. now is the time of the update on the clock of the service. The
     // notifications show only with the setting on and with no focus in the window: at most
-    // maxNotifications, else one summary. The sound plays only with its setting on, for a new red
-    // box that starts a requirement or turns a yellow box of it red, at most once each soundGap,
-    // also when the window has the focus. A session gives one notification and one sound for each
-    // requirement, and the requirement ends when the session works again. A new yellow box gives
-    // a notification only after a prompt of a person (AlertRules.newBoxes). Else its escalation
-    // to red gives no notification and no sound.
+    // maxNotifications, else one summary. The sound plays only with its setting on, when a
+    // requirement's box turns red and for its first prompt or error, at most once each soundGap,
+    // also when the window has the focus. A requirement ends when the session works again, and
+    // which of its boxes alert is up to AlertRules.newBoxes: a new yellow or escalated box gives a
+    // notification only after a prompt of a person, else its escalation gives no notification and
+    // no sound.
     package mutating func update(
         _ rows: [SessionRow], now: Duration, notifications: Bool, redBoxSound: Bool,
         focused: Bool

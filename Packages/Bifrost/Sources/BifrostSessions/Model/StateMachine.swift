@@ -157,6 +157,10 @@ extension MachineState {
         if let since = box.since, sample.sampledAt <= since { return self }
         switch sample.status {
         case .busy:
+            // On a live row the mod's tool line or turn start ends a prompt. The list can show the
+            // session busy while its background agents run and the prompt is still open, and
+            // clearing it here would let the next waiting sample make it again as a new box.
+            if sample.live, isPromptBox { return self }
             return box == .none || box.confirmed ? withoutBox(.working) : self
         case .waiting:
             guard let waitingFor = sample.waitingFor, !waitingFor.isEmpty else { return self }

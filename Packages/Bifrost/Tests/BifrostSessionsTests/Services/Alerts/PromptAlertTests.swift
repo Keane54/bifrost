@@ -53,6 +53,22 @@ private struct Flow {
         event(end)
     }
 
+    // count polls of the session list 30 s apart that show the session busy, as Claude Code does
+    // while its background agents or tasks run. With live, the mod's usage line every 30 s keeps
+    // the row live. The tick of each poll escalates the box when its time comes.
+    mutating func backgroundPolls(_ count: Int, live: Bool = true) {
+        for _ in 0..<count { poll(.busy, live: live) }
+    }
+
+    // One poll of the session list 30 s on, with the status and the question it shows.
+    mutating func poll(_ status: AgentStatus, waitingFor: String? = nil, live: Bool = true) {
+        now += 30_000
+        if live { registry.applyUsage("s1", LiveUsage(), at: now) }
+        registry.applyAgents([bg(status: status, waitingFor: waitingFor)], sampledAt: now)
+        registry.tick(now: now)
+        update()
+    }
+
     // The bodies of the notifications so far.
     var bodies: [String] { notes.map(\.body) }
 }
@@ -187,6 +203,103 @@ struct PromptAlertTests {
         #expect(flow.registry.row("s1")?.alert.colour == .red)
         #expect(flow.bodies == [finished])
         #expect(flow.sounds == 1)
+    }
+
+    // The session list shows the session busy for 20 minutes after its turn, with a new busy
+    // sample at every poll, while the box escalates. The finished turn still gives one
+    // notification, and its escalation one sound.
+    @Test func backgroundWorkAfterAFinishedTurnAlertsOneTime() {
+        var flow = Flow()
+        flow.turn(person: true)
+        flow.backgroundPolls(40)
+        #expect(flow.registry.row("s1")?.live == true)
+        #expect(flow.registry.row("s1")?.alert.reason == .escalated)
+        #expect(flow.bodies == [finished])
+        #expect(flow.sounds == 1)
+    }
+
+    // With Live details off, the box of the last turn stays on the row while the list shows the
+    // session busy. The busy run counts as work once, at its start, so it gives one more
+    // notification and the escalation one sound, not one of each at every poll. The second
+    // notification only comes because Flow.turn doesn't poll the list during the turn, so the
+    // first poll after it starts the run. In the app the list would already show the session busy
+    // during the turn, and the box would give no second notification.
+    @Test func aLongBusyRunWithoutLiveDetailsCountsOnce() {
+        var flow = Flow()
+        flow.turn(person: true)
+        flow.registry.clearLive()
+        flow.backgroundPolls(40, live: false)
+        #expect(flow.registry.row("s1")?.live == false)
+        #expect(flow.registry.row("s1")?.alert.reason == .escalated)
+        #expect(flow.bodies == [finished, finished])
+        #expect(flow.sounds == 1)
+    }
+
+    // The row stops being live in the middle of a busy run, as when the mod stops sending lines.
+    // The run started while the row was live, so it isn't new work, and the finished turn keeps
+    // its one notification and its one sound.
+    @Test func aRowThatStopsBeingLiveDuringABusyRunAlertsOneTime() {
+        var flow = Flow()
+        flow.turn(person: true)
+        flow.backgroundPolls(3)
+        flow.backgroundPolls(40, live: false)
+        #expect(flow.registry.row("s1")?.live == false)
+        #expect(flow.bodies == [finished])
+        #expect(flow.sounds == 1)
+    }
+
+    // A turn that ends in an error while the list keeps the session busy alerts once.
+    @Test func anErrorDuringBackgroundWorkAlertsOneTime() {
+        var flow = Flow()
+        flow.turn(person: true, end: .stopFailure)
+        flow.backgroundPolls(40)
+        #expect(flow.registry.row("s1")?.alert.reason == .error)
+        #expect(flow.bodies == ["The session stopped with an error."])
+        #expect(flow.sounds == 1)
+    }
+
+    // While a permission prompt is open, background agents can make the list switch between
+    // waiting and busy. On a live row a busy poll leaves the prompt to the mod, so the waiting
+    // poll after it doesn't make a new box, and the prompt alerts once.
+    @Test func aPromptThroughWaitingAndBusyPollsAlertsOnce() {
+        var flow = Flow()
+        flow.event(.userPromptSubmit)
+        flow.event(.permissionRequest)
+        for status in [AgentStatus.waiting, .busy, .waiting, .busy, .waiting] {
+            flow.poll(status, waitingFor: status == .waiting ? "permission" : nil)
+        }
+        #expect(flow.registry.row("s1")?.alert.reason == .prompt)
+        #expect(flow.bodies == ["Claude needs you."])
+        #expect(flow.sounds == 1)
+    }
+
+    // A background agent can stop at a permission prompt after the session's finished turn has
+    // notified and escalated. The prompt still alerts once, with its own sound, and an error
+    // after it in the same requirement gives nothing.
+    @Test func aPromptAfterANotifiedFinishedTurnAlertsOnce() {
+        var flow = Flow()
+        flow.turn(person: true)
+        flow.now += 600_001
+        flow.registry.tick(now: flow.now)
+        flow.update()
+        flow.now += 5000
+        flow.event(.permissionRequest)
+        flow.now += 5000
+        flow.event(.stopFailure)
+        #expect(flow.registry.row("s1")?.alert.reason == .error)
+        #expect(flow.bodies == [finished, "Claude needs you."])
+        #expect(flow.sounds == 2)
+    }
+
+    // A live session that really works again, in a new turn, ends the requirement, so the end of
+    // that turn notifies while the list still shows the session busy.
+    @Test func aNewTurnDuringBackgroundWorkNotifiesAgain() {
+        var flow = Flow()
+        flow.turn(person: true)
+        flow.backgroundPolls(3)
+        flow.turn(person: true)
+        #expect(flow.registry.row("s1")?.status == .busy)
+        #expect(flow.bodies == [finished, finished])
     }
 
     // A mod with no prompt lines, and Live details off, keep the old rule: each new yellow box

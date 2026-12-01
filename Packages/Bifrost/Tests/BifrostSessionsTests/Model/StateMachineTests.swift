@@ -59,8 +59,8 @@ private func hook(
             lastAssistantMessage: message))
 }
 
-private func busy(_ at: Int, after prev: AgentStatus? = nil) -> MachineInput {
-    .sample(StatusSample(.busy, at: at, prevStatus: prev))
+private func busy(_ at: Int, after prev: AgentStatus? = nil, live: Bool = false) -> MachineInput {
+    .sample(StatusSample(.busy, at: at, prevStatus: prev, live: live))
 }
 
 private func idle(_ at: Int, after prev: AgentStatus? = nil, live: Bool = false) -> MachineInput {
@@ -222,6 +222,13 @@ private let sampleSteps = [
     step(
         "busy ends a confirmed escalated box",
         at(.needsYou, red(.escalated, 600_000, confirmed: true)), busy(600_500), working),
+    // On a live row only the mod ends a prompt, as background agents keep the list busy.
+    step(
+        "busy on a live row keeps a confirmed red prompt box",
+        at(.needsYou, red(.prompt, 20_000, confirmed: true)), busy(21_000, live: true)),
+    step(
+        "busy on a live row still ends a confirmed red error box",
+        at(.error, red(.error, 0, confirmed: true)), busy(5000, live: true), working),
     // Claude Code can report busy while the Stop hooks run.
     step(
         "busy keeps a yellow box that no sample confirmed", at(.needsYou, yellow(10_000)),
