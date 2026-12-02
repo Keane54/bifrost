@@ -43,10 +43,10 @@ package enum Rebuilt: Sendable, Equatable {
 
 // The patch of a held change, as the card reads it.
 package enum PatchRead: Sendable, Equatable {
-    // The diff, at most HeldPatch.maxShown UTF-8 bytes, as git wrote it.
+    // The diff as git wrote it, whatever its size up to what git hands over.
     case text(String)
-    // Over HeldPatch.maxShown, or more than git hands over at all.
-    case tooLarge
+    // More than git hands over at all (RepoGit.outputLimit).
+    case overflow
     // The commit isn't in the clone any more, or git failed.
     case missing
 }

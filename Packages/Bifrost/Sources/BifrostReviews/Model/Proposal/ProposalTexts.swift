@@ -107,6 +107,20 @@ package enum ProposalTexts {
 
     package static func commentFold(_ author: String) -> String { "\(author)'s comment" }
 
+    // MARK: - A large diff
+
+    // In place of a large change's diff: "Show the change (7 files, +56 −56)", with the minus
+    // sign of changesReady.
+    package static func showChange(_ stat: DiffStat) -> String {
+        let files = stat.files == 1 ? "1 file" : "\(stat.files) files"
+        return "Show the change (\(files), +\(stat.added) \u{2212}\(stat.removed))"
+    }
+
+    // On the line of a file that's folded in a shown change.
+    package static let showFile = "Show"
+
+    package static let showFullLine = "Show the full line"
+
     // MARK: - Buttons and boxes
 
     package static let applyAndResolve = "Apply and resolve"
@@ -150,8 +164,9 @@ package enum ProposalTexts {
         "Bifrost can't push workflow files without the workflow scope on your GitHub login - run "
         + "gh auth refresh -h github.com -s workflow, then apply it."
 
-    package static let tooLarge =
-        "This change is too large to display in-panel, so it can't be applied from here."
+    // For a patch past git's output limit, which has no text to show.
+    package static let tooLargeToRead =
+        "This change is too large for Bifrost to read, so it can't be applied from here."
 
     // For a patch with a byte that isn't UTF-8, or a real U+FFFD, which HeldPatch.files refuses.
     package static let cantDisplay =

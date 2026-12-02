@@ -288,10 +288,11 @@ package enum ProposalCards {
     }
 
     // A change card with its patch as the flow read it, or nil while it loads. Apply only goes
-    // once the patch shows, since the user has to see what goes: a patch that's too large or
-    // that HeldPatch.files can't read turns it off with the reason, and one git can't hand over
-    // any more (the held commit is gone) sends the card out of date. A card that's already out
-    // of date stays so, and a missing scope keeps its own reason.
+    // once the patch can show, since the user has to see what goes, but size never stops it: the
+    // card shows a large one collapsed (HeldDiff). A patch past git's output limit or one that
+    // HeldPatch.files can't read turns it off with the reason, and one git can't hand over any
+    // more (the held commit is gone) sends the card out of date. A card that's already out of
+    // date stays so, and a missing scope keeps its own reason.
     package static func showing(_ card: ProposalCard, patch: PatchRead?, shows: Bool)
         -> ProposalCard
     {
@@ -304,8 +305,8 @@ package enum ProposalCards {
         case .missing?:
             card.phase = .outOfDate(ProposalTexts.outOfDate)
             card.canApply = false
-        case .tooLarge?:
-            if card.phase == .ready { card.phase = .blocked(ProposalTexts.tooLarge) }
+        case .overflow?:
+            if card.phase == .ready { card.phase = .blocked(ProposalTexts.tooLargeToRead) }
             card.canApply = false
         case .text?:
             if !shows {

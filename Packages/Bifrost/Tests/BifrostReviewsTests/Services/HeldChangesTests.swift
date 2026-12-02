@@ -179,9 +179,10 @@ struct HeldChangesTests {
         #expect(await !HeldChanges(git: f.git).exists(made[0], pr: f.pr))
     }
 
-    // A patch over maxShown is too large but still has its stat, a commit that isn't there is
-    // missing, and any other patch is git's text as it is.
-    @Test func thePatchTellsTooLargeFromMissing() async throws {
+    // A patch is git's text as it is, whatever its size up to git's own limit, so one over the
+    // 200,000 bytes the card used to cap it at still reads, and a commit that isn't there is
+    // missing.
+    @Test func aLargePatchReadsAndAMissingOneIsMissing() async throws {
         let f = try await PushTestRepo.make()
         defer { f.remove() }
         let big = (1...8_000).map { "a longer line of text, number \($0)\n" }.joined()
@@ -195,7 +196,11 @@ struct HeldChangesTests {
             ])
         let changes = HeldChanges(git: f.git)
         #expect(made[0].stat == DiffStat(files: 1, added: 8_000, removed: 0))
-        #expect(await changes.patch(made[0], pr: f.pr) == .tooLarge)
+        guard case .text(let large) = await changes.patch(made[0], pr: f.pr) else {
+            Issue.record("The large patch didn't read as text.")
+            return
+        }
+        #expect(large.utf8.count > 200_000 && HeldPatch.stat(large) == made[0].stat)
         let plain = try await f.output(
             ["diff", f.head.hex, made[1].commit.hex, "--", "a.txt"], in: f.repo.clone)
         #expect(await changes.patch(made[1], pr: f.pr) == .text(plain + "\n"))
@@ -206,7 +211,7 @@ struct HeldChangesTests {
     }
 
     // A diff over git's output limit has no text and so no stat: Bifrost doesn't keep that
-    // change, and its patch reads as too large.
+    // change, and its patch reads as an overflow.
     @Test func aDiffGitCantHandOverIsNotKept() async throws {
         let f = try await PushTestRepo.make()
         defer { f.remove() }
@@ -225,7 +230,7 @@ struct HeldChangesTests {
         #expect(try await refs(f).isEmpty)
         #expect(try await staged(f) == "")
         let made = try await snapshot(f, [plan])
-        #expect(await HeldChanges(git: git).patch(made[0], pr: f.pr) == .tooLarge)
+        #expect(await HeldChanges(git: git).patch(made[0], pr: f.pr) == .overflow)
     }
 
     // MARK: - Helpers

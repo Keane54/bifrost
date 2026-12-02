@@ -16,6 +16,10 @@
 //   does. A question card has a box for the answer. Once a click is on its way, or Apply went,
 //   the card's state takes the place of its body. One that can't apply as it is keeps its body,
 //   so the user still sees what Apply would send, with the reason in place of the after line.
+// - A large change shows "Show the change" with its counts in place of the diff until it's
+//   clicked. In a shown change each file folds on a click, the files past what shows comfortably
+//   start folded, and a very long line shows clipped with Show the full line (HeldDiff). None of
+//   it changes what Apply pushes.
 // - The store is observed, so the cards follow each change of a round or a poll, and the panel
 //   reads the patch of each new held change as it comes.
 // - All text from the session or GitHub shows as plain text, never as Markdown.
@@ -56,6 +60,8 @@ package final class ProposalsPanels: PanelBodiesPart {
     package private(set) var error: String?
     // The folds the user turned from how they start.
     private var turned: Set<Fold> = []
+    // What the user turned in the cards' diffs.
+    package private(set) var diffFolds = DiffFolds()
 
     @ObservationIgnored package let links: ReviewsPanelLinks
     @ObservationIgnored private let opener: any AppOpener
@@ -122,10 +128,28 @@ package final class ProposalsPanels: PanelBodiesPart {
         return !cards.isEmpty && ProposalCards.footerShows(cards)
     }
 
-    // The files of a change card's patch once they show, or nil.
-    package func files(_ card: ProposalCard) -> [PatchFile]? {
+    // The diff of a change card's patch once it can show, or nil.
+    package func diff(_ card: ProposalCard) -> HeldDiff? {
         guard case .change(let held)? = card.ask else { return nil }
-        return flow?.files[held.commit]
+        return flow?.diffs[held.commit]
+    }
+
+    // Where a change card's diff keeps what the user turned in it, or nil for any other card.
+    package func place(_ card: ProposalCard) -> DiffFolds.Place? {
+        guard case .change(let held)? = card.ask else { return nil }
+        return DiffFolds.Place(card: card.id, commit: held.commit)
+    }
+
+    package func showChange(at place: DiffFolds.Place) {
+        diffFolds.showFiles(at: place)
+    }
+
+    package func toggleFile(_ file: Int, at place: DiffFolds.Place) {
+        diffFolds.toggle(file, at: place)
+    }
+
+    package func showFullLine(_ line: Int, of file: Int, at place: DiffFolds.Place) {
+        diffFolds.showFull(line, of: file, at: place)
     }
 
     // A ticket edit's new text as a word diff of the text now, or nil when it's too long to
@@ -231,6 +255,7 @@ package final class ProposalsPanels: PanelBodiesPart {
         flow = nil
         error = nil
         turned = []
+        diffFolds = DiffFolds()
         diffs = [:]
     }
 
@@ -639,10 +664,23 @@ private struct ProposalFolds: View {
 
     var body: some View {
         switch card.ask {
-        case .change?:
-            if let title = card.fold, let files = panels.files(card) {
+        case .change(let held)?:
+            if let title = card.fold, let diff = panels.diff(card), let place = panels.place(card) {
+                let turns = panels.diffFolds.turns(at: place)
                 fold(title, .proposal) {
-                    DiffView(files: files, metrics: style.metrics).equatable()
+                    if turns.showsFiles(diff) {
+                        DiffView(
+                            diff: diff, place: place, turns: turns, panels: panels,
+                            metrics: style.metrics
+                        )
+                        .equatable()
+                    } else {
+                        Button(ProposalTexts.showChange(held.stat)) {
+                            panels.showChange(at: place)
+                        }
+                        .buttonStyle(RowButtonStyle(tone: .plain, style: style))
+                        .focusable(false)
+                    }
                 }
             }
         case .ticket(let edit)?:
@@ -708,89 +746,133 @@ private struct ProposalFolds: View {
     }
 }
 
-// The diff of a held change: each file's path, then its hunks, with added lines in green,
-// removed lines in red and the rest in the context colour. A binary file shows git's line for
-// it. Long lines wrap. It's equal while its files and scale are, so a store write for any PR
-// doesn't lay a long diff out again.
+// The diff of a held change: each file in its own view (DiffFileView). It's equal while its diff,
+// what the user turned in this card's diff and the scale are, so a store write for any PR or a
+// click in another card doesn't lay it out again.
 struct DiffView: View, Equatable {
-    let files: [PatchFile]
+    let diff: HeldDiff
+    let place: DiffFolds.Place
+    let turns: DiffFolds.Turns
+    let panels: ProposalsPanels
     let metrics: CanvasMetrics
 
-    enum Kind {
-        case add, remove, context
-    }
-
-    struct Line: Identifiable {
-        var id: Int
-        var text: String
-        var kind: Kind
-    }
-
     nonisolated static func == (left: DiffView, right: DiffView) -> Bool {
-        left.files == right.files && left.metrics == right.metrics
+        left.diff == right.diff && left.place == right.place && left.turns == right.turns
+            && left.metrics == right.metrics
     }
 
     private var style: PanelStyle { PanelStyle(metrics: metrics, transparency: 0) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(files.indices, id: \.self) { index in
-                Text(verbatim: files[index].path)
-                    .foregroundStyle(style.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, style.points(10))
-                    .padding(.vertical, style.points(4))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .bottom) { EdgeLineView(metrics: style.metrics) }
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Self.lines(files[index])) { line in
-                        Text(verbatim: line.text)
-                            .foregroundStyle(colour(line.kind))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, style.points(10))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(tint(line.kind))
-                    }
-                }
-                .padding(.vertical, style.points(6))
+            ForEach(diff.files.indices, id: \.self) { index in
+                DiffFileView(
+                    file: diff.files[index], index: index, open: turns.isOpen(index, of: diff),
+                    full: turns.fullLines(index), place: place, panels: panels, metrics: metrics
+                )
+                .equatable()
             }
         }
         .background(Color.black.opacity(0.4))
         .overlay { Rectangle().strokeBorder(style.edge, lineWidth: style.points(1)) }
     }
+}
 
-    // The lines of a file: git's lines after "diff --git" for a binary file, else each hunk's
-    // header and lines. A line of a file with CRLF ends keeps its \r, since the patch splits on
-    // \n only, so one trailing \r is dropped for display, or it would show as a line break.
-    static func lines(_ file: PatchFile) -> [Line] {
-        var lines: [Line] = []
-        func add(_ text: String, _ kind: Kind) {
-            var shown = text
-            if shown.hasSuffix("\r") { shown.removeLast() }
-            lines.append(Line(id: lines.count, text: shown, kind: kind))
+// One file of a held change's diff: its line with the chevron and its path, which fold and open
+// it, with Show at its right while it's folded, then its rows while it's open, added lines in
+// green, removed lines in red and the rest in the context colour. A binary file shows git's lines
+// for it. The rows sit in a lazy stack, so only those in view get laid out, and a line shown in
+// full is a row for each piece of it (HeldDiffFile.rows). A clipped line has Show the full line at
+// its right. It's equal while its file, its fold, its full lines and the scale are, so a click in
+// another file doesn't lay it out again.
+struct DiffFileView: View, Equatable {
+    let file: HeldDiffFile
+    let index: Int
+    let open: Bool
+    let full: Set<Int>
+    let place: DiffFolds.Place
+    let panels: ProposalsPanels
+    let metrics: CanvasMetrics
+
+    nonisolated static func == (left: DiffFileView, right: DiffFileView) -> Bool {
+        left.file == right.file && left.index == right.index && left.open == right.open
+            && left.full == right.full && left.place == right.place
+            && left.metrics == right.metrics
+    }
+
+    private var style: PanelStyle { PanelStyle(metrics: metrics, transparency: 0) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            head
+            if open {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(file.rows(full: full)) { row in
+                        self.row(row)
+                    }
+                }
+                .padding(.vertical, style.points(6))
+            }
         }
-        if file.binary {
-            for header in file.header.dropFirst() { add(header, .context) }
+    }
+
+    private var head: some View {
+        HStack(spacing: style.points(8)) {
+            Button {
+                panels.toggleFile(index, at: place)
+            } label: {
+                HStack(spacing: style.points(4)) {
+                    ButtonIcon(icon: .chevronRight, size: style.points(10))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text(verbatim: file.path)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+            }
+            .buttonStyle(IconButtonStyle(style: style, fills: true))
+            .focusable(false)
+            if !open {
+                link(ProposalTexts.showFile) { panels.toggleFile(index, at: place) }
+            }
         }
-        for hunk in file.hunks {
-            let heading = hunk.heading.isEmpty ? "" : " " + hunk.heading
-            add(
-                "@@ -\(hunk.oldStart),\(hunk.oldCount) +\(hunk.newStart),\(hunk.newCount) @@"
-                    + heading, .context)
-            for line in hunk.lines {
-                if line.hasPrefix("+") {
-                    add(line, .add)
-                } else if line.hasPrefix("-") {
-                    add(line, .remove)
-                } else {
-                    add(line, .context)
+        .padding(.horizontal, style.points(10))
+        .padding(.vertical, style.points(4))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { EdgeLineView(metrics: style.metrics) }
+    }
+
+    // A line or a piece of one. A line that doesn't fit and isn't shown in full shows its first
+    // piece with Show the full line at its right.
+    private func row(_ row: HeldDiffRow) -> some View {
+        let line = file.lines[row.line]
+        let clipped = line.pieces > 1 && !full.contains(row.line)
+        return HStack(alignment: .firstTextBaseline, spacing: style.points(8)) {
+            Text(verbatim: line.piece(row.piece))
+                .foregroundStyle(colour(line.kind))
+                .fixedSize(horizontal: false, vertical: true)
+            if clipped {
+                Spacer(minLength: 0)
+                link(ProposalTexts.showFullLine) {
+                    panels.showFullLine(row.line, of: index, at: place)
                 }
             }
         }
-        return lines
+        .padding(.horizontal, style.points(10))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint(line.kind))
     }
 
-    private func colour(_ kind: Kind) -> Color {
+    // A dim, underlined text that takes a click, as View on GitHub is.
+    private func link(_ label: String, action: @escaping @MainActor () -> Void) -> some View {
+        Button(label, action: action)
+            .buttonStyle(.plain)
+            .foregroundStyle(style.dim)
+            .underline()
+            .fixedSize()
+            .focusable(false)
+    }
+
+    private func colour(_ kind: HeldDiffLine.Kind) -> Color {
         switch kind {
         case .add: ThemeTokens.diffAdd.color
         case .remove: ThemeTokens.diffRemove.color
@@ -798,7 +880,7 @@ struct DiffView: View, Equatable {
         }
     }
 
-    private func tint(_ kind: Kind) -> Color {
+    private func tint(_ kind: HeldDiffLine.Kind) -> Color {
         switch kind {
         case .add: ThemeTokens.diffAddTint.color
         case .remove: ThemeTokens.diffRemoveTint.color

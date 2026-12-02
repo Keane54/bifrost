@@ -2727,13 +2727,19 @@ comment is off-limits for an auto-fix, you'll need to take over." or "This would
 unrelated to this PR, you'll need to handle this."
 
 What's proposed sits in a fold that starts open. "The change" holds the held change's diff, with
-each file's path and then its hunks, added lines in green, removed lines in red and the rest
-dimmed. "The new acceptance criteria" (or "The new description" or "The new title") holds the
-ticket field's new text, with the words the edit puts in tinted green and the words it takes out
-struck through in red, and "The reply" holds the reply that Apply posts, so a ticket edit has both.
-A field of more than 2,000 words a side shows its new text plain. The reviewer's comment sits in a
-fold named after its author, such as "Copilot's comment", which starts closed. A click on a fold's
-title opens or closes it, and the panel keeps that while it's open.
+each file's path and then its hunks, added lines in green, removed lines in red and the rest dimmed.
+A change of more than 200,000 bytes shows "Show the change (7 files, +56 −56)" with its own counts
+in place of the diff until you click it. A click on a file's path folds or opens that file, and once
+the open files would show more than 200,000 bytes the next one starts folded with Show at its right,
+though a change's only file always starts open. A line of more than 400 characters shows its first
+400 with "Show the full line" at its right, which shows the rest in rows of 400. Only the lines in
+view get laid out, so a large diff stays quick to scroll. It's all display, so Apply pushes the same
+change whether you've opened it or not. "The new acceptance criteria" (or "The new description" or
+"The new title") holds the ticket field's new text, with the words the edit puts in tinted green and
+the words it takes out struck through in red, and "The reply" holds the reply that Apply posts, so a
+ticket edit has both. A field of more than 2,000 words a side shows its new text plain. The
+reviewer's comment sits in a fold named after its author, such as "Copilot's comment", which starts
+closed. A click on a fold's title opens or closes it, and the panel keeps that while it's open.
 
 A held change, a ticket edit and a held reply each offer Apply and resolve, Ask for changes and I'll
 handle it, with a line under them that says what Apply does: "Apply pushes this change and resolves
@@ -2747,8 +2753,9 @@ to 2,000 characters) with Send and I'll handle it. Ask for changes opens a box f
 change?" and Something else one for "What would you like instead?", each with Cancel and Send, and
 Send only goes once the box has some text. A card only shows the buttons that work right now: none
 while a click on it is on its way, and only Apply while an Apply or the PR's running round has it
-(see "When a round starts"). A held change's Apply only goes once its diff shows, since you have to
-see what gets pushed.
+(see "When a round starts"). A held change's Apply only goes once its diff has loaded and can show,
+so what gets pushed is always there to open, and it works the same whether the change is collapsed
+or shown.
 
 After a click the card's state takes the place of its body, so the other cards stay where they
 are. Apply shows "Applying - pushing changes and resolving..." with a turning loader, then "Pushed
@@ -2762,8 +2769,8 @@ to the PR and this change doesn't apply cleanly any more." (or "Someone changed 
 was written." for a ticket) with Redo it and I'll handle it. A card that can't apply as it is keeps
 its body, so you still see what it would send, and the reason takes the place of the line under its
 buttons in amber, such as the workflow scope text (see "The workflow scope"), "This change is too
-large to display in-panel, so it can't be applied from here." or "Turn on ticket edits in Settings
-to apply this from here."
+large for Bifrost to read, so it can't be applied from here." for a diff past git's 16 MiB output
+limit, or "Turn on ticket edits in Settings to apply this from here."
 
 For the CI card, Send starts one CI round in the PR's request session and allows one more fix,
 while I'll handle it stops the CI rounds on that head and starts nothing. The card only shows while
@@ -2783,8 +2790,10 @@ turning Watch GitHub off closes it. Everything from the session or from GitHub s
 
 `ProposalsFlow` (`BifrostReviews/Services`) gives the cards and runs the clicks, `ProposalCards`
 and `ProposalTexts` hold each card and its texts, `TextDiff` makes the word diff of a ticket edit,
-and `ProposalsPanels` (`BifrostWindows/UI/Reviews/ProposalsPanel.swift`) is the panel.
-`ProposalCardsTests`, `ProposalsFlowTests`, `TextDiffTests` and `ProposalsPanelTests` cover them,
+`HeldDiff` holds a held change's diff as the card shows it with what you've folded and opened, and
+`ProposalsPanels` (`BifrostWindows/UI/Reviews/ProposalsPanel.swift`) is the panel, where `DiffView`
+lays the diff out. `ProposalCardsTests`,
+`ProposalsFlowTests`, `TextDiffTests`, `HeldDiffTests` and `ProposalsPanelTests` cover them,
 and `ShellReviewsTests.aRowWithProposalsOpensTheProposalsPanel` and
 `ShellReviewsTests.applyGoesThroughTheRounds` cover the panel on the open store.
 

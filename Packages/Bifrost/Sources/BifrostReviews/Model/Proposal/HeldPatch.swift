@@ -48,18 +48,12 @@ package struct PatchFile: Sendable, Equatable {
 }
 
 package enum HeldPatch {
-    // The largest patch Bifrost shows, in UTF-8 bytes. same has no cap of its own, so it's the
-    // card that turns Apply off for a larger one (ProposalCards.showing), since the user can't
-    // see it.
-    package static let maxShown = 200_000
-
-    // The files of a git diff, or nil when it isn't one Bifrost can show: it's over maxShown, it
-    // had a byte that isn't UTF-8 (the runner turns one into U+FFFD, so the card would show
-    // something other than the file), or it isn't a git diff at all (see scan).
+    // The files of a git diff, or nil when it isn't one Bifrost can show: it had a byte that isn't
+    // UTF-8 (the runner turns one into U+FFFD, so the card would show something other than the
+    // file), or it isn't a git diff at all (see scan). Size doesn't matter, since the card shows a
+    // large one collapsed (HeldDiff), and git's own output limit caps it.
     package static func files(_ patch: String) -> [PatchFile]? {
-        guard patch.utf8.count <= maxShown, !lossy(patch), let scanned = scan(patch) else {
-            return nil
-        }
+        guard !lossy(patch), let scanned = scan(patch) else { return nil }
         return scanned.map { file in
             let header = file.header.map(text)
             return PatchFile(
@@ -76,8 +70,8 @@ package enum HeldPatch {
     }
 
     // The files a git diff changes and the lines it adds and removes, or nil when it isn't a git
-    // diff. It reads the raw output with no size limit, so a held change too large to show still
-    // has its stat. A binary file counts as a file with no lines.
+    // diff. It reads the raw output, so a patch with a byte that isn't UTF-8 still has its stat. A
+    // binary file counts as a file with no lines.
     package static func stat(_ patch: String) -> DiffStat? {
         guard let scanned = scan(patch) else { return nil }
         var added = 0
@@ -95,7 +89,7 @@ package enum HeldPatch {
     // hunks; a binary file shows no lines, so its index line has to match too. Each pair of hunks
     // has to have the same counts, heading and lines, compared as UTF-8 bytes since String ==
     // treats canonically equal text as equal, and only the start lines may differ. There's no size
-    // limit here, so a patch near maxShown whose line numbers grow a digit still matches.
+    // limit here, so a large patch whose line numbers grow a digit still matches.
     package static func same(_ seen: String, _ rebuilt: String) -> Bool {
         guard !lossy(seen), !lossy(rebuilt), let seen = scan(seen), let rebuilt = scan(rebuilt),
             seen.count == rebuilt.count

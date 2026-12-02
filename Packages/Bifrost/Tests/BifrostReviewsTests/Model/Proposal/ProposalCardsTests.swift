@@ -311,7 +311,7 @@ struct ProposalCardsTests {
                                 card.line, card.after, card.fold, card.commentFold,
                                 card.phase.text,
                             ].compactMap(\.self)
-                            for patch in [PatchRead.tooLarge, .missing, .text("x")] {
+                            for patch in [PatchRead.overflow, .missing, .text("x")] {
                                 texts += [
                                     ProposalCards.showing(card, patch: patch, shows: false)
                                         .phase.text
@@ -336,10 +336,46 @@ struct ProposalCardsTests {
             ProposalTexts.couldntUpdate("PTF-0808"),
             ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails),
             ProposalTexts.heldNotKeptEvent(try ReviewData.pr(), "git failed."),
+            ProposalTexts.showChange(DiffStat(files: 7, added: 56, removed: 56)),
+            ProposalTexts.showFile, ProposalTexts.showFullLine,
         ]
         for text in texts {
             #expect(!text.localizedCaseInsensitiveContains("claude"), "\(text)")
         }
+    }
+
+    // Only a patch that can't show turns Apply off: one the card would show as something other
+    // than the file, one git can't hand over at all and one that's gone. A patch whose diff shows
+    // applies, whatever its size (ProposalsFlowTests.aLargeDiffStillApplies reads a large one),
+    // and the card offers to show a large one with its counts.
+    @Test func onlyAPatchThatCantShowTurnsApplyOff() throws {
+        let card = try #require(Self.cards(try Self.one(.change(try Self.held()))).first)
+        let shown = ProposalCards.showing(card, patch: .text("x"), shows: true)
+        #expect(shown.phase == .ready && shown.canApply)
+        #expect(shown.actions == [.apply, .askForChanges, .handleMyself])
+        let lossy = ProposalCards.showing(card, patch: .text("x\u{FFFD}\n"), shows: false)
+        #expect(
+            lossy.phase
+                == .blocked(
+                    "Bifrost can't show you one of the files in this fix, so 'Apply' is "
+                        + "disabled. Ask for changes, or handle the comment yourself."))
+        let overflow = ProposalCards.showing(card, patch: .overflow, shows: false)
+        #expect(
+            overflow.phase
+                == .blocked(
+                    "This change is too large for Bifrost to read, so it can't be applied from "
+                        + "here."))
+        #expect(!lossy.canApply && !overflow.canApply)
+        let gone = ProposalCards.showing(card, patch: .missing, shows: false)
+        #expect(gone.phase == .outOfDate(ProposalTexts.outOfDate) && !gone.canApply)
+        #expect(!ProposalCards.showing(card, patch: nil, shows: false).canApply)
+        #expect(
+            ProposalTexts.showChange(DiffStat(files: 7, added: 56, removed: 56))
+                == "Show the change (7 files, +56 \u{2212}56)")
+        #expect(
+            ProposalTexts.showChange(DiffStat(files: 1, added: 5, removed: 0))
+                == "Show the change (1 file, +5 \u{2212}0)")
+        #expect(ProposalTexts.showFullLine == "Show the full line")
     }
 
     // A held change a round couldn't keep: the row's reason, with the rule the commit broke or a

@@ -238,14 +238,15 @@ struct HeldPatchTests {
         #expect(HeldPatch.stat(three) == DiffStat(files: 3, added: 6, removed: 3))
     }
 
-    // A held change too large to show still gets its stat from the raw diff. The identity rule
-    // has no size limit either, so a patch near the limit whose line numbers grow a digit isn't
-    // sent out of date.
-    @Test func aPatchTooLargeToShowStillHasItsStat() {
+    // Size never stops a patch from showing: one over the 200,000 bytes the card used to cap it
+    // at still has its files and its stat. The identity rule has no size limit either, so a large
+    // patch whose line numbers grow a digit isn't sent out of date.
+    @Test func aLargePatchStillHasItsFilesAndStat() throws {
         let added = (0..<2_500).map { "+" + String(repeating: "x", count: 99) + "\($0)" }
         let large = patch(header(), hunk(0, 1, added))
-        #expect(large.utf8.count > HeldPatch.maxShown)
-        #expect(HeldPatch.files(large) == nil)
+        #expect(large.utf8.count > 200_000)
+        let files = try #require(HeldPatch.files(large))
+        #expect(files.first?.hunks.first?.lines == added)
         #expect(HeldPatch.stat(large) == DiffStat(files: 1, added: 2_500, removed: 0))
         #expect(HeldPatch.same(large, patch(header(), hunk(0, 1_000, added))))
     }
@@ -344,9 +345,9 @@ struct HeldPatchTests {
             #expect(HeldPatch.stat(text) == nil)
             #expect(!HeldPatch.same(text, text))
         }
-        // A huge line in a real diff is only too large to show.
+        // A huge line in a real diff reads whole, and the card clips it for display (HeldDiff).
         let long = patch(header(), hunk(1, 1, ["-a", "+" + huge]))
-        #expect(HeldPatch.files(long) == nil)
+        #expect(HeldPatch.files(long)?.first?.hunks.first?.lines == ["-a", "+" + huge])
         #expect(HeldPatch.stat(long) == DiffStat(files: 1, added: 1, removed: 1))
     }
 

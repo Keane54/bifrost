@@ -8,8 +8,9 @@
 //   Something else and a question card's answer go through answerQuestions, and the CI card's
 //   through answerCI. The card then says it's on its way while the store holds the answer, until
 //   the round gives a new proposal or settles the item.
-// - A change card's patch comes from the clone, once for each held commit (loadPatches). Apply
-//   only goes once it shows, and a held commit git can't hand over any more goes out of date in
+// - A change card's patch comes from the clone, once for each held commit (loadPatches), and its
+//   diff is made off the main actor, since a patch can be megabytes. Apply only goes once it can
+//   show, whatever its size, and a held commit git can't hand over any more goes out of date in
 //   the store, as Apply would make it, so Redo it works on it.
 // - A busy card, one that a click of this panel on it is on its way for, shows no buttons and
 //   stays out of Apply all. A card the rounds can't take an answer for now, because an Apply or
@@ -83,8 +84,8 @@ package final class ProposalsFlow {
     package private(set) var asking: Set<CardID> = []
     // The patch of each held change as the clone gave it. A missing key is still loading.
     package private(set) var patches: [CommitID: PatchRead] = [:]
-    // The files of each patch that shows (HeldPatch.files), for the card's diff.
-    package private(set) var files: [CommitID: [PatchFile]] = [:]
+    // The diff of each patch that shows, for the card.
+    package private(set) var diffs: [CommitID: HeldDiff] = [:]
 
     // What the flow knows of a card after a click: the phase, and the card and question at the
     // click, which a card the store no longer shows keeps.
@@ -143,7 +144,7 @@ package final class ProposalsFlow {
                     id, question, board: board, lacksWorkflowScope: lacksScope)
                 if case .change(let held) = question.ask {
                     card = ProposalCards.showing(
-                        card, patch: patches[held.commit], shows: files[held.commit] != nil)
+                        card, patch: patches[held.commit], shows: diffs[held.commit] != nil)
                 }
                 if applying.contains(id) {
                     card.phase = .applying
@@ -355,7 +356,8 @@ package final class ProposalsFlow {
 
     // Read the patch of each open change card's held commit that the flow hasn't read yet. One
     // that git can't hand over any more sends every question that holds it out of date in the
-    // store first, unless an Apply runs on it, so the card and Redo it agree with the state.
+    // store first, unless an Apply runs on it, so the card and Redo it agree with the state. The
+    // commit stays loading until its diff is made, so a read that comes meanwhile skips it.
     package func loadPatches() async {
         guard store.isOpen, let prState = store.state.prs[pr] else { return }
         var wanted: [HeldChange] = []
@@ -369,13 +371,18 @@ package final class ProposalsFlow {
         loading.formUnion(wanted.map(\.commit))
         for held in wanted {
             let read = await links.patch(held)
-            loading.remove(held.commit)
             if read == .missing { await goneOutOfDate(held.commit) }
-            if case .text(let text) = read, let parsed = HeldPatch.files(text) {
-                files[held.commit] = parsed
+            if case .text(let text) = read, let diff = await Self.diff(text) {
+                diffs[held.commit] = diff
             }
             patches[held.commit] = read
+            loading.remove(held.commit)
         }
+    }
+
+    // The diff of a patch, made off the main actor so a large one doesn't hold the panel up.
+    @concurrent private static func diff(_ patch: String) async -> HeldDiff? {
+        HeldDiff(patch)
     }
 
     // MARK: - The steps

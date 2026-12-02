@@ -157,7 +157,7 @@ private final class ProposalsPanelFixture {
     // Open the panel and wait for the held change's patch.
     func open() async {
         proposals.open(pr)
-        await waitUntil { self.proposals.flow?.files[self.commit] != nil }
+        await waitUntil { self.proposals.flow?.diffs[self.commit] != nil }
     }
 
     func card(_ id: String) throws -> ProposalCard {
@@ -263,9 +263,15 @@ struct ProposalsPanelTests {
         #expect(change.quote == "Make it read-only.")
         #expect(f.proposals.isOpen(.proposal, of: change.id))
         #expect(!f.proposals.isOpen(.comment, of: change.id))
-        let files = try #require(f.proposals.files(change))
-        #expect(files.map(\.path) == [ProposalsPanelFixture.workflow])
-        #expect(files.first?.hunks.first?.lines.filter { $0.hasPrefix("+") }.count == 2)
+        let diff = try #require(f.proposals.diff(change))
+        #expect(diff.files.map(\.path) == [ProposalsPanelFixture.workflow])
+        #expect(diff.files.first?.lines.filter { $0.kind == .add }.count == 2)
+        // A small change shows whole, with its file open.
+        let place = try #require(f.proposals.place(change))
+        #expect(f.proposals.diffFolds.showsFiles(diff, at: place))
+        #expect(f.proposals.diffFolds.isOpen(0, of: diff, at: place))
+        f.proposals.toggleFile(0, at: place)
+        #expect(!f.proposals.diffFolds.isOpen(0, of: diff, at: place))
         f.proposals.toggle(.comment, of: change.id)
         f.proposals.toggle(.proposal, of: change.id)
         #expect(f.proposals.isOpen(.comment, of: change.id))
@@ -292,21 +298,45 @@ struct ProposalsPanelTests {
         await f.end()
     }
 
-    // A file with CRLF line ends keeps a \r on each line of the patch, which would show as a line
-    // break, so the diff drops one trailing \r for display. The diff is equal while its files and
-    // scale are, so a store write that changes neither doesn't lay it out again.
-    @Test func theDiffDropsATrailingCarriageReturnAndStaysEqual() throws {
+    // The diff is equal while its lines, what the user turned in this card's diff and the scale
+    // are, so a store write or a click in another card doesn't lay it out again. A file is equal
+    // while its own fold and full lines are, so a click in another file doesn't either.
+    @Test func theDiffStaysEqualUntilSomethingInItChanges() async throws {
+        let f = try await ProposalsPanelFixture()
         let hunk = PatchHunk(
             oldStart: 1, oldCount: 2, newStart: 1, newCount: 2, heading: "",
-            lines: ["-a = 1\r", "+a = 2\r", " b\r\r"])
+            lines: ["-a = 1", "+a = 2", " b"])
         let file = PatchFile(
             header: ["diff --git a/x b/x"], path: "x", binary: false, hunks: [hunk])
-        #expect(
-            DiffView.lines(file).map(\.text) == ["@@ -1,2 +1,2 @@", "-a = 1", "+a = 2", " b\r"])
+        let diff = HeldDiff(files: [file, file], bytes: 100)
+        let place = DiffFolds.Place(card: .item(try f.node("PRRT_1")), commit: f.commit)
+        let elsewhere = DiffFolds.Place(card: .item(try f.node("PRRT_2")), commit: f.commit)
         let metrics = PanelLook().metrics
-        #expect(
-            DiffView(files: [file], metrics: metrics) == DiffView(files: [file], metrics: metrics))
-        #expect(DiffView(files: [file], metrics: metrics) != DiffView(files: [], metrics: metrics))
+        func view(_ diff: HeldDiff, _ folds: DiffFolds) -> DiffView {
+            DiffView(
+                diff: diff, place: place, turns: folds.turns(at: place), panels: f.proposals,
+                metrics: metrics)
+        }
+        func fileView(_ index: Int, _ folds: DiffFolds) -> DiffFileView {
+            let turns = folds.turns(at: place)
+            return DiffFileView(
+                file: diff.files[index], index: index, open: turns.isOpen(index, of: diff),
+                full: turns.fullLines(index), place: place, panels: f.proposals, metrics: metrics)
+        }
+        var turned = DiffFolds()
+        turned.toggle(0, at: place)
+        var other = DiffFolds()
+        other.toggle(0, at: elsewhere)
+        other.showFull(1, of: 0, at: elsewhere)
+        #expect(view(diff, DiffFolds()) == view(diff, other))
+        #expect(view(diff, DiffFolds()) != view(HeldDiff(files: [], bytes: 0), DiffFolds()))
+        #expect(view(diff, DiffFolds()) != view(diff, turned))
+        #expect(fileView(1, DiffFolds()) == fileView(1, turned))
+        #expect(fileView(0, DiffFolds()) != fileView(0, turned))
+        var full = DiffFolds()
+        full.showFull(1, of: 0, at: place)
+        #expect(fileView(0, DiffFolds()) != fileView(0, full))
+        await f.end()
     }
 
     // A choice card lists its options with "Suggested" on the one the session suggests, then

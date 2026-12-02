@@ -122,11 +122,12 @@ package struct HeldChanges: Sendable {
             stat: held.stat)
     }
 
-    // The patch of the held change for the card, as git writes it.
+    // The patch of the held change for the card, as git writes it, whatever its size. The card
+    // shows a large one collapsed (HeldDiff), so only one past git's output limit can't show.
     @concurrent package func patch(_ held: HeldChange, pr: PRKey) async -> PatchRead {
         switch await diff(held.base, held.commit, held.paths, pr) {
-        case .text(let text): text.utf8.count > HeldPatch.maxShown ? .tooLarge : .text(text)
-        case .overflow: .tooLarge
+        case .text(let text): .text(text)
+        case .overflow: .overflow
         case .failed: .missing
         }
     }
@@ -184,8 +185,8 @@ package struct HeldChanges: Sendable {
     }
 
     // The made commit, checked with the held rule and kept under its ref, with the stat of its
-    // raw diff, so a change too large to show still has one. A diff git can't hand over at all
-    // has no stat, so Bifrost doesn't keep that change, and no diff means nothing changed.
+    // raw diff. A diff git can't hand over at all has no stat, so Bifrost doesn't keep that
+    // change, and no diff means nothing changed.
     private func keep(_ commit: CommitID, _ plan: HeldPlan, head: CommitID, pr: PRKey)
         async throws(HeldFailure) -> HeldChange
     {

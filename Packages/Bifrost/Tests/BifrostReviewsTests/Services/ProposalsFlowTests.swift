@@ -156,7 +156,7 @@ struct ProposalsFlowTests {
         f.patches[held.commit] = .text(ProposalsFixture.patch)
         await flow.loadPatches()
         #expect(flow.patches[held.commit] == .text(ProposalsFixture.patch))
-        #expect(flow.files[held.commit]?.map(\.path) == [".github/workflows/ci.yml"])
+        #expect(flow.diffs[held.commit]?.files.map(\.path) == [".github/workflows/ci.yml"])
         #expect(flow.card(id)?.canApply == true)
         f.ends = [item: .done(pushed: try Self.pushed())]
         f.holdApply = true
@@ -392,7 +392,7 @@ struct ProposalsFlowTests {
 
     // Apply all takes each card that's ready as it is, in card order: a held change once for both
     // cards that share it, a held reply and a ticket edit with its texts. Choices, a question, a
-    // ticket edit still waiting for its texts and a change too large to show stay.
+    // ticket edit still waiting for its texts and a change git can't hand over stay.
     @Test func applyAllSendsOnlyTheApplicableCardsInOrder() async throws {
         let f = try await ProposalsFixture()
         let shared = try Sample.held()
@@ -409,7 +409,7 @@ struct ProposalsFlowTests {
             ("PRRT_7", Sample.question(.ticket(Sample.ticket), minutes: 30)),
             ("PRRT_8", Sample.question(.change(shared), minutes: 25)),
         ])
-        f.patches = [shared.commit: .text(ProposalsFixture.patch), large.commit: .tooLarge]
+        f.patches = [shared.commit: .text(ProposalsFixture.patch), large.commit: .overflow]
         let ids = try (1...8).map { try ReviewData.node("PRRT_\($0)") }
         let flow = f.flow()
         await flow.loadPatches()
@@ -527,13 +527,46 @@ struct ProposalsFlowTests {
         await f.end()
     }
 
-    // A patch too large to show can't be seen, so it can't be applied: Apply goes off with the
-    // reason, and Apply all leaves it out.
-    @Test func aDiffTooLargeToShowTurnsApplyOff() async throws {
+    // A patch over the 200,000 bytes the card used to cap it at still applies, from Apply and
+    // Apply all alike, and its diff starts collapsed. Apply sends the item, never the diff, so
+    // it's the same whether the user shows the change or not.
+    @Test func aLargeDiffStillApplies() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.change(held), minutes: 60)),
+            ("PRRT_2", Sample.question(.reply("No."), minutes: 50)),
+        ])
+        let long = (0..<2_500).map { "+" + String(repeating: "x", count: 99) + "\($0)" }
+        let large =
+            ([
+                "diff --git a/app.min.js b/app.min.js", "index 1111111..2222222 100644",
+                "--- a/app.min.js", "+++ b/app.min.js", "@@ -0,0 +1,2500 @@",
+            ] + long).joined(separator: "\n") + "\n"
+        #expect(large.utf8.count > 200_000)
+        f.patches[held.commit] = .text(large)
+        let item = try ReviewData.node("PRRT_1")
+        let flow = f.flow()
+        await flow.loadPatches()
+        let card = try #require(flow.card(.item(item)))
+        #expect(card.phase == .ready && card.canApply)
+        #expect(card.actions == [.apply, .askForChanges, .handleMyself])
+        let diff = try #require(flow.diffs[held.commit])
+        #expect(diff.startsCollapsed && !diff.startsFolded(0))
+        #expect(flow.applyAllItems == [item, try ReviewData.node("PRRT_2")])
+        f.ends = [item: .done(pushed: try Self.pushed())]
+        await flow.apply(.item(item))
+        #expect(f.applied == [[item]])
+        await f.end()
+    }
+
+    // A patch over git's own limit has no text to show, so Apply goes off with the reason, and
+    // Apply all leaves it out.
+    @Test func aDiffGitCantHandOverTurnsApplyOff() async throws {
         let f = try await ProposalsFixture()
         let held = try Sample.held()
         try await f.ask([("PRRT_1", Sample.question(.change(held), minutes: 60))])
-        f.patches[held.commit] = .tooLarge
+        f.patches[held.commit] = .overflow
         let id = CardID.item(try ReviewData.node("PRRT_1"))
         let flow = f.flow()
         await flow.loadPatches()
@@ -541,10 +574,10 @@ struct ProposalsFlowTests {
         #expect(
             card.phase
                 == .blocked(
-                    "This change is too large to display in-panel, so it can't be applied from "
+                    "This change is too large for Bifrost to read, so it can't be applied from "
                         + "here."))
         #expect(!card.canApply && card.actions == [.askForChanges, .handleMyself])
-        #expect(flow.applyAllItems.isEmpty && flow.files[held.commit] == nil)
+        #expect(flow.applyAllItems.isEmpty && flow.diffs[held.commit] == nil)
         await flow.apply(id)
         #expect(f.applied.isEmpty)
         await f.end()
@@ -568,7 +601,7 @@ struct ProposalsFlowTests {
                 == .blocked(
                     "Bifrost can't show you one of the files in this fix, so 'Apply' is "
                         + "disabled. Ask for changes, or handle the comment yourself."))
-        #expect(!card.canApply && flow.files[held.commit] == nil)
+        #expect(!card.canApply && flow.diffs[held.commit] == nil)
         await f.end()
     }
 
