@@ -11,7 +11,8 @@ import Testing
 // - bin/claude: the fake claude. It adds its arguments to the lines of claude-runs and writes
 //   its env to claude-env. Then it answers "agents --json" and "agents --json --all" with the
 //   text of agents.json. "attach <short id>" prints "FAKE ATTACH <short id>" and waits. Its
-//   SIGHUP adds the line "hup" to attach-hup, and the fake exits.
+//   SIGHUP adds the line "hup" to attach-hup, and the fake exits. A start ("--bg ...") prints
+//   start-output once setStart has written it, and is an unknown command until then.
 // - login/shell: the fake login shell. "-lic 'command -v claude'" prints the path of the fake
 //   claude. Another script runs with the fixed env of loginEnvironment. When the file
 //   login/hold exists, the shell first makes login/waiting, then waits until login/go exists.
@@ -57,6 +58,7 @@ package struct FakeClaude {
     package var agentsFile: String { folder.appending("agents.json") }
     package var envFile: String { folder.appending("claude-env") }
     package var runsFile: String { folder.appending("claude-runs") }
+    package var startFile: String { folder.appending("start-output") }
     // The SIGHUPs of the fake attach, one line for each.
     package var attachHupFile: String { folder.appending("attach-hup") }
     // A folder name that only the env of the fake login shell has.
@@ -100,7 +102,7 @@ package struct FakeClaude {
             claude,
             Self.claudeScript(
                 envFile: envFile, runsFile: runsFile, agentsFile: agentsFile,
-                hupFile: attachHupFile))
+                hupFile: attachHupFile, startFile: startFile))
         try Self.writeScript(
             shell,
             Self.shellScript(
@@ -113,6 +115,11 @@ package struct FakeClaude {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         try encoder.encode(agents).write(to: URL(fileURLWithPath: agentsFile), options: .atomic)
+    }
+
+    // What each later start of the fake claude prints, as claude --bg would.
+    package func setStart(_ output: String) throws {
+        try Data(output.utf8).write(to: URL(fileURLWithPath: startFile), options: .atomic)
     }
 
     // The env of the last claude run, or nil before the first run.
@@ -173,7 +180,7 @@ package struct FakeClaude {
     // The attach waits in a loop of short sleeps: a SIGHUP that comes just before a long wait
     // would run its trap only at the end of that wait.
     private static func claudeScript(
-        envFile: String, runsFile: String, agentsFile: String, hupFile: String
+        envFile: String, runsFile: String, agentsFile: String, hupFile: String, startFile: String
     ) -> String {
         """
         #!/bin/sh
@@ -185,6 +192,9 @@ package struct FakeClaude {
             trap "echo hup >> '\(hupFile)'; exit 0" HUP
             echo "FAKE ATTACH $2"
             while :; do /bin/sleep 1 </dev/null >/dev/null 2>&1 & wait $!; done ;;
+          '--bg '*)
+            if [ -f '\(startFile)' ]; then /bin/cat '\(startFile)'; exit 0; fi
+            echo "fake claude: unknown command: $*" >&2; exit 2 ;;
           *) echo "fake claude: unknown command: $*" >&2; exit 2 ;;
         esac
 

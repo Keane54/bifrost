@@ -166,12 +166,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
         let headless = WindowShow.headless(testHome: isTestHome, environment: environment)
         // Only Bifrost Dev's Info.plist names a module host, and only a host that's been built
-        // and can run counts, so the Release app never gets one (ModuleHostPath).
-        let moduleHost = ModuleHostPath.usable(
-            Bundle.main.object(forInfoDictionaryKey: ModuleHostPath.infoKey) as? String)
+        // and can run counts, so the Release app never gets one (ModuleHostPath). One that's
+        // named but not built yet gets Settings > Modules to say how to build it. Module jobs
+        // run in the per-user temporary folder.
+        let hostKey = Bundle.main.object(forInfoDictionaryKey: ModuleHostPath.infoKey) as? String
         let start = Shell.Start(
             title: name, testHome: isTestHome, headless: headless, debugBuild: Self.isDebugBuild,
-            environment: environment, moduleHost: moduleHost)
+            environment: environment, moduleHost: ModuleHostPath.usable(hostKey),
+            moduleHostMissing: ModuleHostPath.missing(hostKey),
+            temporaryFolder: FileManager.default.temporaryDirectory)
         // The one-time import of the Electron data runs first, then the two UI stores open. Both
         // run off the main actor (openUIStores). Then the window shows. Then the services start.
         Task {

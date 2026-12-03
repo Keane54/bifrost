@@ -3,7 +3,7 @@ import Foundation
 
 // dev-modules.json: the modules loaded from a folder, in the order they were loaded, and the
 // top-level fields a later app wrote, which a save writes back (docs/behaviour/stores.md).
-private struct DevModulesFile: Sendable {
+private struct DevModulesFile: ModuleStoreFile {
     var modules: [DevModule] = []
     var unknown = UnknownFields()
     // Only set by the decode: the entries it dropped, for the log, and the version of a file a
@@ -17,7 +17,7 @@ private struct DevModulesFile: Sendable {
     }
 }
 
-extension DevModulesFile: Codable {
+extension DevModulesFile {
     private enum Key: String, CodingKey {
         case version, modules
     }
@@ -48,7 +48,8 @@ extension DevModulesFile: Codable {
                 continue
             }
             guard Self.passesLoad(module.manifest), ids.insert(module.manifest.id).inserted else {
-                dropped.append("modules[\(index)] (\(Self.logText(module.manifest.id)))")
+                dropped.append(
+                    "modules[\(index)] (\(ModuleManifest.printableID(module.manifest.id)))")
                 continue
             }
             modules.append(module)
@@ -60,15 +61,6 @@ extension DevModulesFile: Codable {
         try container.encode(1, forKey: .version)
         try container.encode(modules, forKey: .modules)
         try unknown.encode(to: encoder)
-    }
-
-    // A dropped id for the log, which shows it as it is. The id never passed the manifest check,
-    // so only printable ASCII is kept, anything else becomes "?", and it stops at 40 scalars, as a
-    // single character can hold thousands of combining marks.
-    private static func logText(_ id: String) -> String {
-        let printable: ClosedRange<UInt32> = 0x20...0x7E
-        return String(
-            id.unicodeScalars.prefix(40).map { printable.contains($0.value) ? Character($0) : "?" })
     }
 
     // True when the manifest still passes Load's checks, so a file edited by hand, or one saved
@@ -129,54 +121,11 @@ package final class DevModuleStore {
         return queue?.save(DevModulesFile(modules: modules, unknown: unknown)) ?? Task {}
     }
 
-    // Makes the folder private before the read. If that fails, the list still opens but isn't
-    // saved, so the file never lands in a folder others can list.
+    // The Modules folder is made private before the read (ModuleStoreFiles.openPrivate).
     @concurrent private static func openFile(
         _ file: URL, log: any StoreLog, steps: WriteSteps
     ) async -> FileSaver.Opened<DevModulesFile> {
-        let folder = file.deletingLastPathComponent()
-        var failure: FileError?
-        do throws(FileError) {
-            try makePrivate(folder)
-        } catch {
-            failure = error
-        }
-        var opened = FileSaver.openNow(
-            file, default: DevModulesFile(), what: what,
-            backup: { stored in
-                stored.laterVersion.map {
-                    folder.appending(path: backupName(version: $0)).path(percentEncoded: false)
-                }
-            }, steps: steps, log: log)
-        if !opened.value.dropped.isEmpty {
-            log.record(
-                .defaulted(file: file.path(percentEncoded: false), keys: opened.value.dropped))
-        }
-        if let failure {
-            log.record(.saveFailed(what: what, error: failure))
-            opened.saver = nil
-        }
-        return opened
-    }
-
-    // Makes the folder with mode 0700, or sets an older one back to it, as the process mask can
-    // take bits away at the create.
-    nonisolated private static func makePrivate(_ folder: URL) throws(FileError) {
-        let path = folder.path(percentEncoded: false)
-        do {
-            try FileManager.default.createDirectory(
-                at: folder, withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700])
-        } catch {
-            throw FileError(error, call: .createFolder, path: path)
-        }
-        if chmod(path, 0o700) != 0 { throw .system(.setPermissions, path: path, code: errno) }
-    }
-
-    // The name of the copy of a file of a later version, with a whole number shown without
-    // ".0", as settings.json's copy does.
-    nonisolated private static func backupName(version: Double) -> String {
-        let text = Int(exactly: version).map(String.init) ?? version.description
-        return "dev-modules.v\(text).backup.json"
+        ModuleStoreFiles.openPrivate(
+            file, default: DevModulesFile(), what: what, log: log, steps: steps)
     }
 }

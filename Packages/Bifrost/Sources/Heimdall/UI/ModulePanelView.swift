@@ -55,6 +55,16 @@ package struct ModulePanelView: View {
             .allowsHitTesting(live)
             .disabled(!live)
             .environment(\.moduleEvents, sink)
+            .environment(\.moduleDiscuss, Self.discussSink(hub: hub, module: module))
+    }
+
+    // A DiscussButton's press goes to the hub and on to Heimdall, never to the module. The sink
+    // reads canDiscuss in the body, so the button turns off and on with the notice and the grant,
+    // and the hub checks both again when a press arrives.
+    static func discussSink(hub: ModuleHub, module: String) -> ModuleDiscussSink {
+        ModuleDiscussSink(allowed: hub.canDiscuss(module)) { request in
+            hub.discuss(request, from: module)
+        }
     }
 }
 

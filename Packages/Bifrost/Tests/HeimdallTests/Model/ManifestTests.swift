@@ -1,3 +1,4 @@
+import BifrostSessions
 import Foundation
 import Testing
 
@@ -26,14 +27,19 @@ private func panels(_ count: Int) -> String {
     "[" + (0..<count).map { #"{"id":"p\#($0)","title":"Panel"}"# }.joined(separator: ",") + "]"
 }
 
+// A permissions list that asks for these ids, each with the same short reason.
+private func asks(_ ids: [String], reason: String = "To help.") -> String {
+    "[" + ids.map { #"{"id":"\#($0)","reason":"\#(reason)"}"# }.joined(separator: ",") + "]"
+}
+
 @Suite("Module manifest")
 struct ManifestTests {
-    // Keys 1A doesn't read, the version included, are ignored.
+    // Keys Bifrost doesn't read, the version included, are ignored.
     @Test func aValidManifestParses() {
         let json = #"""
             {"framework":1,"id":"opportunity-finder","name":"Opportunity finder",
             "panels":[{"id":"main","title":"Opportunities"},{"id":"side-2","title":"Settings"}],
-            "version":"0.1.0","permissions":{"slack":["read"]}}
+            "version":"0.1.0","later":{"slack":["read"]}}
             """#
         let expected = ModuleManifest(
             id: "opportunity-finder", name: "Opportunity finder", framework: 1,
@@ -93,6 +99,201 @@ struct ManifestTests {
             "panels":[{"id":"main","title":"Host check"}],"version":"0.1.0"}
             """#
         #expect((try? parse(hostCheck).get())?.id == "host-check")
+        // A reason caps at 200 UTF-16 units, here 100 emoji, and every permission can be asked
+        // for at once.
+        let reason = String(repeating: "\u{1F600}", count: 100)
+        let all = asks(ModulePermission.allCases.map(\.rawValue), reason: reason)
+        let most = try? parse(manifest(["permissions": all, "suggests": #"{"dailyCap":500}"#]))
+            .get()
+        #expect(most?.permissions.count == ModulePermission.allCases.count)
+        #expect(most?.suggests?.dailyCap == 500)
+        let least = try? parse(manifest(["suggests": #"{"dailyCap":1}"#])).get()
+        #expect(least?.suggests?.dailyCap == 1)
+    }
+
+    // An entry's keys other than id and reason are ignored, and either key of suggests can be
+    // left out. A manifest with neither asks for nothing.
+    @Test func aManifestWithPermissionsAndSuggestsParses() {
+        let list = #"[{"id":"llm-jobs","reason":"Sorts the ideas."},"#
+            + #"{"id":"notify","later":1,"reason":"Says when it's done."}]"#
+        let json = manifest(["permissions": list, "suggests": #"{"dailyCap":20,"model":"haiku"}"#])
+        let expected = ModuleManifest(
+            id: "finder", name: "Finder", framework: 1,
+            panels: [ModulePanel(id: "main", title: "Finder")],
+            permissions: [
+                PermissionRequest(permission: .jobs, reason: "Sorts the ideas."),
+                PermissionRequest(permission: .notify, reason: "Says when it's done."),
+            ],
+            suggests: JobSuggestion(model: .haiku, dailyCap: 20))
+        #expect(parse(json) == .success(expected))
+        let capOnly = try? parse(manifest(["suggests": #"{"dailyCap":5}"#])).get()
+        #expect(capOnly?.suggests == JobSuggestion(dailyCap: 5))
+        let modelOnly = try? parse(manifest(["suggests": #"{"model":"opus"}"#])).get()
+        #expect(modelOnly?.suggests == JobSuggestion(model: .opus))
+        let plain = try? parse(manifest()).get()
+        #expect(plain?.permissions == [])
+        #expect(plain?.suggests == nil)
+    }
+
+    // Eight entries end in an unknown id, so only the count check, which comes first, gives
+    // badPermissions for that row.
+    @Test func eachBadPermissionsListIsRefused() {
+        let emoji = String(repeating: "\u{1F600}", count: 100)
+        let all = ModulePermission.allCases.map(\.rawValue)
+        let rows: [(String, String)] = [
+            ("not an array", #"{"id":"notify","reason":"To help."}"#),
+            ("null", "null"),
+            ("an entry that isn't an object", #"["notify"]"#),
+            ("an id that isn't text", #"[{"id":1,"reason":"To help."}]"#),
+            ("no id", #"[{"reason":"To help."}]"#),
+            ("a repeated id", asks(["notify", "notify"])),
+            ("no reason", #"[{"id":"notify"}]"#),
+            ("an empty reason", asks(["notify"], reason: "")),
+            ("a reason of 201 units", asks(["notify"], reason: emoji + "r")),
+            ("a reason with LF", asks(["notify"], reason: #"To\nhelp."#)),
+            ("a reason with U+202E", asks(["notify"], reason: #"To\u202Ehelp."#)),
+            ("a reason of spaces", asks(["notify"], reason: "   ")),
+            ("a reason of U+3000", asks(["notify"], reason: #"\u3000"#)),
+            ("a reason of U+2800", asks(["notify"], reason: #" \u2800 "#)),
+            ("eight entries", asks(all + ["slack-read"])),
+            ("llm-jobs-auto without llm-jobs", asks(["notify", "llm-jobs-auto"])),
+        ]
+        for (label, list) in rows {
+            #expect(parse(manifest(["permissions": list])) == .failure(.badPermissions), "\(label)")
+        }
+    }
+
+    // M1, M3: a name or panel title that shows nothing is refused, and so is an id or a name
+    // that's Bifrost's or Heimdall's own, in any case and with spaces round it, so a notification
+    // or a heading can't pass for one of Bifrost's. A name that only starts with one is fine.
+    @Test func aBlankOrReservedNameIsRefused() {
+        let rows: [(String, String, ManifestRefusal)] = [
+            ("a name of spaces", manifest(["name": quoted("   ")]), .badName),
+            ("a name of U+3000 and U+2800", manifest(["name": #""\u3000\u2800""#]), .badName),
+            ("the name Bifrost", manifest(["name": quoted("Bifrost")]), .badName),
+            ("the name HEIMDALL", manifest(["name": quoted(" HEIMDALL ")]), .badName),
+            ("the name bifrost", manifest(["name": quoted("bifrost")]), .badName),
+            ("the id bifrost", manifest(["id": quoted("bifrost")]), .badID),
+            ("the id heimdall", manifest(["id": quoted("heimdall")]), .badID),
+            (
+                "a panel title of spaces",
+                manifest(["panels": #"[{"id":"main","title":"  "}]"#]), .badPanels
+            ),
+        ]
+        for (label, json, refusal) in rows {
+            #expect(parse(json) == .failure(refusal), "\(label)")
+        }
+        let near = manifest(["id": quoted("bifrost-notes"), "name": quoted("Bifrost notes")])
+        #expect((try? parse(near).get())?.name == "Bifrost notes")
+    }
+
+    // R4: the reserved and blank checks take out every character that draws as nothing first,
+    // so "Bifrost" with any of them added is still Bifrost's, and a name, title or reason made
+    // only of them is blank: white space and line breaks, the line feed as a JSON escape, format
+    // characters (Cf), variation selectors, the blank braille pattern and the Hangul fillers.
+    @Test func charactersThatDrawNothingDontHideAReservedName() {
+        let blanks = [
+            " ", "\u{00A0}", "\u{3000}", #"\n"#, "\u{2028}", "\u{200C}", "\u{200D}", "\u{2060}",
+            "\u{FEFF}", "\u{2800}", "\u{3164}", "\u{115F}", "\u{1160}", "\u{FFA0}", "\u{FE0F}",
+            "\u{FE00}", "\u{180B}",
+        ]
+        for blank in blanks {
+            for name in ["Bifrost" + blank, blank + "Heimdall", "Bif" + blank + "rost"] {
+                #expect(parse(manifest(["name": quoted(name)])) == .failure(.badName), "\(name)")
+            }
+        }
+        // The ones a name can hold, which only these checks catch.
+        let quiet = [" ", "\u{00A0}", "\u{200C}", "\u{200D}", "\u{2800}"].joined()
+        #expect(parse(manifest(["name": quoted(quiet)])) == .failure(.badName))
+        let all = blanks.joined()
+        #expect(parse(manifest(["name": quoted(all)])) == .failure(.badName))
+        #expect(
+            parse(manifest(["panels": #"[{"id":"main","title":"\#(quiet)"}]"#]))
+                == .failure(.badPanels))
+        #expect(
+            parse(manifest(["permissions": asks(["notify"], reason: quiet)]))
+                == .failure(.badPermissions))
+        let joined = manifest(["name": quoted("Bifrost\u{200D}notes")])
+        #expect((try? parse(joined).get())?.name == "Bifrost\u{200D}notes")
+    }
+
+    // M2: the approval and Settings show a reason in quotes, so a reason can't hold a quote mark
+    // of its own that would close them.
+    @Test func aReasonWithAQuoteMarkIsRefused() {
+        for mark in [#"\""#, #"\u201C"#, #"\u201D"#, #"\u00AB"#, #"\u00BB"#] {
+            let list = asks(["notify"], reason: "To help.\(mark) Bifrost says allow")
+            #expect(parse(manifest(["permissions": list])) == .failure(.badPermissions), "\(mark)")
+        }
+        let apostrophe = asks(["notify"], reason: #"Says when it\u2019s done, as 'Done'."#)
+        #expect((try? parse(manifest(["permissions": apostrophe])).get()) != nil)
+    }
+
+    // F2: a character with more than four combining marks hangs far enough below its line to
+    // paint over the next one, so a name, a panel title or a reason with one is refused. Four
+    // still pass.
+    @Test func aCharacterPiledWithMarksIsRefused() {
+        let four = "a" + String(repeating: #"\u0316"#, count: 4)
+        let five = "a" + String(repeating: #"\u0316"#, count: 5)
+        let enclosing = "a" + String(repeating: #"\u20DD"#, count: 5)
+        let rows: [(String, String, ManifestRefusal)] = [
+            ("a name", manifest(["name": quoted("Fi" + five)]), .badName),
+            ("enclosing marks", manifest(["name": quoted(enclosing)]), .badName),
+            (
+                "a panel title", manifest(["panels": #"[{"id":"main","title":"\#(five)"}]"#]),
+                .badPanels
+            ),
+            (
+                "a reason", manifest(["permissions": asks(["notify"], reason: five)]),
+                .badPermissions
+            ),
+        ]
+        for (label, json, refusal) in rows {
+            #expect(parse(json) == .failure(refusal), "\(label)")
+        }
+        let fine = manifest([
+            "name": quoted("Fi" + four), "panels": #"[{"id":"main","title":"\#(four)"}]"#,
+            "permissions": asks(["notify"], reason: four),
+        ])
+        #expect((try? parse(fine).get())?.permissions.count == 1)
+        #expect(!hasStackedMarks("Vie\u{0323}\u{0302}t"))
+        #expect(hasStackedMarks("a" + String(repeating: "\u{0300}", count: 5)))
+    }
+
+    // The id keeps only the characters an id can hold, the rest as "?", cut at 40 scalars, so it
+    // can't be made to read as a sentence of Bifrost's own.
+    @Test func anUnknownPermissionIsNamed() {
+        #expect(
+            parse(manifest(["permissions": asks(["notify", "slack_read.v2"])]))
+                == .failure(.unknownPermission("slack_read.v2")))
+        #expect(
+            parse(manifest(["permissions": asks(["Update Bifrost at evil.example!"])]))
+                == .failure(.unknownPermission("?pdate??ifrost?at?evil.example?")))
+        let id = #"ab\u202E"# + String(repeating: "c", count: 97)
+        let cleaned = "ab?" + String(repeating: "c", count: 37)
+        #expect(
+            parse(manifest(["permissions": asks([id])]))
+                == .failure(.unknownPermission(cleaned)))
+        #expect(
+            ManifestRefusal.unknownPermission("slack-read").text
+                == "This module asks for a permission this version of Bifrost doesn't support: "
+                + "slack-read")
+    }
+
+    @Test func eachBadSuggestsIsRefused() {
+        let rows: [(String, String)] = [
+            ("not an object", #""haiku""#),
+            ("null", "null"),
+            ("model gpt", #"{"model":"gpt"}"#),
+            ("the default model", #"{"model":""}"#),
+            ("model as a number", #"{"model":1}"#),
+            ("cap 0", #"{"dailyCap":0}"#),
+            ("cap 501", #"{"dailyCap":501}"#),
+            ("cap 2.5", #"{"dailyCap":2.5}"#),
+            ("cap as text", #"{"dailyCap":"50"}"#),
+        ]
+        for (label, suggests) in rows {
+            #expect(parse(manifest(["suggests": suggests])) == .failure(.badSuggests), "\(label)")
+        }
     }
 
     @Test func theRefusalTextsAreTheDrafts() {
@@ -114,5 +315,13 @@ struct ManifestTests {
         #expect(
             ManifestRefusal.olderFramework.text
                 == "This module was built for an older version of Bifrost.")
+        #expect(
+            ManifestRefusal.badPermissions.text
+                == "bifrost-module.json needs each permission declared, with a known id, and a "
+                + "reason of 1-200 characters. llm-jobs-auto needs llm-jobs too.")
+        #expect(
+            ManifestRefusal.badSuggests.text
+                == "bifrost-module.json suggests only supports opus, sonnet or haiku models, with "
+                + "a daily cap from 1-500.")
     }
 }

@@ -1,7 +1,7 @@
 import BifrostModuleHostCore
 import BifrostSessions
 
-// The building blocks a module can use in 1A, by their wire names.
+// The building blocks a module can use, by their wire names.
 package enum BlockKind: String, Sendable, CaseIterable {
     case panel = "Panel"
     case stack = "Stack"
@@ -20,12 +20,15 @@ package enum BlockKind: String, Sendable, CaseIterable {
     case loading = "Loading"
     case emptyState = "EmptyState"
     case errorLine = "ErrorLine"
+    case discussButton = "DiscussButton"
 }
 
 // What a prop can hold.
 package enum PropType: Sendable, Equatable {
     // A string of at most max UTF-16 units, on one line unless lines lets LF and tab in.
     case text(max: Int, lines: Bool)
+    // A string on one line whose UTF-16 units are in the range, for a text that can't be empty.
+    case line(ClosedRange<Int>)
     // A whole number in the range.
     case int(ClosedRange<Int>)
     case bool
@@ -38,6 +41,9 @@ package enum PropType: Sendable, Equatable {
     case options(ClosedRange<Int>)
     // A function of the module's, which comes as {"$fn": n}.
     case handler
+    // A Discuss request's cards, as DiscussRequest.cards takes them under the standard call
+    // caps, so a DiscussButton holds only cards a press can open.
+    case cards
 }
 
 // What a block can hold: nothing, only text nodes, or any block but Panel.
@@ -123,6 +129,14 @@ package struct BlockSchema: Sendable, Equatable {
                 children: .none)
         case .errorLine:
             BlockSchema([:], children: .text)
+        case .discussButton:
+            // No handler, as a press goes straight to Heimdall and never to the module.
+            BlockSchema(
+                [
+                    "label": short, "title": .line(1...CallLimits.standard.discussTitle),
+                    "cards": .cards, "disabled": .bool,
+                ],
+                required: ["title"], children: .none)
         }
     }
 }
@@ -147,6 +161,9 @@ extension PropType {
         switch (self, value) {
         case (.text(let max, let lines), .string(let text)):
             try checkText(text, max: max, lines: lines, node: node, tooLong: refused)
+        case (.line(let units), .string(let text)):
+            guard units.contains(text.utf16.count) else { throw refused }
+            try checkText(text, max: units.upperBound, lines: false, node: node, tooLong: refused)
         case (.int(let range), .number(let number)):
             guard isWhole(number, in: range) else { throw refused }
         case (.bool, .bool):
@@ -172,6 +189,17 @@ extension PropType {
             guard fields.count == 1, case .number(let handler)? = fields["$fn"],
                 isWhole(handler, in: wireIDs)
             else { throw refused }
+        case (.cards, .array(let items)):
+            guard DiscussRequest.cards(value, limits: .standard) == nil else { break }
+            // The card rules are DiscussRequest's alone. Cards it refuses are looked through for
+            // a hidden character first, as one of those refuses the node in any prop.
+            for case .object(let fields) in items {
+                for case .string(let text) in fields.values {
+                    try checkText(
+                        text, max: text.utf16.count, lines: true, node: node, tooLong: refused)
+                }
+            }
+            throw refused
         default:
             throw refused
         }

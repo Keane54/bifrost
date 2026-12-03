@@ -1,0 +1,158 @@
+// React hooks over the calls and signals. Each one wraps a call with its types and a loading and
+// error state for the panel to show, and can do nothing the call itself can't. The functions that
+// useStorage, useModuleJob and useDiscuss hand back never reject, so a button can call one as it
+// is, and a refusal lands in error.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+
+import { bifrost } from './calls.ts'
+import type { BifrostCallError, DiscussCard, Json, JobAnswer, JobRequest } from './calls.ts'
+import { onSignal } from './signals.ts'
+
+export interface CallState {
+  readonly loading: boolean
+  readonly error: BifrostCallError | null
+}
+
+// Every call rejects with a BifrostCallError, whatever went wrong.
+const refusalOf = (error: unknown) => error as BifrostCallError
+
+// One stored value: initial until the stored one loads, or for good if the key holds nothing. set
+// shows the new value at once and goes back to the one Bifrost holds if the set is refused. A set
+// made while the value loads wins over the load, and only the newest set's refusal goes back.
+export function useStorage<T extends Json>(
+  key: string,
+  initial: T,
+): [T, (value: T) => Promise<void>, CallState] {
+  const [state, setState] = useState<{ value: T } & CallState>({
+    value: initial,
+    loading: true,
+    error: null,
+  })
+  // Each load and set takes a number from latest. saved is what Bifrost holds as far as the hook
+  // knows, from the newest call that told it, which savedBy numbers, so a late answer to an older
+  // call never overwrites it. shownSet is the set whose value shows before Bifrost has taken it.
+  const latest = useRef(0)
+  const saved = useRef(initial)
+  const savedBy = useRef(0)
+  const shownSet = useRef<number | null>(null)
+
+  // Only a new key loads again, not a new initial, which an object literal would be every render.
+  // A set for the old key has a lower number than the new load, so its answer changes nothing.
+  useEffect(() => {
+    const load = ++latest.current
+    let live = true
+    saved.current = initial
+    savedBy.current = load
+    shownSet.current = null
+    // The first load starts from the state useState already holds, so that render is skipped.
+    setState(now =>
+      now.loading && now.error === null && Object.is(now.value, initial)
+        ? now
+        : { value: initial, loading: true, error: null },
+    )
+    bifrost.storage.get(key).then(
+      found => {
+        if (!live) return
+        if (savedBy.current === load) saved.current = (found ?? initial) as T
+        // A set's value stays on screen while Bifrost hasn't answered it, and the stored one shows
+        // otherwise, including after a set that was refused before the load came back.
+        const show = shownSet.current === null
+        const stored = saved.current
+        setState(now => ({ ...now, value: show ? stored : now.value, loading: false }))
+      },
+      error => {
+        if (live) setState(now => ({ ...now, loading: false, error: refusalOf(error) }))
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [key])
+
+  const set = useCallback(
+    async (value: T) => {
+      const mine = ++latest.current
+      shownSet.current = mine
+      setState(now => ({ ...now, value, error: null }))
+      try {
+        await bifrost.storage.set(key, value)
+        if (savedBy.current < mine) {
+          saved.current = value
+          savedBy.current = mine
+        }
+        if (shownSet.current === mine) shownSet.current = null
+      } catch (error) {
+        if (latest.current !== mine) return
+        shownSet.current = null
+        const back = saved.current
+        setState(now => ({ ...now, value: back, error: refusalOf(error) }))
+      }
+    },
+    [key],
+  )
+
+  const { value, loading, error } = state
+  return [value, set, { loading, error }]
+}
+
+// A module job. run starts one, and loading holds until its answer or refusal. The last answer
+// stays in result while a new run goes, and only the newest run's outcome counts.
+export function useModuleJob(): {
+  run: (request: JobRequest) => Promise<void>
+  result: JobAnswer | null
+} & CallState {
+  const [state, setState] = useState<{ result: JobAnswer | null } & CallState>({
+    result: null,
+    loading: false,
+    error: null,
+  })
+  const latest = useRef(0)
+
+  const run = useCallback(async (request: JobRequest) => {
+    const mine = ++latest.current
+    setState(now => ({ ...now, loading: true, error: null }))
+    try {
+      const result = await bifrost.job(request)
+      if (latest.current === mine) setState({ result, loading: false, error: null })
+    } catch (error) {
+      if (latest.current !== mine) return
+      setState(now => ({ ...now, loading: false, error: refusalOf(error) }))
+    }
+  }, [])
+
+  return { run, ...state }
+}
+
+// Runs the listener each time the user presses Refresh in the panel's title bar, for as long as
+// the component is on screen. The listener from the latest render is the one that runs.
+export function useRefresh(listener: () => void): void {
+  const current = useRef(listener)
+  useLayoutEffect(() => {
+    current.current = listener
+  })
+  useEffect(() => onSignal('refresh', () => current.current()), [])
+}
+
+// Asks Bifrost to show a Discuss request. Bifrost takes it at once, so there's no loading, only
+// the refusal when there is one.
+export function useDiscuss(): {
+  request: (title: string, cards?: DiscussCard[]) => Promise<void>
+  error: BifrostCallError | null
+} {
+  const [error, setError] = useState<BifrostCallError | null>(null)
+  const request = useCallback(async (title: string, cards?: DiscussCard[]) => {
+    setError(null)
+    try {
+      await bifrost.discuss(title, cards)
+    } catch (refused) {
+      setError(refusalOf(refused))
+    }
+  }, [])
+  return { request, error }
+}
+
+// Shows a notification. It has no state to keep, so this is bifrost.notify itself, which rejects
+// with the refusal for the module to show or ignore.
+export function useNotify(): (title: string, body?: string) => Promise<void> {
+  return bifrost.notify
+}

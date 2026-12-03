@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -73,6 +74,52 @@ struct DevModuleStoreTests {
         #expect(await openStore(support).modules == modules)
     }
 
+    // The store's check runs the manifest's encode through Load's parse, so the encode has to
+    // write the manifest's own shape for these to come back.
+    @Test func aManifestWithPermissionsSurvivesTheStore() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let finder = ModuleManifest(
+            id: "finder", name: "Finder", framework: 1,
+            panels: [ModulePanel(id: "main", title: "Finder")],
+            permissions: [
+                PermissionRequest(permission: .jobs, reason: "Sorts the ideas."),
+                PermissionRequest(permission: .jobsAuto, reason: "Sorts them as they come."),
+            ],
+            suggests: JobSuggestion(model: .haiku, dailyCap: 20))
+        let notes = ModuleManifest(
+            id: "notes", name: "Notes", framework: 1,
+            panels: [ModulePanel(id: "main", title: "Notes")],
+            permissions: [PermissionRequest(permission: .notify, reason: "Says when it's done.")],
+            suggests: JobSuggestion(model: .opus))
+        let hash = String(repeating: "cd", count: 32)
+        let modules = [
+            DevModule(manifest: finder, folder: "/Users/someone/finder", sha256: hash),
+            DevModule(manifest: notes, folder: "/Users/someone/notes", sha256: hash),
+            devModule("ideas"),
+        ]
+        let store = await openStore(support)
+        await ended(store.replace(modules))
+        let log = Recorder<StoreEvent>()
+        #expect(await openStore(support, log: log).modules == modules)
+        #expect(log.values.isEmpty)
+    }
+
+    // A file saved before permissions has no permissions key in its manifests, and each entry
+    // still opens as a module that asks for nothing.
+    @Test func aStoreEntryFromBeforePermissionsStillOpens() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let hash = String(repeating: "ab", count: 32)
+        let ideas = #"{"folder":"/Users/someone/modules/ideas","manifest":{"framework":1,"#
+            + #""id":"ideas","name":"Ideas","panels":[{"id":"main","title":"Ideas"}]},"#
+            + #""sha256":"\#(hash)"}"#
+        try writeStore(support, #"{"modules":[\#(ideas)],"version":1}"#)
+        let log = Recorder<StoreEvent>()
+        #expect(await openStore(support, log: log).modules == [devModule("ideas")])
+        #expect(log.values.isEmpty)
+    }
+
     @Test func aCorruptStoreOpensEmpty() async throws {
         let rows = ["{not JSON", #"{"modules":"ideas","version":1}"#]
         for text in rows {
@@ -117,12 +164,12 @@ struct DevModuleStoreTests {
         let log = Recorder<StoreEvent>()
         #expect(
             await openStore(support, log: log).modules == [devModule("ideas"), devModule("notes")])
-        let dropped = ["modules[1] (Bad id)", "modules[2] (ideas)"]
+        let dropped = ["modules[1] (?ad?id)", "modules[2] (ideas)"]
         #expect(log.values == [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
     }
 
-    // A dropped id goes into the log as printable ASCII, cut at 40 scalars, so a newline or one
-    // character with a long run of combining marks can't reach it.
+    // A dropped id goes into the log with only the characters an id can hold, cut at 40 scalars,
+    // so a newline or one character with a long run of combining marks can't reach it.
     @Test func aDroppedIDIsSafeToLog() async throws {
         let support = try TemporaryFolder()
         defer { support.remove() }

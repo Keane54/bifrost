@@ -18,6 +18,10 @@ public protocol PanelBodies: AnyObject {
     // The small badges after the title of the active panel, for example "Dev" on a module that's
     // in development. The default is none.
     func titleBadges(for panel: PanelID) -> [String]
+    // The action in the title bar of the active panel, for example Refresh on a module panel, or
+    // nil. The canvas asks again for each click, so the click runs the action of now. The
+    // default is nil.
+    func titleAction(for panel: PanelID) -> TitleAction?
     // The panel is in no frame now. The provider can stop the work of the body and drop it.
     func releaseBody(for panel: PanelID)
 }
@@ -25,6 +29,27 @@ public protocol PanelBodies: AnyObject {
 extension PanelBodies {
     public func titleSuffix(for panel: PanelID) -> String? { nil }
     public func titleBadges(for panel: PanelID) -> [String] { [] }
+    public func titleAction(for panel: PanelID) -> TitleAction? { nil }
+}
+
+// A button a panel puts in its title bar after its badges, for example Refresh on a module panel.
+// A strong action has something waiting for it and shows its label in the strong text colour. A
+// bar too narrow for the whole label has the action in the Panel menu instead.
+public struct TitleAction {
+    public let label: String
+    public let strong: Bool
+    public let perform: @MainActor () -> Void
+
+    public init(label: String, strong: Bool = false, perform: @escaping @MainActor () -> Void) {
+        self.label = label
+        self.strong = strong
+        self.perform = perform
+    }
+
+    // Runs the action. Code outside the tests calls this rather than perform, as
+    // scripts/check_forbidden.py reads any ".perform(" as a selector call.
+    @MainActor
+    public func run() { perform() }
 }
 
 // One part of the panel bodies, for example the chat terminals. The shell joins the parts into
@@ -40,6 +65,8 @@ public protocol PanelBodiesPart: AnyObject {
     func titleSuffix(for panel: PanelID) -> String?
     // The badges after the title of a panel that the part makes. The default is none.
     func titleBadges(for panel: PanelID) -> [String]
+    // The title bar action of a panel that the part makes, or nil. The default is nil.
+    func titleAction(for panel: PanelID) -> TitleAction?
     // The panel is in no frame now.
     func releaseBody(for panel: PanelID)
 }
@@ -48,4 +75,5 @@ extension PanelBodiesPart {
     public func title(for panel: PanelID) -> String? { nil }
     public func titleSuffix(for panel: PanelID) -> String? { nil }
     public func titleBadges(for panel: PanelID) -> [String] { [] }
+    public func titleAction(for panel: PanelID) -> TitleAction? { nil }
 }

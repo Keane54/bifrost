@@ -78,8 +78,9 @@ package enum ClaudeLocator {
 
 // Runs claude. Each claude run gets the child env of the base env, the login-shell env. A claude
 // run has no TTY, so the env does not set TERM or COLORTERM. claude adds piped stdin to the
-// prompt, so a claude run never gets input. A PTY of PTYManager gets this env with TERM and
-// COLORTERM.
+// prompt, so a module job is the one run that gets input: its whole prompt comes on stdin rather
+// than as an argument, so nothing a module sends shows in the process list or lands in a file.
+// A PTY of PTYManager gets this env with TERM and COLORTERM.
 package struct ClaudeRunner: Sendable {
     package let path: String
     package let environment: [String: String]
@@ -95,16 +96,23 @@ package struct ClaudeRunner: Sendable {
     // and at a cancel: SIGKILL by default. Give terminate only for a command that a SIGKILL can
     // leave half done. A program that still runs at the end of terminateGrace then gets SIGKILL;
     // nil gives no SIGKILL, and the caller sets its own limit (KillSignal.terminate). waitsForEnd:
-    // after a cancel the result comes when claude ended (Command.waitsForEnd).
+    // after a cancel the result comes when claude ended (Command.waitsForEnd). outputLimit caps
+    // stdout and stderr, input goes to stdin (only a module job sends any) and priority sets the
+    // QoS class claude starts at. extraEnvironment goes on top of the child env after its clean,
+    // so a run can set a CLAUDE_CODE_ variable the clean would otherwise take out.
     package func run(
         _ arguments: [String], directory: String? = nil, timeout: Duration = .seconds(10),
         killSignal: KillSignal = .kill,
-        terminateGrace: Duration? = Command.defaultTerminateGrace, waitsForEnd: Bool = false
+        terminateGrace: Duration? = Command.defaultTerminateGrace, waitsForEnd: Bool = false,
+        outputLimit: Int = 1_048_576, input: Data? = nil, priority: QualityOfService? = nil,
+        extraEnvironment: [String: String] = [:]
     ) async -> ExecResult {
-        await runner.run(
+        let env = environment.merging(extraEnvironment) { _, extra in extra }
+        return await runner.run(
             Command(
-                path, arguments, directory: directory, environment: environment, timeout: timeout,
-                killSignal: killSignal, terminateGrace: terminateGrace, waitsForEnd: waitsForEnd))
+                path, arguments, directory: directory, environment: env, timeout: timeout,
+                killSignal: killSignal, terminateGrace: terminateGrace, outputLimit: outputLimit,
+                input: input, waitsForEnd: waitsForEnd, priority: priority))
     }
 }
 

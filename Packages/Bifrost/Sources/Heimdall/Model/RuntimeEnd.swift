@@ -75,19 +75,24 @@ extension StartFailure {
 
 extension RuntimeEnd {
     // The line the log gets when a run ends this way, which the hub puts after the module's id,
-    // or nil when the notice already says all there is. The code in it is for whoever wrote the
-    // module. A name a refusal carries from the module was cleaned and cut when it was made
-    // (shown(_:)), so nothing the module sent reaches the log as it was.
+    // or nil for a stop, the one end that's the module ending well. It says more than the notice
+    // does, such as the code or the exit, for whoever wrote the module. A name a refusal carries
+    // from the module was cleaned and cut when it was made (shown(_:)), so nothing the module sent
+    // reaches the log as it was.
     package var logLine: String? {
         switch self {
         case .paused(let refusal): Self.pausedLine(refusal.description)
         case .protocolFault(let code): Self.faultLine(code)
         case .failedToStart(let failure): Self.startLine(failure.code)
-        case .stopped, .crashed, .overMemory, .hung: nil
+        case .crashed(.exited(let code)): Self.exitLine(code)
+        case .crashed(.signalled(let signal)): Self.signalLine(signal)
+        case .overMemory(let footprint): Self.memoryLine(megabytes: footprint / 1_048_576)
+        case .hung: Self.hungLine
+        case .stopped: nil
         }
     }
 
-    // The three texts were approved by the user on 2026-12-01.
+    // Every text here was approved by the user on 2026-12-01.
     static func pausedLine(_ code: String) -> String {
         "Paused because Bifrost refused a change it sent: \(code)."
     }
@@ -99,4 +104,19 @@ extension RuntimeEnd {
     static func startLine(_ detail: String) -> String {
         "Couldn't start: \(detail)."
     }
+
+    static func exitLine(_ code: Int32) -> String {
+        "Stopped unexpectedly with exit code \(code)."
+    }
+
+    static func signalLine(_ signal: Int32) -> String {
+        "Stopped unexpectedly with signal \(signal)."
+    }
+
+    // The footprint in whole MB, rounded down.
+    static func memoryLine(megabytes: UInt64) -> String {
+        "Stopped because it used \(megabytes) MB of memory."
+    }
+
+    static let hungLine = "Stopped because the module was not responding."
 }

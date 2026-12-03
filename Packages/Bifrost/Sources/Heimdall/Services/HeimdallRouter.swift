@@ -1,0 +1,140 @@
+import BifrostFoundation
+import BifrostModuleHostCore
+import Synchronization
+
+// What one module's calls can reach, bound to that module, so a call can never name another.
+//
+// isOn is true while the module is listed, Developer mode is on and the run the router was made
+// for is still the module's current one. The router asks it again, on the main actor, in the
+// same turn as it starts each service, which is why those are main-actor too. So a call that was
+// already in flight when the module's last panel closed, and its jobs were cancelled, finds the
+// module off and starts nothing. A service has to start its work before its first await to keep
+// that promise.
+package protocol ModuleServices: Sendable {
+    @MainActor func isOn() -> Bool
+    func has(_ permission: ModulePermission) async -> Bool
+    @MainActor func storageGet(_ key: String) async -> WireValue
+    @MainActor func storageSet(_ key: String, _ value: WireValue) async
+        -> Result<Void, CallRefusal>
+    @MainActor func notify(title: String, body: String) async
+    @MainActor func sessions() async -> [SessionSummary]
+    @MainActor func usage() async -> UsageSummary?
+    @MainActor func serviceStatus() async -> [ServiceSummary]
+    @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal>
+    @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal>
+    func secrets() async -> [String]
+}
+
+// Answers every call one module makes, checking in the spec's order: the call cap first, so a
+// flood of anything costs one cheap check, then that the module is on, that Bifrost knows the
+// call, that the user allowed its permission, the args and their caps, and the set or
+// notification cap. Only then does the service run, and its answer goes through the secret
+// filter on the way out. A call over a cap is refused with too-fast at once rather than queued.
+//
+// It's a class rather than a struct as the buckets sit in a Mutex, which can't be copied.
+package final class HeimdallRouter: CallRouter {
+    private struct Buckets {
+        var calls: RateBucket
+        var sets: RateBucket
+        var notifications: RateBucket
+    }
+
+    private let services: any ModuleServices
+    private let limits: CallLimits
+    private let now: @Sendable () -> Duration
+    private let buckets: Mutex<Buckets>
+
+    package init(services: any ModuleServices, limits: CallLimits, clock: any Clock<Duration>) {
+        self.services = services
+        self.limits = limits
+        now = Timeline(clock).now
+        buckets = Mutex(
+            Buckets(
+                calls: RateBucket(burst: limits.callBurst, perSecond: limits.callsPerSecond),
+                sets: RateBucket(burst: limits.setBurst, perSecond: limits.setsPerSecond),
+                notifications: RateBucket(
+                    burst: limits.notifyBurst, refillEvery: limits.notifyRefill)))
+    }
+
+    package func answer(name: String, args: WireValue) async -> CallOutcome {
+        switch await result(name: name, args: args) {
+        case .success(let value): .value(value)
+        case .failure(let refusal): refusal.outcome
+        }
+    }
+
+    private func result(name: String, args: WireValue) async -> Result<WireValue, CallRefusal> {
+        guard take(\.calls) else { return .failure(.tooFast) }
+        guard await services.isOn() else { return .failure(.moduleOff) }
+        guard let needs = ModuleCall.permission(forName: name) else {
+            return .failure(.unknownCall)
+        }
+        if let permission = needs {
+            guard await services.has(permission) else { return .failure(.notAllowed) }
+        }
+        let call: ModuleCall
+        switch ModuleCall.parse(name: name, args: args, limits: limits) {
+        case .success(let parsed): call = parsed
+        case .failure(let refusal): return .failure(refusal)
+        }
+        if let bucket = Self.bucket(for: call), !take(bucket) { return .failure(.tooFast) }
+        let answer = await Self.serve(call, with: services)
+        guard case .success(let value) = answer else { return answer }
+        // storage.get gives back only what the module stored itself, so it skips the filter,
+        // which guards Bifrost's own data and a job's text (user decision, 2026-12-01).
+        if case .storageGet = call { return answer }
+        return .success(SecretFilter.filter(value, secrets: await services.secrets()))
+    }
+
+    // Starts the service in the same main-actor turn as a last isOn check, so a module that went
+    // off while its call waited can't start a job or anything else afterwards. A cancelled call
+    // stops here too: its run has ended, maybe before its ticket and so isOn have caught up, and
+    // the runtime waits for every call task before it finishes.
+    @MainActor
+    private static func serve(_ call: ModuleCall, with services: any ModuleServices) async
+        -> Result<WireValue, CallRefusal>
+    {
+        guard !Task.isCancelled, services.isOn() else { return .failure(.moduleOff) }
+        switch call {
+        case .storageGet(let key):
+            return .success(await services.storageGet(key))
+        case .storageSet(let key, let value):
+            return await services.storageSet(key, value).map { WireValue.null }
+        case .notify(let title, let body):
+            await services.notify(title: title, body: body)
+            return .success(.null)
+        case .sessionsList:
+            return .success(await sessionList(services.sessions()))
+        case .usageGet:
+            return .success(await services.usage()?.wire ?? .null)
+        case .serviceStatusGet:
+            return .success(.array(await services.serviceStatus().map(\.wire)))
+        case .job(let request):
+            return await services.job(request)
+        case .discuss(let request):
+            return await services.discuss(request).map { WireValue.null }
+        }
+    }
+
+    // The list measures each row as it goes, so it's built off the main actor, as a module can
+    // ask for it up to callsPerSecond times a second.
+    @concurrent
+    private static func sessionList(_ sessions: [SessionSummary]) async -> WireValue {
+        SessionSummary.list(sessions)
+    }
+
+    // Storage sets and notifications each have a cap of their own on top of the call cap.
+    private static func bucket(for call: ModuleCall) -> WritableKeyPath<Buckets, RateBucket>? {
+        switch call {
+        case .storageSet: \.sets
+        case .notify: \.notifications
+        case .storageGet, .sessionsList, .usageGet, .serviceStatusGet, .job, .discuss: nil
+        }
+    }
+
+    // Takes one from the bucket at the clock's time now. The time is read inside the lock, so
+    // the bucket sees its times in the order its calls take from it.
+    private func take(_ bucket: WritableKeyPath<Buckets, RateBucket>) -> Bool {
+        buckets.withLock { $0[keyPath: bucket].take(1, at: now()) }
+    }
+}

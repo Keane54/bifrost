@@ -1,0 +1,38 @@
+{
+  "framework": 1,
+  "id": "heimdall-demo",
+  "name": "Heimdall demo",
+  "panels": [{ "id": "main", "title": "Heimdall demo" }],
+  "permissions": [
+    {
+      "id": "notify",
+      "reason": "Shows a notification when you press Notify, so you can see how one looks."
+    },
+    {
+      "id": "read-sessions",
+      "reason": "Lists your sessions in the panel, to show what a module can read."
+    },
+    {
+      "id": "read-usage",
+      "reason": "Shows your plan usage beside the session list."
+    },
+    {
+      "id": "read-service-status",
+      "reason": "Shows the status of the services Bifrost checks."
+    },
+    {
+      "id": "llm-jobs",
+      "reason": "Runs the prompt you type as a short job and shows the answer."
+    },
+    {
+      "id": "llm-jobs-auto",
+      "reason": "Lets a job start as soon as you press Run job, without waiting for Refresh."
+    },
+    {
+      "id": "discuss",
+      "reason": "Suggests a session with two cards you can copy from."
+    }
+  ],
+  "suggests": { "model": "haiku", "dailyCap": 20 },
+  "version": "0.1.0"
+}

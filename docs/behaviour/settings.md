@@ -59,8 +59,9 @@ Settings has nine sections, shown as tabs in this order:
 | Modules | Developer mode, which loads a module from a folder while you build it (Bifrost Dev only) |
 | Updates | Automatic updates of Bifrost |
 
-Modules only has something to show in Bifrost Dev once its module host has been built. Any other
-build keeps the tab and shows "This section comes in a later build of Bifrost Dev." instead, so
+Modules only has something to show in Bifrost Dev once its module host has been built. A Bifrost
+Dev without the host says how to build it, and any other build keeps the tab and shows "This
+section comes in a later build of Bifrost Dev." instead, so
 every section is already where you'd expect it to be. This page covers General, Slash commands,
 Keys and Modules in full, and the other sections have their own pages: Reviews in
 `docs/behaviour/reviews.md` ("Settings > Reviews"), the Daily update in
@@ -378,9 +379,11 @@ section hangs off one switch that's off by default.
 The section only shows in a build that has the module host. `scripts/build-module-host.sh` builds
 it into `.build/module-host/bifrost-module-host` and signs it ad hoc, and Bifrost Dev finds it
 through the `BifrostModuleHost` key of `Config/Debug-Info.plist`, as long as that's an absolute
-path to a file it can run, not a link (`ModuleHostPath`). The Release app has no such key, and a
-Bifrost Dev whose host hasn't been built yet behaves the same way: the tab shows the later text,
-the search leaves it out, and Bifrost never opens or creates the list of modules described below.
+path to a file it can run, not a link (`ModuleHostPath`). The Release app has no such key, so the
+tab shows the later text. A Bifrost Dev whose host hasn't been built yet shows "This build has no
+module host. Run scripts/build-module-host.sh, then open Bifrost Dev again." instead. In both the
+search leaves the section out, and Bifrost never opens or creates the list of modules described
+below.
 
 With the host there, the section is one row:
 
@@ -407,6 +410,25 @@ With the host there, the section is one row:
   when the list opens, so a folder that moves while Bifrost runs shows on its row without a start.
   The folder text drops any character that could change how the row reads, such as a bidi
   control.
+- A row also shows the module's tier badge, "Standard", after its id. A module that asks for
+  permissions has an arrow at the left of its row, which opens it. A module that asks for nothing
+  has no arrow, as it has nothing to open.
+- An open row has a Permissions group with one switch for each permission the module asks for,
+  each with Bifrost's title for it and the author's reason under it. A switch reads On only while
+  the grant counts. Turning one off works at once, and the module's next call to it is refused with
+  `not-allowed`, a waiting job that needs it ends, and a Discuss request waiting on `discuss` goes.
+  Turning one back on shows its approval in Heimdall's panel (`docs/behaviour/modules.md`,
+  "Permissions and the approval"), so the switch only reads On once you've allowed it there. The
+  switch of "Run module jobs without waiting for you to press Refresh" is off, and can't be
+  changed, while the module's module jobs permission is off, as an Allow there would still leave
+  it off.
+- A module that asks for module jobs also has a Module jobs group, headed with how many it's
+  started today, such as "3 of 50 today". It has a Model pick, which is Default, Opus, Sonnet or
+  Haiku with the New session dialog's labels, and a Daily cap field that takes a whole number from
+  1 to 500 and ignores anything else. Until you change them, the model and the cap follow the
+  module's `suggests` as you last allowed it, then the standard 50 a day.
+- Remove also forgets what Bifrost kept for the module: its permissions, its job settings, its
+  storage and its job folder.
 
 Turning Developer mode off stops every module that was loaded from a folder and closes its panels,
 but Bifrost keeps the list of folders, so they come back when you turn it on again (user decision,
@@ -414,7 +436,8 @@ but Bifrost keeps the list of folders, so they come back when you turn it on aga
 
 Settings knows nothing about how modules run. The shell makes Heimdall's module hub with the window
 and hands the section its links (`ModulesLinks`, built by `Shell.moduleLinks`): whether there's a
-host, the rows, the folder picker and the load, Open, Reload and Remove, and the folder check. The
+host, the rows with their permissions and job settings, the folder picker and the load, Open,
+Reload and Remove, the switches, and the folder check. The
 shell also gives the hub Developer mode each time the settings change, and until the first time it
 does, a module panel restored at launch shows no notice, so it never says "isn't loaded" for a
 moment while the settings open. If Bifrost stops first, the hub counts Developer mode as off. A

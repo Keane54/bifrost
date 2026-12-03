@@ -20,6 +20,8 @@ package struct AlertNote: Sendable, Equatable {
         case reviews
         // A reminder of the Daily update. A click opens the Daily update panel.
         case dailyUpdate
+        // A notification from the module with this id. A click opens the module's first panel.
+        case module(id: String)
     }
 
     package var title: String
@@ -118,7 +120,7 @@ package protocol NotifierLog: Sendable {
 }
 
 // The log of the notifications in the unified log of macOS. The name of a source is a fixed text
-// of the app. A session ID and the detail of an error are private.
+// of the app. A session ID, a module's id and the detail of an error are private.
 package struct SystemNotifierLog: NotifierLog {
     private static let logger = Logger(bifrost: "alerts")
 
@@ -147,6 +149,9 @@ package struct SystemNotifierLog: NotifierLog {
             logger.info("Bifrost \(verb, privacy: .public) a notification for reviews.")
         case .dailyUpdate:
             logger.info("Bifrost \(verb, privacy: .public) a notification for daily update.")
+        case .module(let id):
+            logger.info(
+                "Bifrost \(verb, privacy: .public) a notification from \(id, privacy: .private).")
         }
     }
 }

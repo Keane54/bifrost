@@ -652,4 +652,75 @@ struct ActionRunnerTests {
         #expect(h.row(s1)?.state == .working)
         #expect(!h.runner.isRunning(s1))
     }
+
+    // startAndOpen hands on the short id as soon as claude --bg gives it, waits for the new row
+    // with its PID, then selects the row and opens its chat as a New session does, and gives the
+    // row id. The New session history keeps nothing of it.
+    @Test func startAndOpenSelectsAndOpensTheChat() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        h.calls.answerClaude { _ in startedOutput }
+        let spec = try NewSessionSpec.check(
+            cwd: "/p", name: "bifrost-test-n", model: .standard, permissionMode: nil,
+            prompt: "Look into it", worktree: false
+        ).get()
+        let launched = Recorder<String>()
+        let start = Task { try await h.runner.startAndOpen(spec) { launched.record($0) } }
+        await waitUntil { launched.values == ["4cb23c30"] }
+        #expect(launched.values == ["4cb23c30"])
+        #expect(h.selection.selectedId == nil)
+        #expect(!h.chatOpen(newId))
+        h.deps.lists.active = [Entry.running(s1), Entry.running(newId, pid: 5151)]
+        await h.deps.poll()
+        #expect(try await ended(start) == newId)
+        #expect(h.selection.selectedId == newId)
+        #expect(h.chatOpen(newId))
+        #expect(h.runner.history.recentDirs.isEmpty)
+        #expect(h.runner.starting.isEmpty)
+    }
+
+    // A startAndOpen that fails once claude --bg has ended well, after the launch or with a short
+    // id it couldn't read, may still bring a session up, so the error line says why the start
+    // failed. One refused before the launch leaves the error line to whoever asked.
+    @Test func aStartAndOpenThatFailsAfterItsLaunchShowsWhy() async throws {
+        let spec = try NewSessionSpec.check(
+            cwd: "/p", name: "bifrost-test-n", model: .standard, permissionMode: nil,
+            prompt: "Look into it", worktree: false
+        ).get()
+        func attempt(_ h: ActionsHarness) async -> ActionRefusal? {
+            let start = Task { () -> ActionRefusal? in
+                do throws(ActionRefusal) {
+                    _ = try await h.runner.startAndOpen(spec)
+                    return nil
+                } catch {
+                    return error
+                }
+            }
+            let end = TaskEnd(start)
+            // The wait for the row runs out on the manual clock.
+            await waitUntil {
+                if !end.ended { h.clock.advance(by: SessionActions.startTimeout) }
+                return end.ended
+            }
+            return await ended(start)
+        }
+
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        h.calls.answerClaude { _ in startedOutput }
+        let late = ActionRefusal.notStarted(shortId: "4cb23c30")
+        #expect(await attempt(h) == late)
+        #expect(h.runner.error == ActionRunner.startFailedText(name: "bifrost-test-n", late))
+        #expect(h.selection.selectedId == nil)
+        #expect(!h.chatOpen(newId))
+
+        let noId = try await ActionsHarness(active: [Entry.running(s1)])
+        noId.calls.answerClaude { _ in ExecResult(.exited(0), stdout: "started\n") }
+        #expect(await attempt(noId) == .startGaveNoId)
+        let noIdText = ActionRunner.startFailedText(name: "bifrost-test-n", .startGaveNoId)
+        #expect(noId.runner.error == noIdText)
+
+        let refused = try await ActionsHarness(active: [Entry.running(s1)])
+        refused.calls.answerClaude { _ in ExecResult(.exited(1), stderr: "boom") }
+        #expect(await attempt(refused) == .claudeReported("boom"))
+        #expect(refused.runner.error == nil)
+    }
 }

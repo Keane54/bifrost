@@ -55,6 +55,16 @@ private final class GatedCalls: CallRouter {
     }
 }
 
+// A router that records the name of each call and answers it with null.
+private struct RecordedCalls: CallRouter {
+    let calls = Recorder<String>()
+
+    func answer(name: String, args: WireValue) async -> CallOutcome {
+        calls.record(name)
+        return .value(.null)
+    }
+}
+
 // A router that answers every call with the same value.
 private struct FixedAnswer: CallRouter {
     let value: WireValue
@@ -65,7 +75,7 @@ private struct FixedAnswer: CallRouter {
 }
 
 private let helloLine =
-    #"{"protocol":1,"selfTest":{"fds":"closed","read":"denied","socket":"denied","#
+    #"{"protocol":2,"selfTest":{"fds":"closed","read":"denied","socket":"denied","#
     + #""spawn":"denied"},"type":"hello"}"#
 
 // A host made of the script alone, for a host that goes wrong before its hello.
@@ -91,8 +101,8 @@ private struct Rig {
     let runtime: ModuleRuntime
 
     init(
-        protocol version: Int = 1, selfTestPassed: Bool = true, sendsHello: Bool = true,
-        answersPings: Bool = true, afterCode: String = "",
+        protocol version: Int = HostReply.protocolVersion, selfTestPassed: Bool = true,
+        sendsHello: Bool = true, answersPings: Bool = true, afterCode: String = "",
         code: ModuleCode = moduleCode(Data("render()".utf8)), limits: ModuleLimits = .standard,
         router: any CallRouter = UnavailableCalls()
     ) throws {
@@ -184,10 +194,11 @@ struct ModuleRuntimeTests {
         }
     }
 
+    // A host from before signals says protocol 1, and it never gets the code.
     @Test func aHelloOfAnotherProtocolStopsBeforeTheCode() async throws {
-        let rig = try Rig(protocol: 0)
+        let rig = try Rig(protocol: 1)
         defer { rig.folder.remove() }
-        #expect(await ended(rig.start()) == .failedToStart(.protocolMismatch(0)))
+        #expect(await ended(rig.start()) == .failedToStart(.protocolMismatch(1)))
         #expect(try rig.fake.received() == [])
     }
 
@@ -378,6 +389,41 @@ struct ModuleRuntimeTests {
         }
     }
 
+    // The host checks a call's name and args with the same caps before it sends the line, so a
+    // call that fails them here means the host has gone wrong, and the router never sees it. One
+    // right at the caps still gets through, so an honest host never trips this.
+    @Test func aCallTheHostWouldNeverSendIsAFault() async throws {
+        func line(_ name: String, _ args: String) -> String {
+            #"{"args":\#(args),"id":1,"name":"\#(name)","type":"call"}"#
+        }
+        // Args that take this many bytes once encoded, as one string under "key".
+        func args(bytes: Int) -> String {
+            #"{"key":""# + String(repeating: "a", count: bytes - 10) + #""}"#
+        }
+        let cases = [
+            line(String(repeating: "n", count: 65), "{}"), line("", "{}"),
+            line("storage.get", "[1]"), line("storage.get", #""x""#),
+            line("storage.get", args(bytes: 33_000)),
+        ]
+        for (index, call) in cases.enumerated() {
+            let router = RecordedCalls()
+            let rig = try Rig(afterCode: FakeModuleHost.lines([call]), router: router)
+            defer { rig.folder.remove() }
+            #expect(await ended(rig.start()) == .protocolFault("bad-call"), "case \(index)")
+            #expect(router.calls.values == [], "case \(index)")
+        }
+        let router = RecordedCalls()
+        let name = String(repeating: "n", count: HostLimits.callNameCharacters)
+        let rig = try Rig(
+            afterCode: FakeModuleHost.lines([line(name, args(bytes: HostLimits.callArgsBytes))]),
+            router: router)
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { router.calls.values == [name] })
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
     @Test func aSecondHelloIsAFault() async throws {
         let rig = try Rig(afterCode: FakeModuleHost.lines([helloLine]))
         defer { rig.folder.remove() }
@@ -476,6 +522,42 @@ struct ModuleRuntimeTests {
         #expect(await ended(run) == .stopped)
     }
 
+    // A signal whose line the host would refuse, for its length or its depth, is dropped here
+    // like an event, as the line would end the host.
+    @Test func aSignalGoesOutAsItsLine() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        let long = WireValue.string(String(repeating: "a", count: 70_000))
+        var deep = WireValue.null
+        for _ in 0..<HostLimits.nesting { deep = .array([deep]) }
+        #expect(!rig.runtime.signal("refresh", value: long))
+        #expect(!rig.runtime.signal("refresh", value: deep))
+        #expect(rig.runtime.signal("refresh"))
+        let line = #"{"name":"refresh","type":"signal","value":null}"#
+        #expect(await waitUntil { rig.received(line) })
+        #expect(try rig.fake.received().filter { $0.contains(#""type":"signal""#) } == [line])
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+        #expect(!rig.runtime.signal("refresh"))
+    }
+
+    // A signal can't go ahead of the code line, so it's refused until the code has gone, here
+    // for a host that never says hello.
+    @Test func aSignalBeforeTheCodeIsRefused() async throws {
+        let rig = try Rig(sendsHello: false)
+        defer { rig.folder.remove() }
+        #expect(!rig.runtime.signal("refresh"))
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.started })
+        #expect(!rig.runtime.signal("refresh"))
+        #expect(await rig.clock.waitForSleepers(1))
+        rig.clock.advance(by: .seconds(5))
+        #expect(await ended(run) == .failedToStart(.noHello))
+        #expect(try rig.fake.received() == [])
+    }
+
     // A broken host can send a log line as long as a whole line, and only the host's own cap of
     // it reaches the log, cut between two scalars.
     @Test func aLogLineIsCutAtTheHostCap() async throws {
@@ -555,7 +637,8 @@ struct ModuleRuntimeTests {
         #expect(await ended(run) == .stopped)
     }
 
-    // A count still waiting when the run ends goes to the log then, ahead of the stderr tail.
+    // A count still waiting when the run ends goes to the log then, ahead of the line that says
+    // how the run ended and the stderr tail.
     @Test func aRunThatEndsWritesItsDroppedCount() async throws {
         let lines = (1...500).map { FakeModuleHost.logLine("line \($0)") }
         let rig = try Rig(
@@ -563,16 +646,19 @@ struct ModuleRuntimeTests {
                 + FakeModuleHost.crash(signal: SIGSEGV, stderr: "boom\n"))
         defer { rig.folder.remove() }
         #expect(await ended(rig.start()) == .crashed(.signalled(SIGSEGV)))
-        #expect(rig.log.values.count == 102)
+        #expect(rig.log.values.count == 103)
         let dropped = "Dropped 400 log lines because the module sent them too fast."
-        #expect(rig.log.values.suffix(2) == [dropped, "Host stderr:\nboom"])
+        #expect(
+            rig.log.values.suffix(3)
+                == [dropped, "Stopped unexpectedly with signal 11.", "Host stderr:\nboom"])
     }
 
     // MARK: How a run ends
 
     // A refused batch, a broken protocol and a start that never got going each say why in the
     // log, with the code, so whoever wrote the module can find what went wrong. A name the module
-    // sent reaches it cleaned and cut to 64 scalars.
+    // sent reaches it cleaned and cut to 64 scalars. Only a stop, the module ending well, says
+    // nothing.
     @Test func anEndLogsWhy() async throws {
         let long = "Bad\u{202E}" + String(repeating: "x", count: 300)
         let cut = "Bad" + String(repeating: "x", count: 61)
@@ -608,8 +694,9 @@ struct ModuleRuntimeTests {
         #expect(
             RuntimeEnd.failedToStart(.selfTest(probes)).logLine
                 == "Couldn't start: self-test fds=closed read=allowed socket=denied spawn=denied.")
-        for quiet in [RuntimeEnd.stopped, .crashed(.exited(1)), .overMemory(1), .hung] {
-            #expect(quiet.logLine == nil)
+        #expect(RuntimeEnd.stopped.logLine == nil)
+        for end in [RuntimeEnd.crashed(.exited(1)), .overMemory(1), .hung] {
+            #expect(end.logLine != nil, "\(end)")
         }
     }
 
@@ -690,6 +777,32 @@ struct ModuleRuntimeTests {
         #expect(await ended(run) == .stopped)
         #expect(rig.runtime.pid == nil)
         #expect(isGone(pid))
+    }
+
+    // The hub pauses a module whose panels can't keep up, from outside the run.
+    @Test func pauseEndsTheRunPaused() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        let pid = try #require(rig.runtime.pid)
+        rig.runtime.pause(.screenBacklog)
+        #expect(await ended(run) == .paused(.screenBacklog))
+        #expect(isGone(pid))
+        #expect(
+            rig.log.values == ["Paused because Bifrost refused a change it sent: screen-backlog."])
+    }
+
+    // A pause that lands before the run gets to the spawn ends it there, and it's logged the
+    // same as one that lands later.
+    @Test func aPauseBeforeTheHostStartsIsLogged() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        rig.runtime.pause(.screenBacklog)
+        #expect(await ended(rig.start()) == .paused(.screenBacklog))
+        #expect(!rig.fake.started)
+        #expect(
+            rig.log.values == ["Paused because Bifrost refused a change it sent: screen-backlog."])
     }
 
     // Task 11 stops every module at once from the main actor, with no wait for the actors.

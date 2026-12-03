@@ -226,9 +226,13 @@ final class HostProcess {
     }
 
     // The first log line whose text matches, whether it has been read already or comes by the
-    // deadline.
-    func log(by deadline: ContinuousClock.Instant, where matches: (String) -> Bool) -> HostLine? {
-        var checked = 0
+    // deadline. With after, the search starts at that place in logs, so a check can leave out the
+    // lines read before it sent anything.
+    func log(
+        by deadline: ContinuousClock.Instant, after start: Int = 0,
+        where matches: (String) -> Bool
+    ) -> HostLine? {
+        var checked = start
         while true {
             if let line = logs[checked...].first(where: { matches($0.logText) }) { return line }
             checked = logs.count

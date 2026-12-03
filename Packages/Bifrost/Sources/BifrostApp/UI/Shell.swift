@@ -117,8 +117,11 @@ import Heimdall
 // which apply(_:) hands it on each change of the settings, and which it hears is off if the
 // services stop before the settings open. Settings > Modules reaches the hub
 // through its links (moduleLinks()), Load from folder… asks for the folder with the system's
-// picker on the window, and the hosts' log lines reach the Event log in order. detach() kills
-// every host, so closing the shell never leaves a module process behind.
+// picker on the window, and the hosts' log lines reach the Event log in order. A build with the
+// host also gets Heimdall's core, which answers the modules' calls through the shell's links
+// (ShellHeimdall.swift), and Heimdall's own panel, where the user allows what a module asks for
+// and starts the sessions it suggests. detach() kills every host and ends every module job, so
+// closing the shell never leaves a module process behind.
 //
 // Dictation: the chats share the dictation service of the services. The dictation key is the key of
 // the settings (Off gives none). Each chat that listens gives its voice level to the canvas, which
@@ -168,10 +171,17 @@ public final class Shell {
         // The module host that runs a module loaded from a folder, or nil in a build that has
         // none (ModuleHostPath), where Settings > Modules keeps its later text.
         let moduleHost: String?
+        // True in a Bifrost Dev build whose host hasn't been built, where Settings > Modules says
+        // how to build it.
+        let moduleHostMissing: Bool
+        // The per-user temporary folder, which holds the module job folders, so they're outside
+        // any git work tree and their path has no user name in it.
+        let temporaryFolder: URL
 
         public init(
             title: String, testHome: Bool, headless: Bool, debugBuild: Bool,
-            environment: [String: String] = [:], moduleHost: String? = nil
+            environment: [String: String] = [:], moduleHost: String? = nil,
+            moduleHostMissing: Bool = false, temporaryFolder: URL
         ) {
             self.title = title
             self.testHome = testHome
@@ -179,6 +189,8 @@ public final class Shell {
             self.debugBuild = debugBuild
             self.environment = environment
             self.moduleHost = moduleHost
+            self.moduleHostMissing = moduleHostMissing
+            self.temporaryFolder = temporaryFolder
         }
     }
 
@@ -219,6 +231,11 @@ public final class Shell {
     let releaseNotes: ReleaseNotesHost
     // The modules loaded from a folder in Developer mode, and the bodies of their panels.
     let modules: ModuleHub
+    // Heimdall's own panel, and what its core reaches in the app (ShellHeimdall.swift). Only a
+    // build with the module host has the panel.
+    let heimdall: HeimdallPanels?
+    let heimdallLinks: HeimdallLinks
+    private let moduleHostMissing: Bool
     // The body of the Settings panel. It gets its model when the settings store opens.
     let settingsPanels = SettingsPanels()
     // The dialogs of the window, in their layer over the canvas, or over the Fixed layout's
@@ -402,6 +419,19 @@ public final class Shell {
         weak var shellWindow: NSWindow?
         let (moduleLines, moduleLog) = AsyncStream.makeStream(
             of: String.self, bufferingPolicy: .bufferingNewest(256))
+        // Heimdall's core and its stores exist only in a build with the host. Its log lines,
+        // module jobs' included, go to the Event log with the hosts' lines.
+        let shellRef = ShellRef()
+        let heimdallLinks = Self.heimdallLinks(services: services, layout: layout, shell: shellRef)
+        self.heimdallLinks = heimdallLinks
+        moduleHostMissing = start.moduleHostMissing
+        let core = start.moduleHost.map { _ in
+            HeimdallCore(
+                supportFolder: services.supportFolder,
+                jobsRoot: Self.jobsRoot(
+                    support: services.supportFolder, temporary: start.temporaryFolder),
+                links: heimdallLinks, clock: services.clock, log: { moduleLog.yield($0) })
+        }
         let modules = ModuleHub(
             config: ModuleHubConfig(
                 hostPath: start.moduleHost, storeFolder: services.supportFolder),
@@ -410,17 +440,33 @@ public final class Shell {
             },
             open: { [layout] in layout.apply(.open($0)) },
             close: { [layout] in layout.apply(.close($0)) }, clock: services.clock,
-            ticker: DisplayLinkTicker(window: { shellWindow }), log: { moduleLog.yield($0) })
+            ticker: DisplayLinkTicker(window: { shellWindow }), log: { moduleLog.yield($0) },
+            core: core)
         self.modules = modules
-        let modulePanels = ModulePanels(
-            hub: modules,
-            style: { PanelStyle(metrics: metrics(), transparency: look.panelTransparency) })
+        let style = { @MainActor in
+            PanelStyle(metrics: metrics(), transparency: look.panelTransparency)
+        }
+        let modulePanels = ModulePanels(hub: modules, style: style)
+        // A Discuss request's folder comes from the same picker as the New session dialog's.
+        let home = services.home.path(percentEncoded: false)
+        let heimdall = core.map { core in
+            HeimdallPanels(
+                desk: core.desk, style: style,
+                chooseFolder: {
+                    await DialogHost.chooseFolder(shellWindow, nil).map {
+                        URL(filePath: $0, directoryHint: .isDirectory)
+                    }
+                }, home: home)
+        }
+        self.heimdall = heimdall
+        var parts: [any PanelBodiesPart] = [
+            chats, overviewPanels, OverviewSettingsPanels(model: overviews, look: look),
+            settingsPanels, eventLog, usageHUD, showInfo, watchlist, reviews, reviews.trust,
+            serviceStatus, dailyUpdate.panels, performance.panels, modulePanels,
+        ]
+        if let heimdall { parts.append(heimdall) }
         bodies = PanelBodiesHub(
-            parts: [
-                chats, overviewPanels, OverviewSettingsPanels(model: overviews, look: look),
-                settingsPanels, eventLog, usageHUD, showInfo, watchlist, reviews, reviews.trust,
-                serviceStatus, dailyUpdate.panels, performance.panels, modulePanels,
-            ], look: look,
+            parts: parts, look: look,
             rows: { [weak services] in services?.sessions.rows ?? [] },
             waiting: [.selectedItem])
         canvas = CanvasView(
@@ -487,6 +533,7 @@ public final class Shell {
         moduleLogFollow = Task {
             for await line in moduleLines { events.line(line) }
         }
+        shellRef.shell = self
         wire()
         // The canvas has its size, so the start layout applies to the bounds of the area.
         layout.applyStartLayout(uiStore.state.current)
@@ -620,8 +667,10 @@ public final class Shell {
     // comes after done. The closes of Reviews and of the Daily update start at once, so a slow
     // step before them cannot use their time. The edit of the settings by Reviews comes before
     // the wait for the settings writes. The save of the periods is the last one when the other
-    // waits end, so a change during those waits is in it too.
+    // waits end, so a change during those waits is in it too. The modules stop first, hosts and
+    // jobs alike, so nothing a module does after the waits start is left out of the last saves.
     public func quit(_ done: @escaping @MainActor () -> Void) {
+        modules.stopAll()
         let bounds = window.isOpen ? window.normalBounds : nil
         let settings = services.settings
         let reviews = services.reviews?.closeForQuit()
@@ -642,8 +691,8 @@ public final class Shell {
     // The last step of a quit: each chat stops its dictation and detaches (SIGHUP to each attach
     // child only), the dictation service stops, the live model reads and changes nothing more,
     // the tasks of the action runner that did not end get a cancel, the Daily update and the
-    // Performance monitor stop, and every module host is killed, so no module process outlives
-    // Bifrost.
+    // Performance monitor stop, and every module host is killed and every module job ends, so no
+    // module process outlives Bifrost.
     public func detach() {
         windowOpen = false
         chats.detachAll()
@@ -968,6 +1017,25 @@ public final class Shell {
         }
     }
 
+    // A module's notification goes straight to the notifier while Settings has Notifications on,
+    // and shows also while the window has the focus, as the usage notification does. A click
+    // shows the window and opens the module's first panel if it's still loaded, and a refusal
+    // gives the Event log its one line.
+    func notifyModule(_ id: String, title: String, body: String) {
+        guard services.settings?.settings.notifications == true else { return }
+        services.notifier.show(
+            AlertNote(title: title, body: body, source: .module(id: id)),
+            onClick: { [weak self] _ in self?.moduleNotificationClicked(id) },
+            onFailed: { [weak self] in self?.services.notificationRefused() })
+    }
+
+    private func moduleNotificationClicked(_ id: String) {
+        showForAlert()
+        let module = modules.devModules.first { $0.manifest.id == id }
+        guard let panel = module?.manifest.panels.first else { return }
+        layout.apply(.open(.module(id: id, panel: panel.id)))
+    }
+
     // True when the window has the focus. A headless window counts as focused, so the background
     // moves.
     private var windowFocused: Bool {
@@ -1100,14 +1168,19 @@ public final class Shell {
             modules: moduleLinks())
     }
 
-    // The links of Settings > Modules to the module hub. The rows read the hub's observed list
-    // and problems, so the section follows each load, reload and removal. Each folder loses any
-    // character that could change how the row reads, then shows the home as "~".
+    // The links of Settings > Modules to the module hub and Heimdall's core. The rows read the
+    // hub's observed list and problems and the core's observed records, so the section follows
+    // each load, reload and removal and each grant, model, cap and job. Each folder loses any
+    // character that could change how the row reads, then shows the home as "~". A switch turned
+    // off takes the permission away at once, and one turned on asks in Heimdall's panel first, so
+    // it only shows On once the user has allowed it there.
     private func moduleLinks() -> ModulesLinks {
         let modules = modules
+        let core = modules.core
         let home = services.home.path(percentEncoded: false)
+        let hostMissing = moduleHostMissing
         return ModulesLinks(
-            available: { modules.isAvailable },
+            available: { modules.isAvailable }, hostMissing: { hostMissing },
             rows: {
                 modules.devModules.map { module in
                     let id = module.manifest.id
@@ -1115,7 +1188,9 @@ public final class Shell {
                         id: id, name: module.manifest.name,
                         folder: ModulesRows.shortFolder(
                             withoutHiddenCharacters(module.folder), home: home),
-                        problem: modules.problem(of: id)?.text)
+                        problem: modules.problem(of: id)?.text, tier: module.manifest.tier.badge,
+                        permissions: Self.permissionRows(module, core: core),
+                        jobs: Self.jobsRow(module, core: core))
                 }
             },
             load: { [weak self] in
@@ -1123,7 +1198,13 @@ public final class Shell {
                 return await modules.load(folder: folder).map { .refused($0.text) } ?? .loaded
             },
             open: { modules.openPanels(of: $0) }, reload: { await modules.reload($0)?.text },
-            remove: { modules.remove($0) }, checkFolders: { await modules.checkFolders() })
+            remove: { modules.remove($0) }, checkFolders: { await modules.checkFolders() },
+            setPermission: { id, permission, on in
+                guard let permission = ModulePermission(rawValue: permission) else { return }
+                core?.setPermission(permission, on: on, module: id)
+            },
+            setModel: { core?.setModel($1, module: $0) },
+            setDailyCap: { core?.setDailyCap($1, module: $0) })
     }
 
     // The system's folder picker, as a sheet on the window, for Load from folder…. nil when the

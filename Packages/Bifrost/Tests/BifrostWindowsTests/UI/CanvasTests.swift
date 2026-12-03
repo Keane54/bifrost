@@ -952,10 +952,11 @@ private func rowPoint(_ table: NSTableView, row: Int) -> NSPoint {
     return NSPoint(x: rect.minX + 40, y: rect.midY)
 }
 
-// The text of a tab, as its view shows it.
+// The text of a tab, as its view shows it. The label sits in the view that clips it.
 @MainActor
 private func tabText(_ tab: NSView) -> NSAttributedString? {
-    tab.subviews.compactMap { $0 as? NSTextField }.first?.attributedStringValue
+    tab.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }.first?
+        .attributedStringValue
 }
 
 // The two inner control points of a timing function.

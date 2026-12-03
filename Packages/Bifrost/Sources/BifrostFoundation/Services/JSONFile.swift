@@ -55,6 +55,11 @@ package struct WriteSteps: Sendable {
     }
 }
 
+// The two text forms of a store file (JSONFile.encode).
+package enum JSONForm: Sendable {
+    case pretty, compact
+}
+
 // The JSON files of the stores. Each function is synchronous. The callers run them in
 // @concurrent functions, so the file work does not run on the main actor.
 package enum JSONFile {
@@ -132,11 +137,19 @@ package enum JSONFile {
     }
 
     // The text form of the stores: two spaces of indent, sorted keys, "/" not escaped, and a
-    // newline at the end.
-    package static func encode(_ value: some Encodable) throws -> Data {
+    // newline at the end. The compact form has the same keys and escapes with no space or line
+    // break at all, for a file whose size has a cap, so the bytes on disk are the bytes the cap
+    // counts.
+    package static func encode(_ value: some Encodable, form: JSONForm = .pretty) throws -> Data {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(value) + Data("\n".utf8)
+        switch form {
+        case .pretty:
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            return try encoder.encode(value) + Data("\n".utf8)
+        case .compact:
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            return try encoder.encode(value)
+        }
     }
 
     // The bytes of the compact JSON (no spaces, "/" not escaped) of a text in the form of encode.

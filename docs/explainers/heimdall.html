@@ -112,6 +112,10 @@ everything the module asks for before it reaches the screen, and hands your clic
     <li><a href="#screen">The screen path</a></li>
     <li><a href="#events">Events and text fields</a></li>
     <li><a href="#wrong">When a module goes wrong</a></li>
+    <li><a href="#calls">Calls and permissions</a></li>
+    <li><a href="#jobs">Module jobs</a></li>
+    <li><a href="#desk">Heimdall's panel</a></li>
+    <li><a href="#secrets">The secret filter</a></li>
     <li><a href="#developer">Developer mode</a></li>
     <li><a href="#code-map">Where the code lives</a></li>
     <li><a href="#glossary">Glossary</a></li>
@@ -196,8 +200,8 @@ signals.</p>
   <text x="614" y="146">3. self-test: other fds, a file read,</text>
   <text x="634" y="166">a TCP connect and a process start</text>
   <line class="ln" x1="780" y1="208" x2="204" y2="208"/>
-  <text x="300" y="200" class="m">{"protocol":1,"selfTest":{...},"type":"hello"}</text>
-  <text x="214" y="228" class="d">within 5 s, protocol 1, every probe refused, or the module never runs</text>
+  <text x="300" y="200" class="m">{"protocol":2,"selfTest":{...},"type":"hello"}</text>
+  <text x="214" y="228" class="d">within 5 s, protocol 2, every probe refused, or the module never runs</text>
   <line class="ln" x1="200" y1="256" x2="776" y2="256"/>
   <text x="250" y="248" class="m">{"locale":"en-GB","source":"...","timeZone":"...","type":"code"}</text>
   <rect class="nt" x="600" y="270" width="360" height="62" rx="4"/>
@@ -206,7 +210,7 @@ signals.</p>
   <line class="ln gr" x1="780" y1="352" x2="204" y2="352"/>
   <text x="300" y="344" class="m">{"ops":[...],"type":"batch"}  log  call  pong</text>
   <line class="ln cy" x1="200" y1="378" x2="776" y2="378"/>
-  <text x="300" y="372" class="m">ping  event  result</text>
+  <text x="300" y="372" class="m">ping  event  signal  result</text>
 </svg>
 </div>
 <p class="cap">The host keeps to this order: the JIT and WebAssembly go off before anything starts
@@ -223,7 +227,8 @@ still says hello with the real outcomes, so Bifrost knows which probe got throug
   <div class="card go"><h3>The globals</h3><p>The module gets <code>setTimeout</code>,
   <code>clearTimeout</code>, <code>queueMicrotask</code>, a <code>console</code> that sends log lines,
   <code>__bifrostSend</code> for its screen changes and <code>__bifrostCall</code> for calls to Bifrost, which
-  every call answers with <code>not-available-yet</code> for now. There's no <code>fetch</code>, no
+  Heimdall's router answers (<a class="g" href="#calls">below</a>), and <code>__bifrostOnSignal</code>, the hook
+  it sets to hear a <code>refresh</code> signal. There's no <code>fetch</code>, no
   <code>WebSocket</code>, no workers, no WebAssembly, no module loader and no Node globals.</p></div>
   <div class="card win"><h3>The host always ends</h3><p>The host reads stdin on a thread of its own and
   queues each line for the module, up to 1,024 of them, so it never waits on the JavaScript. When Bifrost closes
@@ -434,6 +439,110 @@ Settings &gt; Modules." for a panel whose module isn't in the list or while Deve
 couldn't find this module's folder." when a start finds the folder gone. <code>docs/behaviour/modules.md</code>
 has every cap.</p>
 
+<h2 id="calls">Calls and permissions</h2>
+<p class="lead">A module reaches Bifrost only through calls, and every call goes through one router that's bound
+to that module. Storage and the module's own panels need no permission. Everything else needs one the manifest
+asked for, with a reason, and you allowed.</p>
+
+<div class="fig"><svg viewBox="0 0 960 120" role="img" aria-label="The router checks each call in seven steps">
+  <rect class="node" x="14" y="30" width="118" height="58" rx="4"/><text x="28" y="54" class="h">1 Call cap</text><text x="28" y="74" class="d">100 a second</text>
+  <rect class="node" x="144" y="30" width="118" height="58" rx="4"/><text x="158" y="54" class="h">2 Module on</text><text x="158" y="74" class="d">listed, this run</text>
+  <rect class="node" x="274" y="30" width="118" height="58" rx="4"/><text x="288" y="54" class="h">3 Known call</text><text x="288" y="74" class="d">unknown-call</text>
+  <rect class="node" x="404" y="30" width="118" height="58" rx="4"/><text x="418" y="54" class="h">4 Allowed</text><text x="418" y="74" class="d">not-allowed</text>
+  <rect class="node" x="534" y="30" width="118" height="58" rx="4"/><text x="548" y="54" class="h">5 Args</text><text x="548" y="74" class="d">bad-input</text>
+  <rect class="node" x="664" y="30" width="118" height="58" rx="4"/><text x="678" y="54" class="h">6 Set cap</text><text x="678" y="74" class="d">too-fast</text>
+  <rect class="node" x="794" y="30" width="150" height="58" rx="4"/><text x="808" y="54" class="h">7 Service, filter</text><text x="808" y="74" class="d">answer masked</text>
+  <line class="ln" x1="132" y1="59" x2="144" y2="59"/><line class="ln" x1="262" y1="59" x2="274" y2="59"/>
+  <line class="ln" x1="392" y1="59" x2="404" y2="59"/><line class="ln" x1="522" y1="59" x2="534" y2="59"/>
+  <line class="ln" x1="652" y1="59" x2="664" y2="59"/><line class="ln" x1="782" y1="59" x2="794" y2="59"/>
+</svg></div>
+<p class="cap">The order is cheapest first, so a flood of anything costs one check. The first step to fail ends the
+call with its code, and nothing past it runs. A call's module comes from the run that received it, never from
+the args.</p>
+
+<div class="grid2">
+  <div class="card go"><h3>The calls</h3><p><code>storage.get</code> and <code>storage.set</code> need nothing.
+  <code>notify</code>, <code>sessions.list</code>, <code>usage.get</code>, <code>serviceStatus.get</code>,
+  <code>llm.job</code> and <code>discuss.request</code> each need the permission of the same kind. Each has its own
+  args, and one key more than it takes is <code>bad-input</code>. Everything Bifrost gives a module is data it
+  already shows you, never a handle to anything.</p></div>
+  <div class="card go"><h3>Permissions and grants</h3><p>A <a class="g" href="#g-grant">grant</a> counts only
+  while the manifest still asks for the permission, you allowed it and you haven't turned it off, and
+  <code>llm-jobs-auto</code> also needs <code>llm-jobs</code>. A permission you turned off stays off through
+  Reloads. Heimdall reads the grant again in the same step as each side effect, so a switch turned off while a call
+  waits lets nothing through.</p></div>
+  <div class="card win"><h3>The approval</h3><p>Load, a Reload that asks for more and a switch turned back on each
+  show an approval in Heimdall's panel, with the permissions, the author's reasons and the list of what a module can
+  never do. "Don't allow" at a Load means the module doesn't load, and at a Reload it keeps the old version. A
+  module that asks for nothing doesn't need one.</p></div>
+  <div class="card hit"><h3>Refusals are codes</h3><p>A refused call rejects with a stable code, such as
+  <code>not-allowed</code>, <code>too-fast</code> or <code>storage-full</code>, and a message for whoever reads the
+  console. The host's own refusals, such as <code>too-many-calls</code>, come before Heimdall hears of the call.
+  The full list is in <code>docs/behaviour/modules.md</code>.</p></div>
+</div>
+
+<h3 style="margin-top:22px">Signals</h3>
+<p>One line goes the other way besides events: <code>{"name":"refresh","type":"signal","value":null}</code>. The title
+bar's Refresh sends it, the host hands it to <code>__bifrostOnSignal</code>, and a module reads its data again. It
+also lets the module's waiting jobs start. A host that still speaks protocol 1 fails to start and says
+<code>protocol 1</code> in the log, as it would otherwise exit on the new line.</p>
+
+<h2 id="jobs">Module jobs</h2>
+<p class="lead">A <a class="g" href="#g-job">module job</a> sends a short text to the Claude Code CLI that Bifrost
+already found and gives the answer back, so a module can summarise or sort without any key of its own. It's
+built so that the text is all it can use.</p>
+<div class="grid2">
+  <div class="card go"><h3>What the job can use</h3><p>The CLI runs in print mode and safe mode, with no saved
+  session, no slash commands, no tools, no MCP servers, no settings files, no CLAUDE.md, no git details, no hooks,
+  memory or skill commands, every file read denied and a permission mode that turns down anything it would ask
+  about. <code>@path</code> mentions are switched off too, so the prompt can't make it read a file. The prompt and
+  the input are masked first and the answer is masked on the way back.</p></div>
+  <div class="card go"><h3>When it runs</h3><p>It needs <code>llm-jobs</code> and room under the day's cap, then
+  waits for Refresh unless the module has <code>llm-jobs-auto</code>, then for a place: one job for each module
+  and two in all. A free place goes to the module that started a job longest ago. A job waits at most 10 minutes
+  and runs at most 2.</p></div>
+  <div class="card win"><h3>Where it runs</h3><p>In an empty folder of its own under the temporary folder, outside
+  any git work tree, which is emptied before and after the run, when Bifrost starts and when the module's removed.
+  Nothing it writes outlives it, and no transcript or memory lands in the CLI's own folder.</p></div>
+  <div class="card hit"><h3>When it ends</h3><p>When its module's last panel closes, when you turn off
+  <code>llm-jobs</code>, when the module's removed, when Developer mode goes off and when Bifrost quits. The CLI
+  process goes with it. The Event log says "A module job failed" with the first line of what went wrong, and the
+  module only gets <code>job-failed</code>.</p></div>
+</div>
+
+<h2 id="desk">Heimdall's panel</h2>
+<p class="lead">Heimdall has one panel of its own, where everything that needs you is asked, and a module can't
+draw in it. A <a class="g" href="#g-desk">desk</a> behind it keeps the queue.</p>
+<div class="grid2">
+  <div class="card go"><h3>One item at a time</h3><p>An approval or a Discuss request shows, and the rest wait in
+  order. The panel opens when the first item comes and closes when the last has been answered. Closing it yourself
+  answers every approval No and cancels a request.</p></div>
+  <div class="card win"><h3>Discuss</h3><p>A module can suggest a session with a title and up to eight cards. You see
+  them in a dashed box marked as the module's, and none of it goes to the session. Only the prompt you write does,
+  in a folder you choose, and a folder that holds module data or a module's own files is refused. The call answers <code>null</code> at
+  once, so the module never hears what you did.</p></div>
+  <div class="card go"><h3>Its own look</h3><p>The frame has a purple top line and border whenever the panel is
+  the active tab, and a purple glow while it's on top. Every text a module wrote is clipped to its frame, and the
+  module's id and folder sit under each heading, so a module can't pass itself off as Bifrost or another
+  module.</p></div>
+  <div class="card hit"><h3>The DiscussButton</h3><p>The building block builds its request from its own title and
+  cards and hands it to Heimdall, never through the module, so a module can't fake a press. It's off while the
+  module shows a notice or has lost <code>discuss</code>.</p></div>
+</div>
+
+<h2 id="secrets">The secret filter</h2>
+<p class="lead">Everything Bifrost hands a module, apart from the module's own storage, goes through the token mask on
+the way out, and so does everything that leaves through a job.</p>
+<div class="grid2">
+  <div class="card go"><h3>What it hides</h3><p>Tokens of the known shapes (GitHub, Anthropic, AWS, Slack, web tokens
+  and private key blocks), Bearer values, and any literal secret Bifrost knows. Each becomes <code>***</code>. It reads the text
+  without the characters that show nothing and replaces the whole span, so a zero-width character in the middle of
+  a token can't split it.</p></div>
+  <div class="card win"><h3>What it doesn't</h3><p>Text you type into a module's own field. A field exists to hand its
+  text to the module, a filter there would break modules that need it, and it wouldn't stop a module that simply
+  asks for a token. Check this again when a module gets a new way out, such as the network.</p></div>
+</div>
+
 <h2 id="developer">Developer mode</h2>
 <p class="lead">For now a module can only come from a folder on your own Mac while you build it, in Bifrost Dev,
 behind <a class="g" href="#g-devmode">Developer mode</a> in Settings &gt; Modules, which is off by default.</p>
@@ -442,7 +551,8 @@ behind <a class="g" href="#g-devmode">Developer mode</a> in Settings &gt; Module
   <code>module.js</code> from one open folder, with a cap on each, checks the manifest and that the code is
   UTF-8 and not empty, and records the code's SHA-256. Nothing in the folder ever runs inside Bifrost. The list
   of loaded modules lives in <code>Modules/dev-modules.json</code>, and every start checks the code against the
-  recorded hash again, so a rebuilt module needs a Reload.</p></div>
+  recorded hash again, so a rebuilt module needs a Reload. A module that asks for permissions shows its
+  approval before it joins the list, and one that asks for nothing starts at once.</p></div>
   <div class="card go"><h3>On and off</h3><p>Turning Developer mode off stops every module and closes its
   panels, but keeps the list, so the modules come back when it's turned on again. A module runs while any of its
   panels is open and stops when the last one closes, and Bifrost kills every host as it quits, once its last
@@ -468,6 +578,17 @@ protocol and the caps on it, as the test sandbox can't start a host of its own.<
   <code>ProcessChannel.swift</code></td></tr>
   <tr><td>The runtime</td><td><code>Heimdall/Services/ModuleRuntime.swift</code>, <code>Watchdog.swift</code>,
   <code>ScreenRelay.swift</code>, <code>CallRouter.swift</code>, <code>ModuleCode.swift</code></td></tr>
+  <tr><td>Calls, grants and storage</td><td><code>Heimdall/Services/HeimdallRouter.swift</code>,
+  <code>HeimdallCore.swift</code>, <code>ModuleStorage.swift</code>, <code>HeimdallStore.swift</code> and
+  <code>Heimdall/Model/ModuleCall.swift</code>, <code>CallRefusal.swift</code>, <code>CallLimits.swift</code>,
+  <code>Permissions.swift</code>, <code>ModuleGrants.swift</code></td></tr>
+  <tr><td>Module jobs</td><td><code>Heimdall/Services/ModuleJobs.swift</code>, <code>JobRun.swift</code> and
+  <code>Heimdall/Model/JobArgs.swift</code></td></tr>
+  <tr><td>Heimdall's panel</td><td><code>Heimdall/Services/HeimdallDesk.swift</code>,
+  <code>DiscussFolders.swift</code> and <code>Heimdall/UI/HeimdallPanelView.swift</code>,
+  <code>ApprovalView.swift</code>, <code>DiscussView.swift</code>, <code>Blocks/DiscussBlock.swift</code></td></tr>
+  <tr><td>The secret filter</td><td><code>Heimdall/Model/SecretFilter.swift</code> and
+  <code>BifrostFoundation/Model/TokenMask.swift</code></td></tr>
   <tr><td>The rules</td><td><code>Heimdall/Model/ShadowTree.swift</code>, <code>ScreenOp.swift</code>,
   <code>Blocks.swift</code>, <code>ModuleLimits.swift</code>, <code>RateBucket.swift</code>,
   <code>FieldValueRule.swift</code>, <code>FieldText.swift</code>, <code>ModuleManifest.swift</code>,
@@ -478,7 +599,7 @@ protocol and the caps on it, as the test sandbox can't start a host of its own.<
   <tr><td>Loading and the list</td><td><code>Heimdall/Services/DevFolder.swift</code>,
   <code>DevModuleStore.swift</code>, <code>Heimdall/UI/ModuleHub.swift</code></td></tr>
   <tr><td>The wiring</td><td><code>BifrostApp/UI/Shell.swift</code>,
-  <code>BifrostApp/Services/ModuleHostPath.swift</code>,
+  <code>BifrostApp/UI/ShellHeimdall.swift</code>, <code>BifrostApp/Services/ModuleHostPath.swift</code>,
   <code>BifrostSettings/UI/ModulesSection.swift</code></td></tr>
   <tr><td>The check app and the test module</td><td><code>tools/module-host-check</code>,
   <code>scripts/module-host-check/build.sh</code></td></tr>
@@ -501,18 +622,24 @@ protocol and the caps on it, as the test sandbox can't start a host of its own.<
   <dt id="g-block">Building block</dt><dd>One of the kinds of node Bifrost can draw for a module, such as
   <code>Card</code>, <code>Button</code> or <code>TextField</code>, each with its own props and its own
   view.</dd>
+  <dt id="g-desk">Desk</dt><dd><code>HeimdallDesk</code>, the queue behind Heimdall's panel. It holds the approvals
+  and the Discuss request that wait for you and shows one at a time.</dd>
   <dt id="g-devmode">Developer mode</dt><dd>The switch in Settings &gt; Modules, off by default, that lets Bifrost
   Dev load a module from a folder and run it.</dd>
   <dt id="g-frameclock">Frame clock</dt><dd><code>FrameClock</code>, which applies the batches waiting in every
   module's relay to its mirror tree at most once a frame, and only runs while a batch waits.</dd>
   <dt id="g-generation">Generation</dt><dd>The number of an attach. A mirror tree only takes batches sent under
   its own, so a batch the snapshot already holds can't be applied twice.</dd>
+  <dt id="g-grant">Grant</dt><dd>What you allowed a module, kept in <code>Modules/heimdall.json</code>. It only counts
+  while the module's manifest still asks for it and you haven't turned it off.</dd>
   <dt id="g-handler">Handler ID</dt><dd>The number a module gives one of its functions, such as a button's
   <code>onPress</code>. An event names it, and the module looks the function up.</dd>
   <dt id="g-hello">Hello</dt><dd>The host's first line, with its protocol version and the self-test's
   outcomes.</dd>
   <dt id="g-ime">Input method composing</dt><dd>When an input method, such as the one for Japanese, shows text
   you're still building with an underline. It isn't your text until you confirm it.</dd>
+  <dt id="g-job">Module job</dt><dd>A short text sent to the Claude Code CLI for a module, with no tools, files or
+  web, started by <code>llm.job</code>.</dd>
   <dt id="g-jsc">JavaScriptCore</dt><dd>The JavaScript engine that comes with macOS. The host runs it with the
   JIT and WebAssembly turned off.</dd>
   <dt id="g-mainactor">Main actor</dt><dd>The Swift concurrency name for the main thread, where the window and

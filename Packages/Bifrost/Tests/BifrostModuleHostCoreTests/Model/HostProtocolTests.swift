@@ -75,6 +75,27 @@ struct HostProtocolTests {
             == #"{"error":{"code":"not-available-yet","message":"m"},"id":5,"type":"result"}"#)
     }
 
+    // A signal carries its value even when it's null, the same as an event.
+    @Test func aSignalLineIsExact() throws {
+        let signal = HostMessage.signal(name: "refresh", value: .null)
+        let line = String(decoding: try signal.encoded(), as: UTF8.self)
+        #expect(line == #"{"name":"refresh","type":"signal","value":null}"#)
+        #expect(try decode(line) == signal)
+    }
+
+    // A signal needs a name that's a string and a value, null or not, so one without either is
+    // refused like any other broken line.
+    @Test func aBrokenSignalIsRefused() {
+        let lines = [
+            #"{"type":"signal","value":null}"#,
+            #"{"name":"refresh","type":"signal"}"#,
+            #"{"name":1,"type":"signal","value":null}"#,
+        ]
+        for text in lines {
+            #expect(throws: DecodingError.self) { try decode(text) }
+        }
+    }
+
     @Test func everyMessageAndReplyRoundTrips() throws {
         let nested: JSONValue = .object([
             "text": .string("abc"), "list": .array([.bool(true), .null, .number(1.5)]),
@@ -87,6 +108,8 @@ struct HostProtocolTests {
             .result(id: 5, outcome: .value(nested)),
             .result(id: 6, outcome: .value(.null)),
             .result(id: 7, outcome: .refused(code: "not-available-yet", message: "Not yet")),
+            .signal(name: "refresh", value: .null),
+            .signal(name: "update", value: nested),
         ]
         for message in messages {
             #expect(try JSONDecoder().decode(HostMessage.self, from: message.encoded()) == message)
@@ -116,19 +139,30 @@ struct HostProtocolTests {
     // A line with a type the host doesn't know, or with no type at all, is refused rather than
     // skipped, so a parent that speaks another version finds out on its first line. A call only
     // ever goes from the host to the parent, so the host refuses one, and the parent refuses a
-    // ping the same way.
+    // ping or a signal the same way.
     @Test func anUnknownTypeIsRefused() {
         for text in [#"{"type":"eval","source":"x"}"#, #"{"source":"x"}"#, #"{"type":"call"}"#] {
             #expect(throws: DecodingError.self) { try decode(text) }
         }
-        #expect(throws: DecodingError.self) {
-            try JSONDecoder().decode(HostReply.self, from: Data(#"{"id":7,"type":"ping"}"#.utf8))
+        let replies = [
+            #"{"id":7,"type":"ping"}"#, #"{"name":"refresh","type":"signal","value":null}"#,
+        ]
+        for text in replies {
+            #expect(throws: DecodingError.self) {
+                try JSONDecoder().decode(HostReply.self, from: Data(text.utf8))
+            }
         }
+    }
+
+    // Protocol 2 adds the signal line, so a host from before it fails at its hello rather than
+    // ending on the first signal.
+    @Test func theHelloSaysProtocolTwo() {
+        #expect(HostReply.protocolVersion == 2)
     }
 
     @Test func theHelloLineIsExact() throws {
         let expected =
-            #"{"protocol":1,"selfTest":{"fds":"closed","read":"denied","socket":"denied","#
+            #"{"protocol":2,"selfTest":{"fds":"closed","read":"denied","socket":"denied","#
             + #""spawn":"denied"},"type":"hello"}"#
         #expect(
             try line(.hello(protocol: HostReply.protocolVersion, selfTest: passingSelfTest))
@@ -145,6 +179,18 @@ struct HostProtocolTests {
         let call = HostReply.call(id: 5, name: "storage.get", args: .object(["key": .string("k")]))
         #expect(
             try line(call) == #"{"args":{"key":"k"},"id":5,"name":"storage.get","type":"call"}"#)
+    }
+
+    // The cap counts the args as the call line carries them, with sorted keys and each slash as
+    // it is, so the host and Heimdall can't measure the same args two ways. {"path":"..."} is 11
+    // bytes around its text, and a slash that went out escaped would take two.
+    @Test func theArgsCapCountsTheEncodedArgs() {
+        let room = HostLimits.callArgsBytes - 11
+        let fits = JSONValue.object(["path": .string(String(repeating: "/", count: room))])
+        let over = JSONValue.object(["path": .string(String(repeating: "/", count: room + 1))])
+        #expect(HostLimits.callArgsFit(fits))
+        #expect(!HostLimits.callArgsFit(over))
+        #expect(!HostLimits.callArgsFit(.object(["n": .number(.infinity)])))
     }
 
     // The parent tells how a host ended by its exit code alone, so the numbers can't move.

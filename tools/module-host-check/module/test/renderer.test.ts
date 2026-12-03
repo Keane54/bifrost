@@ -14,35 +14,12 @@ import React from 'react'
 import { options } from '../build.ts'
 import { render } from '../src/renderer.ts'
 import type { Op } from '../src/renderer.ts'
+import { record, settle, waitFor } from './harness.ts'
 
 const h = React.createElement
 
 const host = globalThis as typeof globalThis & {
-  __bifrostSend?: (ops: Op[]) => void
   __bifrostOnEvent?: (handler: number, value: unknown, seq?: number) => void
-}
-
-// Starts a fresh record of batches. Each one goes through JSON, as it does in the host, so a value
-// that JSON can't carry shows up here too.
-function record(): Op[][] {
-  const batches: Op[][] = []
-  host.__bifrostSend = ops => {
-    batches.push(JSON.parse(JSON.stringify(ops)))
-  }
-  return batches
-}
-
-// Lets any timer or microtask that React queued run, so a late batch would show up.
-const settle = () => new Promise(resolve => setTimeout(resolve, 20))
-
-// Waits for something that React does on a timer of its own, such as showing what a Suspense
-// boundary was waiting for, for at most 2 seconds.
-async function waitFor(done: () => boolean, what: string) {
-  const end = Date.now() + 2000
-  while (!done()) {
-    assert.ok(Date.now() < end, `timed out waiting for ${what}`)
-    await new Promise(resolve => setTimeout(resolve, 10))
-  }
 }
 
 function send(handler: number, value: unknown = null, seq?: number) {

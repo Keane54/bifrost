@@ -46,6 +46,13 @@ package struct ModuleLimits: Sendable, Equatable {
     // burst between two frames hardly ever meets it, and frames that stop coming hold no more than
     // that before the batches are dropped and the panels draw the module again from a snapshot.
     package var screenBacklog: Int
+    // A second overflow of the screen backlog this soon after the last one pauses the module, as
+    // panels that keep falling behind would otherwise keep drawing it again from a snapshot.
+    package var overflowAgain: Duration
+    // The UTF-16 units of every string in a module's tree together, text nodes and props alike.
+    // Each text has its own cap, but 5,000 nodes of long text would be far more than the panels
+    // can lay out in time.
+    package var textBudget: Int
 
     package static let standard = ModuleLimits(
         nodes: 5_000, depth: 24, opsPerBatch: 20_000, rateBurst: 20_000, ratePerSecond: 5_000,
@@ -53,5 +60,5 @@ package struct ModuleLimits: Sendable, Equatable {
         outboxLines: 64, footprintBytes: 256 * 1_048_576, footprintPoll: .milliseconds(250),
         pingEvery: .seconds(1), missedPongs: 5, helloWait: .seconds(5), againSoon: .seconds(120),
         codeBytes: 4 * 1_048_576, stderrTail: 8 * 1_024, logBurst: 100, logPerSecond: 20,
-        screenBacklog: 2 * 1_048_576)
+        screenBacklog: 2 * 1_048_576, overflowAgain: .seconds(5), textBudget: 400_000)
 }

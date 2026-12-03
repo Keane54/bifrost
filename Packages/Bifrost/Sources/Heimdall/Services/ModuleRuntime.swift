@@ -24,9 +24,9 @@ package struct ModuleEvent: Sendable, Equatable {
 // reader, the writer, the watchdog and the calls all live in one task group, so whatever ends the
 // run kills the host, and the group and the reap follow from there.
 //
-// The first end wins. It's kept under a lock with the channel, so kill() and send(_:) work from
-// any thread with no hop onto the actor, and a kill during the spawn still lands once the channel
-// exists.
+// The first end wins. It's kept under a lock with the channel, so kill(), pause(_:), send(_:) and
+// signal(_:value:) work from any thread with no hop onto the actor, and a kill during the spawn
+// still lands once the channel exists.
 package actor ModuleRuntime {
     private struct Life {
         var channel: ProcessChannel?
@@ -108,7 +108,12 @@ package actor ModuleRuntime {
         case .refused(let failure): return ended(.failedToStart(failure))
         }
         if Task.isCancelled { finish(.stopped) }
-        if let end = life.withLock({ $0.end }) { return end }
+        // A stop or a pause can land before the spawn, and it's explained here as it would be
+        // once the host had started.
+        if let end = life.withLock({ $0.end }) {
+            explain(end)
+            return end
+        }
         let channel: ProcessChannel
         do throws(SpawnError) {
             channel = try await ProcessChannel.start(
@@ -145,6 +150,13 @@ package actor ModuleRuntime {
         finish(.stopped)
     }
 
+    // Pauses the module from outside the run, such as when its panels can't keep up with its
+    // batches: the host is killed and the run ends .paused(refusal), unless it had already ended
+    // some other way. It works from any thread, like kill().
+    package nonisolated func pause(_ refusal: BatchRefusal) {
+        finish(.paused(refusal))
+    }
+
     // MARK: The screen
 
     // A panel starts showing the module. Batches go to the relay from now on, and the snapshot
@@ -167,10 +179,18 @@ package actor ModuleRuntime {
     // the module isn't running, the outbox is full, or the line would be over the host's cap or
     // nested deeper than it takes, any of which would end the host if it went out.
     package nonisolated func send(_ event: ModuleEvent) -> Bool {
+        offer(.event(handler: event.handler, value: event.value, seq: event.seq))
+    }
+
+    // Offers a signal from Bifrost itself, such as "refresh", the same way as an event, and gives
+    // false for the same reasons, before the code line included.
+    package nonisolated func signal(_ name: String, value: WireValue = .null) -> Bool {
+        offer(.signal(name: name, value: value))
+    }
+
+    private nonisolated func offer(_ message: HostMessage) -> Bool {
         guard let channel = life.withLock({ $0.accepting ? $0.channel : nil }),
-            let data = try? HostMessage.event(
-                handler: event.handler, value: event.value, seq: event.seq
-            ).encoded(),
+            let data = try? message.encoded(),
             data.count <= HostLimits.lineBytes,
             JSONNesting.isWithin(data, depth: HostLimits.nesting)
         else { return false }
@@ -200,8 +220,8 @@ package actor ModuleRuntime {
         return final
     }
 
-    // Says in the log why the run ended, when the end has more to say than the panels' notice,
-    // such as which change Bifrost refused.
+    // Says in the log why the run ended, for any end but a stop, with more than the panels'
+    // notice says, such as which change Bifrost refused or how the host exited.
     private func explain(_ end: RuntimeEnd) {
         if let line = end.logLine { log(line) }
     }
@@ -383,7 +403,9 @@ package actor ModuleRuntime {
 
     // The host keeps its module to callsInFlight calls and never reuses a waiting id, so a host
     // that does either has gone wrong. The id leaves the count before its result goes out, so the
-    // count here is never above the host's own.
+    // count here is never above the host's own. The host checks the name and the args with the
+    // same caps before it sends a call, the args with the same measure too, so a call that fails
+    // them here is another host gone wrong, and it never reaches the router.
     private func call(
         _ id: Int, name: String, args: WireValue, channel: ProcessChannel,
         calls group: inout DiscardingTaskGroup
@@ -394,6 +416,9 @@ package actor ModuleRuntime {
         guard callsWaiting.count < HostLimits.callsInFlight else {
             return .protocolFault("too-many-calls")
         }
+        guard (1...HostLimits.callNameCharacters).contains(name.utf16.count),
+            case .object = args, HostLimits.callArgsFit(args)
+        else { return .protocolFault("bad-call") }
         callsWaiting.insert(id)
         group.addTask { [router] in
             let outcome = await router.answer(name: name, args: args)

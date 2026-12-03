@@ -25,6 +25,17 @@ private let crashOrDraw =
     "if (index($line, 'CRASH') >= 0) { exit 1; } "
     + FakeModuleHost.lines([HubRig.drawLine(text: "hi")])
 
+// A module's call line, as the host sends it.
+private func callLine(_ id: Int, _ name: String, _ args: String) -> String {
+    #"{"args":\#(args),"id":\#(id),"name":"\#(name)","type":"call"}"#
+}
+
+// The fake asks for two module jobs, which wait for Refresh as the module has no llm-jobs-auto.
+private let twoJobs = FakeModuleHost.lines([
+    callLine(1, "llm.job", #"{"prompt":"Sum up"}"#),
+    callLine(2, "llm.job", #"{"prompt":"Sum up again"}"#),
+])
+
 // The first AppKit view of the type under the view.
 @MainActor
 private func firstView<T: NSView>(_ type: T.Type, in root: NSView) -> T? {
@@ -41,7 +52,9 @@ private func firstView<T: NSView>(_ type: T.Type, in root: NSView) -> T? {
 struct ModulePanelsTests {
     init() throws { try TestSandbox.require() }
 
-    @Test func aModulePanelHasItsManifestTitleAndTheDevBadge() async throws {
+    // A loaded module's panel has the title from its manifest, its tier badge before the Dev
+    // badge, and Refresh in its title bar.
+    @Test func aModulePanelHasItsTierAndDevBadges() async throws {
         let rig = try HubRig()
         defer { rig.remove() }
         let folder = try rig.moduleFolder(
@@ -50,21 +63,66 @@ struct ModulePanelsTests {
         let panels = ModulePanels(hub: rig.hub, style: panelStyle)
         #expect(panels.title(for: mainPanel) == "Ideas")
         #expect(panels.title(for: .module(id: "ideas", panel: "side")) == "Side")
-        #expect(panels.titleBadges(for: mainPanel) == ["Dev"])
+        #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Dev"])
+        #expect(panels.titleAction(for: mainPanel)?.label == "Refresh")
         // A panel of a module that isn't loaded keeps the canvas's own title, Module, and has no
-        // badge.
+        // badge or action.
         let stray = PanelID.module(id: "notes", panel: "main")
         #expect(panels.title(for: stray) == nil)
         #expect(panels.titleBadges(for: stray) == [])
+        #expect(panels.titleAction(for: stray) == nil)
         // So does a loaded module's panel once Developer mode is off.
         rig.calls.developerMode = false
         rig.hub.setDeveloperMode(false)
         #expect(panels.title(for: mainPanel) == nil)
         #expect(panels.titleBadges(for: mainPanel) == [])
+        #expect(panels.titleAction(for: mainPanel) == nil)
         // Every other panel is another part's.
         #expect(panels.body(for: .settings) == nil)
         #expect(panels.title(for: .settings) == nil)
         #expect(panels.titleBadges(for: .settings) == [])
+        #expect(panels.titleAction(for: .settings) == nil)
+    }
+
+    // Refresh shows how many of the module's jobs wait for it, in the strong look while any do.
+    @Test func refreshReadsTheWaitingCount() async throws {
+        let rig = try HubRig(afterCode: twoJobs)
+        defer { rig.remove() }
+        let hub = rig.hub
+        let folder = try rig.moduleFolder("ideas", asks: [.jobs], code: "draw()")
+        #expect(try await rig.loadAllowing(folder) == nil)
+        let panels = ModulePanels(hub: hub, style: panelStyle)
+        let idle = try #require(panels.titleAction(for: mainPanel))
+        #expect(idle.label == "Refresh")
+        #expect(!idle.strong)
+        hub.panelOpened(mainPanel)
+        #expect(await waitUntil { hub.waiting("ideas") == 2 })
+        let waiting = try #require(panels.titleAction(for: mainPanel))
+        #expect(waiting.label == "Refresh \u{00B7} 2 waiting")
+        #expect(waiting.strong)
+    }
+
+    // A press of Refresh goes to the hub: the module hears the refresh signal and its waiting
+    // jobs run, so the label goes back to Refresh.
+    @Test func refreshReachesTheHub() async throws {
+        let rig = try HubRig(afterCode: twoJobs)
+        defer { rig.remove() }
+        let hub = rig.hub
+        let folder = try rig.moduleFolder("ideas", asks: [.jobs], code: "draw()")
+        #expect(try await rig.loadAllowing(folder) == nil)
+        let panels = ModulePanels(hub: hub, style: panelStyle)
+        hub.panelOpened(mainPanel)
+        #expect(await waitUntil { hub.waiting("ideas") == 2 })
+        let action = try #require(panels.titleAction(for: mainPanel))
+        action.run()
+        #expect(hub.waiting("ideas") == 0)
+        #expect(panels.titleAction(for: mainPanel)?.label == "Refresh")
+        let signal = #"{"name":"refresh","type":"signal","value":null}"#
+        #expect(await waitUntil { rig.received(signal) })
+        for id in [1, 2] {
+            let result = #"{"id":\#(id),"type":"result","value":{"text":"hi"}}"#
+            #expect(await waitUntil { rig.received(result) })
+        }
     }
 
     @Test func aNoticeShowsItsTextAndButton() async throws {

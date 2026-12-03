@@ -19,7 +19,8 @@ import Synchronization
 //   value and no saver, so the store never writes over a file that it did not read.
 // - With a size limit, a value whose compact JSON has more bytes than the limit is not saved,
 //   and the saver logs it.
-// - A save encodes the value one time, in the text form of the stores (JSONFile.encode).
+// - A save encodes the value one time, in the text form of the stores (JSONFile.encode), or in
+//   the compact form when the store opens with it.
 // write(_:) runs one save at once, for a caller that runs one save at a time. The stores on the
 // main actor use save(_:) or a SaveQueue.
 package final class FileSaver: Sendable {
@@ -53,6 +54,7 @@ package final class FileSaver: Sendable {
     let what: String
     let log: any StoreLog
     private let maxBytes: Int?
+    private let form: JSONForm
     // The steps of the safe write. A test can hold a write with them.
     private let steps: WriteSteps
     // A save holds the lock for the copy and the write. So a second write waits until the copy
@@ -63,11 +65,12 @@ package final class FileSaver: Sendable {
     // file does not parse: then the save logs the copy.
     private init(
         path: String, what: String, copy: String?, unreadable: Bool, maxBytes: Int?,
-        steps: WriteSteps, log: any StoreLog
+        form: JSONForm, steps: WriteSteps, log: any StoreLog
     ) {
         self.path = path
         self.what = what
         self.maxBytes = maxBytes
+        self.form = form
         self.steps = steps
         self.log = log
         step = Mutex(copy.map { .copyFirst($0, logged: unreadable) } ?? .save)
@@ -76,12 +79,12 @@ package final class FileSaver: Sendable {
     // Read and decode a store file off the main actor (see openNow).
     @concurrent package static func open<Value: Decodable & Sendable>(
         _ file: URL, default fallback: Value, what: String, maxBytes: Int? = nil,
-        backup: @Sendable (Value) -> String? = { _ in nil }, steps: WriteSteps = .system,
-        log: any StoreLog = SystemStoreLog()
+        form: JSONForm = .pretty, backup: @Sendable (Value) -> String? = { _ in nil },
+        steps: WriteSteps = .system, log: any StoreLog = SystemStoreLog()
     ) async -> Opened<Value> {
         openNow(
-            file, default: fallback, what: what, maxBytes: maxBytes, backup: backup, steps: steps,
-            log: log)
+            file, default: fallback, what: what, maxBytes: maxBytes, form: form, backup: backup,
+            steps: steps, log: log)
     }
 
     // Read and decode a store file on the current thread, with one decode. backup gives the path
@@ -89,8 +92,8 @@ package final class FileSaver: Sendable {
     // one line.
     package static func openNow<Value: Decodable & Sendable>(
         _ file: URL, default fallback: Value, what: String, maxBytes: Int? = nil,
-        backup: (Value) -> String? = { _ in nil }, steps: WriteSteps = .system,
-        log: any StoreLog = SystemStoreLog()
+        form: JSONForm = .pretty, backup: (Value) -> String? = { _ in nil },
+        steps: WriteSteps = .system, log: any StoreLog = SystemStoreLog()
     ) -> Opened<Value> {
         let path = file.path(percentEncoded: false)
         let data: Data?
@@ -122,7 +125,7 @@ package final class FileSaver: Sendable {
         }
         let saver = FileSaver(
             path: path, what: what, copy: copy, unreadable: unreadable, maxBytes: maxBytes,
-            steps: steps, log: log)
+            form: form, steps: steps, log: log)
         return Opened(value: value, saver: saver)
     }
 
@@ -137,7 +140,7 @@ package final class FileSaver: Sendable {
     package func write(_ value: some Encodable) -> SaveResult {
         let data: Data
         do {
-            data = try JSONFile.encode(value)
+            data = try JSONFile.encode(value, form: form)
         } catch {
             return .failed(FileError(error, call: .save, path: path))
         }

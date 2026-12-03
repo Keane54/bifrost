@@ -1,0 +1,225 @@
+import BifrostFoundation
+import BifrostModuleHostCore
+import BifrostSessions
+import BifrostTestSupport
+import Foundation
+import Testing
+
+@testable import Heimdall
+
+// One module job against a fake CLI in a TemporaryFolder, never the real one. The fake writes its
+// arguments and its environment (NUL apart), its stdin, its folder and a dump of every file in
+// that folder to out/, leaves a file of its own behind, writes its pid, then runs its tail, which
+// prints a result unless a test gives another. Each token is a fake made from a known start and
+// repeated letters.
+
+private let token = "ghp_" + String(repeating: "A", count: 36)
+private let result = #"{"type":"result","is_error":false,"result":"hi"}"#
+private let module = "notes"
+
+private struct FakeJobCLI {
+    let temp: TemporaryFolder
+
+    var claude: String { temp.appending("bin/claude") }
+    var root: URL { temp.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory) }
+    var folder: String { temp.appending("jobs/bifrost-test/\(module)") }
+
+    init(tail: String = "printf '%s' '\(result)'") throws {
+        temp = try TemporaryFolder()
+        for name in ["bin", "out", "home"] {
+            try FileManager.default.createDirectory(
+                atPath: temp.appending(name), withIntermediateDirectories: true)
+        }
+        let script = """
+            #!/bin/sh
+            printf '%s\\0' "$@" > '\(out("args"))'
+            /usr/bin/env -0 > '\(out("env"))'
+            /bin/cat > '\(out("stdin"))'
+            /bin/pwd -P > '\(out("cwd"))'
+            /usr/bin/find . -type f -exec /bin/cat {} + > '\(out("dump"))'
+            echo 'left by the job' > left-behind
+            echo $$ > '\(out("pid"))'
+            \(tail)
+
+            """
+        try script.write(toFile: claude, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude)
+    }
+
+    func out(_ name: String) -> String { temp.appending("out/\(name)") }
+
+    func text(_ name: String) -> String? {
+        FileManager.default.contents(atPath: out(name)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    func arguments() -> [String] { entries("args") }
+
+    func environment() -> [String: String] {
+        var env: [String: String] = [:]
+        for entry in entries("env") {
+            guard let equals = entry.firstIndex(of: "=") else { continue }
+            env[String(entry[..<equals])] = String(entry[entry.index(after: equals)...])
+        }
+        return env
+    }
+
+    private func entries(_ name: String) -> [String] {
+        guard let data = FileManager.default.contents(atPath: out(name)) else { return [] }
+        var parts = data.split(separator: 0, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
+        if parts.last == "" { parts.removeLast() }
+        return parts
+    }
+
+    var pid: pid_t? { text("pid").flatMap { pid_t($0.trimmed()) } }
+
+    func jobRun(
+        limits: CallLimits = .standard, clock: any Clock<Duration> = ContinuousClock(),
+        log: @escaping @Sendable (String) -> Void = { _ in }
+    ) -> JobRun {
+        let environment = ["PATH": "/usr/bin:/bin", "HOME": temp.appending("home")]
+        let runner = ClaudeRunner(
+            path: claude, baseEnvironment: environment, runner: ProcessRunner(clock: clock))
+        return JobRun(claude: runner, root: root, limits: limits, log: log)
+    }
+
+    func folderIsEmptyAndPrivate() throws -> Bool {
+        var info = stat()
+        guard lstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return false }
+        let contents = try FileManager.default.contentsOfDirectory(atPath: folder)
+        return info.st_mode & 0o777 == 0o700 && contents.isEmpty
+    }
+}
+
+private func isGone(_ pid: pid_t) -> Bool {
+    kill(pid, 0) == -1 && errno == ESRCH
+}
+
+// Records each command and answers with a result, without starting anything.
+private final class RecordingRunner: CommandRunner {
+    let commands = Recorder<Command>()
+
+    func run(_ command: Command) async -> ExecResult {
+        commands.record(command)
+        return ExecResult(.exited(0), stdout: result)
+    }
+}
+
+@MainActor
+@Suite("Module job run", .testTimeLimit, .tags(.realProcess))
+struct JobRunTests {
+    init() throws { try TestSandbox.require() }
+
+    @Test func aJobRunsWithNoSessionAndInputOnStdin() async throws {
+        let fake = try FakeJobCLI()
+        defer { fake.temp.remove() }
+        // Something an earlier job left behind, which the run must clear before it starts.
+        try FileManager.default.createDirectory(
+            atPath: fake.folder, withIntermediateDirectories: true)
+        try "stale from before".write(
+            toFile: "\(fake.folder)/old", atomically: true, encoding: .utf8)
+        let request = JobRequest(prompt: "Summarise this.", input: "the input text 42", json: false)
+        let answer = await fake.jobRun().run(
+            request, module: module, model: .standard, secrets: [])
+        #expect(answer == .success(.object(["text": .string("hi")])))
+        #expect(fake.arguments() == JobArgs.arguments(model: .standard))
+        #expect(fake.arguments().contains("--no-session-persistence"))
+        #expect(fake.arguments().contains("--safe-mode"))
+        #expect(fake.arguments().contains { $0.contains(#""deny":["Read(//**)"]"#) })
+        #expect(fake.arguments().contains { $0.contains(#""includeGitInstructions":false"#) })
+        #expect(fake.environment()["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] == "1")
+        #expect(fake.environment()["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"] == "1")
+        #expect(fake.environment()["HOME"] == fake.temp.appending("home"))
+        #expect(fake.text("stdin") == JobArgs.text(request, secrets: []))
+        let dump = try #require(fake.text("dump"))
+        #expect(!dump.contains("the input text 42"))
+        #expect(!dump.contains("stale from before"))
+        #expect(fake.text("cwd")?.trimmed() == "\(fake.temp.realPath)/jobs/bifrost-test/\(module)")
+        #expect(try fake.folderIsEmptyAndPrivate())
+    }
+
+    // The timeout runs on a manual clock, so a slow start on a busy host can't eat the second.
+    @Test func aJobOverItsTimeIsTimedOut() async throws {
+        let fake = try FakeJobCLI(tail: "exec /bin/sleep 60")
+        defer { fake.temp.remove() }
+        var limits = CallLimits.standard
+        limits.jobRun = .seconds(1)
+        let clock = ManualClock()
+        let job = fake.jobRun(limits: limits, clock: clock)
+        let request = JobRequest(prompt: "Wait.", input: "", json: false)
+        let run = Task { await job.run(request, module: module, model: .standard, secrets: []) }
+        defer { run.cancel() }
+        try #require(await waitUntil { fake.pid != nil })
+        try #require(await clock.waitForSleepers(1))
+        clock.advance(by: .seconds(1))
+        #expect(await ended(run) == .failure(.jobTimedOut))
+        #expect(isGone(try #require(fake.pid)))
+        #expect(try fake.folderIsEmptyAndPrivate())
+    }
+
+    // A job whose module goes away is cancelled, and the answer only comes once the fake has gone.
+    @Test func aCancelledJobEndsItsRun() async throws {
+        let fake = try FakeJobCLI(tail: "exec /bin/sleep 60")
+        defer { fake.temp.remove() }
+        let job = fake.jobRun()
+        let request = JobRequest(prompt: "Wait.", input: "", json: false)
+        let run = Task { await job.run(request, module: module, model: .standard, secrets: []) }
+        try #require(await waitUntil { fake.pid != nil })
+        run.cancel()
+        #expect(await ended(run) == .failure(.jobCancelled))
+        #expect(isGone(try #require(fake.pid)))
+        #expect(try fake.folderIsEmptyAndPrivate())
+    }
+
+    @Test func aFailedRunGivesAFixedRefusal() async throws {
+        let filler = String(repeating: "x", count: 300)
+        let fake = try FakeJobCLI(
+            tail: "echo 'it broke: \(token) \(filler)' >&2; echo 'second line' >&2; exit 1")
+        defer { fake.temp.remove() }
+        let lines = Recorder<String>()
+        let job = fake.jobRun(log: { lines.record($0) })
+        let request = JobRequest(prompt: "Go.", input: "", json: false)
+        let answer = await job.run(request, module: module, model: .standard, secrets: [])
+        #expect(answer == .failure(.jobFailed))
+        let detail = "it broke: *** " + String(repeating: "x", count: 200 - 14)
+        #expect(lines.values == ["A module job failed: \(detail)."])
+        #expect(try fake.folderIsEmptyAndPrivate())
+    }
+
+    @Test func anAnswerThatCantBeReadSaysSo() async throws {
+        let fake = try FakeJobCLI(tail: "printf 'not the result object'")
+        defer { fake.temp.remove() }
+        let lines = Recorder<String>()
+        let job = fake.jobRun(log: { lines.record($0) })
+        let request = JobRequest(prompt: "Go.", input: "", json: false)
+        let answer = await job.run(request, module: module, model: .standard, secrets: [])
+        #expect(answer == .failure(.jobFailed))
+        #expect(lines.values == ["A module job failed: the job's answer couldn't be read."])
+    }
+
+    @Test func theJobAsksForUtilityPriority() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let recording = RecordingRunner()
+        let claude = ClaudeRunner(
+            path: temp.appending("bin/claude"), baseEnvironment: [:], runner: recording)
+        let root = temp.url.appending(path: "jobs", directoryHint: .isDirectory)
+        let job = JobRun(claude: claude, root: root, limits: .standard, log: { _ in })
+        let request = JobRequest(prompt: "Use \(token).", input: "some input", json: true)
+        let answer = await job.run(request, module: module, model: .opus, secrets: [])
+        #expect(answer == .failure(.jobNotJSON))
+        let command = try #require(recording.commands.values.first)
+        #expect(recording.commands.values.count == 1)
+        #expect(command.priority == .utility)
+        #expect(command.input == Data(JobArgs.text(request, secrets: []).utf8))
+        #expect(command.input.map { String(decoding: $0, as: UTF8.self) }?.contains(token) == false)
+        #expect(command.arguments == JobArgs.arguments(model: .opus))
+        #expect(command.environment?["CLAUDE_CODE_DISABLE_FILE_MENTIONS"] == "1")
+        #expect(command.environment?["CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"] == "1")
+        #expect(command.directory == temp.appending("jobs/\(module)"))
+        #expect(command.timeout == CallLimits.standard.jobRun)
+        #expect(command.outputLimit == CallLimits.standard.jobOutputBytes)
+        #expect(command.killSignal == .kill)
+        #expect(command.waitsForEnd)
+    }
+}

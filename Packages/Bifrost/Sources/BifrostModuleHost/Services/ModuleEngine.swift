@@ -4,13 +4,14 @@ import JavaScriptCore
 
 // The module's JavaScript context, which lives on the main actor because JavaScriptCore runs a
 // context's work on the thread that calls into it. The context starts when the code arrives: the
-// host adds its few globals, runs the module, and from then on timers, events and the results of
-// the module's calls come back into the same context.
+// host adds its few globals, runs the module, and from then on timers, events, signals and the
+// results of the module's calls come back into the same context.
 @MainActor
 final class ModuleEngine {
     private var context: JSContext?
-    // The prelude's three hooks: fire(id) runs a timer, event(handler, json, seq) hands an event
-    // to the module and result(id, json) settles one of its calls.
+    // The prelude's four hooks: fire(id) runs a timer, event(handler, json, seq) hands an event
+    // to the module, signal(name, json) hands it a signal and result(id, json) settles one of its
+    // calls.
     private var hooks: JSValue?
     // The ids of the calls still waiting on a result, which is also how the host keeps a module to
     // callsInFlight of them at once.
@@ -31,6 +32,7 @@ final class ModuleEngine {
         case .ping(let id): HostOutput.send(.pong(id))
         case .event(let handler, let value, let seq): deliver(value, to: handler, seq: seq)
         case .result(let id, let outcome): settle(id, outcome)
+        case .signal(let name, let value): deliver(signal: name, value: value)
         }
     }
 
@@ -85,6 +87,13 @@ final class ModuleEngine {
         hooks.invokeMethod("event", withArguments: arguments)
     }
 
+    // A signal before the code has run has no module to go to either, so it's dropped the same
+    // way.
+    private func deliver(signal name: String, value: JSONValue) {
+        guard let hooks, let json = try? JSONEncoder().encode(value) else { return }
+        hooks.invokeMethod("signal", withArguments: [name, String(decoding: json, as: UTF8.self)])
+    }
+
     // Sends the module's call to the parent and gives its id, or a Refusal when the host turns it
     // down. The host checks the call before the line goes out, so a module can't make it send a
     // call the parent would take as the host going wrong.
@@ -92,6 +101,8 @@ final class ModuleEngine {
         guard (1...HostLimits.callNameCharacters).contains(name.utf16.count) else {
             return Refusal.badCall
         }
+        // The module's own text is a cheap first guard. What counts is the args as the call line
+        // will carry them, which is what Heimdall measures too.
         guard args.utf8.count <= HostLimits.callArgsBytes else { return Refusal.tooLarge }
         // The args sit inside the call line's own braces, so they get one level less than the
         // line's cap.
@@ -99,6 +110,7 @@ final class ModuleEngine {
             let value = try? JSONDecoder().decode(JSONValue.self, from: Data(args.utf8)),
             case .object = value
         else { return Refusal.badCall }
+        guard HostLimits.callArgsFit(value) else { return Refusal.tooLarge }
         guard callsWaiting.count < HostLimits.callsInFlight else { return Refusal.tooManyCalls }
         // Ids stay within the protocol's whole numbers from 1 to 2^31 - 1.
         lastCall = lastCall == Int(Int32.max) ? 1 : lastCall + 1
@@ -134,7 +146,8 @@ final class ModuleEngine {
     // console that sends log lines, __bifrostSend for the batches, __bifrostCall for calls to
     // Bifrost and a frozen __bifrostEnvironment with the locale and time zone. The module sets
     // __bifrostOnEvent itself, and the host calls it with the handler, value and seq of each
-    // event. The native functions come in as arguments, so the module can't reach them directly.
+    // event, and __bifrostOnSignal, which the host calls with each signal's name and value. The
+    // native functions come in as arguments, so the module can't reach them directly.
     private static let prelude = """
         (function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone) {
           'use strict';
@@ -199,6 +212,10 @@ final class ModuleEngine {
             event(handler, json, seq) {
               const onEvent = globalThis.__bifrostOnEvent;
               if (typeof onEvent === 'function') onEvent(handler, JSON.parse(json), seq);
+            },
+            signal(name, json) {
+              const onSignal = globalThis.__bifrostOnSignal;
+              if (typeof onSignal === 'function') onSignal(name, JSON.parse(json));
             },
             result(id, json) {
               const call = calls.get(id);

@@ -3,14 +3,14 @@ import Testing
 
 @testable import Heimdall
 
-// The building blocks of 1A and what each one takes.
+// The building blocks and what each one takes.
 @Suite("Building blocks")
 struct BlocksTests {
     @Test func everyKindHasASchema() {
         let names: Set<String> = [
             "Panel", "Stack", "Row", "Card", "Toolbar", "Text", "Heading", "Badge", "Stat",
             "Button", "Segmented", "Select", "TextField", "List", "Loading", "EmptyState",
-            "ErrorLine",
+            "ErrorLine", "DiscussButton",
         ]
         #expect(Set(BlockKind.allCases.map(\.rawValue)) == names)
         for kind in BlockKind.allCases {
@@ -30,6 +30,13 @@ struct BlocksTests {
         #expect(BlockSchema.of(.text, limits: .standard).children == ChildRule.text)
         #expect(BlockSchema.of(.stat, limits: .standard).children == ChildRule.none)
         #expect(BlockSchema.of(.list, limits: .standard).children == ChildRule.blocks)
+        // A DiscussButton takes no handler, as a press never goes to the module.
+        let discuss = BlockSchema.of(.discussButton, limits: .standard)
+        #expect(discuss.required == ["title"])
+        #expect(discuss.props["title"] == .line(1...80))
+        #expect(discuss.props["cards"] == .cards)
+        #expect(discuss.children == ChildRule.none)
+        #expect(!discuss.props.values.contains(.handler))
     }
 
     // A field's value goes back to the host in an event line, where every UTF-16 unit can take

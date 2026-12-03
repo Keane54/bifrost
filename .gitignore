@@ -13,9 +13,11 @@ dist/
 .release-version
 .release-notes.md
 
-# The packages and the bundle of the host check's test module, which its build script makes.
+# The packages and the bundles of the host check's test module and demo module, which its build
+# script makes.
 tools/module-host-check/module/node_modules/
 tools/module-host-check/module/dist/
+tools/module-host-check/module/dist-demo/
 
 # The design, the plans and the phase records stay on the machine that writes them.
 docs/specs/

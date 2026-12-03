@@ -66,4 +66,23 @@ struct RateBucketTests {
         #expect(second)
         #expect(!third)
     }
+
+    // The notification cap: ten at once, then one back every 6 s. The time steps a second at a
+    // time, as a module that retries each second would, and the token is still back at exactly
+    // 6 s rather than a hair later.
+    @Test func aRefillEveryGivesOneTokenPerPeriod() {
+        var bucket = RateBucket(burst: 10, refillEvery: .seconds(6))
+        let burst = (0..<10).map { _ in bucket.take(1, at: .zero) }
+        #expect(burst.allSatisfy { $0 })
+        let early = (0..<6).map { bucket.take(1, at: .seconds($0)) }
+        #expect(early.allSatisfy { !$0 })
+        let back = bucket.take(1, at: .seconds(6))
+        let again = bucket.take(1, at: .seconds(6))
+        let late = bucket.take(1, at: .seconds(11) + .milliseconds(999))
+        let next = bucket.take(1, at: .seconds(12))
+        #expect(back)
+        #expect(!again)
+        #expect(!late)
+        #expect(next)
+    }
 }

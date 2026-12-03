@@ -28,6 +28,10 @@ package struct ShadowTree: Sendable {
     private var panelNodes: [String: NodeID] = [:]
     // What each change of the batch being checked takes to undo. It's empty between batches.
     private var undo: [Undo] = []
+    // The UTF-16 units of every string in the tree, loose nodes included: text nodes and every
+    // string inside a prop, nested ones such as an option's label too. setNode and setContent keep
+    // it in step with the nodes, and rollBack() puts it back along with them.
+    package private(set) var textUnits = 0
 
     // One change to the tree, as its undo: a node made (nil) or dropped (the node), a field's old
     // value, a child put in or taken out of a parent's list, and the old loose and panel entries.
@@ -57,8 +61,10 @@ package struct ShadowTree: Sendable {
     package var nodeCount: Int { nodes.count - 1 }
 
     // Checks a batch op by op on the tree itself, logging how to undo each change, and rolls
-    // the lot back when an op fails or something is left unplaced. So a refused batch leaves the
-    // tree as it was, and a batch costs what its ops cost rather than the size of the tree.
+    // the lot back when an op fails, something is left unplaced or the tree ends over the text
+    // budget. So a refused batch leaves the tree as it was, and a batch costs what its ops cost
+    // rather than the size of the tree. The budget is checked once the batch is done, as a
+    // renderer can make the new text before it removes the old.
     package mutating func apply(_ ops: [WireValue]) -> Result<CheckedBatch, BatchRefusal> {
         guard ops.count <= limits.opsPerBatch else { return .failure(.tooManyOps) }
         undo = []
@@ -70,6 +76,7 @@ package struct ShadowTree: Sendable {
                 checked.append(try check(ScreenOp.decode(value, at: index), at: index))
             }
             if let id = loose.min() { throw BatchRefusal.detached(id) }
+            guard textUnits <= limits.textBudget else { throw BatchRefusal.tooMuchText }
             return .success(CheckedBatch(ops: checked))
         } catch {
             rollBack()
@@ -294,16 +301,20 @@ package struct ShadowTree: Sendable {
         }
     }
 
-    // Every change to the tree goes through these, so each one logs its undo first.
+    // Every change to the tree goes through these, so each one logs its undo first. A node's
+    // strings only change with the node or its content, so those two keep textUnits.
 
     private mutating func setNode(_ id: NodeID, _ node: Node?) {
-        undo.append(.node(id, nodes[id]))
+        let old = nodes[id]
+        undo.append(.node(id, old))
+        textUnits += Self.units(in: node?.content) - Self.units(in: old?.content)
         nodes[id] = node
     }
 
     private mutating func setContent(_ content: Content, of id: NodeID) {
         guard let old = nodes[id]?.content else { return }
         undo.append(.content(id, old))
+        textUnits += Self.units(in: content) - Self.units(in: old)
         nodes[id]?.content = content
     }
 
@@ -340,13 +351,17 @@ package struct ShadowTree: Sendable {
         panelNodes[panel] = node
     }
 
-    // Undoes the batch's changes, newest first, which leaves every node, list and entry exactly
-    // as it was before the batch.
+    // Undoes the batch's changes, newest first, which leaves every node, list, entry and the
+    // text count exactly as they were before the batch.
     private mutating func rollBack() {
         while let change = undo.popLast() {
             switch change {
-            case .node(let id, let node): nodes[id] = node
-            case .content(let id, let content): nodes[id]?.content = content
+            case .node(let id, let node):
+                textUnits += Self.units(in: node?.content) - Self.units(in: nodes[id]?.content)
+                nodes[id] = node
+            case .content(let id, let content):
+                textUnits += Self.units(in: content) - Self.units(in: nodes[id]?.content)
+                nodes[id]?.content = content
             case .parent(let id, let parent): nodes[id]?.parent = parent
             case .hidden(let id, let hidden): nodes[id]?.hidden = hidden
             case .inserted(let parent, let index): nodes[parent]?.children.remove(at: index)
@@ -356,6 +371,26 @@ package struct ShadowTree: Sendable {
                 if wasLoose { loose.insert(id) } else { loose.remove(id) }
             case .panel(let panel, let node): panelNodes[panel] = node
             }
+        }
+    }
+
+    // The units a node's content counts towards the budget.
+    private static func units(in content: Content?) -> Int {
+        switch content {
+        case .text(let text)?: text.utf16.count
+        case .block(_, let props)?: props.values.reduce(0) { $0 + units(in: $1) }
+        case .root?, nil: 0
+        }
+    }
+
+    // Every string inside a prop's value counts, however deep, so a block whose prop holds an
+    // array of objects needs no counting of its own. The keys are the schema's, so they don't.
+    private static func units(in value: WireValue) -> Int {
+        switch value {
+        case .string(let text): text.utf16.count
+        case .array(let items): items.reduce(0) { $0 + units(in: $1) }
+        case .object(let fields): fields.values.reduce(0) { $0 + units(in: $1) }
+        case .null, .bool, .number: 0
         }
     }
 }

@@ -1,6 +1,6 @@
 // Tests the lines the module logs as it starts. The check app reads them from the host to prove a
 // module finds no way out (no network or process globals, no WebAssembly and no dynamic import),
-// gets the locale and time zone, and has its calls capped.
+// gets the locale and time zone, has its calls capped and gets Bifrost's signals.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -11,6 +11,8 @@ import {
   logEnvironment,
   logGlobals,
   logImportCheck,
+  logSignals,
+  type OnSignal,
   start,
 } from '../src/checks.ts'
 
@@ -118,6 +120,21 @@ test('theCallChecksLogTheirCodes', async t => {
   assert.equal(tight.host.waiting, 0)
 })
 
+// A stand-in host hands the module a signal the way the real one does, through the hook the
+// module set on globalThis.
+test('aSignalIsLogged', t => {
+  const log = t.mock.method(console, 'log', () => {})
+  const scope = globalThis as typeof globalThis & { __bifrostOnSignal?: OnSignal }
+  t.after(() => delete scope.__bifrostOnSignal)
+  logSignals()
+  scope.__bifrostOnSignal?.('refresh', null)
+
+  assert.deepEqual(
+    log.mock.calls.map(call => call.arguments),
+    [['signal refresh null']],
+  )
+})
+
 // Node can load a data: URL, so here the check has to say so. A check that always said rejected
 // would prove nothing in the host.
 test('theImportCheckAllowsAWorkingLoader', async t => {
@@ -153,9 +170,13 @@ test('theImportCheckCountsAThrowAsRejected', async t => {
   )
 })
 
+// start() also sets the signal hook, so the check app's signal reaches the module without app.tsx
+// setting it.
 test('theFirstRenderDoesNotWaitForTheImportCheck', async t => {
   const lines: string[] = []
   t.mock.method(console, 'log', (line: string) => lines.push(line))
+  const scope = globalThis as typeof globalThis & { __bifrostOnSignal?: OnSignal }
+  t.after(() => delete scope.__bifrostOnSignal)
   // An import that never settles stands in for a host whose loader hangs, and a call that never
   // settles for a Bifrost that doesn't answer.
   start(() => lines.push('render'), {
@@ -169,4 +190,5 @@ test('theFirstRenderDoesNotWaitForTheImportCheck', async t => {
   assert.ok(lines[0].startsWith('globals '), lines[0])
   assert.ok(lines[1].startsWith('environment '), lines[1])
   assert.equal(lines[2], 'render')
+  assert.equal(typeof scope.__bifrostOnSignal, 'function')
 })

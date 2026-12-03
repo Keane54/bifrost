@@ -67,6 +67,18 @@ struct NotifierTests {
         #expect(AlertNote(title: "t", body: "b", source: .usageLimit).sessionId == nil)
     }
 
+    // A module's notification goes in the log with the module's id as its source, and it has no
+    // session for a click to open.
+    @Test func aModuleNoteLogsItsSource() {
+        let log = Recorder<NotifierEvent>()
+        let notifier = RecordingNotifier(log: log)
+        let note = AlertNote(title: "Ideas: Hello", body: "b", source: .module(id: "ideas"))
+        notifier.show(note, onClick: { _ in }, onFailed: {})
+        #expect(log.values == [.recorded(.module(id: "ideas"))])
+        #expect(notifier.recorded == [note])
+        #expect(note.sessionId == nil)
+    }
+
     @Test func theOpenNotificationsKeepTheNewest20() {
         #expect(OpenNotifications<Int>.limit == 20)
         var open = OpenNotifications<Int>()

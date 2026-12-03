@@ -18,4 +18,12 @@ public enum ModuleHostPath {
         else { return nil }
         return value
     }
+
+    // True when the build names a host it can't use, which only a Bifrost Dev build made before
+    // scripts/build-module-host.sh ran does, so Settings > Modules says how to build it. A build
+    // with no key, as the Release app has, isn't missing anything.
+    public static func missing(_ value: String?) -> Bool {
+        guard let value, !value.isEmpty else { return false }
+        return usable(value) == nil
+    }
 }

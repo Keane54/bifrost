@@ -53,8 +53,8 @@ package struct Command: Sendable, Equatable {
     package var terminateGrace: Duration?
     // The limit in bytes, for stdout and for stderr: 1 MiB by default.
     package var outputLimit: Int
-    // nil: an empty, closed stdin. claude adds piped stdin to the prompt, so a claude run never
-    // gets input.
+    // nil: an empty, closed stdin. claude adds piped stdin to the prompt, so the only claude run
+    // that gets input is a module job, which sends its whole prompt that way.
     package var input: Data?
     // false: after a cancel the result comes at once. true: after a cancel the result comes when
     // the program ended, so the caller knows that the program no longer runs. Such a command
@@ -63,13 +63,16 @@ package struct Command: Sendable, Equatable {
     // true: the result also keeps the bytes of stdout as they are (ExecResult.stdoutBytes), for
     // an output that can have bytes that are not UTF-8 text.
     package var keepsStdoutBytes: Bool
+    // The QoS class the program starts at, so a run nobody waits on can stay out of the way of
+    // the user's own work. nil leaves it to Foundation, as every run did before.
+    package var priority: QualityOfService?
 
     package init(
         _ executable: String, _ arguments: [String] = [], directory: String? = nil,
         environment: [String: String]? = nil, timeout: Duration = .seconds(10),
         killSignal: KillSignal = .kill, terminateGrace: Duration? = Command.defaultTerminateGrace,
         outputLimit: Int = 1_048_576, input: Data? = nil, waitsForEnd: Bool = false,
-        keepsStdoutBytes: Bool = false
+        keepsStdoutBytes: Bool = false, priority: QualityOfService? = nil
     ) {
         self.executable = executable
         self.arguments = arguments
@@ -82,6 +85,7 @@ package struct Command: Sendable, Equatable {
         self.input = input
         self.waitsForEnd = waitsForEnd
         self.keepsStdoutBytes = keepsStdoutBytes
+        self.priority = priority
     }
 }
 
@@ -268,6 +272,7 @@ final class Execution: Sendable {
         if let directory = command.directory {
             process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true)
         }
+        if let priority = command.priority { process.qualityOfService = priority }
         let output = Pipe()
         let errors = Pipe()
         let input = Pipe()

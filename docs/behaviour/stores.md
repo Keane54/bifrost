@@ -9,8 +9,8 @@ purpose are listed in `docs/ports/stores/DELIBERATE-DIFFERENCES.md`.
 The shared file code is in `BifrostFoundation/Services` (`JSONFile`, `FileSaver` and `StoreLog`),
 and each store lives with its module: `SettingsStore` and `Settings` in `BifrostSettings`,
 `UIStateStore` and `UIState` in `BifrostLayout`, `WindowStateStore` and `WindowState` in
-`BifrostWindows`, and `DevModuleStore` in `Heimdall`. The registry's own file, `registry.json`, has
-its rules in `docs/behaviour/registry.md`.
+`BifrostWindows`, and `DevModuleStore`, `HeimdallStore` and `ModuleStorage` in `Heimdall`. The
+registry's own file, `registry.json`, has its rules in `docs/behaviour/registry.md`.
 
 ## The safe write
 
@@ -205,6 +205,60 @@ one loads.
   fails, the list still opens but is never saved, so the file can't land in a folder that others
   can list.
 - The list saves through one save task, as the UI state does, and a quit waits for its last save.
+
+## Modules/heimdall.json
+
+This file is Heimdall's own record of each module, apart from the list of folders. It holds what you
+allowed each module, the job suggestion you allowed with its module jobs, the model and daily cap
+you picked for its jobs and how many jobs it's started today, and the sessions Discuss started. Only
+Bifrost Dev with its module host opens it (`HeimdallStore`), and it follows the rules of
+`dev-modules.json` above.
+
+- It holds `version` 1, `modules`, a record for each module id, and `discussSessions`, the ids of
+  the sessions Discuss started, oldest first, which the module's session list leaves out. Each
+  record has `grants` (`allowed` and `removed`, each a sorted list of permission ids), `suggests`
+  (`null`, or the manifest's `model` and `dailyCap` as you last allowed them with `llm-jobs`, either
+  left out when the manifest left it out), `model` (`""` for the default, or `opus`, `sonnet` or
+  `haiku`, and `null` when you haven't picked), `dailyCap` (`null` or 1 to 500), `jobDay` (a
+  `yyyy-MM-dd` date in the Mac's time zone, or `null`) and `jobsToday`.
+- Each record and each session id is read on its own, so one that doesn't decode, or a record under
+  an id Load wouldn't take, goes alone and the log names it as `modules.<id>` or
+  `discussSessions[<index>]`. A permission id this version doesn't know is dropped from a grant
+  rather than losing the module's others, so at worst the module asks for it again. One that a
+  hand-edited file puts in both lists counts as removed. A model this version doesn't know reads as
+  not picked, or in `suggests` as the default model, so at worst the next Reload asks again.
+- The count starts again from 0 on a new day, and the list of Discuss sessions keeps the newest
+  1,000 ids, which is 500 starts, as each start records its short id and its row id. A file of
+  another version opens empty, one of a later version is copied to `heimdall.v<version>.backup.json`
+  once before the first save over it, and a file that doesn't parse is copied to
+  `heimdall.json.unreadable` first.
+- Remove deletes the module's record, and everything Bifrost kept for it, so loading the same
+  folder again asks again.
+
+## Modules/data/\<id\>/storage.json
+
+A module's own storage (`ModuleStorage`) is one file for each module, with `version` 1 and
+`values`, an object of the module's keys and their JSON values. It's written as compact JSON, with
+none of the indent of the other stores, so the bytes on disk are the bytes the 1 MiB cap counts, and
+a rewrite after a smaller value is smaller too. That makes the file less readable by hand.
+
+- The folder is made with the mode 0700 at the first write and not before, the file gets 0600, and
+  a change waits a second for each 64 KiB the write takes (at least one and at most 16) before it
+  reaches the disk with the newest values, so a full storage isn't rewritten every second.
+- There's one storage for each module for as long as Bifrost runs, so a Reload never has two
+  writers on one file. Remove closes it and deletes the folder.
+- A value with no JSON form in a file keeps a copy of it before the first save, as the other
+  stores do, and a later version's file opens empty and keeps its unknown fields.
+
+## The module job folders
+
+A module job runs in an empty folder of its own, `<temporary folder>/bifrost-module-jobs/<support
+folder name>-<hash>/<module id>/`, made with the mode 0700 and emptied before and after each run, so
+the CLI never has a file of yours or of an earlier job to read. The name holds a short hash of the
+support folder's path, so Bifrost Dev, Bifrost and a test home never share one and never empty each
+other's. Bifrost empties the whole folder when it starts and a module's own when the module is
+removed. These folders, `Modules/` and each loaded module's own folder are the places Discuss
+won't start a session in (`docs/behaviour/modules.md`).
 
 A few Electron pieces had no place in a single native process and weren't carried over: the store
 of the main process, the IPC reads of the page, the IPC patch type (`Partial<Settings>`) and the

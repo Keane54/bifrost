@@ -1,9 +1,9 @@
 import Foundation
 
-// The lines between the module host and its parent, protocol version 1. Every line is one JSON
+// The lines between the module host and its parent, protocol version 2. Every line is one JSON
 // object with a "type": the parent sends the module's code once, with the locale and time zone,
-// then pings, events and the results of the module's calls, and the host answers with its hello
-// first, then batches of screen changes, pongs, log lines and calls.
+// then pings, events, signals and the results of the module's calls, and the host answers with its
+// hello first, then batches of screen changes, pongs, log lines and calls.
 
 // The caps both sides of the protocol keep. A line's length never counts its newline.
 package enum HostLimits {
@@ -28,6 +28,15 @@ package enum HostLimits {
     // The most a call's args can take once encoded, and the longest a call's name can be.
     package static let callArgsBytes = 32_768
     package static let callNameCharacters = 64
+
+    // True when the args fit callArgsBytes as the call line carries them. The host and Heimdall
+    // both measure with this, as JavaScript and Swift don't always write a number the same way,
+    // so a host that checked the module's own JSON text could send args Heimdall would take as
+    // the host going wrong. Args with no JSON form don't fit.
+    package static func callArgsFit(_ args: JSONValue) -> Bool {
+        guard let bytes = try? encodedLine(of: args) else { return false }
+        return bytes.count <= callArgsBytes
+    }
 }
 
 // Any JSON value. BifrostFoundation has its own, but the host links nothing but Foundation and
@@ -117,9 +126,12 @@ package enum HostMessage: Codable, Equatable, Sendable {
     // The seq comes only with a field edit, so the module can echo the last edit it saw.
     case event(handler: Int, value: JSONValue, seq: Int?)
     case result(id: Int, outcome: CallOutcome)
+    // Something for the module from Bifrost itself rather than from a panel, such as "refresh",
+    // with a value that can be null.
+    case signal(name: String, value: JSONValue)
 
     private enum CodingKeys: String, CodingKey {
-        case type, source, locale, timeZone, id, handler, value, seq, error
+        case type, source, locale, timeZone, id, handler, value, seq, error, name
     }
 
     private enum ErrorKeys: String, CodingKey {
@@ -146,6 +158,10 @@ package enum HostMessage: Codable, Equatable, Sendable {
             self = .result(
                 id: try container.decode(Int.self, forKey: .id),
                 outcome: try Self.outcome(in: container))
+        case "signal":
+            self = .signal(
+                name: try container.decode(String.self, forKey: .name),
+                value: try container.decode(JSONValue.self, forKey: .value))
         case let type:
             throw DecodingError.dataCorruptedError(
                 forKey: .type, in: container, debugDescription: "Unknown message type \(type)")
@@ -199,12 +215,16 @@ package enum HostMessage: Codable, Equatable, Sendable {
                 try error.encode(code, forKey: .code)
                 try error.encode(message, forKey: .message)
             }
+        case .signal(let name, let value):
+            try container.encode("signal", forKey: .type)
+            try container.encode(name, forKey: .name)
+            try container.encode(value, forKey: .value)
         }
     }
 
     // The message as one line of JSON, without its newline.
     package func encoded() throws -> Data {
-        try lineBytes(of: self)
+        try encodedLine(of: self)
     }
 }
 
@@ -216,7 +236,8 @@ package enum HostReply: Codable, Equatable, Sendable {
     case log(String)
     case call(id: Int, name: String, args: JSONValue)
 
-    package static let protocolVersion = 1
+    // Protocol 2 added the signal line, so a host from before it fails at its hello.
+    package static let protocolVersion = 2
 
     private enum CodingKeys: String, CodingKey {
         case type, `protocol`, selfTest, ops, id, text, name, args
@@ -272,14 +293,14 @@ package enum HostReply: Codable, Equatable, Sendable {
 
     // The reply as one line of JSON, without its newline.
     package func encoded() throws -> Data {
-        try lineBytes(of: self)
+        try encodedLine(of: self)
     }
 }
 
 // Both ways send their keys sorted, so the same line always gives the same bytes, and a slash goes
 // out as it is, since nothing reads these lines as HTML. JSON escapes a newline inside a string,
 // so the bytes never hold one.
-private func lineBytes(of value: some Encodable) throws -> Data {
+private func encodedLine(of value: some Encodable) throws -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     return try encoder.encode(value)

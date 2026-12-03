@@ -1,0 +1,522 @@
+import BifrostModuleHostCore
+import BifrostSessions
+import BifrostTestSupport
+import Observation
+import Synchronization
+import Testing
+
+@testable import Heimdall
+
+// The module job queue with a manual clock, a fake run and a policy each test can change while
+// its jobs wait. Nothing here starts a CLI.
+
+private let answer = WireValue.object(["text": .string("done")])
+
+// Stands in for JobRun. Each run waits until the test answers it or its task is cancelled, and a
+// cancel answers job-cancelled, as the real run does once the CLI has gone. With ignoresCancel a
+// run waits for its answer whatever happens, like a CLI that exits 0 just as the cancel lands.
+private final class FakeRuns: Sendable {
+    struct Call: Sendable, Equatable {
+        let module: String
+        let model: ModelChoice
+        let prompt: String
+    }
+
+    private struct Held {
+        let id: Int
+        let module: String
+        let reply: CheckedContinuation<Result<WireValue, CallRefusal>, Never>
+    }
+
+    private struct State {
+        var calls: [Call] = []
+        var held: [Held] = []
+        var cancelled: Set<Int> = []
+        var nextID = 0
+    }
+
+    private let state = Mutex(State())
+    private let ignoresCancel: Bool
+
+    init(ignoresCancel: Bool = false) {
+        self.ignoresCancel = ignoresCancel
+    }
+
+    // Every run that's started, in order.
+    var calls: [Call] { state.withLock { $0.calls } }
+    var modules: [String] { calls.map(\.module) }
+    // The runs still waiting for an answer.
+    var running: Int { state.withLock { $0.held.count } }
+
+    func run(_ request: JobRequest, _ module: String, _ model: ModelChoice) async
+        -> Result<WireValue, CallRefusal>
+    {
+        let call = Call(module: module, model: model, prompt: request.prompt)
+        let id = state.withLock { s in
+            s.nextID += 1
+            return s.nextID
+        }
+        // The call is recorded in the same lock that holds it, so a test that sees the call can
+        // answer it.
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { reply in
+                let early = state.withLock { s in
+                    s.calls.append(call)
+                    if s.cancelled.contains(id) { return true }
+                    s.held.append(Held(id: id, module: module, reply: reply))
+                    return false
+                }
+                if early { reply.resume(returning: .failure(.jobCancelled)) }
+            }
+        } onCancel: { [ignoresCancel] in
+            guard !ignoresCancel else { return }
+            let held = state.withLock { s -> Held? in
+                guard let index = s.held.firstIndex(where: { $0.id == id }) else {
+                    s.cancelled.insert(id)
+                    return nil
+                }
+                return s.held.remove(at: index)
+            }
+            held?.reply.resume(returning: .failure(.jobCancelled))
+        }
+    }
+
+    // Answers the module's oldest run that's still waiting.
+    func finish(_ module: String, with result: Result<WireValue, CallRefusal> = .success(answer)) {
+        let held = state.withLock { s -> Held? in
+            guard let index = s.held.firstIndex(where: { $0.module == module }) else { return nil }
+            return s.held.remove(at: index)
+        }
+        if held == nil { Issue.record("No run of \(module) is waiting.") }
+        held?.reply.resume(returning: result)
+    }
+}
+
+// Each module's policy, and the modules each count was for. usedToday follows the counts, as the
+// store's record does.
+@MainActor
+private final class Policies {
+    var policies: [String: JobPolicy] = [:]
+    var counted: [String] = []
+
+    func policy(_ module: String) -> JobPolicy? { policies[module] }
+
+    func count(_ module: String) {
+        counted.append(module)
+        policies[module]?.usedToday += 1
+    }
+}
+
+@MainActor
+private struct Harness {
+    let clock: ManualClock
+    let policies: Policies
+    let runs: FakeRuns
+    let jobs: ModuleJobs
+
+    init(runsIgnoreCancel: Bool = false) {
+        let clock = ManualClock()
+        let policies = Policies()
+        let runs = FakeRuns(ignoresCancel: runsIgnoreCancel)
+        self.clock = clock
+        self.policies = policies
+        self.runs = runs
+        jobs = ModuleJobs(
+            limits: .standard, clock: clock, policy: { policies.policy($0) },
+            count: { policies.count($0) }, run: { await runs.run($0, $1, $2) })
+    }
+
+    func allow(
+        _ module: String, auto: Bool, model: ModelChoice = .standard, cap: Int = 50
+    ) {
+        policies.policies[module] = JobPolicy(
+            allowed: true, auto: auto, model: model, cap: cap, usedToday: 0)
+    }
+
+    // Submits a job in a task of its own, as a module's call does.
+    func submit(_ module: String, prompt: String = "Sum this up")
+        -> Task<Result<WireValue, CallRefusal>, Never>
+    {
+        let jobs = jobs
+        return Task {
+            await jobs.submit(JobRequest(prompt: prompt, input: "", json: false), module: module)
+        }
+    }
+}
+
+// A signal sent once a change reaches what the body read.
+@MainActor
+private func observing(_ body: () -> Void) -> TestSignal {
+    let signal = TestSignal()
+    withObservationTracking(body, onChange: { signal.send() })
+    return signal
+}
+
+@MainActor
+@Suite("Module jobs", .testTimeLimit)
+struct ModuleJobsTests {
+    @Test func aJobWithAutoRunsAtOnce() async {
+        let h = Harness()
+        h.allow("notes", auto: true, model: .haiku)
+        let job = h.submit("notes", prompt: "Sort these")
+        await waitUntil { h.runs.calls.count == 1 }
+        #expect(h.runs.calls == [.init(module: "notes", model: .haiku, prompt: "Sort these")])
+        #expect(h.policies.counted == ["notes"])
+        #expect(h.jobs.waiting("notes") == 0)
+        h.runs.finish("notes")
+        #expect(await ended(job) == .success(answer))
+    }
+
+    @Test func aModuleWithoutLLMJobsIsRefused() async {
+        let h = Harness()
+        #expect(await ended(h.submit("unknown")) == .failure(.notAllowed))
+        h.policies.policies["notes"] = JobPolicy(
+            allowed: false, auto: true, model: .standard, cap: 50, usedToday: 0)
+        #expect(await ended(h.submit("notes")) == .failure(.notAllowed))
+        #expect(h.policies.counted.isEmpty)
+        #expect(h.runs.calls.isEmpty)
+    }
+
+    @Test func withoutAutoAJobWaitsForRefresh() async {
+        let h = Harness()
+        h.allow("notes", auto: false)
+        h.allow("other", auto: false)
+        let job = h.submit("notes")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        h.jobs.refresh("other")
+        #expect(h.jobs.waiting("notes") == 1)
+        #expect(h.policies.counted.isEmpty)
+        #expect(h.runs.calls.isEmpty)
+        h.jobs.cancel("notes")
+        #expect(await ended(job) == .failure(.jobCancelled))
+    }
+
+    @Test func refreshRunsTheWaitingJobs() async {
+        let h = Harness()
+        h.allow("notes", auto: false)
+        let first = h.submit("notes", prompt: "one")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        let second = h.submit("notes", prompt: "two")
+        await waitUntil { h.jobs.waiting("notes") == 2 }
+        h.jobs.refresh("notes")
+        // Only one runs for a module at a time, and the second starts after it without another
+        // Refresh, while a job asked for after the Refresh waits for the next one.
+        #expect(h.policies.counted == ["notes"])
+        #expect(h.jobs.waiting("notes") == 0)
+        let third = h.submit("notes", prompt: "three")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        await waitUntil { h.runs.calls.count == 1 }
+        h.runs.finish("notes")
+        #expect(await ended(first) == .success(answer))
+        await waitUntil { h.runs.calls.count == 2 }
+        #expect(h.runs.calls.map(\.prompt) == ["one", "two"])
+        h.runs.finish("notes")
+        #expect(await ended(second) == .success(answer))
+        #expect(h.jobs.waiting("notes") == 1)
+        h.jobs.refresh("notes")
+        await waitUntil { h.runs.calls.count == 3 }
+        h.runs.finish("notes")
+        #expect(await ended(third) == .success(answer))
+    }
+
+    @Test func theWaitingCountFollowsTheQueue() async {
+        let h = Harness()
+        h.allow("notes", auto: false)
+        let queued = observing { _ = h.jobs.waiting("notes") }
+        let job = h.submit("notes")
+        await queued.wait(for: "a change to the waiting count")
+        #expect(h.jobs.waiting("notes") == 1)
+        let refreshed = observing { _ = h.jobs.waiting("notes") }
+        h.jobs.refresh("notes")
+        #expect(refreshed.sent)
+        #expect(h.jobs.waiting("notes") == 0)
+        await waitUntil { h.runs.calls.count == 1 }
+        h.runs.finish("notes")
+        #expect(await ended(job) == .success(answer))
+    }
+
+    @Test func theCapCountsWaitingAndRunningJobs() async {
+        let h = Harness()
+        h.allow("notes", auto: true, cap: 2)
+        let running = h.submit("notes")
+        await waitUntil { h.runs.calls.count == 1 }
+        let waiting = h.submit("notes")
+        // Only a waiting job has a timer, so its sleeper shows it's in the queue.
+        await h.clock.waitForSleepers(1)
+        #expect(await ended(h.submit("notes")) == .failure(.jobCapReached))
+        #expect(h.policies.counted == ["notes"])
+        h.runs.finish("notes")
+        #expect(await ended(running) == .success(answer))
+        await waitUntil { h.runs.calls.count == 2 }
+        h.runs.finish("notes")
+        #expect(await ended(waiting) == .success(answer))
+        #expect(await ended(h.submit("notes")) == .failure(.jobCapReached))
+    }
+
+    @Test func aCapLoweredWhileAJobWaitsEndsIt() async {
+        let h = Harness()
+        h.allow("notes", auto: false, cap: 5)
+        h.policies.policies["notes"]?.usedToday = 3
+        let job = h.submit("notes")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        h.policies.policies["notes"]?.cap = 3
+        h.jobs.refresh("notes")
+        #expect(await ended(job) == .failure(.jobCapReached))
+        #expect(h.policies.counted.isEmpty)
+        #expect(h.runs.calls.isEmpty)
+    }
+
+    @Test func oneJobPerModuleAndTwoInAll() async {
+        let h = Harness()
+        for module in ["a", "b", "c"] { h.allow(module, auto: true) }
+        let a1 = h.submit("a")
+        await waitUntil { h.runs.calls.count == 1 }
+        let a2 = h.submit("a")
+        await h.clock.waitForSleepers(1)
+        let b1 = h.submit("b")
+        await waitUntil { h.runs.calls.count == 2 }
+        let c1 = h.submit("c")
+        await h.clock.waitForSleepers(2)
+        #expect(h.runs.modules == ["a", "b"])
+        // a's second job can't take the place b's leaves, as a's first one still runs.
+        h.runs.finish("b")
+        #expect(await ended(b1) == .success(answer))
+        await waitUntil { h.runs.calls.count == 3 }
+        #expect(h.runs.modules == ["a", "b", "c"])
+        #expect(h.runs.running == 2)
+        h.runs.finish("a")
+        #expect(await ended(a1) == .success(answer))
+        await waitUntil { h.runs.calls.count == 4 }
+        #expect(h.runs.modules == ["a", "b", "c", "a"])
+        h.runs.finish("a")
+        h.runs.finish("c")
+        #expect(await ended(a2) == .success(answer))
+        #expect(await ended(c1) == .success(answer))
+    }
+
+    @Test func aThirdModuleGetsATurn() async {
+        let h = Harness()
+        for module in ["a", "b", "c"] { h.allow(module, auto: true) }
+        var tasks: [Task<Result<WireValue, CallRefusal>, Never>] = []
+        tasks.append(h.submit("a"))
+        await waitUntil { h.runs.calls.count == 1 }
+        tasks.append(h.submit("b"))
+        await waitUntil { h.runs.calls.count == 2 }
+        for (index, module) in ["a", "a", "b", "c"].enumerated() {
+            tasks.append(h.submit(module))
+            await h.clock.waitForSleepers(index + 1)
+        }
+        // c's job came last but c hasn't had a turn, then a goes before b, as a started first.
+        h.runs.finish("a")
+        await waitUntil { h.runs.calls.count == 3 }
+        #expect(h.runs.modules == ["a", "b", "c"])
+        h.runs.finish("b")
+        await waitUntil { h.runs.calls.count == 4 }
+        #expect(h.runs.modules == ["a", "b", "c", "a"])
+        h.runs.finish("c")
+        await waitUntil { h.runs.calls.count == 5 }
+        #expect(h.runs.modules == ["a", "b", "c", "a", "b"])
+        h.runs.finish("a")
+        await waitUntil { h.runs.calls.count == 6 }
+        #expect(h.runs.modules == ["a", "b", "c", "a", "b", "a"])
+        h.runs.finish("b")
+        h.runs.finish("a")
+        for task in tasks { #expect(await ended(task) == .success(answer)) }
+    }
+
+    @Test func aJobThatWaitsTenMinutesIsCancelled() async {
+        let h = Harness()
+        h.allow("notes", auto: true)
+        h.allow("other", auto: false)
+        let running = h.submit("notes")
+        await waitUntil { h.runs.calls.count == 1 }
+        let forAPlace = h.submit("notes")
+        let forRefresh = h.submit("other")
+        await h.clock.waitForSleepers(2)
+        h.clock.advance(by: .seconds(599))
+        #expect(h.clock.sleeperCount == 2)
+        #expect(h.jobs.waiting("other") == 1)
+        h.clock.advance(by: .seconds(1))
+        #expect(await ended(forAPlace) == .failure(.jobCancelled))
+        #expect(await ended(forRefresh) == .failure(.jobCancelled))
+        #expect(h.jobs.waiting("other") == 0)
+        #expect(h.policies.counted == ["notes"])
+        // A run has its own limit, so the wait's timer leaves a running job alone.
+        h.runs.finish("notes")
+        #expect(await ended(running) == .success(answer))
+    }
+
+    @Test func removingJobsCancelsAWaitingJob() async {
+        let h = Harness()
+        h.allow("notes", auto: false)
+        let job = h.submit("notes")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        h.policies.policies["notes"]?.allowed = false
+        h.jobs.refresh("notes")
+        #expect(await ended(job) == .failure(.jobCancelled))
+        #expect(h.policies.counted.isEmpty)
+        #expect(h.runs.calls.isEmpty)
+    }
+
+    @Test func losingAutoSendsAJobBackToWaiting() async {
+        let h = Harness()
+        h.allow("notes", auto: true)
+        let first = h.submit("notes")
+        await waitUntil { h.runs.calls.count == 1 }
+        let second = h.submit("notes")
+        await h.clock.waitForSleepers(1)
+        #expect(h.jobs.waiting("notes") == 0)
+        h.policies.policies["notes"]?.auto = false
+        h.runs.finish("notes")
+        #expect(await ended(first) == .success(answer))
+        #expect(h.jobs.waiting("notes") == 1)
+        #expect(h.policies.counted == ["notes"])
+        h.jobs.refresh("notes")
+        #expect(h.policies.counted == ["notes", "notes"])
+        await waitUntil { h.runs.calls.count == 2 }
+        h.runs.finish("notes")
+        #expect(await ended(second) == .success(answer))
+    }
+
+    @Test func turningOnAutoFreesTheWaitingJobs() async {
+        let h = Harness()
+        h.allow("notes", auto: false)
+        let first = h.submit("notes")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        h.jobs.refresh("notes")
+        let second = h.submit("notes")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        h.policies.policies["notes"]?.auto = true
+        await waitUntil { h.runs.calls.count == 1 }
+        h.runs.finish("notes")
+        #expect(await ended(first) == .success(answer))
+        #expect(h.jobs.waiting("notes") == 0)
+        #expect(h.policies.counted == ["notes", "notes"])
+        await waitUntil { h.runs.calls.count == 2 }
+        h.runs.finish("notes")
+        #expect(await ended(second) == .success(answer))
+    }
+
+    @Test func aJobCountsWhenItStarts() async {
+        let h = Harness()
+        h.allow("notes", auto: false, model: .sonnet)
+        let job = h.submit("notes")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        #expect(h.policies.counted.isEmpty)
+        #expect(h.policies.policies["notes"]?.usedToday == 0)
+        // The model is read as the job starts as well, so a change while it waited counts.
+        h.policies.policies["notes"]?.model = .opus
+        h.jobs.refresh("notes")
+        #expect(h.policies.counted == ["notes"])
+        await waitUntil { h.runs.calls.count == 1 }
+        #expect(h.runs.calls.first?.model == .opus)
+        h.runs.finish("notes")
+        #expect(await ended(job) == .success(answer))
+        #expect(h.policies.counted == ["notes"])
+    }
+
+    @Test func aCancelledCallerFreesItsPlace() async {
+        let h = Harness()
+        h.allow("notes", auto: true)
+        h.allow("other", auto: false)
+        let first = h.submit("notes")
+        await waitUntil { h.runs.calls.count == 1 }
+        let second = h.submit("notes")
+        await h.clock.waitForSleepers(1)
+        first.cancel()
+        #expect(await ended(first) == .failure(.jobCancelled))
+        await waitUntil { h.runs.calls.count == 2 }
+        #expect(h.runs.running == 1)
+        // A caller cancelled while it waits for Refresh leaves the queue at once, uncounted.
+        let waiting = h.submit("other")
+        await waitUntil { h.jobs.waiting("other") == 1 }
+        waiting.cancel()
+        #expect(await ended(waiting) == .failure(.jobCancelled))
+        #expect(h.jobs.waiting("other") == 0)
+        #expect(h.policies.counted == ["notes", "notes"])
+        h.runs.finish("notes")
+        #expect(await ended(second) == .success(answer))
+    }
+
+    @Test func cancelEndsTheModulesJobs() async {
+        let h = Harness()
+        h.allow("notes", auto: false)
+        h.allow("other", auto: true)
+        let running = h.submit("notes")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        h.jobs.refresh("notes")
+        let waiting = h.submit("notes")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        let otherModule = h.submit("other")
+        await waitUntil { h.runs.calls.count == 2 }
+        h.jobs.cancel("notes")
+        #expect(h.jobs.waiting("notes") == 0)
+        #expect(await ended(running) == .failure(.jobCancelled))
+        #expect(await ended(waiting) == .failure(.jobCancelled))
+        #expect(h.runs.running == 1)
+        // The module's later jobs queue as usual, and the other module's job went on.
+        let later = h.submit("notes")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        h.jobs.refresh("notes")
+        await waitUntil { h.runs.calls.count == 3 }
+        h.runs.finish("notes")
+        h.runs.finish("other")
+        #expect(await ended(later) == .success(answer))
+        #expect(await ended(otherModule) == .success(answer))
+    }
+
+    @Test func aCancelledJobsAnswerIsDropped() async {
+        let h = Harness(runsIgnoreCancel: true)
+        h.allow("notes", auto: true)
+        h.allow("other", auto: true)
+        let cancelled = h.submit("notes")
+        await waitUntil { h.runs.calls.count == 1 }
+        let callerGone = h.submit("other")
+        await waitUntil { h.runs.calls.count == 2 }
+        h.jobs.cancel("notes")
+        callerGone.cancel()
+        // The place stays taken until the run ends, so a job asked for now waits for it.
+        let next = h.submit("notes")
+        await h.clock.waitForSleepers(1)
+        h.runs.finish("notes")
+        h.runs.finish("other")
+        #expect(await ended(cancelled) == .failure(.jobCancelled))
+        #expect(await ended(callerGone) == .failure(.jobCancelled))
+        await waitUntil { h.runs.calls.count == 3 }
+        h.runs.finish("notes")
+        #expect(await ended(next) == .success(answer))
+    }
+
+    @Test func aJobCancelledAsItStartsRunsNothing() async {
+        let h = Harness()
+        h.allow("notes", auto: false)
+        let job = h.submit("notes")
+        await waitUntil { h.jobs.waiting("notes") == 1 }
+        h.jobs.refresh("notes")
+        h.jobs.cancel("notes")
+        #expect(await ended(job) == .failure(.jobCancelled))
+        #expect(h.runs.calls.isEmpty)
+        #expect(h.policies.counted == ["notes"])
+    }
+
+    @Test func stopAllEndsEverything() async {
+        let h = Harness()
+        h.allow("notes", auto: true)
+        h.allow("other", auto: false)
+        let running = h.submit("notes")
+        await waitUntil { h.runs.calls.count == 1 }
+        let forAPlace = h.submit("notes")
+        let forRefresh = h.submit("other")
+        await h.clock.waitForSleepers(2)
+        h.jobs.stopAll()
+        #expect(h.jobs.waiting("other") == 0)
+        #expect(await ended(running) == .failure(.jobCancelled))
+        #expect(await ended(forAPlace) == .failure(.jobCancelled))
+        #expect(await ended(forRefresh) == .failure(.jobCancelled))
+        #expect(h.runs.running == 0)
+        #expect(await ended(h.submit("notes")) == .failure(.jobCancelled))
+        h.jobs.refresh("other")
+        #expect(h.runs.calls.count == 1)
+        #expect(h.policies.counted == ["notes"])
+    }
+}

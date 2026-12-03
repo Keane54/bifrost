@@ -33,6 +33,12 @@ import BifrostSettings
 import Foundation
 import Observation
 
+// Whether a start's claude --bg has given its short id yet.
+@MainActor
+private final class LaunchMark {
+    var done = false
+}
+
 // A step of the Take control loader of a chat. start: the call starts. stop: the call failed.
 // finish: the call worked, and the loader waits for the first output of the chat.
 package enum LoaderStep: Sendable, Equatable {
@@ -338,6 +344,33 @@ package final class ActionRunner {
         return sessionId
     }
 
+    // Start a new session for someone other than the New session dialog, wait for its end, then
+    // select its row and open its chat as a New session does. launched gets the session's short
+    // id the moment claude --bg gives it, before the wait for the row. A start that fails once
+    // claude --bg has ended well may still bring a session up, and whoever asked has nothing left
+    // to show that in, so the error line gives the reason, as it does for a New session. The New
+    // session history keeps nothing of it, as the user didn't pick these values in the dialog.
+    package func startAndOpen(
+        _ spec: NewSessionSpec, launched: @escaping @MainActor (String) -> Void = { _ in }
+    ) async throws(ActionRefusal) -> String {
+        let launch = LaunchMark()
+        let sessionId: String
+        do throws(ActionRefusal) {
+            sessionId = try await actions.newSession(spec) { step in
+                guard case .launched(let shortId) = step else { return }
+                launch.done = true
+                launched(shortId.text)
+            }
+        } catch {
+            if launch.done || error == .startGaveNoId {
+                showError(Self.startFailedText(name: spec.name, error))
+            }
+            throw error
+        }
+        selectAndOpen(sessionId)
+        return sessionId
+    }
+
     // Start a new session for the New session dialog. The call ends when the start is accepted
     // (StartStep.accepted), or with the refusal before that step, so the dialog can close at
     // once. The rest of the start runs in a task of the runner (runStart).
@@ -405,6 +438,10 @@ package final class ActionRunner {
         changeHistory {
             $0.remembering(cwd: spec.cwd, model: spec.model, mode: spec.permissionMode)
         }
+        selectAndOpen(sessionId)
+    }
+
+    private func selectAndOpen(_ sessionId: String) {
         selection.selectedId = sessionId
         layout.openChat(sessionId)
     }

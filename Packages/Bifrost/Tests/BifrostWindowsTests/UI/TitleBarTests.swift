@@ -135,6 +135,48 @@ struct TitleBarTests {
         #expect(abs(text.maxX - end) <= 0.5)
     }
 
+    // A module names its own panels, so the title clips its text to the bar's height, and
+    // combining marks in a module's title can't hang down into the panel.
+    @Test func aModuleTitleStaysInsideTheBar() throws {
+        let bar = TitleBarView()
+        let window = host(bar, width: 400)
+        defer { window.close() }
+        let module = PanelID.module(id: "ideas", panel: "main")
+        let title = "Idea" + String(repeating: "\u{0316}", count: 4)
+        bar.update(panels: [module], active: module, titles: [module: title], locked: false)
+        bar.layoutSubtreeIfNeeded()
+        let label = try #require(bar.titleLabel)
+        #expect(label.stringValue == title)
+        let view = try #require(label.superview)
+        #expect(view.clipsToBounds)
+        #expect(place(view, in: bar).height == bar.bounds.height)
+    }
+
+    // A stack's tab shows a module's panel title too, so its label clips to the tab and
+    // combining marks in the title paint nothing outside it, with four marks on each letter, the
+    // most a manifest takes, or forty. A label with nothing round it lets the same marks out, so
+    // the check can see them. The tab itself doesn't clip, so its focus ring still draws.
+    @Test func aModuleTitleStaysInsideItsTab() throws {
+        UITestApp.prepare()
+        let bar = TitleBarView()
+        let spot = CGRect(x: 40, y: 40, width: 120, height: 28)
+        func piled(_ marks: Int) -> String {
+            String(repeating: "a" + String(repeating: "\u{0316}", count: marks), count: 4)
+        }
+        let loose = NSTextField(labelWithString: piled(40))
+        loose.frame = CGRect(x: spot.minX + 8, y: spot.minY + 6, width: 104, height: 16)
+        #expect(try ink(of: loose, inside: spot).outside > 0)
+        for marks in [4, 40] {
+            let tab = TabView(panel: .module(id: "ideas", panel: "main"), bar: bar)
+            tab.show(title: piled(marks), active: false)
+            tab.frame = spot
+            let drawn = try ink(of: tab, inside: spot)
+            #expect(drawn.inside > 0, "\(marks) marks")
+            #expect(drawn.outside == 0, "\(marks) marks")
+            #expect(!tab.clipsToBounds && tab.focusRingType == .exterior)
+        }
+    }
+
     // The canvas gives each frame its panels at each change of the layout. The same panels,
     // titles and lock change no part of the title bar.
     @Test func theSameContentChangesNothing() {
@@ -173,4 +215,34 @@ struct TitleBarTests {
         button.displayIfNeeded()
         #expect(button.layer?.backgroundColor == nil)
     }
+}
+
+// How many pixels have ink inside the rect and outside it, with the view drawn on nothing at the
+// snapshot scale in a sheet that leaves 40 points clear round the rect.
+@MainActor
+private func ink(of view: NSView, inside rect: CGRect) throws -> (inside: Int, outside: Int) {
+    let sheet = InkSheet(frame: CGRect(x: 0, y: 0, width: rect.maxX + 40, height: rect.maxY + 40))
+    sheet.addSubview(view)
+    view.layoutSubtreeIfNeeded()
+    let image = try #require(Snapshot.image(of: sheet, background: .clear))
+    let pixels = Snapshot.pixels(image)
+    let scale = CGFloat(Snapshot.scale)
+    let box = CGRect(
+        x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale,
+        height: rect.height * scale)
+    var inside = 0
+    var outside = 0
+    for y in 0..<image.height {
+        for x in 0..<image.width where pixels[(y * image.width + x) * 4 + 3] > 0 {
+            let centre = CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5)
+            if box.contains(centre) { inside += 1 } else { outside += 1 }
+        }
+    }
+    return (inside, outside)
+}
+
+// A flipped view to draw a view in, so a frame's y counts down from the top as the image's rows
+// do.
+private final class InkSheet: NSView {
+    override var isFlipped: Bool { true }
 }

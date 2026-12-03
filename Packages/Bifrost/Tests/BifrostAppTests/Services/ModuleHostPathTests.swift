@@ -33,4 +33,19 @@ struct ModuleHostPathTests {
         #expect(ModuleHostPath.usable(nil) == nil)
         #expect(ModuleHostPath.infoKey == "BifrostModuleHost")
     }
+
+    // A build that names a host it can't run is missing it, so Settings > Modules says how to
+    // build it, and a build that names none, as the Release app does, isn't.
+    @Test func aHostTheBuildNamesButCantRunIsMissing() throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let host = folder.url.appending(path: "bifrost-module-host").path(percentEncoded: false)
+        #expect(ModuleHostPath.missing(host))
+        #expect(ModuleHostPath.missing("$(SRCROOT)/.build/module-host/bifrost-module-host"))
+        #expect(FileManager.default.createFile(atPath: host, contents: Data("#!/bin/sh\n".utf8)))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: host)
+        #expect(!ModuleHostPath.missing(host))
+        #expect(!ModuleHostPath.missing(""))
+        #expect(!ModuleHostPath.missing(nil))
+    }
 }

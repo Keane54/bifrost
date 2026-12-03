@@ -7,12 +7,20 @@ import SwiftUI
 // The bodies of the module panels: one host for each module:<id>:<panel> panel in a frame. A body
 // that's made opens the panel in the hub and one that's released closes it, so the hub runs a
 // module while any of its bodies exists. A loaded module's panel takes its title from the
-// manifest and has the Dev badge, and a panel of a module that isn't loaded keeps the fallback
-// title and has no badge, as nothing says what it was.
+// manifest, has its tier badge then the Dev badge, and has Refresh in its title bar, which shows
+// how many of the module's jobs wait for it. A panel of a module that isn't loaded keeps the
+// fallback title and has no badge or Refresh, as nothing says what it was.
 @MainActor
 package final class ModulePanels: PanelBodiesPart {
     // The badge after the title of a module loaded from a folder.
     package static let devBadge = "Dev"
+    // The title bar action, and its label while jobs wait. The texts the user approved with the
+    // mockup on 2026-12-01.
+    package static let refresh = "Refresh"
+
+    package static func refresh(waiting: Int) -> String {
+        waiting > 0 ? "\(refresh) \u{00B7} \(waiting) waiting" : refresh
+    }
 
     private let hub: ModuleHub
     private let style: @MainActor () -> PanelStyle
@@ -46,7 +54,17 @@ package final class ModulePanels: PanelBodiesPart {
 
     package func titleBadges(for panel: PanelID) -> [String] {
         guard case .module(let id, _) = panel, loaded(id) != nil else { return [] }
-        return [Self.devBadge]
+        return (hub.tier(of: id).map { [$0.badge] } ?? []) + [Self.devBadge]
+    }
+
+    // Refresh, which reads the module's waiting jobs, so the canvas follows the count. It's
+    // strong while any wait, and a press goes to the hub, as only Bifrost's bar can press it.
+    package func titleAction(for panel: PanelID) -> TitleAction? {
+        guard case .module(let id, _) = panel, loaded(id) != nil else { return nil }
+        let waiting = hub.waiting(id)
+        let label = Self.refresh(waiting: waiting)
+        let hub = self.hub
+        return TitleAction(label: label, strong: waiting > 0) { [weak hub] in hub?.refresh(id) }
     }
 
     package func releaseBody(for panel: PanelID) {

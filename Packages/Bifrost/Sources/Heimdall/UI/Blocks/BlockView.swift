@@ -11,8 +11,23 @@ nonisolated package struct ModuleEventSink: Sendable {
     }
 }
 
+// Where a DiscussButton's press goes. The panel wires it straight to Heimdall, never through the
+// module, and allowed says whether a press can open anything now, so the button is drawn off when
+// it can't. The default allows nothing, so a DiscussButton outside a running module's panel is
+// off.
+nonisolated package struct ModuleDiscussSink: Sendable {
+    package var allowed: Bool
+    package var discuss: @MainActor (DiscussRequest) -> Void
+
+    package init(allowed: Bool, discuss: @escaping @MainActor (DiscussRequest) -> Void) {
+        self.allowed = allowed
+        self.discuss = discuss
+    }
+}
+
 extension EnvironmentValues {
     @Entry package var moduleEvents = ModuleEventSink(send: { _ in })
+    @Entry package var moduleDiscuss = ModuleDiscussSink(allowed: false, discuss: { _ in })
 }
 
 // A module's panel: the Panel node's blocks in one vertical scroll view, in Bifrost's font and
@@ -92,6 +107,7 @@ package struct BlockView: View {
             case .textField: TextFieldBlock(node: node, limits: limits)
             case .loading: LoadingBlock(node: node)
             case .emptyState: EmptyStateBlock(node: node)
+            case .discussButton: DiscussBlock(node: node)
             }
         }
     }

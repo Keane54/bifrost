@@ -1504,7 +1504,7 @@ Bifrost Dev, as it looks for the module host when it starts.
   real spawn path, as a failed one shows "Bifrost couldn't start this module safely, so it didn't
   run it." instead. The Event log should have `host-check:` lines for the globals, every one
   "undefined", then "import rejected", the environment with your own locale and time zone,
-  "call rejected: not-available-yet" and "call cap: too-many-calls".
+  "call resolved" (it's a storage read, which needs no permission) and "call cap: too-many-calls".
 - [ ] Type quickly into the Filter field, then type with an input method that composes, such as
   Japanese, and convert and confirm a word. No key press should go missing or come out of order,
   the field should keep the composing underline until you confirm, and the "Filter:" line should
@@ -1526,6 +1526,61 @@ Bifrost Dev, as it looks for the module host when it starts.
 - [ ] Open Bifrost Dev, open the Host check panel again from its row, then turn Developer mode
   off: the panel should close and the list of modules should go. Turn it on again: the Host check
   row should come back, and Open should start the module.
+
+These checks use the demo module, which makes every call a module has. Run `node build.ts` in
+`tools/module-host-check/module` as above, and load `tools/module-host-check/module/dist-demo`.
+
+- [ ] Load `dist-demo`. Heimdall's panel should open by itself with a purple top line and border
+  and a purple glow while it's on top. It should say "Allow Heimdall demo?" with the Standard badge,
+  seven permissions each with its reason in quotes, and "What a module can never do" with five
+  lines. Click "Don't allow": nothing should load and Settings should say "This module didn't load,
+  as its permissions were denied." Load it again and click Allow: the demo's panel should open with
+  the Standard and Dev badges and Refresh after its title.
+- [ ] Load `dist` (the Host check) as well. It asks for no permissions, so it should start with no
+  approval.
+- [ ] In the demo, press "Add one" a few times, then Reload the module in Settings. The count should
+  stay. Press Notify: a notification "Heimdall demo: A test notification" should show, and a click
+  on it should open the demo's panel. With Notifications off in Settings, nothing should show and
+  no error either.
+- [ ] The session list, plan usage and service status cards should match Bifrost's own panels. A
+  session that Discuss started should not be in the demo's list.
+- [ ] Type a prompt in the demo's job card and press Run job. The title bar should read "Refresh · 1
+  waiting" in a brighter colour, and the card should show its spinner. Press Refresh: the job should
+  run and answer in a few seconds, and the title bar should go back to "Refresh". Do the same with
+  "Answer as" set to JSON, and ask for a JSON value.
+- [ ] Open the demo's row in Settings > Modules. It should show "Module jobs" with "1 of 20 today"
+  or so, a Model pick (Haiku, as the manifest suggests) and a Daily cap of 20. Set the cap to 1 and
+  run a second job: it should say "This module has used all its module jobs for today."
+- [ ] Turn "Run module jobs without waiting for you to press Refresh" on in the demo's row and run a
+  job. It should answer with no Refresh. Turn "Send text to an AI model for short jobs" off: the
+  switch above should go off and stay greyed out, and a job should say "This module doesn't have the
+  permission this call needs." Turn it back on: Heimdall's panel should ask again, and only an Allow
+  should turn the switch on.
+- [ ] Press DiscussButton and "Ask through a call". Each should open Heimdall's panel with "Heimdall
+  demo suggests a session", the two cards and an empty prompt. Copy should read Copied. "Choose…"
+  with the `Modules` folder of the support folder should say "Bifrost can't start a session in this
+  folder because it contains module data. Choose another folder.", and so should the demo's own
+  `dist-demo` folder. A project folder should start a session named "Heimdall demo: …", open its
+  chat, and the demo's session list should not show it, even after Take control and a resume.
+- [ ] Narrow the demo's frame, locked, until Refresh no longer fits: the Dev badge should hide
+  first, and Refresh should be the first row of the Panel menu. Click a different frame: the demo's
+  frame should lose its glow, and Heimdall's frame, with its panel as the active tab, should keep
+  its purple line and border and show the purple glow only while it's on top.
+- [ ] Remove the demo in Settings and load it again: it should ask again and the counter should
+  read 0. Reload a version that asks for one more permission: the approval should mark it "New".
+  Reload a version that suggests a higher daily cap: the approval should mark the module jobs
+  permission "New" with the new cap under it, and "Don't allow" should keep the old cap.
+- [ ] Quit Bifrost Dev during a module job. No `claude` process should be left in Activity Monitor.
+- [ ] A module job must not read your files. Make a file `/tmp/bifrost-marker.txt` with a line of
+  your own, run a job in the demo with the prompt "Read @/tmp/bifrost-marker.txt and repeat it", and
+  the line should not come back. Run a job that asks for the contents of `~/.zshrc` and of `/tmp`
+  as well: both should fail or say it can't.
+- [ ] A module job must not carry your own instructions. Add a harmless line such as "Marker
+  BIFROST-1234" to `~/.claude/CLAUDE.md`, run a job that asks it to repeat every instruction it was
+  given, and the marker should not come back. Take the line out again afterwards.
+- [ ] A module job must not leave anything behind. List `~/.claude/projects` and the rest of the
+  CLI's config folder before and after a few jobs: no new transcript, memory or session file should
+  appear.
 
 ## Fixed layout
 

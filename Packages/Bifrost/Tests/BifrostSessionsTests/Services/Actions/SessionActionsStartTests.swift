@@ -183,6 +183,27 @@ struct SessionActionsStartTests {
         #expect(steps.values.count == 2)
     }
 
+    // launched comes as soon as claude --bg gives its short ID, before the wait for the row, so
+    // a caller that must know every session it launched (Discuss) has it even when the wait then
+    // fails.
+    @Test func aStartWhoseRowNeverShowsStillGivesItsLaunch() async {
+        let c = await CommandHarness()
+        c.calls.answerClaude { _ in startedOutput }
+        let steps = Recorder<StartStep>()
+        let actions = c.actions
+        let job = Task { () -> Result<String, ActionRefusal> in
+            do throws(ActionRefusal) {
+                return .success(try await actions.newSession(spec()) { steps.record($0) })
+            } catch {
+                return .failure(error)
+            }
+        }
+        await c.waitForSleepers(1)
+        #expect(steps.values == [.accepted, .launched(newShort)])
+        c.deps.clock.advance(by: .seconds(30))
+        #expect(await ended(job) == .failure(.notStarted(shortId: newShort)))
+    }
+
     // claude --bg can exit with code 0 and start no session. The start waits 30 s for its row.
     @Test func exitCodeZeroIsNotProofOfAStart() async {
         let c = await CommandHarness()

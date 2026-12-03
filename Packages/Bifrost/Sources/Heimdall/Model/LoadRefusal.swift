@@ -5,8 +5,12 @@ package enum LoadRefusal: Error, Sendable, Equatable {
     // Another loaded module already has this id.
     case duplicate(String)
     case unreadable, folderGone
+    // A Load, or a Reload that asked for more, didn't get Allow: the user answered Don't allow,
+    // or Developer mode went off while it asked. Only the user's answer puts moreNotAllowed on
+    // the module's row.
+    case notAllowed, moreNotAllowed
 
-    // The texts the user approved with the mockup on 2026-11-30.
+    // The texts the user approved with the mockups on 2026-11-30 and 2026-12-01.
     package var text: String {
         switch self {
         case .noManifest: "That folder has no bifrost-module.json."
@@ -18,6 +22,9 @@ package enum LoadRefusal: Error, Sendable, Equatable {
         case .duplicate(let id): "A module with the id \(id) is already loaded."
         case .unreadable: "Bifrost couldn't read that folder."
         case .folderGone: "Bifrost couldn't find this module's folder."
+        case .notAllowed: "This module didn't load, as its permissions were denied."
+        case .moreNotAllowed:
+            "This version asked for permissions you denied, so the module wasn't reloaded."
         }
     }
 }

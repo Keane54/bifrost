@@ -10,6 +10,11 @@
 // is a view that PanelBodies gives: an AppKit view, or an NSHostingView with a SwiftUI body. The
 // body view moves between frames, but it is the same view.
 //
+// While Heimdall's panel is the active tab, the frame has Heimdall's own look, which no module can
+// draw: a purple top line and the whole border in purple at 55 %, on top or not. On top, a purple
+// glow takes the place of the cyan one, as the glow is every frame's sign of the focus, and the
+// fill follows the focus as it does on every frame.
+//
 // While the chat of the active panel listens (DictationGlow.swift), the top line is green with the
 // border alpha of the look, a green shadow above the top edge takes the place of the cyan glow, the
 // glow falls down from the top line, and the title bar shows the mic and the level bar. A display
@@ -149,6 +154,8 @@ final class FrameView: NSView {
 
     private let glow = PassView()
     private let focusGlow = EdgeGlow(colour: ThemeTokens.accentGlow)
+    private let purpleGlow = PassView()
+    private let heimdallGlow = EdgeGlow(colour: ThemeTokens.heimdallGlow)
     private(set) var blur: (any FrameBlur)?
     private var blurKind: BlurKind?
     private let fill = PassView()
@@ -177,6 +184,8 @@ final class FrameView: NSView {
     // The body view that the frame shows: the body of the active panel.
     private(set) var shownBody: NSView?
     private(set) var isTop = false
+    // True while Heimdall's panel is the active tab.
+    private(set) var isHeimdall = false
     private(set) var blurShows = false
     private(set) var locked = false
     // The title of the active panel, with its suffix after a space.
@@ -195,6 +204,10 @@ final class FrameView: NSView {
         glow.wantsLayer = true
         focusGlow.layer.opacity = 0
         addSubview(glow)
+        purpleGlow.layer = heimdallGlow.layer
+        purpleGlow.wantsLayer = true
+        heimdallGlow.layer.opacity = 0
+        addSubview(purpleGlow)
 
         fill.wantsLayer = true
         addSubview(fill)
@@ -227,6 +240,8 @@ final class FrameView: NSView {
         titleBar.menuButton.action = #selector(menuClicked)
         titleBar.minimiseButton.action = #selector(minimiseClicked)
         titleBar.closeButton.action = #selector(closeClicked)
+        titleBar.actionButton.target = self
+        titleBar.actionButton.action = #selector(actionClicked)
         addGestureRecognizer(FocusPress { [weak self] in self?.focus() })
 
         titleBar.apply(metrics: metrics, transparency: transparency)
@@ -245,10 +260,12 @@ final class FrameView: NSView {
     // MARK: - State
 
     // Show the frame of the layout. The canvas sets the rect. suffixes gives the dim text after
-    // the title of a panel, and badges the badges that show after the title of the active panel.
+    // the title of a panel, and badges and actions the badges and the action that show after the
+    // title of the active panel.
     func update(
         _ frame: LayoutFrame, titles: [PanelID: String], suffixes: [PanelID: String] = [:],
-        badges: [PanelID: [String]] = [:], top: Bool, animated: Bool
+        badges: [PanelID: [String]] = [:], actions: [PanelID: ActionLabel] = [:], top: Bool,
+        animated: Bool
     ) {
         if isHidden != frame.minimised { isHidden = frame.minimised }
         title = TitleText.joined(titles[frame.active] ?? frame.active.text, suffixes[frame.active])
@@ -258,8 +275,8 @@ final class FrameView: NSView {
         }
         titleBar.update(
             panels: frame.panels, active: frame.active, titles: titles, suffixes: suffixes,
-            badges: badges, locked: frame.locked)
-        setTop(top, animated: animated)
+            badges: badges, actions: actions, locked: frame.locked)
+        setLook(top: top, heimdall: frame.active == .heimdall, animated: animated)
     }
 
     // The scale, the panel transparency and the kind of the blur.
@@ -294,10 +311,13 @@ final class FrameView: NSView {
     }
 
     // The focus state: the frame that has the focus is less transparent, has a stronger border, the
-    // full accent top line and the glow. The change takes 250 ms, ease-out.
-    private func setTop(_ top: Bool, animated: Bool) {
-        guard top != isTop else { return }
+    // full accent top line and the glow. Heimdall's look keeps its purple line and border either
+    // way, and its glow is purple.
+    // The change takes 250 ms, ease-out.
+    private func setLook(top: Bool, heimdall: Bool, animated: Bool) {
+        guard top != isTop || heimdall != isHeimdall else { return }
         isTop = top
+        isHeimdall = heimdall
         // The level moves the look at once, so no change animates while the chat listens.
         paint(animated: animated && !isDictating)
     }
@@ -311,12 +331,15 @@ final class FrameView: NSView {
             isTop
             ? ThemeTokens.panelFocus(transparency: transparency)
             : ThemeTokens.panel(transparency: transparency)
+        let border = isTop ? strong : ThemeTokens.panelEdge
         let changes = [
             LookChange(fill.layer, .background(fillColour.cgColor)),
             LookChange(
-                edgeView.layer, .border(isTop ? strong.cgColor : ThemeTokens.panelEdge.cgColor)),
-            LookChange(topLine.layer, .background(accent.cgColor)),
-            LookChange(focusGlow.layer, .opacity(isTop ? 1 : 0)),
+                edgeView.layer, .border((isHeimdall ? ThemeTokens.heimdallEdge : border).cgColor)),
+            LookChange(
+                topLine.layer, .background((isHeimdall ? ThemeTokens.heimdall : accent).cgColor)),
+            LookChange(focusGlow.layer, .opacity(isTop && !isHeimdall ? 1 : 0)),
+            LookChange(heimdallGlow.layer, .opacity(isTop && isHeimdall ? 1 : 0)),
         ]
         // The new values have no implicit animation. A change of the focus adds one explicit
         // animation for each value, from the value that shows now.
@@ -472,6 +495,9 @@ final class FrameView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         glow.frame = focusGlow.layout(
+            edgeWidth: w, inset: metrics.points(Self.glowInset),
+            softness: metrics.points(Self.glowSoftness))
+        purpleGlow.frame = heimdallGlow.layout(
             edgeWidth: w, inset: metrics.points(Self.glowInset),
             softness: metrics.points(Self.glowSoftness))
         blur?.view.frame = bounds
@@ -644,6 +670,8 @@ final class FrameView: NSView {
 
     @objc private func closeClicked() { canvas?.closeActive(of: id) }
 
+    @objc private func actionClicked() { canvas?.performAction(of: id) }
+
     // MARK: - Accessibility: a group with the title of the active panel
 
     override func isAccessibilityElement() -> Bool { true }
@@ -698,6 +726,8 @@ extension FrameView {
     var focusGlowStrip: CGRect { focusGlow.stripFrame }
     var blurView: NSView? { blur?.view }
     var glowFrame: CGRect { glow.frame }
+    var heimdallGlowLayer: CALayer { heimdallGlow.layer }
+    var heimdallGlowFrame: CGRect { purpleGlow.frame }
     var dictationShadowFrame: CGRect { dictationShadow.frame }
     var dictationParts: [NSView] { [dictationShadow, dictationGlow] }
     // True while the display link calls the smoothing at each display frame.

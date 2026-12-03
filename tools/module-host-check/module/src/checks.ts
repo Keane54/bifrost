@@ -1,7 +1,7 @@
 // The lines the module logs as it starts. The check app reads them from the host's log lines to
 // prove the host gives a module no network, no workers, no WebAssembly, no Node and no way to load
-// more code, that it hands the module the locale and time zone, and that calls reach Bifrost and
-// stop at the cap.
+// more code, that it hands the module the locale and time zone, that calls reach Bifrost and stop
+// at the cap, and that a signal from Bifrost reaches the module.
 
 const GLOBALS = [
   'fetch',
@@ -13,16 +13,19 @@ const GLOBALS = [
   'process',
 ]
 
-// What the host puts on __bifrostEnvironment and __bifrostCall.
+// What the host puts on __bifrostEnvironment and __bifrostCall, and the hook the module sets on
+// __bifrostOnSignal for the host to call.
 export interface Environment {
   readonly locale: string
   readonly timeZone: string
 }
 export type Call = (name: string, args: Record<string, unknown>) => Promise<unknown>
+export type OnSignal = (name: string, value: unknown) => void
 
 const host = globalThis as typeof globalThis & {
   __bifrostEnvironment?: Environment
   __bifrostCall?: Call
+  __bifrostOnSignal?: OnSignal
 }
 
 // A module that needs nothing else, so any engine with a working loader can import it. If the
@@ -120,18 +123,28 @@ export async function logCallChecks(call = host.__bifrostCall): Promise<void> {
   else console.log('call cap: ' + (codes[CALLS_IN_FLIGHT] ?? 'none'))
 }
 
+// Sets the hook the host hands each signal to, which logs "signal ", the signal's name and its
+// value as JSON, so "signal refresh null" for the one the check app sends.
+export function logSignals(): void {
+  host.__bifrostOnSignal = (name, value) => {
+    console.log('signal ' + name + ' ' + JSON.stringify(value))
+  }
+}
+
 export interface Probes {
   readonly load?: (specifier: string) => Promise<unknown>
   readonly call?: Call
   readonly environment?: Environment
 }
 
-// Logs the globals and environment lines, starts the import and call checks and renders straight
-// away, so an import or a call that never settles can't hold back the first tree. Their lines come
-// whenever the checks are done. The host's own globals are used unless a test passes stand-ins.
+// Logs the globals and environment lines, sets the signal hook, starts the import and call checks
+// and renders straight away, so an import or a call that never settles can't hold back the first
+// tree. Their lines come whenever the checks are done. The host's own globals are used unless a
+// test passes stand-ins.
 export function start(render: () => void, probes: Probes = {}): void {
   logGlobals()
   logEnvironment(probes.environment)
+  logSignals()
   void logImportCheck(probes.load)
   void logCallChecks(probes.call)
   render()

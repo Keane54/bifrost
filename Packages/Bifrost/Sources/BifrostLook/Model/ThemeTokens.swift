@@ -48,6 +48,12 @@ package enum ThemeTokens {
     // The green of the look of a chat window while it dictates (the green of the approved mock):
     // the top line, the glow and the mic with the level bar.
     package static let watchGreen = TokenColour.rgb(0x22, 0xc5, 0x5e)
+    // Heimdall's purple, from the mockup the user approved on 2026-12-01. It's the top line of
+    // Heimdall's frame, the whole border at 55 % and the glow above it, which a module can never
+    // draw. The glow is the mockup's 60 % halved, the same way the cyan glow's alpha is.
+    package static let heimdall = TokenColour.rgb(0xa7, 0x8b, 0xfa)
+    package static let heimdallEdge = TokenColour.rgb(0xa7, 0x8b, 0xfa, alpha: 0.55)
+    package static let heimdallGlow = TokenColour.rgb(0xa7, 0x8b, 0xfa, alpha: 0.3)
 
     // The six colours of the app icon, icon-1 to icon-6. The background fields and the base use
     // them.

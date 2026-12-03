@@ -1,19 +1,21 @@
+import BifrostModuleHostCore
 import BifrostTestSupport
 import Foundation
 
-// A stand-in for the module host that speaks protocol 1, as the test sandbox can't run the real
-// one. It's a perl script in the test's folder: it writes its pid to a started marker, checks its
-// descriptors the way the host's self-test does, says hello, then records every line it reads to
-// received.jsonl, answers pings, and runs afterCode (perl) once the code line arrives. A ping is
-// answered before it's recorded, so once a test sees it its pong is on the way. The static helpers
-// give the perl for the usual afterCode steps.
+// A stand-in for the module host that speaks the current protocol, as the test sandbox can't run
+// the real one. It's a perl script in the test's folder: it writes its pid to a started marker,
+// checks its descriptors the way the host's self-test does, says hello, then records every line it
+// reads to received.jsonl, answers pings, and runs afterCode (perl) once the code line arrives. A
+// ping is answered before it's recorded, so once a test sees it its pong is on the way. The static
+// helpers give the perl for the usual afterCode steps.
 struct FakeModuleHost {
     let folder: TemporaryFolder
     let path: String
 
     init(
-        in folder: TemporaryFolder, protocol version: Int = 1, selfTestPassed: Bool = true,
-        sendsHello: Bool = true, answersPings: Bool = true, afterCode: String
+        in folder: TemporaryFolder, protocol version: Int = HostReply.protocolVersion,
+        selfTestPassed: Bool = true, sendsHello: Bool = true, answersPings: Bool = true,
+        afterCode: String
     ) throws {
         self.folder = folder
         path = folder.appending("fake-module-host")
@@ -139,6 +141,20 @@ struct FakeModuleHost {
     // Waits, for at most a minute, until the test makes a file of that name in the folder.
     static func waitForFile(_ name: String) -> String {
         "for (1 .. 600) { last if -e \"$folder/\(name)\"; select(undef, undef, undef, 0.1); }"
+    }
+
+    // Reads and records lines, answering pings, until one holds the text, as a module waits for
+    // the answer to an earlier call before it makes the next one.
+    static func waitForLine(_ text: String) -> String {
+        #"""
+        while (my $next = <STDIN>) {
+            if ($next =~ /^\{"id":(\d+),"type":"ping"\}$/) {
+                print "{\"id\":$1,\"type\":\"pong\"}\n";
+            }
+            print $received $next;
+            last if index($next, \#(quoted(text))) >= 0;
+        }
+        """#
     }
 
     // Hands stdin and stdout to a child of the fake, then ends the fake, so the runtime goes on

@@ -78,9 +78,10 @@ package struct CheckedBatch: Sendable, Equatable {
     }
 }
 
-// Why a batch was refused. The shadow tree raises all but the last four, which the runtime raises
-// before a batch gets that far. The description is a short code for the log, not a text for
-// people.
+// Why a batch was refused. The shadow tree raises the cases down to tooManyOps, the runtime
+// raises the four after that before a batch gets that far, and screenBacklog comes through the
+// runtime's pause(_:) when the panels can't keep up with the batches. The description is a short
+// code for the log, not a text for people.
 package enum BatchRefusal: Error, Equatable, Sendable, CustomStringConvertible {
     case badOp(index: Int)
     case unknownBlock(String)
@@ -95,11 +96,13 @@ package enum BatchRefusal: Error, Equatable, Sendable, CustomStringConvertible {
     case badPanel(String)
     case tooManyNodes
     case tooDeep
+    case tooMuchText
     case tooManyOps
     case tooFast
     case lineTooLong
     case nestedTooDeep
     case notJSON
+    case screenBacklog
 
     package var description: String {
         switch self {
@@ -116,11 +119,13 @@ package enum BatchRefusal: Error, Equatable, Sendable, CustomStringConvertible {
         case .badPanel(let id): "bad-panel \(id)"
         case .tooManyNodes: "too-many-nodes"
         case .tooDeep: "too-deep"
+        case .tooMuchText: "too-much-text"
         case .tooManyOps: "too-many-ops"
         case .tooFast: "too-fast"
         case .lineTooLong: "line-too-long"
         case .nestedTooDeep: "nested-too-deep"
         case .notJSON: "not-json"
+        case .screenBacklog: "screen-backlog"
         }
     }
 }

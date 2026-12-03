@@ -1,0 +1,122 @@
+import BifrostFoundation
+import BifrostModuleHostCore
+import BifrostSessions
+import Foundation
+
+// One module job: the CLI runs once in the module's own folder under the job root, with JobArgs'
+// pinned arguments, the masked text on stdin, the run and stdout caps, SIGKILL and utility
+// priority. The folder is emptied before and after, so nothing a job leaves behind outlives it or
+// reaches the next one. The module only ever gets a fixed refusal, as stderr can hold anything,
+// and the detail goes to the Event log masked and cut to detailLength units.
+package struct JobRun: Sendable {
+    static let detailLength = 200
+
+    private let claude: ClaudeRunner
+    private let root: URL
+    private let limits: CallLimits
+    private let log: @Sendable (String) -> Void
+
+    package init(
+        claude: ClaudeRunner, root: URL, limits: CallLimits,
+        log: @escaping @Sendable (String) -> Void
+    ) {
+        self.claude = claude
+        self.root = root
+        self.limits = limits
+        self.log = log
+    }
+
+    // A cancel ends the run with SIGKILL, and the answer waits until the CLI has gone, so a
+    // module whose last panel closed never leaves one behind.
+    @concurrent package func run(
+        _ request: JobRequest, module: String, model: ModelChoice, secrets: [String]
+    ) async -> Result<WireValue, CallRefusal> {
+        guard Self.isFolderName(module) else { return .failure(.jobFailed) }
+        let folder = root.appending(path: module, directoryHint: .notDirectory)
+        do throws(FileError) {
+            try await empty(folder)
+        } catch {
+            fail(error.message, secrets: secrets)
+            return .failure(.jobFailed)
+        }
+        // The kill only reaches the CLI's own pid, not its group, which is fine here as safe mode
+        // with no tools, MCP servers, hooks or plugins leaves it nothing to start.
+        let result = await claude.run(
+            JobArgs.arguments(model: model), directory: folder.path(percentEncoded: false),
+            timeout: limits.jobRun, killSignal: .kill, waitsForEnd: true,
+            outputLimit: limits.jobOutputBytes,
+            input: Data(JobArgs.text(request, secrets: secrets).utf8), priority: .utility,
+            extraEnvironment: JobArgs.environment)
+        // The answer still counts if the folder won't empty now, and the next job empties it
+        // again before it starts.
+        do throws(FileError) {
+            try await empty(folder)
+        } catch {
+            log(error.message)
+        }
+        switch result.end {
+        case .cancelled:
+            return .failure(.jobCancelled)
+        case .timedOut:
+            return .failure(.jobTimedOut)
+        case .exited(0):
+            let answer = JobArgs.answer(
+                stdout: result.stdout, json: request.json, secrets: secrets)
+            if answer == .failure(.jobFailed) { fail(Self.detail(of: result), secrets: secrets) }
+            return answer
+        default:
+            fail(Self.detail(of: result), secrets: secrets)
+            return .failure(.jobFailed)
+        }
+    }
+
+    // Makes the root private, then takes the module's folder away whatever it holds and makes it
+    // again with mode 0700. A link in the folder's place goes as a link, so the empty never
+    // reaches anything outside the root.
+    private func empty(_ folder: URL) async throws(FileError) {
+        let root = root
+        try await BlockingExecutor.run { () throws(FileError) in
+            try ModuleStoreFiles.makePrivate(root)
+            let path = folder.path(percentEncoded: false)
+            var info = stat()
+            if lstat(path, &info) == 0 {
+                do {
+                    try FileManager.default.removeItem(atPath: path)
+                } catch {
+                    throw FileError(error, call: .remove, path: path)
+                }
+            } else if errno != ENOENT {
+                throw .system(.check, path: path, code: errno)
+            }
+            try ModuleStoreFiles.makePrivate(folder)
+        }
+    }
+
+    // A module's id is already a safe name, but this is where it becomes a path, so anything that
+    // could step out of the root is turned down here as well.
+    private static func isFolderName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/")
+            && !name.utf8.contains(0)
+    }
+
+    // What went wrong, for the log: an error result's text, else stderr, else how the run ended.
+    private static func detail(of result: ExecResult) -> String {
+        if let text = JobArgs.errorText(stdout: result.stdout), !text.trimmed().isEmpty {
+            return text
+        }
+        if !result.stderr.trimmed().isEmpty { return result.stderr }
+        if result.end == .exited(0) { return "the job's answer couldn't be read." }
+        return ErrorText.ended("the job", result.end)
+    }
+
+    // One Event log line with the detail's first line, masked before it's cut so a cut can never
+    // leave part of a token showing.
+    private func fail(_ detail: String, secrets: [String]) {
+        let masked = SecretFilter.filter(detail, secrets: secrets)
+        let line =
+            masked.split(whereSeparator: \.isNewline).lazy.map { cleanText($0.trimmed()) }
+            .first { !$0.isEmpty } ?? ""
+        let cut = FieldText.cut(line[...], to: Self.detailLength)
+        log("A module job failed: \(cut.hasSuffix(".") ? String(cut.dropLast()) : cut).")
+    }
+}

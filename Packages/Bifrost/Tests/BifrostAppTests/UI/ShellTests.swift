@@ -4,7 +4,6 @@ import BifrostHealth
 import BifrostReviews
 import BifrostTestSupport
 import Foundation
-import Heimdall
 import Synchronization
 import Testing
 
@@ -19,6 +18,7 @@ import Testing
 @testable import BifrostSessions
 @testable import BifrostSettings
 @testable import BifrostWindows
+@testable import Heimdall
 
 // The wiring of the shell: the window close, the session input, the layout changes, the key
 // state of the window, the settings that reach the canvas and the Overviews, the link of the
@@ -38,18 +38,26 @@ private final class ShellScope {
     let uiStore: UIStateStore
     let windowStore: WindowStateStore
     let shell: Shell
+    // The folder that stands in for the per-user temporary folder.
+    let temporary: URL
     // The presentation options that the window asks for. The test never changes the menu bar.
     var presentations: [NSApplication.PresentationOptions] = []
 
     // environment: the env of the start, for example the key that asks for the Setup dialog.
     // noClaude: the PATH of the services has no claude. clock: the clock of the services.
     // livePlugin: the plugin list of claude has Live details on (LivePluginRunner). moduleHost:
-    // the module host of the start, which no test runs. layoutMode: the layout saved in
-    // ui-state.json before the shell is made.
+    // the module host of the start, which no test runs, and moduleHostMissing says the build
+    // names a host it hasn't built. notifier: the notifier of the services, else the recorder.
+    // poller: the account usage poller of the services, else none. The module job folders go in
+    // the fake's folder, never the real temporary folder, and leftJob leaves a job's folder in
+    // this home's job root before the shell starts, as a quit in the middle of a job would.
+    // layoutMode: the layout saved in ui-state.json before the shell is made.
     init(
         environment: [String: String] = [:], noClaude: Bool = false,
         clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
-        moduleHost: String? = nil, layoutMode: LayoutMode = .panels
+        moduleHost: String? = nil, moduleHostMissing: Bool = false,
+        notifier: (any Notifier)? = nil, poller: AccountPoller? = nil, leftJob: Bool = false,
+        layoutMode: LayoutMode = .panels
     ) async throws {
         UITestApp.prepare()
         fake = try FakeClaude()
@@ -69,7 +77,8 @@ private final class ShellScope {
         services = AppServices(
             plan: plan, home: fake.home, environment: appEnvironment, runner: runner,
             processes: FakeProcessInspector(), ptySpawner: SystemPTYSpawner(), clock: clock,
-            speechEngine: { _ in engine }, modSource: resources.appending(path: "live-mod"),
+            speechEngine: { _ in engine }, notifier: notifier ?? RecordingNotifier(),
+            poller: poller, modSource: resources.appending(path: "live-mod"),
             skillsSource: resources.appending(path: "bifrost-skills"))
         await services.openUIStores()
         let uiStore = try #require(services.uiState)
@@ -77,10 +86,20 @@ private final class ShellScope {
         self.uiStore = uiStore
         self.windowStore = windowStore
         uiStore.change { $0.layoutMode = layoutMode }
+        let temporary = URL(filePath: fake.folder.appending("tmp"), directoryHint: .isDirectory)
+        self.temporary = temporary
+        if leftJob {
+            let job = Shell.jobsRoot(support: services.supportFolder, temporary: temporary)
+                .appending(path: "ideas", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
+            try Data("left".utf8).write(to: job.appending(path: "left.txt"))
+        }
         shell = Shell(
             start: Shell.Start(
                 title: "Bifrost Dev", testHome: true, headless: true, debugBuild: false,
-                environment: environment, moduleHost: moduleHost),
+                environment: environment, moduleHost: moduleHost,
+                moduleHostMissing: moduleHostMissing,
+                temporaryFolder: temporary),
             services: services, uiStore: uiStore, windowStore: windowStore,
             keys: KeyMap.defaults, menu: { _ in })
         shell.window.setPresentation = { [unowned self] in presentations.append($0) }
@@ -96,6 +115,9 @@ private final class ShellScope {
     // of the close, so the call ends after that save.
     func finish() async {
         shell.detach()
+        // The module hub and Heimdall's core open their stores in the background, and an open
+        // makes the Modules folder, so the scope waits for both opens.
+        await shell.modules.waitForOpen()
         await shell.modules.waitForWrites()
         shell.window.window.close()
         services.stop()
@@ -106,6 +128,40 @@ private final class ShellScope {
         await uiStore.saveNow()
         await windowStore.update()
         fake.remove()
+    }
+
+    // This home's job root.
+    var jobsRoot: URL { Shell.jobsRoot(support: services.supportFolder, temporary: temporary) }
+
+    // Writes a module called Ideas into a folder of the test home, turns Developer mode on, loads
+    // the module and allows what it asks for in Heimdall's panel. panels names its panels, and
+    // asks gives each permission's id and reason.
+    func loadModule(
+        _ id: String, panels: [String] = ["main"], asks: [(String, String)] = []
+    ) async throws -> DevModule {
+        let folder = fake.home.appending(path: "code/\(id)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let panelList = panels.map { #"{"id":"\#($0)","title":"\#($0)"}"# }
+        let askList = asks.map { #"{"id":"\#($0.0)","reason":"\#($0.1)"}"# }
+        var manifest = #"{"framework":1,"id":"\#(id)","name":"Ideas","#
+            + #""panels":[\#(panelList.joined(separator: ","))]"#
+        if !askList.isEmpty {
+            manifest += #","permissions":[\#(askList.joined(separator: ","))]"#
+        }
+        try Data((manifest + "}").utf8).write(to: folder.appending(path: "bifrost-module.json"))
+        try Data("void 0;\n".utf8).write(to: folder.appending(path: "module.js"))
+        var settings = BifrostSettings.Settings()
+        settings.developerMode = true
+        shell.apply(settings)
+        let core = try #require(shell.modules.core)
+        let load = Task { await shell.modules.load(folder: folder) }
+        if !asks.isEmpty {
+            await waitUntil { core.desk.current != nil }
+            let item = try #require(core.desk.current)
+            core.desk.answer(true, item: item.id)
+        }
+        #expect(await ended(load) == nil)
+        return try #require(shell.modules.devModules.first { $0.manifest.id == id })
     }
 }
 
@@ -152,17 +208,42 @@ private final class LivePluginRunner: CommandRunner {
     }
 }
 
+// A Keychain read that gives a login, for the account usage poller. It runs no program.
+private struct FakeLogin: CommandRunner {
+    func run(_ command: Command) async -> ExecResult {
+        ExecResult(
+            .exited(0),
+            stdout: #"{"claudeAiOauth":{"accessToken":"fake-access-token-for-tests","#
+                + #""expiresAt":4102444800000}}"#)
+    }
+}
+
+// The account usage answer: 10% of the 5-hour window and 95.4% of the 7-day window.
+private struct AccountAnswer: UsageFetcher {
+    static let body = Data(
+        """
+        {"five_hour":{"utilization":10,"resets_at":"2100-01-01T00:00:00+00:00"},\
+        "seven_day":{"utilization":95.4,"resets_at":"2100-01-07T00:00:00+00:00"}}
+        """.utf8)
+
+    func fetch(token: String, timeout: Duration) async -> UsageResponse? {
+        UsageResponse(status: 200, body: Self.body)
+    }
+}
+
 // Run the body with a new scope, then finish the scope, also when the body throws.
 @MainActor
 private func withShell(
     environment: [String: String] = [:], noClaude: Bool = false,
     clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
-    moduleHost: String? = nil, layoutMode: LayoutMode = .panels,
+    moduleHost: String? = nil, moduleHostMissing: Bool = false, notifier: (any Notifier)? = nil,
+    poller: AccountPoller? = nil, leftJob: Bool = false, layoutMode: LayoutMode = .panels,
     _ body: (ShellScope) async throws -> Void
 ) async throws {
     let scope = try await ShellScope(
         environment: environment, noClaude: noClaude, clock: clock, livePlugin: livePlugin,
-        moduleHost: moduleHost, layoutMode: layoutMode)
+        moduleHost: moduleHost, moduleHostMissing: moduleHostMissing, notifier: notifier,
+        poller: poller, leftJob: leftJob, layoutMode: layoutMode)
     do {
         try await body(scope)
     } catch {
@@ -1150,6 +1231,338 @@ struct ShellTests {
             #expect(shell.commands.settingsOnTop)
             let frame = try #require(shell.layout.layout.frame(of: .settings))
             #expect(shell.canvas.frameView(frame.id)?.shownBody === settingsBody)
+        }
+    }
+
+    // MARK: - Heimdall
+
+    // The module host of the Heimdall tests, a path that names no file, so nothing ever runs.
+    private static let noHost = "/nonexistent/bifrost-module-host"
+
+    // A build with the module host has Heimdall's panel, whose body comes from its own part on
+    // the core's desk. A build with no host has neither the core nor the panel.
+    @Test func heimdallsPanelHasItsBody() async throws {
+        try await withShell { scope in
+            #expect(scope.shell.modules.core == nil)
+            #expect(scope.shell.heimdall == nil)
+        }
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            let heimdall = try #require(shell.heimdall)
+            #expect(heimdall.desk === shell.modules.core?.desk)
+            shell.layout.apply(.open(.heimdall))
+            #expect(shell.layout.layout.frame(of: .heimdall) != nil)
+            #expect(shell.bodies.body(for: .heimdall) === heimdall.body(for: .heimdall))
+        }
+    }
+
+    // A module's notification goes to the notifier with the module's name in front of its title
+    // and the module as its source. A click shows the closed window again and opens the module's
+    // first panel only.
+    @Test func aModuleNotificationOpensItsFirstPanel() async throws {
+        let notifier = FakeNotifier()
+        try await withShell(moduleHost: Self.noHost, notifier: notifier) { scope in
+            let shell = scope.shell
+            await scope.services.start()
+            let store = try #require(scope.services.settings)
+            try await store.edit { $0.notifications = true }
+            let module = try await scope.loadModule("ideas", panels: ["main", "more"])
+            let core = try #require(shell.modules.core)
+            #expect(shell.heimdallLinks.notificationsOn())
+            core.notify(from: module, title: "Hello", body: "Two new ideas")
+            let note = AlertNote(
+                title: "Ideas: Hello", body: "Two new ideas", source: .module(id: "ideas"))
+            let index = try #require(notifier.shown.firstIndex(of: note))
+            shell.window.window.close()
+            notifier.click(index)
+            #expect(shell.window.isOpen)
+            #expect(shell.layout.layout.frame(of: .module(id: "ideas", panel: "main")) != nil)
+            #expect(shell.layout.layout.frame(of: .module(id: "ideas", panel: "more")) == nil)
+        }
+    }
+
+    // With Notifications off in Settings, a module's notification shows nothing, whether it comes
+    // through the core or straight to the shell's link, and before the settings open it's off.
+    @Test func notificationsOffShowNothing() async throws {
+        let notifier = FakeNotifier()
+        try await withShell(moduleHost: Self.noHost, notifier: notifier) { scope in
+            let shell = scope.shell
+            #expect(!shell.heimdallLinks.notificationsOn())
+            await scope.services.start()
+            let store = try #require(scope.services.settings)
+            try await store.edit { $0.notifications = false }
+            let module = try await scope.loadModule("ideas")
+            let core = try #require(shell.modules.core)
+            #expect(!shell.heimdallLinks.notificationsOn())
+            core.notify(from: module, title: "Hello", body: "")
+            shell.heimdallLinks.notify("ideas", "Ideas: Hello", "")
+            #expect(!notifier.shown.contains { $0.source == .module(id: "ideas") })
+        }
+    }
+
+    // A module's session list comes from the rows of the session list, each with its short id,
+    // which the core needs to leave out the sessions Discuss started. Its usage is the session
+    // usage while there are no account values, and a service's times are whole milliseconds. A
+    // test home checks no status page, so the list of services is empty.
+    @Test func theSessionSummariesComeFromTheRows() async throws {
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let links = scope.shell.heimdallLinks
+            #expect(links.sessions().isEmpty)
+            #expect(links.usage() == nil)
+            await scope.services.start()
+            await waitUntil { scope.services.sessions.rows.count == 2 }
+            let rows = scope.services.sessions.rows
+            let summaries = links.sessions()
+            #expect(summaries.map(\.id) == rows.map(\.sessionId))
+            #expect(summaries.map(\.shortId) == rows.map { $0.shortId?.text })
+            #expect(Set(summaries.compactMap(\.shortId)) == ["5a0e0001", "5a0e0002"])
+            #expect(summaries.map(\.name) == rows.map(\.name))
+            #expect(summaries.map(\.state) == rows.map(\.state))
+            #expect(summaries.map(\.folder) == rows.map(\.cwd))
+            #expect(summaries.map(\.branch) == rows.map(\.branch))
+            #expect(summaries.map(\.lastActivity) == rows.map(\.lastActivity))
+
+            let registry = try #require(scope.services.registry)
+            let now = Int(Date().timeIntervalSince1970 * 1000)
+            let limits = RateLimits(
+                fiveHour: RateWindow(usedPercent: 94.6, resetsAt: now + 3_600_000))
+            registry.pushLive(
+                .usage(
+                    sessionId: FakeClaude.alpha.sessionId, at: now,
+                    LiveUsage(rateLimits: limits)))
+            await waitUntil { links.usage() != nil }
+            let usage = try #require(links.usage())
+            #expect(usage.source == "session")
+            #expect(usage.fiveHour == UsageWindow(usedPercent: 95, resetsAt: now + 3_600_000))
+            #expect(usage.sevenDay == nil)
+
+            #expect(links.serviceStatus().isEmpty)
+            let at = Date(timeIntervalSince1970: 1_800_000_000.5)
+            let status = ServiceStatus(
+                id: .github, level: .minor, since: at,
+                incidents: [
+                    Incident(name: "Slow", impact: .minor, status: "investigating", startedAt: at)
+                ], checkedAt: at)
+            let incident = IncidentSummary(
+                name: "Slow", impact: "minor", status: "investigating",
+                startedAt: 1_800_000_000_500)
+            #expect(
+                Shell.serviceSummaries([status]) == [
+                    ServiceSummary(
+                        id: "github", name: "GitHub", level: "minor", since: 1_800_000_000_500,
+                        checkedAt: 1_800_000_000_500, incidents: [incident])
+                ])
+        }
+    }
+
+    // Settings > Modules reaches Heimdall's core: each row shows its tier, the permissions with
+    // their reasons and whether each grant counts, and the module jobs group. A switch turned off
+    // takes the grant away at once, and one turned on asks in Heimdall's panel and only counts
+    // after Allow. The model and the cap reach the record. A Bifrost Dev build that names a host
+    // it hasn't built says so, and has no core.
+    @Test func settingsLinksReachTheCore() async throws {
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            let core = try #require(shell.modules.core)
+            let links = shell.settingsLinks().modules
+            #expect(!links.hostMissing())
+            _ = try await scope.loadModule(
+                "ideas",
+                asks: [
+                    ("notify", "To say hello."), ("llm-jobs", "To sum up."),
+                    ("llm-jobs-auto", "To sum up each morning."),
+                ])
+            #expect(shell.layout.layout.frame(of: .heimdall) == nil)
+            // llm-jobs-auto only counts with llm-jobs, so its switch is off and can't change
+            // while llm-jobs is off.
+            func permissions(_ notify: Bool, jobs: Bool = true) -> [ModulePermissionRow] {
+                [
+                    ModulePermissionRow(
+                        id: "notify", title: ModulePermission.notify.title,
+                        reason: "To say hello.", on: notify),
+                    ModulePermissionRow(
+                        id: "llm-jobs", title: ModulePermission.jobs.title,
+                        reason: "To sum up.", on: jobs),
+                    ModulePermissionRow(
+                        id: "llm-jobs-auto", title: ModulePermission.jobsAuto.title,
+                        reason: "To sum up each morning.", on: jobs, enabled: jobs),
+                ]
+            }
+            let row = try #require(links.rows().first)
+            #expect(row.tier == "Standard")
+            #expect(row.permissions == permissions(true))
+            #expect(row.jobs == ModuleJobsRow(model: .standard, cap: 50, usedToday: 0))
+
+            links.setPermission("ideas", "notify", false)
+            #expect(links.rows().first?.permissions == permissions(false))
+            links.setPermission("ideas", "notify", true)
+            await waitUntil { core.desk.current != nil }
+            #expect(shell.layout.layout.frame(of: .heimdall) != nil)
+            let item = try #require(core.desk.current)
+            guard case .approval(let approval) = item.kind else {
+                Issue.record("The switch didn't ask for approval.")
+                return
+            }
+            #expect(approval.kind == .switchedOn && approval.new == [.notify])
+            #expect(links.rows().first?.permissions == permissions(false))
+            core.desk.answer(true, item: item.id)
+            await waitUntil { links.rows().first?.permissions == permissions(true) }
+            #expect(shell.layout.layout.frame(of: .heimdall) == nil)
+
+            links.setModel("ideas", .haiku)
+            links.setDailyCap("ideas", 7)
+            #expect(links.rows().first?.jobs == ModuleJobsRow(model: .haiku, cap: 7, usedToday: 0))
+
+            links.setPermission("ideas", "llm-jobs", false)
+            #expect(links.rows().first?.permissions == permissions(true, jobs: false))
+        }
+        try await withShell(moduleHostMissing: true) { scope in
+            #expect(scope.shell.settingsLinks().modules.hostMissing())
+            #expect(scope.shell.modules.core == nil)
+        }
+    }
+
+    // A quit ends Heimdall's module jobs as it starts, before it waits for the last saves, so
+    // nothing a module does meanwhile is left out of them: a job asked for once the quit has
+    // begun is refused as cancelled rather than queued.
+    @Test func quittingStopsModuleJobs() async throws {
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let core = try #require(scope.shell.modules.core)
+            let job = JobRequest(prompt: "Sum up", input: "", json: false)
+            guard case .failure(.notAllowed) = await core.jobs.submit(job, module: "ideas") else {
+                Issue.record("A job of a module that isn't loaded wasn't refused.")
+                return
+            }
+            let done = TestSignal()
+            scope.shell.quit { done.send() }
+            #expect(!done.sent)
+            guard case .failure(.jobCancelled) = await core.jobs.submit(job, module: "ideas")
+            else {
+                Issue.record("A job during the quit wasn't cancelled.")
+                return
+            }
+            #expect(await done.value(within: testWaitLimit))
+        }
+    }
+
+    // Module jobs run in this support folder's own folder in the temporary folder: its name and
+    // a short hash of its full path, so two homes whose support folders have the same name never
+    // share one. The core empties it at the start, so a job a quit cut short leaves nothing.
+    @Test func theJobRootIsThisSupportFoldersOwn() async throws {
+        let temporary = URL(filePath: "/private/tmp/t", directoryHint: .isDirectory)
+        let a = URL(
+            filePath: "/Volumes/a/Application Support/Bifrost Native Dev",
+            directoryHint: .isDirectory)
+        let b = URL(
+            filePath: "/Volumes/b/Application Support/Bifrost Native Dev",
+            directoryHint: .isDirectory)
+        let rootA = Shell.jobsRoot(support: a, temporary: temporary)
+        #expect(
+            rootA.path(percentEncoded: false)
+                == "/private/tmp/t/bifrost-module-jobs/Bifrost Native Dev-33150c1caa46/")
+        #expect(
+            Shell.jobsRoot(support: b, temporary: temporary).path(percentEncoded: false)
+                == "/private/tmp/t/bifrost-module-jobs/Bifrost Native Dev-dca24e3def56/")
+        let noSlash = URL(filePath: "/Volumes/a/Application Support/Bifrost Native Dev")
+        #expect(Shell.jobsRoot(support: noSlash, temporary: temporary) == rootA)
+
+        try await withShell(moduleHost: Self.noHost, leftJob: true) { scope in
+            let root = scope.jobsRoot.path(percentEncoded: false)
+            #expect(root.hasPrefix(scope.temporary.path(percentEncoded: false)))
+            await scope.shell.modules.waitForOpen()
+            #expect(!FileManager.default.fileExists(atPath: root))
+        }
+    }
+
+    // A build with no module host makes no Modules folder and doesn't touch the job root, even
+    // with Developer mode on.
+    @Test func aBuildWithNoHostMakesNoModuleFolders() async throws {
+        try await withShell(leftJob: true) { scope in
+            await scope.services.start()
+            var settings = BifrostSettings.Settings()
+            settings.developerMode = true
+            scope.shell.apply(settings)
+            await scope.shell.modules.waitForOpen()
+            let modules = scope.services.supportFolder.appending(path: "Modules")
+            #expect(!FileManager.default.fileExists(atPath: modules.path(percentEncoded: false)))
+            let left = scope.jobsRoot.appending(path: "ideas/left.txt")
+            #expect(FileManager.default.fileExists(atPath: left.path(percentEncoded: false)))
+        }
+    }
+
+    // A module's usage is the account values while they're fresh, as the Usage HUD reads them,
+    // with each window's percent rounded.
+    @Test func theUsageComesFromTheAccountWhileItsFresh() async throws {
+        let poller = AccountPoller(
+            runner: FakeLogin(), fetcher: AccountAnswer(), clock: ManualClock(), now: Date.init,
+            log: Recorder<AccountUsageEvent>())
+        try await withShell(moduleHost: Self.noHost, poller: poller) { scope in
+            let links = scope.shell.heimdallLinks
+            #expect(links.usage() == nil)
+            poller.start()
+            await poller.pollTask?.value
+            let fetchedAt = try #require(poller.value?.fetchedAt)
+            #expect(
+                links.usage()
+                    == UsageSummary(
+                        source: "account", updatedAt: fetchedAt,
+                        fiveHour: UsageWindow(usedPercent: 10, resetsAt: 4_102_444_800_000),
+                        sevenDay: UsageWindow(usedPercent: 95, resetsAt: 4_102_963_200_000)))
+        }
+    }
+
+    // A Discuss session that launches but whose start then fails never shows to a module, as
+    // its short id is kept the moment it launches, and the error line says why it didn't start,
+    // as Heimdall's panel has closed the request. The start's wait for its row runs out on the
+    // services' clock.
+    @Test func aDiscussSessionThatFailsAfterItsLaunchStaysHidden() async throws {
+        let clock = ManualClock()
+        try await withShell(clock: clock, moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            let core = try #require(shell.modules.core)
+            try scope.fake.setStart("backgrounded \u{B7} 5a0e0009 \u{B7} ideas-look\n")
+            await scope.services.start()
+            await waitUntil { shell.runner != nil }
+            // A request only reaches the desk through a grant, which needs Heimdall's store, so
+            // the store's open before this one goes there straight.
+            await shell.modules.waitForOpen()
+            let folder = scope.fake.home.appending(path: "code/work", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let ask = DiscussAsk(
+                module: "ideas", moduleName: "Ideas", folder: "/nonexistent/ideas",
+                request: DiscussRequest(title: "Look into it", cards: []))
+            guard case .success = core.desk.discuss(ask) else {
+                Issue.record("The desk refused the request.")
+                return
+            }
+            let item = try #require(core.desk.current)
+            let start = Task {
+                await core.desk.startDiscuss(prompt: "Look into it", folder: folder, item: item.id)
+            }
+            let end = TaskEnd(start)
+            await waitUntil {
+                if !end.ended { clock.advance(by: SessionActions.startTimeout) }
+                return end.ended
+            }
+            guard case .refused(let refusal) = await ended(start) else {
+                Issue.record("The start didn't fail.")
+                return
+            }
+            #expect(refusal == .notStarted(shortId: "5a0e0009"))
+            #expect(core.desk.current == nil)
+            #expect(shell.runner?.error?.hasSuffix(refusal.message) == true)
+
+            var late = FakeClaude.gamma
+            late.sessionId = "5a0e0009-0000-4000-8000-000000000009"
+            late.id = "5a0e0009"
+            try scope.fake.setAgents([FakeClaude.alpha, FakeClaude.beta, late])
+            await waitUntil {
+                let shown = scope.services.sessions.rows.contains { $0.shortId?.text == "5a0e0009" }
+                if !shown { clock.advance(by: .seconds(60)) }
+                return shown
+            }
+            #expect(shell.heimdallLinks.sessions().contains { $0.shortId == "5a0e0009" })
+            #expect(!core.listedSessions().contains { $0.shortId == "5a0e0009" })
         }
     }
 }

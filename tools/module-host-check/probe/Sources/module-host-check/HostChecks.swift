@@ -9,16 +9,17 @@ struct Check {
 }
 
 // The checks of the plan against the real host. The main host gets the test module and stays up
-// for the hello, the self-test, the module's start lines and calls, the first tree, the pings, the
-// clicks, the footprints and its stderr. Five more hosts each test one way to end: a code line over
-// the cap, stdin closed after the hello, stdin closed while the module spins, stdout closed before
-// a ping and an event nested too deep. Each host keeps its stdin open until its last check is
-// done, and is killed and reaped at the end whatever happened.
+// for the hello, the self-test, the module's start lines and calls, the first tree, a signal, the
+// pings, the clicks, the footprints and its stderr. Five more hosts each test one way to end: a
+// code line over the cap, stdin closed after the hello, stdin closed while the module spins,
+// stdout closed before a ping and an event nested too deep. Each host keeps its stdin open until
+// its last check is done, and is killed and reaped at the end whatever happened.
 struct HostChecks {
     let hostPath: String
     let source: String
 
-    private static let protocolVersion: JSON = 1
+    // Protocol 2 is the one with the signal line.
+    private static let protocolVersion: JSON = 2
     private static let helloWait = Duration.seconds(5)
     // The first batch passes within 500 ms, but the check waits longer so a slow one still gets
     // its real time in the report.
@@ -37,6 +38,12 @@ struct HostChecks {
     private static let locale = "en-GB"
     private static let timeZone = "Pacific/Auckland"
     private static let hourThere: JSON = "12"
+    // The signals the check sends, each with the line the module logs once it has it. The second
+    // has a real value, so its JSON goes through the host's parse on the way to the module.
+    private static let signals: [(line: JSON, log: String)] = [
+        (["type": "signal", "name": "refresh", "value": .null], "signal refresh null"),
+        (["type": "signal", "name": "update", "value": ["n": 1]], #"signal update {"n":1}"#),
+    ]
     private static let pings = 1_000
     private static let roundTripLimit = Duration.milliseconds(5)
     private static let clicks = 1_000
@@ -53,7 +60,7 @@ struct HostChecks {
     private static let deepLevels = 17
     private static let moduleNames = [
         "globals", "importRejected", "environment", "callRefused", "callCap", "firstTree",
-        "roundTrip", "footprintFirstTree", "footprintAfterEvents",
+        "signal", "roundTrip", "footprintFirstTree", "footprintAfterEvents",
     ]
 
     func run() -> [Check] {
@@ -121,13 +128,15 @@ struct HostChecks {
         let callCap = Self.callLine(
             "callCap", capLine, expected: "call cap: too-many-calls", sent: sent,
             answered: host.callsAnswered)
+        let firstBatchProblem = Self.firstBatchProblem(delivered: delivered, batch)
+        let signal = Self.signal(host, problem: firstBatchProblem)
         let roundTrip = Self.roundTrip(host)
         let footprintFirstTree = Self.footprintFirstTree(
-            firstFootprint, problem: Self.firstBatchProblem(delivered: delivered, batch))
+            firstFootprint, problem: firstBatchProblem)
         let footprintAfterEvents = Self.clicks(host, handler: Self.buttonHandler(batch))
         return [
-            globals, importRejected, environment, callRefused, callCap, firstTree, roundTrip,
-            footprintFirstTree, footprintAfterEvents,
+            globals, importRejected, environment, callRefused, callCap, firstTree, signal,
+            roundTrip, footprintFirstTree, footprintAfterEvents,
         ]
     }
 
@@ -289,6 +298,52 @@ struct HostChecks {
         return Check(
             name: name, passed: line.logText == expected && elapsed <= startLinesLimit,
             value: .object(fields))
+    }
+
+    // The signals go in one at a time once the first tree is out, so the module has run and set
+    // its hook, and the module has to log each one within 2 s of its send. Without a real first
+    // tree the module may never have run, so no signal is sent and the check fails with the
+    // reason.
+    private static func signal(_ host: HostProcess, problem: String?) -> Check {
+        if let problem {
+            return Check(name: "signal", passed: false, value: ["error": .string(problem)])
+        }
+        var sent: [JSON] = []
+        for (line, expected) in signals {
+            let one = send(signal: line, expecting: expected, to: host)
+            sent.append(one.value)
+            guard one.passed else {
+                return Check(
+                    name: "signal", passed: false,
+                    value: ["signals": .array(sent), "host": host.state])
+            }
+        }
+        return Check(name: "signal", passed: true, value: ["signals": .array(sent)])
+    }
+
+    // One signal and the line the module logs for it. Only a line read after the send counts, so
+    // one logged before it can't pass for this signal's.
+    private static func send(signal: JSON, expecting expected: String, to host: HostProcess)
+        -> Check
+    {
+        let seen = host.logs.count
+        let line = lineBytes(signal)
+        let sent = ContinuousClock.now
+        guard host.send(line, by: sent + replyWait) == line.count else {
+            return Check(
+                name: "signal", passed: false, value: ["error": "the signal line didn't go in"])
+        }
+        let logged = host.log(by: sent + replyWait, after: seen) { $0.hasPrefix("signal ") }
+        guard let logged else {
+            return Check(
+                name: "signal", passed: false,
+                value: ["error": "no signal line within 2 s of the signal"])
+        }
+        let elapsed = logged.at - sent
+        return Check(
+            name: "signal",
+            passed: logged.logText == expected && elapsed >= .zero && elapsed <= replyWait,
+            value: ["ms": milliseconds(elapsed), "text": .string(logged.logText)])
     }
 
     // 1,000 pings, one at a time, each timed from its write to the moment its pong is read.

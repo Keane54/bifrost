@@ -61,11 +61,13 @@ anything that has the shape of a known token:
 
 | Secret | Its shape |
 | --- | --- |
-| GitHub token | `ghp_`, `gho_`, `ghs_` or `ghu_`, then 20 or more letters and digits |
 | GitHub fine-grained token | `github_pat_`, then 20 or more letters, digits and underscores |
+| GitHub token | `ghp_`, `gho_`, `ghr_`, `ghs_` or `ghu_`, then 20 or more letters and digits, which never hold the start of another GitHub token |
 | Anthropic key or token | `sk-ant-`, then 20 or more letters, digits, underscores and hyphens |
 | AWS access key ID | `AKIA`, then exactly 16 capital letters and digits |
-| Slack token | `xoxa-`, `xoxb-`, `xoxp-` or `xoxr-`, then 10 or more letters, digits and hyphens |
+| Slack token | `xox` and one of `a`, `b`, `e`, `p`, `r` or `s`, then `-` and 10 or more letters, digits and hyphens, with an optional `xoxe.` before it, and `xapp-` or `xwfp-` with the same body |
+| JSON web token | `eyJ` and its characters, a dot, `eyJ` and its characters, a dot, then the signature (which can be empty), starting at the start of a run of token characters |
+| Private key block | `-----BEGIN … PRIVATE KEY-----` to its `END` line, or to the end of the text when there's key data but no `END` line |
 | Bearer header | `Bearer` and a space, then 16 or more token characters and any `=` padding |
 
 For a Bearer header only the value goes, so "Authorization: Bearer abc…" becomes
@@ -73,6 +75,15 @@ For a Bearer header only the value goes, so "Authorization: Bearer abc…" becom
 than its shape isn't hidden, and text around a token stays as it was. The mask reads the text as
 code units rather than as characters, so a combining accent typed straight after a token doesn't
 hide the token from it.
+
+The mask also hides each literal secret the caller gives it, when it has 8 or more units, in the
+same way as the caller's known token. It reads the text with the characters that show nothing left
+out, such as a zero-width space or a bidi control, and a match takes its whole span of the real
+text, hidden characters included, so a character slipped into the middle of a token can't split it
+into two harmless halves. The list (`TokenMask.isHidden`) is every character Bifrost refuses in a
+text apart from tab and LF, plus the joiners and variation selectors that text keeps for emoji and
+anything else that's default-ignorable. This is what Heimdall's secret filter uses on a module's
+data (`docs/behaviour/modules.md`).
 
 ## The Event log panel
 

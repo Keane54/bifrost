@@ -29,7 +29,16 @@ private func hide(_ id: Int) -> WireValue {
     .array([.string("hide"), number(id)])
 }
 
+private func setText(_ id: Int, _ value: String) -> WireValue {
+    .array([.string("setText"), number(id), .string(value)])
+}
+
 private func handler(_ id: Int) -> WireValue { .object(["$fn": number(id)]) }
+
+// One card of a DiscussButton, as the wire sends it.
+private func card(_ label: String, _ text: String) -> WireValue {
+    .object(["label": .string(label), "text": .string(text)])
+}
 
 // A checked op back in its wire form, so a snapshot can go to a fresh tree.
 private func wire(_ op: ScreenOp) -> WireValue {
@@ -47,7 +56,7 @@ private func wire(_ op: ScreenOp) -> WireValue {
     case .update(let id, let changes):
         .array([.string("update"), number(id), .object(changes.mapValues { $0 ?? .null })])
     case .setText(let id, let value):
-        .array([.string("setText"), number(id), .string(value)])
+        setText(id, value)
     case .hide(let id):
         hide(id)
     case .unhide(let id):
@@ -69,6 +78,11 @@ private func baseTree() throws -> ShadowTree {
     _ = try tree.apply(batch(baseJSON)).get()
     return tree
 }
+
+// Panel 1 ("main") holding an empty Text 2, for the text budget tests.
+private let panelWithText: [WireValue] = [
+    create(1, "Panel", ["id": .string("main")]), create(2, "Text"), append(1, 2), append(0, 1),
+]
 
 // The children of a node, in order, as the tree's snapshot places them.
 private func children(of parent: Int, in tree: ShadowTree) -> [Int] {
@@ -325,6 +339,80 @@ struct ShadowTreeTests {
         #expect((try? plain.get()) != nil)
     }
 
+    // The budget is lowered to 104 here, as the Panel's id "main" takes 4 units, which leaves
+    // 100 for the text. It's checked once the batch is done, so a batch can shrink one text and
+    // grow another.
+    @Test func aTreeOverTheTextBudgetIsRefused() throws {
+        var limits = ModuleLimits.standard
+        limits.textBudget = 104
+        var tree = ShadowTree(panels: ["main"], limits: limits)
+        _ = try tree.apply(panelWithText).get()
+        _ = try tree.apply([text(3, String(repeating: "a", count: 60)), append(2, 3)]).get()
+        _ = try tree.apply([text(4, String(repeating: "b", count: 40)), append(2, 4)]).get()
+        #expect(tree.textUnits == 104)
+        let before = tree.snapshot()
+        #expect(tree.apply([text(5, "c"), append(2, 5)]) == .failure(.tooMuchText))
+        let longer = setText(4, String(repeating: "b", count: 41))
+        #expect(tree.apply([longer]) == .failure(.tooMuchText))
+        #expect(tree.snapshot() == before)
+        #expect(tree.textUnits == 104)
+        let shorter = setText(4, String(repeating: "b", count: 39))
+        _ = try tree.apply([shorter, text(5, "c"), append(2, 5)]).get()
+        #expect(tree.textUnits == 104)
+    }
+
+    // Every string a prop holds counts, nested ones such as an option's value and label
+    // included, a remove gives back the units of the whole subtree, and a refused batch leaves
+    // the count exactly as it was.
+    @Test func theBudgetCountsPropsAndFreesOnRemove() throws {
+        var tree = try baseTree()
+        // "main", "hi", "Runs" and "3".
+        #expect(tree.textUnits == 11)
+        _ = try tree.apply(
+            batch(
+                #"""
+                [["create",10,"Card",{"title":"Plans"}],
+                ["create",11,"TextField",{"label":"Name","value":"abc"}],
+                ["create",12,"Select",{"options":[{"value":"a","label":"Apple"}]}],
+                ["append",10,11],["append",10,12],["append",2,10]]
+                """#)
+        ).get()
+        #expect(tree.textUnits == 11 + 5 + 4 + 3 + 1 + 5)
+        let edits = try batch(#"[["update",10,{"title":"Plan"}],["update",11,{"value":null}]]"#)
+        _ = try tree.apply(edits).get()
+        #expect(tree.textUnits == 11 + 4 + 4 + 1 + 5)
+        _ = try tree.apply(batch(#"[["remove",2,10]]"#)).get()
+        #expect(tree.textUnits == 11)
+        let refused = try batch(
+            #"""
+            [["create",10,"Card",{"title":"Again"}],["append",2,10],["setText",4,"a longer text"],
+            ["update",5,{"label":"Runs today"}],["remove",2,3],["create",13,"Marquee",{}]]
+            """#)
+        #expect(tree.apply(refused) == .failure(.unknownBlock("Marquee")))
+        #expect(tree.textUnits == 11)
+    }
+
+    // A tree of 5,000 nodes of 8,000 units each would be 40 million units for the panels to lay
+    // out. Under the standard budget of 400,000 the tree takes 49 of them, as the Panel's id takes
+    // 4 units, and refuses the 50th.
+    @Test func theStandardBudgetStopsTheSlowTree() throws {
+        var tree = ShadowTree(panels: ["main"], limits: .standard)
+        _ = try tree.apply(panelWithText).get()
+        let long = String(repeating: "a", count: 8_000)
+        var placed = 0
+        var refusal: BatchRefusal?
+        for id in 3..<3 + 4_998 {
+            switch tree.apply([text(id, long), append(2, id)]) {
+            case .success: placed += 1
+            case .failure(let error): refusal = error
+            }
+            if refusal != nil { break }
+        }
+        #expect(placed == 49)
+        #expect(refusal == .tooMuchText)
+        #expect(tree.textUnits == 4 + 49 * 8_000)
+    }
+
     @Test func aRefusedBatchLeavesTheTreeAsItWas() throws {
         var tree = try baseTree()
         let before = tree.snapshot()
@@ -477,5 +565,110 @@ struct ShadowTreeTests {
         _ = try copy.apply(tree.snapshot().ops.map(wire)).get()
         #expect(copy.snapshot() == tree.snapshot())
         #expect(copy.nodeCount == tree.nodeCount)
+    }
+
+    // MARK: The DiscussButton
+
+    // A DiscussButton takes a title, a label, up to eight cards and disabled, a card's text can
+    // run over lines, and the cards reach the mirror as the module sent them. Only the title is
+    // needed, and 80 units is the longest it can be.
+    @Test func aDiscussButtonIsAccepted() throws {
+        var tree = try baseTree()
+        let props: [String: WireValue] = [
+            "title": .string("Flaky login tests"), "label": .string("Talk it over"),
+            "cards": .array((1...8).map { card("Card \($0)", "Line one\n\tLine two") }),
+            "disabled": .bool(false),
+        ]
+        let checked = try tree.apply([create(10, "DiscussButton", props), append(2, 10)]).get()
+        #expect(checked.ops.first == .create(10, .discussButton, props))
+        let title = String(repeating: "a", count: 80)
+        let plain = create(11, "DiscussButton", ["title": .string(title)])
+        #expect((try? tree.apply([plain, append(2, 11)]).get()) != nil)
+    }
+
+    // Each row adds its props to a DiscussButton titled Look, on its own copy of the base tree.
+    // The card rules are the discuss.request call's, and a hidden character refuses the node, as
+    // it does in any other prop.
+    @Test func badCardsAreRefused() throws {
+        let good = card("Idea", "Look at this")
+        let rows: [(String, [String: WireValue], BatchRefusal)] = [
+            (
+                "nine cards", ["cards": .array(Array(repeating: good, count: 9))],
+                .badProp(10, "cards")
+            ),
+            (
+                "a long label", ["cards": .array([card(String(repeating: "a", count: 41), "x")])],
+                .badProp(10, "cards")
+            ),
+            ("an empty text", ["cards": .array([card("Idea", "")])], .badProp(10, "cards")),
+            (
+                "a card that isn't an object", ["cards": .array([.string("Idea")])],
+                .badProp(10, "cards")
+            ),
+            (
+                "a card with another key",
+                [
+                    "cards": .array([
+                        .object(["label": .string("Idea"), "text": .string("x"), "id": number(1)])
+                    ])
+                ],
+                .badProp(10, "cards")
+            ),
+            ("cards that aren't an array", ["cards": good], .badProp(10, "cards")),
+            ("LF in a card's label", ["cards": .array([card("a\nb", "x")])], .badProp(10, "cards")),
+            (
+                "U+202E in a card's text", ["cards": .array([card("Idea", "a\u{202E}b")])],
+                .hiddenCharacter(10)
+            ),
+            ("an empty title", ["title": .string("")], .badProp(10, "title")),
+            (
+                "a title of 81", ["title": .string(String(repeating: "a", count: 81))],
+                .badProp(10, "title")
+            ),
+            ("no title", ["title": .null], .badProp(10, "title")),
+            ("a handler", ["onPress": handler(1)], .badProp(10, "onPress")),
+        ]
+        for (label, change, refusal) in rows {
+            var tree = try baseTree()
+            let props = ["title": WireValue.string("Look")].merging(change) { $1 }
+            let result = tree.apply([create(10, "DiscussButton", props), append(2, 10)])
+            #expect(result == .failure(refusal), "\(label)")
+        }
+        // It holds nothing, not even text.
+        var tree = try baseTree()
+        let holding = [
+            create(10, "DiscussButton", ["title": .string("Look")]), text(11, "x"),
+            append(10, 11), append(2, 10),
+        ]
+        #expect(tree.apply(holding) == .failure(.badChild(parent: 10, child: 11)))
+    }
+
+    // R4: the title, the label and each card's label and text all count towards the text
+    // budget, so cards can't take a tree past it. The budget is lowered to 104 here, as the
+    // Panel's id "main" takes 4 units.
+    @Test func cardTextCountsInTheBudget() throws {
+        var tree = try baseTree()
+        let button = create(
+            10, "DiscussButton",
+            [
+                "title": .string("Look"), "label": .string("Talk"),
+                "cards": .array([card("Idea", "abc"), card("Notes", "de\nf")]),
+            ])
+        _ = try tree.apply([button, append(2, 10)]).get()
+        #expect(tree.textUnits == 11 + 4 + 4 + 4 + 3 + 5 + 4)
+
+        var limits = ModuleLimits.standard
+        limits.textBudget = 104
+        var small = ShadowTree(panels: ["main"], limits: limits)
+        _ = try small.apply(panelWithText).get()
+        func cards(_ units: Int) -> WireValue {
+            .array([card("Idea", String(repeating: "a", count: units))])
+        }
+        let full = create(3, "DiscussButton", ["title": .string("Look"), "cards": cards(92)])
+        _ = try small.apply([full, append(1, 3)]).get()
+        #expect(small.textUnits == 104)
+        let over = WireValue.array([.string("update"), number(3), .object(["cards": cards(93)])])
+        #expect(small.apply([over]) == .failure(.tooMuchText))
+        #expect(small.textUnits == 104)
     }
 }

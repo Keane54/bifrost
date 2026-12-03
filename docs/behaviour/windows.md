@@ -151,15 +151,27 @@ has saved.
   the frame's title and in its tab of a stack, and a rename in the Panel menu shows straight away.
   The side bar's buttons for minimised frames show the title alone.
 - A module panel takes its title from its module's manifest, and while the module is loaded from a
-  folder in Developer mode, a small "Dev" badge follows the title (`docs/behaviour/modules.md`). A
-  module panel whose module isn't loaded is just called "Module", with no badge.
+  folder in Developer mode, two small badges follow the title: its tier, "Standard", and "Dev"
+  (`docs/behaviour/modules.md`). A module panel whose module isn't loaded is just called "Module",
+  with no badge.
+- Heimdall's panel is called "Heimdall" and has the shield icon. While it's the active tab of its
+  frame, the frame has a look no module can draw: a purple top line and a purple border at 55 %,
+  whether the frame is on top or not. A purple glow takes the place of the cyan one only while the
+  frame is on top, so the glow shows where you're working and the line and the border always say
+  whose panel it is.
+
+A panel can also put one action in its title bar, after its badges. A module panel's is Refresh,
+which reads "Refresh · 2 waiting" in the strong text colour while module jobs wait for it. The
+action shows only when it fits whole beside the badges that show. On a narrow bar it's the first row
+of the Panel menu instead (`docs/behaviour/menu.md`), so it never takes room from the badges.
 
 Any panel can have badges like that one. The title bar shows the active panel's badges right after
-its title, or after the last tab of a stack, and before the lock glyph, so they change as you
-switch tabs. A badge is small text, size 10, in the text colour on the hover fill, with rounded
-corners and a height of 16 units. On a narrow frame the title or the tabs give way first, so even
-at the 200-unit minimum a badge shows whole and stays clear of the lock and the buttons. Each panel
-part can name its panels and give them badges (`PanelBodiesPart`'s `title(for:)` and
+its title, or after the last tab of a stack, and before the lock glyph, so they change as you switch
+tabs. A badge is small text, size 10, in the text colour on the hover fill, with rounded corners and
+a height of 16 units. On a narrow frame the title or the tabs give way first, then the badges give
+way from the end, so the "Dev" badge of a module hides before its tier does, and the first badge
+always shows whole and stays clear of the lock and the buttons, even at the 200-unit minimum. Each
+panel part can name its panels and give them badges (`PanelBodiesPart`'s `title(for:)` and
 `titleBadges(for:)`). The first part that names a panel wins, and `PanelTitle` names every panel
 that no part does.
 

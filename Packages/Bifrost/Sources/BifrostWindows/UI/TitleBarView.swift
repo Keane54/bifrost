@@ -1,10 +1,10 @@
 // The title bar of a frame: the tabs of a stack, or else one title, then the badges of the active
-// panel (TitleBadgeView), the lock glyph of a locked frame, the Panel menu button, Minimise and
-// Close. The badges sit right after the title or the tabs. The title bar is 28 units high, on the
-// title colour. Its parts are a row (a stack view) with a space of 4 at the left, 12 at the right
-// and 4 between the parts. The sizes are in layout units, so they scale with the Interface scale
-// setting. While the chat of the active panel listens, the mic and the level bar (DictationMeter)
-// come first.
+// panel (TitleBadgeView), its action (TitleActionButton), the lock glyph of a locked frame, the
+// Panel menu button, Minimise and Close. The badges sit right after the title or the tabs, and the
+// action right before the lock. The title bar is 28 units high, on the title colour. Its parts are
+// a row (a stack view) with a space of 4 at the left, 12 at the right and 4 between the parts.
+// The sizes are in layout units, so they scale with the Interface scale setting. While the chat of
+// the active panel listens, the mic and the level bar (DictationMeter) come first.
 //
 // A title can have a suffix after it, in the dim text colour: the name of the tab set of an
 // Overview in brackets (OverviewTitle). The suffix is in the tab and in the title of the frame.
@@ -31,23 +31,24 @@ final class TitleBarView: NSView {
     // The height of the line under the active tab.
     static let underline = 2.0
 
-    // The panels, the titles, the suffixes, the badges of the active panel and the lock that the
-    // title bar shows.
+    // The panels, the titles, the suffixes, the badges and the action of the active panel and
+    // the lock that the title bar shows.
     private struct Content: Equatable {
         var panels: [PanelID]
         var active: PanelID
         var titles: [String]
         var suffixes: [String?]
         var badges: [String]
+        var action: ActionLabel?
         var locked: Bool
     }
 
     weak var frameView: FrameView?
     // The row of the parts, from the left: the meter, the title or the tabs, the badges and the
-    // space after them, the lock glyph and the three buttons. A hidden part takes no space. With
-    // no badge the title or the tabs take the room the other parts leave. While badges show, the
-    // space after them takes whatever room is left over, so they sit right after the title or the
-    // last tab, and on a narrow frame the title or the tabs give way first.
+    // space after them, the action, the lock glyph and the three buttons. A hidden part takes no
+    // space. With no badge the title or the tabs take the room the other parts leave. While
+    // badges show, the space after them takes whatever room is left over, so they sit right after
+    // the title or the last tab, and on a narrow frame the title or the tabs give way first.
     private let row = NSStackView()
     // The tab group of a stack. It is hidden for a frame with one panel.
     let tabStrip = TabStripView()
@@ -57,6 +58,9 @@ final class TitleBarView: NSView {
     // The badges of the active panel, and the space after them. Both are hidden with no badge.
     private let badgeRow = NSStackView()
     private let badgeSpace = NSView()
+    // The action of the active panel. It's hidden with no action, and when the bar hasn't room
+    // for it whole, as then it's in the Panel menu (actionInMenu).
+    let actionButton = TitleActionButton()
     let lockView = NSImageView()
     // The Panel menu opens at the press of its button.
     let menuButton: TitleButton = {
@@ -96,6 +100,8 @@ final class TitleBarView: NSView {
         badgeRow.orientation = .horizontal
         badgeRow.alignment = .centerY
         badgeRow.isHidden = true
+        // A badge that gives way on a narrow frame is hidden, and takes no room.
+        badgeRow.detachesHiddenViews = true
         badgeRow.setHuggingPriority(.defaultHigh, for: .horizontal)
         // The space takes the room the title or the tabs leave, as it costs nothing to stretch.
         // It never goes below zero, so on a narrow frame the title or the tabs give way and the
@@ -108,7 +114,8 @@ final class TitleBarView: NSView {
         lockView.setAccessibilityLabel("Locked")
         lockView.setAccessibilityRole(.image)
         lockView.isHidden = true
-        let parts: [NSView] = [meter, title, tabStrip, badgeRow, badgeSpace, lockView]
+        actionButton.isHidden = true
+        let parts: [NSView] = [meter, title, tabStrip, badgeRow, badgeSpace, actionButton, lockView]
         for view in parts + buttons {
             row.addArrangedSubview(view)
         }
@@ -133,22 +140,30 @@ final class TitleBarView: NSView {
     // The title of a frame with one panel, or nil for a stack.
     var titleLabel: NSTextField? { title.isHidden ? nil : title.label }
 
-    // The badges that show, in order.
-    var badgeViews: [TitleBadgeView] {
+    // Every badge of the active panel, in order, and the ones that show: a narrow frame hides
+    // the later ones (fitParts).
+    private var allBadges: [TitleBadgeView] {
         badgeRow.arrangedSubviews.compactMap { $0 as? TitleBadgeView }
     }
+    var badgeViews: [TitleBadgeView] { allBadges.filter { !$0.isHidden } }
+
+    // True when the active panel has an action that the bar hasn't room for, so the Panel menu
+    // has it instead.
+    var actionInMenu: Bool { shown?.action != nil && actionButton.isHidden }
 
     // Show the panels of the frame. A stack shows one tab for each panel. A frame with one panel
-    // shows its title. A panel with a suffix shows the suffix after its title, and the badges of
-    // the active panel show after the title or the tabs. The same panels, titles, suffixes,
-    // badges and lock change nothing.
+    // shows its title. A panel with a suffix shows the suffix after its title, and the badges and
+    // the action of the active panel show after the title or the tabs. The same panels, titles,
+    // suffixes, badges, action and lock change nothing.
     func update(
         panels: [PanelID], active: PanelID, titles: [PanelID: String],
-        suffixes: [PanelID: String] = [:], badges: [PanelID: [String]] = [:], locked: Bool
+        suffixes: [PanelID: String] = [:], badges: [PanelID: [String]] = [:],
+        actions: [PanelID: ActionLabel] = [:], locked: Bool
     ) {
         let content = Content(
             panels: panels, active: active, titles: panels.map { titles[$0] ?? $0.text },
-            suffixes: panels.map { suffixes[$0] }, badges: badges[active] ?? [], locked: locked)
+            suffixes: panels.map { suffixes[$0] }, badges: badges[active] ?? [],
+            action: actions[active], locked: locked)
         let badgesChanged = content.badges != shown?.badges
         guard content != shown else { return }
         shown = content
@@ -177,7 +192,9 @@ final class TitleBarView: NSView {
             title.show(title: titles[active] ?? active.text, suffix: suffixes[active])
         }
         if badgesChanged { showBadges(content.badges) }
+        if let action = content.action { actionButton.show(action) }
         lockView.isHidden = !locked
+        fitParts()
     }
 
     // Swap the badges for these, or hide them and their space for none.
@@ -195,6 +212,46 @@ final class TitleBarView: NSView {
         badgeSpace.isHidden = texts.isEmpty
     }
 
+    // Fit the badges and the action into the bar, with the title or the tabs given none, so the
+    // title gives way first. Then the badges give way from the end, the Dev badge before the tier,
+    // though the first always shows, so the lock and the buttons stay inside the frame. The action
+    // shows only when it fits whole beside the badges that show, and is in the Panel menu
+    // otherwise, so it never takes room from them.
+    private func fitParts() {
+        let badges = allBadges
+        var count = badges.count
+        while count > 1 && neededWidth(badges: count, action: false) > bounds.width { count -= 1 }
+        for (index, badge) in badges.enumerated() where badge.isHidden != (index >= count) {
+            badge.isHidden = index >= count
+        }
+        let inBar =
+            shown?.action != nil && bounds.width >= neededWidth(badges: count, action: true)
+        if actionButton.isHidden == inBar { actionButton.isHidden = !inBar }
+    }
+
+    // The width the row needs with the first count badges, and the action too when action is
+    // true: the insets, each other part that shows at its own width, the title or the tabs at
+    // none, and a gap between each two.
+    private func neededWidth(badges count: Int, action: Bool) -> CGFloat {
+        var widths: [CGFloat] = [0]
+        if !meter.isHidden { widths.append(points(DictationMeter.width)) }
+        if count > 0 {
+            let badges = allBadges.prefix(count).map(\.intrinsicContentSize.width)
+            let gaps = CGFloat(count - 1) * points(Self.spacing)
+            widths += [badges.reduce(0, +) + gaps, 0]
+        }
+        if action { widths.append(actionButton.intrinsicContentSize.width) }
+        if !lockView.isHidden { widths.append(points(Self.lockSize)) }
+        widths += buttons.map { _ in points(Self.buttonSize) }
+        return points(Self.leadingSpace + Self.trailingSpace) + widths.reduce(0, +)
+            + CGFloat(widths.count - 1) * points(Self.spacing)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        fitParts()
+    }
+
     // The scale and the panel transparency (the hover colour of the buttons).
     func apply(metrics: CanvasMetrics, transparency: Int) {
         self.metrics = metrics
@@ -206,15 +263,18 @@ final class TitleBarView: NSView {
     func showMeter(_ level: Double?) {
         let hidden = level == nil
         if let level { meter.show(level: level) }
-        if meter.isHidden != hidden { meter.isHidden = hidden }
+        guard meter.isHidden != hidden else { return }
+        meter.isHidden = hidden
+        fitParts()
     }
 
-    // The parts that show, for accessibility: the tab group or the title, the badges, the lock
-    // glyph, then the three buttons.
+    // The parts that show, for accessibility: the tab group or the title, the badges, the action,
+    // the lock glyph, then the three buttons.
     var accessibilityParts: [NSView] {
         var parts: [NSView] = meter.isHidden ? [] : [meter.bar]
         parts.append(titleLabel ?? tabStrip)
         parts += badgeViews as [NSView]
+        if !actionButton.isHidden { parts.append(actionButton) }
         if !lockView.isHidden { parts.append(lockView) }
         return parts + buttons
     }
@@ -234,7 +294,8 @@ final class TitleBarView: NSView {
     private func restyle() {
         row.spacing = points(Self.spacing)
         badgeRow.spacing = points(Self.spacing)
-        for badge in badgeViews { badge.apply(metrics: metrics) }
+        for badge in allBadges { badge.apply(metrics: metrics) }
+        actionButton.apply(metrics: metrics)
         row.edgeInsets = NSEdgeInsets(
             top: 0, left: points(Self.leadingSpace), bottom: 0, right: points(Self.trailingSpace))
         sizes.apply(metrics)
@@ -248,6 +309,7 @@ final class TitleBarView: NSView {
         minimiseButton.showGlyph("\u{2212}", font: glyphFont)
         closeButton.showGlyph("\u{00D7}", font: glyphFont)
         for button in buttons { button.transparency = transparency }
+        fitParts()
     }
 
     // MARK: - Input
@@ -260,9 +322,10 @@ final class TitleBarView: NSView {
         return button(at: p) ?? self
     }
 
-    // The button at a point in the coordinates of the title bar.
+    // The button at a point in the coordinates of the title bar: the action or one of the three.
     func button(at p: CGPoint) -> NSButton? {
-        buttons.first {
+        let all: [NSButton] = [actionButton, menuButton, minimiseButton, closeButton]
+        return all.first {
             !$0.isHiddenOrHasHiddenAncestor && convert($0.bounds, from: $0).contains(p)
         }
     }
@@ -313,7 +376,8 @@ final class TitleBarView: NSView {
 // text inset at each side. The text truncates at its end. The title has the text colour, and its
 // suffix the dim text colour. Its natural width is its text and the insets, so badges can sit
 // right after it, but it takes all the room it's given and gives way first when there isn't
-// enough.
+// enough. It clips the text to the bar's height, as a module names its own panels, and combining
+// marks in a title could otherwise hang down into the panel.
 final class TitleTextView: NSView {
     let label = NSTextField(labelWithString: "")
     private var textInset: CGFloat = 8
@@ -323,6 +387,7 @@ final class TitleTextView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        clipsToBounds = true
         label.lineBreakMode = .byTruncatingTail
         label.cell?.truncatesLastVisibleLine = true
         label.usesSingleLineMode = true
@@ -467,7 +532,9 @@ final class TabStripView: NSView {
 // One tab of a stack: the title in the UI font at 12, truncated, with the text inset at each
 // side. The active tab has the strong text colour and a 2 unit line of that colour under it. The
 // other tabs have the dim text colour, and the text colour under the pointer. A press gives the
-// cyan tint.
+// cyan tint. The label sits in a view that clips to the tab, as a module names its own panels and
+// combining marks in a title could otherwise paint into the panel, while the tab itself doesn't
+// clip, so its focus ring still draws round the outside.
 final class TabView: NSView {
     // The font and the sizes of the scale, in points.
     struct Style: Equatable {
@@ -485,6 +552,7 @@ final class TabView: NSView {
     private(set) var isActive = false
     private weak var bar: TitleBarView?
     private let label = NSTextField(labelWithString: "")
+    private let textClip = TabTextClip()
     private let line = NSView()
     private var style = Style(
         font: .systemFont(ofSize: 12), textInset: 8, lineHeight: 16, underline: 2, height: 28)
@@ -505,7 +573,8 @@ final class TabView: NSView {
         label.cell?.truncatesLastVisibleLine = true
         label.usesSingleLineMode = true
         label.setAccessibilityElement(false)
-        addSubview(label)
+        textClip.addSubview(label)
+        addSubview(textClip)
         line.wantsLayer = true
         addSubview(line)
         // A tab is never wider than its text and its insets, and it gets narrower when the tabs
@@ -561,6 +630,7 @@ final class TabView: NSView {
     override func layout() {
         super.layout()
         let above = max(0, bounds.height - style.underline)
+        textClip.frame = bounds
         label.frame = label.frame(
             forAlignmentRect: CGRect(
                 x: style.textInset, y: (above - style.lineHeight) / 2,
@@ -636,6 +706,22 @@ final class TabView: NSView {
         bar.activate(panel)
         return true
     }
+}
+
+// The view a tab's label sits in, the size of the tab, which clips the label's text to it. It's
+// flipped like the tab, so the label keeps the frame the tab works out for it.
+private final class TabTextClip: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func isAccessibilityElement() -> Bool { false }
 }
 
 // The text of a title with its suffix: the title in its colour, a space, then the suffix in the
@@ -719,14 +805,19 @@ final class TitleBadgeView: NSView {
     }
 
     // Where the text starts: the side inset from the left, and the top of its line placed so the
-    // capitals, from the baseline up to the cap height, are in the middle of the height. Drawing
-    // puts the baseline one ascender below this point, and the top goes to a whole pixel so the
-    // text stays sharp.
+    // capitals are in the middle of the height (textTop).
     var textOrigin: CGPoint {
-        let baseline = bounds.midY + font.capHeight / 2
-        let pixels = window?.backingScaleFactor ?? 1
-        let top = ((baseline - font.ascender) * pixels).rounded() / pixels
-        return CGPoint(x: metrics.points(Self.sideInset), y: top)
+        CGPoint(x: metrics.points(Self.sideInset), y: Self.textTop(in: self, font: font))
+    }
+
+    // The top of a line of text in the view, placed so the capitals, from the baseline up to the
+    // cap height, are in the middle of its height. Drawing puts the baseline one ascender below
+    // this point, and the top goes to a whole pixel so the text stays sharp. The action uses it
+    // too, so its text sits on the same line as the badges'.
+    static func textTop(in view: NSView, font: NSFont) -> CGFloat {
+        let baseline = view.bounds.midY + font.capHeight / 2
+        let pixels = view.window?.backingScaleFactor ?? 1
+        return ((baseline - font.ascender) * pixels).rounded() / pixels
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -736,4 +827,132 @@ final class TitleBadgeView: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
     override func accessibilityValue() -> Any? { text }
+}
+
+// What the title bar shows of a panel's action: its label and whether it's strong. The closure
+// that runs it stays with the panel bodies, as closures can't be compared, so a click asks them
+// for the action again (CanvasView.performAction).
+struct ActionLabel: Equatable {
+    var text: String
+    var strong: Bool
+
+    init(_ action: TitleAction) {
+        text = action.label
+        strong = action.strong
+    }
+}
+
+// The action of the active panel in the title bar, for example Refresh on a module panel: text at
+// the badge's size inside a thin edge with rounded corners, so it reads as a button rather than
+// another badge. It has the text colour and an edge of white at 18 %, or while it's strong the
+// strong text colour and an edge at 35 %, as the approved mockup has them. The pointer gives it
+// the hover fill and a press the cyan tint. It draws its own text with the capitals in the middle
+// of its height, as a badge does, so the two sit on the same line. The sizes are in layout units.
+final class TitleActionButton: NSButton {
+    // The text size, the height of the line, the corner radius, the width of the edge and the
+    // space between the edge and the text at each side.
+    static let textSize = 10.0, lineHeight = 14.0, cornerRadius = 3.0
+    static let edgeWidth = 1.0, sideInset = 5.0
+    // The colour of the edge, and of a strong action's edge.
+    static let edge = TokenColour.rgb(255, 255, 255, alpha: 0.18)
+    static let strongEdge = TokenColour.rgb(255, 255, 255, alpha: 0.35)
+
+    private(set) var text = ""
+    private(set) var strong = false
+    private(set) var textFont = Fonts.ui(10, weight: .regular)
+    private var metrics = CanvasMetrics(interfaceScale: 100)
+    private var hovered = false {
+        didSet { needsDisplay = true }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        title = ""
+        wantsLayer = true
+        // The button shows a press with its own drawing, not with the look of the cell.
+        (cell as? NSButtonCell)?.highlightsBy = []
+        setAccessibilityRole(.button)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        addHoverArea(.activeInKeyWindow)
+        apply(metrics: metrics)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    func show(_ label: ActionLabel) {
+        guard label.text != text || label.strong != strong else { return }
+        text = label.text
+        strong = label.strong
+        setAccessibilityLabel(text)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    func apply(metrics: CanvasMetrics) {
+        self.metrics = metrics
+        textFont = Fonts.ui(metrics.points(Self.textSize), weight: .regular)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    var textColour: TokenColour { strong ? ThemeTokens.textStrong : ThemeTokens.text }
+    var edgeColour: TokenColour { strong ? Self.strongEdge : Self.edge }
+    var radius: CGFloat { metrics.points(Self.cornerRadius) }
+
+    private var attributes: [NSAttributedString.Key: Any] {
+        [.font: textFont, .foregroundColor: textColour.nsColor]
+    }
+
+    // The space from the outside of the edge to the text, at each side.
+    private var inset: CGFloat { metrics.points(Self.edgeWidth + Self.sideInset) }
+
+    // The width of the text and the height of a line, with the insets and the edge around them.
+    override var intrinsicContentSize: NSSize {
+        let width = (text as NSString).size(withAttributes: attributes).width
+        return NSSize(
+            width: width.rounded(.up) + inset * 2,
+            height: metrics.points(Self.lineHeight + Self.edgeWidth * 2))
+    }
+
+    // Where the text starts: inside the edge and the side inset, with the capitals in the middle
+    // of the height.
+    var textOrigin: CGPoint {
+        CGPoint(x: inset, y: TitleBadgeView.textTop(in: self, font: textFont))
+    }
+
+    // The button draws itself, so the cell draws nothing.
+    override var wantsUpdateLayer: Bool { false }
+
+    // The fill of the state, the edge inside the bounds, then the text.
+    override func draw(_ dirtyRect: NSRect) {
+        let edge = metrics.points(Self.edgeWidth)
+        let shape = NSBezierPath(
+            roundedRect: bounds.insetBy(dx: edge / 2, dy: edge / 2),
+            xRadius: max(0, radius - edge / 2), yRadius: max(0, radius - edge / 2))
+        if isHighlighted {
+            NSColor(cgColor: TitleButton.pressColour)?.setFill()
+            shape.fill()
+        } else if hovered {
+            ThemeTokens.hover.nsColor.setFill()
+            shape.fill()
+        }
+        edgeColour.nsColor.setStroke()
+        shape.lineWidth = edge
+        shape.stroke()
+        (text as NSString).draw(at: textOrigin, withAttributes: attributes)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+    }
 }

@@ -1,0 +1,367 @@
+import BifrostFoundation
+import BifrostSessions
+import Foundation
+import Observation
+
+// An approval for the user to answer in Heimdall's panel: every permission the module's manifest
+// asks for, with new holding the ones the user hasn't answered yet, which a Reload or a switch
+// turned back on in Settings marks. The panel picks its intro by kind, and shows the folder the
+// module was loaded from under its heading. jobs is what the module's jobs run with when it asks
+// for llm-jobs, which the panel shows on that permission, so an Allow covers the cap and model
+// as well.
+package struct ApprovalRequest: Sendable, Equatable {
+    package enum Kind: Sendable, Equatable {
+        // A Load, or a Reload whose folder now holds another id, which is a new module.
+        case load
+        // A Reload of the same module that asks for more.
+        case reload
+        // A permission the user turned back on in Settings.
+        case switchedOn
+    }
+
+    package let module: String
+    package let name: String
+    package let folder: String
+    package let tier: ModuleTier
+    package let permissions: [PermissionRequest]
+    package let new: Set<ModulePermission>
+    package let kind: Kind
+    package var jobs: JobTerms? = nil
+
+    // A module that asks for nothing, or a Reload or switch that adds nothing, never needs the
+    // user's answer (user decision, 2026-12-01).
+    var asksForSomething: Bool { !permissions.isEmpty && (kind == .load || !new.isEmpty) }
+}
+
+// A module's Discuss request as Heimdall's panel shows it, with the module it came from and the
+// folder it was loaded from, which the panel shows under the heading as an approval does.
+package struct DiscussAsk: Sendable, Equatable {
+    package let module: String
+    package let moduleName: String
+    package let folder: String
+    package let request: DiscussRequest
+}
+
+// The one thing Heimdall's panel shows. The view hands id back with each click, so a click that
+// lands after its item has gone does nothing, even when the next item looks the same.
+package struct DeskItem: Sendable, Equatable, Identifiable {
+    package enum Kind: Sendable, Equatable {
+        case approval(ApprovalRequest)
+        case discuss(DiscussAsk)
+    }
+
+    package let id: Int
+    package let kind: Kind
+}
+
+// How an approval ended: the user's Allow, their Don't allow, which closing Heimdall's panel
+// counts as, or cancelled when Bifrost took it off the desk without their answer, as Developer
+// mode going off does.
+enum ApprovalOutcome: Sendable, Equatable {
+    case allowed, denied, cancelled
+}
+
+// How a press of Start session went. A refused folder, or a start refused before the session
+// launched, leaves the request open so the user can pick another folder or try again. A start
+// refused after the launch closes it, as the session may still come up. noPrompt is a prompt with
+// nothing in it, and nothingOpen means the request the user pressed on isn't showing.
+package enum DiscussStart: Sendable, Equatable {
+    case started(String)
+    case folderRefused
+    case refused(ActionRefusal)
+    case noPrompt
+    case nothingOpen
+}
+
+// Holds what Heimdall's panel shows, one item at a time. Approvals queue and each one answers the
+// code that asked, and a module's Discuss request only comes when nothing else shows or waits.
+// The panel opens when the first item arrives and closes once the last one's gone, and current
+// moves on before close is called, so the panelClosed that comes back finds nothing to answer.
+//
+// A Discuss session gets only what the user gave it: their prompt and the folder they picked.
+// The module's title and cards never go with it, and it starts with the default model, no
+// permission mode and no worktree (user decision, 2026-12-01).
+@MainActor
+@Observable
+package final class HeimdallDesk {
+    package private(set) var current: DeskItem?
+
+    // Everything on the desk, the one that shows first.
+    @ObservationIgnored private var items: [DeskItem] = []
+    // The code waiting on each approval.
+    @ObservationIgnored private var askers: [Int: CheckedContinuation<ApprovalOutcome, Never>] =
+        [:]
+    @ObservationIgnored private var nextID = 0
+    // When each module's last request was cancelled, on the timeline, and how long it waits
+    // from then.
+    @ObservationIgnored private var cancelled: [String: (at: Duration, wait: Duration)] = [:]
+    // How many of each module's requests in a row the user has cancelled since they last started
+    // a session from one, which doubles its wait each time.
+    @ObservationIgnored private var cancels: [String: Int] = [:]
+    // The Discuss start under way, from the folder check to the end of the start, and whether
+    // its session has launched yet.
+    @ObservationIgnored private var starting: Task<DiscussStart, Never>?
+    @ObservationIgnored private var startLaunched = false
+
+    private let limits: CallLimits
+    private let timeline: Timeline
+    private let roots: @MainActor () -> [URL]
+    private let startSession:
+        @MainActor (NewSessionSpec, _ launched: @escaping @MainActor (String) -> Void) async
+            -> Result<String, ActionRefusal>
+    private let recordSession: @MainActor (String) -> Void
+    private let open: @MainActor () -> Void
+    private let close: @MainActor () -> Void
+    private let refusesFolder: @Sendable (URL, [URL]) async -> Bool
+
+    // roots gives the folders Discuss refuses: those that hold module data and every module's
+    // own. startSession starts a session and gives its id, and calls launched with the session's
+    // short id the moment it launches, before it waits for the session to show, and
+    // recordSession keeps that short id so no module ever lists the session, even one whose start
+    // then fails. open and close show and hide Heimdall's panel.
+    package convenience init(
+        limits: CallLimits, clock: any Clock<Duration>, roots: @escaping @MainActor () -> [URL],
+        startSession: @escaping @MainActor (
+            NewSessionSpec, _ launched: @escaping @MainActor (String) -> Void
+        ) async -> Result<String, ActionRefusal>,
+        recordSession: @escaping @MainActor (String) -> Void,
+        open: @escaping @MainActor () -> Void, close: @escaping @MainActor () -> Void
+    ) {
+        self.init(
+            limits: limits, clock: clock, roots: roots, startSession: startSession,
+            recordSession: recordSession, open: open, close: close,
+            refusesFolder: { await DiscussFolders.refuses($0, roots: $1) })
+    }
+
+    // The same, with a folder check a test can hold. It's internal, so nothing outside Heimdall
+    // can swap the check that keeps a session out of module data.
+    init(
+        limits: CallLimits, clock: any Clock<Duration>, roots: @escaping @MainActor () -> [URL],
+        startSession: @escaping @MainActor (
+            NewSessionSpec, _ launched: @escaping @MainActor (String) -> Void
+        ) async -> Result<String, ActionRefusal>,
+        recordSession: @escaping @MainActor (String) -> Void,
+        open: @escaping @MainActor () -> Void, close: @escaping @MainActor () -> Void,
+        refusesFolder: @escaping @Sendable (URL, [URL]) async -> Bool
+    ) {
+        self.limits = limits
+        timeline = Timeline(clock)
+        self.roots = roots
+        self.startSession = startSession
+        self.recordSession = recordSession
+        self.open = open
+        self.close = close
+        self.refusesFolder = refusesFolder
+    }
+
+    // How many items the desk holds, the one that shows included.
+    var held: Int { items.count }
+
+    // MARK: Approvals
+
+    // Shows the approval, or queues it behind what shows, and gives true only for the user's
+    // Allow.
+    package func ask(_ approval: ApprovalRequest) async -> Bool {
+        await outcome(of: approval) == .allowed
+    }
+
+    // The same, telling the user's Don't allow apart from an approval Bifrost cancelled. One with
+    // nothing to ask is allowed at once without showing, and a cancel of the asking task cancels
+    // it and takes it off the desk.
+    func outcome(of approval: ApprovalRequest) async -> ApprovalOutcome {
+        guard approval.asksForSomething else { return .allowed }
+        guard !Task.isCancelled else { return .cancelled }
+        nextID += 1
+        let id = nextID
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (asker: CheckedContinuation<ApprovalOutcome, Never>) in
+                askers[id] = asker
+                add(DeskItem(id: id, kind: .approval(approval)))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.settle(id, .cancelled) }
+        }
+    }
+
+    // Answers the approval the user clicked on, if it's still the one that shows.
+    package func answer(_ allow: Bool, item: DeskItem.ID) {
+        guard let current, current.id == item, case .approval = current.kind else { return }
+        settle(item, allow ? .allowed : .denied)
+    }
+
+    // MARK: Discuss
+
+    // Shows a module's Discuss request, and answers at once so the module's call gets null
+    // straight away. It's refused while anything shows or waits or a start is still under way,
+    // and for a while after the module's last request was cancelled: discussCooldown, doubled
+    // for each cancel in a row before it, up to discussCooldownMost, so a module can't keep
+    // putting the same request back in front of the user. The cooldown is there to stop a
+    // module asking again, so a request the user pressed a DiscussButton for skips it, but a
+    // busy desk still refuses it.
+    package func discuss(_ ask: DiscussAsk, pressed: Bool = false) -> Result<Void, CallRefusal> {
+        guard items.isEmpty, starting == nil else { return .failure(.discussOpen) }
+        let now = timeline.now()
+        cancelled = cancelled.filter { now - $0.value.at < $0.value.wait }
+        guard pressed || cancelled[ask.module] == nil else { return .failure(.discussTooSoon) }
+        nextID += 1
+        add(DeskItem(id: nextID, kind: .discuss(ask)))
+        return .success(())
+    }
+
+    // Starts the session for the Discuss request the user pressed on, if it still shows, in the
+    // folder they picked, with their cleaned prompt and a name from the module's name and that
+    // prompt. The folder check reads the folder the session gets, after the session check has
+    // trimmed it. The start runs in a task of its own, so a caller that goes away can't stop it.
+    // A cancel or a drop during the folder check starts nothing, and after it the start goes on
+    // whatever happens to the request, and the session's recorded the moment it launches.
+    package func startDiscuss(prompt: String, folder: URL, item: DeskItem.ID) async
+        -> DiscussStart
+    {
+        guard let current, current.id == item, case .discuss(let ask) = current.kind,
+            starting == nil
+        else { return .nothingOpen }
+        guard let prompt = DiscussRules.prompt(prompt) else { return .noPrompt }
+        let spec: NewSessionSpec
+        switch NewSessionSpec.check(
+            cwd: folder.path(percentEncoded: false),
+            name: DiscussRules.sessionName(module: ask.moduleName, prompt: prompt),
+            model: .standard, permissionMode: nil, prompt: prompt, worktree: false)
+        {
+        case .success(let checked): spec = checked
+        case .failure(let refusal): return .refused(refusal)
+        }
+        let cwd = URL(filePath: spec.cwd, directoryHint: .isDirectory)
+        let rootFolders = roots()
+        let start = Task { () -> DiscussStart in
+            defer { starting = nil }
+            if await refusesFolder(cwd, rootFolders) { return .folderRefused }
+            guard items.first?.id == item else { return .nothingOpen }
+            startLaunched = false
+            let result = await startSession(spec) { self.launched($0) }
+            // The user started a session from the module's request, so its next cancel waits
+            // discussCooldown again.
+            if startLaunched || (try? result.get()) != nil { cancels[ask.module] = nil }
+            switch result {
+            case .success(let session):
+                remove(item)
+                return .started(session)
+            case .failure(let refusal):
+                // A start that's launched may still bring the session up, so the request goes
+                // rather than inviting a second start. startGaveNoId means claude --bg ended well
+                // but its id couldn't be read, so a session may be up there too.
+                if startLaunched || refusal == .startGaveNoId { remove(item) }
+                return .refused(refusal)
+            }
+        }
+        starting = start
+        return await start.value
+    }
+
+    // Returns once no Discuss start is under way, so any session Discuss launched has been
+    // recorded. A module's session list waits on this before it reads the sessions, so it never
+    // sees one in the gap between its launch and its record.
+    package func waitForStart() async {
+        while let start = starting { _ = await start.value }
+    }
+
+    // Closes the Discuss request the user cancelled, if it still shows, and its module has to
+    // wait before it can ask again.
+    package func cancelDiscuss(item: DeskItem.ID) {
+        guard let current, current.id == item, case .discuss(let ask) = current.kind else {
+            return
+        }
+        noteCancel(of: ask.module)
+        remove(item)
+    }
+
+    // Takes the module's Discuss request off the desk, as when its discuss permission is turned
+    // off. That isn't the user's cancel, so the module doesn't have to wait, and its approvals
+    // stay, as they're questions for the user rather than the module's own asks.
+    package func drop(module: String) {
+        for item in items {
+            if case .discuss(let ask) = item.kind, ask.module == module { remove(item.id) }
+        }
+    }
+
+    // Cancels the module's Reload and switch approvals, showing or queued, as Bifrost forgets
+    // the module, so their askers hear No. A Load's approval stays, as it's for a module that
+    // isn't listed, and the Load checks the list again once it's answered.
+    package func refuseChanges(of module: String) {
+        for item in items {
+            guard case .approval(let approval) = item.kind, approval.module == module,
+                approval.kind != .load
+            else { continue }
+            settle(item.id, .cancelled)
+        }
+    }
+
+    // Cancels every approval, showing or queued, so their askers hear No, and takes every Discuss
+    // request off the desk, as Developer mode goes off. Neither is the user's answer, so no
+    // module has to wait after it and a Reload doesn't say its permissions were denied, and a
+    // Load's approval goes too, as no module can load while Developer mode is off.
+    package func clear() {
+        for item in items {
+            switch item.kind {
+            case .approval: settle(item.id, .cancelled)
+            case .discuss: remove(item.id)
+            }
+        }
+    }
+
+    // MARK: The panel
+
+    // The user closed Heimdall's panel: every approval, showing or queued, is answered No and a
+    // Discuss request is cancelled. The panel's already gone, so close isn't called.
+    package func panelClosed() {
+        let gone = items
+        items = []
+        current = nil
+        for item in gone {
+            switch item.kind {
+            case .approval: askers.removeValue(forKey: item.id)?.resume(returning: .denied)
+            case .discuss(let ask): noteCancel(of: ask.module)
+            }
+        }
+    }
+
+    // The module's request was cancelled: it waits discussCooldown from now, doubled for each
+    // cancel in a row before this one, up to discussCooldownMost.
+    private func noteCancel(of module: String) {
+        let before = cancels[module, default: 0]
+        cancels[module] = before + 1
+        var wait = limits.discussCooldown
+        for _ in 0..<min(before, 32) where wait < limits.discussCooldownMost { wait *= 2 }
+        cancelled[module] = (at: timeline.now(), wait: min(wait, limits.discussCooldownMost))
+    }
+
+    // A Discuss session is recorded the moment it launches, whatever happens to its start after.
+    private func launched(_ shortID: String) {
+        startLaunched = true
+        recordSession(shortID)
+    }
+
+    private func add(_ item: DeskItem) {
+        items.append(item)
+        show()
+    }
+
+    private func settle(_ id: Int, _ outcome: ApprovalOutcome) {
+        guard let asker = askers.removeValue(forKey: id) else { return }
+        remove(id)
+        asker.resume(returning: outcome)
+    }
+
+    private func remove(_ id: Int) {
+        items.removeAll { $0.id == id }
+        show()
+    }
+
+    // Shows the first item, opening the panel for the first one and closing it once the last
+    // has gone.
+    private func show() {
+        let was = current
+        current = items.first
+        if was == nil && current != nil { open() }
+        if was != nil && current == nil { close() }
+    }
+}
