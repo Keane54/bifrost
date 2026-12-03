@@ -1,0 +1,181 @@
+// The Fixed layout's chat header: the picked session's row with its subtitle and context use, its
+// Open in terminal and Hand over buttons through the runner, and the right column's fold toggle.
+import BifrostFoundation
+import BifrostLayout
+import BifrostSessions
+import BifrostTestSupport
+import Foundation
+import Testing
+
+@testable import BifrostWindows
+
+// The header on the harness, with the Fixed layout's model on the harness's selection and store.
+@MainActor
+private final class Header {
+    let h: ActionsHarness
+    let fixed: FixedLayoutModel
+    let model: FixedChatHeaderModel
+
+    init(_ h: ActionsHarness) {
+        self.h = h
+        fixed = FixedLayoutModel(selection: h.selection, store: h.store)
+        let runner = h.runner
+        model = FixedChatHeaderModel(
+            fixed: fixed, selection: h.selection, runner: { runner }, menu: { nil }, look: h.look)
+    }
+
+    // A usage line of the mod for the session, as the registry gets it. Each line comes after
+    // the one before, so the registry never drops it as old.
+    private var lines = 0
+
+    func usage(_ sessionId: String, model: String? = nil, percent: Double?) {
+        lines += 1
+        h.deps.registry.pushLive(
+            .usage(
+                sessionId: sessionId, at: 1_800_000_000_000 + lines,
+                LiveUsage(model: model, contextPercent: percent)))
+    }
+}
+
+// Ghostty opens a session through the clipboard, so Open in terminal runs no program.
+private let ghostty = InstalledApp(
+    app: ProjectApp(id: .ghostty, label: "Ghostty"), path: "/Applications/Ghostty.app")
+
+@MainActor
+@Suite("the Fixed layout's chat header", .serialized, .testTimeLimit, .tags(.window))
+struct FixedChatHeaderModelTests {
+    @Test func anOwnedRowHasOpenInTerminalAndHandOver() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        h.values.apps = [ghostty]
+        let p = Header(h)
+        #expect(p.model.row == nil)
+        #expect(p.model.buttons.isEmpty)
+        p.fixed.pick(s1)
+        #expect(p.model.row?.sessionId == s1)
+        let buttons = p.model.buttons
+        #expect(buttons.map(\.action) == [.openInTerminal, .handOver])
+        #expect(buttons.map(\.label) == ["Open in terminal", "Hand over"])
+        #expect(buttons.map(\.tip) == ["Open in terminal", "Hand over"])
+        #expect(buttons.map(\.enabled) == [true, true])
+        #expect(buttons.map(\.warn) == [false, false])
+    }
+
+    // With a tab in front of the chat the header keeps only the toggle, so the right column can
+    // always come back, and the chat's tab brings the row back.
+    @Test func aTabInFrontLeavesOnlyTheToggle() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        h.values.apps = [ghostty]
+        let p = Header(h)
+        p.fixed.pick(s1)
+        #expect(p.model.row?.sessionId == s1)
+        _ = p.fixed.route(.open(.settings))
+        #expect(p.model.row == nil)
+        #expect(p.model.buttons.isEmpty)
+        p.fixed.showFront(.chat)
+        #expect(p.model.row?.sessionId == s1)
+    }
+
+    @Test func aClickRunsTheActionThroughTheRunner() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        h.values.apps = [ghostty]
+        let p = Header(h)
+        // With no pick there's no session to run it on.
+        p.model.run(.openInTerminal)
+        #expect(h.runner.lastTask == nil)
+        p.fixed.pick(s1)
+        p.model.run(.openInTerminal)
+        await h.settle()
+        #expect(h.clipboard.texts == [TerminalLauncher.attachCommand(short1)])
+        #expect(h.runner.error == nil)
+    }
+
+    // A second pick moves the header to that session, so a click acts on it and not the first.
+    @Test func aNewPickMovesTheHeaderToItsSession() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1), Entry.running(s2)])
+        h.values.apps = [ghostty]
+        let p = Header(h)
+        p.fixed.pick(s1)
+        #expect(p.model.row?.sessionId == s1)
+        p.fixed.pick(s2)
+        #expect(p.model.row?.sessionId == s2)
+        #expect(p.model.buttons.map(\.action) == [.openInTerminal, .handOver])
+        p.model.run(.openInTerminal)
+        await h.settle()
+        #expect(h.clipboard.texts == [TerminalLauncher.attachCommand(short2)])
+    }
+
+    // A parked session has no process to open or hand over, and each tip says why.
+    @Test func aParkedRowHasHandOverOff() async throws {
+        let h = try await ActionsHarness(all: [Entry.stopped(s1)])
+        h.values.apps = [ghostty]
+        let p = Header(h)
+        p.fixed.pick(s1)
+        let buttons = p.model.buttons
+        #expect(buttons.map(\.action) == [.openInTerminal, .handOver])
+        #expect(buttons.map(\.enabled) == [false, false])
+        #expect(buttons[1].tip == "Hand over\n\(ActionReasons.parked)")
+        #expect(buttons[1].hint == ActionReasons.parked)
+    }
+
+    // The bar and the text follow the shown percent, and from 80% Hand over takes the warning
+    // colour.
+    @Test func theContextShowsItsPercentAndBand() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        let p = Header(h)
+        p.fixed.pick(s1)
+        #expect(p.model.context.map { $0.text } == nil)
+        #expect(p.model.contextTip == nil)
+        p.usage(s1, percent: 62.4)
+        let context = try #require(p.model.context)
+        #expect(context.text == "62%")
+        #expect(context.fill == 62.4)
+        #expect(context.band == .mid)
+        #expect(p.model.contextTip == "Context 62%")
+        #expect(p.model.buttons.first { $0.action == .handOver }?.warn == false)
+        p.usage(s1, percent: 85)
+        #expect(p.model.context?.band == .high)
+        #expect(p.model.buttons.first { $0.action == .handOver }?.warn == true)
+    }
+
+    // A context value that isn't a number shows no bar and no tip, rather than a nonsense percent.
+    @Test func aContextThatIsntANumberShowsNothing() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        let p = Header(h)
+        p.fixed.pick(s1)
+        for percent in [Double.nan, .infinity, -.infinity] {
+            p.usage(s1, percent: percent)
+            #expect(h.row(s1)?.usage?.contextPercent != nil)
+            #expect(p.model.context.map { $0.text } == nil)
+            #expect(p.model.contextTip == nil)
+        }
+    }
+
+    @Test func theSubtitleIsTheProjectAndTheModel() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1, cwd: "/Users/me/code/app")])
+        let p = Header(h)
+        #expect(p.model.subtitle == "")
+        p.fixed.pick(s1)
+        #expect(p.model.subtitle == "code/app")
+        p.usage(s1, model: "claude-opus-5-5", percent: 10)
+        #expect(p.model.subtitle == "code/app · Opus 5.5")
+    }
+
+    // Until the first layout the width is 0, so the narrow window folds the column. The toggle
+    // shows it again, and hiding it is the user's own fold, which is saved.
+    @Test func theFoldTipFollowsTheColumn() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1)])
+        let p = Header(h)
+        #expect(!p.model.rightShows)
+        #expect(p.model.foldTip == FixedTexts.showRight)
+        p.fixed.setWidth(1440)
+        #expect(p.model.rightShows)
+        #expect(p.model.foldTip == FixedTexts.hideRight)
+        p.model.toggleRight()
+        #expect(!p.model.rightShows)
+        #expect(p.model.foldTip == FixedTexts.showRight)
+        #expect(h.store.state.fixedRightFolded)
+        p.model.toggleRight()
+        #expect(p.model.foldTip == FixedTexts.hideRight)
+        #expect(!h.store.state.fixedRightFolded)
+    }
+}

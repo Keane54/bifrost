@@ -3,9 +3,10 @@
 // choice and a menu save at once. A text field saves when its edit ends (DraftField). Each save
 // goes through the model (SettingsModel.save), so a refusal shows on its row.
 //
-// Two rows show values that the settings file does not keep. Display mode asks the window for its
-// mode. Start at login shows why the last change of the login item failed, with a button to the
-// Login Items of System Settings when macOS waits for the approval of the user.
+// Three rows show values that the settings file does not keep. Display mode asks the window for its
+// mode, and Layout asks the shell to switch between the panels and the Fixed layout. Start at login
+// shows why the last change of the login item failed, with a button to the Login Items of System
+// Settings when macOS waits for the approval of the user.
 //
 // The section finds the installed apps of its two app selects when it shows, and again after each
 // change of the Terminal app (SettingsModel.findApps()).
@@ -76,6 +77,9 @@ package struct GeneralSection: View {
         RowChoice(DisplayMode.window, "Window"), RowChoice(.borderless, "Borderless"),
         RowChoice(.fullscreen, "Fullscreen"),
     ]
+    package static let layoutChoices = [
+        RowChoice(LayoutMode.panels, "Panels"), RowChoice(.fixed, "Fixed"),
+    ]
 
     // The hint under a row, or nil.
     package static func hint(_ row: GeneralRow) -> String? {
@@ -85,6 +89,9 @@ package struct GeneralSection: View {
                 + "Keychain. macOS may ask you to allow this."
         case .animatedBackground:
             "Slowly shifting colours behind the panels. Turn it off to save battery."
+        case .layoutMode:
+            "Fixed puts your sessions, the chat and Reviews in three set columns. Your panels, "
+                + "saved layouts and modules stay as they are."
         default: nil
         }
     }
@@ -230,6 +237,12 @@ package struct GeneralSection: View {
         model.links.requestDisplayMode(mode)
     }
 
+    // The layout isn't a setting either: the shell switches and keeps it in ui-state.json, and
+    // the row follows it.
+    package func choose(layoutMode mode: LayoutMode) {
+        model.links.requestLayoutMode(mode)
+    }
+
     package func openLoginItems() {
         model.links.openLoginItems()
     }
@@ -340,6 +353,12 @@ package struct GeneralSection: View {
                 ChoiceButtons(
                     model: model, label: label, value: model.links.displayMode(),
                     choices: Self.displayChoices, choose: { choose(displayMode: $0) })
+            }
+        case .layoutMode:
+            SettingRow(model: model, row: id, label: label, hint: Self.hint(row)) {
+                ChoiceButtons(
+                    model: model, label: label, value: model.links.layoutMode(),
+                    choices: Self.layoutChoices, choose: { choose(layoutMode: $0) })
             }
         case .introduction:
             IntroRow(model: model)

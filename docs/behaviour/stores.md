@@ -141,13 +141,17 @@ Every change to the settings is an edit, a closure that changes them, for exampl
 ## ui-state.json
 
 This file remembers the canvas: the current layout, the layouts the user has saved by name, the
-config of each Overview, the history of the New session dialog, and a raw value that a later
-panel will use.
+config of each Overview, the history of the New session dialog, a raw value that a later panel
+will use, and the two choices of the fixed layout.
 
 - It holds the current layout, at most 20 named layouts, the Overview configs (`overviews`), the
   dialog history (`history`) and the raw state of the Performance panel (`performance`). The
   configs and the history follow their own rules, which `docs/behaviour/windows.md` describes. A
   version other than the whole number 1 gives the empty state, but its unknown fields are kept.
+- `layoutMode` is `"fixed"` when the window shows the fixed layout, and the key is left out for
+  Panels. `fixedRightFolded` is `true` when the user has folded the right column, and is left out
+  otherwise. Anything else in either key reads as the default, so a bad value never stops the
+  file loading.
 - A layout name is trimmed and has 1 to 40 characters. Saving under a name that's already there
   puts the new snapshot in that layout's place, and a new name goes at the end. A 21st new name is
   refused because the list is full. Two names are the same when they're equal Swift strings, so

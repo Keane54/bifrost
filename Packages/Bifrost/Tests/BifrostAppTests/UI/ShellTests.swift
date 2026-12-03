@@ -44,11 +44,12 @@ private final class ShellScope {
     // environment: the env of the start, for example the key that asks for the Setup dialog.
     // noClaude: the PATH of the services has no claude. clock: the clock of the services.
     // livePlugin: the plugin list of claude has Live details on (LivePluginRunner). moduleHost:
-    // the module host of the start, which no test runs.
+    // the module host of the start, which no test runs. layoutMode: the layout saved in
+    // ui-state.json before the shell is made.
     init(
         environment: [String: String] = [:], noClaude: Bool = false,
         clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
-        moduleHost: String? = nil
+        moduleHost: String? = nil, layoutMode: LayoutMode = .panels
     ) async throws {
         UITestApp.prepare()
         fake = try FakeClaude()
@@ -75,6 +76,7 @@ private final class ShellScope {
         let windowStore = try #require(services.windowState)
         self.uiStore = uiStore
         self.windowStore = windowStore
+        uiStore.change { $0.layoutMode = layoutMode }
         shell = Shell(
             start: Shell.Start(
                 title: "Bifrost Dev", testHome: true, headless: true, debugBuild: false,
@@ -155,11 +157,12 @@ private final class LivePluginRunner: CommandRunner {
 private func withShell(
     environment: [String: String] = [:], noClaude: Bool = false,
     clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
-    moduleHost: String? = nil, _ body: (ShellScope) async throws -> Void
+    moduleHost: String? = nil, layoutMode: LayoutMode = .panels,
+    _ body: (ShellScope) async throws -> Void
 ) async throws {
     let scope = try await ShellScope(
         environment: environment, noClaude: noClaude, clock: clock, livePlugin: livePlugin,
-        moduleHost: moduleHost)
+        moduleHost: moduleHost, layoutMode: layoutMode)
     do {
         try await body(scope)
     } catch {
@@ -922,6 +925,231 @@ struct ShellTests {
             #expect(state["error"] == .null)
             #expect(state["running"] == .array([]))
             #expect(state["selected"] == .null)
+        }
+    }
+
+    // MARK: - The Fixed layout
+
+    // Panels, Fixed, Panels with two chats in frames and the first one picked. Fixed takes the
+    // window and the picked chat's body, whose terminal gets the focus, also again on a click of
+    // its row, and nothing done in Fixed touches the panel layout, Settings included. Back in
+    // Panels with no tab left in the middle, the layout is the same, each frame shows its own body
+    // again, each session has one terminal and the top frame's chat has the focus. A pick after
+    // that, with Fixed out of the window, takes no body from a frame.
+    @Test func aSwitchToFixedKeepsThePanelLayoutAndComesBack() async throws {
+        try await withShell { scope in
+            let shell = scope.shell
+            await scope.services.start()
+            await waitUntil { scope.services.sessions.rows.count == 2 }
+            let alpha = try #require(SessionID(FakeClaude.alpha.sessionId))
+            let beta = try #require(SessionID(FakeClaude.beta.sessionId))
+            shell.layout.apply(.open(.chat(alpha)))
+            shell.layout.apply(.open(.chat(beta)))
+            shell.selection.selectedId = alpha.text
+            let snapshot = shell.layout.layout.snapshot
+            let alphaFrame = try #require(shell.layout.layout.frame(of: .chat(alpha)))
+            let betaFrame = try #require(shell.layout.layout.frame(of: .chat(beta)))
+            let alphaBody = try #require(shell.chats.terminal(alpha.text)?.body)
+            let betaBody = try #require(shell.chats.terminal(beta.text)?.body)
+
+            shell.setLayoutMode(.fixed)
+            let view = try #require(shell.fixedView)
+            #expect(shell.canvas.isHidden)
+            #expect(scope.uiStore.state.layoutMode == .fixed)
+            #expect(shell.layout.router === shell.fixed)
+            #expect(alphaBody.isDescendant(of: view))
+            #expect(shell.chats.sessionIds == [alpha.text])
+            #expect(shell.chats.focusedSession == alpha.text)
+            // A click on the row that's already picked gives its chat the focus back.
+            _ = shell.window.window.makeFirstResponder(nil)
+            shell.fixed.pick(alpha.text)
+            #expect(shell.chats.focusedSession == alpha.text)
+            // The row menu counts the picked chat as the open one, not beta's hidden frame.
+            await waitUntil { shell.runner != nil }
+            let runner = try #require(shell.runner)
+            #expect(runner.context(alpha.text).chatOpen)
+            #expect(!runner.context(beta.text).chatOpen)
+            shell.layout.apply(.open(.settings))
+            #expect(shell.layout.layout.snapshot == snapshot)
+            #expect(shell.fixed.front == .panel(.settings))
+            #expect(shell.chats.focusedSession == nil)
+            // Closing the Settings tab brings the chat and its focus back.
+            shell.layout.apply(.close(.settings))
+            #expect(shell.chats.focusedSession == alpha.text)
+
+            shell.setLayoutMode(.panels)
+            #expect(shell.layout.router == nil)
+            #expect(!shell.canvas.isHidden)
+            #expect(view.superview == nil)
+            #expect(scope.uiStore.state.layoutMode == .panels)
+            #expect(shell.layout.layout.snapshot == snapshot)
+            #expect(scope.uiStore.state.current == snapshot)
+            let alphaView = try #require(shell.canvas.frameView(alphaFrame.id))
+            let betaView = try #require(shell.canvas.frameView(betaFrame.id))
+            #expect(alphaBody.isDescendant(of: alphaView))
+            #expect(betaBody.isDescendant(of: betaView))
+            #expect(shell.chats.sessionIds == [alpha.text, beta.text].sorted())
+            #expect(shell.chats.focusedSession == beta.text)
+
+            // Back in Panels the model still follows the selection, but the shell ignores it, so
+            // a pick of alpha neither moves a body nor takes the focus from beta. The model last
+            // told of alpha, so beta goes first to make alpha's pick a change it tells about.
+            shell.fixed.pick(beta.text)
+            shell.fixed.pick(alpha.text)
+            shell.fixedView?.update()
+            #expect(shell.chats.focusedSession == beta.text)
+            #expect(alphaBody.isDescendant(of: alphaView))
+            #expect(betaBody.isDescendant(of: betaView))
+            #expect(shell.chats.sessionIds == [alpha.text, beta.text].sorted())
+        }
+    }
+
+    // A start with Fixed saved opens in Fixed only after the start layout went into the panel
+    // layout, so the store keeps the default layout rather than an empty one. The view lays out
+    // at once, so its model has the width, and the dialogs sit over its columns.
+    @Test func aStartWithFixedSavedOpensInFixed() async throws {
+        try await withShell(layoutMode: .fixed) { scope in
+            let shell = scope.shell
+            let view = try #require(shell.fixedView)
+            #expect(shell.layout.router === shell.fixed)
+            #expect(shell.canvas.isHidden && shell.canvas.isSuspended)
+            #expect(view.window === shell.window.window)
+            #expect(shell.fixed.width > 0)
+            #expect(shell.dialogs.view.superview === view)
+            let overview = try #require(shell.layout.layout.frame(of: .overview(1)))
+            #expect(overview.rect == WindowLayoutModel.overviewRect)
+            #expect(shell.layout.layout.frame(of: .selectedItem) != nil)
+            #expect(scope.uiStore.state.current == shell.layout.layout.snapshot)
+            #expect(shell.settingsLinks().layoutMode() == .fixed)
+            shell.setLayoutMode(.panels)
+            #expect(shell.layout.router == nil && !shell.canvas.isHidden)
+            #expect(shell.canvas.frameView(overview.id) != nil)
+        }
+    }
+
+    // A settings change in Fixed reaches the suspended canvas, which mustn't pull a body back
+    // into its frame: the picked chat and Reviews, which frames hold too, stay in the columns.
+    @Test func aSettingsChangeInFixedKeepsTheBodiesInTheColumns() async throws {
+        try await withShell { scope in
+            let shell = scope.shell
+            await scope.services.start()
+            await waitUntil { scope.services.sessions.rows.count == 2 }
+            let alpha = try #require(SessionID(FakeClaude.alpha.sessionId))
+            shell.layout.apply(.open(.chat(alpha)))
+            shell.layout.apply(.open(.reviews))
+            shell.selection.selectedId = alpha.text
+            shell.setLayoutMode(.fixed)
+            let view = try #require(shell.fixedView)
+            #expect(shell.fixed.rightShows)
+            let chat = try #require(shell.chats.terminal(alpha.text)?.body)
+            let reviews = shell.bodies.body(for: .reviews)
+            #expect(chat.isDescendant(of: view.middleBox))
+            #expect(reviews.isDescendant(of: view.rightBoxes[0]))
+            var settings = BifrostSettings.Settings()
+            settings.interfaceScale = 110
+            shell.apply(settings)
+            #expect(shell.canvas.metrics.interfaceScale == 110)
+            #expect(chat.isDescendant(of: view.middleBox))
+            #expect(reviews.isDescendant(of: view.rightBoxes[0]))
+        }
+    }
+
+    // The dialog layer moves with the layout, and whoever holds it lets go first, so after a
+    // round trip it still sits on top of the canvas. A dialog in Fixed shows over the columns.
+    // The view is made once.
+    @Test func theDialogLayerMovesWithTheMode() async throws {
+        try await withShell { scope in
+            let shell = scope.shell
+            let layer = shell.dialogs.view
+            #expect(layer.superview === shell.canvas)
+            // A switch to the layout the window already shows does nothing: the layer stays put
+            // and the top frame's chat doesn't take the focus.
+            let alpha = try #require(SessionID(FakeClaude.alpha.sessionId))
+            shell.layout.apply(.open(.chat(alpha)))
+            _ = shell.window.window.makeFirstResponder(nil)
+            #expect(shell.chats.focusedSession == nil)
+            shell.setLayoutMode(.panels)
+            #expect(shell.chats.focusedSession == nil)
+            #expect(layer.superview === shell.canvas)
+            #expect(shell.canvas.subviews.last === layer)
+            shell.setLayoutMode(.fixed)
+            let view = try #require(shell.fixedView)
+            #expect(shell.canvas.dialogLayer == nil)
+            #expect(view.dialogLayer === layer)
+            #expect(view.subviews.last === layer)
+            let text = ConfirmText(title: "Reset all keys", body: "b", confirm: "Reset all keys")
+            let answer = Task { await shell.dialogs.confirm(text, openFolder: nil, onBusy: {}) }
+            await waitUntil { shell.dialogs.isOpen }
+            #expect(layer.superview === view)
+            shell.dialogs.escape()
+            #expect(await answer.value == false)
+            shell.setLayoutMode(.panels)
+            #expect(view.dialogLayer == nil)
+            #expect(shell.canvas.dialogLayer === layer)
+            #expect(shell.canvas.subviews.last === layer)
+            shell.setLayoutMode(.fixed)
+            #expect(shell.fixedView === view)
+            #expect(layer.superview === view)
+            shell.setLayoutMode(.panels)
+            #expect(layer.superview === shell.canvas)
+        }
+    }
+
+    // The Layout row's link reads the mode in the UI store and asks the shell to switch on the
+    // next turn, so the click never lets go of the body it came from. Settings stays open across
+    // a switch both ways: on top of the panels it comes along into the middle, where Esc and
+    // Cmd+F still count it as on top, and back in Panels its frame is on top again. After a start
+    // in Fixed no frame holds the middle's tabs, so leaving opens each as a panel with its body,
+    // the front one last. A switch to the layout the window shows changes nothing.
+    @Test func theLayoutLinkFollowsTheShell() async throws {
+        try await withShell { scope in
+            let shell = scope.shell
+            let folder = try TemporaryFolder()
+            defer { folder.remove() }
+            let store = await SettingsStore.open(file: folder.url.appending(path: "settings.json"))
+            let model = SettingsModel(
+                store: store, layout: shell.layout, links: shell.settingsLinks())
+            let links = model.links
+            #expect(links.layoutMode() == .panels)
+            shell.layout.apply(.open(.settings))
+            #expect(model.settingsOnTop && shell.commands.settingsOnTop)
+            links.requestLayoutMode(.fixed)
+            #expect(shell.layout.router == nil)
+            #expect(await waitUntil { shell.layout.router === shell.fixed })
+            #expect(links.layoutMode() == .fixed)
+            #expect(shell.fixed.opened == [.settings])
+            #expect(shell.fixed.front == .panel(.settings))
+            #expect(model.settingsOnTop && shell.commands.settingsOnTop)
+            shell.setLayoutMode(.fixed)
+            #expect(shell.fixed.opened == [.settings])
+            shell.fixed.showFront(.chat)
+            #expect(!model.settingsOnTop && !shell.commands.settingsOnTop)
+            links.requestLayoutMode(.panels)
+            #expect(await waitUntil { shell.layout.router == nil })
+            #expect(links.layoutMode() == .panels)
+            #expect(scope.uiStore.state.layoutMode == .panels)
+            #expect(shell.fixed.opened.isEmpty)
+            #expect(shell.layout.layout.topFrame?.active == .settings)
+            #expect(model.settingsOnTop && shell.commands.settingsOnTop)
+            #expect(store.settings == BifrostSettings.Settings())
+        }
+        try await withShell(layoutMode: .fixed) { scope in
+            let shell = scope.shell
+            let links = shell.settingsLinks()
+            #expect(links.layoutMode() == .fixed)
+            shell.layout.apply(.open(.settings))
+            shell.layout.apply(.open(.eventLog))
+            shell.fixed.showFront(.panel(.settings))
+            #expect(shell.layout.layout.frame(of: .settings) == nil)
+            let settingsBody = try #require(shell.settingsPanels.body(for: .settings))
+            links.requestLayoutMode(.panels)
+            #expect(await waitUntil { shell.layout.router == nil })
+            // Every tab comes back as a panel with the body it had, the front one on top.
+            #expect(shell.layout.layout.frame(of: .eventLog) != nil)
+            #expect(shell.layout.layout.topFrame?.active == .settings)
+            #expect(shell.commands.settingsOnTop)
+            let frame = try #require(shell.layout.layout.frame(of: .settings))
+            #expect(shell.canvas.frameView(frame.id)?.shownBody === settingsBody)
         }
     }
 }

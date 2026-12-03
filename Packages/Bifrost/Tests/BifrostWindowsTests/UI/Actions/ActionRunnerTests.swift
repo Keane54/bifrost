@@ -218,6 +218,22 @@ struct ActionRunnerTests {
         #expect(h.selection.selectedId == nil)
     }
 
+    // While another view owns the window (Fixed), the row menu counts the chat that view shows
+    // as the open one, not a frame of the hidden layout: there a chat with a hidden frame offers
+    // Open, and the shown chat offers Close window.
+    @Test func theOpenChatFollowsTheViewThatOwnsTheWindow() async throws {
+        let h = try await ActionsHarness(active: [Entry.running(s1), Entry.running(s2)])
+        h.layout.openChat(s1)
+        #expect(h.runner.context(s1).chatOpen)
+        #expect(!h.runner.context(s2).chatOpen)
+        let router = FakeLayoutRouter(takes: false, shownChat: SessionID(s2))
+        h.layout.router = router
+        #expect(!h.runner.context(s1).chatOpen)
+        #expect(h.runner.context(s2).chatOpen)
+        h.layout.router = nil
+        #expect(h.runner.context(s1).chatOpen)
+    }
+
     // A failed Delete of a row that stays keeps the chat open.
     @Test func aFailedDeleteKeepsTheChatWhenTheRowStays() async throws {
         let h = try await ActionsHarness(all: [Entry.stopped(s1)])

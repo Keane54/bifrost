@@ -79,6 +79,11 @@ hands it Developer mode every time the settings change. Any other build has no h
 can run, and the hub never opens or creates its list of modules ("Settings > Modules" in
 `docs/behaviour/settings.md`).
 
+When the saved layout mode is Fixed, the window starts straight into the fixed layout, with the
+saved fold of its right column, and never shows the panels first ("The fixed layout" in
+`docs/behaviour/windows.md`). The panel layout is still built underneath, hidden, so switching
+back is instant.
+
 The session list counts as loaded from the first update of the registry, even one that carries an
 error, and never before it, so until then a chat says it's waiting for the session list. No later
 update replaces "claude not found".

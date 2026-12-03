@@ -578,6 +578,55 @@ struct CanvasTests {
         #expect(f.bodies.made[panel("watchlist")] == nil)
     }
 
+    // While another view owns the window it borrows bodies, so the suspended canvas moves and
+    // releases none: a body that went elsewhere stays there through an open and a scale change.
+    // Back on, one full sync puts it in its frame at the new scale and shows the new frame.
+    @Test func aSuspendedCanvasLeavesABodyThatMovedAway() throws {
+        let f = CanvasFixture()
+        defer { f.close() }
+        let a = f.open("settings", at: rect(100, 100, 400, 300))
+        let body = try #require(f.view(a).shownBody)
+        f.canvas.isSuspended = true
+        let syncs = f.canvas.syncCount
+        let elsewhere = NSView()
+        elsewhere.addSubview(body)
+        f.model.apply(.open(panel("watchlist")))
+        f.canvas.apply(CanvasSettings(interfaceScale: 110))
+        #expect(body.superview === elsewhere)
+        #expect(f.bodies.released.isEmpty)
+        #expect(f.bodies.made[panel("watchlist")] == nil)
+        #expect(f.canvas.syncCount == syncs)
+        f.canvas.isSuspended = false
+        #expect(f.canvas.syncCount == syncs + 1)
+        #expect(f.view(a).shownBody === body)
+        #expect(body.isDescendant(of: f.view(a)))
+        #expect(f.view(a).frame == CGRect(x: 110, y: 110, width: 440, height: 330))
+        #expect(f.bodies.made[panel("watchlist")] == 1)
+        #expect(f.bodies.released.isEmpty)
+    }
+
+    // A body Fixed hands back takes the place of an older one the canvas still has for the
+    // panel, which Fixed already let go of, so the frame shows the new body and the old one leaves
+    // with no second release. The same body handed back changes nothing.
+    @Test func anAdoptedBodyReplacesAnOlderOne() throws {
+        let f = CanvasFixture()
+        defer { f.close() }
+        let a = f.open("settings", at: rect(100, 100, 400, 300))
+        let old = try #require(f.view(a).shownBody)
+        f.canvas.isSuspended = true
+        f.canvas.adopt(panel("settings"), body: old)
+        #expect(old.isDescendant(of: f.view(a)))
+        f.bodies.replaceBody(of: panel("settings"))
+        let new = f.bodies.body(for: panel("settings"))
+        f.canvas.adopt(panel("settings"), body: new)
+        #expect(old.superview == nil)
+        f.canvas.isSuspended = false
+        #expect(f.view(a).shownBody === new)
+        #expect(new.isDescendant(of: f.view(a)))
+        #expect(f.bodies.released.isEmpty)
+        #expect(f.bodies.made[panel("settings")] == 2)
+    }
+
     @Test func closeRemovesThePanelAndRemembersItsRect() throws {
         let f = CanvasFixture()
         defer { f.close() }

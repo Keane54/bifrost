@@ -486,6 +486,43 @@ struct KeyCommandsTests {
         #expect(p.model.layout == layout)
     }
 
+    // While a router owns the window, Esc reads the router's top panel: Settings there is on top
+    // with an empty layout, and Settings on top of the hidden layout doesn't count.
+    @Test func settingsOnTopFollowsTheRouter() async throws {
+        let p = try await Parts(frames: [])
+        let router = FakeLayoutRouter(takes: true, topPanel: .settings)
+        p.model.router = router
+        #expect(p.model.layout.frames.isEmpty)
+        #expect(p.commands.settingsOnTop)
+        p.model.router = nil
+        p.model.apply(.open(panel("settings")))
+        router.topPanel = nil
+        p.model.router = router
+        #expect(!p.commands.settingsOnTop)
+    }
+
+    // While a router owns the window, the keys of the hidden Overviews, rows, stacks and named
+    // layouts do nothing: the router hears of no action and the selection and tab stay.
+    @Test func thePanelKeysDoNothingWhileARouterOwnsTheWindow() async throws {
+        let p = try await Parts()
+        p.store.change { _ = $0.saveLayout("one", LayoutSnapshot(frames: [], memory: [:])) }
+        let router = FakeLayoutRouter(takes: false)
+        p.model.router = router
+        let layout = p.model.layout
+        let tab = p.config.active
+        let keys = [
+            "focus-overview:mod", "next-overview-tab:key", "prev-overview-tab:key",
+            "select-row.1:mod", "select-next:key", "select-prev:key", "next-stack-tab:mod",
+            "prev-stack-tab:mod", "load-layout.1:mod", "save-layout:mod",
+        ]
+        for key in keys { p.run(key) }
+        #expect(router.seen.isEmpty)
+        #expect(p.model.layout == layout)
+        #expect(p.selection.selectedId == Self.s2)
+        #expect(p.config.active == tab)
+        #expect(!p.sideBar.popoverOpen)
+    }
+
     // Cmd+, opens Settings at the top. With Settings open behind another frame, or minimised, it
     // brings the frame to the front. A second key changes nothing.
     @Test func settingsModOpensSettings() async throws {

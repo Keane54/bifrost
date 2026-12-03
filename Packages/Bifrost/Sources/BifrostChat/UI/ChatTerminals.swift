@@ -186,8 +186,17 @@ public final class ChatTerminals: PanelBodiesPart {
     // give each terminal its view, then its row of the session list now: the first attach knows
     // if the window shows. loaded is false until the first session list comes.
     public func sync(layout: WindowLayout, loaded: Bool) {
+        sync(
+            open: ChatViews.openChatIds(layout.frames), views: ChatViews.views(layout),
+            loaded: loaded)
+    }
+
+    // The same with the open chats and their views given, so a view that isn't the panel layout
+    // (the Fixed layout shows one chat) decides which terminals exist. A chat with no view is
+    // hidden.
+    package func sync(open openSessions: [SessionID], views next: [String: ChatView], loaded: Bool)
+    {
         let rows = self.rows()
-        let openSessions = ChatViews.openChatIds(layout.frames)
         let openIds = openSessions.map(\.text)
         let open = Set(openIds)
         for id in terminals.keys.sorted() where !open.contains(id) {
@@ -203,7 +212,6 @@ public final class ChatTerminals: PanelBodiesPart {
             watchShown(id)
             applyLoader(id)
         }
-        let next = ChatViews.views(layout)
         let gained = ChatViews.gainedFocus(views, next)
         views = next
         // The last row of a session ID wins, as a Map of the rows does.

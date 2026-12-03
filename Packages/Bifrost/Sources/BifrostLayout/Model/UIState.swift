@@ -44,6 +44,10 @@ public struct UIState: Sendable, Equatable {
     package var history: JSONValue?
     // The UI state of the Performance panel. The value stays raw until phase 5.
     package var performance: JSONValue?
+    // The window's layout mode, and whether the user folded the Fixed layout's right column. Only
+    // the user's own fold is kept here, not the fold a narrow window makes by itself.
+    package var layoutMode: LayoutMode = .panels
+    package var fixedRightFolded = false
     // The top-level fields of the file that this app does not know. A save writes them again.
     package var unknown = UnknownFields()
 
@@ -79,7 +83,8 @@ public struct UIState: Sendable, Equatable {
 
 extension UIState: Codable {
     private enum Key: String, CodingKey {
-        case version, current, layouts, overviews, history, performance
+        case version, current, layouts, overviews, history, performance, layoutMode
+        case fixedRightFolded
     }
 
     // The decode refuses a value that is not an object, and the store then uses the empty state.
@@ -126,6 +131,9 @@ extension UIState: Codable {
             }
             layouts.append(NamedLayout(name: name, snapshot: layout.snapshot))
         }
+        // A missing or bad value gives the default, so a typo in the file only costs the mode.
+        layoutMode = (try? container.decode(LayoutMode.self, forKey: .layoutMode)) ?? .panels
+        fixedRightFolded = (try? container.decode(Bool.self, forKey: .fixedRightFolded)) == true
     }
 
     // The version 1, the current layout (null for none), the layouts, then the unknown fields. A
@@ -145,6 +153,9 @@ extension UIState: Codable {
         }
         try container.encodeIfPresent(history, forKey: .history)
         try container.encodeIfPresent(performance, forKey: .performance)
+        // The defaults have no key, so someone who never tries Fixed keeps the file they had.
+        if layoutMode != .panels { try container.encode(layoutMode, forKey: .layoutMode) }
+        if fixedRightFolded { try container.encode(true, forKey: .fixedRightFolded) }
         try unknown.encode(to: encoder)
     }
 }

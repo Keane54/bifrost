@@ -124,6 +124,14 @@ import Heimdall
 // the settings (Off gives none). Each chat that listens gives its voice level to the canvas, which
 // shows the green look on its frame. A window close and a quit stop each dictation and then the
 // service at once, so the microphone closes.
+//
+// The Fixed layout (docs/specs/2026-11-20-fixed-layout.md): the shell makes its model at the start,
+// so it follows the selection all along, and makes its view the first time the window enters
+// Fixed, from Settings > General > Layout or at a start with Fixed saved in ui-state.json. While
+// Fixed owns the window the canvas is suspended and hidden, the layout model asks Fixed about each
+// action first, the dialogs sit over the columns and the chats follow the picked session, so the
+// panel layout underneath comes back exactly as it was.
+
 // The updater of the app (Sparkle), as the shell and Settings > Updates see it. The app target
 // makes the updater before the shell, so it gives the version, the observed state of the updater
 // and the closure that starts a check to Shell.init. The default has no updater: its state is off.
@@ -213,8 +221,18 @@ public final class Shell {
     let modules: ModuleHub
     // The body of the Settings panel. It gets its model when the settings store opens.
     let settingsPanels = SettingsPanels()
-    // The dialogs of the window, in their layer over the canvas.
+    // The dialogs of the window, in their layer over the canvas, or over the Fixed layout's
+    // columns while it owns the window.
     let dialogs: DialogHost
+    // The Fixed layout's model, its sessions column and chat header, and its view, which is made
+    // on the first entry into Fixed.
+    let fixed: FixedLayoutModel
+    private let fixedSessions: FixedSessionsModel
+    private let fixedHeader: FixedChatHeaderModel
+    private(set) var fixedView: FixedLayoutView?
+    // The chat in front of Fixed's middle at its last change, so only a chat that comes to the
+    // front takes the focus.
+    private var fixedChatInFront: SessionID?
     // The state of Live details and of the skills: the Settings sections, the warning dot of the
     // side bar and the Setup dialog read it.
     let live: LiveModel
@@ -290,6 +308,7 @@ public final class Shell {
         let vimMode = services.vimMode
         let list = services.sessions
         selection = SelectionModel(list: list)
+        fixed = FixedLayoutModel(selection: selection, store: uiStore)
         let chats = ChatTerminals(
             ptys: services.ptys, sizes: services.sessionSizes, rows: { list.rows },
             clock: services.clock, links: .system, pasteboard: .general,
@@ -430,6 +449,19 @@ public final class Shell {
             })
         // The frame of a chat that listens shows the green look with its voice level.
         chats.onDictationLook = { [weak canvas] in canvas?.setDictation($0, level: $1) }
+        // Fixed's sessions column and chat header read the runner through the side bar, which
+        // observes it, so they follow it when it comes after the start. The Settings button opens
+        // Settings through the layout, which Fixed takes into its middle, and shows the side
+        // bar's dot.
+        let fixedRunner: @MainActor () -> ActionRunner? = { [weak sideBar] in sideBar?.runner }
+        let bifrostMenu = canvas.bifrostMenu
+        fixedSessions = FixedSessionsModel(
+            fixed: fixed, list: list, selection: selection, runner: fixedRunner, look: look,
+            menu: { bifrostMenu }, settingsDot: { [weak sideBar] in sideBar?.dot(.settings) },
+            openSettings: { [layout] in layout.apply(.open(.settings)) })
+        fixedHeader = FixedChatHeaderModel(
+            fixed: fixed, selection: selection, runner: fixedRunner, menu: { bifrostMenu },
+            look: look)
         content = ShellContentView(
             sideBar: SideBarView.host(model: sideBar, bodies: bodies), canvas: canvas)
         let placement = WindowPlacement.restore(
@@ -458,6 +490,10 @@ public final class Shell {
         wire()
         // The canvas has its size, so the start layout applies to the bounds of the area.
         layout.applyStartLayout(uiStore.state.current)
+        // A start with Fixed saved enters it only now. Fixed drops .load and .setRect, so entering
+        // first would leave the panel layout empty and the next save would write that over the
+        // saved one.
+        if uiStore.state.layoutMode == .fixed { enterFixed() }
     }
 
     isolated deinit {
@@ -473,6 +509,8 @@ public final class Shell {
 
     private func wire() {
         layout.onChange = { [weak self] change in self?.layoutChanged(change) }
+        fixed.onChange = { [weak self] in self?.fixedChanged() }
+        fixed.onPick = { [weak self] in self?.fixedPicked() }
         // The list of now, then each change of the rows or of loaded. The shell reads the two
         // values from the list.
         let list = services.sessions
@@ -710,7 +748,18 @@ public final class Shell {
         performance.attach(runner)
         runner.attach(overviews, menu: canvas.bifrostMenu)
         let selectedItem = SelectedItemPanels(runner: runner, overviews: overviews, look: look)
-        canvas.reloadBodies(bodies.add(selectedItem))
+        // In Fixed the Selected Item panel is hidden, so Send message and Run slash command give
+        // the keys to the picked chat's terminal rather than to its send box.
+        let focusSendBox = runner.focusSendBox
+        runner.focusSendBox = { [weak self] id, slash in
+            guard let self, layout.router === fixed else { return focusSendBox(id, slash) }
+            focusChat(fixed.chatSession)
+        }
+        let reloaded = bodies.add(selectedItem)
+        canvas.reloadBodies(reloaded)
+        // Fixed asks again only for the new bodies its columns hold.
+        let held = Set(fixed.panels)
+        fixedView?.reloadBodies(reloaded.filter(held.contains))
     }
 
     // A change of the layout model. The canvas gets it first: it moves the bodies into their
@@ -722,10 +771,134 @@ public final class Shell {
         layout.save(change, to: uiStore)
     }
 
-    // The chats follow the layout and the rows, while the window is open.
+    // The chats follow the layout and the rows, while the window is open. In Fixed only the picked
+    // session has a chat, shown and focused while it's in front of the middle, so a chat in a
+    // hidden frame detaches until the panels come back.
     private func syncChats() {
         guard windowOpen else { return }
-        chats.sync(layout: layout.layout, loaded: services.sessions.loaded)
+        let loaded = services.sessions.loaded
+        guard layout.router === fixed else {
+            chats.sync(layout: layout.layout, loaded: loaded)
+            return
+        }
+        let chat = fixed.chatSession
+        let front = fixed.front == .chat
+        let view = ChatView(visible: front, focused: front)
+        chats.sync(
+            open: chat.map { [$0] } ?? [], views: chat.map { [$0.text: view] } ?? [:],
+            loaded: loaded)
+    }
+
+    // Give the keyboard focus to the chat's terminal, unless a dialog holds it, as a chat does
+    // when its frame comes to the top.
+    private func focusChat(_ session: SessionID?) {
+        guard let session, let view = chats.terminal(session.text)?.view,
+            let window = view.window, KeyFocus(window.firstResponder, in: window).zone != .modal
+        else { return }
+        window.makeFirstResponder(view)
+    }
+
+    // MARK: - The Fixed layout
+
+    // Switch the window between the panels and the Fixed layout, and keep the choice in
+    // ui-state.json. The panel layout, the named layouts and the modules stay as they are, and a
+    // switch to the layout the window already shows does nothing.
+    public func setLayoutMode(_ mode: LayoutMode) {
+        guard (mode == .fixed) != (layout.router === fixed) else { return }
+        uiStore.change { $0.layoutMode = mode }
+        // Settings on top of the panels opens in the middle, so the Layout row that was just
+        // clicked still shows, and leaving brings the middle's tabs back as panels.
+        switch mode {
+        case .fixed: enterFixed(openSettings: layout.settingsOnTop)
+        case .panels: leaveFixed()
+        }
+    }
+
+    // Fixed takes the window. The canvas stops moving bodies, the layout model asks Fixed about
+    // each action first, and Settings, when it was on top of the panels, opens in the middle
+    // straight away, so the picked chat never takes the focus only to lose it. The dialogs move
+    // over the columns, the canvas letting go of their layer first as its setter takes the old
+    // one out. The view lays out before it fills, so its model knows the width, then the chats
+    // follow the pick, which takes the focus when it's in front.
+    private func enterFixed(openSettings: Bool = false) {
+        let view = fixedView ?? makeFixedView()
+        fixedChatInFront = nil
+        canvas.isSuspended = true
+        layout.router = fixed
+        if openSettings { layout.apply(.open(.settings)) }
+        canvas.dialogLayer = nil
+        view.dialogLayer = dialogs.view
+        content.showFixed(view)
+        view.layoutSubtreeIfNeeded()
+        view.update()
+        syncChats()
+        focusFixedChat()
+    }
+
+    // Back to the panels. Fixed stops being the router first, so its changes from here on don't
+    // reach its view. Each tab of the middle that no frame holds opens as a panel, the front one
+    // last so it ends up on top, before the view lets go, so its body carries over to the canvas
+    // with whatever it holds, such as an unsent review draft. Then the middle empties, the view
+    // hands back every body before it leaves the window, and the dialogs go back over the canvas,
+    // Fixed letting go of their layer first. One full sync of the canvas puts each body back in
+    // its frame, and the chats follow the panel layout again, with the focused frame's chat
+    // taking the focus.
+    private func leaveFixed() {
+        let front = fixed.topPanel
+        let tabs = fixed.opened.filter { $0 != front } + (front.map { [$0] } ?? [])
+        layout.router = nil
+        // The front tab opens even when a frame holds it, which brings that frame to the top.
+        for panel in tabs where panel == front || layout.layout.frame(of: panel) == nil {
+            layout.apply(.open(panel))
+        }
+        fixed.closeAll()
+        fixedView?.tearDown()
+        fixedView?.dialogLayer = nil
+        canvas.dialogLayer = dialogs.view
+        content.showFixed(nil)
+        canvas.isSuspended = false
+        fixedChatInFront = nil
+        syncChats()
+        if case .chat(let session) = layout.layout.focusedFrame?.active { focusChat(session) }
+    }
+
+    // Fixed's view, made on the first entry. Its columns borrow the bodies of the one hub, so a
+    // panel never gets a second body, and a body it lets go of while a frame still holds its
+    // panel goes to the canvas.
+    private func makeFixedView() -> FixedLayoutView {
+        let view = FixedLayoutView(
+            model: fixed, bodies: bodies, layout: layout, look: look,
+            sessions: FixedSessionsView.host(fixedSessions),
+            chatHeader: FixedChatHeader.host(fixedHeader))
+        view.handBack = { [weak canvas] panel, body in canvas?.adopt(panel, body: body) }
+        fixedView = view
+        return view
+    }
+
+    // A change of Fixed's model. It follows the selection in Panels too, so only a change while
+    // Fixed owns the window counts: the view shows it, the chats follow and a chat that comes to
+    // the front takes the focus.
+    private func fixedChanged() {
+        guard layout.router === fixed else { return }
+        fixedView?.update()
+        syncChats()
+        focusFixedChat()
+    }
+
+    // A pick, also of the session already picked, gives its chat the focus again, as a click on
+    // a chat's frame does in Panels.
+    private func fixedPicked() {
+        guard layout.router === fixed else { return }
+        focusChat(fixed.chatSession)
+    }
+
+    // The picked chat takes the focus when it comes to the front of the middle: on entry, a new
+    // pick or a click on its tab.
+    private func focusFixedChat() {
+        let front = fixed.front == .chat ? fixed.chatSession : nil
+        defer { fixedChatInFront = front }
+        guard let front, front != fixedChatInFront else { return }
+        focusChat(front)
     }
 
     // MARK: - Reviews
@@ -822,6 +995,7 @@ public final class Shell {
         content.sideBarWidth = metrics.points(SideBarView.width)
         look.interfaceScale = settings.interfaceScale
         look.panelTransparency = settings.panelTransparency
+        fixedView?.applyLook()
         overviews.rowFlash = settings.rowFlash
         chats.setFont(settings.terminalFont, metrics: metrics)
         if motion == nil {
@@ -875,7 +1049,8 @@ public final class Shell {
     // of the home, why the last change of the login item failed, with the way to the Login Items
     // of System Settings, and the version of the app. The display mode of the window is
     // observed, so the row follows each change. Each open of the panel reads the state of the
-    // login item again, so an approval in System Settings clears the note.
+    // login item again, so an approval in System Settings clears the note. The Layout row reads
+    // the mode in the UI store, which is observed too, and asks the shell to switch.
     //
     // The model gets the confirm dialog of the window, for Reset all keys, and the state of the
     // dialogs: while a dialog shows, Save is off. A confirmation while another dialog shows gives
@@ -891,6 +1066,12 @@ public final class Shell {
             confirm: { await dialogs.confirm($0, openFolder: nil, onBusy: {}) },
             dialogShows: { dialogs.isOpen }, displayMode: { modes.mode },
             requestDisplayMode: { modes.request($0) },
+            layoutMode: { [uiStore] in uiStore.state.layoutMode },
+            // The switch waits for the next turn, so the click on the row never lets go of the
+            // body it came from.
+            requestLayoutMode: { [weak self] mode in
+                Task { @MainActor [weak self] in self?.setLayoutMode(mode) }
+            },
             appFinder: {
                 GeneralApps.find(home: home, terminal: $0, exists: ProjectApps.fileExists)
             },

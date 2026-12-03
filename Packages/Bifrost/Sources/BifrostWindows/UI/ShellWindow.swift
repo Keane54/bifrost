@@ -370,11 +370,13 @@ extension ShellWindow {
 #endif
 
 // The content of the window: the moving background behind all, the side bar on the left edge
-// and the canvas to its right.
+// and the canvas to its right, or another view (the Fixed layout) over both.
 public final class ShellContentView: NSView {
     public let background: MetalBackground
     private let sideBar: NSView
     private let canvas: NSView
+    // The view that covers the side bar and the canvas, or nil while the panels show.
+    private var fixed: NSView?
 
     // The width of the side bar in points: SideBarView.width layout units at the Interface scale.
     public var sideBarWidth = CGFloat(SideBarView.width) {
@@ -394,11 +396,26 @@ public final class ShellContentView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    // Show a view over the whole content in place of the side bar and the canvas, or nil to
+    // bring them back. The canvas only hides and keeps its frame, so the panel layout keeps its
+    // bounds and comes back at the same size.
+    public func showFixed(_ view: NSView?) {
+        guard view !== fixed else { return }
+        fixed?.removeFromSuperview()
+        fixed = view
+        sideBar.isHidden = view != nil
+        canvas.isHidden = view != nil
+        guard let view else { return }
+        view.frame = bounds
+        addSubview(view)
+    }
+
     override public func layout() {
         super.layout()
         let width = min(sideBarWidth, bounds.width)
         background.frame = bounds
         sideBar.frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
         canvas.frame = NSRect(x: width, y: 0, width: bounds.width - width, height: bounds.height)
+        fixed?.frame = bounds
     }
 }

@@ -21,6 +21,7 @@ package enum GeneralRow: String, Sendable, CaseIterable {
     case scale = "Interface scale"
     case font = "Terminal font"
     case displayMode = "Display mode"
+    case layoutMode = "Layout"
     case introduction = "Introduction"
 }
 

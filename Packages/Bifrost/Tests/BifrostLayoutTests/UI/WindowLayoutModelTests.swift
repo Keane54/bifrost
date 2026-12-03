@@ -98,6 +98,33 @@ struct WindowLayoutModelTests {
         #expect(changes.list.count == 5)
     }
 
+    // While another view owns the window, the router hears about each action first. One it
+    // takes never reaches the layout, so the frames stay as they were and nothing is sent.
+    @Test func aRouterThatTakesAnActionLeavesTheLayout() {
+        let (model, changes) = make()
+        let a = open(model, "settings", rect(100, 100, 400, 300))
+        let router = FakeLayoutRouter(takes: true)
+        model.router = router
+        let frames = model.layout.frames
+        let count = changes.list.count
+        model.apply(.open(panel("watchlist")))
+        model.apply(.setRect(a, rect(0, 0, 300, 200)))
+        #expect(model.layout.frames == frames)
+        #expect(changes.list.count == count)
+        #expect(router.seen == [.open(panel("watchlist")), .setRect(a, rect(0, 0, 300, 200))])
+    }
+
+    // A router that passes leaves the action to the layout as usual.
+    @Test func aRouterThatPassesLetsTheLayoutApply() {
+        let (model, changes) = make()
+        let router = FakeLayoutRouter(takes: false)
+        model.router = router
+        model.apply(.open(panel("watchlist")))
+        #expect(model.layout.frames.map(\.panels) == [[panel("watchlist")]])
+        #expect(changes.list == [.layout])
+        #expect(router.seen == [.open(panel("watchlist"))])
+    }
+
     // Row W7: a drag ends at once when its frame closes, goes to the side bar or becomes locked.
     // The receiver gets the change first, then the end of the drag.
     @Test func aDragEndsWhenItsFrameClosesLocksOrMinimises() {

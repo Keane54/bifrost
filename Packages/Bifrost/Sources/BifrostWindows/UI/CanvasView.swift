@@ -102,6 +102,14 @@ public final class CanvasView: NSView {
             addSubview(dialogLayer)
         }
     }
+    // True while another view owns the window (the Fixed layout borrows the bodies). The canvas
+    // then moves and releases no body, so a body that view took stays put through a layout or
+    // settings change, and one full sync puts everything back when it's false again.
+    package var isSuspended = false {
+        didSet {
+            if oldValue && !isSuspended { sync(animated: false) }
+        }
+    }
     // The task that follows the titles, the title suffixes and the badges of the panels in the
     // frames.
     private var labelsFollow: Task<Void, Never>?
@@ -257,6 +265,7 @@ public final class CanvasView: NSView {
     // move (a tear-out), a frame removes the body that it does not show only after each body
     // moved, and the views of frames that are gone go last (a stack).
     private func sync(animated: Bool) {
+        guard !isSuspended else { return }
         #if DEBUG
         syncCount += 1
         #endif
@@ -348,6 +357,16 @@ public final class CanvasView: NSView {
             dropped = true
         }
         if dropped { sync(animated: false) }
+    }
+
+    // Take a body that another view (Fixed) asked for while its panel sat in a frame here,
+    // perhaps as a back tab the canvas never showed. The canvas owns it from now on, so the frame
+    // shows it when the panel is active and the canvas lets go of it when the panel leaves the
+    // layout. An older body the canvas still has for the panel goes, with no release: the panel
+    // closed and opened again in Fixed, which let go of that body and got a new one.
+    package func adopt(_ panel: PanelID, body view: NSView) {
+        if let old = bodyViews[panel], old !== view { old.removeFromSuperview() }
+        bodyViews[panel] = view
     }
 
     private func body(for panel: PanelID) -> NSView {

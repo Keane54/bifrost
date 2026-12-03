@@ -1526,3 +1526,33 @@ Bifrost Dev, as it looks for the module host when it starts.
 - [ ] Open Bifrost Dev, open the Host check panel again from its row, then turn Developer mode
   off: the panel should close and the list of modules should go. Turn it on again: the Host check
   row should come back, and Open should start the module.
+
+## Fixed layout
+
+- [ ] In Settings > General, set Layout to Fixed. Three square columns should show, with the same
+  borders, title bars, fonts and transparency as the panels. Set it back to Panels: your frames,
+  saved layouts and a dev module's panel should be as you left them, with open chats attached.
+- [ ] Quit Bifrost Dev while it shows Fixed, then start it again. It should open straight into
+  Fixed with no flash of the panels, and a right column you folded should still be folded.
+- [ ] Click `bifrost-test-` sessions in each group. The chat should show and take typing, and a
+  parked or external session should show its note. Open in terminal, Hand over, the ••• menu and
+  New session should work, with the New session dialog over the columns.
+- [ ] Press Esc to open Settings in the middle, and Esc again to close it. Open a review as well,
+  and the two should be two tabs after the Chat tab.
+- [ ] Make the window narrower than about 1050 points: the right column should fold, and its
+  toggle should show it again. At an Interface scale of 150% it should fold sooner. Check that the
+  usage and status boxes aren't clipped.
+- [ ] Use dictation in the Fixed chat, then click a notification for a session: the Fixed chat of
+  that session should show.
+- [ ] Close every panel in the Panels layout, switch to Fixed and press Cmd+W. It does nothing
+  there, which is known.
+- [ ] In Fixed, start a review draft and don't send it, then switch to Panels. The draft should
+  come back as a panel with your text still in it, and the tab that was in front should be on top.
+- [ ] Rename the claude on your PATH for a moment and start Bifrost Dev in Fixed. The sessions
+  column should show the same error line as the Overview, and "No sessions yet." shouldn't flash
+  at any normal start. Put claude back afterwards.
+- [ ] Fold the right column, then open Settings in the middle. The fold toggle should still show
+  above Settings and bring the column back, and it should show with nothing picked too.
+- [ ] In Fixed, pick a session whose chat is also open in a panel, and choose Close window from
+  the ••• menu. The middle should say "Pick a session to see its chat.", and back in Panels that
+  chat's frame should be gone too.

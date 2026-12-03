@@ -372,6 +372,27 @@ struct ChatTerminalsTests {
         #expect(chat.chats.focusedSession == nil)
         await chat.close()
     }
+
+    // A view that isn't the panel layout (the Fixed layout) gives its open chats as a list. Only
+    // those get a terminal, and a chat that leaves the list loses its terminal.
+    @Test func aSyncWithAnOpenListMakesOnlyThoseTerminals() throws {
+        let chats = ChatTerminals(
+            ptys: nil, sizes: SessionSizeReader(inspector: FakeProcessInspector()), rows: { [] },
+            clock: ManualClock(), links: LinkOpener(apps: NoDefaultApps()) { _ in },
+            pasteboard: .withUniqueName(), renderer: .cg)
+        defer { chats.detachAll() }
+        let a: SessionID = "5a0e0001-0000-4000-8000-000000000001"
+        let b: SessionID = "5a0e0002-0000-4000-8000-000000000002"
+        let shown = ChatView(visible: true, focused: true)
+        chats.sync(open: [a], views: [a.text: shown], loaded: true)
+        #expect(chats.sessionIds == [a.text])
+        let first = try #require(chats.terminal(a.text))
+        chats.sync(open: [a], views: [a.text: shown], loaded: true)
+        #expect(chats.terminal(a.text) === first)
+        chats.sync(open: [b], views: [b.text: shown], loaded: true)
+        #expect(chats.sessionIds == [b.text])
+        #expect(chats.terminal(a.text) == nil)
+    }
 }
 
 // The check that the match of a wait for a row made, and true once the wait started.

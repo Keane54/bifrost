@@ -18,18 +18,19 @@ private typealias Settings = BifrostSettings.Settings
 
 // Settings > General (docs/behaviour/settings.md, "The sections"): the rows with their labels,
 // controls and hints, the saves of the rows, the installed apps of the two app selects, the note
-// of the login item, the display mode, and the focus when a change removes the focused field. The
-// tests that show views use a window that is never ordered front. The app finder of a test reads
-// a fake list of paths, never the disk.
+// of the login item, the display mode and the layout, and the focus when a change removes the
+// focused field. The tests that show views use a window that is never ordered front. The app
+// finder of a test reads a fake list of paths, never the disk.
 @MainActor
 @Suite("Settings > General", .serialized, .testTimeLimit, .tags(.window))
 struct GeneralSectionTests {
-    // The labels of the rows of the Electron app, in the order of its General section.
-    private static let electronOrder = [
+    // The labels of the rows in the order of the section: the Electron app's General section,
+    // with Layout after Display mode.
+    private static let rowOrder = [
         "Labels", "Terminal app", #"Default app for "Open project""#, "Escalation time",
         "Row flash", "macOS notification", "Sound for a red box", "Start at login",
         "Account usage from Anthropic", "Poll interval", "Snap distance", "Panel transparency",
-        "Animated background", "Interface scale", "Terminal font", "Display mode",
+        "Animated background", "Interface scale", "Terminal font", "Display mode", "Layout",
         "Introduction",
     ]
 
@@ -46,10 +47,10 @@ struct GeneralSectionTests {
             exists: { installed.contains($0) })
     }
 
-    @Test func theRowsAreInTheElectronOrder() async throws {
-        #expect(GeneralSection.rows.map(\.rawValue) == Self.electronOrder)
+    @Test func theRowsAreInTheirOrder() async throws {
+        #expect(GeneralSection.rows.map(\.rawValue) == Self.rowOrder)
         let p = try await SettingsParts()
-        #expect(await shownLabels(GeneralSection(model: p.model)) == Self.electronOrder)
+        #expect(await shownLabels(GeneralSection(model: p.model)) == Self.rowOrder)
     }
 
     // Each row shows its label, the one text that names it: a search for the label shows the
@@ -352,6 +353,26 @@ struct GeneralSectionTests {
         #expect(p.store.settings == before)
     }
 
+    // The layout isn't a setting either: the row shows the mode of the link, with its hint, and
+    // asks the shell to switch, changing no setting.
+    @Test func theLayoutRowAsksTheShell() async throws {
+        let p = try await SettingsParts()
+        let section = GeneralSection(model: p.model)
+        #expect(GeneralSection.layoutChoices.map(\.text) == ["Panels", "Fixed"])
+        #expect(GeneralSection.layoutChoices.map(\.value) == [.panels, .fixed])
+        #expect(
+            GeneralSection.hint(.layoutMode)
+                == "Fixed puts your sessions, the chat and Reviews in three set columns. Your "
+                + "panels, saved layouts and modules stay as they are.")
+        #expect(p.model.links.layoutMode() == .panels)
+        let links = LinkValues()
+        p.model.links.requestLayoutMode = { links.layouts.append($0) }
+        let before = p.store.settings
+        section.choose(layoutMode: .fixed)
+        #expect(links.layouts == [.fixed])
+        #expect(p.store.settings == before)
+    }
+
     // A change that removes the field with the focus gives the focus to the search field during
     // a search, else to the panel, so it never falls to the window, where the single keys act. A
     // focus that leaves the field while the field stays needs no help. The check of the focus
@@ -381,13 +402,14 @@ struct GeneralSectionTests {
 
     // MARK: - Helpers
 
-    // The values that the closures of the links of a test read and record: the login item and
-    // the display mode.
+    // The values that the closures of the links of a test read and record: the login item, the
+    // display mode and the layout.
     @MainActor
     private final class LinkValues {
         var problem: LoginItemError?
         var opened = 0
         var modes: [DisplayMode] = []
+        var layouts: [LayoutMode] = []
     }
 }
 

@@ -92,7 +92,8 @@ it appears.
 | 14 | Interface scale | A menu from 80% to 150%, in steps of 10 |
 | 15 | Terminal font | The family as a text field with a menu of common families beside it, and the size in points from 9 to 24 |
 | 16 | Display mode | Window, Borderless or Fullscreen, as three choice buttons |
-| 17 | Introduction | A "Show introduction" button that opens the Setup dialog again ("The Setup dialog" in `docs/behaviour/live.md`) |
+| 17 | Layout | Panels or Fixed, as two choice buttons, with a hint |
+| 18 | Introduction | A "Show introduction" button that opens the Setup dialog again ("The Setup dialog" in `docs/behaviour/live.md`) |
 
 A few rows need more than their control to explain them:
 
@@ -108,6 +109,10 @@ A few rows need more than their control to explain them:
 - Display mode isn't a setting, because the window keeps its own mode in window-state.json. The row
   shows the window's mode and follows a change from the View menu, the Fullscreen key or the green
   button. Picking a mode in the row changes the window the same way the View menu does.
+- Layout picks the view mode of the main window, and unlike Display mode it is a setting of the
+  app, saved in ui-state.json. The hint under it says "Fixed puts your sessions, the chat and
+  Reviews in three set columns. Your panels, saved layouts and modules stay as they are." The
+  change applies at once ("The fixed layout" in `docs/behaviour/windows.md`).
 - When a change of the login item fails, the reason stays under the Start at login row until a
   later change works (see "Start at login" below). If macOS is waiting for your approval, the row
   also has an "Open System Settings" button, which opens Login Items & Extensions.

@@ -1,0 +1,402 @@
+// The Fixed layout's view: the boxes and the right column, the middle with its tabs, and when it
+// lets go of a body. Each test has its own window, which is never ordered front, with a suspended
+// canvas under the view as the shell has it, both on the same FakeBodies.
+import AppKit
+import BifrostFoundation
+import BifrostLayout
+import BifrostLook
+import BifrostSessions
+import BifrostTestSupport
+import Foundation
+import SwiftUI
+import Testing
+
+@testable import BifrostWindows
+
+@MainActor
+@Suite("the Fixed layout view", .serialized, .testTimeLimit, .tags(.window))
+struct FixedLayoutViewTests {
+    // The view on a list with the rows s1, s2 and s3, a UI store in a new folder and a canvas
+    // that fills the window. The model's changes go to the view, as the shell's do in Fixed.
+    @MainActor
+    private final class Fixture {
+        let rows = FakeRowSource()
+        let selection: SelectionModel
+        let folder: TemporaryFolder
+        let store: UIStateStore
+        let window: NSWindow
+        let layout = WindowLayoutModel(layout: WindowLayout(bounds: LayoutSize(w: 1, h: 1)))
+        let bodies = FakeBodies()
+        let canvas: CanvasView
+        let look = PanelLook()
+        let model: FixedLayoutModel
+        let sessions = NSView()
+        let header = NSView()
+        let view: FixedLayoutView
+
+        init(size: CGSize = CGSize(width: 1200, height: 800)) async throws {
+            UITestApp.prepare()
+            rows.apply(ids: [s1, s2, s3])
+            selection = SelectionModel(list: .reading(rows))
+            folder = try TemporaryFolder()
+            store = await UIStateStore.open(
+                file: folder.url.appending(path: "ui-state.json"), clock: ManualClock(),
+                log: Recorder<StoreEvent>())
+            let rect = NSRect(origin: .zero, size: size)
+            window = SnapshotWindow(
+                contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            bodies.titles = [.settings: "Settings"]
+            canvas = CanvasView(model: layout, bodies: bodies, settings: CanvasSettings())
+            model = FixedLayoutModel(selection: selection, store: store)
+            view = FixedLayoutView(
+                model: model, bodies: bodies, layout: layout, look: look, sessions: sessions,
+                chatHeader: header)
+            layout.onChange = { [weak self] change in self?.canvas.modelChanged(change) }
+            model.onChange = { [weak self] in self?.view.update() }
+            let content = NSView(frame: rect)
+            canvas.frame = rect
+            content.addSubview(canvas)
+            window.contentView = content
+        }
+
+        deinit { folder.remove() }
+
+        // Fixed takes the window as the shell does it: the canvas lets go, the view goes on top
+        // and lays out, which gives the model its width, then shows the bodies.
+        func enter() {
+            canvas.isSuspended = true
+            canvas.isHidden = true
+            layout.router = model
+            view.frame = window.contentView?.bounds ?? .zero
+            window.contentView?.addSubview(view)
+            view.layoutSubtreeIfNeeded()
+            view.update()
+        }
+
+        func session(_ id: String) throws -> SessionID { try #require(SessionID(id)) }
+
+        // A rect in layout units in points at the look's scale.
+        func points(_ rect: LayoutRect) -> CGRect { look.metrics.points(rect) }
+
+        // Where a view sits in the Fixed view.
+        func place(of shown: NSView) -> CGRect { view.convert(shown.bounds, from: shown) }
+
+        func close() { window.close() }
+    }
+
+    @Test func theRightColumnHoldsReviewsUsageAndStatus() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        f.enter()
+        let frames = FixedLayoutRules.frames(in: LayoutSize(w: 1200, h: 800), rightShows: true)
+        let boxes = FixedLayoutRules.boxes(in: try #require(frames.right))
+        let right = f.view.rightBoxes
+        let titles = right.map { $0.titleLabel?.stringValue }
+        #expect(titles == ["Reviews", "Usage", "Service status"])
+        let rects = [boxes.reviews, boxes.usage, boxes.status].map { f.points($0) }
+        #expect(right.map { $0.frame } == rects)
+        #expect(f.view.sessionsBox.frame == f.points(frames.sessions))
+        #expect(f.view.middleBox.frame == f.points(frames.middle))
+        #expect(f.view.sessionsBox.titleLabel == nil)
+        #expect(f.sessions.superview === f.view.sessionsBox.content)
+        for (box, panel) in zip(right, FixedLayoutModel.rightPanels) {
+            let body = try #require(f.bodies.views[panel])
+            // Under the title bar and inside the border.
+            let frame = box.frame
+            #expect(body.superview === box.content)
+            #expect(
+                f.place(of: body)
+                    == CGRect(
+                        x: frame.minX + 1, y: frame.minY + 29, width: frame.width - 2,
+                        height: frame.height - 30))
+        }
+    }
+
+    @Test func theColumnsFollowTheScale() async throws {
+        let f = try await Fixture(size: CGSize(width: 1440, height: 900))
+        defer { f.close() }
+        f.enter()
+        #expect(f.model.width == 1440)
+        #expect(f.model.rightShows)
+        let reviews = try #require(f.bodies.views[.reviews])
+        f.look.interfaceScale = 150
+        f.view.applyLook()
+        f.view.layoutSubtreeIfNeeded()
+        // 1440 points are 960 units at 150 %, under the 1052 three columns need.
+        #expect(f.model.width == 960)
+        #expect(!f.model.rightShows)
+        #expect(f.view.rightBoxes.allSatisfy { $0.isHidden })
+        let frames = FixedLayoutRules.frames(in: LayoutSize(w: 960, h: 600), rightShows: false)
+        #expect(f.view.sessionsBox.frame == f.points(frames.sessions))
+        #expect(f.view.middleBox.frame == f.points(frames.middle))
+        // Inside, the sessions host sits within the border, which is 1.5 points at 150 %.
+        #expect(f.place(of: f.sessions) == f.view.sessionsBox.frame.insetBy(dx: 1.5, dy: 1.5))
+        #expect(reviews.window == nil)
+        #expect(f.bodies.released.isEmpty)
+    }
+
+    @Test func aFoldKeepsTheRightBodiesUnreleased() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        f.enter()
+        let shown = FixedLayoutModel.rightPanels.compactMap { f.bodies.views[$0] }
+        #expect(shown.count == 3)
+        f.model.toggleRight()
+        #expect(f.view.rightBoxes.allSatisfy { $0.isHidden })
+        #expect(shown.allSatisfy { $0.window == nil })
+        #expect(f.bodies.released.isEmpty)
+        let folded = FixedLayoutRules.frames(in: LayoutSize(w: 1200, h: 800), rightShows: false)
+        #expect(f.view.middleBox.frame == f.points(folded.middle))
+        f.model.toggleRight()
+        #expect(zip(f.view.rightBoxes, shown).allSatisfy { $1.superview === $0.content })
+        #expect(FixedLayoutModel.rightPanels.allSatisfy { f.bodies.made[$0] == 1 })
+    }
+
+    @Test func thePickedChatSitsUnderItsHeader() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        f.enter()
+        f.model.pick(s1)
+        let body = try #require(f.bodies.views[.chat(f.session(s1))])
+        let frames = FixedLayoutRules.frames(in: LayoutSize(w: 1200, h: 800), rightShows: true)
+        let middle = f.points(frames.middle)
+        #expect(!f.header.isHidden)
+        #expect(f.view.tabStrip.isHidden)
+        #expect(f.view.emptyMiddle.isHidden)
+        #expect(
+            f.place(of: f.header)
+                == CGRect(
+                    x: middle.minX + 1, y: middle.minY + 1, width: middle.width - 2, height: 44))
+        #expect(
+            f.place(of: body)
+                == CGRect(
+                    x: middle.minX + 1, y: middle.minY + 45, width: middle.width - 2,
+                    height: middle.height - 46))
+    }
+
+    // A chat that a canvas frame also holds only leaves the window when another pick comes, and
+    // back in Panels the frame shows it again. A chat that no frame holds is let go.
+    @Test func aNewPickReleasesTheOldChatOnlyWhenNoFrameHoldsIt() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        let one = PanelID.chat(try f.session(s1))
+        let two = PanelID.chat(try f.session(s2))
+        f.layout.apply(.open(one))
+        let frame = try #require(f.layout.layout.frame(of: one))
+        let body = try #require(f.bodies.views[one])
+        f.enter()
+        f.model.pick(s1)
+        #expect(body.isDescendant(of: f.view))
+        f.model.pick(s2)
+        #expect(body.superview == nil)
+        #expect(f.bodies.released.isEmpty)
+        #expect(try #require(f.bodies.views[two]).isDescendant(of: f.view))
+        f.model.pick(s3)
+        #expect(f.bodies.released == [two])
+        f.view.tearDown()
+        f.view.removeFromSuperview()
+        f.canvas.isSuspended = false
+        #expect(f.canvas.frameView(frame.id)?.shownBody === body)
+        #expect(body.window === f.window)
+        #expect(f.bodies.made[one] == 1)
+        #expect(!f.bodies.released.contains(one))
+    }
+
+    @Test func aPanelInFrontTakesTheMiddleAndTheTabsShow() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        let one = PanelID.chat(try f.session(s1))
+        f.bodies.titles[one] = "alpha"
+        f.enter()
+        f.model.pick(s1)
+        let chat = try #require(f.bodies.views[one])
+        f.layout.apply(.open(.settings))
+        let settings = try #require(f.bodies.views[.settings])
+        let frames = FixedLayoutRules.frames(in: LayoutSize(w: 1200, h: 800), rightShows: true)
+        let middle = f.points(frames.middle)
+        #expect(!f.view.tabStrip.isHidden)
+        // The header stays under the tabs, so the right column's toggle is always in reach.
+        #expect(!f.header.isHidden)
+        #expect(
+            f.place(of: f.view.tabStrip)
+                == CGRect(
+                    x: middle.minX + 1, y: middle.minY + 1, width: middle.width - 2, height: 28))
+        #expect(
+            f.place(of: f.header)
+                == CGRect(
+                    x: middle.minX + 1, y: middle.minY + 29, width: middle.width - 2, height: 44))
+        #expect(
+            f.place(of: settings)
+                == CGRect(
+                    x: middle.minX + 1, y: middle.minY + 73, width: middle.width - 2,
+                    height: middle.height - 74))
+        // The chat is out of the window but kept.
+        #expect(chat.window == nil)
+        #expect(f.bodies.released.isEmpty)
+        let tabs = f.view.tabStrip.rootView.tabs
+        #expect(tabs.map(\.title) == ["alpha", "Settings"])
+        #expect(tabs.map(\.front) == [false, true])
+        #expect(tabs.map { $0.close == nil } == [true, false])
+        // The chat tab brings the same body back, and Settings is kept in turn.
+        tabs[0].show()
+        #expect(chat.isDescendant(of: f.view))
+        #expect(settings.window == nil)
+        #expect(f.bodies.made[one] == 1)
+        #expect(f.bodies.released.isEmpty)
+        // Closing the last tab lets go of its body and the strip goes.
+        f.view.tabStrip.rootView.tabs[1].close?()
+        #expect(f.bodies.released == [.settings])
+        #expect(f.view.tabStrip.isHidden)
+        #expect(!f.header.isHidden)
+    }
+
+    @Test func tearDownReleasesWhatTheLayoutDoesNotHold() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        let one = PanelID.chat(try f.session(s1))
+        f.layout.apply(.open(.reviews))
+        f.layout.apply(.open(one))
+        f.enter()
+        f.model.pick(s1)
+        f.layout.apply(.open(.settings))
+        let held = [one, .reviews, .usageHud, .serviceStatus, .settings].compactMap {
+            f.bodies.views[$0]
+        }
+        #expect(held.count == 5)
+        f.view.tearDown()
+        #expect(held.allSatisfy { !$0.isDescendant(of: f.view) })
+        #expect(f.bodies.released == [PanelID.usageHud, .serviceStatus, .settings].sorted())
+        // Out of the window, as in Panels, a change of the model asks for no body.
+        f.view.removeFromSuperview()
+        let made = f.bodies.made
+        f.model.pick(s2)
+        #expect(f.bodies.made == made)
+        f.canvas.isSuspended = false
+        #expect(f.bodies.views[.reviews]?.isDescendant(of: f.canvas) == true)
+        #expect(f.bodies.views[one]?.isDescendant(of: f.canvas) == true)
+    }
+
+    // A chat in a back tab of a canvas frame, which the canvas never asked for, gets its body from
+    // Fixed. When the pick moves on, the frame still holds the chat, so the body goes to the
+    // canvas, and the canvas lets go of it once the tab closes and the panels come back.
+    @Test func aBackTabBodyGoesToTheCanvasWhenFixedLetsGo() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        f.view.handBack = { [canvas = f.canvas] in canvas.adopt($0, body: $1) }
+        let one = PanelID.chat(try f.session(s1))
+        f.canvas.isSuspended = true
+        f.layout.apply(.open(one))
+        f.layout.apply(.open(.eventLog))
+        let back = try #require(f.layout.layout.frame(of: one))
+        let front = try #require(f.layout.layout.frame(of: .eventLog))
+        f.layout.apply(.stack(front.id, onto: back.id))
+        #expect(f.layout.layout.frame(of: one)?.active == .eventLog)
+        #expect(f.bodies.made[one] == nil)
+        f.enter()
+        f.model.pick(s1)
+        #expect(f.bodies.made[one] == 1)
+        f.model.pick(s2)
+        #expect(!f.bodies.released.contains(one))
+        f.layout.apply(.close(one))
+        f.view.tearDown()
+        f.view.removeFromSuperview()
+        f.canvas.isSuspended = false
+        #expect(f.bodies.released.contains(one))
+    }
+
+    // After tearDown, while the view is still in the window on its way out, a late update() asks
+    // for no body. The next entry shows the columns again.
+    @Test func anUpdateAfterTearDownAsksForNoBody() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        let two = PanelID.chat(try f.session(s2))
+        f.enter()
+        f.model.pick(s1)
+        f.view.tearDown()
+        let made = f.bodies.made
+        f.view.update()
+        f.model.pick(s2)
+        #expect(f.bodies.made == made)
+        #expect(f.view.window != nil)
+        f.view.removeFromSuperview()
+        f.enter()
+        #expect(f.bodies.views[.reviews]?.isDescendant(of: f.view) == true)
+        #expect(f.bodies.views[two]?.isDescendant(of: f.view) == true)
+    }
+
+    @Test func theDialogLayerSitsOnTop() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        f.enter()
+        let dialogs = NSView()
+        f.view.dialogLayer = dialogs
+        #expect(f.view.subviews.last === dialogs)
+        #expect(dialogs.frame == f.view.bounds)
+        f.model.pick(s1)
+        f.layout.apply(.open(.settings))
+        #expect(f.view.subviews.last === dialogs)
+        f.view.setFrameSize(NSSize(width: 1300, height: 820))
+        #expect(dialogs.frame == f.view.bounds)
+        // Leaving, Fixed lets go first and then the canvas takes it.
+        f.view.dialogLayer = nil
+        #expect(dialogs.superview == nil)
+        f.canvas.dialogLayer = dialogs
+        #expect(dialogs.superview === f.canvas)
+        // Should the canvas take it before Fixed lets go, that late let-go leaves it there.
+        f.canvas.dialogLayer = nil
+        f.view.dialogLayer = dialogs
+        f.canvas.dialogLayer = dialogs
+        f.view.dialogLayer = nil
+        #expect(dialogs.superview === f.canvas)
+    }
+
+    @Test func withNoPickTheMiddleSaysPickASession() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        f.enter()
+        #expect(f.model.chatSession == nil)
+        #expect(!f.view.emptyMiddle.isHidden)
+        #expect(f.view.emptyMiddle.window === f.window)
+        #expect(f.view.emptyMiddle.rootView.text == FixedTexts.emptyMiddle)
+        #expect(!f.bodies.made.keys.contains { $0.kind == .chat })
+        // The header stays, with only the toggle, and the text sits under it.
+        #expect(!f.header.isHidden)
+        let frames = FixedLayoutRules.frames(in: LayoutSize(w: 1200, h: 800), rightShows: true)
+        let middle = f.points(frames.middle)
+        #expect(
+            f.place(of: f.header)
+                == CGRect(
+                    x: middle.minX + 1, y: middle.minY + 1, width: middle.width - 2, height: 44))
+        #expect(
+            f.place(of: f.view.emptyMiddle)
+                == CGRect(
+                    x: middle.minX + 1, y: middle.minY + 45, width: middle.width - 2,
+                    height: middle.height - 46))
+        // With a tab open the chat's tab says Chat, and it brings the text back.
+        f.layout.apply(.open(.settings))
+        #expect(f.view.emptyMiddle.isHidden)
+        let chatTab = try #require(f.view.tabStrip.rootView.tabs.first)
+        #expect(chatTab.title == FixedTexts.chatTab)
+        chatTab.show()
+        #expect(!f.view.emptyMiddle.isHidden)
+        #expect(try #require(f.bodies.views[.settings]).window == nil)
+    }
+
+    // A part that comes after the start gives a new body (PanelBodiesHub.add). Fixed drops its
+    // old view without a release and shows the new one in the same place.
+    @Test func aReloadedBodyIsAskedForAgain() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        f.enter()
+        let old = try #require(f.bodies.views[.reviews])
+        f.bodies.replaceBody(of: .reviews)
+        f.view.reloadBodies([.reviews, .settings])
+        let new = try #require(f.bodies.views[.reviews])
+        #expect(new !== old)
+        #expect(old.superview == nil)
+        #expect(new.superview === f.view.rightBoxes.first?.content)
+        #expect(f.bodies.made[.reviews] == 2)
+        #expect(f.bodies.released.isEmpty)
+    }
+}

@@ -649,4 +649,57 @@ struct UIStateTests {
         other.deleteLayout("zzz")
         #expect(other.layouts.count == 2)
     }
+
+    // MARK: - The layout mode
+
+    @Test func theLayoutModeAndTheFoldRoundTrip() throws {
+        let decoded = state(["layoutMode": "fixed", "fixedRightFolded": true])
+        #expect(decoded.layoutMode == .fixed)
+        #expect(decoded.fixedRightFolded)
+        #expect(
+            try encoded(decoded) == [
+                "current": .null, "fixedRightFolded": true, "layoutMode": "fixed", "layouts": [],
+                "version": 1,
+            ])
+        let data = try JSONEncoder().encode(decoded)
+        #expect(try JSONDecoder().decode(UIState.self, from: data) == decoded)
+    }
+
+    // The defaults aren't written, so a file from before the Fixed layout saves just as it did,
+    // and so does one that holds the defaults by name.
+    @Test func aFileWithoutThemIsPanelsAndGainsNoKeys() throws {
+        let plain = state(["layouts": [layout("A")]])
+        #expect(plain.layoutMode == .panels)
+        #expect(!plain.fixedRightFolded)
+        let empty: JSONValue = ["current": .null, "layouts": [], "version": 1]
+        #expect(try encoded(state([:])) == empty)
+        let named = state(["layoutMode": "panels", "fixedRightFolded": false])
+        #expect(named == UIState())
+        #expect(try encoded(named) == empty)
+    }
+
+    // A bad value of one key gives its default and leaves the other key and the rest of the file
+    // as they were.
+    @Test func badValuesGiveTheDefaults() {
+        let modes: [JSONValue] = [.null, "Fixed", "FIXED", " fixed", 1, true, ["fixed"], [:]]
+        for mode in modes {
+            let s = state([
+                "layoutMode": mode, "fixedRightFolded": true, "layouts": [layout("A")],
+                "history": ["model": "opus"],
+            ])
+            #expect(s.layoutMode == .panels, "\(mode)")
+            #expect(s.fixedRightFolded)
+            #expect(names(s) == ["A"])
+            #expect(s.history == ["model": "opus"])
+        }
+        let folds: [JSONValue] = [.null, 1, "true", "yes", [true], [:]]
+        for fold in folds {
+            let s = state([
+                "layoutMode": "fixed", "fixedRightFolded": fold, "layouts": [layout("A")],
+            ])
+            #expect(!s.fixedRightFolded, "\(fold)")
+            #expect(s.layoutMode == .fixed)
+            #expect(names(s) == ["A"])
+        }
+    }
 }

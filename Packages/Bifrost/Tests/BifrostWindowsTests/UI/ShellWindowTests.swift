@@ -323,4 +323,32 @@ struct ShellWindowTests {
         #expect(!p.window.styleMask.contains(.fullScreen))
         #expect(p.modes.isEmpty)
     }
+
+    // A fixed view covers the whole content, on top, and hides the side bar and the canvas. The
+    // canvas keeps its frame, so the panel layout keeps its bounds, and nil brings both back.
+    @Test func aFixedViewCoversTheContentAndHidesTheSideBarAndCanvas() {
+        UITestApp.prepare()
+        let sideBar = NSView()
+        let canvas = NSView()
+        let content = ShellContentView(sideBar: sideBar, canvas: canvas)
+        content.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        content.layout()
+        let canvasFrame = canvas.frame
+        let fixed = NSView()
+        content.showFixed(fixed)
+        #expect(fixed.superview === content)
+        #expect(content.subviews.last === fixed)
+        #expect(fixed.frame == content.bounds)
+        #expect(sideBar.isHidden)
+        #expect(canvas.isHidden)
+        content.setFrameSize(NSSize(width: 1200, height: 800))
+        content.layout()
+        #expect(fixed.frame == content.bounds)
+        #expect(canvas.frame.width == canvasFrame.width + 200)
+        #expect(canvas.frame.minX == canvasFrame.minX)
+        content.showFixed(nil)
+        #expect(fixed.superview == nil)
+        #expect(!sideBar.isHidden)
+        #expect(!canvas.isHidden)
+    }
 }

@@ -47,6 +47,9 @@ public final class KeyCommands {
 
     // The command of a key slot. Esc and the dictation key do nothing here (see the header).
     package func run(_ slot: KeySlot) {
+        // While another view owns the window (Fixed), the Overviews, rows, stacks and named
+        // layouts are hidden, so their keys do nothing (focusRows would focus a hidden view).
+        if layout.router != nil, Self.actsOnPanels(slot.command) { return }
         switch slot.command {
         // The menu gets the keys of the two menu slots first. The debug test port can give them
         // here too.
@@ -107,9 +110,23 @@ public final class KeyCommands {
         }
     }
 
-    // True when Settings is the active panel of the top frame that shows (the Esc rule).
-    package var settingsOnTop: Bool {
-        layout.layout.topFrame?.active.kind == .settings
+    // True when Settings shows on top (the Esc rule), from the layout model, which knows when a
+    // router owns the window.
+    package var settingsOnTop: Bool { layout.settingsOnTop }
+
+    // The keys that act only on the panel layout: the Overviews, their rows, the stacks and the
+    // named layouts. Every command is listed, so a new one needs a decision here.
+    static func actsOnPanels(_ command: KeyCommand) -> Bool {
+        switch command {
+        case .focusOverview, .nextOverviewTab, .prevOverviewTab, .selectRow, .selectPrev,
+            .selectNext, .nextStackTab, .prevStackTab, .loadLayout, .saveLayout:
+            true
+        case .newSession, .open, .sendMessage, .runSlash, .interrupt, .rename, .showInfo, .copyId,
+            .openProject, .openInTerminal, .takeControl, .resume, .resumeAll, .setPriority,
+            .closePanel, .stop, .delete, .eventLog, .usageHud, .settings, .toggleFullscreen,
+            .escape, .dictation:
+            false
+        }
     }
 
     // MARK: - The window commands

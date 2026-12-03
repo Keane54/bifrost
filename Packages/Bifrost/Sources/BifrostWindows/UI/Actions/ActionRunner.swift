@@ -185,8 +185,11 @@ package final class ActionRunner {
         let settings = settings()
         // The Delete of a row with a short ID and a sharer keeps the folder (folderSharer).
         let shared = row.map { $0.shortId != nil && folderSharer(of: $0, in: rows) != nil }
+        // The chat counts as open as the window shows it, so in Fixed that's the picked chat,
+        // not a frame of the hidden panel layout.
+        let shown = SessionID(sessionId).map(layout.chatShown) ?? false
         return ActionContext(
-            chatOpen: chatOpen(sessionId), folderShared: shared ?? false,
+            chatOpen: shown, folderShared: shared ?? false,
             apps: installedApps().map(\.app), labels: settings.labels,
             running: isRunning(sessionId),
             slashFavourites: settings.slashCommands, slashRecent: history.recentSlash)
@@ -639,6 +642,8 @@ package final class ActionRunner {
 
     // MARK: - The chat and the history
 
+    // True when a frame of the panel layout holds the session's chat, also while Fixed hides it,
+    // so a hand-over replaces the chat in its frame.
     private func chatOpen(_ sessionId: String) -> Bool {
         guard let session = SessionID(sessionId) else { return false }
         return layout.layout.frame(of: .chat(session)) != nil

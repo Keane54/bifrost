@@ -16,12 +16,12 @@
 // save ends, so Save does not save it a second time.
 //
 // Settings > General also shows values that the settings file does not keep: the display mode of
-// the window, the installed apps, why the last change of the login item failed and the version of
-// the app. The shell gives them at the init, in the links of the model (SettingsLinks,
-// Shell.settingsLinks). Each link has a default that does nothing, so a test that does not give a
-// link opens no app and changes no window. The confirm dialog of Reset all keys, the state of the
-// dialogs and the hook of each open of the panel come the same way. With no confirm dialog, Reset
-// all keys is off. While a dialog shows, Save is off.
+// the window, its layout (Panels or Fixed), the installed apps, why the last change of the login
+// item failed and the version of the app. The shell gives them at the init, in the links of the
+// model (SettingsLinks, Shell.settingsLinks). Each link has a default that does nothing, so a test
+// that does not give a link opens no app and changes no window. The confirm dialog of Reset all
+// keys, the state of the dialogs and the hook of each open of the panel come the same way. With no
+// confirm dialog, Reset all keys is off. While a dialog shows, Save is off.
 //
 // Settings > Keys keeps its state here: the recording (its slot and the refusal of the recorder)
 // and the slot of the last key save. So the state stays when SwiftUI makes the views of the
@@ -75,6 +75,10 @@ package struct SettingsLinks {
     // The display mode of the window. The window keeps it, not the settings file.
     package var displayMode: @MainActor () -> DisplayMode
     package var requestDisplayMode: @MainActor (DisplayMode) -> Void
+    // The layout of the window, Panels or Fixed. It lives in ui-state.json, not the settings
+    // file, and the shell makes the switch.
+    package var layoutMode: @MainActor () -> LayoutMode
+    package var requestLayoutMode: @MainActor (LayoutMode) -> Void
     // Find the installed apps for a Terminal app setting. It reads the file system, so the model
     // runs it on the blocking executor. nil: the app selects offer only Automatic.
     package var appFinder: (@Sendable (TerminalAppID?) -> GeneralApps)?
@@ -104,6 +108,8 @@ package struct SettingsLinks {
         dialogShows: @escaping @MainActor () -> Bool = { false },
         displayMode: @escaping @MainActor () -> DisplayMode = { .window },
         requestDisplayMode: @escaping @MainActor (DisplayMode) -> Void = { _ in },
+        layoutMode: @escaping @MainActor () -> LayoutMode = { .panels },
+        requestLayoutMode: @escaping @MainActor (LayoutMode) -> Void = { _ in },
         appFinder: (@Sendable (TerminalAppID?) -> GeneralApps)? = nil,
         loginItemProblem: @escaping @MainActor () -> LoginItemError? = { nil },
         openLoginItems: @escaping @MainActor () -> Void = {},
@@ -116,6 +122,8 @@ package struct SettingsLinks {
         self.dialogShows = dialogShows
         self.displayMode = displayMode
         self.requestDisplayMode = requestDisplayMode
+        self.layoutMode = layoutMode
+        self.requestLayoutMode = requestLayoutMode
         self.appFinder = appFinder
         self.loginItemProblem = loginItemProblem
         self.openLoginItems = openLoginItems
@@ -264,8 +272,9 @@ package final class SettingsModel {
 
     // MARK: - The panel
 
-    // True when Settings is the active panel of the top frame that shows.
-    package var settingsOnTop: Bool { layout.layout.topFrame?.active.kind == .settings }
+    // True when Settings shows on top: the active panel of the top frame, or the front tab of the
+    // view that owns the window (WindowLayoutModel.settingsOnTop).
+    package var settingsOnTop: Bool { layout.settingsOnTop }
 
     // Open the Settings panel, or bring it to the front. A section also selects that section.
     // During a Save it does nothing, as a tab does not, so no row goes away during the wait.

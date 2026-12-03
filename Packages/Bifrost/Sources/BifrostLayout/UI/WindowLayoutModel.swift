@@ -1,6 +1,20 @@
 import BifrostFoundation
 import Observation
 
+// Another view that can own the window in place of the panels, such as the Fixed layout. While it's
+// set, the layout model asks it about each action first, so the panel layout underneath stays as
+// it was and comes back unchanged.
+@MainActor
+public protocol LayoutRouter: AnyObject {
+    // True when the router handled the action, so the layout leaves it alone.
+    func route(_ action: WindowAction) -> Bool
+    // The panel that shows on top in the router's view, for the Esc rule, or nil.
+    var topPanel: PanelID? { get }
+    // The session whose chat the router's view holds, which the row menu counts as the open
+    // chat, or nil.
+    var shownChat: SessionID? { get }
+}
+
 // The window layout on the main actor. The model holds the layout and the drag. The rules are in
 // the Model folder (WindowLayout, FrameDrag). SwiftUI views, such as the side bar, observe the
 // layout. The model is in this module, so each feature module that opens or closes a panel, for
@@ -29,6 +43,9 @@ public final class WindowLayoutModel {
     package var snapDistance = Geometry.snapDistance
     // The one receiver of the changes. The owner sets it (the shell in the app).
     @ObservationIgnored public var onChange: ((Change) -> Void)?
+    // The view that owns the window now, asked first about each action, or nil while the panels
+    // show. It's weak as the shell owns that view's model.
+    @ObservationIgnored public weak var router: (any LayoutRouter)?
 
     // The rules of the drag that runs.
     @ObservationIgnored private var core: FrameDrag?
@@ -37,10 +54,27 @@ public final class WindowLayoutModel {
         self.layout = layout
     }
 
+    // True when Settings shows on top, which Esc and the Settings search key read: the router's
+    // top panel while a router owns the window, as the panel layout is hidden then, else the
+    // active panel of the top frame that shows.
+    package var settingsOnTop: Bool {
+        if let router { return router.topPanel == .settings }
+        return layout.topFrame?.active.kind == .settings
+    }
+
+    // True when the session's chat is open as the window shows it: the router's chat while a
+    // router owns the window, else a chat panel in a frame. The row menu's Open and Close window
+    // read it.
+    package func chatShown(_ session: SessionID) -> Bool {
+        if let router { return router.shownChat == session }
+        return layout.frame(of: .chat(session)) != nil
+    }
+
     // Apply the action to the layout. An action that changes nothing sends no change. A drag
     // ends when its frame closes, goes to the side bar or becomes locked (row W7). The end is a
-    // cancel, so it applies no rect.
+    // cancel, so it applies no rect. An action the router takes never reaches the layout.
     public func apply(_ action: WindowAction) {
+        if let router, router.route(action) { return }
         var next = layout
         guard next.apply(action) else { return }
         layout = next
