@@ -42,14 +42,14 @@ package struct HeimdallPanelView: View {
     }
 }
 
-// The heading of an item in the panel, in the strong text colour, with the module's id and folder
-// under it, so a module can't pass itself off as another or as Bifrost by its name. Every text a
-// module wrote is clipped to its own frame, as combining marks could otherwise paint over the
-// lines around it.
+// The heading of an item in the panel, in the strong text colour, with the module's id and where
+// it came from under it, so a module can't pass itself off as another or as Bifrost by its name.
+// Every text a module wrote is clipped to its own frame, as combining marks could otherwise paint
+// over the lines around it.
 struct HeimdallHeading<Badge: View>: View {
     let text: String
     let module: String
-    let folder: String
+    let source: String
     let style: PanelStyle
     @ViewBuilder let badge: Badge
 
@@ -63,7 +63,7 @@ struct HeimdallHeading<Badge: View>: View {
                     .clipped()
                 badge
             }
-            Text(verbatim: "\(module) \u{00B7} \(folder)")
+            Text(verbatim: "\(module) \u{00B7} \(source)")
                 .foregroundStyle(style.dim)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -73,8 +73,8 @@ struct HeimdallHeading<Badge: View>: View {
 }
 
 extension HeimdallHeading where Badge == EmptyView {
-    init(text: String, module: String, folder: String, style: PanelStyle) {
-        self.init(text: text, module: module, folder: folder, style: style) { EmptyView() }
+    init(text: String, module: String, source: String, style: PanelStyle) {
+        self.init(text: text, module: module, source: source, style: style) { EmptyView() }
     }
 }
 

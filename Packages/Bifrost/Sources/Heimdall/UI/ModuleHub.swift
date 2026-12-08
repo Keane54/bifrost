@@ -24,77 +24,64 @@ package struct ModuleHubConfig: Sendable {
     }
 }
 
-// One module while any of its panels is open, minimised ones included: its mirror, its run and
-// its notice. Each start makes a new runtime with a new relay, and the ticket goes up on every
-// start and stop, so a run that a newer one has replaced can't touch the session when it ends.
-@MainActor
-@Observable
-final class ModuleSession {
-    let id: String
-    let mirror = MirrorTree()
-    var notice: ModuleNotice?
-    @ObservationIgnored var open: Set<PanelID> = []
-    @ObservationIgnored var shown: Set<PanelID> = []
-    // The latest run's runtime. It stays after the run ends, as its shadow tree still holds the
-    // last good screen, which a panel that shows again draws from.
-    @ObservationIgnored var runtime: ModuleRuntime?
-    // The start, from the code read to the end of the run, while it's going on.
-    @ObservationIgnored var run: Task<Void, Never>?
-    @ObservationIgnored var ticket = 0
-    // The frame clock's token for the latest run's relay.
-    @ObservationIgnored var token: Int?
-    // True when the latest runtime sends batches to the screen, or will once its attach lands.
-    // Attaches and detaches go to the runtime one after another, in the order they're asked for.
-    @ObservationIgnored var attached = false
-    @ObservationIgnored var screen: Task<Void, Never>?
-    // When Resume was last pressed, and when the latest run's screen last fell behind, on the
-    // hub's clock.
-    @ObservationIgnored var lastResume: Duration?
-    @ObservationIgnored var lastOverflow: Duration?
-
-    init(id: String) {
-        self.id = id
-    }
-}
-
-// Runs the modules loaded from a folder in Developer mode, each in its own host while one of its
-// panels is open, and holds the list of those modules. Nothing starts unless Developer mode is on
-// and Bifrost has a host, and every start checks both again. A module's code only ever reaches
-// its sandboxed host, and the only way back in from a panel is the runtime's send.
+// Runs the installed modules and the ones loaded from a folder in Developer mode, each in its own
+// host while one of its panels is open, and holds the list of both. Nothing starts unless Bifrost
+// has a host, a dev module also needs Developer mode on, and every start checks again. Installed
+// modules run whatever Developer mode is, as it's only for authors now (user decision,
+// 2026-12-07). A module's code only ever reaches its sandboxed host, and the only way back in
+// from a panel is the runtime's send.
 //
-// dev-modules.json opens in the background, so the list is empty and the panels show no notice
-// until it has, and any panel opened meanwhile starts its module then. A build with no host never
-// opens it, so it never makes the Modules folder, and its list is empty from the start. Developer
-// mode is unknown until the app first sets it, and no panel shows a notice before that, so a panel
-// restored at launch doesn't say "isn't loaded" while the settings are still opening.
+// dev-modules.json and installed.json open in the background, so each list is empty until its
+// file has, and any panel opened meanwhile starts its module then. A panel of an id on neither
+// list shows no notice until both have opened, and a build with no host never opens either, so it
+// never makes the Modules folder, and its list is empty from the start. Developer mode is unknown
+// until the app first sets it, and no panel of an unlisted id shows a notice before that either,
+// so a panel restored at launch doesn't say "isn't loaded" while the settings are still opening.
 //
 // Heimdall's core answers each run's calls and holds the approvals, so a Load or a Reload that
-// asks for permissions waits for the user's Allow. A build with no host has no core.
+// asks for permissions waits for the user's Allow. A build with no host has no core and no
+// installed modules. While Developer mode is on, the hub watches each listed dev module's folder
+// and reloads the module a moment after its files change, so an author's rebuild shows without
+// pressing Reload. A dev module with Use sample data on runs on its sample file's answers rather
+// than the core's services, so nothing it gets can come from a real service.
 @MainActor
 @Observable
 package final class ModuleHub {
-    // The modules in Settings > Modules: the loaded ones while Developer mode is on and Bifrost
-    // has a host, and none otherwise, though the store keeps them all.
-    package private(set) var devModules: [DevModule] = []
+    // The modules Bifrost runs: every installed module, then the loaded ones while Developer mode
+    // is on (user decision, 2026-12-07). A build with no host lists none.
+    package var modules: [ModuleEntry] {
+        (installed?.entries ?? []) + devModules
+    }
+    // The loaded modules the list shows: all of them while Developer mode is on and Bifrost has a
+    // host, and none otherwise, though the store keeps them all.
+    private var devModules: [ModuleEntry] = []
     private var problems: [String: LoadRefusal] = [:]
     private(set) var sessions: [String: ModuleSession] = [:]
     private var storeOpen = false
+    // False until installed.json has opened, and true from the start with no installed modules.
+    private var installedOpen: Bool
     // Developer mode as setDeveloperMode last had it, or nil before its first call.
-    private var developerOn: Bool? = nil
+    private(set) var developerOn: Bool? = nil
     // Set by stopAll, as Bifrost quits, so nothing starts in the time it waits to end.
-    private var stopped = false
+    private(set) var stopped = false
     // False while the main window doesn't show (setWindowShown), when no panel counts as shown.
-    @ObservationIgnored private var windowShown = true
+    @ObservationIgnored private(set) var windowShown = true
+    // The panel with the focus as the shell last said (panelFocused), and whether the main window
+    // is key (windowKey), which it's taken to be until the shell says otherwise.
+    @ObservationIgnored private(set) var focusedPanel: PanelID?
+    @ObservationIgnored private(set) var windowIsKey = true
 
-    private let config: ModuleHubConfig
+    let config: ModuleHubConfig
     package let core: HeimdallCore?
-    private let developerMode: @MainActor () -> Bool
+    // The installed modules, or nil in a build with no host.
+    private let installed: InstalledModules?
+    let developerMode: @MainActor () -> Bool
     private let open: @MainActor (PanelID) -> Void
-    private let close: @MainActor (PanelID) -> Void
-    private let clock: any Clock<Duration>
-    private let timeline: Timeline
-    private let frames: FrameClock
-    private let log: @Sendable (String) -> Void
+    let close: @MainActor (PanelID) -> Void
+    let clock: any Clock<Duration>
+    let timeline: Timeline
+    let frames: FrameClock
+    let log: @Sendable (String) -> Void
     // The open of dev-modules.json, or nil in a build with no host.
     private let opening: Task<DevModuleStore, Never>?
     @ObservationIgnored private var store: DevModuleStore?
@@ -114,16 +101,33 @@ package final class ModuleHub {
         @Sendable (URL, ModuleLimits) async -> Result<DevModule, LoadRefusal> = {
             await DevFolder.load($0, limits: $1)
         }
+    // Watches the listed dev modules' folders, or nil in a build with no host or a hub given
+    // none. watchedFolders is what it watches now.
+    private let watcher: (any FolderWatching)?
+    @ObservationIgnored private var watchedFolders: Set<String> = []
+    // Each dev module's wait for its files to go quiet after a change, the modules whose reload
+    // after a change is under way, and those of them that changed again meanwhile.
+    @ObservationIgnored private(set) var reloadTimers: [String: Debouncer] = [:]
+    @ObservationIgnored private(set) var reloadingAfterChange: Set<String> = []
+    @ObservationIgnored private var changedAgain: Set<String> = []
+
+    // The files of a dev module's folder that the watcher looks at.
+    static let watchedNames: Set<String> = [
+        ModuleFolder.manifestName, ModuleFolder.codeName, SampleData.fileName,
+    ]
 
     // open and close open or close a panel in the layout, and the canvas then makes or releases
-    // its body. The clock drives every runtime's watchdog and the time since a Resume. core is
-    // nil in a build with no host.
+    // its body. The clock drives every runtime's watchdog, the time since a Resume and the wait
+    // before a dev module reloads after a change. core, installed and watcher are nil in a build
+    // with no host, and the hub tells installed which ids its dev modules hold and hears each
+    // change to the installed list from it.
     package init(
         config: ModuleHubConfig, developerMode: @escaping @MainActor () -> Bool,
         open: @escaping @MainActor (PanelID) -> Void,
         close: @escaping @MainActor (PanelID) -> Void, clock: any Clock<Duration>,
         ticker: any FrameTicker, log: @escaping @Sendable (String) -> Void,
-        core: HeimdallCore? = nil
+        core: HeimdallCore? = nil, installed: InstalledModules? = nil,
+        watcher: (any FolderWatching)? = nil
     ) {
         self.config = config
         self.core = core
@@ -134,26 +138,45 @@ package final class ModuleHub {
         self.log = log
         timeline = Timeline(clock)
         frames = FrameClock(ticker: ticker)
+        self.watcher = config.hostPath == nil ? nil : watcher
         guard config.hostPath != nil else {
+            self.installed = nil
+            installedOpen = true
             opening = nil
             storeOpen = true
             return
         }
+        self.installed = installed
+        installedOpen = installed == nil
         let folder = config.storeFolder
         let opening = Task { await DevModuleStore.open(folder: folder) }
         self.opening = opening
-        core?.listed = { [weak self] in self?.listed($0) }
-        core?.listedFolders = { [weak self] in self?.store?.modules.map(\.folder) ?? [] }
-        core?.canAsk = { [weak self] in self?.developerOn == true }
+        core?.listed = { [weak self] in self?.entry($0) }
+        core?.listedFolders = { [weak self] in self?.listedFolders() ?? [] }
+        core?.canAsk = { [weak self] origin in
+            guard let self else { return false }
+            return origin != .dev || self.developerOn == true
+        }
         Task { [weak self] in
             let store = await opening.value
             self?.opened(store)
+        }
+        guard let installed else { return }
+        installed.isDevListed = { [weak self] in self?.isSaved($0) ?? false }
+        installed.waitForDevList = { [weak self] in _ = await self?.openedStore() }
+        installed.changed = { [weak self] in self?.installedChanged($0) }
+        Task { [weak self] in
+            await installed.waitForOpen()
+            self?.installedOpened()
         }
     }
 
     package var isAvailable: Bool { config.hostPath != nil }
 
     var limits: ModuleLimits { config.limits }
+
+    // The caps on a module's calls, the core's, which a sample mode run keeps as well.
+    var callLimits: CallLimits { core?.limits ?? .standard }
 
     // MARK: The list
 
@@ -163,21 +186,22 @@ package final class ModuleHub {
         problems[id]
     }
 
-    // Looks for each listed module's folder off the main actor, so a row says its folder has gone
-    // without a start trying, and stops saying it once the folder's back. The hub runs it when the
-    // list opens and when Developer mode comes on, and Settings runs it when Modules shows.
+    // Looks for each listed dev module's folder off the main actor, so a row says its folder has
+    // gone without a start trying, and stops saying it once the folder's back. The hub runs it
+    // when the list opens and when Developer mode comes on, and Settings runs it when Modules
+    // shows. An installed module's files are checked at each start instead.
     package func checkFolders() async {
-        let modules = devModules
+        let modules = modules.filter(\.isDev)
         guard !modules.isEmpty else { return }
         let marks = Dictionary(
-            modules.map { ($0.manifest.id, problemWrites[$0.manifest.id, default: 0]) },
+            modules.map { ($0.id, problemWrites[$0.id, default: 0]) },
             uniquingKeysWith: { first, _ in first })
         let gone = await folderCheck(modules.map(\.folder))
         for module in modules {
-            let id = module.manifest.id
+            let id = module.id
             // A module that left the list or came from another folder meanwhile is skipped, and
             // so is one whose problem a start or a Reload wrote while the check looked.
-            guard listed(id)?.folder == module.folder,
+            guard entry(id)?.folder == module.folder,
                 problemWrites[id, default: 0] == marks[id]
             else { continue }
             if gone.contains(module.folder) {
@@ -188,49 +212,55 @@ package final class ModuleHub {
         }
     }
 
-    // Waits until dev-modules.json holds the newest list, a removed module's data has gone and
-    // Heimdall's records and each module's storage are on disk, so a quit right after a Remove,
-    // a Load or a storage set keeps them.
+    // Waits until dev-modules.json and installed.json hold the newest lists, a removed module's
+    // data and version folders have gone and Heimdall's records and each module's storage are on
+    // disk, so a quit right after a Remove, a Load or a storage set keeps them.
     package func waitForWrites() async {
         await lastSave?.value
         await lastForget?.value
+        await installed?.waitForWrites()
         await core?.waitForWrites()
     }
 
-    // Waits until dev-modules.json and Heimdall's store have opened, which makes the Modules
-    // folder. A build with no host opens neither, so it returns at once.
+    // Waits until dev-modules.json, installed.json and Heimdall's store have opened, which makes
+    // the Modules folder. A build with no host opens none of them, so it returns at once.
     package func waitForOpen() async {
         _ = await openedStore()
+        await openedInstalled()
         await core?.waitForOpen()
     }
 
     // Reads a module from the folder and adds it to the list once the user allows what it asks
-    // for, if it asks for anything. A panel of it that's already open starts it. A build with no
-    // host has no list, and Settings never offers Load there, so the refusal is only a guard.
+    // for, if it asks for anything. Developer mode going off before then cancels the Load, even
+    // for a module that asks for nothing, so nothing's added. A panel of it that's already open
+    // starts it. A build with no host has no list, and Settings never offers Load there, so the
+    // refusal is only a guard.
     package func load(folder: URL) async -> LoadRefusal? {
         guard let store = await openedStore() else { return .unreadable }
+        await openedInstalled()
         let module: DevModule
         switch await folderRead(folder, config.limits) {
         case .failure(let refusal): return refusal
         case .success(let read): module = read
         }
-        // The list can change while the folder is read and while the user answers, so the id is
-        // checked before the approval and again after it, and nothing's granted until then. A
-        // Load is always for an id that isn't listed, so anything Bifrost still keeps for it is
-        // left over, from a Remove that didn't finish or a list that lost the entry, and it's
-        // forgotten before the question, so the module asks again and starts empty.
+        // The lists can change while the folder is read and while the user answers, so the id is
+        // checked before the approval and again after it, and nothing's granted until then. An
+        // installed id is refused like a dev one, before anything's forgotten, as Heimdall keeps
+        // grants and storage by id alone. A Load is always for an id neither list holds, so
+        // anything Bifrost still keeps for it is left over, from a Remove that didn't finish or a
+        // list that lost the entry, and it's forgotten before the question, so the module asks
+        // again and starts empty.
         let id = module.manifest.id
-        guard !store.modules.contains(where: { $0.manifest.id == id }) else {
-            return .duplicate(id)
-        }
+        guard !isTaken(id, in: store) else { return .duplicate(id) }
         if let core {
             await core.forget(id)
-            let outcome = await core.ask(module, kind: .load)
-            guard !store.modules.contains(where: { $0.manifest.id == id }) else {
-                return .duplicate(id)
+            let outcome = await core.ask(module.entry, kind: .load)
+            guard !isTaken(id, in: store) else { return .duplicate(id) }
+            switch outcome {
+            case .allowed: core.allow(module.manifest)
+            case .denied: return .notAllowed
+            case .cancelled: return .cancelled
             }
-            guard outcome == .allowed else { return .notAllowed }
-            core.allow(module.manifest)
         }
         save(store.modules + [module], in: store)
         setProblem(id, nil)
@@ -249,17 +279,19 @@ package final class ModuleHub {
     // has gone. The list can change while the folder is read and while the user answers, so the
     // entry has to be the same id from the same folder afterwards. If it was removed meanwhile
     // that's the same refusal, and if another folder with the id was loaded meanwhile, it's a
-    // duplicate and the new entry stays. A build with no host has no list, so nothing there can
-    // be reloaded.
+    // duplicate and the new entry stays. A folder that now holds an installed module's id is a
+    // duplicate too. A build with no host has no list, so nothing there can be reloaded. The
+    // Reload on an installed module's notice is restart.
     package func reload(_ id: String) async -> LoadRefusal? {
         guard let store = await openedStore() else { return .folderGone }
+        await openedInstalled()
         guard let old = store.modules.first(where: { $0.manifest.id == id }) else {
             return .folderGone
         }
         let result = await folderRead(
             URL(filePath: old.folder, directoryHint: .isDirectory), config.limits)
         if case .failure(let refusal) = place(of: old, in: store) { return refusal }
-        let module: DevModule
+        var module: DevModule
         switch result {
         case .failure(let refusal):
             refused(id, refusal)
@@ -273,7 +305,7 @@ package final class ModuleHub {
             // A folder that now holds another id is a new module, so like a Load it starts from
             // nothing and its approval reads as a Load's.
             if newID != id { await core.forget(newID) }
-            let outcome = await core.ask(module, kind: newID == id ? .reload : .load)
+            let outcome = await core.ask(module.entry, kind: newID == id ? .reload : .load)
             if case .failure(let refusal) = place(of: old, in: store) { return refusal }
             if let refusal = takenElsewhere(newID, replacing: id, in: store) { return refusal }
             switch outcome {
@@ -283,13 +315,16 @@ package final class ModuleHub {
                 setProblem(id, .moreNotAllowed)
                 return .moreNotAllowed
             case .cancelled:
-                // Bifrost took the approval away, as Developer mode going off does, which isn't
-                // the user denying anything, so the module keeps its old version and its row
-                // says nothing about it.
-                return .moreNotAllowed
+                // Bifrost called off the ask, shown or not, as Developer mode going off does,
+                // which isn't the user denying anything, so the module keeps its old version and
+                // its row says nothing about it.
+                return .cancelled
             }
         }
         guard case .success(let index) = place(of: old, in: store) else { return .folderGone }
+        // The switch belongs to the folder's row, so the new read keeps it as it is now, even
+        // when the folder holds another id, which then stays off real data as well.
+        module.sampleData = store.modules[index].sampleData
         var modules = store.modules
         modules[index] = module
         save(modules, in: store)
@@ -300,22 +335,34 @@ package final class ModuleHub {
             forgetLater(id)
             if let session = sessions[newID] { startIfIdle(session) }
         } else if let session = sessions[id] {
-            // A panel the manifest no longer names has nothing to draw, so it closes.
-            let names = Set(module.manifest.panels.map(\.id))
-            let dropped = session.open.filter { panel in
-                guard case .module(_, let name) = panel else { return true }
-                return !names.contains(name)
-            }
-            end(session)
-            for panel in dropped.sorted() { self.close(panel) }
-            start(session)
+            startAgain(session, as: module.entry)
         }
         return nil
     }
 
-    // Takes the module off the list, stops it, closes its panels and forgets everything Bifrost
-    // kept for it: its grants, settings, storage and jobs, so loading the id again asks again.
+    // The Reload on an installed module's notice: the run ends and the module starts afresh from
+    // its files, which the start checks against its record again. A dev module's Reload reads its
+    // folder again instead (reload).
+    package func restart(_ id: String) {
+        guard let module = entry(id), !module.isDev, let session = sessions[id] else { return }
+        end(session)
+        start(session)
+    }
+
+    // Takes the module off its list, stops it, closes its panels and forgets everything Bifrost
+    // kept for it: its grants, settings, storage and jobs, so loading or installing the id again
+    // asks again. An installed module's record and version folders go as well, and
+    // InstalledModules does its forget once installed.json no longer names it, so it's forgotten
+    // once. Its Remove does nothing while a new record of the module is still saving, and then
+    // nothing closes here either. Either kind's problem goes with it, so the row of a module
+    // installed again doesn't still say its files changed.
     package func remove(_ id: String) {
+        if let installed, installed.entry(id) != nil {
+            guard installed.remove(id) else { return }
+            setProblem(id, nil)
+            if let session = sessions[id] { closeAll(session) }
+            return
+        }
         guard let store, store.modules.contains(where: { $0.manifest.id == id }) else { return }
         save(store.modules.filter { $0.manifest.id != id }, in: store)
         setProblem(id, nil)
@@ -324,17 +371,38 @@ package final class ModuleHub {
         forgetLater(id)
     }
 
+    // Settings' Use sample data switch on a dev module's row. A run of the module that's open
+    // starts afresh, so its calls go to its sample-data.json or back to Bifrost's services from
+    // the next run on, and the switch is kept with the module in dev-modules.json. Switching
+    // asks nothing either way: sample mode reaches nothing real, and the real mode keeps the
+    // grants the user gave it. A problem with the sample file goes, as a start in the new mode
+    // says what's wrong again, if anything is. Only a dev module the list shows has the switch.
+    package func setSampleData(_ on: Bool, for id: String) {
+        guard let store, devModules.contains(where: { $0.id == id }),
+            let index = store.modules.firstIndex(where: { $0.manifest.id == id }),
+            store.modules[index].sampleData != on
+        else { return }
+        var modules = store.modules
+        modules[index].sampleData = on
+        save(modules, in: store)
+        if case .sampleData? = problems[id] { setProblem(id, nil) }
+        refreshList()
+        if let session = sessions[id], let module = entry(id) { startAgain(session, as: module) }
+    }
+
     // Opens every panel the module's manifest names.
     package func openPanels(of id: String) {
-        guard let module = listed(id) else { return }
+        guard let module = entry(id) else { return }
         for panel in module.manifest.panels { self.open(.module(id: id, panel: panel.id)) }
     }
 
-    // Turning Developer mode off stops every module, ends its jobs, answers every approval in
-    // Heimdall's panel No, a Load's included, takes any Discuss request off it and closes the
-    // modules' panels, but keeps the list, so the modules come back when it's turned on again
-    // (user decision, 2026-11-30). The first call, as the settings open, only says what it is,
-    // so a panel restored while it's off stays open and says the module isn't loaded.
+    // Turning Developer mode off stops every dev module, ends its jobs, takes its approvals and
+    // every Load's off Heimdall's panel unanswered, which cancels a Load or a Reload, takes its
+    // Discuss request off it and closes its panels and those of ids on neither list, but keeps
+    // the list, so the modules come back when it's turned on again (user decision, 2026-11-30).
+    // Installed modules run on, and an install's or an update's approval stays (user decision,
+    // 2026-12-07). The first call, as the settings open, only says what it is, so a panel
+    // restored while it's off stays open and says the module isn't loaded.
     package func setDeveloperMode(_ on: Bool) {
         let was = developerOn
         guard on != was else { return }
@@ -345,8 +413,8 @@ package final class ModuleHub {
             for session in all { startIfIdle(session) }
             Task { await checkFolders() }
         } else if was == true {
-            for session in all { closeAll(session) }
-            core?.desk.clear()
+            for session in all where entry(session.id) == nil { closeAll(session) }
+            core?.desk.clear(modules: Set(store?.modules.map(\.manifest.id) ?? []))
         }
     }
 
@@ -357,6 +425,7 @@ package final class ModuleHub {
         core?.stopAll()
         stopped = true
         for session in sessions.values { halt(session) }
+        updateWatch()
     }
 
     // MARK: Heimdall
@@ -377,15 +446,35 @@ package final class ModuleHub {
 
     // The badge of a listed module.
     package func tier(of id: String) -> ModuleTier? {
-        listed(id)?.manifest.tier
+        entry(id)?.manifest.tier
     }
 
-    // True while a press of the module's DiscussButton can open anything: the module is listed
-    // and runs with no notice, and the user hasn't removed its discuss grant. The panel draws the
-    // button off otherwise, and redraws it when any of these change.
+    // The version an installed module's waiting update offers, which puts Update in its title
+    // bar, or nil while none waits. A version that asks for permissions the user hasn't allowed
+    // still waits after Not now, so Update stays until they review it, and so does one whose
+    // update failed for a reason that says nothing against it, or that a running check hasn't
+    // answered for yet. It reads the observed list and update states, so a title bar follows
+    // each check.
+    package func updateAvailable(_ id: String) -> String? {
+        guard let installed, installed.entry(id) != nil else { return nil }
+        return installed.updates[id]?.offeredVersion
+    }
+
+    // A press of Update in the title bar runs the update as Settings' Update to… does, so
+    // Heimdall's panel shows the new version and what's new before anything changes.
+    package func reviewUpdate(_ id: String) {
+        guard let installed, updateAvailable(id) != nil else { return }
+        Task { _ = await installed.update(id) }
+    }
+
+    // True while a press of the module's DiscussButton can open anything: the module is listed,
+    // isn't in sample mode and runs with no notice, and the user hasn't removed its discuss grant.
+    // A press in sample mode would start a real session, and nothing in sample mode reaches
+    // anything real. The panel draws the button off otherwise, and redraws it when any of these
+    // change.
     package func canDiscuss(_ id: String) -> Bool {
-        guard canStart, let core, let module = listed(id), let session = sessions[id],
-            session.notice == nil, session.runtime != nil
+        guard let core, let module = entry(id), !module.sampleData, canStart(module),
+            let session = sessions[id], session.notice == nil, session.runtime != nil
         else { return false }
         return core.record(id).grants.has(.discuss, in: module.manifest)
     }
@@ -394,22 +483,29 @@ package final class ModuleHub {
     // module, and the core reads the grant again in the same turn as it hands the request to the
     // desk, which refuses it while anything else shows.
     package func discuss(_ request: DiscussRequest, from id: String) {
-        guard canDiscuss(id), let module = listed(id) else { return }
+        guard canDiscuss(id), let module = entry(id) else { return }
         core?.discussFromButton(request, module: module)
     }
 
     // MARK: The panels
 
-    // A body of the panel exists now. The module starts with its first panel.
+    // A body of the panel exists now. The module starts with its first panel, and a module that
+    // runs already hears the new list of its open panels.
     package func panelOpened(_ panel: PanelID) {
         guard case .module(let id, _) = panel else { return }
         let session = sessions[id] ?? makeSession(id)
-        session.open.insert(panel)
+        if session.open.insert(panel).inserted { tellPanels(session) }
         startIfIdle(session)
     }
 
-    // The panel's body is gone. The module stops with its last panel.
+    // The panel's body is gone. The module stops with its last panel, and hears the smaller list
+    // while it has others. A closed panel can't have the focus, so a panel that opens again and
+    // takes it tells the module again.
     package func panelClosed(_ panel: PanelID) {
+        if focusedPanel == panel {
+            forgetFocus()
+            focusedPanel = nil
+        }
         guard case .module(let id, _) = panel, let session = sessions[id],
             session.open.remove(panel) != nil
         else { return }
@@ -418,7 +514,67 @@ package final class ModuleHub {
             end(session)
             sessions[id] = nil
         } else {
+            tellPanels(session)
             updateScreen(session)
+        }
+    }
+
+    // The focused frame or tab changed, to the panel or to nil for none. A module hears focus
+    // with the panel's id when one of its panels gets it, the same panel again says nothing, and
+    // nothing goes while the window isn't key, as windowKey sends it once the window is.
+    package func panelFocused(_ panel: PanelID?) {
+        guard panel != focusedPanel else { return }
+        forgetFocus()
+        focusedPanel = panel
+        if windowIsKey { tellFocus() }
+    }
+
+    // The main window became key or stopped being key. Becoming key with a module panel focused
+    // tells that module again, as the user has come back to it.
+    package func windowKey(_ key: Bool) {
+        guard key != windowIsKey else { return }
+        windowIsKey = key
+        if key { tellFocus() }
+    }
+
+    // Takes back a focus the module of the focused panel hasn't heard yet, as the focus is
+    // about to change or go.
+    private func forgetFocus() {
+        guard case .module(let id, _) = focusedPanel else { return }
+        sessions[id]?.runtime?.clearFocus()
+    }
+
+    // Sends focus to the module of the focused panel, only while it runs with no notice.
+    private func tellFocus() {
+        guard case .module(let id, _) = focusedPanel, let session = sessions[id],
+            session.notice == nil, let runtime = session.runtime, let module = entry(id),
+            let name = focusedName(of: session, in: module.manifest)
+        else { return }
+        _ = runtime.focus(name)
+    }
+
+    // The name of the focused panel when it's one of the module's open panels that its manifest
+    // names, the same as its panels list, and the window is key. A run that starts gets it
+    // straight after its panels list, so it hears the focus from the start.
+    func focusedName(of session: ModuleSession, in manifest: ModuleManifest) -> String? {
+        guard windowIsKey, case .module(let id, let name) = focusedPanel, id == session.id,
+            openPanelIDs(of: session, in: manifest).contains(name)
+        else { return nil }
+        return name
+    }
+
+    // Hands the module's runtime the new list of its open panels. A runtime that's ended keeps
+    // it unsent, and a start that hasn't made its runtime yet reads the list as it makes it.
+    private func tellPanels(_ session: ModuleSession) {
+        guard let runtime = session.runtime, let module = entry(session.id) else { return }
+        runtime.setPanels(openPanelIDs(of: session, in: module.manifest))
+    }
+
+    // The ids of the module's open panels that its manifest names, in the manifest's order, as
+    // the panels signal gives them. A minimised panel still has its body, so it counts.
+    func openPanelIDs(of session: ModuleSession, in manifest: ModuleManifest) -> [String] {
+        manifest.panels.map(\.id).filter {
+            session.open.contains(.module(id: session.id, panel: $0))
         }
     }
 
@@ -448,12 +604,13 @@ package final class ModuleHub {
         for session in sessions.values { updateScreen(session) }
     }
 
-    // What the module's panels say across the top, or nil while it runs as it should, and while
-    // the list or Developer mode isn't known yet.
+    // What the module's panels say across the top, or nil while it runs as it should. A panel of
+    // an id on neither list says so once both lists have opened and Developer mode is known, as
+    // until then either could still bring the module.
     package func notice(of id: String) -> ModuleNotice? {
-        guard storeOpen, developerOn != nil else { return nil }
-        guard listed(id) != nil else { return .notLoaded }
-        return sessions[id]?.notice
+        if entry(id) != nil { return sessions[id]?.notice }
+        guard storeOpen, installedOpen, developerOn != nil else { return nil }
+        return .notLoaded
     }
 
     // The tree the module's panels draw, while one of them is open.
@@ -479,29 +636,100 @@ package final class ModuleHub {
         return runtime.send(event)
     }
 
-    // A press of a notice's button.
+    // A press of a notice's button. Reload reads a dev module's folder again and starts an
+    // installed module afresh from its files.
     func act(_ action: NoticeAction, on id: String) {
         switch action {
-        case .resume: resume(id)
-        case .reload: Task { _ = await reload(id) }
+        case .resume:
+            resume(id)
+        case .reload:
+            if entry(id)?.isDev == false {
+                restart(id)
+            } else {
+                Task { _ = await reload(id) }
+            }
         }
     }
 
-    // MARK: Starting and stopping
+    // MARK: Reloading after a change
 
-    private var canStart: Bool {
-        !stopped && isAvailable && developerOn == true && developerMode()
+    // Watches the folders of the dev modules the list shows, which is none while Developer mode
+    // is off or once Bifrost is quitting, and drops the wait of any module that's left the list.
+    // It runs whenever the list or Developer mode changes, and only sets the watch again when the
+    // folders do. Installed modules are never watched, as their files shouldn't change at all.
+    private func updateWatch() {
+        let ids = stopped ? [] : Set(devModules.map(\.id))
+        for (id, timer) in reloadTimers where !ids.contains(id) {
+            timer.cancel()
+            reloadTimers[id] = nil
+        }
+        guard let watcher else { return }
+        let folders = stopped ? [] : Set(devModules.map(\.folder))
+        guard folders != watchedFolders else { return }
+        watchedFolders = folders
+        if folders.isEmpty {
+            watcher.stop()
+        } else {
+            watcher.watch(folders, names: Self.watchedNames) { [weak self] folder, name in
+                self?.filesChanged(in: folder, name: name)
+            }
+        }
     }
 
-    private func listed(_ id: String) -> DevModule? {
-        devModules.first { $0.manifest.id == id }
+    // A watched file changed. Each dev module from that folder reloads once its files have been
+    // quiet for reloadDebounce, so a build that writes several files reloads once, after the
+    // last. sample-data.json only matters to a module in sample mode, so a change to that file
+    // alone reloads nothing else, and a sample module's reload reads the new file as it starts.
+    private func filesChanged(in folder: String, name: String) {
+        guard !stopped, developerOn == true else { return }
+        for module in devModules where module.folder == folder {
+            if name == SampleData.fileName, !module.sampleData { continue }
+            let id = module.id
+            let timer = reloadTimers[id] ?? Debouncer(clock: clock)
+            reloadTimers[id] = timer
+            timer.schedule(after: limits.reloadDebounce) { [weak self] in
+                await self?.reloadAfterChange(id)
+            }
+        }
     }
 
-    // True while the run the ticket names is the module's current one and may still act: the
-    // module's listed, Developer mode's on and Bifrost isn't quitting. A run's calls ask it.
-    private func isCurrent(_ session: ModuleSession, ticket: Int) -> Bool {
-        canStart && sessions[session.id] === session && session.ticket == ticket
-            && listed(session.id) != nil
+    // Reloads the module as a Reload would and says so in the Event log. A change while that
+    // reload still reads the folder or waits for an Allow doesn't start a second one beside it:
+    // the reload goes round once more when it ends, so it always finishes on the newest files. A
+    // refusal shows on the row and in the panels of a module that isn't running, and a change
+    // the watcher missed still gets the "code changed" notice at the next start.
+    private func reloadAfterChange(_ id: String) async {
+        guard isWatched(id) else { return }
+        guard !reloadingAfterChange.contains(id) else {
+            changedAgain.insert(id)
+            return
+        }
+        reloadingAfterChange.insert(id)
+        repeat {
+            changedAgain.remove(id)
+            if await reload(id) == nil { log("\(id): Reloaded after its files changed.") }
+        } while changedAgain.contains(id) && isWatched(id)
+        reloadingAfterChange.remove(id)
+        changedAgain.remove(id)
+    }
+
+    // True while the module is a dev module the list shows and Bifrost isn't quitting.
+    private func isWatched(_ id: String) -> Bool {
+        !stopped && developerOn == true && devModules.contains { $0.id == id }
+    }
+
+    // MARK: The lists
+
+    // The listed module with the id, or nil.
+    package func entry(_ id: String) -> ModuleEntry? {
+        installed?.entry(id) ?? devModules.first { $0.id == id }
+    }
+
+    // True when dev-modules.json holds a module with the id, whether Developer mode is on or
+    // off, so an install can't take an id a dev module already has and lose it its grants and
+    // storage.
+    package func isSaved(_ id: String) -> Bool {
+        store?.modules.contains { $0.manifest.id == id } ?? false
     }
 
     // Where the module still sits in the list, as the same id from the same folder, or why a
@@ -517,15 +745,41 @@ package final class ModuleHub {
         return .failure(taken ? .duplicate(id) : .folderGone)
     }
 
-    // A Reload whose folder now holds an id that another listed module has is refused.
+    // A Reload whose folder now holds an id that another dev module or an installed one has is
+    // refused.
     private func takenElsewhere(_ newID: String, replacing id: String, in store: DevModuleStore)
         -> LoadRefusal?
     {
-        guard newID != id, store.modules.contains(where: { $0.manifest.id == newID }) else {
-            return nil
-        }
+        guard newID != id, isTaken(newID, in: store) else { return nil }
         refused(id, .duplicate(newID))
         return .duplicate(newID)
+    }
+
+    // A refused Reload shows in the panels of a module that isn't running. One that runs keeps
+    // running, and Settings shows the problem.
+    private func refused(_ id: String, _ refusal: LoadRefusal) {
+        setProblem(id, refusal)
+        guard let session = sessions[id], session.run == nil, !session.open.isEmpty else { return }
+        session.notice = .of(refusal)
+    }
+
+    // True when a saved dev module has the id, whether Developer mode is on or off, or installed
+    // claims it: installed, or with an install, update or going back under way, even one whose
+    // record is still saving and that the list doesn't show yet, or a Remove that hasn't finished.
+    private func isTaken(_ id: String, in store: DevModuleStore) -> Bool {
+        store.modules.contains { $0.manifest.id == id } || installed?.claims(id) == true
+    }
+
+    // The folders Discuss refuses besides module data, whatever Developer mode is: every saved
+    // dev module's, and the folder each folder install came from, as its author wrote that too.
+    // An installed module's own copy sits under Modules, which Discuss refuses already.
+    private func listedFolders() -> [String] {
+        let sources: [String] =
+            installed?.modules.compactMap { module in
+                guard case .folder(let path) = module.source else { return nil }
+                return path
+            } ?? []
+        return (store?.modules.map(\.folder) ?? []) + sources
     }
 
     // Forgets a module that's left the list. The forget starts now, so a Load straight after
@@ -541,12 +795,13 @@ package final class ModuleHub {
     }
 
     private func refreshList() {
-        let modules = isAvailable && developerOn == true ? store?.modules ?? [] : []
-        if modules != devModules { devModules = modules }
+        let listed = isAvailable && developerOn == true ? store?.modules.map(\.entry) ?? [] : []
+        if listed != devModules { devModules = listed }
+        updateWatch()
     }
 
     // Writes the module's problem and counts the write (checkFolders).
-    private func setProblem(_ id: String, _ refusal: LoadRefusal?) {
+    func setProblem(_ id: String, _ refusal: LoadRefusal?) {
         problems[id] = refusal
         problemWrites[id, default: 0] += 1
     }
@@ -581,192 +836,42 @@ package final class ModuleHub {
         return self.store ?? store
     }
 
-    // Starts a module whose panel is open and that hasn't run or tried to since its first panel
-    // opened or Developer mode came on. One that ended keeps its notice until Resume or Reload.
-    private func startIfIdle(_ session: ModuleSession) {
-        guard !session.open.isEmpty, session.run == nil, session.runtime == nil,
-            session.notice == nil
-        else { return }
-        start(session)
+    // installed.json has opened, so any panel that waited for its installed module starts it.
+    private func installedOpened() {
+        guard !installedOpen else { return }
+        installedOpen = true
+        for session in sessions.values.sorted(by: { $0.id < $1.id }) { startIfIdle(session) }
     }
 
-    // Reads module.js off the main actor, then runs it, unless something stopped the start
-    // meanwhile.
-    private func start(_ session: ModuleSession) {
-        guard canStart, sessions[session.id] === session, session.run == nil,
-            let hostPath = config.hostPath, let module = listed(session.id)
-        else { return }
-        session.ticket += 1
-        let ticket = session.ticket
-        let limits = config.limits
-        session.run = Task { [weak self] in
-            let code = await DevFolder.code(of: module, limits: limits)
-            await self?.launch(
-                session, ticket: ticket, module: module, code: code, hostPath: hostPath)
-        }
+    // Returns once installed.json has opened, so the ids it holds are known. A build with no
+    // installed modules returns at once.
+    private func openedInstalled() async {
+        guard let installed else { return }
+        await installed.waitForOpen()
+        installedOpened()
     }
 
-    private func launch(
-        _ session: ModuleSession, ticket: Int, module: DevModule,
-        code: Result<ModuleCode, LoadRefusal>, hostPath: String
-    ) async {
-        guard session.ticket == ticket else { return }
-        guard canStart else {
-            session.run = nil
-            return
-        }
-        let runtime: ModuleRuntime
-        switch code {
-        case .failure(let refusal):
-            setProblem(session.id, refusal)
-            session.notice = refusal == .folderGone ? .folderGone : .couldntStart
-            session.run = nil
-            return
-        case .success(let code):
-            setProblem(session.id, nil)
-            runtime = makeRuntime(
-                session, ticket: ticket, module: module, code: code, hostPath: hostPath)
-        }
-        let end = await runtime.run()
-        guard session.ticket == ticket else { return }
-        session.run = nil
-        session.notice = notice(after: end, of: session)
-    }
-
-    // The new run gets its own relay, added before its first attach: it counts its attaches from
-    // 1 again, so batches of the old run must never land on the new tree. The mirror starts empty.
-    // Every line the run logs, the host's stderr included, starts with the module's id, so the
-    // Event log says which module it came from. Its calls go to Heimdall's core while the run is
-    // the module's current one, and an event goes to the host as the user typed it, as handing
-    // that text to the module is what a field is for (user decision, 2026-12-01).
-    private func makeRuntime(
-        _ session: ModuleSession, ticket: Int, module: DevModule, code: ModuleCode,
-        hostPath: String
-    ) -> ModuleRuntime {
-        if let token = session.token { frames.remove(token) }
-        session.mirror.clear()
-        let relay = ScreenRelay(
-            backlog: config.limits.screenBacklog, wake: Self.waker(for: frames))
-        session.token = frames.add(relay, to: session.mirror) { [weak self, weak session] in
-            guard let self, let session else { return }
-            self.redraw(session)
-        }
-        let (id, log) = (module.manifest.id, log)
-        let router: any CallRouter =
-            core?.router(
-                for: module,
-                isOn: { [weak self, weak session] in
-                    guard let self, let session else { return false }
-                    return self.isCurrent(session, ticket: ticket)
-                }) ?? UnavailableCalls()
-        let runtime = ModuleRuntime(
-            manifest: module.manifest, code: code, hostPath: hostPath,
-            environment: config.environment(), limits: config.limits, relay: relay,
-            router: router, clock: clock, log: { log("\(id): \($0)") })
-        session.runtime = runtime
-        session.attached = false
-        session.notice = nil
-        session.lastOverflow = nil
-        updateScreen(session)
-        return runtime
-    }
-
-    // A relay's wake, which asks the frame clock for a frame from the main actor.
-    private static func waker(for frames: FrameClock) -> @Sendable () -> Void {
-        { [weak frames] in
-            let target = frames
-            Task { @MainActor in target?.needFrame() }
-        }
-    }
-
-    // A pause within againSoon of a Resume stops the module until its last panel closes.
-    private func notice(after end: RuntimeEnd, of session: ModuleSession) -> ModuleNotice? {
-        guard case .paused = end else { return ModuleNotice.of(end) }
-        if let resumed = session.lastResume, timeline.now() - resumed < config.limits.againSoon {
-            return .stoppedAgain
-        }
-        return .paused
-    }
-
-    // A refused Reload shows in the panels of a module that isn't running. One that runs keeps
-    // running, and Settings shows the problem.
-    private func refused(_ id: String, _ refusal: LoadRefusal) {
-        setProblem(id, refusal)
-        guard let session = sessions[id], session.run == nil, !session.open.isEmpty else { return }
-        session.notice = refusal == .folderGone ? .folderGone : .couldntStart
-    }
-
-    // Kills the session's host at once, from this thread, and the run's end is ignored when it
-    // comes. The new ticket stops a start that's still reading module.js, and a runtime that's
-    // still spawning kills its host as soon as the spawn's done, so the run task isn't cancelled
-    // as well: the kill is the one way a host ends here.
-    private func halt(_ session: ModuleSession) {
-        session.ticket += 1
-        session.run = nil
-        session.runtime?.kill()
-    }
-
-    // Stops the session, ends its module jobs, running or waiting (user decision, 2026-12-01),
-    // and lets go of its screen and notice, as if no panel had opened yet.
-    private func end(_ session: ModuleSession) {
-        halt(session)
-        core?.jobs.cancel(session.id)
-        session.runtime = nil
-        session.attached = false
-        session.notice = nil
-        session.lastResume = nil
-        if let token = session.token {
-            frames.remove(token)
-            session.token = nil
-        }
-        session.mirror.clear()
-    }
-
-    // Stops the session and closes its panels. The canvas may close each one at once, which
-    // comes back here as panelClosed.
-    private func closeAll(_ session: ModuleSession) {
-        let panels = session.open.sorted()
-        end(session)
-        for panel in panels { self.close(panel) }
-    }
-
-    // Attaches the latest runtime while a panel shows in a window that shows, and detaches it
-    // otherwise.
-    private func updateScreen(_ session: ModuleSession) {
-        guard let runtime = session.runtime else { return }
-        let wanted = windowShown && !session.shown.isEmpty
-        guard wanted != session.attached else { return }
-        session.attached = wanted
-        queueScreen(session, runtime, attach: wanted)
-    }
-
-    // The relay went over its backlog and dropped what it held, so the module draws again from a
-    // new attach's snapshot of the shadow tree. A second overflow within overflowAgain pauses the
-    // module instead, as panels that keep falling behind would only keep drawing it again.
-    private func redraw(_ session: ModuleSession) {
-        guard let runtime = session.runtime, session.attached else { return }
-        let now = timeline.now()
-        if let last = session.lastOverflow, now - last < config.limits.overflowAgain {
-            runtime.pause(.screenBacklog)
-            return
-        }
-        session.lastOverflow = now
-        queueScreen(session, runtime, attach: true)
-    }
-
-    // Attaches and detaches go to the runtime one after another, in the order they're asked for.
-    // An attach resets the mirror to the runtime's snapshot, unless a newer run has taken over by
-    // then.
-    private func queueScreen(_ session: ModuleSession, _ runtime: ModuleRuntime, attach: Bool) {
-        let previous = session.screen
-        session.screen = Task {
-            await previous?.value
-            if attach {
-                let snapshot = await runtime.attach()
-                if session.runtime === runtime { session.mirror.reset(snapshot) }
-            } else {
-                await runtime.detach()
-            }
+    // An install, an update, a going back or a Remove has saved. A new module starts in a panel
+    // that waited for it, and a new version starts afresh and closes the panels its manifest no
+    // longer names. A Remove's panels closed with the hub's remove, so only a run that's still
+    // there, from a Remove that didn't come through it, ends with its panels here. Every change
+    // clears the module's problem, as the files it was about are new or gone, and a start of the
+    // new ones sets it again if they're wrong too.
+    private func installedChanged(_ change: InstalledChange) {
+        switch change {
+        case .added(let id):
+            setProblem(id, nil)
+            if let session = sessions[id] { startIfIdle(session) }
+        case .replaced(let id):
+            setProblem(id, nil)
+            guard let session = sessions[id], let module = entry(id) else { return }
+            startAgain(session, as: module)
+        case .removed(let id):
+            setProblem(id, nil)
+            guard let session = sessions[id], session.run != nil || session.runtime != nil,
+                entry(id) == nil
+            else { return }
+            closeAll(session)
         }
     }
 }

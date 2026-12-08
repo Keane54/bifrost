@@ -1,12 +1,22 @@
 import Foundation
 import Synchronization
 
+// Which redirects a GET follows. refuse ends the request at the first one. within follows a
+// redirect only over HTTPS to one of the hosts, on the standard port, and at most hops of them in
+// a row, so a download can reach a file host without the request going anywhere else. Any other
+// redirect ends the request with the redirect as its answer. The hosts are in lower case.
+package enum RedirectRule: Sendable, Equatable {
+    case refuse
+    case within(hosts: Set<String>, hops: Int)
+}
+
 // One GET or HEAD request with the rules that every network read of Bifrost follows. Each request
 // has its own ephemeral URLSession with no cookies, no cache and no stored credentials, a time
-// limit for the whole request, and a delegate that refuses each redirect, so a header never goes
-// to another address. The read of the body stops one byte over the cap, so a large answer never
-// fills the memory. The helper logs nothing and keeps no error text, because an error text can
-// hold request data. The app uses the ephemeral configuration. A test adds its stub protocol.
+// limit for the whole request, and a delegate that refuses each redirect unless the caller lists
+// where one may go, so a header never goes to an address nobody chose. The read of the body stops
+// one byte over the cap, so a large answer never fills the memory. The helper logs nothing and
+// keeps no error text, because an error text can hold request data. The app uses the ephemeral
+// configuration. A test adds its stub protocol.
 package struct GuardedGet: Sendable {
     // The answer: the status, and the body of at most maxBytes + 1 bytes. body is nil when the
     // read of the body failed after the response came, so the status stays for the caller.
@@ -39,11 +49,13 @@ package struct GuardedGet: Sendable {
         makeConfiguration = configuration
     }
 
-    // nil when no response came: a fetch error, or the time limit before the response.
+    // nil when no response came: a fetch error, or the time limit before the response. The time
+    // limit holds for the whole request, every redirect it follows included.
     package func get(
-        _ url: URL, headers: [String: String], timeout: Duration, maxBytes: Int
+        _ url: URL, headers: [String: String], timeout: Duration, maxBytes: Int,
+        redirects: RedirectRule = .refuse
     ) async -> Answer? {
-        let reader = BodyReader(maxBytes: maxBytes)
+        let reader = BodyReader(maxBytes: maxBytes, redirects: redirects)
         let session = makeSession(timeout: timeout, delegate: reader)
         // The invalidation also releases the delegate.
         defer { session.invalidateAndCancel() }
@@ -77,7 +89,7 @@ extension GuardedGet {
     }
 
     // A session of one request: no cookies, no cache, no stored credentials, the time limit for
-    // the whole request, and a delegate that refuses each redirect.
+    // the whole request, and a delegate that follows redirects only as its rule allows.
     private func makeSession(timeout: Duration, delegate: any URLSessionDelegate) -> URLSession {
         let seconds = timeout / .seconds(1)
         let configuration = makeConfiguration()
@@ -120,7 +132,9 @@ private final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable 
     }
 }
 
-// Takes the answer of one GET as it comes, up to one byte over the cap, and refuses each redirect.
+// Takes the answer of one GET as it comes, up to one byte over the cap, and follows a redirect
+// only as its rule allows.
+//
 // The body used to come through bytes(for:), but that keeps the task suspended at the response
 // until the caller asks for the bytes, while the time limit keeps running. So a caller that got
 // its turn late, as on a busy CI runner, lost a body the server had already sent. Here the task
@@ -132,13 +146,19 @@ private final class BodyReader: NSObject, URLSessionDataDelegate, Sendable {
         var caller: CheckedContinuation<GuardedGet.Answer?, Never>?
         // Set once the task has ended, so a caller that comes after the end still gets it.
         var answer: GuardedGet.Answer??
+        // The redirects followed so far.
+        var hops = 0
     }
 
     private let maxBytes: Int
+    private let redirects: RedirectRule
     private let state = Mutex(State())
 
     // The cap is clamped, so a negative cap acts as 0 and maxBytes + 1 can't overflow.
-    init(maxBytes: Int) { self.maxBytes = min(max(maxBytes, 0), Int.max - 1) }
+    init(maxBytes: Int, redirects: RedirectRule) {
+        self.maxBytes = min(max(maxBytes, 0), Int.max - 1)
+        self.redirects = redirects
+    }
 
     // Starts the task, or answers at once when it already ended (a cancel before the start).
     func start(
@@ -192,13 +212,31 @@ private final class BodyReader: NSObject, URLSessionDataDelegate, Sendable {
         finish(answer)
     }
 
-    // The same refusal as RedirectRefusal, in the completion handler form for the same reason.
+    // Follows the redirect when the rule allows it and refuses it otherwise, so the request ends
+    // with the redirect as its answer. The completion handler form is there for the same reason
+    // as in RedirectRefusal.
     func urlSession(
         _ session: URLSession, task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        completionHandler(nil)
+        let follows = state.withLock { s in
+            guard case .within(let hosts, let hops) = redirects, s.hops < hops,
+                let url = request.url, Self.isAllowed(url, hosts: hosts)
+            else { return false }
+            s.hops += 1
+            return true
+        }
+        completionHandler(follows ? request : nil)
+    }
+
+    // HTTPS to one of the hosts on the standard port. A port of its own makes it another server,
+    // even on a host that's listed.
+    private static func isAllowed(_ url: URL, hosts: Set<String>) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host()?.lowercased() else {
+            return false
+        }
+        return hosts.contains(host) && (url.port == nil || url.port == 443)
     }
 
     // Gives the answer to the caller once. The first end counts, so the cancel after a full or

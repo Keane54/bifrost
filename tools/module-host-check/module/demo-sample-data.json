@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "storage": { "count": 3 },
+  "calls": {
+    "sessions.list": [
+      {
+        "branch": "fix-sign-in",
+        "folder": "/Users/example/projects/website",
+        "name": "Fix the sign-in page",
+        "state": "working"
+      },
+      {
+        "branch": "tidy-styles",
+        "folder": "/Users/example/projects/website",
+        "name": "Tidy the styles",
+        "state": "needs-you"
+      },
+      {
+        "branch": null,
+        "folder": "/Users/example/notes",
+        "name": "Draft the release notes",
+        "state": "idle"
+      }
+    ],
+    "usage.get": {
+      "fiveHour": { "resetsAt": 1765112400000, "usedPercent": 42 },
+      "sevenDay": { "resetsAt": 1765584000000, "usedPercent": 18 },
+      "source": "account",
+      "updatedAt": 1765101600000
+    },
+    "serviceStatus.get": [
+      {
+        "checkedAt": 1765101600000,
+        "id": "ai-model",
+        "incidents": [],
+        "level": "none",
+        "name": "AI model",
+        "since": 1764950400000
+      },
+      {
+        "checkedAt": 1765101600000,
+        "id": "code-host",
+        "incidents": [
+          {
+            "impact": "minor",
+            "name": "Slow pushes for some repositories",
+            "startedAt": 1765098000000,
+            "status": "investigating"
+          }
+        ],
+        "level": "minor",
+        "name": "Code hosting",
+        "since": 1765098000000
+      }
+    ],
+    "llm.job": {
+      "text": "This is the sample answer to a text job, so the panel shows how one looks.",
+      "json": { "summary": "A sample answer to a JSON job.", "items": ["one", "two", "three"] }
+    }
+  }
+}

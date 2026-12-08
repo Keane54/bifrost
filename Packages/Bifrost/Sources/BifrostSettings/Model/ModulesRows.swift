@@ -1,5 +1,5 @@
-// The texts of Settings > Modules, as the user approved them with the mockups on 2026-11-30 and
-// 2026-12-01, and the short form of a module's folder that its row shows.
+// The texts of Settings > Modules, as the user approved them with the mockups on 2026-11-30,
+// 2026-12-01 and 2026-12-07, and the short form of a module's folder that its row shows.
 
 package enum ModulesRows {
     package static let developerModeHint =
@@ -25,6 +25,49 @@ package enum ModulesRows {
     package static let noHostHint =
         "This build has no module host. Run scripts/build-module-host.sh, then open Bifrost Dev "
         + "again."
+
+    // The installed modules, which show with the module host whether Developer mode is on or
+    // off. The folder picker of Install from folder… is the system's own panel, so only its
+    // message and its button are Bifrost's.
+    package static let installedHint =
+        "Each module runs in its own sandbox and only gets what you allow."
+    package static let installFromGitHubButton = "Install from GitHub…"
+    package static let installFromFolderButton = "Install from folder…"
+    package static let checkForUpdatesButton = "Check for updates"
+    package static let installedEmpty = "No modules installed yet."
+    package static let reviewButton = "Review…"
+    package static let checking = "Checking for updates…"
+    package static let upToDate = "Up to date."
+    package static let installPickerMessage =
+        "Choose the folder that holds bifrost-module.json and module.js. Bifrost installs its own "
+        + "copy of both."
+    package static let installPickerButton = "Install"
+
+    // A dev module's switch for its sample data, and the hint under it.
+    package static let sampleDataLabel = "Use sample data"
+    package static let sampleDataHint =
+        "Answers this module's calls from sample-data.json in its folder, so it never reaches "
+        + "your real data."
+
+    // An installed module's version and where it came from, under its name.
+    package static func detail(version: String, source: String) -> String {
+        "\(version) · \(source)"
+    }
+
+    package static func updateButton(_ version: String) -> String {
+        "Update to \(version)…"
+    }
+
+    package static func goBackButton(_ version: String) -> String {
+        "Go back to \(version)"
+    }
+
+    // The row's line once the user said Not now to a version that asks for permissions they
+    // haven't allowed: the version on offer, how many it asks for, and the one that stays.
+    package static func needsAllow(version: String, count: Int, current: String) -> String {
+        let more = count == 1 ? "1 more permission" : "\(count) more permissions"
+        return "\(version) asks for \(more). \(current) will remain active until you approve."
+    }
 
     // The daily caps the field takes, the same range a manifest can suggest.
     package static let dailyCaps = 1...500

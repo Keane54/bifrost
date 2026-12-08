@@ -2,6 +2,6 @@
   "framework": 1,
   "id": "host-check",
   "name": "Host check",
-  "panels": [{ "id": "main", "title": "Host check" }],
+  "panels": [{ "id": "main", "title": "Host check", "icon": "check" }],
   "version": "0.1.0"
 }

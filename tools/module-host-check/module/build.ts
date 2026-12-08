@@ -1,9 +1,12 @@
 // Bundles the test module into dist/module.js and the demo module into dist-demo/module.js, each
 // one script that the host runs as it is: an IIFE for ES2022 with React's production build inside,
 // and nothing it would need to load later. Each gets its manifest beside it as
-// bifrost-module.json, so dist/ and dist-demo/ are module folders Bifrost can load.
+// bifrost-module.json with the SHA-256 of that module.js added as codeSha256, so dist/ and
+// dist-demo/ are module folders Bifrost can load, and install. The demo also gets its sample data
+// as sample-data.json, so Use sample data has an answer for every call it makes.
 // Run: node build.ts
-import { copyFileSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { build } from 'esbuild'
@@ -33,6 +36,7 @@ const modules = [
     options: optionsFor('src/demo.tsx', 'dist-demo'),
     folder: 'dist-demo',
     manifest: 'demo-module.json',
+    sampleData: 'demo-sample-data.json',
   },
 ]
 
@@ -45,7 +49,13 @@ if (import.meta.main) {
   for (const module of modules) {
     await build(module.options)
     const folder = join(import.meta.dirname, module.folder)
-    copyFileSync(join(import.meta.dirname, module.manifest), join(folder, 'bifrost-module.json'))
-    console.log(`${module.folder}/module.js: ${statSync(join(folder, 'module.js')).size} bytes`)
+    const code = readFileSync(join(folder, 'module.js'))
+    const manifest = JSON.parse(readFileSync(join(import.meta.dirname, module.manifest), 'utf8'))
+    manifest.codeSha256 = createHash('sha256').update(code).digest('hex')
+    writeFileSync(join(folder, 'bifrost-module.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+    if (module.sampleData) {
+      copyFileSync(join(import.meta.dirname, module.sampleData), join(folder, 'sample-data.json'))
+    }
+    console.log(`${module.folder}/module.js: ${code.length} bytes`)
   }
 }

@@ -240,8 +240,6 @@ final class FrameView: NSView {
         titleBar.menuButton.action = #selector(menuClicked)
         titleBar.minimiseButton.action = #selector(minimiseClicked)
         titleBar.closeButton.action = #selector(closeClicked)
-        titleBar.actionButton.target = self
-        titleBar.actionButton.action = #selector(actionClicked)
         addGestureRecognizer(FocusPress { [weak self] in self?.focus() })
 
         titleBar.apply(metrics: metrics, transparency: transparency)
@@ -260,11 +258,11 @@ final class FrameView: NSView {
     // MARK: - State
 
     // Show the frame of the layout. The canvas sets the rect. suffixes gives the dim text after
-    // the title of a panel, and badges and actions the badges and the action that show after the
+    // the title of a panel, and badges and actions the badges and the actions that show after the
     // title of the active panel.
     func update(
         _ frame: LayoutFrame, titles: [PanelID: String], suffixes: [PanelID: String] = [:],
-        badges: [PanelID: [String]] = [:], actions: [PanelID: ActionLabel] = [:], top: Bool,
+        badges: [PanelID: [String]] = [:], actions: [PanelID: [ActionLabel]] = [:], top: Bool,
         animated: Bool
     ) {
         if isHidden != frame.minimised { isHidden = frame.minimised }
@@ -669,8 +667,6 @@ final class FrameView: NSView {
     @objc private func minimiseClicked() { canvas?.model.apply(.minimise(id)) }
 
     @objc private func closeClicked() { canvas?.closeActive(of: id) }
-
-    @objc private func actionClicked() { canvas?.performAction(of: id) }
 
     // MARK: - Accessibility: a group with the title of the active panel
 

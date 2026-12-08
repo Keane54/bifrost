@@ -143,6 +143,9 @@ enum TestActionDriver {
             return "the Setup dialog is open"
         case .releaseNotes:
             return "the release notes dialog is open"
+        case .installModule:
+            // Settings opens the install dialog, not an action, so the port does not answer it.
+            return "the install dialog is open"
         case nil:
             return nil
         }
@@ -156,6 +159,7 @@ enum TestActionDriver {
         case .newSession(let shown): shown === model
         case .setup(let shown): shown === model
         case .releaseNotes(let shown): shown === model
+        case .installModule(let shown): shown === model
         case nil: false
         }
     }

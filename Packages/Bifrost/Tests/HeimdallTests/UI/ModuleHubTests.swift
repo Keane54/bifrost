@@ -25,7 +25,10 @@ final class HubCalls {
 // One hub on a fake host, with Heimdall's core on fake links and a fake CLI for module jobs. The
 // hub hears Developer mode at once, as the shell tells it when the settings open, unless a test
 // asks for a hub that hasn't heard yet (told: false). host: false makes a hub with no host and no
-// core, as a build without one has. A sleeping CLI holds every job until it's killed.
+// core, as a build without one has. A sleeping CLI holds every job until it's killed. installs
+// gives the hub installed modules on its core, with a code host that only answers what a test
+// scripts (ModuleHubInstalledTests), and watcher gives it a folder watcher, which the tests of
+// the reload after a change pass a fake for (ModuleHubWatchTests).
 @MainActor
 struct HubRig {
     let folder: TemporaryFolder
@@ -36,11 +39,13 @@ struct HubRig {
     let links: LinkCalls
     let claude: FakeJobClaude
     let log: Recorder<String>
+    let installed: InstalledModules?
     let hub: ModuleHub
 
     init(
         afterCode: String = "", developerMode: Bool = true, told: Bool = true, host: Bool = true,
-        limits: ModuleLimits = .standard, sleepingCLI: Bool = false
+        limits: ModuleLimits = .standard, sleepingCLI: Bool = false, installs: Bool = false,
+        watcher: (any FolderWatching)? = nil
     ) throws {
         let folder = try TemporaryFolder()
         let fake = try FakeModuleHost(in: folder, afterCode: afterCode)
@@ -52,14 +57,15 @@ struct HubRig {
         links.claude = claude.runner
         let log = Recorder<String>()
         calls.developerMode = developerMode
-        let core =
-            host
-            ? HeimdallCore(
-                supportFolder: Self.support(of: folder), jobsRoot: Self.jobsRoot(of: folder),
-                links: links.links, clock: clock, log: { log.record($0) }) : nil
+        let core = host ? Self.makeCore(folder: folder, clock: clock, links: links, log: log) : nil
+        let installed =
+            installs
+            ? core.map { Self.makeInstalled(folder: folder, core: $0, clock: clock, log: log) }
+            : nil
         hub = Self.makeHub(
             fake: fake, folder: folder, clock: clock, ticker: ticker, calls: calls, log: log,
-            told: told, host: host, limits: limits, core: core)
+            told: told, host: host, limits: limits, core: core, installed: installed,
+            watcher: watcher)
         self.folder = folder
         self.fake = fake
         self.clock = clock
@@ -68,12 +74,32 @@ struct HubRig {
         self.links = links
         self.claude = claude
         self.log = log
+        self.installed = installed
+    }
+
+    private static func makeCore(
+        folder: TemporaryFolder, clock: ManualClock, links: LinkCalls, log: Recorder<String>
+    ) -> HeimdallCore {
+        HeimdallCore(
+            supportFolder: support(of: folder), jobsRoot: jobsRoot(of: folder),
+            links: links.links, clock: clock, log: { log.record($0) })
+    }
+
+    private static func makeInstalled(
+        folder: TemporaryFolder, core: HeimdallCore, clock: ManualClock, log: Recorder<String>
+    ) -> InstalledModules {
+        InstalledModules(
+            support: support(of: folder),
+            installer: ModuleInstaller(
+                host: FakeCodeHost(), limits: .standard, moduleLimits: .standard),
+            core: core, limits: .standard, clock: clock, log: { log.record($0) })
     }
 
     private static func makeHub(
         fake: FakeModuleHost, folder: TemporaryFolder, clock: ManualClock, ticker: ManualTicker,
         calls: HubCalls, log: Recorder<String>, told: Bool = true, host: Bool = true,
-        limits: ModuleLimits = .standard, core: HeimdallCore? = nil
+        limits: ModuleLimits = .standard, core: HeimdallCore? = nil,
+        installed: InstalledModules? = nil, watcher: (any FolderWatching)? = nil
     ) -> ModuleHub {
         let config = ModuleHubConfig(
             hostPath: host ? fake.path : nil, storeFolder: support(of: folder), limits: limits,
@@ -81,7 +107,8 @@ struct HubRig {
         let hub = ModuleHub(
             config: config, developerMode: { calls.developerMode },
             open: { calls.opened.append($0) }, close: { calls.closed.append($0) }, clock: clock,
-            ticker: ticker, log: { log.record($0) }, core: core)
+            ticker: ticker, log: { log.record($0) }, core: core, installed: installed,
+            watcher: watcher)
         if told { hub.setDeveloperMode(calls.developerMode) }
         return hub
     }
@@ -99,12 +126,18 @@ struct HubRig {
         get throws { try #require(hub.core) }
     }
 
-    // A second hub on the same fake and store, as Bifrost would make at its next launch. It has
-    // its own ticker and no core, and the test stops it.
-    func anotherHub(told: Bool = true) -> ModuleHub {
-        Self.makeHub(
+    // A second hub on the same fake and stores, as Bifrost would make at its next launch. It has
+    // its own ticker, and no core unless it installs, when it gets a core and installed modules
+    // of its own on the same support folder. The test stops it.
+    func anotherHub(told: Bool = true, installs: Bool = false) -> ModuleHub {
+        let core =
+            installs ? Self.makeCore(folder: folder, clock: clock, links: links, log: log) : nil
+        return Self.makeHub(
             fake: fake, folder: folder, clock: clock, ticker: ManualTicker(), calls: calls,
-            log: log, told: told)
+            log: log, told: told, core: core,
+            installed: core.map {
+                Self.makeInstalled(folder: folder, core: $0, clock: clock, log: log)
+            })
     }
 
     // True once dev-modules.json holds the module, so a hub opened after this lists it.
@@ -156,8 +189,8 @@ struct HubRig {
             .joined(separator: ",")
         let manifest =
             #"{"framework":1,"id":"\#(id)","name":"Ideas","panels":[\#(list)],"#
-            + #""permissions":[\#(permissions)]}"#
-        try Data(manifest.utf8).write(to: folder.appending(path: DevFolder.manifestName))
+            + #""permissions":[\#(permissions)],"version":"1.0.0"}"#
+        try Data(manifest.utf8).write(to: folder.appending(path: ModuleFolder.manifestName))
     }
 
     // Moves a folder in the test's folder to another name there.
@@ -168,7 +201,7 @@ struct HubRig {
 
     // Rebuilds module.js.
     func writeCode(_ code: String, in folder: URL) throws {
-        try Data(code.utf8).write(to: folder.appending(path: DevFolder.codeName))
+        try Data(code.utf8).write(to: folder.appending(path: ModuleFolder.codeName))
     }
 
     // MARK: What the fake saw
@@ -331,8 +364,17 @@ struct ModuleHubTests {
         ]
         for (end, notice) in cases { #expect(ModuleNotice.of(end) == notice, "\(end)") }
         #expect(ModuleNotice.folderGone.text == LoadRefusal.folderGone.text)
+        #expect(ModuleNotice.filesChanged.text == LoadRefusal.filesChanged.text)
         #expect(ModuleNotice.paused.action == .resume)
-        for notice in [ModuleNotice.stoppedAgain, .notLoaded] { #expect(notice.action == nil) }
+        for notice in [ModuleNotice.stoppedAgain, .notLoaded, .filesChanged] {
+            #expect(notice.action == nil)
+        }
+        // A start whose read was refused: a folder that's gone and an installed module's changed
+        // files have notices of their own, and anything else couldn't start.
+        let refusals: [LoadRefusal] = [.folderGone, .filesChanged, .noCode, .linked, .unreadable]
+        #expect(
+            refusals.map { ModuleNotice.of($0) }
+                == [.folderGone, .filesChanged, .couldntStart, .couldntStart, .couldntStart])
         let reloads: [ModuleNotice] = [
             .crashed, .overMemory, .hung, .codeChanged, .couldntStart, .unsafe, .folderGone,
         ]
@@ -346,7 +388,7 @@ struct ModuleHubTests {
         let rig = try HubRig(afterCode: FakeModuleHost.lines([HubRig.drawLine(text: "hi")]))
         defer { rig.remove() }
         #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
-        #expect(rig.hub.devModules.map(\.manifest.id) == ["ideas"])
+        #expect(rig.hub.modules.map(\.manifest.id) == ["ideas"])
         #expect(!rig.fake.started)
         rig.hub.panelOpened(mainPanel)
         rig.hub.panelShown(mainPanel, true)
@@ -429,7 +471,7 @@ struct ModuleHubTests {
         rig.hub.setDeveloperMode(false)
         rig.hub.panelOpened(mainPanel)
         #expect(rig.hub.notice(of: "ideas") == .notLoaded)
-        #expect(rig.hub.devModules == [])
+        #expect(rig.hub.modules == [])
         // A start decides at once whether to go ahead, so with no run task nothing will spawn.
         for id in ["ideas", "notes"] {
             let session = try #require(rig.hub.sessions[id])
@@ -522,7 +564,7 @@ struct ModuleHubTests {
         defer { rig.remove() }
         let folder = try rig.moduleFolder("ideas", panels: twoPanels, code: "draw()")
         #expect(await rig.hub.load(folder: folder) == nil)
-        let loaded = rig.hub.devModules
+        let loaded = rig.hub.modules
         rig.hub.openPanels(of: "ideas")
         #expect(rig.calls.opened == [mainPanel, sidePanel])
         // The canvas makes a body for each panel it opens.
@@ -535,12 +577,12 @@ struct ModuleHubTests {
         #expect(rig.calls.closed == [mainPanel, sidePanel])
         for panel in rig.calls.closed { rig.hub.panelClosed(panel) }
         #expect(await waitUntil { hostGone(pid) })
-        #expect(rig.hub.devModules == [])
+        #expect(rig.hub.modules == [])
         #expect(rig.hub.notice(of: "ideas") == .notLoaded)
 
         rig.calls.developerMode = true
         rig.hub.setDeveloperMode(true)
-        #expect(rig.hub.devModules == loaded)
+        #expect(rig.hub.modules == loaded)
         #expect(rig.pids.count == 1)
     }
 
@@ -613,7 +655,7 @@ struct ModuleHubTests {
 
         try rig.writeCode("draw()", in: folder)
         #expect(await rig.hub.reload("ideas") == nil)
-        #expect(rig.hub.devModules.first?.sha256 == ModuleCode.sha256(of: Data("draw()".utf8)))
+        #expect(rig.hub.modules.first?.codeSha256 == ModuleCode.sha256(of: Data("draw()".utf8)))
         #expect(await rig.frames { rig.text() == "hi" })
         #expect(rig.hub.notice(of: "ideas") == nil)
         #expect(rig.pids.count == 2)
@@ -671,7 +713,7 @@ struct ModuleHubTests {
 
         try rig.writeManifest(id: "notes", in: folder)
         #expect(await rig.hub.reload("ideas") == nil)
-        #expect(rig.hub.devModules.map(\.manifest.id) == ["notes"])
+        #expect(rig.hub.modules.map(\.manifest.id) == ["notes"])
         #expect(rig.calls.closed == [mainPanel])
         #expect(rig.hub.notice(of: "ideas") == .notLoaded)
         #expect(await waitUntil { hostGone(first) })
@@ -696,7 +738,7 @@ struct ModuleHubTests {
         #expect(await rig.hub.reload("ideas") == .folderGone)
         await rig.hub.checkFolders()
         await rig.hub.waitForWrites()
-        #expect(rig.hub.devModules == [])
+        #expect(rig.hub.modules == [])
         #expect(rig.hub.sessions["ideas"]?.run == nil)
         let modules = HubRig.support(of: rig.folder).appending(path: "Modules")
         #expect(!FileManager.default.fileExists(atPath: modules.path(percentEncoded: false)))
@@ -788,7 +830,7 @@ struct ModuleHubTests {
         defer { next.stopAll() }
         // A Reload waits for the list to open, so the list below is read with it open.
         #expect(await next.reload("absent") == .folderGone)
-        #expect(next.devModules.map(\.manifest.id) == ["plans"])
+        #expect(next.modules.map(\.manifest.id) == ["plans"])
     }
 
     @Test func loadRefusesADuplicateID() async throws {
@@ -797,7 +839,7 @@ struct ModuleHubTests {
         #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "a()")) == nil)
         let copy = try rig.moduleFolder("ideas-copy", code: "b()")
         #expect(await rig.hub.load(folder: copy) == .duplicate("ideas"))
-        #expect(rig.hub.devModules.map(\.folder) == [rig.folder.appending("ideas")])
+        #expect(rig.hub.modules.map(\.folder) == [rig.folder.appending("ideas")])
     }
 
     // MARK: Final review
@@ -898,10 +940,10 @@ struct ModuleHubTests {
         let approval = try #require(approvalShown(core))
         #expect(approval.module == "ideas" && approval.name == "Ideas" && approval.kind == .load)
         #expect(approval.new == [.notify])
-        #expect(hub.devModules == [])
+        #expect(hub.modules == [])
         #expect(answer(core, true))
         #expect(await ended(load) == nil)
-        #expect(hub.devModules.map(\.manifest.id) == ["ideas"])
+        #expect(hub.modules.map(\.manifest.id) == ["ideas"])
         #expect(core.record("ideas").grants.allowed == [.notify])
 
         let notes = try rig.moduleFolder("notes", id: "notes", asks: [.readUsage], code: "b()")
@@ -909,7 +951,7 @@ struct ModuleHubTests {
         #expect(await waitUntil { core.desk.current != nil })
         #expect(answer(core, false))
         #expect(await ended(refused) == .notAllowed)
-        #expect(hub.devModules.map(\.manifest.id) == ["ideas"])
+        #expect(hub.modules.map(\.manifest.id) == ["ideas"])
         #expect(core.record("notes") == ModuleRecord())
     }
 
@@ -929,7 +971,7 @@ struct ModuleHubTests {
             #expect(core.desk.current == nil)
             #expect(await ended(run) == nil)
         }
-        #expect(hub.devModules.map(\.manifest.id) == ["ideas"])
+        #expect(hub.modules.map(\.manifest.id) == ["ideas"])
     }
 
     // R20: the list is checked again once the user answers, so a module that took the id while
@@ -945,7 +987,7 @@ struct ModuleHubTests {
         #expect(await hub.load(folder: quiet) == nil)
         #expect(answer(core, true))
         #expect(await ended(load) == .duplicate("ideas"))
-        #expect(hub.devModules.map(\.folder) == [rig.folder.appending("ideas-copy")])
+        #expect(hub.modules.map(\.folder) == [rig.folder.appending("ideas-copy")])
         #expect(core.record("ideas").grants.allowed == [])
     }
 
@@ -970,7 +1012,7 @@ struct ModuleHubTests {
         #expect(answer(core, false))
         #expect(await ended(denied) == .moreNotAllowed)
         #expect(hub.problem(of: "ideas") == .moreNotAllowed)
-        #expect(hub.devModules.first?.manifest.permissions.map(\.permission) == [.notify])
+        #expect(hub.modules.first?.manifest.permissions.map(\.permission) == [.notify])
         #expect(core.record("ideas").grants.allowed == [.notify])
         #expect(hub.notice(of: "ideas") == nil)
         #expect(rig.pids.count == 1)
@@ -1029,7 +1071,7 @@ struct ModuleHubTests {
         #expect(await waitUntil { core.desk.current != nil })
         #expect(answer(core, true))
         #expect(await ended(load) == nil)
-        let module = try #require(hub.devModules.first)
+        let module = try #require(hub.modules.first)
         let router = core.router(for: module, isOn: { true })
         let get = await router.answer(name: "storage.get", args: .object(["key": .string("k")]))
         #expect(get == .value(.null))
@@ -1201,7 +1243,7 @@ struct ModuleHubTests {
                 permissions: [PermissionRequest(permission: .notify, reason: "To try it.")]),
             folder: rig.folder.appending("gone"), sha256: "")
         core.allow(left.manifest)
-        let seed = core.router(for: left, isOn: { true })
+        let seed = core.router(for: left.entry, isOn: { true })
         let set = await seed.answer(
             name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))
         #expect(set == .value(.null))
@@ -1218,7 +1260,7 @@ struct ModuleHubTests {
         #expect(!fileExists(storage.path(percentEncoded: false)))
         #expect(answer(core, true))
         #expect(await ended(load) == nil)
-        let module = try #require(hub.devModules.first)
+        let module = try #require(hub.modules.first)
         let router = core.router(for: module, isOn: { true })
         let get = await router.answer(name: "storage.get", args: .object(["key": .string("k")]))
         #expect(get == .value(.null))
@@ -1239,7 +1281,7 @@ struct ModuleHubTests {
         #expect(await ended(removed) == .folderGone)
         #expect(core.desk.current == nil)
         await hub.waitForWrites()
-        #expect(hub.devModules == [])
+        #expect(hub.modules == [])
         #expect(core.record("ideas") == ModuleRecord())
 
         let plans = try rig.moduleFolder("plans", id: "plans", code: "b()")
@@ -1252,7 +1294,7 @@ struct ModuleHubTests {
         #expect(await hub.load(folder: notes) == nil)
         #expect(answer(core, true))
         #expect(await ended(taken) == .duplicate("notes"))
-        #expect(hub.devModules.map(\.manifest.id) == ["plans", "notes"])
+        #expect(hub.modules.map(\.manifest.id) == ["plans", "notes"])
         #expect(core.record("notes").grants.allowed == [])
     }
 
@@ -1263,7 +1305,7 @@ struct ModuleHubTests {
         let (hub, core) = (rig.hub, try rig.core)
         let folder = try rig.moduleFolder("ideas", asks: [.notify], code: "draw()")
         #expect(try await rig.loadAllowing(folder) == nil)
-        let old = try #require(hub.devModules.first)
+        let old = try #require(hub.modules.first)
         let router = core.router(for: old, isOn: { true })
         let set = await router.answer(
             name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))
@@ -1276,7 +1318,7 @@ struct ModuleHubTests {
         try rig.writeManifest(id: "notes", in: folder)
         #expect(await hub.reload("ideas") == nil)
         await hub.waitForWrites()
-        #expect(hub.devModules.map(\.manifest.id) == ["notes"])
+        #expect(hub.modules.map(\.manifest.id) == ["notes"])
         #expect(core.record("ideas") == ModuleRecord())
         #expect(!fileExists(storage.path(percentEncoded: false)))
     }
@@ -1295,7 +1337,7 @@ struct ModuleHubTests {
         let inside = folder.appending(path: ".claude", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: false)
         let ask = DiscussAsk(
-            module: "other", moduleName: "Other", folder: "/nonexistent/other",
+            module: "other", moduleName: "Other", source: "/nonexistent/other",
             request: DiscussRequest(title: "Look", cards: []))
         guard case .success = core.desk.discuss(ask), let item = core.desk.current else {
             Issue.record("The desk refused the request.")
@@ -1313,9 +1355,11 @@ struct ModuleHubTests {
         #expect(start == .started("row-new"))
     }
 
-    // M7: turning Developer mode off answers every approval No, a Load's included, and a
-    // permission switched back on while it's off asks nothing.
-    @Test func developerModeOffAnswersEveryApprovalNo() async throws {
+    // M7, R23: turning Developer mode off takes a dev module's approvals and every Load's off the
+    // desk unanswered, which cancels the Load and leaves the switch off, and a dev module's
+    // permission switched back on while it's off asks nothing. An installed module's approvals
+    // stay (developerModeOffKeepsAnInstallApproval).
+    @Test func developerModeOffCancelsDevApprovalsAndLoads() async throws {
         let rig = try HubRig()
         defer { rig.remove() }
         let (hub, core) = (rig.hub, try rig.core)
@@ -1331,7 +1375,7 @@ struct ModuleHubTests {
         rig.calls.developerMode = false
         hub.setDeveloperMode(false)
         #expect(core.desk.current == nil && core.desk.held == 0)
-        #expect(await ended(load) == .notAllowed)
+        #expect(await ended(load) == .cancelled)
         await ended(switched)
         #expect(core.record("ideas").grants.removed == [.notify])
 
@@ -1354,7 +1398,7 @@ struct ModuleHubTests {
                 permissions: [PermissionRequest(permission: .notify, reason: "To try it.")]),
             folder: rig.folder.appending("gone"), sha256: "")
         core.allow(left.manifest)
-        let seed = core.router(for: left, isOn: { true })
+        let seed = core.router(for: left.entry, isOn: { true })
         let set = await seed.answer(
             name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))
         #expect(set == .value(.null))
@@ -1370,7 +1414,7 @@ struct ModuleHubTests {
         #expect(approvalShown(core)?.new == [.notify])
         #expect(answer(core, true))
         #expect(await ended(reload) == nil)
-        let module = try #require(hub.devModules.first)
+        let module = try #require(hub.modules.first)
         #expect(module.manifest.id == "notes")
         let router = core.router(for: module, isOn: { true })
         let get = await router.answer(name: "storage.get", args: .object(["key": .string("k")]))
@@ -1380,8 +1424,8 @@ struct ModuleHubTests {
     // MARK: Residual fix
 
     // R3: Developer mode going off while a Load and a Reload still read their folders puts no
-    // approval up after its clear. The Load is refused, and the Reload keeps the module as it was
-    // with nothing on its row, as the user denied nothing.
+    // approval up after its clear. Both end cancelled, as the user denied nothing: the Load adds
+    // nothing, and the Reload keeps the module as it was with nothing on its row.
     @Test func developerModeOffDuringAFolderReadAsksNothing() async throws {
         let rig = try HubRig()
         defer { rig.remove() }
@@ -1403,23 +1447,24 @@ struct ModuleHubTests {
         rig.calls.developerMode = false
         hub.setDeveloperMode(false)
         gate.openAll()
-        #expect(await ended(load) == .notAllowed)
-        #expect(await ended(reload) == .moreNotAllowed)
+        #expect(await ended(load) == .cancelled)
+        #expect(await ended(reload) == .cancelled)
         #expect(core.desk.current == nil && core.desk.held == 0)
         #expect(hub.problem(of: "ideas") == nil)
 
         rig.calls.developerMode = true
         hub.setDeveloperMode(true)
-        #expect(hub.devModules.map(\.manifest.id) == ["ideas"])
-        #expect(hub.devModules.first?.manifest.permissions.map(\.permission) == [.notify])
+        #expect(hub.modules.map(\.manifest.id) == ["ideas"])
+        #expect(hub.modules.first?.manifest.permissions.map(\.permission) == [.notify])
         #expect(core.record("ideas").grants.allowed == [.notify])
         #expect(core.record("plans") == ModuleRecord())
     }
 
     // R5: Developer mode going off while a Reload's approval shows cancels it rather than
-    // denying it, so the module keeps its old version and its row shows no refusal, where the
-    // user's own Don't allow puts one there (aReloadThatAsksForMoreNeedsAllow).
-    @Test func developerModeOffCancelsAReloadsApproval() async throws {
+    // denying it, so the Reload ends cancelled, which Settings shows nothing for, the module
+    // keeps its old version and its row shows no refusal, where the user's own Don't allow puts
+    // one there (aReloadThatAsksForMoreNeedsAllow).
+    @Test func aCancelledReloadSaysNothing() async throws {
         let rig = try HubRig()
         defer { rig.remove() }
         let (hub, core) = (rig.hub, try rig.core)
@@ -1432,12 +1477,49 @@ struct ModuleHubTests {
 
         rig.calls.developerMode = false
         hub.setDeveloperMode(false)
-        #expect(await ended(reload) == .moreNotAllowed)
+        #expect(await ended(reload) == .cancelled)
         #expect(hub.problem(of: "ideas") == nil)
         rig.calls.developerMode = true
         hub.setDeveloperMode(true)
-        #expect(hub.devModules.first?.manifest.permissions.map(\.permission) == [.notify])
+        #expect(hub.modules.first?.manifest.permissions.map(\.permission) == [.notify])
         #expect(core.record("ideas").grants.allowed == [.notify])
         #expect(hub.problem(of: "ideas") == nil)
+    }
+
+    // A Load of a module that asks for nothing, and a Reload whose new version asks for nothing
+    // new, whose folder reads end after Developer mode went off, are cancelled like ones that
+    // ask (R10), so nothing's added or replaced once Developer mode is back on.
+    @Test func aLoadWhoseReadEndsAfterDeveloperModeOffAddsNothing() async throws {
+        let rig = try HubRig()
+        defer { rig.remove() }
+        let (hub, core) = (rig.hub, try rig.core)
+        let ideas = try rig.moduleFolder("ideas", asks: [.notify], code: "a()")
+        #expect(try await rig.loadAllowing(ideas) == nil)
+        try rig.writeManifest(id: "ideas", panels: twoPanels, asks: [.notify], in: ideas)
+        let plans = try rig.moduleFolder("plans", id: "plans", code: "b()")
+        let gate = TestGate()
+        defer { gate.openAll() }
+        hub.folderRead = { folder, limits in
+            await gate.pass()
+            return await DevFolder.load(folder, limits: limits)
+        }
+        let reload = Task { await hub.reload("ideas") }
+        let load = Task { await hub.load(folder: plans) }
+        #expect(await gate.waitUntilHolding(2))
+
+        rig.calls.developerMode = false
+        hub.setDeveloperMode(false)
+        gate.openAll()
+        #expect(await ended(load) == .cancelled)
+        #expect(await ended(reload) == .cancelled)
+        #expect(core.desk.current == nil)
+
+        rig.calls.developerMode = true
+        hub.setDeveloperMode(true)
+        await hub.waitForWrites()
+        #expect(hub.modules.map(\.id) == ["ideas"])
+        #expect(hub.modules.first?.manifest.panels.map(\.id) == ["main"])
+        #expect(hub.problem(of: "ideas") == nil)
+        #expect(!rig.saved("plans"))
     }
 }

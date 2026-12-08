@@ -7,10 +7,37 @@ import Observation
 // The state of the side bar and of the Layouts popover (docs/behaviour/windows.md, "The side bar
 // and layouts"): the Overview button, the New Overview button, the panel buttons (Selected Item,
 // Watchlist, Event log, Usage HUD, Service status, Reviews with its dot, Daily update with its
-// marker and Performance with the dot of its level), the global buttons (New session and Resume
-// all), the minimised frames, the named layouts and the Settings button with its warning dot. The
-// other panel buttons come with their panels in later phases. The named layouts are in the UI
-// state store, and this model is their only writer.
+// marker and Performance with the dot of its level), a button for each module panel, the global
+// buttons (New session and Resume all), the minimised frames, the named layouts and the Settings
+// button with its warning dot. The named layouts are in the UI state store, and this model is
+// their only writer.
+
+// One module panel's button on the side bar: the panel it opens, the tooltip, which is also the
+// button's name for VoiceOver, the icon, an IconName raw value from the module's manifest, and
+// whether it's a dev module's. The shell makes one for each panel of each listed module,
+// installed modules first, each module's panels in its manifest's order (user decision,
+// 2026-12-07), and a small gap sits between the installed modules' buttons and the dev ones', as
+// the mockup draws it.
+package struct SideBarModulePanel: Equatable, Sendable {
+    package let panel: PanelID
+    package let tip: String
+    package let icon: String
+    package let dev: Bool
+
+    package init(panel: PanelID, tip: String, icon: String, dev: Bool = false) {
+        self.panel = panel
+        self.tip = tip
+        self.icon = icon
+        self.dev = dev
+    }
+
+    // The tooltip of a module panel's button: the panel's title, or the module's name and the
+    // title when they differ, so two modules' panels with one title can be told apart. The texts
+    // the user approved with the mockup on 2026-12-07.
+    package static func tip(title: String, module: String) -> String {
+        title == module ? title : "\(module): \(title)"
+    }
+}
 
 // A dot of a side bar button in a colour: its text for the tooltip and its colour. The default
 // colour is the strong text colour.
@@ -50,6 +77,10 @@ public final class SideBarModel {
     // of Bifrost's health is Warning or Problem. It reads observed values, so a view that calls
     // it in its body follows each change. The default shows no dot.
     @ObservationIgnored package let dot: @MainActor (PanelID) -> SideBarDot?
+    // The module panels the side bar has a button for, in order. The shell sets it to read the
+    // module list, which is observed, so the buttons follow each install, Load and Remove. The
+    // default is none, as a build with no module host has.
+    @ObservationIgnored package var modulePanels: @MainActor () -> [SideBarModulePanel] = { [] }
 
     // The init is package: a dot is a package type.
     package init(

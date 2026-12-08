@@ -41,7 +41,7 @@ struct GHRunnerTests {
         #expect(
             run.environment == [
                 "PATH": "/opt/homebrew/bin:/usr/bin", "HOME": "/Users/someone",
-                "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1",
+                "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "CLICOLOR_FORCE": "0",
             ])
         #expect(run.timeout == .seconds(30))
         #expect(run.outputLimit == 16 * 1_048_576)

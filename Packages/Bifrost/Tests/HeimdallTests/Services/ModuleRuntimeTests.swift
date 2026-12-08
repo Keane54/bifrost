@@ -3,6 +3,7 @@ import BifrostModuleHostCore
 import BifrostTestSupport
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 
 @testable import Heimdall
@@ -129,6 +130,27 @@ private struct Rig {
     // Makes the file the fake's waitForFile(_:) or handOver(first:then:) waits for.
     func make(_ name: String) -> Bool {
         FileManager.default.createFile(atPath: folder.appending(name), contents: Data())
+    }
+}
+
+// The panels signal's line for the list, and the refresh signal's line.
+private func panelsLine(_ ids: [String]) -> String {
+    let list = ids.map { "\"\($0)\"" }.joined(separator: ",")
+    return #"{"name":"panels","type":"signal","value":[\#(list)]}"#
+}
+
+private let refreshLine = #"{"name":"refresh","type":"signal","value":null}"#
+
+// Numbers the lists of aNewerListIsNeverOvertaken as they're set. The number and the set happen
+// under one lock, so a higher number is always set later.
+private final class ListOrder: Sendable {
+    private let count = Mutex(0)
+
+    func setNext(on runtime: ModuleRuntime) {
+        count.withLock { count in
+            count += 1
+            runtime.setPanels(["list-\(count)"])
+        }
     }
 }
 
@@ -556,6 +578,107 @@ struct ModuleRuntimeTests {
         rig.clock.advance(by: .seconds(5))
         #expect(await ended(run) == .failedToStart(.noHello))
         #expect(try rig.fake.received() == [])
+    }
+
+    // MARK: Panels and focus
+
+    // A list set before the run goes straight after the code line, ahead of anything else, and a
+    // list set while the module runs goes at once.
+    @Test func thePanelsSignalFollowsTheCodeLine() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        rig.runtime.setPanels(["main"])
+        let run = rig.start()
+        #expect(await waitUntil { rig.received(panelsLine(["main"])) })
+        let codeLine =
+            #"{"locale":"en-GB","source":"render()","timeZone":"Europe/London","type":"code"}"#
+        #expect(try rig.fake.received() == [codeLine, panelsLine(["main"])])
+        rig.runtime.setPanels([])
+        #expect(await waitUntil { rig.received(panelsLine([])) })
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // A hundred lists from four tasks race the start. Each one is numbered as it's set, so the
+    // module must hear them in rising order whichever side of the code line each one lands, and
+    // the last it hears is the last one set.
+    @Test func aNewerListIsNeverOvertaken() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        let (runtime, order) = (rig.runtime, ListOrder())
+        let run = rig.start()
+        await withDiscardingTaskGroup { group in
+            for _ in 0..<4 {
+                group.addTask {
+                    for _ in 0..<25 {
+                        order.setNext(on: runtime)
+                        await Task.yield()
+                    }
+                }
+            }
+        }
+        let lists = (1...100).map { panelsLine(["list-\($0)"]) }
+        #expect(await waitUntil { rig.received(lists[99]) })
+        // Lines leave in the order they're offered, so once a later signal arrives every list
+        // offered before it has too.
+        #expect(runtime.signal("refresh"))
+        #expect(await waitUntil { rig.received(refreshLine) })
+        let heard = try rig.fake.received().compactMap { lists.firstIndex(of: $0) }
+        #expect(!heard.isEmpty)
+        #expect(zip(heard, heard.dropFirst()).allSatisfy { $0 < $1 })
+        #expect(heard.last == 99)
+        await runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    // A host that stops reading fills the outbox, which turns the list away, so the runtime owes
+    // it: it goes once there's room, ahead of the next signal or at the watchdog's next tick,
+    // even with nothing else to send. The outbox holds two lines, so the list and the signal fit
+    // in it together.
+    @Test(arguments: [false, true])
+    func aListTheOutboxTurnedAwayGoesLater(byTick: Bool) async throws {
+        var limits = ModuleLimits.standard
+        limits.outboxLines = 2
+        let rig = try Rig(afterCode: FakeModuleHost.waitForFile("go"), limits: limits)
+        defer { rig.folder.remove() }
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        // Each event is most of a line, so a few of them fill the pipe and then the outbox.
+        let big = WireValue.string(String(repeating: "a", count: 60_000))
+        var sent = 0
+        while sent < 50, rig.runtime.send(ModuleEvent(handler: sent + 1, value: big)) {
+            sent += 1
+        }
+        #expect(sent < 50)
+        rig.runtime.setPanels(["main"])
+        #expect(rig.make("go"))
+        #expect(await waitUntil { (try? rig.fake.received().count) == 1 + sent })
+        #expect(!rig.received(panelsLine(["main"])))
+        if byTick {
+            #expect(await rig.clock.waitForSleepers(1))
+            rig.clock.advance(by: limits.footprintPoll)
+            #expect(await waitUntil { rig.received(panelsLine(["main"])) })
+        } else {
+            #expect(rig.runtime.signal("refresh"))
+            #expect(await waitUntil { rig.received(refreshLine) })
+            #expect(try rig.fake.received().suffix(2) == [panelsLine(["main"]), refreshLine])
+        }
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+    }
+
+    @Test func theFocusSignalNamesThePanel() async throws {
+        let rig = try Rig()
+        defer { rig.folder.remove() }
+        #expect(!rig.runtime.focus("main"))
+        let run = rig.start()
+        #expect(await waitUntil { rig.fake.hasCode })
+        #expect(rig.runtime.focus("main"))
+        let line = #"{"name":"focus","type":"signal","value":"main"}"#
+        #expect(await waitUntil { rig.received(line) })
+        await rig.runtime.stop()
+        #expect(await ended(run) == .stopped)
+        #expect(!rig.runtime.focus("main"))
     }
 
     // A broken host can send a log line as long as a whole line, and only the host's own cap of

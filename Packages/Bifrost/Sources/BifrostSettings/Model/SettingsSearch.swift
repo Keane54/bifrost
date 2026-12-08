@@ -63,10 +63,10 @@ package enum SettingsSearch {
 
     // The rows of the shown sections, in the order of the tabs. general has the General rows that
     // the section shows. keys has one row for each key slot: the slot ID, the label and the key.
-    // Reviews has each row (ReviewsSettingsRow). updates has the rows of
-    // Updates, dailyUpdate the rows of Daily update, and modules the Developer mode row, which
-    // only a build with the module host shows. live and skills are the words of Live
-    // details and of Skills, and each section gets one row with all its words. A section with no
+    // Reviews has each row (ReviewsSettingsRow). updates has the rows of Updates, dailyUpdate the
+    // rows of Daily update, and modules the Installed modules and Developer mode rows, which only
+    // a build with the module host shows. live and skills are the words of Live details and of
+    // Skills, and each section gets one row with all its words. A section with no
     // rows is not in the index: a section that shows the later text, and Live details or Skills
     // with no words. The Slash commands section stays in the index with no command, so its title
     // still finds it, and the user can add a command there.

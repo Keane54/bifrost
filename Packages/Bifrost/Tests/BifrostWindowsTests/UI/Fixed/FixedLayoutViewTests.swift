@@ -13,6 +13,33 @@ import Testing
 
 @testable import BifrostWindows
 
+// A body that notes each time it starts or stops showing, as a module panel's host tells the hub
+// (ModulePanelHost): it shows while it's in a window and nothing around it is hidden. The hub
+// detaches a module none of whose panels shows and draws it again from a snapshot once one does.
+private final class ShowingBody: NSView {
+    private(set) var reports: [Bool] = []
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        report()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        report()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        report()
+    }
+
+    private func report() {
+        let shown = window != nil && !isHiddenOrHasHiddenAncestor
+        if reports.last != shown { reports.append(shown) }
+    }
+}
+
 @MainActor
 @Suite("the Fixed layout view", .serialized, .testTimeLimit, .tags(.window))
 struct FixedLayoutViewTests {
@@ -72,6 +99,26 @@ struct FixedLayoutViewTests {
             window.contentView?.addSubview(view)
             view.layoutSubtreeIfNeeded()
             view.update()
+        }
+
+        // Back to the panels as the shell does it (Shell.leaveFixed): the model stops routing,
+        // each tab no frame holds opens as a panel, the front one last so it ends up on top, the
+        // middle empties, the view lets go of every body and leaves, and the canvas shows the
+        // layout again. The shell shows none of the model's changes once it has stopped routing,
+        // so nor does this.
+        func leave() {
+            let front = model.topPanel
+            let tabs = model.opened.filter { $0 != front } + (front.map { [$0] } ?? [])
+            layout.router = nil
+            for panel in tabs where panel == front || layout.layout.frame(of: panel) == nil {
+                layout.apply(.open(panel))
+            }
+            model.onChange = {}
+            model.closeAll()
+            view.tearDown()
+            view.removeFromSuperview()
+            canvas.isHidden = false
+            canvas.isSuspended = false
         }
 
         func session(_ id: String) throws -> SessionID { try #require(SessionID(id)) }
@@ -249,6 +296,71 @@ struct FixedLayoutViewTests {
         #expect(f.bodies.released == [.settings])
         #expect(f.view.tabStrip.isHidden)
         #expect(!f.header.isHidden)
+    }
+
+    // A module tab behind another tab leaves the window, so its host tells the hub it doesn't
+    // show and the module stops drawing, and it joins the window again when its tab comes back to
+    // the front, where the hub draws it from a snapshot. The body is kept all along, so the
+    // module runs on behind the other tab.
+    @Test func aModuleTabOutOfFrontLeavesTheWindow() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        let module = PanelID.module(id: "notes", panel: "main")
+        let body = ShowingBody()
+        f.bodies.given[module] = body
+        f.bodies.titles[module] = "Notes"
+        f.enter()
+        f.layout.apply(.open(module))
+        #expect(body.isDescendant(of: f.view.middleBox))
+        #expect(body.reports == [true])
+        #expect(f.layout.layout.frame(of: module) == nil)
+        f.layout.apply(.open(.settings))
+        #expect(body.window == nil)
+        #expect(body.reports == [true, false])
+        let tabs = f.view.tabStrip.rootView.tabs
+        #expect(tabs.map(\.title) == [FixedTexts.chatTab, "Notes", "Settings"])
+        tabs[1].show()
+        #expect(body.isDescendant(of: f.view.middleBox))
+        #expect(body.reports == [true, false, true])
+        // The chat's tab in front takes it out the same way.
+        f.view.tabStrip.rootView.tabs[0].show()
+        #expect(body.window == nil)
+        #expect(body.reports == [true, false, true, false])
+        #expect(f.bodies.released.isEmpty)
+        // Closing its tab lets go of it, which closes the panel in the hub.
+        f.view.tabStrip.rootView.tabs[1].close?()
+        #expect(f.bodies.released == [module])
+    }
+
+    // Leaving Fixed opens each tab no frame holds as a panel, the front one last, so a module's
+    // tabs end up in frames of their own with the bodies they had, and the module runs on with
+    // nothing made or let go. The front tab's frame is on top.
+    @Test func leavingFixedPutsModuleTabsInFrames() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        f.view.handBack = { [canvas = f.canvas] in canvas.adopt($0, body: $1) }
+        let main = PanelID.module(id: "notes", panel: "main")
+        let inbox = PanelID.module(id: "notes", panel: "inbox")
+        f.enter()
+        f.layout.apply(.open(main))
+        f.layout.apply(.open(inbox))
+        f.layout.apply(.open(.settings))
+        f.view.tabStrip.rootView.tabs[2].show()
+        #expect(f.model.front == .panel(inbox))
+        let bodies = try [main, inbox].map { try #require(f.bodies.views[$0]) }
+        #expect(bodies[0].window == nil)
+        f.leave()
+        for (panel, body) in zip([main, inbox], bodies) {
+            let frame = try #require(f.layout.layout.frame(of: panel))
+            #expect(frame.panels == [panel])
+            #expect(f.canvas.frameView(frame.id)?.shownBody === body)
+            #expect(body.window === f.window)
+            #expect(f.bodies.made[panel] == 1)
+        }
+        #expect(f.layout.layout.topFrame?.active == inbox)
+        #expect(f.layout.layout.frame(of: .settings) != nil)
+        // Only the right column's bodies, which no frame holds, are let go.
+        #expect(f.bodies.released == [PanelID.reviews, .usageHud, .serviceStatus].sorted())
     }
 
     @Test func tearDownReleasesWhatTheLayoutDoesNotHold() async throws {

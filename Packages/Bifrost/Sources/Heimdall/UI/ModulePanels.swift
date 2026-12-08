@@ -6,16 +6,21 @@ import SwiftUI
 
 // The bodies of the module panels: one host for each module:<id>:<panel> panel in a frame. A body
 // that's made opens the panel in the hub and one that's released closes it, so the hub runs a
-// module while any of its bodies exists. A loaded module's panel takes its title from the
-// manifest, has its tier badge then the Dev badge, and has Refresh in its title bar, which shows
-// how many of the module's jobs wait for it. A panel of a module that isn't loaded keeps the
-// fallback title and has no badge or Refresh, as nothing says what it was.
+// module while any of its bodies exists. A listed module's panel takes its title and icon from the
+// manifest and has its tier badge, then Dev for a module loaded from a folder, or Sample data in
+// its place while that module answers its calls from its sample file (user decision, 2026-12-07).
+// Its title bar has Refresh, which shows how many of the module's jobs wait for it, and Update
+// before it while an installed module's update waits. A panel of a module that isn't listed keeps
+// the fallback title and icon and has no badge or action, as nothing says what it was.
 @MainActor
 package final class ModulePanels: PanelBodiesPart {
-    // The badge after the title of a module loaded from a folder.
+    // The badge after the title of a module loaded from a folder, and the one that takes its place
+    // in sample mode.
     package static let devBadge = "Dev"
-    // The title bar action, and its label while jobs wait. The texts the user approved with the
-    // mockup on 2026-12-01.
+    package static let sampleBadge = "Sample data"
+    // The title bar actions, and Refresh's label while jobs wait. The texts the user approved with
+    // the mockups on 2026-12-01 (Refresh) and 2026-12-07 (Update).
+    package static let update = "Update"
     package static let refresh = "Refresh"
 
     package static func refresh(waiting: Int) -> String {
@@ -52,19 +57,40 @@ package final class ModulePanels: PanelBodiesPart {
         return module.manifest.panels.first { $0.id == name }?.title
     }
 
-    package func titleBadges(for panel: PanelID) -> [String] {
-        guard case .module(let id, _) = panel, loaded(id) != nil else { return [] }
-        return (hub.tier(of: id).map { [$0.badge] } ?? []) + [Self.devBadge]
+    // The icon from the manifest, or the puzzle for a panel that names none.
+    package func icon(for panel: PanelID) -> String? {
+        guard case .module(let id, let name) = panel, let module = loaded(id) else { return nil }
+        return module.manifest.panels.first { $0.id == name }?.icon ?? IconName.puzzle.rawValue
     }
 
-    // Refresh, which reads the module's waiting jobs, so the canvas follows the count. It's
-    // strong while any wait, and a press goes to the hub, as only Bifrost's bar can press it.
-    package func titleAction(for panel: PanelID) -> TitleAction? {
-        guard case .module(let id, _) = panel, loaded(id) != nil else { return nil }
-        let waiting = hub.waiting(id)
-        let label = Self.refresh(waiting: waiting)
+    package func moduleName(for panel: PanelID) -> String? {
+        guard case .module(let id, _) = panel else { return nil }
+        return loaded(id)?.manifest.name
+    }
+
+    package func titleBadges(for panel: PanelID) -> [String] {
+        guard case .module(let id, _) = panel, let module = loaded(id) else { return [] }
+        let tier = module.manifest.tier.badge
+        if module.sampleData { return [tier, Self.sampleBadge] }
+        return module.isDev ? [tier, Self.devBadge] : [tier]
+    }
+
+    // Update while an installed module's update waits, then Refresh, which reads the module's
+    // waiting jobs, so the canvas follows the count. Update is strong, as something waits for
+    // it, and so is Refresh while any job does. Each press goes to the hub, as only Bifrost's bar
+    // can press them, and a narrow bar puts Update in the Panel menu before Refresh.
+    package func titleActions(for panel: PanelID) -> [TitleAction] {
+        guard case .module(let id, _) = panel, loaded(id) != nil else { return [] }
         let hub = self.hub
-        return TitleAction(label: label, strong: waiting > 0) { [weak hub] in hub?.refresh(id) }
+        let waiting = hub.waiting(id)
+        let refresh = TitleAction(
+            label: Self.refresh(waiting: waiting), key: Self.refresh, strong: waiting > 0
+        ) { [weak hub] in hub?.refresh(id) }
+        guard hub.updateAvailable(id) != nil else { return [refresh] }
+        let update = TitleAction(label: Self.update, key: Self.update, strong: true) {
+            [weak hub] in hub?.reviewUpdate(id)
+        }
+        return [update, refresh]
     }
 
     package func releaseBody(for panel: PanelID) {
@@ -72,8 +98,8 @@ package final class ModulePanels: PanelBodiesPart {
         hub.panelClosed(panel)
     }
 
-    private func loaded(_ id: String) -> DevModule? {
-        hub.devModules.first { $0.manifest.id == id }
+    private func loaded(_ id: String) -> ModuleEntry? {
+        hub.entry(id)
     }
 }
 

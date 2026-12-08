@@ -2,7 +2,7 @@
   "framework": 1,
   "id": "heimdall-demo",
   "name": "Heimdall demo",
-  "panels": [{ "id": "main", "title": "Heimdall demo" }],
+  "panels": [{ "id": "main", "title": "Heimdall demo", "icon": "list" }],
   "permissions": [
     {
       "id": "notify",

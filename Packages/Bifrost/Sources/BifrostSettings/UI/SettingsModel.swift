@@ -319,6 +319,8 @@ package final class SettingsModel {
         keyErrorSlot = nil
         dailyUpdate.readError = nil
         modules.loadError = nil
+        modules.installError = nil
+        if !modules.refusals.isEmpty { modules.refusals = [:] }
         searchText = ""
         queryChanged()
         wakeWaiters()

@@ -1507,7 +1507,8 @@ first: run `pnpm install --frozen-lockfile` once and then `node build.ts` in
 `tools/module-host-check/module`, run `scripts/build-module-host.sh`, and only then build and open
 Bifrost Dev, as it looks for the module host when it starts.
 
-- [ ] Open Settings > Modules: Developer mode should be off, with nothing under it. Turn it on,
+- [ ] Open Settings > Modules: the installed modules should come first, with "No modules installed
+  yet.", and Developer mode should be off, with nothing under it. Turn it on,
   click "Load from folder…" and pick `tools/module-host-check/module/dist`. A "Host check" row
   should show, with its folder starting with `~`. Click Open: the "Host check" panel should open
   with a Dev badge after its title, a Filter field, a "Filter:" line and 50 cards, each with a
@@ -1535,8 +1536,8 @@ Bifrost Dev, as it looks for the module host when it starts.
 - [ ] With the panel open, find `bifrost-module-host` in Activity Monitor: it should be using
   roughly 15 to 20 MB. Quit Bifrost Dev, and the host should leave the list at the same time.
 - [ ] Open Bifrost Dev, open the Host check panel again from its row, then turn Developer mode
-  off: the panel should close and the list of modules should go. Turn it on again: the Host check
-  row should come back, and Open should start the module.
+  off: the panel should close and the list of modules loaded from a folder should go. Turn it on
+  again: the Host check row should come back, and Open should start the module.
 
 These checks use the demo module, which makes every call a module has. Run `node build.ts` in
 `tools/module-host-check/module` as above, and load `tools/module-host-check/module/dist-demo`.
@@ -1593,11 +1594,65 @@ These checks use the demo module, which makes every call a module has. Run `node
   CLI's config folder before and after a few jobs: no new transcript, memory or session file should
   appear.
 
+These checks install modules and use the author's tools. Remove the demo from the dev list first,
+so its id is free, and build both test modules again with `node build.ts`.
+
+- [ ] With Developer mode off, click Install from folder… and pick `dist-demo`. Heimdall's panel
+  should ask "Install Heimdall demo?" with "heimdall-demo · " and the folder under the heading, and
+  "Version 0.1.0 from" the folder, then the seven permissions. Click "Don't install": nothing should
+  be installed, and Settings should say "This module wasn't installed, as you didn't allow it."
+  Install it again and click Install: its row should show "0.1.0 · " and the folder, its panel
+  should show only the Standard badge, and the side bar should have a button with the list icon.
+- [ ] Install from folder… with `dist-demo` once more: it should say "A module with the id
+  heimdall-demo is already installed."
+- [ ] Change the version in `demo-module.json` to 0.2.0, run `node build.ts` and click Check for
+  updates. The row should offer "Update to 0.2.0…" and the demo's title bar should show Update
+  before Refresh. Click Update: Heimdall's panel should ask "Update Heimdall demo to 0.2.0?" with
+  "You're on 0.1.0.", "This release has no notes." and "It asks for nothing new." Click Update: the
+  panel should restart on 0.2.0, and "Go back to 0.1.0" should appear. Click it: it should go back
+  with no question, and the row should offer "Update to 0.2.0…" again.
+- [ ] Make the next version ask for one more permission than the installed one asks for (take one
+  out, update to it, then put it back with a higher version), build and Check for updates. Update
+  should mark the new permission "New" under "Heimdall demo now asks for more. The new permissions
+  are marked." Click "Not now": the row should read "… asks for 1 more permission. … will remain
+  active until you approve." in yellow with Review…, and Update should stay in the title bar.
+- [ ] Change one byte of the installed `module.js` under `Modules/installed/heimdall-demo/` in the
+  support folder, then close the demo's panel and open it again. It should say "This module's files
+  changed on disk after you installed it, so Bifrost won't run them. Remove it and install it
+  again." with no button, and the row should say the same. Remove and install it again to clear it.
+- [ ] Click Install from GitHub… and type `example-owner/not-a-repo`. It should say "Bifrost
+  couldn't find that repository. If it's private, sign in to gh in Terminal and try again.", or,
+  signed in to `gh`, that your gh login can't see it either. `owner/name?x` should say "That isn't a
+  GitHub repository. Use owner/name or a github.com link." Esc should close the dialog.
+- [ ] If you have a module repo of your own with a release made after June 2025 that holds
+  `bifrost-module.json` (with `codeSha256`) and `module.js`, install it from GitHub. Publish a newer
+  release and Check for updates: the update should show the release's notes. Move an approved tag
+  to another commit and Check for updates: the row should say "The tag … now points to a different
+  commit, so Bifrost won't use it." Don't make a repo for this.
+- [ ] Turn Developer mode on and off with the demo installed and its panel open: the demo should run
+  on, untouched.
+- [ ] With Developer mode on, Load `dist`, open the Host check, change a card heading in
+  `src/app.tsx` and run `node build.ts`. The panel should reload by itself and the Event log should
+  say "host-check: Reloaded after its files changed."
+- [ ] Remove the installed demo, Load `dist-demo` and turn on "Use sample data" in its open row. The
+  title bar should show "Sample data" in place of "Dev", the cards should show the sample rows, and
+  Notify should show no notification but log "heimdall-demo: Sample data: a notification, …".
+- [ ] With the Host check open, click another frame, then the Host check's frame: the Event log
+  should say `host-check: signal focus "main"`.
+- [ ] Quit Bifrost Dev while Heimdall's panel asks about an install or an update. No
+  `bifrost-module-host` should be left in Activity Monitor, and after a restart the module should be
+  on one complete version, as its row shows.
+
 ## Fixed layout
 
 - [ ] In Settings > General, set Layout to Fixed. Three square columns should show, with the same
   borders, title bars, fonts and transparency as the panels. Set it back to Panels: your frames,
   saved layouts and a dev module's panel should be as you left them, with open chats attached.
+- [ ] In Fixed, open an installed module from Settings > Modules > Open. It should open as a tab in
+  the middle, labelled "\<module\>: \<panel\>" with its icon, and the end of the tab strip should
+  show its badges and Refresh, and Update while one waits, which should work. Switch to Settings or
+  the Chat tab: the end of the strip should be empty. Switch to Panels: the module should be in a
+  frame of its own, still running.
 - [ ] Quit Bifrost Dev while it shows Fixed, then start it again. It should open straight into
   Fixed with no flash of the panels, and a right column you folded should still be folded.
 - [ ] Click `bifrost-test-` sessions in each group. The chat should show and take typing, and a

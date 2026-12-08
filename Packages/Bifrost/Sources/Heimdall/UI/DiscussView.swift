@@ -63,7 +63,7 @@ struct DiscussDetails: View {
         VStack(alignment: .leading, spacing: style.points(10)) {
             HeimdallHeading(
                 text: DiscussView.heading(ask.moduleName), module: ask.module,
-                folder: panels.shown(folder: ask.folder), style: style)
+                source: panels.shown(folder: ask.source), style: style)
             moduleBox(copied: form.copied)
             VStack(alignment: .leading, spacing: style.points(4)) {
                 Text(verbatim: DiscussView.promptLabel).foregroundStyle(style.dim)

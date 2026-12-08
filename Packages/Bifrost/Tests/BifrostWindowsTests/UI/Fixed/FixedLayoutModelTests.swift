@@ -197,22 +197,62 @@ struct FixedLayoutModelTests {
         #expect(!p.store.state.fixedRightFolded)
     }
 
-    // A module's panel opens in the hidden layout, while Heimdall's approval panel opens in the
-    // middle, so an approval shows in Fixed.
-    @Test func aModuleOpenReachesTheHiddenLayout() async throws {
+    // Opening a module from Settings > Modules opens each of its panels (ModuleHub.open), and in
+    // Fixed each one becomes a tab after those already there, the last in front, with the hidden
+    // layout left as it was. Heimdall's approval panel opens in the middle the same way, so an
+    // approval for the module shows in Fixed too.
+    @Test func openingEveryPanelOfAModuleAddsATabEach() async throws {
         let p = try await Parts()
-        let module = PanelID.module(id: "ab", panel: "p")
-        p.layout.apply(.open(module))
-        #expect(p.layout.layout.frame(of: module) != nil)
-        #expect(p.model.opened.isEmpty)
-        #expect(p.model.front == .chat)
+        let before = p.layout.layout
+        let panels = ["main", "inbox", "archive"].map { PanelID.module(id: "notes", panel: $0) }
+        p.layout.apply(.open(.settings))
+        for panel in panels { p.layout.apply(.open(panel)) }
+        #expect(p.model.opened == [.settings] + panels)
+        #expect(p.model.front == .panel(panels[2]))
+        #expect(p.model.topPanel == panels[2])
+        #expect(Array(p.model.panels.suffix(4)) == [.settings] + panels)
+        // Opening one that's already a tab brings it to the front, last, as for any tab.
+        p.layout.apply(.open(panels[0]))
+        #expect(p.model.opened == [.settings, panels[1], panels[2], panels[0]])
+        #expect(p.model.front == .panel(panels[0]))
         p.layout.apply(.open(.heimdall))
-        #expect(p.layout.layout.frame(of: .heimdall) == nil)
-        #expect(p.model.opened == [.heimdall])
         #expect(p.model.front == .panel(.heimdall))
-        // A close of a panel that isn't a tab reaches it as well.
-        p.layout.apply(.close(module))
-        #expect(p.layout.layout.frame(of: module) == nil)
+        #expect(p.layout.layout == before)
+    }
+
+    // Developer mode going off, or a Remove, closes each of the module's open panels through the
+    // layout (ModuleHub.closeAll). In Fixed each close takes its tab away, and it still reaches
+    // the hidden layout, so a frame that held the panel before the switch goes too and nothing of
+    // the module is left for the switch back. The other tabs and frames stay.
+    @Test func aModuleCloseClosesItsTab() async throws {
+        let p = try await Parts()
+        let main = PanelID.module(id: "notes", panel: "main")
+        let inbox = PanelID.module(id: "notes", panel: "inbox")
+        p.layout.router = nil
+        p.layout.apply(.open(inbox))
+        p.layout.router = p.model
+        let held = p.layout.layout
+        p.layout.apply(.open(.settings))
+        p.layout.apply(.open(main))
+        p.layout.apply(.open(inbox))
+        #expect(p.model.opened == [.settings, main, inbox])
+        #expect(p.layout.layout == held)
+        for panel in [main, inbox].sorted() {
+            #expect(
+                FixedRouting.route(.close(panel), opened: p.model.opened) == .closeInMiddle(panel))
+            p.layout.apply(.close(panel))
+        }
+        #expect(p.model.opened == [.settings])
+        #expect(p.model.front == .panel(.settings))
+        #expect(p.layout.layout.frame(of: inbox) == nil)
+        #expect(p.layout.layout.frame(of: .overview(1)) != nil)
+        // A close of a module panel that's no tab still reaches the hidden layout.
+        p.layout.router = nil
+        p.layout.apply(.open(main))
+        p.layout.router = p.model
+        p.layout.apply(.close(main))
+        #expect(p.layout.layout.frame(of: main) == nil)
+        #expect(p.model.opened == [.settings])
     }
 
     // Closing the picked chat, from Close window or after a Stop or a Delete, clears the pick and

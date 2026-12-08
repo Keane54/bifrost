@@ -4,19 +4,24 @@ import BifrostSessions
 import Foundation
 
 // One panel a module draws, as its manifest names it. The module puts a Panel node with this id
-// under its root, and Bifrost shows it with this title.
+// under its root, and Bifrost shows it with this title. The icon is one of ModuleIcons.names, and
+// a panel with none shows the puzzle. The encode leaves out a nil icon, so the parse takes the
+// panel back as it was.
 package struct ModulePanel: Codable, Sendable, Equatable {
     package let id: String
     package let title: String
+    package let icon: String?
 
-    package init(id: String, title: String) {
+    package init(id: String, title: String, icon: String? = nil) {
         self.id = id
         self.title = title
+        self.icon = icon
     }
 }
 
-// What bifrost-module.json says about a module. Bifrost reads only these keys, so any other key,
-// the version included, is ignored.
+// What bifrost-module.json says about a module. These are the only keys a manifest can hold, at
+// each level, and the parse refuses any other, so a misspelt key is named rather than quietly
+// doing nothing.
 package struct ModuleManifest: Codable, Sendable, Equatable {
     package let id: String
     package let name: String
@@ -25,6 +30,10 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // What the module asks for, in the manifest's order, and what it suggests for its jobs.
     package let permissions: [PermissionRequest]
     package let suggests: JobSuggestion?
+    package let version: ModuleVersion
+    // The SHA-256 of module.js in lower-case hex, when the manifest gives one. An install needs
+    // it, and when it's there module.js has to match it.
+    package let codeSha256: String?
 
     // The framework versions this Bifrost can run.
     package static let frameworks: ClosedRange<Int> = 1...1
@@ -35,6 +44,16 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     private static let panelIDLength = 1...30
     private static let reasonLength = 1...200
     private static let dailyCaps = CallLimits.standard.dailyCapRange
+    private static let hashLength = 64
+    // The longest an unknown key's path gets in the refusal, in scalars.
+    private static let pathLength = 60
+    // The keys each level can hold.
+    private static let topKeys: Set<String> = [
+        "id", "name", "version", "framework", "codeSha256", "panels", "permissions", "suggests",
+    ]
+    private static let panelKeys: Set<String> = ["id", "title", "icon"]
+    private static let permissionKeys: Set<String> = ["id", "reason"]
+    private static let suggestsKeys: Set<String> = ["model", "dailyCap"]
     // The names Bifrost's own parts go by, which no module can take as its id or name, so a
     // notification or a heading can't pass for one of Bifrost's.
     private static let reserved: Set<String> = ["bifrost", "heimdall"]
@@ -48,13 +67,16 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         "\u{115F}", "\u{1160}", "\u{2800}", "\u{3164}", "\u{FFA0}",
     ]
 
+    // The encode writes these, leaving out a nil suggests and code hash, so what it writes is a
+    // manifest the parse takes back as it was.
     private enum CodingKeys: String, CodingKey {
-        case id, name, framework, panels, permissions, suggests
+        case id, name, framework, panels, permissions, suggests, version, codeSha256
     }
 
     package init(
         id: String, name: String, framework: Int, panels: [ModulePanel],
-        permissions: [PermissionRequest] = [], suggests: JobSuggestion? = nil
+        permissions: [PermissionRequest] = [], suggests: JobSuggestion? = nil,
+        version: ModuleVersion = .zero, codeSha256: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -62,10 +84,13 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         self.panels = panels
         self.permissions = permissions
         self.suggests = suggests
+        self.version = version
+        self.codeSha256 = codeSha256
     }
 
     // A dev modules entry saved before permissions came in has no permissions key, so a missing
-    // one reads as none rather than dropping the module.
+    // one reads as none rather than dropping the module, and one saved before versions reads as
+    // 0.0.0 until the next Reload reads the real one.
     package init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
@@ -75,6 +100,8 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         permissions =
             try container.decodeIfPresent([PermissionRequest].self, forKey: .permissions) ?? []
         suggests = try container.decodeIfPresent(JobSuggestion.self, forKey: .suggests)
+        version = try container.decodeIfPresent(ModuleVersion.self, forKey: .version) ?? .zero
+        codeSha256 = try container.decodeIfPresent(String.self, forKey: .codeSha256)
     }
 
     // The highest tier the module asks for, and Standard when it asks for nothing.
@@ -83,28 +110,68 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     }
 
     // Reads a manifest, or says what's wrong with it. The framework goes first, so a module built
-    // for another version hears that rather than something about a key whose shape has moved on.
-    // The nesting is checked before the decode, as the decoder recurses once for each level.
+    // for another version hears that rather than something about a key whose shape has moved on,
+    // and every level's keys come next. Then each value is checked in the order 1A and 1B
+    // checked them, with the version and the code hash last, so a manifest those checks refused
+    // still gets the same answer. The nesting is checked before the decode, as the decoder
+    // recurses once for each level.
     package static func parse(_ data: Data) -> Result<ModuleManifest, ManifestRefusal> {
         guard JSONNesting.isWithin(data, depth: HostLimits.nesting),
             let value = try? JSONDecoder().decode(WireValue.self, from: data),
             case .object(let fields) = value
         else { return .failure(.notJSON) }
         do throws(ManifestRefusal) {
-            let version = try Self.framework(fields["framework"])
+            let framework = try Self.framework(fields["framework"])
+            try Self.checkKeys(fields)
             let id = try Self.moduleID(fields["id"])
             let name = try Self.label(fields["name"], refusal: .badName)
             if isReserved(name) { throw ManifestRefusal.badName }
             let panels = try Self.panels(fields["panels"])
             let permissions = try Self.permissions(fields["permissions"])
             let suggests = try Self.suggests(fields["suggests"])
+            let version = try Self.version(fields["version"])
+            let codeSha256 = try Self.codeHash(fields["codeSha256"])
             return .success(
                 ModuleManifest(
-                    id: id, name: name, framework: version, panels: panels,
-                    permissions: permissions, suggests: suggests))
+                    id: id, name: name, framework: framework, panels: panels,
+                    permissions: permissions, suggests: suggests, version: version,
+                    codeSha256: codeSha256))
         } catch {
             return .failure(error)
         }
+    }
+
+    // The top level, each panel, each permission and suggests hold only their own keys. A level
+    // whose value has the wrong shape is left for its own check to refuse. When a level has more
+    // than one unknown key, the first in sorted order is named, so the refusal doesn't change
+    // from one read to the next.
+    private static func checkKeys(_ fields: [String: WireValue]) throws(ManifestRefusal) {
+        try refuseUnknownKey(in: fields, known: topKeys, path: "")
+        if case .array(let items)? = fields["panels"] {
+            for (index, item) in items.enumerated() {
+                guard case .object(let panel) = item else { continue }
+                try refuseUnknownKey(in: panel, known: panelKeys, path: "panels[\(index)].")
+            }
+        }
+        if case .array(let items)? = fields["permissions"] {
+            for (index, item) in items.enumerated() {
+                guard case .object(let entry) = item else { continue }
+                try refuseUnknownKey(
+                    in: entry, known: permissionKeys, path: "permissions[\(index)].")
+            }
+        }
+        if case .object(let suggests)? = fields["suggests"] {
+            try refuseUnknownKey(in: suggests, known: suggestsKeys, path: "suggests.")
+        }
+    }
+
+    // Bifrost writes the path to the level itself, so only the author's key is made printable,
+    // and the whole path is cut at 60 scalars.
+    private static func refuseUnknownKey(
+        in fields: [String: WireValue], known: Set<String>, path: String
+    ) throws(ManifestRefusal) {
+        guard let key = fields.keys.filter({ !known.contains($0) }).min() else { return }
+        throw .unknownKey(String((path + printableKey(key, limit: pathLength)).prefix(pathLength)))
     }
 
     // A missing framework, or one that isn't a whole number, comes from before frameworks were
@@ -161,10 +228,18 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
                 panelIDLength.contains(id.utf8.count), id.utf8.allSatisfy(isIDByte),
                 !found.contains(where: { $0.id == id })
             else { throw .badPanels }
-            found.append(
-                ModulePanel(id: id, title: try label(fields["title"], refusal: .badPanels)))
+            let title = try label(fields["title"], refusal: .badPanels)
+            found.append(ModulePanel(id: id, title: title, icon: try icon(fields["icon"])))
         }
         return found
+    }
+
+    private static func icon(_ value: WireValue?) throws(ManifestRefusal) -> String? {
+        guard let value else { return nil }
+        guard case .string(let name) = value, ModuleIcons.names.contains(name) else {
+            throw .badIcon
+        }
+        return name
     }
 
     // A missing list asks for nothing. The list holds each permission once at most, so a longer
@@ -220,6 +295,23 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         return JobSuggestion(model: model, dailyCap: dailyCap)
     }
 
+    private static func version(_ value: WireValue?) throws(ManifestRefusal) -> ModuleVersion {
+        guard case .string(let text)? = value, let version = ModuleVersion.parse(text) else {
+            throw .badVersion
+        }
+        return version
+    }
+
+    // Left out, a module has no hash to check, which only a dev module may do. When it's there
+    // it's in the form ModuleCode.sha256 writes, so a plain comparison is enough.
+    private static func codeHash(_ value: WireValue?) throws(ManifestRefusal) -> String? {
+        guard let value else { return nil }
+        guard case .string(let hash) = value, hash.utf8.count == hashLength,
+            hash.utf8.allSatisfy(isLowerHex)
+        else { throw .badCodeHash }
+        return hash
+    }
+
     // A name, title or reason that would show as empty, as every character in it draws as
     // nothing.
     private static func isBlank(_ text: String) -> Bool {
@@ -249,6 +341,32 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         return isIDByte(byte) || byte == UInt8(ascii: ".") || byte == UInt8(ascii: "_")
     }
 
+    // An author's key, or some other short text of theirs, made safe to show in a refusal: ASCII
+    // letters of either case, digits, "-", "." and "_" stay and anything else becomes "?", so it
+    // can't pass for a sentence of Bifrost's own, and it stops at limit scalars, as a single
+    // character can hold thousands of combining marks.
+    static func printable(_ text: String, limit: Int) -> String {
+        String(text.unicodeScalars.prefix(limit).map { isShownInText($0) ? Character($0) : "?" })
+    }
+
+    // An author's JSON key as a refusal names it. An empty key would leave the refusal ending in
+    // nothing, so Bifrost writes "" in its place, which printable can't give, as it never keeps a
+    // quote mark.
+    static func printableKey(_ key: String, limit: Int) -> String {
+        key.isEmpty ? "\"\"" : printable(key, limit: limit)
+    }
+
+    private static func isShownInText(_ scalar: Unicode.Scalar) -> Bool {
+        guard scalar.isASCII else { return false }
+        let byte = UInt8(scalar.value)
+        return isShownInID(scalar) || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
+    }
+
+    private static func isLowerHex(_ byte: UInt8) -> Bool {
+        (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+            || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte)
+    }
+
     // IDs are lower-case ASCII letters, digits and hyphens, so a byte check is enough.
     private static func isIDByte(_ byte: UInt8) -> Bool {
         isLowerLetter(byte) || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
@@ -264,13 +382,15 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
 // counts as not JSON.
 package enum ManifestRefusal: Error, Equatable, Sendable {
     case notJSON, badID, badName, badPanels, newerFramework, olderFramework
-    case badPermissions, badSuggests
+    case badPermissions, badSuggests, badVersion, badIcon, badCodeHash
     // A permission id this version doesn't know, already cleaned (printableID) for the text.
     case unknownPermission(String)
+    // The path of a key Bifrost doesn't know, such as panels[1].width, already made printable.
+    case unknownKey(String)
 
-    // The texts the user approved with the mockups on 2026-11-30 and 2026-12-01. The approved
-    // texts set the file and permission names in code style, which a plain error line can't
-    // show, so they're written here without the backticks.
+    // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07. The
+    // approved texts set the file and permission names in code style, which a plain error line
+    // can't show, so they're written here without the backticks.
     package var text: String {
         switch self {
         case .notJSON:
@@ -295,6 +415,14 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
         case .badSuggests:
             "bifrost-module.json suggests only supports opus, sonnet or haiku models, with a "
                 + "daily cap from 1-500."
+        case .badVersion:
+            "bifrost-module.json needs a version like 1.2.0."
+        case .badIcon:
+            "bifrost-module.json gives a panel an icon Bifrost doesn't have."
+        case .badCodeHash:
+            "bifrost-module.json needs codeSha256 to be 64 lower-case hex characters."
+        case .unknownKey(let path):
+            "bifrost-module.json has a key Bifrost doesn't know: \(path)"
         }
     }
 }

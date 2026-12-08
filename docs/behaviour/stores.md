@@ -9,8 +9,9 @@ purpose are listed in `docs/ports/stores/DELIBERATE-DIFFERENCES.md`.
 The shared file code is in `BifrostFoundation/Services` (`JSONFile`, `FileSaver` and `StoreLog`),
 and each store lives with its module: `SettingsStore` and `Settings` in `BifrostSettings`,
 `UIStateStore` and `UIState` in `BifrostLayout`, `WindowStateStore` and `WindowState` in
-`BifrostWindows`, and `DevModuleStore`, `HeimdallStore` and `ModuleStorage` in `Heimdall`. The
-registry's own file, `registry.json`, has its rules in `docs/behaviour/registry.md`.
+`BifrostWindows`, and `DevModuleStore`, `InstalledModuleStore`, `HeimdallStore` and `ModuleStorage`
+in `Heimdall`. The registry's own file, `registry.json`, has its rules in
+`docs/behaviour/registry.md`.
 
 ## The safe write
 
@@ -195,16 +196,82 @@ with its module host ever opens it, and `docs/behaviour/modules.md` says what a 
 one loads.
 
 - It holds `version` 1 and `modules`, the list in the order the modules were loaded. Each entry has
-  the module's manifest (its id, name, framework and panels), the folder it came from and the
-  SHA-256 of the `module.js` that Load or Reload read.
+  the module's manifest as Load read it, the folder it came from, the SHA-256 of the `module.js`
+  that Load or Reload read, and `sampleData`, whether the module uses sample data, which reads as
+  false when it's missing.
 - Each entry is read on its own, so one that doesn't decode, has a manifest that Load would refuse
   now or repeats an id goes alone, and the log names it as `modules[<index>]`, with the id when the
-  entry decoded. A file of another version opens with no modules, and one of a later version is
-  copied to `dev-modules.v<version>.backup.json` once, before the first save over it.
+  entry decoded. An entry saved before manifests had a version reads as version `0.0.0`, and the
+  next Reload reads the real one. A file of another version opens with no modules, and one of a
+  later version is copied to `dev-modules.v<version>.backup.json` once, before the first save over
+  it.
 - The `Modules` folder is made with the mode 0700, or set back to it, as the store opens. If that
   fails, the list still opens but is never saved, so the file can't land in a folder that others
   can list.
 - The list saves through one save task, as the UI state does, and a quit waits for its last save.
+
+## Modules/installed.json
+
+This file is the record of every installed module, and every start of one trusts it to name the
+folder that holds the module's files and the SHA-256 of both of them (`InstalledModuleStore` in
+Heimdall). Saving it is what moves a module onto a new version, as the safe write swaps the whole
+file at once, so a module is always on exactly the version the file names. Only Bifrost Dev with its
+module host opens it, and it follows the rules of `dev-modules.json` above.
+
+- It holds `version` 1 and `modules`, the list in the order the modules were installed. Each entry
+  has the module's `id`, the `manifest` of its current version, its `source`
+  (`{"kind": "github", "repo": "owner/name"}` or `{"kind": "folder", "path": "/abs/path"}`),
+  `current` and `previous`, and `tags`, which maps each release tag you approved to the commit it
+  pointed at then, the newest 100 by the versions they name.
+- `current` and `previous` (or `null`) each give the `version`, its `tag` and `commit` (both `null`
+  for a folder install), `manifestSha256` and `codeSha256`, the `folder`, and `installedAt` in
+  whole milliseconds since 1970.
+- Each entry is read on its own and checked as one Bifrost could have written, so one that doesn't
+  decode, has an id that isn't its manifest's or one Load wouldn't take, has a manifest Load would
+  refuse now, gives hashes or a folder name of the wrong shape, has a tag that doesn't name its
+  version or a commit that isn't 40 lower-case hex, or repeats an id goes alone, and the log names
+  it as `modules[<index>]`. A `previous` that fails the same checks only costs the module its way
+  back, and the log names it as `modules[<index>].previous`. The repo goes through the install
+  dialog's checks as it's read, and a folder path has to be absolute, so a hand-edited file can't
+  point an update anywhere else.
+- A file of another version, or with no version, opens with no modules and is never saved over,
+  and so is a version 1 file whose `modules` isn't a list. An install then says "Bifrost couldn't
+  save this module's files." before it asks anything, and the file and every folder under
+  `installed` stay as they were. A save that named only this build's modules would let the next
+  open's tidy take all the others, which is why there's no backup copy here as the other files
+  have.
+- A file that doesn't parse at all opens with no modules too, and its folders stay through that
+  open, but it is saved over: it's copied to `installed.json.unreadable` before the first save,
+  and the open after that save tidies away every folder the new record doesn't name.
+- The list saves through one save task, and an install, an update or a going back only counts once
+  the file holds its record. A quit waits for the last save.
+
+## Modules/installed/\<id\>/
+
+Each installed version has a folder of its own, `Modules/installed/<id>/<16 hex>/`, holding
+`bifrost-module.json` and `module.js`. The name is the first 16 hex characters of the manifest's
+SHA-256, and the manifest holds `codeSha256`, so the name stands for the pair, and a version folder
+is never changed once it's written. A module keeps the folder of its installed version and of the
+one before it, and an update deletes the folder of the version before that once the record that
+drops it has saved.
+
+- New files are written into `Modules/installed/<id>/.staging-<UUID>/`, synced, read back and
+  hashed, then renamed into place, and the folder above is synced too. `installed` and a module's
+  own folder are each synced into the folder above when they're first made, so the record never
+  names a folder that isn't on disk. A folder already at that name with the same files is kept,
+  and one whose files differ is swapped for the new one in a single rename.
+- Folders are 0700 and files 0600, set on the open folder or file so the umask can't change them.
+  `installed`, each module's folder and everything in them are opened without following a link, so
+  a link in place of any of them is refused for a write, and deleted as a link, never followed.
+- When the store opens, anything under `installed` that the record doesn't name as a current or
+  previous version goes: a staging folder or a finished version that a crash left before its record
+  saved, the version a crash left behind after it, and a stray file or folder. This only runs when
+  the record can be trusted to be complete, which means the file is missing or is a version 1 file
+  whose list decoded, so a file that doesn't parse or one a later Bifrost wrote leaves every folder
+  where it is. An entry the store drops keeps its whole folder, and a `previous` it drops keeps its
+  own, until a later open after a save has left it out, so a later Bifrost's module isn't lost to
+  an older one.
+- Remove deletes the module's folder once the record without it has saved.
 
 ## Modules/heimdall.json
 
@@ -232,8 +299,9 @@ Bifrost Dev with its module host opens it (`HeimdallStore`), and it follows the 
   another version opens empty, one of a later version is copied to `heimdall.v<version>.backup.json`
   once before the first save over it, and a file that doesn't parse is copied to
   `heimdall.json.unreadable` first.
-- Remove deletes the module's record, and everything Bifrost kept for it, so loading the same
-  folder again asks again.
+- Remove deletes the module's record, and everything Bifrost kept for it, so loading or installing
+  it again asks again. The records are kept by module id, so an update or a going back keeps what
+  you allowed, and an install first forgets anything a Remove that didn't finish left under its id.
 
 ## Modules/data/\<id\>/storage.json
 
@@ -257,8 +325,8 @@ folder name>-<hash>/<module id>/`, made with the mode 0700 and emptied before an
 the CLI never has a file of yours or of an earlier job to read. The name holds a short hash of the
 support folder's path, so Bifrost Dev, Bifrost and a test home never share one and never empty each
 other's. Bifrost empties the whole folder when it starts and a module's own when the module is
-removed. These folders, `Modules/` and each loaded module's own folder are the places Discuss
-won't start a session in (`docs/behaviour/modules.md`).
+removed. These folders, `Modules/`, each dev module's own folder and each folder a module was
+installed from are the places Discuss won't start a session in (`docs/behaviour/modules.md`).
 
 A few Electron pieces had no place in a single native process and weren't carried over: the store
 of the main process, the IPC reads of the page, the IPC patch type (`Partial<Settings>`) and the

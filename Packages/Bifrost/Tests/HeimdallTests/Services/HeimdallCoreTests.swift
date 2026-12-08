@@ -12,7 +12,8 @@ import Testing
 // call a router straight, as a run would, and the first goes through a hub and the fake host.
 // Nothing here starts a real session or the real CLI.
 
-// What the fake links give and what they saw. A test changes them as it goes.
+// What the fake links give and what they saw. A test changes them as it goes. seen names every
+// link the core used, in order, so a test can say none was.
 @MainActor
 final class LinkCalls {
     var notificationsOn = true
@@ -25,22 +26,48 @@ final class LinkCalls {
     var started: Result<String, ActionRefusal> = .success("row-new")
     var startGate: TestGate?
     var claude: ClaudeRunner?
+    let seen = Recorder<String>()
 
     var links: HeimdallLinks {
-        HeimdallLinks(
-            notificationsOn: { self.notificationsOn },
-            notify: { self.notes.append([$0, $1, $2]) },
+        let seen = seen
+        return HeimdallLinks(
+            notificationsOn: {
+                seen.record("notificationsOn")
+                return self.notificationsOn
+            },
+            notify: {
+                seen.record("notify")
+                self.notes.append([$0, $1, $2])
+            },
             sessions: {
+                seen.record("sessions")
                 self.rowReads += 1
                 return self.rows
             },
-            usage: { nil }, serviceStatus: { [] },
+            usage: {
+                seen.record("usage")
+                return nil
+            },
+            serviceStatus: {
+                seen.record("serviceStatus")
+                return []
+            },
             startSession: { _, launched in
+                seen.record("startSession")
                 await self.startGate?.pass()
                 if let launch = self.launch { launched(launch) }
                 return self.started
             },
-            claude: { self.claude }, secrets: { [] }, openHeimdall: {}, closeHeimdall: {})
+            claude: {
+                seen.record("claude")
+                return self.claude
+            },
+            secrets: {
+                seen.record("secrets")
+                return []
+            },
+            openHeimdall: { seen.record("openHeimdall") },
+            closeHeimdall: { seen.record("closeHeimdall") })
     }
 }
 
@@ -141,18 +168,18 @@ private struct CoreRig {
     func module(
         _ id: String, name: String = "Demo", asks: [ModulePermission] = [],
         suggests: JobSuggestion? = nil
-    ) -> DevModule {
+    ) -> ModuleEntry {
         let manifest = ModuleManifest(
             id: id, name: name, framework: 1, panels: [ModulePanel(id: "main", title: name)],
             permissions: asks.map { PermissionRequest(permission: $0, reason: "To try it.") },
             suggests: suggests)
-        return DevModule(manifest: manifest, folder: folder.appending(id), sha256: "")
+        return DevModule(manifest: manifest, folder: folder.appending(id), sha256: "").entry
     }
 
     // Approves the module as the user would, pressing Allow when the approval shows.
-    func allow(_ module: DevModule) async -> Bool {
+    func allow(_ module: ModuleEntry) async -> Bool {
         let core = core
-        let approval = Task { await core.approve(module, reload: false) }
+        let approval = Task { await core.approve(module, kind: .load) }
         if !module.manifest.permissions.isEmpty {
             guard await waitUntil({ core.desk.current != nil }), let item = core.desk.current
             else { return false }
@@ -584,7 +611,7 @@ struct HeimdallCoreTests {
         #expect(core.policy(first).cap == 5 && core.policy(first).model == .haiku)
         #expect(core.record("demo").suggests == JobSuggestion(model: .haiku, dailyCap: 5))
 
-        let allowed = Task { await core.approve(raised, reload: true) }
+        let allowed = Task { await core.approve(raised, kind: .reload) }
         #expect(await waitUntil { core.desk.current != nil })
         #expect(rig.answer(true))
         #expect(await ended(allowed))
@@ -600,6 +627,48 @@ struct HeimdallCoreTests {
         #expect(await waitUntil { core.desk.current != nil })
         #expect(rig.answer(false))
         #expect(await ended(asked) == .denied)
+    }
+
+    // Every update asks to be confirmed, even one that asks for nothing new, and its approval
+    // carries the new version, the one it replaces and the release's notes. A module that asks
+    // for no permissions at all asks too.
+    @Test func anUpdateAskAlwaysShowsAndCarriesItsVersions() async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let core = rig.core
+        let old = rig.module("demo", asks: [.notify])
+        #expect(await rig.allow(old))
+        let newer = try #require(ModuleVersion.parse("1.3.0"))
+        func version(_ entry: ModuleEntry) -> ModuleEntry {
+            var entry = entry
+            let manifest = entry.manifest
+            entry.manifest = ModuleManifest(
+                id: manifest.id, name: manifest.name, framework: manifest.framework,
+                panels: manifest.panels, permissions: manifest.permissions, version: newer)
+            return entry
+        }
+        let notes = UpdateInfo(from: "1.2.0", notes: "Fixes the due date.")
+        let update = Task { await core.ask(version(old), kind: .update, update: notes) }
+        #expect(await waitUntil { core.desk.current != nil })
+        guard case .approval(let approval)? = core.desk.current?.kind else {
+            Issue.record("The desk shows \(String(describing: core.desk.current))")
+            return
+        }
+        #expect(approval.kind == .update && approval.new.isEmpty)
+        #expect(approval.version == "1.3.0" && approval.fromVersion == "1.2.0")
+        #expect(approval.notes == "Fixes the due date.")
+        #expect(rig.answer(false))
+        #expect(await ended(update) == .denied)
+
+        let plain = Task {
+            await core.ask(version(rig.module("plain")), kind: .update, update: notes)
+        }
+        #expect(await waitUntil { core.desk.current != nil })
+        #expect(rig.answer(true))
+        #expect(await ended(plain) == .allowed)
+        // A Reload that asks for nothing new still never shows.
+        #expect(await core.ask(old, kind: .reload) == .allowed)
+        #expect(core.desk.current == nil)
     }
 
     // I2: the cap and model under llm-jobs, with the standard cap and the default model for what
@@ -626,7 +695,7 @@ struct HeimdallCoreTests {
         #expect(await rig.allow(first))
         core.setPermission(.jobs, on: false, module: "demo")
         let raised = rig.module("demo", asks: [.jobs], suggests: JobSuggestion(dailyCap: 400))
-        #expect(await core.approve(raised, reload: true))
+        #expect(await core.approve(raised, kind: .reload))
         #expect(core.record("demo").suggests == JobSuggestion(dailyCap: 5))
         _ = core.router(for: raised, isOn: { true })
         let switched = core.setPermission(.jobs, on: true, module: "demo")

@@ -303,8 +303,8 @@ package actor ModuleStorage {
     }
 
     // The bytes of "key":value in the file's compact text, or nil for a value with no JSON
-    // form.
-    private static func entrySize(_ key: String, _ value: WireValue) -> Int? {
+    // form. A sample mode run's storage measures with this too.
+    static func entrySize(_ key: String, _ value: WireValue) -> Int? {
         guard let name = try? JSONFile.encode(key, form: .compact),
             let data = try? JSONFile.encode(value, form: .compact)
         else { return nil }
@@ -312,7 +312,7 @@ package actor ModuleStorage {
     }
 
     // The bytes of the values' compact JSON: the braces, the entries and a comma between each.
-    private static func totalBytes(_ entries: Int, count: Int) -> Int {
+    static func totalBytes(_ entries: Int, count: Int) -> Int {
         2 + entries + max(0, count - 1)
     }
 }

@@ -102,6 +102,11 @@ package enum ModuleCall: Sendable, Equatable {
         }
     }
 
+    // True for a key storage.set would take, which a sample file's storage has to keep to.
+    static func isStorageKey(_ key: String, limits: CallLimits) -> Bool {
+        storageKey(.string(key), limits: limits) != nil
+    }
+
     // A storage key holds only a-z, 0-9, ".", "_" and "-", so it reads the same in a log line, a
     // file and the module's own code.
     private static func storageKey(_ value: WireValue?, limits: CallLimits) -> String? {

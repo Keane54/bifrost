@@ -5,12 +5,27 @@ package enum LoadRefusal: Error, Sendable, Equatable {
     // Another loaded module already has this id.
     case duplicate(String)
     case unreadable, folderGone
-    // A Load, or a Reload that asked for more, didn't get Allow: the user answered Don't allow,
-    // or Developer mode went off while it asked. Only the user's answer puts moreNotAllowed on
-    // the module's row.
+    // The user answered Don't allow: notAllowed to a Load, and moreNotAllowed to a Reload that
+    // asked for more, which then shows on the module's row.
     case notAllowed, moreNotAllowed
+    // Bifrost took the Load or Reload away before it finished, as Developer mode going off does.
+    // The user didn't refuse anything, so Settings shows nothing for it and the text is never
+    // read.
+    case cancelled
+    // One of the two files is a link, which Bifrost never follows, so a module can't point
+    // either at something outside its folder.
+    case linked
+    // module.js doesn't hash to the codeSha256 its manifest gives.
+    case codeHashMismatch
+    // An installed version's files aren't the ones its record pins any more, or one of them or
+    // its folder has gone, so Bifrost won't run them, and only installing it again puts that
+    // right. Its panels show the same text.
+    case filesChanged
+    // A dev module in sample mode whose sample-data.json couldn't be read, so it didn't start.
+    // Its row shows why.
+    case sampleData(SampleRefusal)
 
-    // The texts the user approved with the mockups on 2026-11-30 and 2026-12-01.
+    // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07.
     package var text: String {
         switch self {
         case .noManifest: "That folder has no bifrost-module.json."
@@ -25,6 +40,14 @@ package enum LoadRefusal: Error, Sendable, Equatable {
         case .notAllowed: "This module didn't load, as its permissions were denied."
         case .moreNotAllowed:
             "This version asked for permissions you denied, so the module wasn't reloaded."
+        case .linked:
+            "bifrost-module.json and module.js have to be plain files in the folder, not links."
+        case .codeHashMismatch: "module.js doesn't match the codeSha256 in bifrost-module.json."
+        case .filesChanged:
+            "This module's files changed on disk after you installed it, so Bifrost won't run "
+                + "them. Remove it and install it again."
+        case .sampleData(let refusal): refusal.text
+        case .cancelled: ""
         }
     }
 }

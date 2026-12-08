@@ -10,12 +10,13 @@ import Testing
 @testable import BifrostSettings
 
 // Settings > Modules (docs/behaviour/settings.md, "Settings > Modules"): the later text in a build
-// with no module host and the hint in a Bifrost Dev build made without it, the Developer mode
-// check box, Load from folder… with its refusal, the list of loaded modules with their tiers,
-// permissions and module jobs, and the search. The module system is a fake set of links, so no
-// test opens a folder picker, reads a folder or starts a host. The section shows in a window
-// that's never ordered front, and the tests read it through its accessibility elements, which
-// SwiftUI only builds while accessibility is on in the environment.
+// with no module host and the hint in a Bifrost Dev build made without it, the installed modules
+// with their installs, updates and Go back, the Developer mode check box, Load from folder… with
+// its refusal, the list of loaded modules with their tiers, sample data switches, permissions and
+// module jobs, and the search. The module system is a fake set of links, so no test opens a
+// folder picker or the install dialog, reads a folder, reaches GitHub or starts a host. The
+// section shows in a window that's never ordered front, and the tests read it through its
+// accessibility elements, which SwiftUI only builds while accessibility is on in the environment.
 
 // A change the section asked the module system for: the module's id and the value it set.
 private struct Change<Value: Equatable>: Equatable {
@@ -47,6 +48,21 @@ private final class FakeModules {
     var switched: [Switched] = []
     var models: [Change<ModelChoice>] = []
     var caps: [Change<Int>] = []
+    var installed: [InstalledModuleRow] = []
+    // How the next Install from folder… and Install from GitHub… end.
+    var folderAnswer = ModuleLoad.loaded
+    var gitHubAnswer = ModuleLoad.loaded
+    var folderInstalls = 0
+    var gitHubInstalls = 0
+    var updated: [String] = []
+    var wentBack: [String] = []
+    // What the next Go back gives: why it was refused, or nil.
+    var goBackAnswer: String?
+    var checks = 0
+    var samples: [Change<Bool>] = []
+    // Holds an update or the check for updates until the test opens it.
+    var updateGate: TestGate?
+    var checkGate: TestGate?
 
     var links: ModulesLinks {
         ModulesLinks(
@@ -62,7 +78,30 @@ private final class FakeModules {
             }, remove: { self.removed.append($0) }, checkFolders: { self.folderChecks += 1 },
             setPermission: { self.switched.append(Switched(module: $0, permission: $1, on: $2)) },
             setModel: { self.models.append(Change(module: $0, value: $1)) },
-            setDailyCap: { self.caps.append(Change(module: $0, value: $1)) })
+            setDailyCap: { self.caps.append(Change(module: $0, value: $1)) },
+            installed: { self.installed },
+            installFromFolder: {
+                self.folderInstalls += 1
+                return self.folderAnswer
+            },
+            installFromGitHub: {
+                self.gitHubInstalls += 1
+                return self.gitHubAnswer
+            },
+            update: {
+                self.updated.append($0)
+                await self.updateGate?.pass()
+                return nil
+            },
+            goBack: {
+                self.wentBack.append($0)
+                return self.goBackAnswer
+            },
+            checkForUpdates: {
+                self.checks += 1
+                await self.checkGate?.pass()
+            },
+            setSampleData: { self.samples.append(Change(module: $0, value: $1)) })
     }
 }
 
@@ -94,6 +133,15 @@ private let reminders = DevModuleRow(
 // A module that asks for nothing.
 private let quiet = DevModuleRow(
     id: "standup-board", name: "Standup board", folder: "~/code/standup-board/dist")
+
+// The installed modules of the mockup: Notes from a repo, Tasks from a folder.
+private let notes = InstalledModuleRow(
+    id: "notes", name: "Notes", version: "1.2.0", source: "owner-a/notes-module")
+private let tasks = InstalledModuleRow(
+    id: "tasks", name: "Tasks", version: "0.4.0", source: "~/code/tasks-module",
+    update: .upToDate)
+private let offline = "Bifrost couldn't reach GitHub. Check your connection and try again."
+private let taken = "A module with the id notes is already installed."
 
 // A reason as its row shows it, in quotes.
 private func quoted(_ reason: String) -> String { "\"\(reason)\"" }
@@ -233,8 +281,8 @@ struct ModulesSectionTests {
         }
     }
 
-    // Off is the default, and then the check box with its hint is all the section shows, even
-    // with modules on the list.
+    // Off is the default, and then the check box with its hint is all Developer mode shows, even
+    // with modules on the list. The installed modules show above it either way.
     @Test func withDeveloperModeOffOnlyTheSwitchShows() async throws {
         let p = try await SettingsParts()
         let fake = FakeModules()
@@ -244,7 +292,7 @@ struct ModulesSectionTests {
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
         #expect(section.moduleRows.isEmpty)
-        #expect(await shownLabels(section) == ["Developer mode"])
+        #expect(await shownLabels(section) == ["Installed modules", "Developer mode"])
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.developerModeHint) }
@@ -268,7 +316,7 @@ struct ModulesSectionTests {
         p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
-        #expect(await shownLabels(section) == ["Developer mode"])
+        #expect(await shownLabels(section) == ["Installed modules", "Developer mode"])
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.emptyList) }
@@ -360,7 +408,9 @@ struct ModulesSectionTests {
         #expect(p.model.content == .noMatch("No settings match \"developer\"."))
         let fake = FakeModules()
         p.model.links = SettingsLinks(modules: fake.links)
-        #expect(p.model.index.first { $0.id == .modules }?.rows.map(\.id) == ["Developer mode"])
+        #expect(
+            p.model.index.first { $0.id == .modules }?.rows.map(\.id)
+                == ["Installed modules", "Developer mode"])
         let hit = SearchHit(id: .modules, title: "Modules", whole: false, rows: ["Developer mode"])
         #expect(p.model.hits?.first { $0.id == .modules } == hit)
         #expect(await shownLabels(ModulesSection(model: p.model)) == ["Developer mode"])
@@ -381,9 +431,10 @@ struct ModulesSectionTests {
         #expect(ModulesRows.shortFolder("/x", home: "/") == "/x")
     }
 
-    // Each row shows its tier after the id. A module that asks for permissions gets an arrow that
-    // opens its row, with each permission's title and the author's reason under it in quotes, and
-    // a second press closes it. A module that asks for nothing has no arrow.
+    // Each row shows its tier after the id, and its arrow opens the row, with each permission's
+    // title and the author's reason under it in quotes, and a second press closes it. A dev
+    // module that asks for nothing still has an arrow, for its Use sample data switch, but no
+    // Permissions group.
     @Test func aRowShowsItsTierAndPermissionsWithReasons() async throws {
         let p = try await SettingsParts()
         let fake = FakeModules()
@@ -397,7 +448,7 @@ struct ModulesSectionTests {
         await shown.wait { shown.count("Open") == 2 }
         #expect(shown.count("Standard") == 2)
         #expect(shown.button("Ideas") != nil)
-        #expect(shown.button("Standup board") == nil)
+        #expect(shown.button("Standup board") != nil)
         #expect(!shown.shows(ModulesRows.permissionsHeading))
         #expect(!shown.shows(notifyPermission.title))
 
@@ -655,6 +706,18 @@ struct ModulesSectionTests {
             #expect(info.inside > 0, "row \(index)")
             #expect(info.below == 0, "row \(index)")
         }
+        // An installed row's name and id come from the manifest and its source from the record,
+        // so they're clipped the same way.
+        let installed = [
+            InstalledModuleRow(id: "notes", name: marks, version: "1.2.0", source: "o/n"),
+            InstalledModuleRow(id: marks, name: "Notes", version: "1.2.0", source: "o/n"),
+            InstalledModuleRow(id: "notes", name: "Notes", version: "1.2.0", source: marks),
+        ]
+        for (index, row) in installed.enumerated() {
+            let info = try ink(of: ModuleInfo(row: row, style: style).font(style.font))
+            #expect(info.inside > 0, "installed row \(index)")
+            #expect(info.below == 0, "installed row \(index)")
+        }
     }
 
     // F6: a refused load's reason and a module's problem share the error line, which a plain
@@ -675,6 +738,446 @@ struct ModulesSectionTests {
             #expect(line.inside > 0, "line \(index)")
             #expect(line.below == 0, "line \(index)")
         }
+    }
+
+    // MARK: - The installed modules
+
+    // With the module host, the installed modules show above Developer mode while it's off, with
+    // the hint, the three buttons and the empty line, and they stay when it's turned on.
+    @Test func theInstalledSectionShowsWithAHostEvenWithDeveloperModeOff() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let section = ModulesSection(model: p.model)
+        #expect(section.available && !section.developerMode)
+        #expect(await shownLabels(section) == ["Installed modules", "Developer mode"])
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.shows(ModulesRows.installedEmpty) }
+        for text in [
+            "Installed modules", ModulesRows.installedHint, ModulesRows.installFromGitHubButton,
+            ModulesRows.installFromFolderButton, ModulesRows.checkForUpdatesButton,
+        ] {
+            #expect(shown.shows(text), "\(text)")
+        }
+        #expect(!shown.shows(ModulesRows.loadButton))
+
+        fake.installed = [notes]
+        await shown.wait { shown.shows("Notes") }
+        #expect(!shown.shows(ModulesRows.installedEmpty))
+        #expect(section.installedRows == [notes])
+        try await p.store.edit { $0.developerMode = true }
+        await shown.wait { shown.shows(ModulesRows.loadButton) }
+        #expect(shown.shows("Notes") && shown.shows(ModulesRows.emptyList))
+        #expect(await shownLabels(section) == ["Installed modules", "Developer mode"])
+    }
+
+    // A build with no module host keeps the later text alone: no installed modules, no buttons,
+    // nothing the install links could reach, and the search doesn't find the section.
+    @Test func withNoHostNothingNewShows() async throws {
+        let p = try await SettingsParts()
+        try await p.store.edit { $0.developerMode = true }
+        let fake = FakeModules()
+        fake.available = false
+        fake.installed = [notes]
+        p.model.links = SettingsLinks(modules: fake.links)
+        let section = ModulesSection(model: p.model)
+        #expect(section.installedRows.isEmpty)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.shows(LaterSection.text) }
+        for text in [
+            "Installed modules", ModulesRows.installedHint, ModulesRows.installFromGitHubButton,
+            ModulesRows.installFromFolderButton, ModulesRows.checkForUpdatesButton,
+            ModulesRows.installedEmpty, "Notes",
+        ] {
+            #expect(!shown.shows(text), "\(text)")
+        }
+        await section.installFromFolder()
+        await section.installFromGitHub()
+        await section.checkForUpdates()
+        #expect(fake.folderInstalls == 0 && fake.gitHubInstalls == 0 && fake.checks == 0)
+        p.model.query = "install"
+        #expect(p.model.content == .noMatch("No settings match \"install\"."))
+        #expect(ModulesLinks.none.installed().isEmpty)
+    }
+
+    // Each installed row shows its name, id and tier, its version and source, where it stands
+    // with its updates, and Open and Remove, which reach the links with its id. Its own problem
+    // shows under it with no close button.
+    @Test func anInstalledRowShowsVersionSourceAndTier() async throws {
+        #expect(ModulesRows.detail(version: "1.2.0", source: "owner-a/notes-module")
+            == "1.2.0 · owner-a/notes-module")
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        var broken = tasks
+        broken.tier = "Trusted"
+        broken.problem = "This module's files changed on disk after you installed it."
+        fake.installed = [notes, broken]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.count("Open") == 2 }
+        for text in [
+            "Notes", "notes", "1.2.0 · owner-a/notes-module", "Standard", "Tasks", "tasks",
+            "0.4.0 · ~/code/tasks-module", "Trusted", ModulesRows.upToDate, broken.problem ?? "",
+        ] {
+            #expect(shown.shows(text), "\(text)")
+        }
+        #expect(!shown.shows("Close"))
+        // Neither asks for anything, so neither has an arrow.
+        #expect(shown.button("Notes") == nil && shown.button("Tasks") == nil)
+        let opens = shown.elements.filter { $0.role == .button && $0.label == "Open" }
+        let removes = shown.elements.filter { $0.role == .button && $0.label == "Remove" }
+        #expect(opens.count == 2 && removes.count == 2)
+        for button in opens + removes { #expect(button.press()) }
+        await shown.wait { fake.opened.count == 2 && fake.removed.count == 2 }
+        #expect(Set(fake.opened) == ["notes", "tasks"] && Set(fake.removed) == ["notes", "tasks"])
+    }
+
+    // A newer version on offer shows Update to… with its version, which runs the update. The
+    // button is off while it runs, and Remove isn't. A row with nothing on offer has no Update.
+    @Test func anAvailableUpdateShowsItsButton() async throws {
+        #expect(ModulesRows.updateButton("1.3.0") == "Update to 1.3.0…")
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        var offered = notes
+        offered.update = .available("1.3.0")
+        fake.installed = [offered, tasks]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let gate = TestGate()
+        defer { gate.openAll() }
+        fake.updateGate = gate
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.button("Update to 1.3.0…") != nil }
+        #expect(shown.elements.filter { $0.label?.hasPrefix("Update to") == true }.count == 1)
+        #expect(!shown.shows(ModulesRows.reviewButton))
+        #expect(shown.button("Update to 1.3.0…")?.press() == true)
+        #expect(await gate.waitUntilHolding())
+        #expect(fake.updated == ["notes"])
+        await shown.wait {
+            shown.button("Update to 1.3.0…")?.object.isAccessibilityEnabled?() == false
+        }
+        #expect(ModulesSection(model: p.model).isWorking("notes"))
+        let removes = shown.elements.filter { $0.role == .button && $0.label == "Remove" }
+        #expect(removes.allSatisfy { $0.object.isAccessibilityEnabled?() == true })
+        // A second press while it runs asks for nothing more.
+        await ModulesSection(model: p.model).update("notes")
+        #expect(fake.updated == ["notes"])
+        gate.openAll()
+        await shown.wait {
+            shown.button("Update to 1.3.0…")?.object.isAccessibilityEnabled?() == true
+        }
+    }
+
+    // Not now on a version that asks for more leaves the row saying so in the approved words,
+    // with Review… in place of Update to…, which runs the update again so Heimdall's panel asks.
+    @Test func aRowThatNeedsAllowSaysSoWithReview() async throws {
+        let one = ModulesRows.needsAllow(version: "2.1.0", count: 1, current: "2.0.1")
+        #expect(
+            one == "2.1.0 asks for 1 more permission. 2.0.1 will remain active until you approve.")
+        #expect(
+            ModulesRows.needsAllow(version: "2.1.0", count: 2, current: "2.0.1")
+                == "2.1.0 asks for 2 more permissions. 2.0.1 will remain active until you approve."
+        )
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        let reports = InstalledModuleRow(
+            id: "reports", name: "Reports", version: "2.0.1", source: "owner-b/reports-module",
+            update: .needsAllow(one))
+        fake.installed = [reports]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.shows(one) }
+        #expect(!shown.elements.contains { $0.label?.hasPrefix("Update to") == true })
+        #expect(shown.button(ModulesRows.reviewButton)?.press() == true)
+        await shown.wait { fake.updated == ["reports"] }
+    }
+
+    // Go back to… names the version before, and runs the going back. Its refusal shows under the
+    // row with a close button until it's closed. A row with no older version has no Go back.
+    @Test func goBackNamesThePreviousVersion() async throws {
+        #expect(ModulesRows.goBackButton("1.1.0") == "Go back to 1.1.0")
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        var kept = notes
+        kept.goBack = "1.1.0"
+        fake.installed = [kept, tasks]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.button("Go back to 1.1.0") != nil }
+        #expect(shown.elements.filter { $0.label?.hasPrefix("Go back") == true }.count == 1)
+        #expect(shown.button("Go back to 1.1.0")?.press() == true)
+        await shown.wait { fake.wentBack == ["notes"] }
+
+        let changed = "This module's files changed on disk after you installed it."
+        fake.goBackAnswer = changed
+        #expect(shown.button("Go back to 1.1.0")?.press() == true)
+        await shown.wait { shown.shows(changed) }
+        #expect(fake.wentBack == ["notes", "notes"])
+        #expect(shown.element("Close")?.press() == true)
+        await shown.wait { !shown.shows(changed) }
+        #expect(p.model.modules.refusals.isEmpty)
+    }
+
+    // Check for updates calls its link, and stays off until every check has ended, while the
+    // rows say they're checking. Then each row says what it found.
+    @Test func checkForUpdatesCallsItsLink() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.installed = [notes, tasks]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let gate = TestGate()
+        defer { gate.openAll() }
+        fake.checkGate = gate
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.button(ModulesRows.checkForUpdatesButton) != nil }
+        #expect(shown.button(ModulesRows.checkForUpdatesButton)?.press() == true)
+        #expect(await gate.waitUntilHolding())
+        #expect(fake.checks == 1)
+        fake.installed = [notes, tasks].map {
+            var row = $0
+            row.update = .checking
+            return row
+        }
+        await shown.wait {
+            shown.count(ModulesRows.checking) == 2
+                && shown.button(ModulesRows.checkForUpdatesButton)?.object
+                    .isAccessibilityEnabled?() == false
+        }
+        await ModulesSection(model: p.model).checkForUpdates()
+        #expect(fake.checks == 1)
+        var found = notes
+        found.update = .available("1.3.0")
+        fake.installed = [found, tasks]
+        gate.openAll()
+        await shown.wait {
+            shown.button(ModulesRows.checkForUpdatesButton)?.object.isAccessibilityEnabled?()
+                == true
+        }
+        #expect(!shown.shows(ModulesRows.checking))
+        #expect(shown.shows(ModulesRows.upToDate) && shown.button("Update to 1.3.0…") != nil)
+    }
+
+    // A refused install, from a folder or from GitHub, shows its reason under the buttons with a
+    // close button, and the rows stay. The reason goes when it's closed, when a later install
+    // works or when Settings closes, and a cancelled picker or dialog leaves it where it is.
+    @Test func aFolderInstallRefusalShowsUnderTheButtons() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.installed = [notes]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let section = ModulesSection(model: p.model)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.button(ModulesRows.installFromFolderButton) != nil }
+
+        fake.folderAnswer = .refused(taken)
+        #expect(shown.button(ModulesRows.installFromFolderButton)?.press() == true)
+        await shown.wait { shown.shows(taken) }
+        #expect(fake.folderInstalls == 1 && shown.shows("Notes"))
+        #expect(shown.element("Close")?.press() == true)
+        await shown.wait { !shown.shows(taken) }
+        #expect(p.model.modules.installError == nil)
+
+        await section.installFromFolder()
+        await shown.wait { shown.shows(taken) }
+        fake.folderAnswer = .cancelled
+        await section.installFromFolder()
+        #expect(p.model.modules.installError == taken)
+        fake.gitHubAnswer = .refused(offline)
+        #expect(shown.button(ModulesRows.installFromGitHubButton)?.press() == true)
+        await shown.wait { shown.shows(offline) }
+        #expect(fake.gitHubInstalls == 1 && !shown.shows(taken))
+        fake.gitHubAnswer = .cancelled
+        await section.installFromGitHub()
+        #expect(p.model.modules.installError == offline)
+        fake.gitHubAnswer = .loaded
+        await section.installFromGitHub()
+        await shown.wait { !shown.shows(offline) }
+
+        fake.folderAnswer = .refused(taken)
+        await section.installFromFolder()
+        #expect(p.model.modules.installError == taken)
+        p.model.panelClosed()
+        #expect(p.model.modules.installError == nil)
+    }
+
+    // Use sample data shows only in an open dev row, never in an installed one, with its hint,
+    // and turning it reaches its link. With sample data on, the row's problem shows under the
+    // switch while the row's open, and under its line once it's closed.
+    @Test func theSampleSwitchShowsOnlyOnDevRows() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        let missing = "This module's folder has no sample-data.json."
+        var sampled = ideasAsking
+        sampled.sampleData = true
+        sampled.problem = missing
+        var asking = notes
+        asking.permissions = [notifyPermission]
+        fake.installed = [asking]
+        fake.rows = [sampled, quiet]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        try await p.store.edit { $0.developerMode = true }
+        let section = ModulesSection(model: p.model)
+        for id in ["notes", "ideas", "standup-board"] { section.toggle(id) }
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        func sampleBoxes() -> [Element] {
+            shown.elements.filter {
+                $0.role == .checkBox && $0.label == ModulesRows.sampleDataLabel
+            }
+        }
+        await shown.wait { sampleBoxes().count == 2 }
+        let boxes = sampleBoxes()
+        #expect(Set(boxes.compactMap(\.number)) == [0, 1])
+        #expect(shown.count(ModulesRows.sampleDataHint) == 2)
+        // Notes' open row has its permission, and only the dev rows have a switch.
+        #expect(shown.count(ModulesRows.permissionsHeading) == 2)
+        #expect(shown.count(missing) == 1)
+        for box in boxes { #expect(box.press()) }
+        await shown.wait { fake.samples.count == 2 }
+        #expect(
+            Set(fake.samples.map { "\($0.module) \($0.value)" })
+                == ["ideas false", "standup-board true"])
+
+        section.toggle("ideas")
+        section.toggle("standup-board")
+        await shown.wait { sampleBoxes().isEmpty }
+        #expect(!shown.shows(ModulesRows.sampleDataLabel))
+        #expect(shown.count(missing) == 1)
+        #expect(shown.shows(notifyPermission.title))
+    }
+
+    // The search finds the installed modules by their row's label, and shows only that row. With
+    // no module host it finds nothing.
+    @Test func theSearchFindsInstall() async throws {
+        let p = try await SettingsParts()
+        p.model.query = "install"
+        #expect(p.model.content == .noMatch("No settings match \"install\"."))
+        let fake = FakeModules()
+        fake.installed = [notes]
+        p.model.links = SettingsLinks(modules: fake.links)
+        let hit = SearchHit(
+            id: .modules, title: "Modules", whole: false, rows: ["Installed modules"])
+        #expect(p.model.hits?.first { $0.id == .modules } == hit)
+        #expect(await shownLabels(ModulesSection(model: p.model)) == ["Installed modules"])
+        p.model.query = "developer"
+        #expect(await shownLabels(ModulesSection(model: p.model)) == ["Developer mode"])
+    }
+
+    // Why an update didn't go ahead comes from the row's update state, so it shows on the row
+    // whether Update was pressed here or in the module's title bar. Its close button hides it,
+    // and it shows again if a later check brings it back.
+    @Test func anUpdateRefusalShowsOnTheRowWhereverItWasPressed() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        var failed = notes
+        failed.update = .problem(offline)
+        fake.installed = [failed]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let section = ModulesSection(model: p.model)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.shows(offline) }
+        #expect(!shown.elements.contains { $0.label?.hasPrefix("Update to") == true })
+        #expect(shown.element("Close")?.press() == true)
+        await shown.wait { !shown.shows(offline) }
+        #expect(section.refusal(of: failed) == nil)
+
+        var checking = notes
+        checking.update = .checking
+        fake.installed = [checking]
+        await shown.wait { shown.shows(ModulesRows.checking) }
+        fake.installed = [failed]
+        await shown.wait { shown.shows(offline) }
+        #expect(section.refusal(of: failed) == offline)
+
+        // A Go back refusal shows in place of the update problem, and its close hides only
+        // that, so the update problem then shows, until its own close.
+        let changed = "This module's files changed on disk after you installed it."
+        var both = failed
+        both.goBack = "1.1.0"
+        fake.installed = [both]
+        fake.goBackAnswer = changed
+        await section.goBack("notes")
+        await shown.wait { shown.shows(changed) }
+        #expect(!shown.shows(offline))
+        #expect(shown.element("Close")?.press() == true)
+        await shown.wait { shown.shows(offline) }
+        #expect(!shown.shows(changed))
+        #expect(shown.element("Close")?.press() == true)
+        await shown.wait { !shown.shows(offline) }
+    }
+
+    // An update that failed for a reason that says nothing against the release keeps its offer:
+    // the reason shows under the row with its close button while Update to… stays to try again,
+    // or Review… with the line of a version that asks for more. Closing the reason leaves the
+    // button.
+    @Test func aFailedUpdateKeepsItsButtonWithTheReason() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        var retry = notes
+        retry.update = .retry(version: "1.3.0", needsAllow: nil, problem: offline)
+        fake.installed = [retry]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.shows(offline) && shown.button("Update to 1.3.0…") != nil }
+        #expect(!shown.shows(ModulesRows.reviewButton))
+        #expect(shown.element("Close")?.press() == true)
+        await shown.wait { !shown.shows(offline) }
+        #expect(shown.button("Update to 1.3.0…")?.press() == true)
+        await shown.wait { fake.updated == ["notes"] }
+
+        let more = ModulesRows.needsAllow(version: "1.3.0", count: 1, current: "1.2.0")
+        var review = notes
+        review.update = .retry(version: "1.3.0", needsAllow: more, problem: offline)
+        fake.installed = [review]
+        await shown.wait { shown.shows(offline) && shown.shows(more) }
+        #expect(!shown.elements.contains { $0.label?.hasPrefix("Update to") == true })
+        #expect(shown.button(ModulesRows.reviewButton)?.press() == true)
+        await shown.wait { fake.updated == ["notes", "notes"] }
+    }
+
+    // A Remove takes the row's Go back refusal and hidden problem with it, so another module
+    // installed with the same id before Settings closes starts with neither.
+    @Test func aRemovedRowLeavesNoLineForTheNextModuleWithItsId() async throws {
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        var kept = notes
+        kept.goBack = "1.1.0"
+        fake.installed = [kept]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let section = ModulesSection(model: p.model)
+        let changed = "This module's files changed on disk after you installed it."
+        fake.goBackAnswer = changed
+        await section.goBack("notes")
+        #expect(section.refusal(of: kept) == changed)
+        var failed = notes
+        failed.update = .problem(offline)
+        p.model.modules.closed["notes"] = failed.update
+        #expect(section.refusal(of: failed) == changed)
+        section.remove("notes")
+        #expect(fake.removed == ["notes"])
+        #expect(p.model.modules.refusals.isEmpty && p.model.modules.closed.isEmpty)
+        #expect(section.refusal(of: kept) == nil)
+        #expect(section.refusal(of: failed) == offline)
     }
 }
 

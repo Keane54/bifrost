@@ -3,8 +3,7 @@ import BifrostLayout
 
 // Where a window action goes while the window shows the Fixed layout. The panel layout stays as
 // it was under the columns, so an action that would edit it is dropped, and only the actions it
-// still needs (a module's panel, the window size, a close of a panel that isn't in the middle)
-// pass through to it.
+// still needs (the window size, a close of a panel that isn't in the middle) pass through to it.
 package enum FixedRoute: Sendable, Equatable {
     // Show the session's chat in the middle, or the chat of the selected item's session.
     case pick(SessionID), pickSelected
@@ -32,20 +31,20 @@ package enum FixedRouting {
     }
 
     // The switch names every case, so a new panel kind can't land anywhere without a decision.
-    // Settings, Show Info, the Event log, Review, Proposals, Trust, the Daily update, Performance
-    // and Heimdall's approval panel open as tabs in the middle. The Overview, its settings and the
-    // Watchlist are hidden in Fixed, and a module's panel opens in the hidden panel layout and
-    // shows after switching back.
+    // Settings, Show Info, the Event log, Review, Proposals, Trust, the Daily update, Performance,
+    // Heimdall's approval panel and a module's panels open as tabs in the middle, and the front
+    // module tab shows its badges and actions at the end of the tab strip, as a tab has no title
+    // bar (user decision, 2026-12-07). The Overview, its settings and the Watchlist are hidden in
+    // Fixed.
     private static func open(_ panel: PanelID) -> FixedRoute {
         switch panel {
         case .chat(let session): .pick(session)
         case .selectedItem: .pickSelected
         case .reviews, .usageHud, .serviceStatus: .showRight
         case .settings, .showInfo, .eventLog, .reviewDraft, .answer, .trust, .dailyUpdate,
-            .performance, .heimdall:
+            .performance, .heimdall, .module:
             .openInMiddle(panel)
         case .overview, .overviewSettings, .watchlist: .drop
-        case .module: .passThrough
         }
     }
 }

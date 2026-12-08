@@ -13,13 +13,22 @@ struct ApprovalRow: Equatable {
 }
 
 // An approval in Heimdall's panel: the heading with the module's tier, its id and folder, an intro
-// picked by why it shows, the permissions and the never list, which scroll, and Don't allow and
-// Allow at the bottom. Allow is strong but isn't the default button, so Return allows nothing.
+// picked by why it shows, the permissions and the never list, which scroll, and the two buttons
+// at the bottom, named for what's asked: Don't allow and Allow, Don't install and Install, or Not
+// now and Update. The strong one isn't the default button, so Return allows, installs and updates
+// nothing.
 @MainActor
 struct ApprovalView: View {
-    // The texts the user approved with the mockup on 2026-12-01.
+    // The texts the user approved with the mockup on 2026-12-01, and the install and update ones
+    // with the mockup on 2026-12-07.
     static let allow = "Allow"
     static let dontAllow = "Don't allow"
+    static let install = "Install"
+    static let dontInstall = "Don't install"
+    static let update = "Update"
+    static let notNow = "Not now"
+    static let noNotes = "This release has no notes."
+    static let nothingNew = "It asks for nothing new."
     static let loadIntro =
         "It asks for these permissions. You can remove any of them later in Settings > Modules."
     static let newMark = "New"
@@ -46,21 +55,58 @@ struct ApprovalView: View {
         return "Up to \(terms.cap) \(jobs) a day, with \(model)."
     }
 
-    static func heading(_ name: String) -> String { "Allow \(name)?" }
-
-    static func intro(_ approval: ApprovalRequest) -> String {
+    // The heading asks what the buttons answer: an install names the module, and an update the
+    // version it'd put in.
+    static func heading(_ approval: ApprovalRequest) -> String {
         switch approval.kind {
-        case .load: loadIntro
-        case .reload: "\(approval.name) now asks for more. The new permissions are marked."
-        case .switchedOn: switchedOnIntro
+        case .load, .reload, .switchedOn: "Allow \(approval.name)?"
+        case .install: "Install \(approval.name)?"
+        case .update: "Update \(approval.name) to \(approval.version ?? "")?"
         }
     }
 
-    // Every permission the manifest asks for, in its order. A Reload and a switch turned back on
-    // mark the ones the user hasn't answered and put them first, and a Load marks nothing, as
-    // it's all new. llm-jobs carries the cap and model the module's jobs would run with.
+    // The two buttons, the one that says no first.
+    static func buttons(_ kind: ApprovalRequest.Kind) -> (no: String, yes: String) {
+        switch kind {
+        case .load, .reload, .switchedOn: (dontAllow, allow)
+        case .install: (dontInstall, install)
+        case .update: (notNow, update)
+        }
+    }
+
+    // The line a Reload opens with, which an update that asks for more shows under its notes.
+    static func more(_ name: String) -> String {
+        "\(name) now asks for more. The new permissions are marked."
+    }
+
+    // An install's intro names the source as the panel shows it, which is the request's own
+    // source when none is given.
+    static func intro(_ approval: ApprovalRequest, source: String? = nil) -> String {
+        let version = approval.version ?? ""
+        let from = "Version \(version) from \(source ?? approval.source)."
+        switch approval.kind {
+        case .load: return loadIntro
+        case .reload: return more(approval.name)
+        case .switchedOn: return switchedOnIntro
+        case .install:
+            if approval.permissions.isEmpty { return "\(from) It asks for no permissions." }
+            return "\(from) It asks for these permissions, and you can remove any of them later "
+                + "in Settings > Modules."
+        case .update:
+            return "You're on \(approval.fromVersion ?? ""). Here's what the release says is new:"
+        }
+    }
+
+    // Every permission the manifest asks for, in its order. A Reload, an update and a switch
+    // turned back on mark the ones the user hasn't answered and put them first, while a Load and
+    // an install mark nothing, as it's all new. llm-jobs carries the cap and model the module's
+    // jobs would run with.
     static func rows(_ approval: ApprovalRequest) -> [ApprovalRow] {
-        let marks = approval.kind != .load
+        let marks =
+            switch approval.kind {
+            case .load, .install: false
+            case .reload, .switchedOn, .update: true
+            }
         let rows = approval.permissions.map { asked in
             ApprovalRow(
                 title: asked.permission.title, reason: "\"\(asked.reason)\"",
@@ -68,6 +114,21 @@ struct ApprovalView: View {
                 terms: asked.permission == .jobs ? approval.jobs.map(jobTerms) : nil)
         }
         return rows.filter(\.new) + rows.filter { !$0.new }
+    }
+
+    // The permissions the panel lists, with the never list under them: all of them, except that
+    // an update asking for nothing new lists none and says so instead.
+    static func listed(_ approval: ApprovalRequest) -> [ApprovalRow] {
+        let rows = rows(approval)
+        guard approval.kind == .update else { return rows }
+        return rows.contains(where: \.new) ? rows : []
+    }
+
+    // The release's notes as an update shows them, or nil for a release with none, which says so
+    // in place of the box.
+    static func notes(_ approval: ApprovalRequest) -> String? {
+        guard let notes = approval.notes, !notes.allSatisfy(\.isWhitespace) else { return nil }
+        return notes
     }
 
     let panels: HeimdallPanels
@@ -78,55 +139,72 @@ struct ApprovalView: View {
     var body: some View {
         let panels = self.panels
         let item = self.item
+        let buttons = Self.buttons(approval.kind)
         VStack(spacing: 0) {
             ScrollView {
                 ApprovalDetails(
-                    approval: approval, folder: panels.shown(folder: approval.folder), style: style
+                    approval: approval, source: panels.shown(folder: approval.source), style: style
                 )
                 .padding(style.points(12))
             }
             HeimdallFooter(style: style) {
-                Button(Self.dontAllow) { panels.answer(false, item: item) }
+                Button(buttons.no) { panels.answer(false, item: item) }
                     .buttonStyle(DialogButtonStyle(style: style))
-                Button(Self.allow) { panels.answer(true, item: item) }
+                Button(buttons.yes) { panels.answer(true, item: item) }
                     .buttonStyle(DialogButtonStyle(style: style, strong: true))
             }
         }
     }
 }
 
-// Everything in an approval above its buttons.
+// Everything in an approval above its buttons. An update shows the release's notes under its
+// intro, then whether it asks for more. The permissions and the never list show whenever there's
+// a permission to list, so an install asking for none, or an update asking for nothing new, has
+// neither.
 @MainActor
 struct ApprovalDetails: View {
     let approval: ApprovalRequest
-    // The folder as the panel shows it.
-    let folder: String
+    // Where the module came from, as the panel shows it.
+    let source: String
     let style: PanelStyle
 
     var body: some View {
+        let rows = ApprovalView.listed(approval)
         VStack(alignment: .leading, spacing: style.points(10)) {
             HeimdallHeading(
-                text: ApprovalView.heading(approval.name), module: approval.module, folder: folder,
+                text: ApprovalView.heading(approval), module: approval.module, source: source,
                 style: style
             ) {
                 TierBadge(text: approval.tier.badge, style: style)
             }
-            ApprovalIntro(approval: approval)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(ApprovalView.rows(approval).enumerated()), id: \.offset) { _, row in
-                    PermissionLine(row: row, style: style)
+            ApprovalIntro(approval: approval, source: source)
+            if approval.kind == .update {
+                if let notes = ApprovalView.notes(approval) {
+                    ReleaseNotesBox(notes: notes, style: style)
+                } else {
+                    Text(verbatim: ApprovalView.noNotes)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                ModuleLine(
+                    text: rows.isEmpty ? ApprovalView.nothingNew : ApprovalView.more(approval.name))
             }
-            .overlay(alignment: .bottom) { EdgeLineView(metrics: style.metrics) }
-            VStack(alignment: .leading, spacing: style.points(4)) {
-                Text(verbatim: ApprovalView.neverHeading)
-                    .foregroundStyle(ThemeTokens.textStrong.color)
-                ForEach(ApprovalView.never, id: \.self) { line in
-                    HStack(alignment: .top, spacing: style.points(8)) {
-                        ButtonIcon(icon: .x, size: style.points(10))
-                            .foregroundStyle(style.dim)
-                            .padding(.top, style.points(3))
-                        Text(verbatim: line).fixedSize(horizontal: false, vertical: true)
+            if !rows.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        PermissionLine(row: row, style: style)
+                    }
+                }
+                .overlay(alignment: .bottom) { EdgeLineView(metrics: style.metrics) }
+                VStack(alignment: .leading, spacing: style.points(4)) {
+                    Text(verbatim: ApprovalView.neverHeading)
+                        .foregroundStyle(ThemeTokens.textStrong.color)
+                    ForEach(ApprovalView.never, id: \.self) { line in
+                        HStack(alignment: .top, spacing: style.points(8)) {
+                            ButtonIcon(icon: .x, size: style.points(10))
+                                .foregroundStyle(style.dim)
+                                .padding(.top, style.points(3))
+                            Text(verbatim: line).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
@@ -135,15 +213,72 @@ struct ApprovalDetails: View {
     }
 }
 
-// The intro, picked by why the approval shows. A Reload's holds the module's name, so it's clipped
-// to its frame like every other text a module wrote, and can't paint over the permissions.
+// The intro, picked by why the approval shows. A Reload's holds the module's name and an
+// install's names the source as the heading shows it.
 struct ApprovalIntro: View {
     let approval: ApprovalRequest
+    var source: String? = nil
 
     var body: some View {
-        Text(verbatim: ApprovalView.intro(approval))
+        ModuleLine(text: ApprovalView.intro(approval, source: source))
+    }
+}
+
+// A line of the panel's own that holds something a module wrote, such as its name, so it's
+// clipped to its frame like every other text a module wrote and can't paint over the permissions.
+struct ModuleLine: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text)
             .fixedSize(horizontal: false, vertical: true)
             .clipped()
+    }
+}
+
+// A release's notes, the author's own words, as plain text in a box of fixed height that scrolls.
+// Text(verbatim:) shows a markdown link as the characters it's written with, never as a link, and
+// the box clips what it holds, as combining marks pass cleanText and would otherwise paint over
+// the lines around it.
+struct ReleaseNotesBox: View {
+    static let height = 76.0
+
+    let notes: String
+    let style: PanelStyle
+
+    var body: some View {
+        ScrollView { ReleaseNotesText(notes: notes, style: style) }
+            .modifier(ReleaseNotesFrame(style: style))
+    }
+}
+
+// The notes inside the box, with its padding.
+struct ReleaseNotesText: View {
+    let notes: String
+    let style: PanelStyle
+
+    var body: some View {
+        Text(verbatim: notes)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, style.points(8))
+            .padding(.vertical, style.points(6))
+    }
+}
+
+// The box itself: its fixed height, the clip, the background colour and the edge.
+struct ReleaseNotesFrame: ViewModifier {
+    let style: PanelStyle
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: style.points(ReleaseNotesBox.height))
+            .clipped()
+            .background(ThemeTokens.bg.color)
+            .overlay {
+                Rectangle().strokeBorder(style.edge, lineWidth: style.points(1))
+                    .accessibilityHidden(true)
+            }
     }
 }
 

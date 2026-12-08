@@ -168,13 +168,25 @@ test('signalsReachEveryListenerAndUnsubscribeWorks', t => {
   first()
   host.__bifrostOnSignal!('refresh', null)
   host.__bifrostOnSignal!('update', { channel: 'general' })
-  host.__bifrostOnSignal!('focus', null)
+  host.__bifrostOnSignal!('later', null)
   assert.deepEqual(heard, [
     'first null',
     'second null',
     'second null',
     'update {"channel":"general"}',
   ])
+})
+
+// Bifrost sends panels with the open panels' ids and focus with the focused panel's id.
+test('panelsAndFocusReachTheirListeners', t => {
+  const heard: string[] = []
+  const panels = onSignal('panels', value => heard.push(`panels ${JSON.stringify(value)}`))
+  const focus = onSignal('focus', value => heard.push(`focus ${JSON.stringify(value)}`))
+  t.after(() => [panels, focus].forEach(unsubscribe => unsubscribe()))
+
+  host.__bifrostOnSignal!('panels', ['main', 'detail'])
+  host.__bifrostOnSignal!('focus', 'detail')
+  assert.deepEqual(heard, ['panels ["main","detail"]', 'focus "detail"'])
 })
 
 // Something else can take __bifrostOnSignal, and the next onSignal puts the dispatcher back with

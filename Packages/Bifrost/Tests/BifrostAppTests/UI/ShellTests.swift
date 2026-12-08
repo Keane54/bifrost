@@ -38,6 +38,9 @@ private final class ShellScope {
     let uiStore: UIStateStore
     let windowStore: WindowStateStore
     let shell: Shell
+    // The code host and the folder watcher a build with the module host gets, which never reach
+    // GitHub or FSEvents.
+    let parts = RecordingParts()
     // The folder that stands in for the per-user temporary folder.
     let temporary: URL
     // The presentation options that the window asks for. The test never changes the menu bar.
@@ -51,13 +54,15 @@ private final class ShellScope {
     // poller: the account usage poller of the services, else none. The module job folders go in
     // the fake's folder, never the real temporary folder, and leftJob leaves a job's folder in
     // this home's job root before the shell starts, as a quit in the middle of a job would.
-    // layoutMode: the layout saved in ui-state.json before the shell is made.
+    // layoutMode: the layout saved in ui-state.json before the shell is made. headless false
+    // gives a test home's normal window, whose show is a no-op here, so it shows without ever
+    // becoming key.
     init(
         environment: [String: String] = [:], noClaude: Bool = false,
         clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
         moduleHost: String? = nil, moduleHostMissing: Bool = false,
         notifier: (any Notifier)? = nil, poller: AccountPoller? = nil, leftJob: Bool = false,
-        layoutMode: LayoutMode = .panels
+        layoutMode: LayoutMode = .panels, headless: Bool = true
     ) async throws {
         UITestApp.prepare()
         fake = try FakeClaude()
@@ -96,13 +101,15 @@ private final class ShellScope {
         }
         shell = Shell(
             start: Shell.Start(
-                title: "Bifrost Dev", testHome: true, headless: true, debugBuild: false,
+                title: "Bifrost Dev", testHome: true, headless: headless, debugBuild: false,
                 environment: environment, moduleHost: moduleHost,
                 moduleHostMissing: moduleHostMissing,
                 temporaryFolder: temporary),
             services: services, uiStore: uiStore, windowStore: windowStore,
-            keys: KeyMap.defaults, menu: { _ in })
+            keys: KeyMap.defaults, moduleParts: parts.moduleParts, menu: { _ in })
         shell.window.setPresentation = { [unowned self] in presentations.append($0) }
+        // A test never orders a window front.
+        shell.window.present = { _, _ in }
         shell.show()
     }
 
@@ -138,12 +145,12 @@ private final class ShellScope {
     // asks gives each permission's id and reason.
     func loadModule(
         _ id: String, panels: [String] = ["main"], asks: [(String, String)] = []
-    ) async throws -> DevModule {
+    ) async throws -> ModuleEntry {
         let folder = fake.home.appending(path: "code/\(id)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let panelList = panels.map { #"{"id":"\#($0)","title":"\#($0)"}"# }
         let askList = asks.map { #"{"id":"\#($0.0)","reason":"\#($0.1)"}"# }
-        var manifest = #"{"framework":1,"id":"\#(id)","name":"Ideas","#
+        var manifest = #"{"framework":1,"id":"\#(id)","name":"Ideas","version":"1.0.0","#
             + #""panels":[\#(panelList.joined(separator: ","))]"#
         if !askList.isEmpty {
             manifest += #","permissions":[\#(askList.joined(separator: ","))]"#
@@ -161,8 +168,139 @@ private final class ShellScope {
             core.desk.answer(true, item: item.id)
         }
         #expect(await ended(load) == nil)
-        return try #require(shell.modules.devModules.first { $0.manifest.id == id })
+        return try #require(shell.modules.entry(id))
     }
+
+    // Writes a module's two files into a folder of the test home, as an author's build would.
+    func writeModule(_ files: (manifest: Data, code: Data), to name: String) throws -> URL {
+        let folder = fake.home.appending(path: "code/\(name)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try files.manifest.write(to: folder.appending(path: ModuleFolder.manifestName))
+        try files.code.write(to: folder.appending(path: ModuleFolder.codeName))
+        return folder
+    }
+
+    // Installs the module in the folder and allows it in Heimdall's panel, which asks every
+    // time, then gives its entry as the hub runs it.
+    func installModule(_ id: String, from folder: URL) async throws -> ModuleEntry {
+        let installed = try #require(shell.installed)
+        let core = try #require(shell.modules.core)
+        let install = Task { await installed.installFromFolder(folder) }
+        await waitUntil { core.desk.current != nil }
+        let item = try #require(core.desk.current)
+        core.desk.answer(true, item: item.id)
+        #expect(await install.value == nil)
+        return try #require(shell.modules.entry(id))
+    }
+}
+
+// The code host the shell's installs, updates and checks read GitHub through. It serves one
+// scripted latest release for any repo and counts every call.
+private final class ScriptedHost: CodeHost {
+    private struct State {
+        var release: Result<ReleaseInfo, ReleaseRefusal> = .failure(.notFoundSignIn)
+        var files: [Int: Data] = [:]
+        var calls = 0
+    }
+
+    // The commit every tag points at.
+    static let commit = String(repeating: "ab", count: 20)
+
+    private let state = Mutex(State())
+
+    var calls: Int { state.withLock { $0.calls } }
+
+    // The latest release from now on: the tag, and the two files under their own digests.
+    func serve(tag: String, files: (manifest: Data, code: Data)) throws {
+        let version = try #require(ModuleVersion.fromTag(tag))
+        let release = ReleaseInfo(
+            tag: tag, version: version, notes: "",
+            manifest: ReleaseAsset(
+                id: 1, name: ModuleFolder.manifestName, size: files.manifest.count,
+                sha256: ModuleCode.sha256(of: files.manifest)),
+            code: ReleaseAsset(
+                id: 2, name: ModuleFolder.codeName, size: files.code.count,
+                sha256: ModuleCode.sha256(of: files.code)))
+        state.withLock {
+            $0.release = .success(release)
+            $0.files = [1: files.manifest, 2: files.code]
+        }
+    }
+
+    func latestRelease(_ repo: GitHubRepo) async -> Result<ReleaseInfo, ReleaseRefusal> {
+        state.withLock { state in
+            state.calls += 1
+            return state.release
+        }
+    }
+
+    func commit(of tag: String, in repo: GitHubRepo) async -> Result<String, ReleaseRefusal> {
+        state.withLock { $0.calls += 1 }
+        return .success(Self.commit)
+    }
+
+    func download(
+        _ asset: ReleaseAsset, in repo: GitHubRepo, limit: Int
+    ) async -> Result<Data, ReleaseRefusal> {
+        state.withLock { state in
+            state.calls += 1
+            return state.files[asset.id].map { .success($0) } ?? .failure(.badAnswer)
+        }
+    }
+}
+
+// A folder watcher that only keeps what it was asked to watch.
+@MainActor
+private final class QuietWatcher: FolderWatching {
+    private(set) var folders: Set<String> = []
+
+    func watch(
+        _ folders: Set<String>, names: Set<String>,
+        onChange: @escaping @MainActor (_ folder: String, _ name: String) -> Void
+    ) {
+        self.folders = folders
+    }
+
+    func stop() { folders = [] }
+}
+
+// What the shell makes in a build with the module host, counted: the code host and the watchers.
+@MainActor
+private final class RecordingParts {
+    let host = ScriptedHost()
+    private(set) var hostsMade = 0
+    private(set) var watchers: [QuietWatcher] = []
+
+    var moduleParts: ShellModuleParts {
+        ShellModuleParts(
+            codeHost: { _ in
+                self.hostsMade += 1
+                return self.host
+            },
+            watcher: {
+                let watcher = QuietWatcher()
+                self.watchers.append(watcher)
+                return watcher
+            })
+    }
+}
+
+// A module's two files at the version, with the code's SHA-256 in the manifest and the panels'
+// ids, titles and icons.
+private func moduleFiles(
+    _ id: String, version: String,
+    panels: [(id: String, title: String, icon: String?)] = [("main", "Demo", "list")]
+) -> (manifest: Data, code: Data) {
+    let code = Data("globalThis.version = \"\(version)\";\n".utf8)
+    let panelList = panels.map { panel in
+        let icon = panel.icon.map { #","icon":"\#($0)""# } ?? ""
+        return #"{"id":"\#(panel.id)","title":"\#(panel.title)"\#(icon)}"#
+    }
+    let manifest =
+        #"{"codeSha256":"\#(ModuleCode.sha256(of: code))","framework":1,"id":"\#(id)","#
+        + #""name":"Demo","panels":[\#(panelList.joined(separator: ","))],"#
+        + #""version":"\#(version)"}"#
+    return (Data(manifest.utf8), code)
 }
 
 // A login item that changes no real login item. Each change waits for the approval of the user
@@ -238,12 +376,12 @@ private func withShell(
     clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
     moduleHost: String? = nil, moduleHostMissing: Bool = false, notifier: (any Notifier)? = nil,
     poller: AccountPoller? = nil, leftJob: Bool = false, layoutMode: LayoutMode = .panels,
-    _ body: (ShellScope) async throws -> Void
+    headless: Bool = true, _ body: (ShellScope) async throws -> Void
 ) async throws {
     let scope = try await ShellScope(
         environment: environment, noClaude: noClaude, clock: clock, livePlugin: livePlugin,
         moduleHost: moduleHost, moduleHostMissing: moduleHostMissing, notifier: notifier,
-        poller: poller, leftJob: leftJob, layoutMode: layoutMode)
+        poller: poller, leftJob: leftJob, layoutMode: layoutMode, headless: headless)
     do {
         try await body(scope)
     } catch {
@@ -518,7 +656,7 @@ struct ShellTests {
             let folder = scope.fake.home.appending(
                 path: "code/ide\u{202E}as", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let manifest = #"{"framework":1,"id":"ideas","name":"Ideas","#
+            let manifest = #"{"framework":1,"id":"ideas","name":"Ideas","version":"1.0.0","#
                 + #""panels":[{"id":"main","title":"Ideas"}]}"#
             try Data(manifest.utf8).write(to: folder.appending(path: "bifrost-module.json"))
             try Data("void 0;\n".utf8).write(to: folder.appending(path: "module.js"))
@@ -541,6 +679,18 @@ struct ShellTests {
             links.remove("ideas")
             #expect(links.rows().isEmpty)
         }
+    }
+
+    // A Load or a Reload that Bifrost cancelled, as Developer mode going off does, says nothing
+    // in Settings: the Load ends as a closed picker does and the Reload has no text, while every
+    // other refusal shows its own.
+    @Test func aCancelledLoadOrReloadShowsNoText() {
+        #expect(Shell.moduleLoad(nil) == .loaded)
+        #expect(Shell.moduleLoad(.cancelled) == .cancelled)
+        #expect(Shell.moduleLoad(.notAllowed) == .refused(LoadRefusal.notAllowed.text))
+        #expect(Shell.reloadText(nil) == nil)
+        #expect(Shell.reloadText(.cancelled) == nil)
+        #expect(Shell.reloadText(.moreNotAllowed) == LoadRefusal.moreNotAllowed.text)
     }
 
     // A module panel restored at the start shows no notice while the settings open, but once the
@@ -1490,6 +1640,350 @@ struct ShellTests {
         }
     }
 
+    // MARK: - Installed modules
+
+    // Install from folder… asks for the folder with the install texts and asks in Heimdall's
+    // panel, and the module it installs is listed and runs with Developer mode off, as it's
+    // only for authors (user decision, 2026-12-07). Its row shows its version and its folder
+    // with "~", and Remove takes it off the list.
+    @Test func installedModulesNeedNoDeveloperMode() async throws {
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            let core = try #require(shell.modules.core)
+            shell.apply(BifrostSettings.Settings())
+            #expect(shell.modules.developerOn == false)
+            let links = shell.settingsLinks().modules
+            let source = try scope.writeModule(moduleFiles("demo", version: "1.0.0"), to: "demo")
+            let picks = Picks(folder: source)
+            shell.pickFolder = { picks.pick($0, $1) }
+            let install = Task { await links.installFromFolder() }
+            await waitUntil { core.desk.current != nil }
+            #expect(shell.layout.layout.frame(of: .heimdall) != nil)
+            let item = try #require(core.desk.current)
+            core.desk.answer(true, item: item.id)
+            #expect(await install.value == .loaded)
+            let texts = [ModulesRows.installPickerMessage, ModulesRows.installPickerButton]
+            #expect(picks.asked == texts)
+            #expect(shell.modules.entry("demo")?.isDev == false)
+            #expect(links.rows().isEmpty)
+            #expect(
+                links.installed() == [
+                    InstalledModuleRow(
+                        id: "demo", name: "Demo", version: "1.0.0", source: "~/code/demo")
+                ])
+            #expect(shell.modules.notice(of: "demo") == nil)
+            // A refused install comes back as its text, and a cancelled picker as nothing.
+            #expect(
+                await links.installFromFolder()
+                    == .refused(InstallRefusal.alreadyInstalled("demo").text ?? ""))
+            picks.folder = nil
+            #expect(await links.installFromFolder() == .cancelled)
+            links.remove("demo")
+            #expect(await waitUntil { links.installed().isEmpty })
+        }
+    }
+
+    // A build with no module host makes no installed modules, no code host and no watcher, so
+    // there's nothing to check and no Modules folder, and the installed links do nothing.
+    @Test func aBuildWithNoHostMakesNoInstallerAndNoCheck() async throws {
+        try await withShell { scope in
+            let shell = scope.shell
+            #expect(shell.installed == nil)
+            let links = shell.settingsLinks().modules
+            #expect(links.installed().isEmpty)
+            #expect(await links.installFromFolder() == .cancelled)
+            #expect(await links.installFromGitHub() == .cancelled)
+            #expect(!shell.dialogs.isOpen)
+            await links.checkForUpdates()
+            #expect(await links.update("demo") == nil)
+            #expect(await links.goBack("demo") == nil)
+            await shell.modules.waitForOpen()
+            let modules = scope.services.supportFolder.appending(path: "Modules")
+            #expect(!FileManager.default.fileExists(atPath: modules.path(percentEncoded: false)))
+            #expect(scope.parts.hostsMade == 0 && scope.parts.watchers.isEmpty)
+            #expect(scope.parts.host.calls == 0)
+        }
+    }
+
+    // The hub hears which panel has the focus: in Panels the focused frame's active panel, and
+    // none after a click on the canvas's background, and in Fixed the front tab, and none while
+    // the chat is in front. It hears the window's key state too.
+    @Test func theFocusedModulePanelReachesTheHub() async throws {
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            let hub = shell.modules
+            let ideas = PanelID.module(id: "ideas", panel: "main")
+            shell.layout.apply(.open(ideas))
+            #expect(hub.focusedPanel == ideas)
+            shell.layout.apply(.open(.eventLog))
+            #expect(hub.focusedPanel == .eventLog)
+            shell.layout.apply(.dropFocus)
+            #expect(hub.focusedPanel == nil)
+            let frame = try #require(shell.layout.layout.frame(of: ideas))
+            shell.layout.apply(.focus(frame.id))
+            #expect(hub.focusedPanel == ideas)
+            shell.window.onKeyChange?(false)
+            #expect(!hub.windowIsKey)
+            shell.window.onKeyChange?(true)
+            #expect(hub.windowIsKey)
+
+            shell.setLayoutMode(.fixed)
+            #expect(shell.fixed.front == .chat && hub.focusedPanel == nil)
+            shell.layout.apply(.open(ideas))
+            #expect(shell.fixed.front == .panel(ideas))
+            #expect(hub.focusedPanel == ideas)
+            shell.layout.apply(.open(.settings))
+            #expect(hub.focusedPanel == .settings)
+            shell.fixed.showFront(.panel(ideas))
+            #expect(hub.focusedPanel == ideas)
+            shell.fixed.showFront(.chat)
+            #expect(hub.focusedPanel == nil)
+            shell.fixed.showFront(.panel(ideas))
+            #expect(hub.focusedPanel == ideas)
+
+            // Back in Panels the front tab opens last, so its frame is on top with the focus.
+            shell.layout.apply(.close(ideas))
+            #expect(hub.focusedPanel == .settings)
+            shell.setLayoutMode(.panels)
+            #expect(shell.layout.layout.focusedFrame?.active == .settings)
+            #expect(hub.focusedPanel == .settings)
+        }
+    }
+
+    // The hub takes the window as key until it hears otherwise, so a window that shows without
+    // becoming key, as at a start at login while the user's in another app, tells it so at the
+    // show, and a module whose panel has the focus doesn't hear it before the window does. The
+    // window becoming key later tells it as usual, and a headless window stays key.
+    @Test func aWindowThatShowsWithoutTheKeyTellsTheHub() async throws {
+        try await withShell(moduleHost: Self.noHost, headless: false) { scope in
+            let shell = scope.shell
+            #expect(!shell.window.window.isKeyWindow)
+            #expect(!shell.modules.windowIsKey)
+            shell.window.onKeyChange?(true)
+            #expect(shell.modules.windowIsKey)
+        }
+        try await withShell(moduleHost: Self.noHost) { scope in
+            #expect(scope.shell.modules.windowIsKey)
+        }
+    }
+
+    // The side bar has a button for each panel of each listed module, installed modules first
+    // with a dev module's after them, each with its manifest's icon or the puzzle, and a tip
+    // that names the module when the panel's title doesn't. A dev module's buttons go with
+    // Developer mode, and the watcher follows its folder.
+    @Test func theSideBarListsModulePanels() async throws {
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            #expect(shell.sideBar.modulePanels().isEmpty)
+            let dev = try await scope.loadModule("ideas")
+            #expect(scope.parts.watchers.count == 1)
+            #expect(scope.parts.watchers.first?.folders == [dev.folder])
+            let files = moduleFiles(
+                "demo", version: "1.0.0",
+                panels: [("main", "Demo", "list"), ("inbox", "Inbox", nil)])
+            _ = try await scope.installModule("demo", from: scope.writeModule(files, to: "demo"))
+            let demo = [
+                SideBarModulePanel(
+                    panel: .module(id: "demo", panel: "main"), tip: "Demo", icon: "list"),
+                SideBarModulePanel(
+                    panel: .module(id: "demo", panel: "inbox"), tip: "Demo: Inbox",
+                    icon: "puzzle"),
+            ]
+            let ideas = SideBarModulePanel(
+                panel: .module(id: "ideas", panel: "main"), tip: "Ideas: main", icon: "puzzle",
+                dev: true)
+            #expect(shell.sideBar.modulePanels() == demo + [ideas])
+
+            shell.apply(BifrostSettings.Settings())
+            #expect(shell.sideBar.modulePanels() == demo)
+            #expect(scope.parts.watchers.first?.folders.isEmpty == true)
+        }
+    }
+
+    // A click on an installed module's notification shows the closed window again and opens the
+    // module's first panel, with Developer mode off.
+    @Test func aNotificationClickOpensAnInstalledModulesPanel() async throws {
+        let notifier = FakeNotifier()
+        try await withShell(moduleHost: Self.noHost, notifier: notifier) { scope in
+            let shell = scope.shell
+            await scope.services.start()
+            let store = try #require(scope.services.settings)
+            try await store.edit { $0.notifications = true }
+            shell.apply(store.settings)
+            let files = moduleFiles(
+                "demo", version: "1.0.0",
+                panels: [("main", "Demo", "list"), ("inbox", "Inbox", nil)])
+            let module = try await scope.installModule(
+                "demo", from: scope.writeModule(files, to: "demo"))
+            #expect(shell.modules.developerOn == false)
+            let core = try #require(shell.modules.core)
+            core.notify(from: module, title: "Hello", body: "Two due today")
+            let note = AlertNote(
+                title: "Demo: Hello", body: "Two due today", source: .module(id: "demo"))
+            let index = try #require(notifier.shown.firstIndex(of: note))
+            shell.window.window.close()
+            notifier.click(index)
+            #expect(shell.window.isOpen)
+            #expect(shell.layout.layout.frame(of: .module(id: "demo", panel: "main")) != nil)
+            #expect(shell.layout.layout.frame(of: .module(id: "demo", panel: "inbox")) == nil)
+        }
+    }
+
+    // The quit waits for installed.json and a Remove still under way: when done runs, the record
+    // no longer names the removed module and its version folders have gone.
+    @Test func quittingWaitsForTheInstalledStore() async throws {
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            let source = try scope.writeModule(moduleFiles("demo", version: "1.0.0"), to: "demo")
+            _ = try await scope.installModule("demo", from: source)
+            let support = scope.services.supportFolder
+            let folder = InstallFolders.root(in: support).appending(path: "demo")
+            #expect(FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)))
+            shell.settingsLinks().modules.remove("demo")
+            await withCheckedContinuation { done in shell.quit { done.resume() } }
+            #expect(!FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)))
+            #expect(await InstalledModuleStore.open(folder: support).modules.isEmpty)
+        }
+    }
+
+    // The checks start once the window shows, a minute after installed.json opens, and a quit
+    // stops them: neither the schedule nor Check for updates looks again, so a newer version in
+    // the folder goes unseen.
+    @Test func quittingStopsTheUpdateChecks() async throws {
+        let clock = ManualClock()
+        try await withShell(clock: clock, moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            let installed = try #require(shell.installed)
+            let source = try scope.writeModule(moduleFiles("demo", version: "1.0.0"), to: "demo")
+            _ = try await scope.installModule("demo", from: source)
+            #expect(
+                await waitUntil {
+                    if installed.updates["demo"] == nil { clock.advance(by: .seconds(60)) }
+                    return installed.updates["demo"] == .upToDate
+                })
+            _ = try scope.writeModule(moduleFiles("demo", version: "1.1.0"), to: "demo")
+            let done = TestSignal()
+            shell.quit { done.send() }
+            await installed.checkForUpdates()
+            clock.advance(by: .seconds(24 * 60 * 60))
+            #expect(await done.value(within: testWaitLimit))
+            #expect(installed.updates["demo"] == .upToDate)
+        }
+    }
+
+    // Install from GitHub… opens the install dialog, where a refusal keeps it open with its
+    // reason. A ready release closes the dialog and only then asks in Heimdall's panel, and the
+    // install's outcome comes back to Settings: in, refused when the user doesn't allow it, or
+    // cancelled when the dialog closes without a ready release.
+    @Test func aReadyReleaseClosesTheDialogAndAsksInHeimdallsPanel() async throws {
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            let core = try #require(shell.modules.core)
+            let host = scope.parts.host
+            try host.serve(tag: "v1.2.0", files: moduleFiles("demo", version: "1.2.0"))
+            let links = shell.settingsLinks().modules
+
+            let install = Task { await links.installFromGitHub() }
+            let dialog = try await Self.installDialog(shell)
+            dialog.type("not a repository")
+            await dialog.install()
+            #expect(dialog.refusal == InstallRefusal.release(.notARepo).text)
+            #expect(host.calls == 0 && shell.dialogs.isOpen)
+            dialog.type("example-owner/demo-module")
+            await dialog.install()
+            #expect(!shell.dialogs.isOpen)
+            await waitUntil { core.desk.current != nil }
+            #expect(shell.layout.layout.frame(of: .heimdall) != nil)
+            let item = try #require(core.desk.current)
+            guard case .approval(let approval) = item.kind else {
+                Issue.record("Heimdall's panel shows something else.")
+                return
+            }
+            #expect(approval.kind == .install && approval.module == "demo")
+            #expect(approval.version == "1.2.0")
+            core.desk.answer(true, item: item.id)
+            #expect(await install.value == .loaded)
+            #expect(links.installed().map(\.source) == ["example-owner/demo-module"])
+
+            try host.serve(tag: "v1.0.0", files: moduleFiles("other", version: "1.0.0"))
+            let refused = Task { await links.installFromGitHub() }
+            let second = try await Self.installDialog(shell)
+            second.type("example-owner/other-module")
+            await second.install()
+            await waitUntil { core.desk.current != nil }
+            let other = try #require(core.desk.current)
+            core.desk.answer(false, item: other.id)
+            #expect(await refused.value == .refused(InstallRefusal.notAllowed.text ?? ""))
+
+            let cancelled = Task { await links.installFromGitHub() }
+            let third = try await Self.installDialog(shell)
+            third.type("example-owner/demo-module")
+            await third.install()
+            #expect(third.refusal == InstallRefusal.alreadyInstalled("demo").text)
+            shell.dialogs.escape()
+            #expect(await cancelled.value == .cancelled)
+            #expect(links.installed().map(\.id) == ["demo"])
+        }
+    }
+
+    // The install dialog once it shows.
+    private static func installDialog(_ shell: Shell) async throws -> InstallModuleDialogModel {
+        await waitUntil { shell.dialogs.isOpen }
+        guard case .installModule(let model) = shell.dialogs.dialog else {
+            throw DialogMissing()
+        }
+        return model
+    }
+
+    private struct DialogMissing: Error {}
+
+    // How an update state reads on the module's row, the steps of the install dialog, how an
+    // install ends in Settings and how a source reads. A failed update whose offer stays keeps
+    // its button with the reason, and a refusal with no text says nothing.
+    @Test func theInstalledRowsReadTheirStates() throws {
+        let offline = InstallRefusal.release(.offline)
+        let reason = try #require(offline.text)
+        let moved = try #require(InstallRefusal.tagMoved("v1.3.0").text)
+        let available = UpdateState.available(version: "1.3.0")
+        let waiting = UpdateState.needsAllow(version: "1.3.0", count: 2)
+        let line = ModulesRows.needsAllow(version: "1.3.0", count: 2, current: "1.2.0")
+        let rows: [(UpdateState, UpdateRow?)] = [
+            (.checking(offer: available), .checking), (.upToDate, .upToDate),
+            (available, .available("1.3.0")), (waiting, .needsAllow(line)),
+            (.refused(.tagMoved("v1.3.0")), .problem(moved)), (.failed(offline), .problem(reason)),
+            (.failed(.cancelled), nil),
+            (
+                .retry(offline, offer: available),
+                .retry(version: "1.3.0", needsAllow: nil, problem: reason)
+            ),
+            (
+                .retry(offline, offer: waiting),
+                .retry(version: "1.3.0", needsAllow: line, problem: reason)
+            ),
+            (.retry(.cancelled, offer: available), .available("1.3.0")),
+        ]
+        for (state, row) in rows {
+            #expect(Shell.updateRow(state, current: "1.2.0") == row, "\(state)")
+        }
+        #expect(Shell.installStep(.lookingForRelease) == .lookingForRelease)
+        #expect(Shell.installStep(.downloading) == .downloading)
+        #expect(Shell.installLoad(nil) == .loaded)
+        #expect(Shell.installLoad(.cancelled) == .cancelled)
+        #expect(Shell.installLoad(.notAllowed) == .refused(InstallRefusal.notAllowed.text ?? ""))
+        // A busy module's install shows its text, and an update's busy refusal shows on the row.
+        let busy = "Bifrost is already working on this module, try again when it's done."
+        #expect(Shell.installLoad(.busy) == .refused(busy))
+        #expect(Shell.updateRow(.retry(.busy, offer: available), current: "1.2.0")
+            == .retry(version: "1.3.0", needsAllow: nil, problem: busy))
+        let repo = try #require(GitHubRepo.parse("example-owner/demo-module"))
+        let home = "/Users/someone"
+        #expect(Shell.source(.github(repo), home: home) == "example-owner/demo-module")
+        #expect(
+            Shell.source(.folder(path: "/Users/someone/code/de\u{202E}mo"), home: home)
+                == "~/code/demo")
+        #expect(Shell.source(.folder(path: "/opt/demo"), home: home) == "/opt/demo")
+    }
+
     // A module's usage is the account values while they're fresh, as the Usage HUD reads them,
     // with each window's percent rounded.
     @Test func theUsageComesFromTheAccountWhileItsFresh() async throws {
@@ -1529,7 +2023,7 @@ struct ShellTests {
             let folder = scope.fake.home.appending(path: "code/work", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let ask = DiscussAsk(
-                module: "ideas", moduleName: "Ideas", folder: "/nonexistent/ideas",
+                module: "ideas", moduleName: "Ideas", source: "/nonexistent/ideas",
                 request: DiscussRequest(title: "Look into it", cards: []))
             guard case .success = core.desk.discuss(ask) else {
                 Issue.record("The desk refused the request.")
@@ -1564,5 +2058,22 @@ struct ShellTests {
             #expect(shell.heimdallLinks.sessions().contains { $0.shortId == "5a0e0009" })
             #expect(!core.listedSessions().contains { $0.shortId == "5a0e0009" })
         }
+    }
+}
+
+// The folder picker a test answers in place of the system's: it keeps the message and button it
+// was given, and gives the folder, or nil as a cancelled picker does.
+@MainActor
+private final class Picks {
+    var folder: URL?
+    var asked: [String] = []
+
+    init(folder: URL?) {
+        self.folder = folder
+    }
+
+    func pick(_ message: String, _ button: String) -> URL? {
+        asked = [message, button]
+        return folder
     }
 }

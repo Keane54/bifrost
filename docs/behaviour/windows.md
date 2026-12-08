@@ -133,6 +133,14 @@ has saved.
   panel, or brings it to the front and restores it if it's minimised. Reviews, the Daily update
   and Performance also show a small dot on their button while something there needs you; their
   own pages (`reviews.md`, `daily-update.md` and `health.md`) say when.
+- After a separator come the module buttons, one for each panel of each module Bifrost can run:
+  the installed modules first, then the dev modules while Developer mode is on, with a small gap
+  between the two, and each module's panels in its manifest's order. A button shows the panel's
+  icon from the manifest, or a puzzle piece when it names none, and its tip is the panel's title,
+  or "\<module\>: \<panel\>" when the two differ. It opens the panel, or brings it to the front and
+  restores it if it's minimised, and a module that leaves the list takes its buttons with it. When
+  the bar runs out of room, the module group scrolls rather than push the layouts and Settings out
+  of the window. With no module to show, neither the group nor its separator shows.
 - After a separator come New session and Resume all, the session actions that don't need a row
   (`docs/behaviour/actions.md`). Each button shows the state the action model gives it: Resume
   all is greyed out while it runs or when no parked session was running at the last close, and
@@ -141,7 +149,7 @@ has saved.
   nothing. While a dialog is open, both buttons are greyed out with no reason, because the
   dialog's backdrop covers only the canvas and not the side bar.
 - Below those come the minimised frames in z-order, after a second separator that only shows
-  while a frame is minimised.
+  while a frame is minimised. A minimised module panel's button has the panel's own icon.
 - Named layouts save the current layout, up to 20 of them, with names of 1 to 40 characters. Two
   names are the same when they're equal Swift strings, so two forms of one accented letter are
   one name. Loading a name that doesn't exist does nothing.
@@ -150,20 +158,24 @@ has saved.
   (Default)" or "Overview 2 (Waiting)", so two Overviews are easy to tell apart. The name shows in
   the frame's title and in its tab of a stack, and a rename in the Panel menu shows straight away.
   The side bar's buttons for minimised frames show the title alone.
-- A module panel takes its title from its module's manifest, and while the module is loaded from a
-  folder in Developer mode, two small badges follow the title: its tier, "Standard", and "Dev"
-  (`docs/behaviour/modules.md`). A module panel whose module isn't loaded is just called "Module",
-  with no badge.
+- A module panel takes its title from its module's manifest, and its tier, "Standard", follows it
+  as a small badge. A module loaded from a folder in Developer mode adds a "Dev" badge, or "Sample
+  data" while it uses sample data (`docs/behaviour/modules.md`). A module panel whose module is on
+  neither list is just called "Module", with no badge.
 - Heimdall's panel is called "Heimdall" and has the shield icon. While it's the active tab of its
   frame, the frame has a look no module can draw: a purple top line and a purple border at 55 %,
   whether the frame is on top or not. A purple glow takes the place of the cyan one only while the
   frame is on top, so the glow shows where you're working and the line and the border always say
   whose panel it is.
 
-A panel can also put one action in its title bar, after its badges. A module panel's is Refresh,
-which reads "Refresh · 2 waiting" in the strong text colour while module jobs wait for it. The
-action shows only when it fits whole beside the badges that show. On a narrow bar it's the first row
-of the Panel menu instead (`docs/behaviour/menu.md`), so it never takes room from the badges.
+A panel can also put actions in its title bar, after its badges. A module panel has Refresh, which
+reads "Refresh · 2 waiting" in the strong text colour while module jobs wait for it, and while an
+update waits, Update before it with the strong edge and text. An action shows only when it fits
+whole beside the badges that show, and on a narrow bar the actions give way from the front, so
+Update goes first. Each one that doesn't fit is a row at the top of the Panel menu instead, in the
+same order (`docs/behaviour/menu.md`), so the actions never take room from the badges. A click runs
+the action with that label as the panel gives it at that moment (`PanelBodiesPart`'s
+`titleActions(for:)`).
 
 Any panel can have badges like that one. The title bar shows the active panel's badges right after
 its title, or after the last tab of a stack, and before the lock glyph, so they change as you switch
@@ -202,13 +214,26 @@ borders, title bars, fonts and transparency.
   counts as the open one. Anything that closes the picked chat, such as Close window, Stop or a
   failed Take control, clears the pick, so the middle goes back to "Pick a session to see its
   chat."
-- Settings, Show Info, the Event log, Review, Proposals, Trust, the Daily update, Performance and
-  Heimdall's approval panel open as tabs in the middle, after the Chat tab. Esc and the Settings
-  key open Settings there and Esc closes it again, and Close Panel (Cmd+W) closes the front tab.
-  The Overview, its settings and the Watchlist don't open in Fixed, and Send message and Run
-  slash command just show the session's chat.
+- Settings, Show Info, the Event log, Review, Proposals, Trust, the Daily update, Performance,
+  Heimdall's approval panel and every module panel open as tabs in the middle, after the Chat tab.
+  Esc and the Settings key open Settings there and Esc closes it again, and Close Panel (Cmd+W)
+  closes the front tab. The Overview, its settings and the Watchlist don't open in Fixed, and Send
+  message and Run slash command just show the session's chat.
 - The right column holds Reviews, the usage bars and the service status. Opening one of those
   panels from anywhere shows the column.
+- A module panel's tab is labelled "\<module\>: \<panel\>" and has the panel's icon, or the puzzle
+  piece, and the Chat tab has the chat icon. A tab is at most 220 units wide and its title is cut
+  at the end, clipped to the tab, so module text can't hang over the next tab or the chat header.
+  The side bar is hidden in Fixed, so a module's panels open from Open in Settings > Modules, or
+  from a click on one of its notifications. While a module tab is in front, the right end
+  of the strip shows its badges and title bar actions, such as Update and Refresh, which a module
+  tab would otherwise have nowhere to show (user decision, 2026-12-07). They never move into a
+  menu, as Fixed has no Panel menu, so on a narrow middle the tabs shrink first. A press runs the
+  action of the module drawn there, and nothing when another tab has come to the front since. With
+  Settings or the Chat tab in front the end of the strip is empty. A module tab behind another
+  leaves the window, so its module stops sending its screen, and it draws again from Heimdall's
+  copy of its tree when its tab comes back. When the hub closes a module's panel, after Developer
+  mode goes off, a Remove or a manifest that drops the panel, its tab closes too.
 - A dialog, such as New session, shows over the columns, and over the canvas if you switch back
   while it's open.
 
@@ -222,12 +247,11 @@ stays hidden when you widen the window. The window's minimum stays 800 x 500.
 Switching leaves the panel layout as it was. Panel positions, saved layouts and modules stay as
 they were, and Panels brings everything back, with the open chats attached again. A few session
 actions in Fixed still reach the hidden panels, as they would in Panels: Stop and Delete close a
-chat's frame, and Hand over moves the frame to the new session. A module's panel that opens
-while you're in Fixed opens in the hidden layout and shows once you switch back. Leaving Fixed
-brings each tab in the middle back as a panel, with whatever it held, such as a review draft
-that isn't sent yet, and the tab that was in front ends up on top, so switching from Settings
-keeps Settings open. Settings on top of the panels likewise opens in the middle when you switch
-to Fixed. The Overview, the Selected Item and the panel keys for rows, stacks and the Overview do
+chat's frame, and Hand over moves the frame to the new session. Leaving Fixed brings each tab in
+the middle back as a panel, with whatever it held, such as a review draft that isn't sent yet or
+a module that's running, and the tab that was in front ends up on top, so switching from Settings
+keeps Settings open. Settings on top of the panels likewise opens in the middle when you switch to
+Fixed. The Overview, the Selected Item and the panel keys for rows, stacks and the Overview do
 nothing in Fixed.
 
 ## The Overviews and the dialog history in the UI state

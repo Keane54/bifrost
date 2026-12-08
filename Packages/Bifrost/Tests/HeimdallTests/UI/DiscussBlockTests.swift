@@ -147,9 +147,9 @@ struct DiscussBlockTests {
         #expect(try #require(shown.element("Discuss")).press())
         #expect(await waitUntil { core.desk.current != nil })
         let ask = try #require(discussShown(core))
-        let folder = try #require(rig.hub.devModules.first).folder
+        let source = try #require(rig.hub.modules.first).source
         let want = DiscussAsk(
-            module: "ideas", moduleName: "Ideas", folder: folder, request: request)
+            module: "ideas", moduleName: "Ideas", source: source, request: request)
         #expect(ask == want)
         // Lines reach the host in order, so once it has the refresh signal it would already have
         // any event the press sent.
@@ -275,7 +275,7 @@ struct DiscussBlockTests {
         ModulePanelView.discussSink(hub: hub, module: "ideas").discuss(request)
         #expect(core.desk.current == nil)
         // The grant is still there, so the notice alone keeps the request shut.
-        let module = try #require(hub.devModules.first)
+        let module = try #require(hub.modules.first)
         #expect(core.record("ideas").grants.has(.discuss, in: module.manifest))
     }
 }

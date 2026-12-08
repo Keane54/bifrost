@@ -93,7 +93,7 @@ private func approval(
     kind: ApprovalRequest.Kind = .load
 ) -> ApprovalRequest {
     ApprovalRequest(
-        module: module, name: module.capitalized, folder: "/Users/test/\(module)", tier: .standard,
+        module: module, name: module.capitalized, source: "/Users/test/\(module)", tier: .standard,
         permissions: [PermissionRequest(permission: .notify, reason: "To say when it's done.")],
         new: new, kind: kind)
 }
@@ -103,7 +103,7 @@ private func discussAsk(
 ) throws -> DiscussAsk {
     let request = DiscussRequest.parse(title: .string(title), cards: cards, limits: .standard)
     return DiscussAsk(
-        module: module, moduleName: "Finder", folder: "/Users/test/\(module)",
+        module: module, moduleName: "Finder", source: "/Users/test/\(module)",
         request: try #require(request))
 }
 
@@ -164,7 +164,7 @@ struct HeimdallDeskTests {
     @Test func anApprovalWithNothingToAskNeverShows() async {
         let rig = Rig()
         let nothing = ApprovalRequest(
-            module: "plain", name: "Plain", folder: "/Users/test/plain", tier: .standard,
+            module: "plain", name: "Plain", source: "/Users/test/plain", tier: .standard,
             permissions: [], new: [], kind: .load)
         #expect(await rig.desk.ask(nothing))
         #expect(await rig.desk.ask(approval("alpha", new: [], kind: .reload)))
@@ -266,24 +266,45 @@ struct HeimdallDeskTests {
         #expect(refusal(rig.desk.discuss(try discussAsk())) == .discussTooSoon)
     }
 
-    // M7: clear answers every approval No, a Load's included, and takes every Discuss request
-    // off with no wait, as Developer mode goes off.
-    @Test func clearAnswersEveryApprovalNoAndDropsTheRequest() async throws {
+    // R23: as Developer mode goes off, clear cancels every Load's approval, whatever it names, as
+    // a Load's id isn't listed until it's allowed, and the Reload and switch approvals and the
+    // Discuss request of the dev modules named, with no wait after. An install's and an update's
+    // approval stay, and so does everything of a module it doesn't name, such as an installed
+    // one.
+    @Test func clearAnswersOnlyTheNamedModules() async throws {
         let rig = Rig()
-        let load = await rig.ask(approval("finder", kind: .load))
+        let load = await rig.ask(approval("plans", kind: .load))
         let reload = await rig.ask(approval("notes", kind: .reload))
         let switched = await rig.ask(approval("finder", kind: .switchedOn))
-        rig.desk.clear()
+        let install = await rig.ask(approval("notes", kind: .install))
+        let update = await rig.ask(approval("finder", kind: .update))
+        let kept = await rig.ask(approval("demo", kind: .reload))
+        let keptSwitch = await rig.ask(approval("demo", kind: .switchedOn))
+        rig.desk.clear(modules: ["finder", "notes"])
         #expect(await ended(load) == false)
         #expect(await ended(reload) == false)
         #expect(await ended(switched) == false)
-        #expect(rig.desk.current == nil && rig.desk.held == 0)
+        guard case .approval(let shown)? = rig.shows else {
+            Issue.record("The desk shows \(String(describing: rig.shows))")
+            return
+        }
+        #expect(shown.kind == .install && shown.module == "notes")
+        #expect(rig.desk.held == 4)
+        for task in [install, update, kept, keptSwitch] {
+            rig.answer(true)
+            #expect(await ended(task))
+        }
+        #expect(rig.desk.current == nil)
         #expect(rig.events == ["open", "close"])
 
-        #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
-        rig.desk.clear()
+        #expect(refusal(rig.desk.discuss(try discussAsk("demo"))) == nil)
+        rig.desk.clear(modules: ["finder"])
+        #expect(rig.shows == .discuss(try discussAsk("demo")))
+        rig.cancel()
+        #expect(refusal(rig.desk.discuss(try discussAsk("finder"))) == nil)
+        rig.desk.clear(modules: ["finder"])
         #expect(rig.desk.current == nil)
-        #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
+        #expect(refusal(rig.desk.discuss(try discussAsk("finder"))) == nil)
     }
 
     // R5: an approval's outcome tells the user's answer apart from Bifrost's. Allow and Don't
@@ -311,7 +332,7 @@ struct HeimdallDeskTests {
         desk.refuseChanges(of: "notes")
         #expect(await ended(forgotten) == .cancelled)
         let cleared = await asked(approval("notes", kind: .reload))
-        desk.clear()
+        desk.clear(modules: ["notes"])
         #expect(await ended(cleared) == .cancelled)
     }
 
@@ -569,23 +590,30 @@ struct HeimdallDeskTests {
         #expect(rig.events == ["open", "close", "open", "close"])
     }
 
-    // A module Bifrost forgets gets No to its Reload and switch approvals, showing or queued,
-    // while a Load's approval and other modules' stay.
+    // A module Bifrost forgets gets No to its Reload, update and switch approvals, showing or
+    // queued, while a Load's or an install's approval and other modules' stay, as the Load or
+    // install checks the list again once it's answered (R19).
     @Test func refusingAModulesChangesAnswersNo() async throws {
         let rig = Rig()
         let reload = await rig.ask(approval("finder", kind: .reload))
         let load = await rig.ask(approval("finder", kind: .load))
         let other = await rig.ask(approval("notes", kind: .reload))
         let switched = await rig.ask(approval("finder", kind: .switchedOn))
+        let install = await rig.ask(approval("finder", new: [], kind: .install))
+        let update = await rig.ask(approval("finder", new: [], kind: .update))
         rig.desk.refuseChanges(of: "finder")
         #expect(await ended(reload) == false)
         #expect(await ended(switched) == false)
+        #expect(await ended(update) == false)
         #expect(rig.shows == .approval(approval("finder", kind: .load)))
-        #expect(rig.desk.held == 2)
+        #expect(rig.desk.held == 3)
         rig.answer(true)
         #expect(await ended(load))
         rig.answer(true)
         #expect(await ended(other))
+        #expect(rig.shows == .approval(approval("finder", new: [], kind: .install)))
+        rig.answer(true)
+        #expect(await ended(install))
     }
 
     @Test func thePanelOpensWithAnItem() async throws {

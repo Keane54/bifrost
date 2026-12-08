@@ -8,10 +8,11 @@ import Testing
 // test's own temporary folder.
 
 private let goodManifest = #"{"framework":1,"id":"ideas","name":"Ideas","#
-    + #""panels":[{"id":"main","title":"Ideas"}]}"#
+    + #""panels":[{"id":"main","title":"Ideas"}],"version":"1.0.0"}"#
 private let goodCode = Data("globalThis.ready = true;\n".utf8)
 private let ideas = ModuleManifest(
-    id: "ideas", name: "Ideas", framework: 1, panels: [ModulePanel(id: "main", title: "Ideas")])
+    id: "ideas", name: "Ideas", framework: 1, panels: [ModulePanel(id: "main", title: "Ideas")],
+    version: ModuleVersion.parse("1.0.0") ?? .zero)
 
 // Makes a module folder called name in the test's folder with the files given, and leaves a
 // file out when it's nil.
@@ -22,9 +23,9 @@ private func moduleFolder(
     let folder = URL(filePath: parent.appending(name), directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     if let manifest {
-        try Data(manifest.utf8).write(to: folder.appending(path: DevFolder.manifestName))
+        try Data(manifest.utf8).write(to: folder.appending(path: ModuleFolder.manifestName))
     }
-    if let code { try code.write(to: folder.appending(path: DevFolder.codeName)) }
+    if let code { try code.write(to: folder.appending(path: ModuleFolder.codeName)) }
     return folder
 }
 
@@ -48,6 +49,8 @@ struct DevFolderTests {
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let tooLarge = Data(repeating: UInt8(ascii: "a"), count: 4 * 1_048_576 + 1)
+        let zeros = String(repeating: "0", count: 64)
+        let wrongHash = String(goodManifest.dropLast()) + #","codeSha256":""# + zeros + #""}"#
         let rows: [(String, String?, Data?, LoadRefusal)] = [
             ("no manifest", nil, goodCode, .noManifest),
             ("no module.js", goodManifest, nil, .noCode),
@@ -63,6 +66,7 @@ struct DevFolderTests {
             ("older framework", goodManifest.replacing(#""framework":1"#, with: #""framework":0"#),
              goodCode, .manifest(.olderFramework)),
             ("module.js of 4 MiB and a byte", goodManifest, tooLarge, .codeTooLarge),
+            ("a code hash that doesn't match", wrongHash, goodCode, .codeHashMismatch),
         ]
         for (index, (name, manifest, code, refusal)) in rows.enumerated() {
             let folder = try moduleFolder("m\(index)", in: parent, manifest: manifest, code: code)
@@ -76,7 +80,7 @@ struct DevFolderTests {
         let parent = try TemporaryFolder()
         defer { parent.remove() }
         let fifo = try moduleFolder("fifo", in: parent, code: nil)
-        let pipe = fifo.appending(path: DevFolder.codeName).path(percentEncoded: false)
+        let pipe = fifo.appending(path: ModuleFolder.codeName).path(percentEncoded: false)
         #expect(mkfifo(pipe, 0o600) == 0)
         #expect(await load(fifo) == .failure(.unreadable))
         let locked = try moduleFolder("locked", in: parent)
@@ -108,11 +112,29 @@ struct DevFolderTests {
         let folder = try moduleFolder("ideas", in: parent)
         let module = try await load(folder).get()
         let rebuilt = Data("globalThis.ready = false;\n".utf8)
-        try rebuilt.write(to: folder.appending(path: DevFolder.codeName))
-        let code = try await DevFolder.code(of: module, limits: .standard).get()
+        try rebuilt.write(to: folder.appending(path: ModuleFolder.codeName))
+        let code = try await ModuleFolder.code(of: module.entry, limits: .standard).get()
         #expect(code.bytes == rebuilt)
         #expect(code.sha256 == ModuleCode.sha256(of: goodCode))
         #expect(ModuleCode.sha256(of: code.bytes) != code.sha256)
+    }
+
+    // A start opens module.js the way Load does, so a file swapped for a link since Load is
+    // refused rather than followed.
+    @Test func aStartRefusesALinkedCode() async throws {
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let folder = try moduleFolder("ideas", in: parent)
+        let module = try await load(folder).get()
+        let outside = parent.appending("outside.js")
+        try goodCode.write(to: URL(filePath: outside))
+        let code = folder.appending(path: ModuleFolder.codeName)
+        try FileManager.default.removeItem(at: code)
+        try FileManager.default.createSymbolicLink(
+            atPath: code.path(percentEncoded: false), withDestinationPath: outside)
+        #expect(
+            await ModuleFolder.code(of: module.entry, limits: .standard).map(\.bytes)
+                == .failure(.linked))
     }
 
     @Test func aMissingFolderIsFolderGone() async throws {
@@ -123,7 +145,7 @@ struct DevFolderTests {
         try FileManager.default.removeItem(at: folder)
         #expect(await load(folder) == .failure(.folderGone))
         #expect(
-            await DevFolder.code(of: module, limits: .standard).map(\.bytes)
+            await ModuleFolder.code(of: module.entry, limits: .standard).map(\.bytes)
                 == .failure(.folderGone))
     }
 
@@ -155,6 +177,12 @@ struct DevFolderTests {
             (.duplicate("ideas"), "A module with the id ideas is already loaded."),
             (.unreadable, "Bifrost couldn't read that folder."),
             (.folderGone, "Bifrost couldn't find this module's folder."),
+            (
+                .linked,
+                "bifrost-module.json and module.js have to be plain files in the folder, not "
+                    + "links."
+            ),
+            (.codeHashMismatch, "module.js doesn't match the codeSha256 in bifrost-module.json."),
         ]
         for (refusal, text) in rows { #expect(refusal.text == text) }
     }

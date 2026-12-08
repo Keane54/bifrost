@@ -47,7 +47,9 @@ extension DevModulesFile {
                 dropped.append("modules[\(index)]")
                 continue
             }
-            guard Self.passesLoad(module.manifest), ids.insert(module.manifest.id).inserted else {
+            guard ModuleStoreFiles.passesLoad(module.manifest),
+                ids.insert(module.manifest.id).inserted
+            else {
                 dropped.append(
                     "modules[\(index)] (\(ModuleManifest.printableID(module.manifest.id)))")
                 continue
@@ -61,13 +63,6 @@ extension DevModulesFile {
         try container.encode(1, forKey: .version)
         try container.encode(modules, forKey: .modules)
         try unknown.encode(to: encoder)
-    }
-
-    // True when the manifest still passes Load's checks, so a file edited by hand, or one saved
-    // before the checks moved on, can't bring in a module Load would refuse.
-    private static func passesLoad(_ manifest: ModuleManifest) -> Bool {
-        guard let data = try? JSONEncoder().encode(manifest) else { return false }
-        return ModuleManifest.parse(data) == .success(manifest)
     }
 }
 

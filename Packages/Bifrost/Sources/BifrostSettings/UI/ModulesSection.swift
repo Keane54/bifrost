@@ -1,11 +1,13 @@
-// Settings > Modules (docs/behaviour/settings.md, "Settings > Modules"): the Developer mode check
-// box, and while it's on, Load from folder… and the list of modules loaded from a folder, each
-// with its tier, Open, Reload and Remove. A module that asks for permissions gets an arrow that
-// opens its row, with a switch for each permission and, when it asks for module jobs, their model,
-// daily cap and the day's count. Only a build with the module host has any of this, so a Bifrost
-// Dev build made without the host shows how to build it, any other build keeps the later text,
-// and the search doesn't look at the section. The module system lives in Heimdall, and the shell
-// maps its hub to the links below, so Settings knows nothing of it.
+// Settings > Modules (docs/behaviour/settings.md, "Settings > Modules"): the installed modules
+// (InstalledModulesSection), which show whether Developer mode is on or off, then the Developer
+// mode check box, and while it's on, Load from folder… and the list of modules loaded from a
+// folder, each with its tier, Open, Reload and Remove. Each dev row has an arrow that opens it,
+// with its Use sample data switch and, for a module that asks for them, a switch for each
+// permission and the model, daily cap and day's count of its module jobs. Only a build with the
+// module host has any of this, so a Bifrost Dev build made without the host shows how to build
+// it, any other build keeps the later text, and the search doesn't look at the section. The
+// module system lives in Heimdall, and the shell maps its hub to the links below, so Settings
+// knows nothing of it.
 import BifrostFoundation
 import BifrostLook
 import BifrostSessions
@@ -59,11 +61,13 @@ package struct DevModuleRow: Equatable, Sendable {
     package var permissions: [ModulePermissionRow]
     // Its module jobs, or nil when it doesn't ask for any.
     package var jobs: ModuleJobsRow?
+    // True while its calls are answered from sample-data.json in its folder.
+    package var sampleData: Bool
 
     package init(
         id: String, name: String, folder: String, problem: String? = nil,
         tier: String = "Standard", permissions: [ModulePermissionRow] = [],
-        jobs: ModuleJobsRow? = nil
+        jobs: ModuleJobsRow? = nil, sampleData: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -72,14 +76,12 @@ package struct DevModuleRow: Equatable, Sendable {
         self.tier = tier
         self.permissions = permissions
         self.jobs = jobs
+        self.sampleData = sampleData
     }
-
-    // A module that asks for nothing has nothing to open, so its row has no arrow.
-    package var hasDetails: Bool { !permissions.isEmpty || jobs != nil }
 }
 
-// How a Load from folder… ended. A cancelled picker keeps the reason of an earlier refusal, as
-// only closing it or a load that works takes it away.
+// How a Load from folder…, or an install, ended. A cancelled picker or dialog keeps the reason of
+// an earlier refusal, as only closing it or a load or install that works takes it away.
 package enum ModuleLoad: Equatable, Sendable {
     case loaded
     case cancelled
@@ -116,6 +118,25 @@ package struct ModulesLinks {
     package var setModel: @MainActor (String, ModelChoice) -> Void
     // The module's daily cap, always within ModulesRows.dailyCaps.
     package var setDailyCap: @MainActor (String, Int) -> Void
+    // The installed modules, in the order they were installed. It reads observed values.
+    package var installed: @MainActor () -> [InstalledModuleRow]
+    // Asks for a folder and installs the module in it, once the user allows it in Heimdall's
+    // panel.
+    package var installFromFolder: @MainActor () async -> ModuleLoad
+    // Opens the install dialog. It ends cancelled when the dialog closes without a ready release,
+    // and otherwise with the install's own outcome once Heimdall's panel has had its answer.
+    package var installFromGitHub: @MainActor () async -> ModuleLoad
+    // Updates the module to what its source offers, once the user says Update in Heimdall's
+    // panel. Update to… and Review… both run it. A refusal also shows on the row, as its update
+    // state holds it.
+    package var update: @MainActor (String) async -> String?
+    // Takes the module back to the version before. Why it didn't, or nil when it went back or was
+    // called off.
+    package var goBack: @MainActor (String) async -> String?
+    // Checks every installed module for an update, and ends once each has its answer.
+    package var checkForUpdates: @MainActor () async -> Void
+    // Turns a dev module's sample data on or off.
+    package var setSampleData: @MainActor (String, Bool) -> Void
 
     package init(
         available: @escaping @MainActor () -> Bool = { false },
@@ -128,7 +149,14 @@ package struct ModulesLinks {
         checkFolders: @escaping @MainActor () async -> Void = {},
         setPermission: @escaping @MainActor (String, String, Bool) -> Void = { _, _, _ in },
         setModel: @escaping @MainActor (String, ModelChoice) -> Void = { _, _ in },
-        setDailyCap: @escaping @MainActor (String, Int) -> Void = { _, _ in }
+        setDailyCap: @escaping @MainActor (String, Int) -> Void = { _, _ in },
+        installed: @escaping @MainActor () -> [InstalledModuleRow] = { [] },
+        installFromFolder: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
+        installFromGitHub: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
+        update: @escaping @MainActor (String) async -> String? = { _ in nil },
+        goBack: @escaping @MainActor (String) async -> String? = { _ in nil },
+        checkForUpdates: @escaping @MainActor () async -> Void = {},
+        setSampleData: @escaping @MainActor (String, Bool) -> Void = { _, _ in }
     ) {
         self.available = available
         self.hostMissing = hostMissing
@@ -141,6 +169,13 @@ package struct ModulesLinks {
         self.setPermission = setPermission
         self.setModel = setModel
         self.setDailyCap = setDailyCap
+        self.installed = installed
+        self.installFromFolder = installFromFolder
+        self.installFromGitHub = installFromGitHub
+        self.update = update
+        self.goBack = goBack
+        self.checkForUpdates = checkForUpdates
+        self.setSampleData = setSampleData
     }
 
     package static let none = ModulesLinks()
@@ -148,7 +183,8 @@ package struct ModulesLinks {
 
 // The state of the section that the settings file doesn't keep. The model holds it, so it stays
 // when SwiftUI makes the section's views again. The load error clears when Settings closes or
-// Developer mode goes off, and the open rows stay open while Bifrost runs.
+// Developer mode goes off, the install error and the Go back refusals when Settings closes, and
+// the open rows and the closed update problems stay while Bifrost runs.
 @MainActor
 @Observable
 package final class ModulesSectionState {
@@ -158,6 +194,22 @@ package final class ModulesSectionState {
     package var loading = false
     // The ids of the module rows whose arrow is open.
     package var openRows: Set<String> = []
+    // Why the last Install from GitHub… or Install from folder… was refused, until it's closed or
+    // a later install works.
+    package var installError: String?
+    // True from the press of either install button until that install ends.
+    package var installing = false
+    // True from the press of Check for updates until every check has ended.
+    package var checking = false
+    // The installed rows with an Update or a Go back under way, whose buttons for those are off
+    // meanwhile.
+    package var working: Set<String> = []
+    // Why the last Go back of each installed row was refused, by id, until it's closed or the row
+    // is pressed again.
+    package var refusals: [String: String] = [:]
+    // The update problem each installed row's close button hid, by id. It stays hidden until the
+    // row's update state changes, as the next check does.
+    package var closed: [String: UpdateRow] = [:]
 
     package init() {}
 }
@@ -176,14 +228,18 @@ package struct ModulesSection: View {
         RowChoice($0.value, $0.label)
     }
 
-    private var links: ModulesLinks { model.links.modules }
-    private var state: ModulesSectionState { model.modules }
+    var links: ModulesLinks { model.links.modules }
+    var state: ModulesSectionState { model.modules }
 
     package var available: Bool { links.available() }
     package var developerMode: Bool { model.store.settings.developerMode }
 
     // The rows of the loaded modules, only while Developer mode is on.
     package var moduleRows: [DevModuleRow] { developerMode ? links.rows() : [] }
+
+    // The rows of the installed modules, whether Developer mode is on or off, in a build with the
+    // module host.
+    package var installedRows: [InstalledModuleRow] { available ? links.installed() : [] }
 
     package func isOpen(_ id: String) -> Bool { state.openRows.contains(id) }
 
@@ -218,8 +274,12 @@ package struct ModulesSection: View {
         _ = await links.reload(id)
     }
 
+    // The row's lines go with the module, so another module installed later with the same id
+    // never shows them.
     package func remove(_ id: String) {
         links.remove(id)
+        state.refusals[id] = nil
+        state.closed[id] = nil
     }
 
     // The arrow opens a module's row, or closes it again.
@@ -240,10 +300,15 @@ package struct ModulesSection: View {
         links.setDailyCap(module, cap)
     }
 
+    package func setSampleData(_ module: String, _ on: Bool) {
+        links.setSampleData(module, on)
+    }
+
     // MARK: - The view
 
     package var body: some View {
         if available {
+            InstalledModulesSection(section: self, style: PanelStyle(model))
             CheckRow(
                 model: model, row: .modules(.developerMode),
                 label: ModulesRow.developerMode.rawValue, hint: ModulesRows.developerModeHint,
@@ -299,10 +364,12 @@ package struct ModulesSection: View {
     }
 }
 
-// One loaded module: the arrow, its name, id and tier, the folder it came from, and its buttons on
-// the right, which drop under the folder when the panel is too narrow for both. A problem shows
-// under the row in the error line's look, with no close button, as it stays until the folder's
-// back or the module's removed. An open row shows its permissions and module jobs under that.
+// One loaded module: the arrow, its name, id and tier, the folder it came from, and Open, Reload
+// and Remove. A problem shows under the row in the error line's look, with no close button, as it
+// stays until the folder's back or the module's removed. An open row shows the Use sample data
+// switch, then its permissions and module jobs. With sample data on, a problem is most likely the
+// sample file's, so an open row shows it under the switch, as the mockup has it, and a closed one
+// keeps it under its line.
 private struct ModuleRowView: View {
     let section: ModulesSection
     let row: DevModuleRow
@@ -310,50 +377,85 @@ private struct ModuleRowView: View {
     let style: PanelStyle
 
     var body: some View {
+        let (section, id) = (section, row.id)
+        let underSwitch = open && row.sampleData
+        ModuleRowFrame(
+            name: row.name, openable: true, open: open, info: ModuleInfo(row: row, style: style),
+            style: style, toggle: { section.toggle(id) }
+        ) {
+            Button(ModulesRows.openButton) { section.open(id) }
+            Button(ModulesRows.reloadButton) { Task { await section.reload(id) } }
+            Button(ModulesRows.removeButton) { section.remove(id) }
+        } below: {
+            if let problem = row.problem, !underSwitch {
+                ClippedErrorLine(text: problem, metrics: style.metrics, close: nil)
+            }
+            if open {
+                ModuleDetails(
+                    section: section, id: id, permissions: row.permissions, jobs: row.jobs,
+                    style: style
+                ) {
+                    SampleSwitch(
+                        on: row.sampleData, problem: underSwitch ? row.problem : nil, style: style
+                    ) { on in
+                        section.setSampleData(id, on)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// What every module row shares: the arrow, the module's info and its buttons on the right, which
+// drop under the info when the panel is too narrow for both, then what the row shows under that,
+// with the edge line along its top. A row with nothing to open keeps the arrow's room, so the
+// names stay in line.
+struct ModuleRowFrame<Buttons: View, Below: View>: View {
+    // The module's name, which the arrow reads out.
+    let name: String
+    let openable: Bool
+    let open: Bool
+    let info: ModuleInfo
+    let style: PanelStyle
+    let toggle: @MainActor () -> Void
+    @ViewBuilder let buttons: Buttons
+    @ViewBuilder let below: Below
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: style.points(12)) {
                     HStack(alignment: .top, spacing: style.points(12)) {
                         arrow
-                        ModuleInfo(row: row, style: style).frame(
+                        info.frame(
                             minWidth: style.points(220), idealWidth: style.points(220),
                             maxWidth: .infinity, alignment: .leading)
                     }
-                    buttons
+                    buttonRow
                 }
                 VStack(alignment: .leading, spacing: style.points(8)) {
                     HStack(alignment: .top, spacing: style.points(12)) {
                         arrow
-                        ModuleInfo(row: row, style: style)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        info.frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    buttons
+                    buttonRow
                 }
             }
             .padding(.horizontal, style.points(12))
             .padding(.vertical, style.points(6))
-            if let problem = row.problem {
-                ClippedErrorLine(text: problem, metrics: style.metrics, close: nil)
-            }
-            if open && row.hasDetails {
-                ModuleDetails(section: section, row: row, style: style)
-                    .padding(.leading, style.points(24))
-                    .padding(.bottom, style.points(6))
-            }
+            below
         }
         .overlay(alignment: .top) { EdgeLineView(metrics: style.metrics) }
         .accessibilityElement(children: .contain)
     }
 
-    // The arrow points right while the row is closed and down while it's open. A module that asks
-    // for nothing keeps the arrow's room, so the names stay in line.
+    // The arrow points right while the row is closed and down while it's open.
     @ViewBuilder
     private var arrow: some View {
         let size = style.points(16)
-        if row.hasDetails {
-            let (section, id) = (section, row.id)
+        if openable {
             Button {
-                section.toggle(id)
+                toggle()
             } label: {
                 ButtonIcon(icon: .chevronRight, size: style.points(12))
                     .rotationEffect(.degrees(open ? 90 : 0))
@@ -361,21 +463,16 @@ private struct ModuleRowView: View {
             }
             .buttonStyle(IconButtonStyle(style: style))
             .focusable(false)
-            .accessibilityLabel(row.name)
+            .accessibilityLabel(name)
         } else {
             Color.clear.frame(width: size, height: size).accessibilityHidden(true)
         }
     }
 
-    private var buttons: some View {
-        let (section, id) = (section, row.id)
-        return HStack(spacing: style.points(8)) {
-            Button(ModulesRows.openButton) { section.open(id) }
-            Button(ModulesRows.reloadButton) { Task { await section.reload(id) } }
-            Button(ModulesRows.removeButton) { section.remove(id) }
-        }
-        .buttonStyle(DialogButtonStyle(style: style))
-        .fixedSize()
+    private var buttonRow: some View {
+        HStack(spacing: style.points(8)) { buttons }
+            .buttonStyle(DialogButtonStyle(style: style))
+            .fixedSize()
     }
 }
 
@@ -392,45 +489,79 @@ struct ClippedErrorLine: View {
     }
 }
 
-// A module's name, id and tier, with the folder it came from under them. Each one is clipped to
-// its line, as the name and id come from the manifest and the folder from the disk, so combining
-// marks in any of them can't paint over the next row.
+// A module's name, id and tier, with a line under them: the folder a dev module came from, or an
+// installed module's version and source, and for an installed one where it stands with its
+// updates. Each one is clipped to its line, as the name and id come from the manifest and the
+// folder from the disk, so combining marks in any of them can't paint over the next row.
 struct ModuleInfo: View {
-    let row: DevModuleRow
+    let name: String
+    let id: String
+    let tier: String
+    let detail: String
+    // An installed module's update line, and whether it reads as a warning.
+    var status: (text: String, warn: Bool)?
     let style: PanelStyle
+
+    init(row: DevModuleRow, style: PanelStyle) {
+        name = row.name
+        id = row.id
+        tier = row.tier
+        detail = row.folder
+        self.style = style
+    }
+
+    init(row: InstalledModuleRow, style: PanelStyle) {
+        name = row.name
+        id = row.id
+        tier = row.tier
+        detail = ModulesRows.detail(version: row.version, source: row.source)
+        status = row.status
+        self.style = style
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: style.points(8)) {
-                Text(row.name).lineLimit(1).clipped()
-                Text(row.id).foregroundStyle(style.dim).lineLimit(1).clipped()
-                if !row.tier.isEmpty { TierBadge(text: row.tier, style: style) }
+                Text(name).lineLimit(1).clipped()
+                Text(id).foregroundStyle(style.dim).lineLimit(1).clipped()
+                if !tier.isEmpty { TierBadge(text: tier, style: style) }
             }
-            Text(row.folder).foregroundStyle(style.dim).lineLimit(1).clipped()
+            Text(detail).foregroundStyle(style.dim).lineLimit(1).clipped()
+            if let status {
+                Text(status.text)
+                    .foregroundStyle(status.warn ? ThemeTokens.boxYellow.color : style.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .clipped()
+            }
         }
     }
 }
 
-// What an open row shows: the Permissions group with a switch for each, then the Module jobs group
-// with the day's count on its heading, the model and the daily cap, which only shows for a module
-// that asks for module jobs.
-private struct ModuleDetails: View {
+// What an open row shows: whatever the row puts first, which is a dev module's Use sample data
+// switch, then the Permissions group with a switch for each, then the Module jobs group with the
+// day's count on its heading, the model and the daily cap, which only shows for a module that
+// asks for module jobs.
+struct ModuleDetails<Top: View>: View {
     let section: ModulesSection
-    let row: DevModuleRow
+    let id: String
+    let permissions: [ModulePermissionRow]
+    let jobs: ModuleJobsRow?
     let style: PanelStyle
+    @ViewBuilder let top: Top
 
     var body: some View {
-        let (section, id) = (section, row.id)
+        let (section, id) = (section, id)
         VStack(alignment: .leading, spacing: 0) {
-            if !row.permissions.isEmpty {
+            top
+            if !permissions.isEmpty {
                 GroupHeading(text: ModulesRows.permissionsHeading, style: style)
-                ForEach(row.permissions, id: \.id) { permission in
+                ForEach(permissions, id: \.id) { permission in
                     PermissionSwitch(permission: permission, style: style) { on in
                         section.setPermission(id, permission.id, on)
                     }
                 }
             }
-            if let jobs = row.jobs {
+            if let jobs {
                 GroupHeading(
                     text: ModulesRows.jobsHeading,
                     count: ModulesRows.jobsToday(used: jobs.usedToday, cap: jobs.cap), style: style)
@@ -454,6 +585,51 @@ private struct ModuleDetails: View {
                         section.setDailyCap(id, text: text)
                     }
                 }
+            }
+        }
+        .padding(.leading, style.points(24))
+        .padding(.bottom, style.points(6))
+    }
+}
+
+extension ModuleDetails where Top == EmptyView {
+    init(
+        section: ModulesSection, id: String, permissions: [ModulePermissionRow],
+        jobs: ModuleJobsRow?, style: PanelStyle
+    ) {
+        self.init(
+            section: section, id: id, permissions: permissions, jobs: jobs, style: style,
+            top: { EmptyView() })
+    }
+}
+
+// A dev module's Use sample data switch, with its hint under it and the row's problem under that
+// while sample data is on. Like a permission's switch, the box shows what the hub says, and a
+// change asks the hub at once.
+private struct SampleSwitch: View {
+    let on: Bool
+    let problem: String?
+    let style: PanelStyle
+    let set: @MainActor (Bool) -> Void
+
+    var body: some View {
+        let on = on
+        VStack(alignment: .leading, spacing: 0) {
+            DetailLine(label: ModulesRows.sampleDataLabel, style: style) {
+                Toggle(isOn: Binding(get: { on }, set: { value in set(value) })) {
+                    Text(on ? "On" : "Off")
+                }
+                .toggleStyle(BifrostCheckboxStyle(metrics: style.metrics))
+                .fixedSize()
+                .accessibilityLabel(ModulesRows.sampleDataLabel)
+            }
+            Text(ModulesRows.sampleDataHint)
+                .foregroundStyle(style.dim)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, style.points(12))
+                .padding(.bottom, style.points(4))
+            if let problem {
+                ClippedErrorLine(text: problem, metrics: style.metrics, close: nil)
             }
         }
     }

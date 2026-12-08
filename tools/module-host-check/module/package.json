@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "node build.ts",
-    "test": "node --test test/"
+    "test": "node build.ts && node --test test/"
   },
   "dependencies": {
     "react": "19.3.1",

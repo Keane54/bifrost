@@ -174,11 +174,14 @@ button again while the menu is open closes it.
   accented letter as one (row OV6 of the Overview port). Enter saves the name with the Overview's
   rename rule, and an empty name leaves the saved name in place and shows it again.
 
-- When the title bar hasn't room for the active panel's action, the action is the first row of the
-  menu with a separator under it, with the same label as the button, such as "Refresh" or "Refresh
-  · 1 waiting" for a module panel. Choosing it runs the action as it is at that moment, and it
-  closes the menu, so a count that changed while the menu was open is the new count. An open menu
-  keeps the old row text until the next update.
+- When the title bar hasn't room for the active panel's actions, each one that doesn't fit is a row
+  at the top of the menu, in the title bar's order, with a separator under the last, and with the
+  same label as the button, such as "Update", "Refresh" or "Refresh · 1 waiting" for a module
+  panel. The title bar gives up Update before Refresh, so a module panel that's a little too narrow
+  has only Update in the menu. Choosing a row runs that action as it is at that moment, and it
+  closes the menu, so a count that changed while the menu was open is the new count, and an action
+  that's gone since, such as an Update that's been applied, runs nothing. An open menu keeps the
+  old row text until the next update.
 
 The rows are built in `FrameMenu.swift`, and the canvas shows them on its Bifrost menu.
 

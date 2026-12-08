@@ -120,6 +120,82 @@ struct DevModuleStoreTests {
         #expect(log.values.isEmpty)
     }
 
+    // An entry saved before versions came in opens as 0.0.0, which still passes the store's
+    // check, and the next save writes that down until a Reload reads the real one.
+    @Test func aDevStoreEntryFromBeforeVersionsKeepsItsModule() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let hash = String(repeating: "ab", count: 32)
+        let notes = #"{"folder":"/Users/someone/notes","manifest":{"framework":1,"id":"notes","#
+            + #""name":"Notes","panels":[{"id":"main","title":"Notes"}],"#
+            + #""permissions":[{"id":"notify","reason":"Says when it's done."}],"#
+            + #""suggests":{"model":"haiku"}},"sha256":"\#(hash)"}"#
+        let file = try writeStore(support, #"{"modules":[\#(notes)],"version":1}"#)
+        let log = Recorder<StoreEvent>()
+        let store = await openStore(support, log: log)
+        #expect(log.values.isEmpty)
+        let module = try #require(store.modules.first)
+        #expect(module.manifest.id == "notes")
+        #expect(module.manifest.version == .zero)
+        #expect(module.manifest.permissions.map(\.permission) == [.notify])
+        await ended(store.replace(store.modules))
+        let saved = try #require((try readObject(file))?["modules"] as? [[String: Any]])
+        #expect((saved.first?["manifest"] as? [String: Any])?["version"] as? String == "0.0.0")
+        #expect(await openStore(support).modules == store.modules)
+    }
+
+    // Use sample data is saved with each entry and comes back on, and an entry saved before it,
+    // with no sampleData key, comes back off (aStoreEntryFromBeforePermissionsStillOpens).
+    @Test func theSampleSwitchSurvivesTheStore() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        var sample = devModule("ideas")
+        sample.sampleData = true
+        let modules = [sample, devModule("notes", folder: "/Users/someone/notes")]
+        let store = await openStore(support)
+        await ended(store.replace(modules))
+        let saved = try #require(
+            (try readObject(DevModuleStore.file(in: support.url)))?["modules"] as? [[String: Any]])
+        #expect(saved.map { $0["sampleData"] as? Bool } == [true, false])
+        let reopened = await openStore(support).modules
+        #expect(reopened == modules)
+        #expect(reopened.map(\.entry.sampleData) == [true, false])
+    }
+
+    // The encode writes only the keys Load reads, so a panel with no icon and a manifest with no
+    // code hash leave those keys out, and the strict parse in the store's check takes them back.
+    @Test func aManifestWithIconsAndAHashSurvivesTheStore() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let hash = String(repeating: "cd", count: 32)
+        let finder = ModuleManifest(
+            id: "finder", name: "Finder", framework: 1,
+            panels: [
+                ModulePanel(id: "main", title: "Finder", icon: "list"),
+                ModulePanel(id: "side", title: "Settings"),
+            ],
+            version: try #require(ModuleVersion.parse("1.2.0-beta.1")), codeSha256: hash)
+        let modules = [
+            DevModule(manifest: finder, folder: "/Users/someone/finder", sha256: hash),
+            devModule("ideas"),
+        ]
+        let store = await openStore(support)
+        await ended(store.replace(modules))
+        let log = Recorder<StoreEvent>()
+        #expect(await openStore(support, log: log).modules == modules)
+        #expect(log.values.isEmpty)
+        let file = DevModuleStore.file(in: support.url)
+        let saved = try #require((try readObject(file))?["modules"] as? [[String: Any]])
+        let manifests = saved.compactMap { $0["manifest"] as? [String: Any] }
+        #expect(manifests.count == 2)
+        #expect(manifests.first?["version"] as? String == "1.2.0-beta.1")
+        #expect(manifests.first?["codeSha256"] as? String == hash)
+        let panels = manifests.first?["panels"] as? [[String: Any]]
+        #expect(panels?.map { $0.keys.sorted() } == [["icon", "id", "title"], ["id", "title"]])
+        let plainKeys = manifests.last.map { $0.keys.sorted() }
+        #expect(plainKeys == ["framework", "id", "name", "panels", "permissions", "version"])
+    }
+
     @Test func aCorruptStoreOpensEmpty() async throws {
         let rows = ["{not JSON", #"{"modules":"ideas","version":1}"#]
         for text in rows {

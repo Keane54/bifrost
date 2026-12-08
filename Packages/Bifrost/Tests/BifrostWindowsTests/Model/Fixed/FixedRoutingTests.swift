@@ -29,16 +29,16 @@ struct FixedRoutingTests {
         for panel in [PanelID.reviews, .usageHud, .serviceStatus] {
             #expect(route(.open(panel)) == .showRight)
         }
-        // Heimdall's approval panel opens in the middle too, so an approval shows in Fixed.
+        // Heimdall's approval panel and a module's panel open in the middle too, so an approval
+        // and a module show in Fixed.
         let middle: [PanelID] = [
             .settings, .showInfo(session), .eventLog, .reviewDraft, .answer, .trust, .dailyUpdate,
-            .performance, .heimdall,
+            .performance, .heimdall, .module(id: "ab", panel: "p"),
         ]
         for panel in middle { #expect(route(.open(panel)) == .openInMiddle(panel)) }
         for panel in [PanelID.overview(1), .overview(4), .overviewSettings(2), .watchlist] {
             #expect(route(.open(panel)) == .drop)
         }
-        #expect(route(.open(.module(id: "ab", panel: "p"))) == .passThrough)
         // The middle takes a panel exactly when its kind is one of those above.
         let middleKinds = Set(middle.map(\.kind))
         for panel in oneOfEachKind {
@@ -58,6 +58,21 @@ struct FixedRoutingTests {
         #expect(route(.close(.module(id: "ab", panel: "p")), opened: opened) == .passThrough)
         #expect(route(.closeActive, opened: opened) == .closeFront)
         #expect(route(.closeActive) == .closeFront)
+    }
+
+    // A module's panel opens as a tab in the middle (user decision, 2026-12-07), and a close
+    // stays there while it's a tab, as Developer mode going off closes each of a module's panels.
+    // A module panel that isn't a tab can only be in the hidden layout, so its close goes there.
+    @Test func aModulePanelOpensInTheMiddle() {
+        let main = PanelID.module(id: "notes", panel: "main")
+        let inbox = PanelID.module(id: "notes", panel: "inbox")
+        #expect(route(.open(main)) == .openInMiddle(main))
+        #expect(route(.open(inbox), opened: [main]) == .openInMiddle(inbox))
+        #expect(route(.open(main), opened: [main, inbox]) == .openInMiddle(main))
+        let opened: [PanelID] = [.settings, main, inbox]
+        #expect(route(.close(main), opened: opened) == .closeInMiddle(main))
+        #expect(route(.close(inbox), opened: opened) == .closeInMiddle(inbox))
+        #expect(route(.close(inbox), opened: [.settings, main]) == .passThrough)
     }
 
     @Test func layoutEditsAreDroppedAndBoundsPass() {

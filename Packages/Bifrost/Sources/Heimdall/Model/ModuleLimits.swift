@@ -53,6 +53,9 @@ package struct ModuleLimits: Sendable, Equatable {
     // Each text has its own cap, but 5,000 nodes of long text would be far more than the panels
     // can lay out in time.
     package var textBudget: Int
+    // How long a dev module's files have to stay quiet after a change before Bifrost reloads it,
+    // so a build that writes several files reloads once, after the last.
+    package var reloadDebounce: Duration
 
     package static let standard = ModuleLimits(
         nodes: 5_000, depth: 24, opsPerBatch: 20_000, rateBurst: 20_000, ratePerSecond: 5_000,
@@ -60,5 +63,6 @@ package struct ModuleLimits: Sendable, Equatable {
         outboxLines: 64, footprintBytes: 256 * 1_048_576, footprintPoll: .milliseconds(250),
         pingEvery: .seconds(1), missedPongs: 5, helloWait: .seconds(5), againSoon: .seconds(120),
         codeBytes: 4 * 1_048_576, stderrTail: 8 * 1_024, logBurst: 100, logPerSecond: 20,
-        screenBacklog: 2 * 1_048_576, overflowAgain: .seconds(5), textBudget: 400_000)
+        screenBacklog: 2 * 1_048_576, overflowAgain: .seconds(5), textBudget: 400_000,
+        reloadDebounce: .milliseconds(300))
 }

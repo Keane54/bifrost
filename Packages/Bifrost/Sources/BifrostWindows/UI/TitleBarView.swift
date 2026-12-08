@@ -1,7 +1,7 @@
 // The title bar of a frame: the tabs of a stack, or else one title, then the badges of the active
-// panel (TitleBadgeView), its action (TitleActionButton), the lock glyph of a locked frame, the
+// panel (TitleBadgeView), its actions (TitleActionButton), the lock glyph of a locked frame, the
 // Panel menu button, Minimise and Close. The badges sit right after the title or the tabs, and the
-// action right before the lock. The title bar is 28 units high, on the title colour. Its parts are
+// actions right before the lock. The title bar is 28 units high, on the title colour. Its parts are
 // a row (a stack view) with a space of 4 at the left, 12 at the right and 4 between the parts.
 // The sizes are in layout units, so they scale with the Interface scale setting. While the chat of
 // the active panel listens, the mic and the level bar (DictationMeter) come first.
@@ -31,7 +31,7 @@ final class TitleBarView: NSView {
     // The height of the line under the active tab.
     static let underline = 2.0
 
-    // The panels, the titles, the suffixes, the badges and the action of the active panel and
+    // The panels, the titles, the suffixes, the badges and the actions of the active panel and
     // the lock that the title bar shows.
     private struct Content: Equatable {
         var panels: [PanelID]
@@ -39,13 +39,13 @@ final class TitleBarView: NSView {
         var titles: [String]
         var suffixes: [String?]
         var badges: [String]
-        var action: ActionLabel?
+        var actions: [ActionLabel]
         var locked: Bool
     }
 
     weak var frameView: FrameView?
     // The row of the parts, from the left: the meter, the title or the tabs, the badges and the
-    // space after them, the action, the lock glyph and the three buttons. A hidden part takes no
+    // space after them, the actions, the lock glyph and the three buttons. A hidden part takes no
     // space. With no badge the title or the tabs take the room the other parts leave. While
     // badges show, the space after them takes whatever room is left over, so they sit right after
     // the title or the last tab, and on a narrow frame the title or the tabs give way first.
@@ -58,9 +58,9 @@ final class TitleBarView: NSView {
     // The badges of the active panel, and the space after them. Both are hidden with no badge.
     private let badgeRow = NSStackView()
     private let badgeSpace = NSView()
-    // The action of the active panel. It's hidden with no action, and when the bar hasn't room
-    // for it whole, as then it's in the Panel menu (actionInMenu).
-    let actionButton = TitleActionButton()
+    // A button for each action of the active panel, in order. One the bar hasn't room for whole
+    // is hidden, as then it's in the Panel menu (actionsInMenu).
+    private(set) var actionButtons: [TitleActionButton] = []
     let lockView = NSImageView()
     // The Panel menu opens at the press of its button.
     let menuButton: TitleButton = {
@@ -114,8 +114,7 @@ final class TitleBarView: NSView {
         lockView.setAccessibilityLabel("Locked")
         lockView.setAccessibilityRole(.image)
         lockView.isHidden = true
-        actionButton.isHidden = true
-        let parts: [NSView] = [meter, title, tabStrip, badgeRow, badgeSpace, actionButton, lockView]
+        let parts: [NSView] = [meter, title, tabStrip, badgeRow, badgeSpace, lockView]
         for view in parts + buttons {
             row.addArrangedSubview(view)
         }
@@ -147,23 +146,28 @@ final class TitleBarView: NSView {
     }
     var badgeViews: [TitleBadgeView] { allBadges.filter { !$0.isHidden } }
 
-    // True when the active panel has an action that the bar hasn't room for, so the Panel menu
-    // has it instead.
-    var actionInMenu: Bool { shown?.action != nil && actionButton.isHidden }
+    // The buttons of the actions that show in the bar.
+    var shownActions: [TitleActionButton] { actionButtons.filter { !$0.isHidden } }
+
+    // The actions of the active panel that the bar hasn't room for, in order, so the Panel menu
+    // has them instead. They're always the first ones, as the first action gives way first.
+    var actionsInMenu: [ActionLabel] {
+        zip(shown?.actions ?? [], actionButtons).filter { $0.1.isHidden }.map { $0.0 }
+    }
 
     // Show the panels of the frame. A stack shows one tab for each panel. A frame with one panel
     // shows its title. A panel with a suffix shows the suffix after its title, and the badges and
-    // the action of the active panel show after the title or the tabs. The same panels, titles,
-    // suffixes, badges, action and lock change nothing.
+    // the actions of the active panel show after the title or the tabs. The same panels, titles,
+    // suffixes, badges, actions and lock change nothing.
     func update(
         panels: [PanelID], active: PanelID, titles: [PanelID: String],
         suffixes: [PanelID: String] = [:], badges: [PanelID: [String]] = [:],
-        actions: [PanelID: ActionLabel] = [:], locked: Bool
+        actions: [PanelID: [ActionLabel]] = [:], locked: Bool
     ) {
         let content = Content(
             panels: panels, active: active, titles: panels.map { titles[$0] ?? $0.text },
             suffixes: panels.map { suffixes[$0] }, badges: badges[active] ?? [],
-            action: actions[active], locked: locked)
+            actions: actions[active] ?? [], locked: locked)
         let badgesChanged = content.badges != shown?.badges
         guard content != shown else { return }
         shown = content
@@ -192,7 +196,7 @@ final class TitleBarView: NSView {
             title.show(title: titles[active] ?? active.text, suffix: suffixes[active])
         }
         if badgesChanged { showBadges(content.badges) }
-        if let action = content.action { actionButton.show(action) }
+        showActions(content.actions)
         lockView.isHidden = !locked
         fitParts()
     }
@@ -212,27 +216,67 @@ final class TitleBarView: NSView {
         badgeSpace.isHidden = texts.isEmpty
     }
 
-    // Fit the badges and the action into the bar, with the title or the tabs given none, so the
-    // title gives way first. Then the badges give way from the end, the Dev badge before the tier,
-    // though the first always shows, so the lock and the buttons stay inside the frame. The action
-    // shows only when it fits whole beside the badges that show, and is in the Panel menu
-    // otherwise, so it never takes room from them.
+    // Swap the action buttons for one for each of these, in order. A button whose action is still
+    // there keeps its place in the row and only takes the new label, and the row changes only
+    // when the actions themselves do. A new button is hidden until fitParts finds it room.
+    private func showActions(_ labels: [ActionLabel]) {
+        let old = actionButtons
+        guard labels.map(\.key) != old.map(\.key) else {
+            for (button, label) in zip(old, labels) { button.show(label) }
+            return
+        }
+        var spare = old
+        let buttons = labels.map { label in
+            let kept = spare.firstIndex { $0.key == label.key }.map { spare.remove(at: $0) }
+            let button = kept ?? makeActionButton()
+            button.show(label)
+            return button
+        }
+        for button in old { row.removeArrangedSubview(button) }
+        for button in spare { button.removeFromSuperview() }
+        var index = row.arrangedSubviews.firstIndex(of: lockView) ?? row.arrangedSubviews.count
+        for button in buttons {
+            row.insertArrangedSubview(button, at: index)
+            index += 1
+        }
+        actionButtons = buttons
+    }
+
+    private func makeActionButton() -> TitleActionButton {
+        let button = TitleActionButton()
+        button.isHidden = true
+        button.apply(metrics: metrics)
+        button.target = self
+        button.action = #selector(actionPressed(_:))
+        return button
+    }
+
+    // Fit the badges and the actions into the bar, with the title or the tabs given none, so the
+    // title gives way first. Then the badges give way from the end, the Dev or Sample data badge
+    // before the tier, though the first always shows, so the lock and the buttons stay inside the
+    // frame. The actions show only while they fit whole beside the badges that show, and they
+    // give way from the first, so Update goes into the Panel menu before Refresh does, and an
+    // action never takes room from the badges.
     private func fitParts() {
         let badges = allBadges
         var count = badges.count
-        while count > 1 && neededWidth(badges: count, action: false) > bounds.width { count -= 1 }
+        while count > 1 && neededWidth(badges: count, actions: 0) > bounds.width { count -= 1 }
         for (index, badge) in badges.enumerated() where badge.isHidden != (index >= count) {
             badge.isHidden = index >= count
         }
-        let inBar =
-            shown?.action != nil && bounds.width >= neededWidth(badges: count, action: true)
-        if actionButton.isHidden == inBar { actionButton.isHidden = !inBar }
+        let buttons = actionButtons
+        var inBar = buttons.count
+        while inBar > 0 && neededWidth(badges: count, actions: inBar) > bounds.width { inBar -= 1 }
+        for (index, button) in buttons.enumerated() {
+            let hidden = index < buttons.count - inBar
+            if button.isHidden != hidden { button.isHidden = hidden }
+        }
     }
 
-    // The width the row needs with the first count badges, and the action too when action is
-    // true: the insets, each other part that shows at its own width, the title or the tabs at
-    // none, and a gap between each two.
-    private func neededWidth(badges count: Int, action: Bool) -> CGFloat {
+    // The width the row needs with the first count badges and the last count actions: the
+    // insets, each other part that shows at its own width, the title or the tabs at none, and a
+    // gap between each two.
+    private func neededWidth(badges count: Int, actions: Int) -> CGFloat {
         var widths: [CGFloat] = [0]
         if !meter.isHidden { widths.append(points(DictationMeter.width)) }
         if count > 0 {
@@ -240,7 +284,7 @@ final class TitleBarView: NSView {
             let gaps = CGFloat(count - 1) * points(Self.spacing)
             widths += [badges.reduce(0, +) + gaps, 0]
         }
-        if action { widths.append(actionButton.intrinsicContentSize.width) }
+        widths += actionButtons.suffix(actions).map(\.intrinsicContentSize.width)
         if !lockView.isHidden { widths.append(points(Self.lockSize)) }
         widths += buttons.map { _ in points(Self.buttonSize) }
         return points(Self.leadingSpace + Self.trailingSpace) + widths.reduce(0, +)
@@ -268,13 +312,13 @@ final class TitleBarView: NSView {
         fitParts()
     }
 
-    // The parts that show, for accessibility: the tab group or the title, the badges, the action,
+    // The parts that show, for accessibility: the tab group or the title, the badges, the actions,
     // the lock glyph, then the three buttons.
     var accessibilityParts: [NSView] {
         var parts: [NSView] = meter.isHidden ? [] : [meter.bar]
         parts.append(titleLabel ?? tabStrip)
         parts += badgeViews as [NSView]
-        if !actionButton.isHidden { parts.append(actionButton) }
+        parts += shownActions as [NSView]
         if !lockView.isHidden { parts.append(lockView) }
         return parts + buttons
     }
@@ -295,7 +339,7 @@ final class TitleBarView: NSView {
         row.spacing = points(Self.spacing)
         badgeRow.spacing = points(Self.spacing)
         for badge in allBadges { badge.apply(metrics: metrics) }
-        actionButton.apply(metrics: metrics)
+        for button in actionButtons { button.apply(metrics: metrics) }
         row.edgeInsets = NSEdgeInsets(
             top: 0, left: points(Self.leadingSpace), bottom: 0, right: points(Self.trailingSpace))
         sizes.apply(metrics)
@@ -322,9 +366,9 @@ final class TitleBarView: NSView {
         return button(at: p) ?? self
     }
 
-    // The button at a point in the coordinates of the title bar: the action or one of the three.
+    // The button at a point in the coordinates of the title bar: an action or one of the three.
     func button(at p: CGPoint) -> NSButton? {
-        let all: [NSButton] = [actionButton, menuButton, minimiseButton, closeButton]
+        let all: [NSButton] = actionButtons + [menuButton, minimiseButton, closeButton]
         return all.first {
             !$0.isHiddenOrHasHiddenAncestor && convert($0.bounds, from: $0).contains(p)
         }
@@ -366,6 +410,12 @@ final class TitleBarView: NSView {
 
     func activate(_ panel: PanelID) {
         frameView?.canvas?.model.apply(.activate(panel))
+    }
+
+    // A click on an action runs the action with its key as the panel gives it now.
+    @objc private func actionPressed(_ sender: TitleActionButton) {
+        guard let frameView else { return }
+        frameView.canvas?.performAction(of: frameView.id, key: sender.key)
     }
 
     // The title bar is not an element of its own. Its parts are children of the frame.
@@ -829,14 +879,16 @@ final class TitleBadgeView: NSView {
     override func accessibilityValue() -> Any? { text }
 }
 
-// What the title bar shows of a panel's action: its label and whether it's strong. The closure
-// that runs it stays with the panel bodies, as closures can't be compared, so a click asks them
-// for the action again (CanvasView.performAction).
+// What the title bar shows of a panel's action: its key, its label and whether it's strong. The
+// closure that runs it stays with the panel bodies, as closures can't be compared, so a click asks
+// them for the action with the key again (CanvasView.performAction).
 struct ActionLabel: Equatable {
+    var key: String
     var text: String
     var strong: Bool
 
     init(_ action: TitleAction) {
+        key = action.key
         text = action.label
         strong = action.strong
     }
@@ -857,6 +909,8 @@ final class TitleActionButton: NSButton {
     static let edge = TokenColour.rgb(255, 255, 255, alpha: 0.18)
     static let strongEdge = TokenColour.rgb(255, 255, 255, alpha: 0.35)
 
+    // The key of the action the button runs.
+    private(set) var key = ""
     private(set) var text = ""
     private(set) var strong = false
     private(set) var textFont = Fonts.ui(10, weight: .regular)
@@ -886,6 +940,7 @@ final class TitleActionButton: NSButton {
     override var isFlipped: Bool { true }
 
     func show(_ label: ActionLabel) {
+        key = label.key
         guard label.text != text || label.strong != strong else { return }
         text = label.text
         strong = label.strong

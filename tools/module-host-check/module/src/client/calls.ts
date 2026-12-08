@@ -7,7 +7,8 @@
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 // The codes a call can be refused with, which stay the same so a module can branch on them. The
-// first four come from the host, the rest from Bifrost (CallRefusal).
+// first four come from the host, the rest from Bifrost (CallRefusal). no-sample-data only comes
+// while Use sample data is on and sample-data.json has no answer for the call.
 export type RefusalCode =
   | 'too-many-calls'
   | 'call-too-large'
@@ -28,6 +29,7 @@ export type RefusalCode =
   | 'discuss-open'
   | 'discuss-too-soon'
   | 'not-available-yet'
+  | 'no-sample-data'
 
 // A refused call. The message is for the author reading the console, not for the panel's user.
 export class BifrostCallError extends Error {

@@ -42,6 +42,7 @@ struct CallRefusalTests {
                 .notAvailableYet, "not-available-yet",
                 "This call isn't available in this version of Bifrost."
             ),
+            (.noSampleData, "no-sample-data", "sample-data.json has no answer for this call."),
         ]
         #expect(CallRefusal.allCases == rows.map { $0.0 })
         for (refusal, code, message) in rows {

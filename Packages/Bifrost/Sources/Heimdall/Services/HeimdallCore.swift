@@ -25,12 +25,13 @@ package final class HeimdallCore {
     @ObservationIgnored private let supportFolder: URL
     @ObservationIgnored private let jobsRoot: URL
     @ObservationIgnored private let links: HeimdallLinks
-    @ObservationIgnored private let limits: CallLimits
+    // The caps on every module's calls, which a sample mode run's router keeps as well.
+    @ObservationIgnored let limits: CallLimits
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let opening: Task<HeimdallStore, Never>
     @ObservationIgnored private var store: HeimdallStore?
     // The newest module each router was made for, which the job queue reads its policy from.
-    @ObservationIgnored private var modules: [String: DevModule] = [:]
+    @ObservationIgnored private var modules: [String: ModuleEntry] = [:]
     // One storage per module for as long as the app runs, so a Reload never has two writing the
     // same file. forget closes and drops it.
     @ObservationIgnored private var storages: [String: ModuleStorage] = [:]
@@ -46,11 +47,14 @@ package final class HeimdallCore {
     @ObservationIgnored private var switchingOn: [SwitchOn: Task<Void, Never>] = [:]
     // The listed module of an id, which the hub sets, so a Settings switch can show the approval
     // for a module that hasn't run yet.
-    @ObservationIgnored var listed: @MainActor (String) -> DevModule? = { _ in nil }
-    // The folders of every module on the list, which the hub sets, so Discuss refuses them.
+    @ObservationIgnored var listed: @MainActor (String) -> ModuleEntry? = { _ in nil }
+    // The folders of every module the hub keeps and each folder install's source, which the hub
+    // sets, so Discuss refuses them.
     @ObservationIgnored var listedFolders: @MainActor () -> [String] = { [] }
-    // False while Developer mode is off, which the hub sets, so a Settings switch never asks then.
-    @ObservationIgnored var canAsk: @MainActor () -> Bool = { true }
+    // Whether a module that came this way may ask now, which the hub sets: a dev module only
+    // while Developer mode is on, so its Load, Reload or Settings switch never asks while it's
+    // off, and an installed module whenever Bifrost runs.
+    @ObservationIgnored var canAsk: @MainActor (ModuleOrigin) -> Bool = { _ in true }
 
     // jobsRoot is this support folder's own folder under the per-user temporary folder, outside
     // any git work tree. Every line of log goes to the Event log.
@@ -107,14 +111,15 @@ package final class HeimdallCore {
 
     // MARK: Calls
 
-    // A router for one run of the module. isOn is true while the module is listed, Developer
-    // mode is on and the run is still the module's current one.
+    // A router for one run of the module. isOn is true while the module is listed and may run,
+    // which a dev module only may while Developer mode is on, and the run is still the module's
+    // current one.
     package func router(
-        for module: DevModule, isOn: @escaping @MainActor @Sendable () -> Bool
+        for entry: ModuleEntry, isOn: @escaping @MainActor @Sendable () -> Bool
     ) -> any CallRouter {
-        modules[module.manifest.id] = module
+        modules[entry.id] = entry
         let services = CoreServices(
-            core: self, module: module, on: isOn, readSecrets: links.secrets)
+            core: self, module: entry, on: isOn, readSecrets: links.secrets)
         return HeimdallRouter(services: services, limits: limits, clock: clock)
     }
 
@@ -123,9 +128,9 @@ package final class HeimdallCore {
     // Asks the user when the manifest asks for anything they haven't answered, and on Allow, or
     // when there was nothing to ask, gives the module exactly what its manifest asks for, apart
     // from what they removed.
-    package func approve(_ module: DevModule, reload: Bool) async -> Bool {
-        guard await ask(module, kind: reload ? .reload : .load) == .allowed else { return false }
-        allow(module.manifest)
+    package func approve(_ entry: ModuleEntry, kind: ApprovalRequest.Kind) async -> Bool {
+        guard await ask(entry, kind: kind) == .allowed else { return false }
+        allow(entry.manifest)
         return true
     }
 
@@ -134,17 +139,31 @@ package final class HeimdallCore {
     // 2026-12-01), and at a Reload only the new permissions are marked. A manifest that now
     // suggests a higher daily cap or another model asks for llm-jobs again, and the module's jobs
     // keep the old ones until the user allows the new. Developer mode can go off while the hub
-    // reads the folder or forgets an old id, or while this waits for heimdall.json, and its clear
-    // has emptied the desk by then, so the ask is cancelled rather than put up after it.
-    func ask(_ module: DevModule, kind: ApprovalRequest.Kind) async -> ApprovalOutcome {
-        let manifest = module.manifest
+    // reads a dev module's folder or forgets an old id, or while this waits for heimdall.json,
+    // and its clear has taken that module's asks off the desk by then, so the ask is cancelled
+    // rather than put up after it. That goes for a Load or a Reload that asks for nothing new
+    // too, so nothing's added or replaced after Developer mode went off. An installed module
+    // asks whatever Developer mode is. An install and an update always go on the desk, even when
+    // nothing's new, so the user sees what's going in (user decisions, 2026-12-07), and an update
+    // carries the version it replaces and the release's notes.
+    func ask(
+        _ entry: ModuleEntry, kind: ApprovalRequest.Kind, update: UpdateInfo? = nil
+    ) async -> ApprovalOutcome {
+        let manifest = entry.manifest
         let store = await openedStore()
-        guard !stopped else { return .cancelled }
+        guard !stopped, canAsk(entry.origin) else { return .cancelled }
         let unapproved = store.record(manifest.id)
             .unapproved(in: manifest, standardCap: limits.dailyCap)
-        guard !unapproved.isEmpty else { return .allowed }
-        guard canAsk() else { return .cancelled }
-        return await desk.outcome(of: approval(module, new: Set(unapproved), kind: kind))
+        let alwaysAsks = kind == .install || kind == .update
+        guard alwaysAsks || !unapproved.isEmpty else { return .allowed }
+        return await desk.outcome(
+            of: approval(entry, new: Set(unapproved), kind: kind, update: update))
+    }
+
+    // What the manifest asks for that the user hasn't answered, the permissions its approval
+    // marks New, or nothing until heimdall.json is open.
+    func unapproved(in manifest: ModuleManifest) -> [ModulePermission] {
+        store?.record(manifest.id).unapproved(in: manifest, standardCap: limits.dailyCap) ?? []
     }
 
     // The write half of approve. The job suggestion the approval showed is what the user allowed
@@ -210,8 +229,8 @@ package final class HeimdallCore {
     // What the job queue reads for the module: its grants, the model and cap the user picked,
     // else the manifest's suggestion the user last allowed, else the standard, and the jobs it's
     // started today.
-    package func policy(_ module: DevModule) -> JobPolicy {
-        let manifest = module.manifest
+    package func policy(_ entry: ModuleEntry) -> JobPolicy {
+        let manifest = entry.manifest
         let kept = record(manifest.id)
         return JobPolicy(
             allowed: kept.grants.has(.jobs, in: manifest),
@@ -226,7 +245,7 @@ package final class HeimdallCore {
     // New, and only Allow turns it back on, as only the user's Allow in Heimdall's panel ever
     // gives a module a permission. llm-jobs-auto turned on lets a waiting job start at once. A
     // second On for the same switch while it still asks gives back the ask that's waiting, and
-    // On while Developer mode is off asks nothing.
+    // On for a dev module while Developer mode is off asks nothing.
     @discardableResult
     package func setPermission(_ permission: ModulePermission, on: Bool, module id: String)
         -> Task<Void, Never>
@@ -265,12 +284,12 @@ package final class HeimdallCore {
     // the module. It needs the discuss grant, like the call, and only the user's press gets
     // here, so it skips the cooldown after a cancel. A desk that's busy still refuses it, and
     // then the press does nothing.
-    package func discussFromButton(_ request: DiscussRequest, module: DevModule) {
-        let id = module.manifest.id
+    package func discussFromButton(_ request: DiscussRequest, module: ModuleEntry) {
+        let id = module.id
         guard !stopped, forgetting[id] == nil, granted(.discuss, to: module) else { return }
         _ = desk.discuss(
             DiscussAsk(
-                module: id, moduleName: module.manifest.name, folder: module.folder,
+                module: id, moduleName: module.manifest.name, source: module.source,
                 request: request),
             pressed: true)
     }
@@ -302,15 +321,15 @@ package final class HeimdallCore {
     var isRunning: Bool { !stopped }
 
     // The grant once heimdall.json is open.
-    func has(_ permission: ModulePermission, in module: DevModule) async -> Bool {
+    func has(_ permission: ModulePermission, in module: ModuleEntry) async -> Bool {
         let store = await openedStore()
-        return store.record(module.manifest.id).grants.has(permission, in: module.manifest)
+        return store.record(module.id).grants.has(permission, in: module.manifest)
     }
 
     // The grant as the record has it right now, with no wait, for a service to check in the same
     // turn as its side effect. Nothing is granted before heimdall.json is open.
-    func granted(_ permission: ModulePermission, to module: DevModule) -> Bool {
-        store?.record(module.manifest.id).grants.has(permission, in: module.manifest) ?? false
+    func granted(_ permission: ModulePermission, to module: ModuleEntry) -> Bool {
+        store?.record(module.id).grants.has(permission, in: module.manifest) ?? false
     }
 
     // The module's storage. A call that comes while the module's being forgotten waits for that
@@ -329,9 +348,9 @@ package final class HeimdallCore {
 
     // A notification goes out with the module's name in front of its title, and only while
     // Settings has Notifications on. The module gets null either way.
-    func notify(from module: DevModule, title: String, body: String) {
+    func notify(from module: ModuleEntry, title: String, body: String) {
         guard links.notificationsOn() else { return }
-        links.notify(module.manifest.id, "\(module.manifest.name): \(title)", body)
+        links.notify(module.id, "\(module.manifest.name): \(title)", body)
     }
 
     // Bifrost's sessions apart from the ones Discuss started, matched by row id and by short id,
@@ -349,16 +368,21 @@ package final class HeimdallCore {
 
     // MARK: Private
 
-    // The approval for the module's manifest, with the terms of its jobs when it asks for them.
+    // The approval for the module's manifest, with the terms of its jobs when it asks for them,
+    // and for an install or an update the version going in.
     private func approval(
-        _ module: DevModule, new: Set<ModulePermission>, kind: ApprovalRequest.Kind
+        _ module: ModuleEntry, new: Set<ModulePermission>, kind: ApprovalRequest.Kind,
+        update: UpdateInfo? = nil
     ) -> ApprovalRequest {
         let manifest = module.manifest
         let jobs = manifest.permissions.contains { $0.permission == .jobs }
+        let versioned = kind == .install || kind == .update
         return ApprovalRequest(
-            module: manifest.id, name: manifest.name, folder: module.folder, tier: manifest.tier,
+            module: manifest.id, name: manifest.name, source: module.source, tier: manifest.tier,
             permissions: manifest.permissions, new: new, kind: kind,
-            jobs: jobs ? JobTerms(manifest.suggests, standardCap: limits.dailyCap) : nil)
+            jobs: jobs ? JobTerms(manifest.suggests, standardCap: limits.dailyCap) : nil,
+            version: versioned ? manifest.version.text : nil, fromVersion: update?.from,
+            notes: update?.notes)
     }
 
     // The folders Discuss refuses besides module data: every listed module's, and the folder of
@@ -415,16 +439,18 @@ package final class HeimdallCore {
     // The Allow of llm-jobs allows the job terms the approval showed too.
     private func turnOn(_ permission: ModulePermission, module id: String) async {
         let store = await openedStore()
-        guard canAsk(), let module = listed(id) ?? modules[id], !stopped else { return }
+        guard let module = listed(id) ?? modules[id], canAsk(module.origin), !stopped else {
+            return
+        }
         let manifest = module.manifest
         guard manifest.permissions.contains(where: { $0.permission == permission }),
             !store.record(id).grants.has(permission, in: manifest)
         else { return }
         let allowed = await desk.ask(approval(module, new: [permission], kind: .switchedOn))
-        // The module may have been removed, or Developer mode turned off, while the user
-        // answered.
-        guard allowed, canAsk(), !stopped, forgetting[id] == nil,
-            listed(id) ?? modules[id] != nil
+        // The module may have been removed, or Developer mode turned off for a dev module, while
+        // the user answered.
+        guard allowed, !stopped, forgetting[id] == nil, let now = listed(id) ?? modules[id],
+            canAsk(now.origin)
         else { return }
         update(id) { record in
             record.grants.set(permission, on: true)
@@ -506,11 +532,11 @@ private struct SwitchOn: Hashable {
 // work before its first await.
 private struct CoreServices: ModuleServices {
     let core: HeimdallCore
-    let module: DevModule
+    let module: ModuleEntry
     let on: @MainActor @Sendable () -> Bool
     let readSecrets: @Sendable () -> [String]
 
-    private var id: String { module.manifest.id }
+    private var id: String { module.id }
 
     @MainActor func isOn() -> Bool { core.isRunning && on() }
 
@@ -543,18 +569,18 @@ private struct CoreServices: ModuleServices {
 
     // A Discuss start that's under way is waited for, so its session is recorded before the
     // rows are read and never shows here.
-    @MainActor func sessions() async -> [SessionSummary] {
+    @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal> {
         await core.desk.waitForStart()
-        guard allows(.readSessions) else { return [] }
-        return core.listedSessions()
+        guard allows(.readSessions) else { return .success([]) }
+        return .success(core.listedSessions())
     }
 
-    @MainActor func usage() async -> UsageSummary? {
-        allows(.readUsage) ? core.usage() : nil
+    @MainActor func usage() async -> Result<UsageSummary?, CallRefusal> {
+        .success(allows(.readUsage) ? core.usage() : nil)
     }
 
-    @MainActor func serviceStatus() async -> [ServiceSummary] {
-        allows(.readServiceStatus) ? core.serviceStatus() : []
+    @MainActor func serviceStatus() async -> Result<[ServiceSummary], CallRefusal> {
+        .success(allows(.readServiceStatus) ? core.serviceStatus() : [])
     }
 
     @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal> {
@@ -566,7 +592,7 @@ private struct CoreServices: ModuleServices {
         guard allows(.discuss) else { return .failure(.notAllowed) }
         return core.desk.discuss(
             DiscussAsk(
-                module: id, moduleName: module.manifest.name, folder: module.folder,
+                module: id, moduleName: module.manifest.name, source: module.source,
                 request: request))
     }
 

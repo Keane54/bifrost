@@ -13,6 +13,7 @@ import Testing
 // panel body in a window, as the canvas does.
 
 private let mainPanel = PanelID.module(id: "ideas", panel: "main")
+private let demoPanel = PanelID.module(id: "demo", panel: "main")
 
 @MainActor
 private func panelStyle() -> PanelStyle {
@@ -36,6 +37,20 @@ private let twoJobs = FakeModuleHost.lines([
     callLine(2, "llm.job", #"{"prompt":"Sum up again"}"#),
 ])
 
+// The labels of the panel's title bar actions, in order.
+@MainActor
+private func labels(_ panels: ModulePanels, _ panel: PanelID = mainPanel) -> [String] {
+    panels.titleActions(for: panel).map(\.label)
+}
+
+// Writes the two files of the demo module at the version into its source folder, as an author's
+// new build would.
+private func write(_ version: String, asks: [ModulePermission] = [], to folder: URL) throws {
+    let bytes = moduleBytes(version, asks: asks)
+    try bytes.manifest.write(to: folder.appending(path: ModuleFolder.manifestName))
+    try bytes.code.write(to: folder.appending(path: ModuleFolder.codeName))
+}
+
 // The first AppKit view of the type under the view.
 @MainActor
 private func firstView<T: NSView>(_ type: T.Type, in root: NSView) -> T? {
@@ -53,7 +68,7 @@ struct ModulePanelsTests {
     init() throws { try TestSandbox.require() }
 
     // A loaded module's panel has the title from its manifest, its tier badge before the Dev
-    // badge, and Refresh in its title bar.
+    // badge, and Refresh alone in its title bar.
     @Test func aModulePanelHasItsTierAndDevBadges() async throws {
         let rig = try HubRig()
         defer { rig.remove() }
@@ -64,24 +79,164 @@ struct ModulePanelsTests {
         #expect(panels.title(for: mainPanel) == "Ideas")
         #expect(panels.title(for: .module(id: "ideas", panel: "side")) == "Side")
         #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Dev"])
-        #expect(panels.titleAction(for: mainPanel)?.label == "Refresh")
-        // A panel of a module that isn't loaded keeps the canvas's own title, Module, and has no
-        // badge or action.
+        #expect(labels(panels) == ["Refresh"])
+        #expect(rig.hub.updateAvailable("ideas") == nil)
+        // A panel of a module that isn't loaded keeps the canvas's own title, Module, and its
+        // icon, and has no badge or action.
         let stray = PanelID.module(id: "notes", panel: "main")
         #expect(panels.title(for: stray) == nil)
+        #expect(panels.icon(for: stray) == nil)
         #expect(panels.titleBadges(for: stray) == [])
-        #expect(panels.titleAction(for: stray) == nil)
+        #expect(labels(panels, stray) == [])
         // So does a loaded module's panel once Developer mode is off.
         rig.calls.developerMode = false
         rig.hub.setDeveloperMode(false)
         #expect(panels.title(for: mainPanel) == nil)
+        #expect(panels.icon(for: mainPanel) == nil)
         #expect(panels.titleBadges(for: mainPanel) == [])
-        #expect(panels.titleAction(for: mainPanel) == nil)
+        #expect(labels(panels) == [])
         // Every other panel is another part's.
         #expect(panels.body(for: .settings) == nil)
         #expect(panels.title(for: .settings) == nil)
+        #expect(panels.icon(for: .settings) == nil)
         #expect(panels.titleBadges(for: .settings) == [])
-        #expect(panels.titleAction(for: .settings) == nil)
+        #expect(labels(panels, .settings) == [])
+    }
+
+    // A panel shows the icon its manifest names, as an IconName raw value the side bar and the
+    // minimised frame can show, and the icon a panel names is one of Bifrost's own.
+    @Test func aModulePanelHasItsManifestIcon() async throws {
+        let rig = try HubRig()
+        defer { rig.remove() }
+        let folder = try rig.moduleFolder(
+            "ideas", panels: [("main", "Ideas"), ("side", "Side")], code: "draw()")
+        let manifest =
+            #"{"framework":1,"id":"ideas","name":"Ideas","panels":[{"icon":"list","id":"main","#
+            + #""title":"Ideas"},{"icon":"message-square","id":"side","title":"Side"}],"#
+            + #""permissions":[],"version":"1.0.0"}"#
+        try Data(manifest.utf8).write(to: folder.appending(path: ModuleFolder.manifestName))
+        #expect(await rig.hub.load(folder: folder) == nil)
+        let panels = ModulePanels(hub: rig.hub, style: panelStyle)
+        #expect(panels.icon(for: mainPanel) == "list")
+        #expect(panels.icon(for: .module(id: "ideas", panel: "side")) == "message-square")
+        #expect(IconName(rawValue: "message-square") == .messageSquare)
+        #expect(ModuleIcons.names.allSatisfy { IconName(rawValue: $0) != nil })
+    }
+
+    // A panel whose manifest names no icon shows the puzzle, and so does a panel id the manifest
+    // doesn't name, of a module that's listed.
+    @Test func aPanelWithNoIconShowsThePuzzle() async throws {
+        let rig = try HubRig()
+        defer { rig.remove() }
+        let folder = try rig.moduleFolder("ideas", code: "draw()")
+        #expect(await rig.hub.load(folder: folder) == nil)
+        let panels = ModulePanels(hub: rig.hub, style: panelStyle)
+        #expect(panels.icon(for: mainPanel) == IconName.puzzle.rawValue)
+        #expect(panels.icon(for: .module(id: "ideas", panel: "gone")) == IconName.puzzle.rawValue)
+    }
+
+    // An installed module's panel has its tier badge alone, as it isn't in development, and keeps
+    // it with Developer mode off, where a dev module's panels lose theirs. The dev module beside
+    // it has the Dev badge.
+    @Test func installedPanelsHaveNoDevBadge() async throws {
+        let rig = try HubRig(installs: true)
+        defer { rig.remove() }
+        #expect(try await rig.install(prepared(asks: [.notify])) == nil)
+        #expect(await rig.hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        let panels = ModulePanels(hub: rig.hub, style: panelStyle)
+        #expect(panels.title(for: demoPanel) == "Demo")
+        #expect(panels.titleBadges(for: demoPanel) == ["Standard"])
+        #expect(labels(panels, demoPanel) == ["Refresh"])
+        #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Dev"])
+        rig.calls.developerMode = false
+        rig.hub.setDeveloperMode(false)
+        #expect(panels.titleBadges(for: demoPanel) == ["Standard"])
+        #expect(panels.titleBadges(for: mainPanel) == [])
+    }
+
+    // In sample mode a dev module's Sample data badge takes the Dev badge's place, so the bar
+    // never has both (decision 4, 2026-12-07), and Dev comes back when the switch goes off.
+    @Test func sampleModeShowsTheSampleBadge() async throws {
+        let rig = try HubRig()
+        defer { rig.remove() }
+        let hub = rig.hub
+        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        let panels = ModulePanels(hub: hub, style: panelStyle)
+        #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Dev"])
+        hub.setSampleData(true, for: "ideas")
+        #expect(hub.entry("ideas")?.sampleData == true)
+        #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Sample data"])
+        #expect(labels(panels) == ["Refresh"])
+        hub.setSampleData(false, for: "ideas")
+        #expect(panels.titleBadges(for: mainPanel) == ["Standard", "Dev"])
+    }
+
+    // Update sits before Refresh only while an installed module's update waits (decision 3,
+    // 2026-12-07), in the strong look. A check that finds a newer version in a folder install's
+    // folder brings it, Not now on a version that asks for more keeps it until the user reviews
+    // it, and a check that finds nothing newer takes it away. A dev module never has it.
+    @Test func updateShowsBeforeRefreshOnlyWhileOneWaits() async throws {
+        let rig = try HubRig(installs: true)
+        defer { rig.remove() }
+        let (hub, installed) = (rig.hub, try rig.installs)
+        let source = try installFolder("demo-source", in: rig.folder, bytes: moduleBytes("1.0.0"))
+        #expect(try await rig.answering { await installed.installFromFolder(source) } == nil)
+        #expect(await hub.load(folder: try rig.moduleFolder("ideas", code: "draw()")) == nil)
+        let panels = ModulePanels(hub: hub, style: panelStyle)
+        #expect(labels(panels, demoPanel) == ["Refresh"])
+
+        try write("1.1.0", asks: [.notify], to: source)
+        await installed.checkForUpdates()
+        #expect(hub.updateAvailable("demo") == "1.1.0")
+        let actions = panels.titleActions(for: demoPanel)
+        #expect(actions.map(\.label) == ["Update", "Refresh"])
+        #expect(actions.map(\.key) == ["Update", "Refresh"])
+        #expect(actions.map(\.strong) == [true, false])
+        #expect(labels(panels) == ["Refresh"])
+        #expect(hub.updateAvailable("ideas") == nil)
+
+        #expect(try await rig.answering(false) { await installed.update("demo") } == .cancelled)
+        #expect(installed.updates["demo"] == .needsAllow(version: "1.1.0", count: 1))
+        #expect(hub.updateAvailable("demo") == "1.1.0")
+        #expect(labels(panels, demoPanel) == ["Update", "Refresh"])
+
+        try write("1.0.0", to: source)
+        await installed.checkForUpdates()
+        #expect(installed.updates["demo"] == .upToDate)
+        #expect(hub.updateAvailable("demo") == nil)
+        #expect(labels(panels, demoPanel) == ["Refresh"])
+    }
+
+    // A press of Update goes to the hub, which starts the update, so Heimdall's panel asks about
+    // the new version, and once the user says Update the module's on it and Update goes.
+    @Test func updatesPressReachesTheHub() async throws {
+        let rig = try HubRig(installs: true)
+        defer { rig.remove() }
+        let (hub, core, installed) = (rig.hub, try rig.core, try rig.installs)
+        let source = try installFolder("demo-source", in: rig.folder, bytes: moduleBytes("1.0.0"))
+        #expect(try await rig.answering { await installed.installFromFolder(source) } == nil)
+        try write("1.1.0", to: source)
+        await installed.checkForUpdates()
+        let panels = ModulePanels(hub: hub, style: panelStyle)
+        let update = try #require(panels.titleActions(for: demoPanel).first)
+        #expect(update.label == "Update")
+        #expect(core.desk.current == nil)
+
+        update.run()
+        #expect(await waitUntil { core.desk.current != nil })
+        let item = try #require(core.desk.current)
+        guard case .approval(let approval) = item.kind else {
+            Issue.record("Heimdall's panel shows something else.")
+            return
+        }
+        #expect(approval.kind == .update)
+        #expect(approval.module == "demo")
+        #expect(approval.version == "1.1.0")
+        #expect(approval.fromVersion == "1.0.0")
+        core.desk.answer(true, item: item.id)
+        #expect(await waitUntil { hub.entry("demo")?.manifest.version.text == "1.1.0" })
+        #expect(await waitUntil { hub.updateAvailable("demo") == nil })
+        #expect(labels(panels, demoPanel) == ["Refresh"])
     }
 
     // Refresh shows how many of the module's jobs wait for it, in the strong look while any do.
@@ -92,13 +247,16 @@ struct ModulePanelsTests {
         let folder = try rig.moduleFolder("ideas", asks: [.jobs], code: "draw()")
         #expect(try await rig.loadAllowing(folder) == nil)
         let panels = ModulePanels(hub: hub, style: panelStyle)
-        let idle = try #require(panels.titleAction(for: mainPanel))
+        #expect(panels.titleActions(for: mainPanel).count == 1)
+        let idle = try #require(panels.titleActions(for: mainPanel).first)
         #expect(idle.label == "Refresh")
+        #expect(idle.key == "Refresh")
         #expect(!idle.strong)
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { hub.waiting("ideas") == 2 })
-        let waiting = try #require(panels.titleAction(for: mainPanel))
+        let waiting = try #require(panels.titleActions(for: mainPanel).first)
         #expect(waiting.label == "Refresh \u{00B7} 2 waiting")
+        #expect(waiting.key == "Refresh")
         #expect(waiting.strong)
     }
 
@@ -113,10 +271,10 @@ struct ModulePanelsTests {
         let panels = ModulePanels(hub: hub, style: panelStyle)
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { hub.waiting("ideas") == 2 })
-        let action = try #require(panels.titleAction(for: mainPanel))
+        let action = try #require(panels.titleActions(for: mainPanel).first)
         action.run()
         #expect(hub.waiting("ideas") == 0)
-        #expect(panels.titleAction(for: mainPanel)?.label == "Refresh")
+        #expect(labels(panels) == ["Refresh"])
         let signal = #"{"name":"refresh","type":"signal","value":null}"#
         #expect(await waitUntil { rig.received(signal) })
         for id in [1, 2] {

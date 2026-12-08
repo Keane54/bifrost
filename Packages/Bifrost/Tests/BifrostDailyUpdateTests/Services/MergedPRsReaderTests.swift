@@ -31,7 +31,7 @@ struct MergedPRsReaderTests {
         #expect(
             command.environment == [
                 "PATH": "/opt/bin:/usr/bin", "GH_PROMPT_DISABLED": "1",
-                "GH_NO_UPDATE_NOTIFIER": "1",
+                "GH_NO_UPDATE_NOTIFIER": "1", "CLICOLOR_FORCE": "0",
             ])
         #expect(command.timeout == GHCommand.timeout)
         #expect(command.input == nil)

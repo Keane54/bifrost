@@ -2,10 +2,10 @@
 // wide, below the menu button at its right edge. Its rows: the check box Lock, which keeps the
 // menu open. A frame has no opacity control. The menu of an Overview also has "Overview
 // settings…" above Lock, which opens the Overview Settings panel of that Overview, and the name
-// field of its tab set below Lock. When the title bar hasn't room for the active panel's action,
-// such as Refresh on a narrow module panel, the action is the first row, with a line under it. It
-// is not a context menu: a press outside closes it and goes on to its view
-// (BifrostMenu.OutsidePress.goesOn).
+// field of its tab set below Lock. When the title bar hasn't room for some of the active panel's
+// actions, such as Update and Refresh on a narrow module panel, those actions are the first rows,
+// in order, with a line under them. It is not a context menu: a press outside closes it and goes
+// on to its view (BifrostMenu.OutsidePress.goesOn).
 import AppKit
 import BifrostLayout
 
@@ -25,19 +25,28 @@ enum FrameMenu {
 
     // The IDs of the rows.
     enum Row: String {
-        case action
         case overviewSettings = "overview-settings"
         case lock
         case setName = "set-name"
     }
 
+    // The ID of an action's row: its key after "action:", so a choice finds the same action even
+    // when its label has changed since the menu read it.
+    static func actionRow(_ key: String) -> String { "action:\(key)" }
+
+    // The key of the action an ID names, or nil for a row that isn't an action's.
+    static func actionKey(_ id: String) -> String? {
+        let prefix = actionRow("")
+        return id.hasPrefix(prefix) ? String(id.dropFirst(prefix.count)) : nil
+    }
+
     // The rows for a frame. setName is the saved name of the tab set of an Overview, or nil for
-    // another panel, and action is the label of the action the title bar hasn't room for, or nil.
-    static func rows(locked: Bool, setName: String?, action: String? = nil) -> [MenuRow] {
-        var rows: [MenuRow] = []
-        if let action {
-            rows += [.item(MenuItemSpec(id: Row.action.rawValue, label: action)), .separator]
+    // another panel, and actions are the actions the title bar hasn't room for, in order.
+    static func rows(locked: Bool, setName: String?, actions: [ActionLabel] = []) -> [MenuRow] {
+        var rows: [MenuRow] = actions.map {
+            .item(MenuItemSpec(id: actionRow($0.key), label: $0.text))
         }
+        if !rows.isEmpty { rows.append(.separator) }
         if setName != nil {
             rows.append(
                 .item(MenuItemSpec(id: Row.overviewSettings.rawValue, label: "Overview settings…")))
@@ -54,28 +63,32 @@ enum FrameMenu {
 
     // Show the Panel menu of a frame on the menu, below the button at its right edge. locked
     // gives the lock of the frame now, and setLocked changes it. overview gives the items of an
-    // Overview, or nil for another panel, and action gives the action the title bar hasn't room
-    // for now, or nil. After a change, the menu shows the new rows: the check of Lock, the saved
-    // name in the field (an empty name leaves the old name), and the action as it is then, as a
-    // Lock can move it into the menu or out. Choosing the action runs it as it is at the choice and
-    // closes the menu.
+    // Overview, or nil for another panel, and actions gives the actions the title bar hasn't room
+    // for now. After a change, the menu shows the new rows: the check of Lock, the saved name in
+    // the field (an empty name leaves the old name), and the actions as they are then, as a Lock
+    // can move them into the menu or out. Choosing an action runs it as it is at the choice and
+    // closes the menu, and does nothing when it has left the menu since.
     static func show(
         on menu: BifrostMenu, below button: NSView, locked: @escaping () -> Bool,
         setLocked: @escaping (Bool) -> Void, overview: OverviewMenuItems?,
-        action: @escaping () -> TitleAction? = { nil }
+        actions: @escaping () -> [TitleAction] = { [] }
     ) {
         guard let window = button.window else { return }
         let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
         let rows = {
-            Self.rows(locked: locked(), setName: overview?.setName(), action: action()?.label)
+            Self.rows(
+                locked: locked(), setName: overview?.setName(),
+                actions: actions().map(ActionLabel.init))
         }
         menu.show(
             rows(), width: width, at: .below(rect, rightEdge: true), in: window,
             outsidePress: .goesOn,
             onChoose: { [weak menu] id in
+                if let key = Self.actionKey(id) {
+                    actions().first { $0.key == key }?.run()
+                    return
+                }
                 switch Row(rawValue: id) {
-                case .action:
-                    action()?.run()
                 case .lock:
                     setLocked(!locked())
                     menu?.update(rows())

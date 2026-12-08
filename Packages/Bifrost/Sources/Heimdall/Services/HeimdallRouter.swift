@@ -10,6 +10,8 @@ import Synchronization
 // already in flight when the module's last panel closed, and its jobs were cancelled, finds the
 // module off and starts nothing. A service has to start its work before its first await to keep
 // that promise.
+//
+// The three reads can refuse, which only sample data does, when its file has no answer for one.
 package protocol ModuleServices: Sendable {
     @MainActor func isOn() -> Bool
     func has(_ permission: ModulePermission) async -> Bool
@@ -17,9 +19,9 @@ package protocol ModuleServices: Sendable {
     @MainActor func storageSet(_ key: String, _ value: WireValue) async
         -> Result<Void, CallRefusal>
     @MainActor func notify(title: String, body: String) async
-    @MainActor func sessions() async -> [SessionSummary]
-    @MainActor func usage() async -> UsageSummary?
-    @MainActor func serviceStatus() async -> [ServiceSummary]
+    @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal>
+    @MainActor func usage() async -> Result<UsageSummary?, CallRefusal>
+    @MainActor func serviceStatus() async -> Result<[ServiceSummary], CallRefusal>
     @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal>
     @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal>
     func secrets() async -> [String]
@@ -104,11 +106,14 @@ package final class HeimdallRouter: CallRouter {
             await services.notify(title: title, body: body)
             return .success(.null)
         case .sessionsList:
-            return .success(await sessionList(services.sessions()))
+            switch await services.sessions() {
+            case .success(let sessions): return .success(await sessionList(sessions))
+            case .failure(let refusal): return .failure(refusal)
+            }
         case .usageGet:
-            return .success(await services.usage()?.wire ?? .null)
+            return await services.usage().map { $0?.wire ?? .null }
         case .serviceStatusGet:
-            return .success(.array(await services.serviceStatus().map(\.wire)))
+            return await services.serviceStatus().map { .array($0.map(\.wire)) }
         case .job(let request):
             return await services.job(request)
         case .discuss(let request):

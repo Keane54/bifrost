@@ -1,0 +1,274 @@
+import BifrostFoundation
+import BifrostLayout
+import Foundation
+import Observation
+
+// One module while any of its panels is open, minimised ones included: its mirror, its run and
+// its notice. Each start makes a new runtime with a new relay, and the ticket goes up on every
+// start and stop, so a run that a newer one has replaced can't touch the session when it ends.
+@MainActor
+@Observable
+final class ModuleSession {
+    let id: String
+    let mirror = MirrorTree()
+    var notice: ModuleNotice?
+    @ObservationIgnored var open: Set<PanelID> = []
+    @ObservationIgnored var shown: Set<PanelID> = []
+    // The latest run's runtime. It stays after the run ends, as its shadow tree still holds the
+    // last good screen, which a panel that shows again draws from.
+    @ObservationIgnored var runtime: ModuleRuntime?
+    // The start, from the code read to the end of the run, while it's going on.
+    @ObservationIgnored var run: Task<Void, Never>?
+    @ObservationIgnored var ticket = 0
+    // The frame clock's token for the latest run's relay.
+    @ObservationIgnored var token: Int?
+    // True when the latest runtime sends batches to the screen, or will once its attach lands.
+    // Attaches and detaches go to the runtime one after another, in the order they're asked for.
+    @ObservationIgnored var attached = false
+    @ObservationIgnored var screen: Task<Void, Never>?
+    // When Resume was last pressed, and when the latest run's screen last fell behind, on the
+    // hub's clock.
+    @ObservationIgnored var lastResume: Duration?
+    @ObservationIgnored var lastOverflow: Duration?
+
+    init(id: String) {
+        self.id = id
+    }
+}
+
+// Starting and stopping each module's run, and its screen while it runs.
+extension ModuleHub {
+    // Whether the module may start or act now: Bifrost has a host and isn't quitting, and a dev
+    // module needs Developer mode on as well, as the app last set it and as the settings have it.
+    func canStart(_ module: ModuleEntry) -> Bool {
+        guard !stopped, isAvailable else { return false }
+        return !module.isDev || (developerOn == true && developerMode())
+    }
+
+    // True while the run the ticket names is the module's current one and may still act: the
+    // module's listed and may start. A run's calls ask it.
+    private func isCurrent(_ session: ModuleSession, ticket: Int) -> Bool {
+        guard sessions[session.id] === session, session.ticket == ticket,
+            let module = entry(session.id)
+        else { return false }
+        return canStart(module)
+    }
+
+    // Starts a module whose panel is open and that hasn't run or tried to since its first panel
+    // opened or Developer mode came on. One that ended keeps its notice until Resume or Reload.
+    func startIfIdle(_ session: ModuleSession) {
+        guard !session.open.isEmpty, session.run == nil, session.runtime == nil,
+            session.notice == nil
+        else { return }
+        start(session)
+    }
+
+    // Reads the module's files off the main actor, then runs it, unless something stopped the
+    // start meanwhile. A module in sample mode reads its sample-data.json too, afresh for every
+    // run, once its code has read cleanly.
+    func start(_ session: ModuleSession) {
+        guard sessions[session.id] === session, session.run == nil,
+            let hostPath = config.hostPath, let module = entry(session.id), canStart(module)
+        else { return }
+        session.ticket += 1
+        let ticket = session.ticket
+        let (limits, callLimits) = (config.limits, self.callLimits)
+        session.run = Task { [weak self] in
+            let code = await ModuleFolder.code(of: module, limits: limits)
+            var sample: Result<SampleData, LoadRefusal>?
+            if module.sampleData, case .success = code {
+                sample = await DevFolder.sampleData(in: module.folder, limits: callLimits)
+            }
+            await self?.launch(
+                session, ticket: ticket, module: module, code: code, sample: sample,
+                hostPath: hostPath)
+        }
+    }
+
+    private func launch(
+        _ session: ModuleSession, ticket: Int, module: ModuleEntry,
+        code: Result<ModuleCode, LoadRefusal>, sample: Result<SampleData, LoadRefusal>?,
+        hostPath: String
+    ) async {
+        guard session.ticket == ticket else { return }
+        guard canStart(module) else {
+            session.run = nil
+            return
+        }
+        let read: ModuleCode
+        var data: SampleData?
+        do throws(LoadRefusal) {
+            read = try code.get()
+            // A run in sample mode never starts without its file's answers, so it can't fall back
+            // to the core's services.
+            if module.sampleData { data = try (sample ?? .failure(.sampleData(.missing))).get() }
+        } catch {
+            setProblem(session.id, error)
+            session.notice = .of(error)
+            session.run = nil
+            return
+        }
+        setProblem(session.id, nil)
+        let runtime = makeRuntime(
+            session, ticket: ticket, module: module, code: read, sample: data, hostPath: hostPath)
+        let end = await runtime.run()
+        guard session.ticket == ticket else { return }
+        session.run = nil
+        session.notice = notice(after: end, of: session)
+    }
+
+    // The new run gets its own relay, added before its first attach: it counts its attaches from
+    // 1 again, so batches of the old run must never land on the new tree. The mirror starts empty.
+    // Every line the run logs, the host's stderr included, starts with the module's id, so the
+    // Event log says which module it came from. Its calls go to Heimdall's core while the run is
+    // the module's current one, and an event goes to the host as the user typed it, as handing
+    // that text to the module is what a field is for (user decision, 2026-12-01). A run in sample
+    // mode gets a router of its own over the sample file and a fresh storage in memory, and the
+    // core never makes one for it, so none of its calls can reach a real service. The runtime
+    // gets the open panels before it runs, so the module hears them straight after its code, in
+    // sample mode as well, and panelOpened and panelClosed tell it of each change from then on.
+    private func makeRuntime(
+        _ session: ModuleSession, ticket: Int, module: ModuleEntry, code: ModuleCode,
+        sample: SampleData?, hostPath: String
+    ) -> ModuleRuntime {
+        if let token = session.token { frames.remove(token) }
+        session.mirror.clear()
+        let relay = ScreenRelay(
+            backlog: config.limits.screenBacklog, wake: Self.waker(for: frames))
+        session.token = frames.add(relay, to: session.mirror) { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.redraw(session)
+        }
+        let (id, log) = (module.id, log)
+        let isOn: @MainActor @Sendable () -> Bool = { [weak self, weak session] in
+            guard let self, let session else { return false }
+            return self.isCurrent(session, ticket: ticket)
+        }
+        let router: any CallRouter
+        if let sample {
+            let services = SampleServices(
+                manifest: module.manifest, data: sample,
+                storage: SampleStorage(sample.storage, limits: callLimits), limits: callLimits,
+                clock: clock, isOn: isOn, log: { log("\(id): \($0)") })
+            router = HeimdallRouter(services: services, limits: callLimits, clock: clock)
+        } else {
+            router = core?.router(for: module, isOn: isOn) ?? UnavailableCalls()
+        }
+        let runtime = ModuleRuntime(
+            manifest: module.manifest, code: code, hostPath: hostPath,
+            environment: config.environment(), limits: config.limits, relay: relay,
+            router: router, clock: clock, log: { log("\(id): \($0)") })
+        runtime.setPanels(openPanelIDs(of: session, in: module.manifest))
+        if let name = focusedName(of: session, in: module.manifest) { _ = runtime.focus(name) }
+        session.runtime = runtime
+        session.attached = false
+        session.notice = nil
+        session.lastOverflow = nil
+        updateScreen(session)
+        return runtime
+    }
+
+    // A relay's wake, which asks the frame clock for a frame from the main actor.
+    private static func waker(for frames: FrameClock) -> @Sendable () -> Void {
+        { [weak frames] in
+            let target = frames
+            Task { @MainActor in target?.needFrame() }
+        }
+    }
+
+    // A pause within againSoon of a Resume stops the module until its last panel closes.
+    private func notice(after end: RuntimeEnd, of session: ModuleSession) -> ModuleNotice? {
+        guard case .paused = end else { return ModuleNotice.of(end) }
+        if let resumed = session.lastResume, timeline.now() - resumed < config.limits.againSoon {
+            return .stoppedAgain
+        }
+        return .paused
+    }
+
+    // Kills the session's host at once, from this thread, and the run's end is ignored when it
+    // comes. The new ticket stops a start that's still reading module.js, and a runtime that's
+    // still spawning kills its host as soon as the spawn's done, so the run task isn't cancelled
+    // as well: the kill is the one way a host ends here.
+    func halt(_ session: ModuleSession) {
+        session.ticket += 1
+        session.run = nil
+        session.runtime?.kill()
+    }
+
+    // Stops the session, ends its module jobs, running or waiting (user decision, 2026-12-01),
+    // and lets go of its screen and notice, as if no panel had opened yet.
+    func end(_ session: ModuleSession) {
+        halt(session)
+        core?.jobs.cancel(session.id)
+        session.runtime = nil
+        session.attached = false
+        session.notice = nil
+        session.lastResume = nil
+        if let token = session.token {
+            frames.remove(token)
+            session.token = nil
+        }
+        session.mirror.clear()
+    }
+
+    // Starts the session afresh on the module's new version. A panel the manifest no longer names
+    // has nothing to draw, so it closes.
+    func startAgain(_ session: ModuleSession, as module: ModuleEntry) {
+        let names = Set(module.manifest.panels.map(\.id))
+        let dropped = session.open.filter { panel in
+            guard case .module(_, let name) = panel else { return true }
+            return !names.contains(name)
+        }
+        end(session)
+        for panel in dropped.sorted() { self.close(panel) }
+        start(session)
+    }
+
+    // Stops the session and closes its panels. The canvas may close each one at once, which
+    // comes back here as panelClosed.
+    func closeAll(_ session: ModuleSession) {
+        let panels = session.open.sorted()
+        end(session)
+        for panel in panels { self.close(panel) }
+    }
+
+    // Attaches the latest runtime while a panel shows in a window that shows, and detaches it
+    // otherwise.
+    func updateScreen(_ session: ModuleSession) {
+        guard let runtime = session.runtime else { return }
+        let wanted = windowShown && !session.shown.isEmpty
+        guard wanted != session.attached else { return }
+        session.attached = wanted
+        queueScreen(session, runtime, attach: wanted)
+    }
+
+    // The relay went over its backlog and dropped what it held, so the module draws again from a
+    // new attach's snapshot of the shadow tree. A second overflow within overflowAgain pauses the
+    // module instead, as panels that keep falling behind would only keep drawing it again.
+    private func redraw(_ session: ModuleSession) {
+        guard let runtime = session.runtime, session.attached else { return }
+        let now = timeline.now()
+        if let last = session.lastOverflow, now - last < config.limits.overflowAgain {
+            runtime.pause(.screenBacklog)
+            return
+        }
+        session.lastOverflow = now
+        queueScreen(session, runtime, attach: true)
+    }
+
+    // Attaches and detaches go to the runtime one after another, in the order they're asked for.
+    // An attach resets the mirror to the runtime's snapshot, unless a newer run has taken over by
+    // then.
+    private func queueScreen(_ session: ModuleSession, _ runtime: ModuleRuntime, attach: Bool) {
+        let previous = session.screen
+        session.screen = Task {
+            await previous?.value
+            if attach {
+                let snapshot = await runtime.attach()
+                if session.runtime === runtime { session.mirror.reset(snapshot) }
+            } else {
+                await runtime.detach()
+            }
+        }
+    }
+}

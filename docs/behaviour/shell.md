@@ -73,11 +73,15 @@ again on its back-off while a warning shows, the window becoming the key window 
 for that back-off, and the quit stops the model.
 
 The shell also makes Heimdall's module hub with the window, so a module panel in a saved layout has
-its body from the start. In Bifrost Dev with its module host built, the hub runs a module loaded
-from a folder while Developer mode is on and one of the module's panels is open, and the shell
-hands it Developer mode every time the settings change. Any other build has no host, so nothing
-can run, and the hub never opens or creates its list of modules ("Settings > Modules" in
-`docs/behaviour/settings.md`).
+its body from the start. In Bifrost Dev with its module host built, the shell makes the installed
+modules, with the code host that reads GitHub, and the folder watcher too, and hands them to the
+hub. The hub runs an installed module whenever one of its panels is open, and a module loaded from
+a folder only while Developer mode is on as well, and the shell hands it Developer mode every time
+the settings change. The update checks start once the window shows, and the shell tells the hub
+which module panel has the focus, the focused frame's panel or the Fixed layout's front tab, and
+whether the window is key. It also gives the side bar a button for each module panel. Any other
+build has no host, so nothing can run, no code host or watcher is made, and the hub never opens or
+creates its lists of modules ("Settings > Modules" in `docs/behaviour/settings.md`).
 
 When the saved layout mode is Fixed, the window starts straight into the fixed layout, with the
 saved fold of its right column, and never shows the panels first ("The fixed layout" in
@@ -104,8 +108,9 @@ View items that change how the window is shown.
   fully covered, so that a hidden window polls less often.
 - Closing the window detaches each chat and saves the layout. Quitting waits at most 2 s for the
   last writes, the notified periods of the usage notification, the last save of the Reviews store
-  and the list of modules loaded from a folder included, so a write that never finishes can't hold
-  up the quit. Its last step kills every module host, so no module process outlives Bifrost.
+  and the lists of modules included, so a write that never finishes can't hold up the quit. The
+  update checks of the installed modules stop first, and the last step kills every module host, so
+  no module process outlives Bifrost.
 - The app menu has About, Check for Updates…, Hide, Hide Others, Show All and Quit, and the Edit
   menu has the standard text items. The View menu has Window, Borderless and Fullscreen, then
   Zoom In, Zoom Out and Actual Size, and the Window menu has Close Panel, Minimize and Zoom.

@@ -1,0 +1,317 @@
+import BifrostFoundation
+import BifrostTestSupport
+import Foundation
+import Testing
+
+@testable import Heimdall
+
+// The store of <support>/Modules/installed.json. Each test's support folder is its own temporary
+// folder. InstallFoldersTests builds its modules with the helpers here too.
+
+// A module's two files as an install reads them. The code names the version, so each version
+// has its own hashes and its own folder.
+func installFiles(_ version: String = "1.2.0", id: String = "demo") throws -> ModuleFiles {
+    let code = Data("globalThis.version = \"\(version)\";\n".utf8)
+    let manifest = #"{"codeSha256":"\#(ModuleCode.sha256(of: code))","framework":1,"#
+        + #""id":"\#(id)","name":"Demo","panels":[{"id":"main","title":"Demo"}],"#
+        + #""version":"\#(version)"}"#
+    return try ModuleFolder.check(manifest: Data(manifest.utf8), code: code, limits: .standard)
+        .get()
+}
+
+func exampleSource() throws -> InstallSource {
+    .github(try #require(GitHubRepo.parse("example-owner/demo-module")))
+}
+
+// The record of one installed version as an install writes it. A GitHub install's tag names the
+// version and its commit is 40 hex, and a folder install has neither.
+func installedVersion(_ files: ModuleFiles, source: InstallSource) -> InstalledVersion {
+    let fromGitHub = if case .github = source { true } else { false }
+    return InstalledVersion(
+        version: files.manifest.version, tag: fromGitHub ? "v\(files.manifest.version)" : nil,
+        commit: fromGitHub ? String(repeating: "0a", count: 20) : nil,
+        manifestSha256: files.manifestSha256, codeSha256: files.codeSha256,
+        folder: InstallFolders.folderName(manifestSha256: files.manifestSha256),
+        installedAt: 1_765_100_000_000)
+}
+
+func installedModule(
+    _ current: ModuleFiles, previous: ModuleFiles? = nil, source: InstallSource
+) -> InstalledModule {
+    let versions = [current] + (previous.map { [$0] } ?? [])
+    let tagged = versions.map { installedVersion($0, source: source) }
+    var tags: [String: String] = [:]
+    for version in tagged {
+        if let tag = version.tag, let commit = version.commit { tags[tag] = commit }
+    }
+    return InstalledModule(
+        id: current.manifest.id, manifest: current.manifest, source: source,
+        current: tagged[0], previous: tagged.count > 1 ? tagged[1] : nil, tags: tags)
+}
+
+@MainActor
+func openInstalledStore(
+    _ support: TemporaryFolder, log: Recorder<StoreEvent> = .init()
+) async -> InstalledModuleStore {
+    await InstalledModuleStore.open(folder: support.url, log: log)
+}
+
+// Writes the store's file by hand and gives its URL.
+@discardableResult
+private func writeStore(_ support: TemporaryFolder, _ data: Data) throws -> URL {
+    let file = InstalledModuleStore.file(in: support.url)
+    try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: file)
+    return file
+}
+
+private func readObject(_ file: URL) throws -> [String: Any]? {
+    try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+}
+
+private func mode(_ path: String) throws -> Int? {
+    try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
+}
+
+// What's in the folder, sorted, hidden names included.
+private func contents(_ path: String) -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).sorted()
+}
+
+// An entry as a JSON object, so a row can change one field of it.
+private func object(_ module: InstalledModule) throws -> [String: Any] {
+    try #require(
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(module)) as? [String: Any])
+}
+
+// The object with the field at the path of keys set to the value, or taken out for nil.
+private func changing(_ object: [String: Any], _ path: [String], to value: Any?) -> [String: Any]
+{
+    var copy = object
+    guard let key = path.first else { return copy }
+    if path.count == 1 {
+        copy[key] = value
+    } else {
+        let inner = copy[key] as? [String: Any] ?? [:]
+        copy[key] = changing(inner, Array(path.dropFirst()), to: value)
+    }
+    return copy
+}
+
+@MainActor
+@Suite("Installed module store", .testTimeLimit)
+struct InstalledModuleStoreTests {
+    // A folder install writes its previous, tag and commit as null rather than leaving them out,
+    // and the entry runs from the current version's folder under Modules/installed/<id>/.
+    @Test func theStoreRoundTrips() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let store = await openInstalledStore(support)
+        #expect(store.modules == [])
+        let source = try exampleSource()
+        let demo = installedModule(
+            try installFiles("1.2.0"), previous: try installFiles("1.1.0"), source: source)
+        let notes = installedModule(
+            try installFiles("0.3.0", id: "notes"), source: .folder(path: "/Users/someone/notes"))
+        await ended(store.replace([demo, notes]))
+        #expect(store.modules == [demo, notes])
+
+        let file = InstalledModuleStore.file(in: support.url)
+        #expect(file.path(percentEncoded: false) == support.appending("Modules/installed.json"))
+        #expect(try mode(support.appending("Modules")) == 0o700)
+        #expect(try mode(file.path(percentEncoded: false)) == 0o600)
+        let object = try readObject(file)
+        #expect(object?["version"] as? Int == 1)
+        let saved = try #require(object?["modules"] as? [[String: Any]])
+        #expect(saved.count == 2)
+        #expect((saved[0]["source"] as? [String: String])?["repo"] == "example-owner/demo-module")
+        #expect((saved[0]["current"] as? [String: Any])?["tag"] as? String == "v1.2.0")
+        #expect(saved[1]["previous"] is NSNull)
+        let folderCurrent = try #require(saved[1]["current"] as? [String: Any])
+        #expect(folderCurrent["tag"] is NSNull && folderCurrent["commit"] is NSNull)
+        #expect(await openInstalledStore(support).modules == [demo, notes])
+
+        let entry = demo.entry(support: support.url)
+        #expect(entry.folder == support.appending("Modules/installed/demo/\(demo.current.folder)"))
+        #expect(entry.manifest == demo.manifest && entry.origin == .installed(source))
+        #expect(entry.codeSha256 == demo.current.codeSha256)
+        #expect(entry.manifestSha256 == demo.current.manifestSha256)
+    }
+
+    // A hand-edited record can't point a start at a folder outside Modules/installed/<id>/, or
+    // at files whose hashes or version don't match the manifest it holds. Each entry that isn't
+    // one Bifrost could have written goes on its own, a previous version that fails its checks
+    // costs only the way back, and the log names each one.
+    @Test func aBadEntryGoesAlone() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let source = try exampleSource()
+        let folderSource = InstallSource.folder(path: "/Users/someone/notes")
+        let demo = installedModule(try installFiles("1.2.0"), source: source)
+        func github(_ id: String) throws -> [String: Any] {
+            try object(installedModule(try installFiles("1.0.0", id: id), source: source))
+        }
+        func folder(_ id: String) throws -> [String: Any] {
+            try object(installedModule(try installFiles("1.0.0", id: id), source: folderSource))
+        }
+        let otherHash = String(repeating: "ab", count: 32)
+        let commit = String(repeating: "0a", count: 20)
+        let badIcon: [[String: Any]] = [["id": "main", "title": "Demo", "icon": "not-an-icon"]]
+        let notes = installedModule(
+            try installFiles("2.0.0", id: "notes"),
+            previous: try installFiles("1.0.0", id: "notes"), source: folderSource)
+        let maps = installedModule(
+            try installFiles("2.0.0", id: "maps"), previous: try installFiles("1.0.0", id: "maps"),
+            source: source)
+        let entries: [[String: Any]] = [
+            try object(demo),
+            changing(try github("dots"), ["id"], to: "../x"),
+            changing(try github("far"), ["current", "folder"], to: "../../elsewhere"),
+            changing(try github("icons"), ["manifest", "panels"], to: badIcon),
+            try object(installedModule(try installFiles("1.3.0"), source: source)),
+            changing(try github("commit"), ["current", "commit"], to: "abc"),
+            changing(try github("named"), ["id"], to: "other"),
+            changing(try github("unhashed"), ["manifest", "codeSha256"], to: nil),
+            changing(try github("mismatch"), ["current", "codeSha256"], to: otherHash),
+            changing(try github("version"), ["current", "version"], to: "9.9.9"),
+            changing(try github("untagged"), ["current", "tag"], to: NSNull()),
+            changing(try github("retagged"), ["current", "tag"], to: "v0.0.1"),
+            changing(try folder("tagged"), ["current", "tag"], to: "v1.0.0"),
+            changing(try github("renamed"), ["current", "folder"], to: "0123456789abcdef"),
+            changing(try github("partial"), ["current"], to: nil),
+            changing(try object(notes), ["previous", "commit"], to: commit),
+            changing(try object(maps), ["previous"], to: ["folder": 1]),
+        ]
+        let data = try JSONSerialization.data(withJSONObject: ["modules": entries, "version": 1])
+        let file = try writeStore(support, data)
+        let log = Recorder<StoreEvent>()
+        var kept = [demo, notes, maps]
+        kept[1].previous = nil
+        kept[2].previous = nil
+        #expect(await openInstalledStore(support, log: log).modules == kept)
+        let dropped = [
+            "modules[1] (..?x)", "modules[2] (far)", "modules[3] (icons)", "modules[4] (demo)",
+            "modules[5] (commit)", "modules[6] (other)", "modules[7] (unhashed)",
+            "modules[8] (mismatch)", "modules[9] (version)", "modules[10] (untagged)",
+            "modules[11] (retagged)", "modules[12] (tagged)", "modules[13] (renamed)",
+            "modules[14]", "modules[15].previous (notes)", "modules[16].previous (maps)",
+        ]
+        #expect(log.values == [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
+    }
+
+    // A later Bifrost can write an entry this one can't read: one that asks for a permission it
+    // added doesn't decode here, and one with a panel icon it added fails Load's checks. Each is
+    // dropped, but its whole folder stays through the open, so going back to the later app finds
+    // the module where it left it, while the rest of the record is tidied as normal. A previous
+    // version in a form this build can't decode keeps its folder the same way, so that app can
+    // still go back to it. The next save leaves them out, and only the open after that clears
+    // their folders.
+    @Test func anEntryThisBuildCantReadKeepsItsFolder() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let source = try exampleSource()
+        let (old, current) = (try installFiles("1.1.0"), try installFiles("1.2.0"))
+        let (notes, maps) = (try installFiles(id: "notes"), try installFiles(id: "maps"))
+        let (trailOld, trailNew) = (
+            try installFiles("1.0.0", id: "trail"), try installFiles("2.0.0", id: "trail")
+        )
+        let demo = installedModule(current, source: source)
+        let trail = installedModule(trailNew, previous: trailOld, source: source)
+        var trailKept = trail
+        trailKept.previous = nil
+        let laterPermission: [[String: Any]] = [["id": "a-later-permission", "reason": "Later."]]
+        let laterIcon: [[String: Any]] = [["id": "main", "title": "Maps", "icon": "a-later-icon"]]
+        let entries: [[String: Any]] = [
+            try object(demo),
+            changing(
+                try object(installedModule(notes, source: source)), ["manifest", "permissions"],
+                to: laterPermission),
+            changing(
+                try object(installedModule(maps, source: source)), ["manifest", "panels"],
+                to: laterIcon),
+            changing(try object(trail), ["previous", "installedAt"], to: "a later form"),
+        ]
+        try writeStore(
+            support, try JSONSerialization.data(withJSONObject: ["modules": entries, "version": 1]))
+        var names: [String: String] = [:]
+        for files in [old, current, notes, maps, trailOld, trailNew] {
+            let id = files.manifest.id
+            names[id] = try await InstallFolders.stage(files, id: id, in: support.url).get()
+        }
+        let installed = support.appending("Modules/installed")
+        try Data("a later app's file".utf8).write(to: URL(filePath: "\(installed)/notes/extra"))
+        let log = Recorder<StoreEvent>()
+
+        let store = await openInstalledStore(support, log: log)
+        #expect(store.modules == [demo, trailKept])
+        let file = InstalledModuleStore.file(in: support.url).path(percentEncoded: false)
+        let dropped = ["modules[1]", "modules[2] (maps)", "modules[3].previous (trail)"]
+        #expect(log.values == [.defaulted(file: file, keys: dropped)])
+        #expect(contents("\(installed)/demo") == [demo.current.folder])
+        #expect(contents("\(installed)/notes") == ["extra", try #require(names["notes"])].sorted())
+        #expect(contents("\(installed)/maps") == [try #require(names["maps"])])
+        let trailFolders = [trail.current.folder, try #require(trail.previous?.folder)]
+        #expect(contents("\(installed)/trail") == trailFolders.sorted())
+
+        await ended(store.replace(store.modules))
+        #expect(await openInstalledStore(support).modules == [demo, trailKept])
+        #expect(contents(installed) == ["demo", "trail"])
+        #expect(contents("\(installed)/trail") == [trail.current.folder])
+    }
+
+    // A file that doesn't parse opens empty and is copied before the first save over it. The
+    // record can't say which folders it named, so they all stay.
+    @Test func aCorruptStoreOpensEmptyAndKeepsACopy() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let files = try installFiles()
+        let name = try await InstallFolders.stage(files, id: "demo", in: support.url).get()
+        let text = "{not JSON"
+        let file = try writeStore(support, Data(text.utf8))
+        let store = await openInstalledStore(support)
+        #expect(store.modules == [])
+        let folder = support.appending("Modules/installed/demo/\(name)")
+        #expect(FileManager.default.fileExists(atPath: folder))
+        let demo = installedModule(files, source: try exampleSource())
+        await ended(store.replace([demo]))
+        let copy = file.path(percentEncoded: false) + ".unreadable"
+        #expect(try Data(contentsOf: URL(filePath: copy)) == Data(text.utf8))
+        #expect(await openInstalledStore(support).modules == [demo])
+        #expect(FileManager.default.fileExists(atPath: folder))
+    }
+
+    // I1: a file of a later version opens empty and is never saved over, so it keeps its list
+    // and unknown keys, and no backup is needed. The later app's folders stay through this open
+    // and the next, as a save naming only this build's modules would have let that next open's
+    // tidy take them. A file with no version, or one below 1, is treated the same way, and so
+    // is a version 1 file whose modules isn't a list.
+    @Test func aLaterVersionIsNeverSavedOver() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let files = try installFiles()
+        let name = try await InstallFolders.stage(files, id: "demo", in: support.url).get()
+        let demo = installedModule(files, source: try exampleSource())
+        let entry = String(decoding: try JSONEncoder().encode(demo), as: UTF8.self)
+        let folder = support.appending("Modules/installed/demo/\(name)")
+        let notes = installedModule(
+            try installFiles("0.3.0", id: "notes"), source: .folder(path: "/Users/someone/notes"))
+        let list = #""extra":true,"modules":[\#(entry)]"#
+        let texts = [
+            "{\(list),\"version\":2}", "{\(list),\"version\":0.5}", "{\(list),\"version\":\"1\"}",
+            "{\(list)}", #"{"extra":true,"modules":{"demo":\#(entry)},"version":1}"#,
+        ]
+        for text in texts {
+            let file = try writeStore(support, Data(text.utf8))
+            let store = await openInstalledStore(support)
+            #expect(store.modules == [] && !store.canSave)
+            #expect(FileManager.default.fileExists(atPath: folder))
+            #expect(await store.save([notes]).value == false)
+            await ended(store.replace([demo]))
+            #expect(try Data(contentsOf: file) == Data(text.utf8))
+            #expect(contents(support.appending("Modules")) == ["installed", "installed.json"])
+            #expect(await openInstalledStore(support).modules == [])
+            #expect(FileManager.default.fileExists(atPath: folder))
+        }
+    }
+}

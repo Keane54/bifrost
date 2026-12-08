@@ -1,5 +1,6 @@
 // What a module panel says across its top when the module isn't running as it should, with the
-// button that would help. The texts are the ones the user approved with the mockup on 2026-11-30.
+// button that would help. The texts are the ones the user approved with the mockups on 2026-11-30
+// and 2026-12-07.
 package enum ModuleNotice: Equatable, Sendable {
     // A batch was refused, so the host was killed and Resume starts a fresh one.
     case paused
@@ -11,9 +12,16 @@ package enum ModuleNotice: Equatable, Sendable {
     case couldntStart
     // The host's sandbox or its self-test failed, so the module never ran.
     case unsafe
-    // A panel of a module that isn't in the list, or Developer mode is off.
+    // A panel of a module that's neither installed nor loaded, or a dev module's while Developer
+    // mode is off.
     case notLoaded
     case folderGone
+    // An installed module's files aren't the ones its record pins, so it never ran, and only
+    // installing it again puts that right.
+    case filesChanged
+    // A dev module in sample mode whose sample-data.json couldn't be read, so it never ran. Its
+    // row says what's wrong with the file, and Reload tries again once it's fixed.
+    case sampleDataInvalid
 
     package var text: String {
         switch self {
@@ -27,23 +35,27 @@ package enum ModuleNotice: Equatable, Sendable {
         case .codeChanged: "This module's code has changed since it was loaded."
         case .couldntStart: "This module couldn't start."
         case .unsafe: "Bifrost couldn't start this module safely, so it didn't run it."
-        case .notLoaded: "This module isn't loaded. Load it again from Settings > Modules."
-        // Settings shows the same text on the module's row, so it's kept in one place.
+        case .notLoaded:
+            "This module isn't installed or loaded. Add it again from Settings > Modules."
+        // Settings shows the same texts on the module's row, so each is kept in one place.
         case .folderGone: LoadRefusal.folderGone.text
+        case .filesChanged: LoadRefusal.filesChanged.text
+        case .sampleDataInvalid: "This module's sample data couldn't be read, so it didn't start."
         }
     }
 
     package var action: NoticeAction? {
         switch self {
         case .paused: .resume
-        case .stoppedAgain, .notLoaded: nil
-        case .crashed, .overMemory, .hung, .codeChanged, .couldntStart, .unsafe, .folderGone:
+        case .stoppedAgain, .notLoaded, .filesChanged: nil
+        case .crashed, .overMemory, .hung, .codeChanged, .couldntStart, .unsafe, .folderGone,
+            .sampleDataInvalid:
             .reload
         }
     }
 
     // The notice for how a run ended, or nil for a stop. The hub turns a pause soon after a
-    // Resume into stoppedAgain, and sets notLoaded and folderGone itself, as no run gets that far.
+    // Resume into stoppedAgain, and sets notLoaded itself, as no run gets that far.
     package static func of(_ end: RuntimeEnd) -> ModuleNotice? {
         switch end {
         case .stopped: nil
@@ -54,6 +66,16 @@ package enum ModuleNotice: Equatable, Sendable {
         case .crashed, .protocolFault: .crashed
         case .overMemory: .overMemory
         case .hung: .hung
+        }
+    }
+
+    // The notice for a start or a Reload whose read of the module's files was refused.
+    package static func of(_ refusal: LoadRefusal) -> ModuleNotice {
+        switch refusal {
+        case .folderGone: .folderGone
+        case .filesChanged: .filesChanged
+        case .sampleData: .sampleDataInvalid
+        default: .couldntStart
         }
     }
 }

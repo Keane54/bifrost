@@ -72,6 +72,14 @@ enum ModuleStoreFiles {
         if chmod(path, 0o700) != 0 { throw .system(.setPermissions, path: path, code: errno) }
     }
 
+    // True when a stored manifest still passes Load's checks, so a file edited by hand, or one
+    // saved before the checks moved on, can't bring in a module Load would refuse. The dev
+    // modules store and the installed modules store both check each entry with it.
+    static func passesLoad(_ manifest: ModuleManifest) -> Bool {
+        guard let data = try? JSONEncoder().encode(manifest) else { return false }
+        return ModuleManifest.parse(data) == .success(manifest)
+    }
+
     // The version is shown without ".0" when it's a whole number, as settings.json's copy is.
     private static func backupName(_ name: String, version: Double) -> String {
         let text = Int(exactly: version).map(String.init) ?? version.description

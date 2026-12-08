@@ -9,6 +9,9 @@ import Testing
 
 private let pageURL = URL(string: "https://example.invalid/data") ?? URL(filePath: "/")
 private let otherURL = "https://example.invalid/other"
+// The host a redirect may go to, in the tests of RedirectRule.
+private let filesHost = "files.example.invalid"
+private let fileURL = "https://\(filesHost)/file"
 
 private enum StubAnswer: Sendable {
     case answer(status: Int, headers: [String: String], body: Data)
@@ -39,12 +42,17 @@ private final class StubProtocol: URLProtocol {
         var seen: [SeenRequest] = []
         // Runs when a request reaches the stub, before the stub answers.
         var onStart: (@Sendable () -> Void)?
+        // A chain of redirects: each URL here, the page among them, redirects to its value.
+        var hops: [String: String] = [:]
     }
 
     private static let state = Mutex(State())
 
-    static func reset(_ answer: StubAnswer, onStart: (@Sendable () -> Void)? = nil) {
-        state.withLock { $0 = State(answer: answer, onStart: onStart) }
+    static func reset(
+        _ answer: StubAnswer, hops: [String: String] = [:],
+        onStart: (@Sendable () -> Void)? = nil
+    ) {
+        state.withLock { $0 = State(answer: answer, onStart: onStart, hops: hops) }
     }
     static var seen: [SeenRequest] { state.withLock { $0.seen } }
 
@@ -57,11 +65,15 @@ private final class StubProtocol: URLProtocol {
             url: url.absoluteString, method: request.httpMethod,
             headers: request.allHTTPHeaderFields ?? [:], timeout: request.timeoutInterval,
             handlesCookies: request.httpShouldHandleCookies)
-        let (answer, onStart) = Self.state.withLock { s in
+        let (answer, onStart, hop) = Self.state.withLock { s in
             s.seen.append(seen)
-            return (s.answer, s.onStart)
+            return (s.answer, s.onStart, s.hops[url.absoluteString])
         }
         onStart?()
+        if let hop {
+            redirect(from: url, to: hop, client: client)
+            return
+        }
         guard url == pageURL else {
             send(status: 200, headers: [:], body: Data("other".utf8), url: url, to: client)
             return
@@ -70,15 +82,7 @@ private final class StubProtocol: URLProtocol {
         case .answer(let status, let headers, let body):
             send(status: status, headers: headers, body: body, url: url, to: client)
         case .redirect(let target):
-            guard let targetURL = URL(string: target),
-                let response = HTTPURLResponse(
-                    url: url, statusCode: 302, httpVersion: "HTTP/1.1",
-                    headerFields: ["Location": target])
-            else { return }
-            client.urlProtocol(
-                self, wasRedirectedTo: URLRequest(url: targetURL), redirectResponse: response)
-            client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client.urlProtocolDidFinishLoading(self)
+            redirect(from: url, to: target, client: client)
         case .failure:
             client.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
         case .brokenBody(let status):
@@ -103,6 +107,19 @@ private final class StubProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+
+    // A 302 to the target. When the session refuses it, the 302 is the answer.
+    private func redirect(from url: URL, to target: String, client: any URLProtocolClient) {
+        guard let targetURL = URL(string: target),
+            let response = HTTPURLResponse(
+                url: url, statusCode: 302, httpVersion: "HTTP/1.1",
+                headerFields: ["Location": target])
+        else { return }
+        client.urlProtocol(
+            self, wasRedirectedTo: URLRequest(url: targetURL), redirectResponse: response)
+        client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client.urlProtocolDidFinishLoading(self)
+    }
 
     private func send(
         status: Int, headers: [String: String], body: Data, url: URL,
@@ -133,6 +150,14 @@ private func get(
     StubProtocol.reset(answer, onStart: onStart)
     return await GuardedGet(configuration: stubbed).get(
         pageURL, headers: headers, timeout: timeout, maxBytes: cap)
+}
+
+// A GET whose redirects may go to the files host, three hops at most.
+private func follow(_ hops: [String: String]) async -> GuardedGet.Answer? {
+    StubProtocol.reset(.answer(status: 200, headers: [:], body: Data()), hops: hops)
+    return await GuardedGet(configuration: stubbed).get(
+        pageURL, headers: [:], timeout: .seconds(5), maxBytes: cap,
+        redirects: .within(hosts: [filesHost], hops: 3))
 }
 
 // An actor on a queue that a test can hold, so the code after the answer of GuardedGet, which
@@ -188,6 +213,37 @@ struct GuardedGetTests {
         #expect(answer?.isSuccess != true)
         // The helper never asks the second URL.
         #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString])
+    }
+
+    // A redirect over HTTPS to a listed host is followed, and the answer is the one from there.
+    @Test func redirectsWithinTheHostsAreFollowed() async {
+        let answer = await follow([pageURL.absoluteString: fileURL])
+        #expect(answer == GuardedGet.Answer(status: 200, body: Data("other".utf8), tooLarge: false))
+        #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString, fileURL])
+    }
+
+    // Plain HTTP, a host that isn't listed and a listed host on a port of its own each end the
+    // request with the redirect as its answer, and the second address is never asked.
+    @Test func anHTTPRedirectOrAnotherHostIsRefused() async {
+        let targets = [
+            "http://\(filesHost)/file", "https://elsewhere.invalid/file",
+            "https://\(filesHost):8443/file",
+        ]
+        for target in targets {
+            let answer = await follow([pageURL.absoluteString: target])
+            #expect(answer?.status == 302, "\(target)")
+            #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString], "\(target)")
+        }
+    }
+
+    // Three hops are allowed, so the fourth redirect is the answer and its target isn't asked.
+    @Test func hopsAreCapped() async {
+        let chain = (1...4).map { "https://\(filesHost)/\($0)" }
+        var hops = [pageURL.absoluteString: chain[0]]
+        for (from, to) in zip(chain, chain.dropFirst()) { hops[from] = to }
+        let answer = await follow(hops)
+        #expect(answer?.status == 302)
+        #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString] + chain.prefix(3))
     }
 
     @Test func aFetchErrorIsNoAnswer() async {

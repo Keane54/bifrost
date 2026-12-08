@@ -102,7 +102,9 @@
 process of its own, the module host, which a sandbox keeps away from your files, the network and other
 programs, and it draws the module's panels itself with its own building blocks, so they look and behave like
 any other panel. Heimdall is the part of Bifrost that sits in between: it starts and watches the host, checks
-everything the module asks for before it reaches the screen, and hands your clicks and typing back.</p>
+everything the module asks for before it reaches the screen, and hands your clicks and typing back. A module is
+installed from a GitHub release or a folder, or loaded from its folder in Developer mode while someone writes
+it.</p>
 
 <nav class="toc" aria-label="Contents">On this page
   <ol>
@@ -116,7 +118,8 @@ everything the module asks for before it reaches the screen, and hands your clic
     <li><a href="#jobs">Module jobs</a></li>
     <li><a href="#desk">Heimdall's panel</a></li>
     <li><a href="#secrets">The secret filter</a></li>
-    <li><a href="#developer">Developer mode</a></li>
+    <li><a href="#install">Installing and updating</a></li>
+    <li><a href="#developer">Developer mode and the author's tools</a></li>
     <li><a href="#code-map">Where the code lives</a></li>
     <li><a href="#glossary">Glossary</a></li>
   </ol>
@@ -145,8 +148,10 @@ and nothing else. Each part below has one job, and the parts only talk through l
   <div class="box app">
     <h3>Bifrost Dev</h3>
     <div class="where">the window, on the main actor</div>
-    <div class="inner"><div class="t">Settings &gt; Modules</div>Developer mode, Load from folder&hellip; and the
-    list of loaded modules</div>
+    <div class="inner"><div class="t">Settings &gt; Modules</div>Install from GitHub&hellip; and from
+    folder&hellip;, updates and Go back, then Developer mode and Load from folder&hellip;</div>
+    <div class="inner"><div class="t">InstalledModules</div>installs, update checks, updates and going back,
+    and the record in <code>installed.json</code></div>
     <div class="inner"><div class="t">ModuleHub</div>one session for each module with a panel open: starts,
     stops, notices</div>
     <div class="inner"><div class="t">The panels</div>the mirror tree and the building block views that draw
@@ -175,12 +180,15 @@ and nothing else. Each part below has one job, and the parts only talk through l
     <div class="wall">No files, no network, no processes, an empty environment</div>
   </div>
 </div>
-<p class="cap">Only Bifrost Dev with its host built can run a module, and only while
-<a class="g" href="#g-devmode">Developer mode</a> is on. The Release app has no host and no module UI.</p>
+<p class="cap">Only Bifrost Dev with its host built can run a module. An
+<a class="g" href="#g-installed">installed module</a> runs whenever there's a host, and a
+<a class="g" href="#g-dev">dev module</a> only while <a class="g" href="#g-devmode">Developer mode</a> is on as
+well. The Release app has no host and no module UI, and never talks to GitHub for a module.</p>
 
 <h2 id="host">Starting a host</h2>
 <p class="lead">Every start of a module is a fresh host. Heimdall reads <code>module.js</code> again and checks it
-against the SHA-256 that Load recorded, then starts <code>bifrost-module-host</code> with nothing of Bifrost's
+against the SHA-256 that Load recorded (an installed module checks both of its files against its
+<code>installed.json</code> record instead), then starts <code>bifrost-module-host</code> with nothing of Bifrost's
 own: no environment, the folder <code>/</code>, every signal back at its default with an empty mask, the utility
 QoS class, and only its three pipes, as every other descriptor closes. That's <code>CleanSpawn</code>, a
 <a class="g" href="#g-spawn">posix_spawn</a> start, because Foundation's <code>Process</code> can't reset the
@@ -228,7 +236,7 @@ still says hello with the real outcomes, so Bifrost knows which probe got throug
   <code>clearTimeout</code>, <code>queueMicrotask</code>, a <code>console</code> that sends log lines,
   <code>__bifrostSend</code> for its screen changes and <code>__bifrostCall</code> for calls to Bifrost, which
   Heimdall's router answers (<a class="g" href="#calls">below</a>), and <code>__bifrostOnSignal</code>, the hook
-  it sets to hear a <code>refresh</code> signal. There's no <code>fetch</code>, no
+  it sets to hear a signal, which is <code>refresh</code>, <code>panels</code> or <code>focus</code>. There's no <code>fetch</code>, no
   <code>WebSocket</code>, no workers, no WebAssembly, no module loader and no Node globals.</p></div>
   <div class="card win"><h3>The host always ends</h3><p>The host reads stdin on a thread of its own and
   queues each line for the module, up to 1,024 of them, so it never waits on the JavaScript. When Bifrost closes
@@ -428,15 +436,20 @@ off.</p>
   <tr><td>The footprint went over 256 MB</td><td>This module was stopped because it used too much
   memory.</td><td>Reload</td></tr>
   <tr><td>Five pongs missed</td><td>This module stopped responding, so Bifrost stopped it.</td><td>Reload</td></tr>
-  <tr><td><code>module.js</code> changed since Load</td><td>This module's code has changed since it was
+  <tr><td>A dev module's <code>module.js</code> changed since Load</td><td>This module's code has changed since it was
   loaded.</td><td>Reload</td></tr>
+  <tr><td>An installed module's files don't match its record, or have gone</td><td>This module's files changed on
+  disk after you installed it, so Bifrost won't run them. Remove it and install it again.</td><td>None</td></tr>
+  <tr><td>A dev module in sample mode has a sample file Bifrost won't use</td><td>This module's sample data
+  couldn't be read, so it didn't start.</td><td>Reload</td></tr>
   <tr><td>The sandbox or the self-test failed</td><td>Bifrost couldn't start this module safely, so it didn't
   run it.</td><td>Reload</td></tr>
   <tr><td>Any other failed start</td><td>This module couldn't start.</td><td>Reload</td></tr>
 </table></div>
-<p class="cap">Two more notices come from the hub rather than a run: "This module isn't loaded. Load it again from
-Settings &gt; Modules." for a panel whose module isn't in the list or while Developer mode is off, and "Bifrost
-couldn't find this module's folder." when a start finds the folder gone. <code>docs/behaviour/modules.md</code>
+<p class="cap">Two more notices come from the hub rather than a run: "This module isn't installed or loaded. Add it
+again from Settings &gt; Modules." for a panel whose module is on neither list, or a dev module's panel while
+Developer mode is off, and "Bifrost couldn't find this module's folder." when a start finds a dev module's folder
+gone. <code>docs/behaviour/modules.md</code>
 has every cap.</p>
 
 <h2 id="calls">Calls and permissions</h2>
@@ -474,7 +487,8 @@ the args.</p>
   <div class="card win"><h3>The approval</h3><p>Load, a Reload that asks for more and a switch turned back on each
   show an approval in Heimdall's panel, with the permissions, the author's reasons and the list of what a module can
   never do. "Don't allow" at a Load means the module doesn't load, and at a Reload it keeps the old version. A
-  module that asks for nothing doesn't need one.</p></div>
+  module that asks for nothing doesn't need one at a Load, but an install and an update always ask, so you see
+  what's coming before any of it runs.</p></div>
   <div class="card hit"><h3>Refusals are codes</h3><p>A refused call rejects with a stable code, such as
   <code>not-allowed</code>, <code>too-fast</code> or <code>storage-full</code>, and a message for whoever reads the
   console. The host's own refusals, such as <code>too-many-calls</code>, come before Heimdall hears of the call.
@@ -482,10 +496,14 @@ the args.</p>
 </div>
 
 <h3 style="margin-top:22px">Signals</h3>
-<p>One line goes the other way besides events: <code>{"name":"refresh","type":"signal","value":null}</code>. The title
-bar's Refresh sends it, the host hands it to <code>__bifrostOnSignal</code>, and a module reads its data again. It
-also lets the module's waiting jobs start. A host that still speaks protocol 1 fails to start and says
-<code>protocol 1</code> in the log, as it would otherwise exit on the new line.</p>
+<p>Besides events, three kinds of signal line go the other way, and the host hands each to
+<code>__bifrostOnSignal</code>. The title bar's Refresh sends <code>{"name":"refresh","type":"signal","value":null}</code>,
+so a module reads its data again, and it also lets the module's waiting jobs start. <code>panels</code> carries the
+ids of the module's open panels, such as <code>["main","detail"]</code>, straight after the code line and whenever the
+set changes, counting minimised panels and back tabs, so a module can skip work nobody would see.
+<code>focus</code> carries the id of its panel that has the keyboard focus, such as <code>"main"</code>, when a frame
+or a tab of it comes to the front while the window is key. A host that still speaks protocol 1 fails to start and
+says <code>protocol 1</code> in the log, as it would otherwise exit on the new line.</p>
 
 <h2 id="jobs">Module jobs</h2>
 <p class="lead">A <a class="g" href="#g-job">module job</a> sends a short text to the Claude Code CLI that Bifrost
@@ -505,7 +523,8 @@ built so that the text is all it can use.</p>
   any git work tree, which is emptied before and after the run, when Bifrost starts and when the module's removed.
   Nothing it writes outlives it, and no transcript or memory lands in the CLI's own folder.</p></div>
   <div class="card hit"><h3>When it ends</h3><p>When its module's last panel closes, when you turn off
-  <code>llm-jobs</code>, when the module's removed, when Developer mode goes off and when Bifrost quits. The CLI
+  <code>llm-jobs</code>, when the module's removed, when Developer mode goes off for a dev module and when Bifrost
+  quits. The CLI
   process goes with it. The Event log says "A module job failed" with the first line of what went wrong, and the
   module only gets <code>job-failed</code>.</p></div>
 </div>
@@ -519,12 +538,13 @@ draw in it. A <a class="g" href="#g-desk">desk</a> behind it keeps the queue.</p
   answers every approval No and cancels a request.</p></div>
   <div class="card win"><h3>Discuss</h3><p>A module can suggest a session with a title and up to eight cards. You see
   them in a dashed box marked as the module's, and none of it goes to the session. Only the prompt you write does,
-  in a folder you choose, and a folder that holds module data or a module's own files is refused. The call answers <code>null</code> at
+  in a folder you choose, and a folder that holds module data, a dev module's own files or the folder a module was
+  installed from is refused. The call answers <code>null</code> at
   once, so the module never hears what you did.</p></div>
   <div class="card go"><h3>Its own look</h3><p>The frame has a purple top line and border whenever the panel is
   the active tab, and a purple glow while it's on top. Every text a module wrote is clipped to its frame, and the
-  module's id and folder sit under each heading, so a module can't pass itself off as Bifrost or another
-  module.</p></div>
+  module's id and source, its folder or its GitHub repo, sit under each heading, so a module can't pass itself off
+  as Bifrost or another module.</p></div>
   <div class="card hit"><h3>The DiscussButton</h3><p>The building block builds its request from its own title and
   cards and hands it to Heimdall, never through the module, so a module can't fake a press. It's off while the
   module shows a notice or has lost <code>discuss</code>.</p></div>
@@ -543,26 +563,95 @@ the way out, and so does everything that leaves through a job.</p>
   asks for a token. Check this again when a module gets a new way out, such as the network.</p></div>
 </div>
 
-<h2 id="developer">Developer mode</h2>
-<p class="lead">For now a module can only come from a folder on your own Mac while you build it, in Bifrost Dev,
-behind <a class="g" href="#g-devmode">Developer mode</a> in Settings &gt; Modules, which is off by default.</p>
+<h2 id="install">Installing and updating</h2>
+<p class="lead">Installing is the first way third-party code reaches a Mac from the network, so every step is
+built so that what runs is exactly what you approved. An install or an update always asks in Heimdall's panel, a
+module is only installed once its <a class="g" href="#g-record">record</a> is on disk, and every start checks the
+files against that record again.</p>
+
+<div class="fig"><svg viewBox="0 0 960 222" role="img" aria-label="An install and an update each go through six steps, and only saving the record makes the change">
+  <text x="15" y="26" class="h">Install</text>
+  <rect class="node" x="15" y="36" width="140" height="66" rx="4"/><text x="27" y="58" class="h">1 Source</text><text x="27" y="76" class="d">a GitHub release</text><text x="27" y="92" class="d">or a folder</text>
+  <rect class="node" x="173" y="36" width="140" height="66" rx="4"/><text x="185" y="58" class="h">2 Checks</text><text x="185" y="76" class="d">caps, checksums,</text><text x="185" y="92" class="d">tag, codeSha256</text>
+  <rect class="node" x="331" y="36" width="140" height="66" rx="4"/><text x="343" y="58" class="h pt">3 Heimdall asks</text><text x="343" y="76" class="d">name, version,</text><text x="343" y="92" class="d">source, permissions</text>
+  <rect class="node" x="489" y="36" width="140" height="66" rx="4"/><text x="501" y="58" class="h">4 Staging</text><text x="501" y="76" class="d">written, synced,</text><text x="501" y="92" class="d">read back, hashed</text>
+  <rect class="node" x="647" y="36" width="140" height="66" rx="4"/><text x="659" y="58" class="h">5 Version folder</text><text x="659" y="76" class="d">renamed into</text><text x="659" y="92" class="d">installed/&lt;id&gt;/</text>
+  <rect class="node" x="805" y="36" width="140" height="66" rx="4"/><text x="817" y="58" class="h gt">6 The record</text><text x="817" y="76" class="d">installed.json</text><text x="817" y="92" class="d">saved: installed</text>
+  <line class="ln" x1="155" y1="69" x2="173" y2="69"/><line class="ln" x1="313" y1="69" x2="331" y2="69"/><line class="ln" x1="471" y1="69" x2="489" y2="69"/>
+  <line class="ln" x1="629" y1="69" x2="647" y2="69"/><line class="ln" x1="787" y1="69" x2="805" y2="69"/>
+  <text x="15" y="136" class="h">Update</text>
+  <rect class="node" x="15" y="146" width="140" height="66" rx="4"/><text x="27" y="168" class="h">1 Check</text><text x="27" y="186" class="d">the latest release,</text><text x="27" y="202" class="d">nothing downloaded</text>
+  <rect class="node" x="173" y="146" width="140" height="66" rx="4"/><text x="185" y="168" class="h">2 Download</text><text x="185" y="186" class="d">both files, checked</text><text x="185" y="202" class="d">as for an install</text>
+  <rect class="node" x="331" y="146" width="140" height="66" rx="4"/><text x="343" y="168" class="h pt">3 Heimdall asks</text><text x="343" y="186" class="d">both versions, the</text><text x="343" y="202" class="d">notes, what's new</text>
+  <rect class="node" x="489" y="146" width="140" height="66" rx="4"/><text x="501" y="168" class="h">4 Tag again</text><text x="501" y="186" class="d">still the commit</text><text x="501" y="202" class="d">it was before?</text>
+  <rect class="node" x="647" y="146" width="140" height="66" rx="4"/><text x="659" y="168" class="h">5 New folder</text><text x="659" y="186" class="d">the old one stays</text><text x="659" y="202" class="d">for Go back</text>
+  <rect class="node" x="805" y="146" width="140" height="66" rx="4"/><text x="817" y="168" class="h gt">6 The record</text><text x="817" y="186" class="d">new current,</text><text x="817" y="202" class="d">old previous</text>
+  <line class="ln" x1="155" y1="179" x2="173" y2="179"/><line class="ln" x1="313" y1="179" x2="331" y2="179"/><line class="ln" x1="471" y1="179" x2="489" y2="179"/>
+  <line class="ln" x1="629" y1="179" x2="647" y2="179"/><line class="ln" x1="787" y1="179" x2="805" y2="179"/>
+</svg></div>
+<p class="cap">Nothing of a module counts as installed, or as updated, until step 6, and saving the record is the
+switch, as the safe write replaces the whole file at once. A crash before it leaves the old version, a crash after
+it leaves the new one, and the next start clears whatever was left over under <code>Modules/installed</code>.</p>
+
+<div class="grid2">
+  <div class="card go"><h3>What a release has to hold</h3><p>Its tag names the manifest's version, as
+  <code>v1.2.0</code> or <code>1.2.0</code>, so a check can see an update from the tag alone.
+  <code>bifrost-module.json</code> and <code>module.js</code> are attached with GitHub's
+  <a class="g" href="#g-checksum">checksums</a>, and each download is held to its checksum and to its cap by the
+  bytes that arrive. The manifest gives <code>codeSha256</code>, so every start can check Bifrost's copy. Then
+  the two files get the same checks as a Load, links refused.</p></div>
+  <div class="card go"><h3>How it reads GitHub</h3><p>Plain HTTPS to <code>api.github.com</code> first, with no
+  login or cookie, and a download only follows redirects to GitHub's own file hosts. A private repo or a rate
+  limit goes through <code>gh api</code>, pinned to github.com, but only when <code>gh auth status</code> says
+  you're signed in, so with no login <code>gh</code> never runs a request. The tag's commit is recorded too.</p></div>
+  <div class="card win"><h3>Every start checks again</h3><p>A start reads both files from the module's
+  <a class="g" href="#g-versionfolder">version folder</a> and checks both hashes against the record. A file that
+  changed, or a folder that's gone, stops it with a notice that says to install it again, as no Reload could put
+  that right. Installed modules are never watched, and they run whatever Developer mode is.</p></div>
+  <div class="card hit"><h3>Releases that change underneath</h3><p>A tag you approved that now points at another
+  commit, or the release of a version Bifrost keeps with new checksums, is refused at the check and at the update,
+  and the module stays where it is. The tag is read again after you say Update, so one moved while you read the
+  notes puts nothing in.</p></div>
+  <div class="card go"><h3>Updates</h3><p>Bifrost checks a minute after it starts, then daily, and on Check for
+  updates, downloading nothing. An update downloads and checks the new files first, then shows both versions, the
+  release's notes as plain text and any new permissions marked. Not now keeps the old version running, and a
+  version that asks for more waits on the row for your Review.</p></div>
+  <div class="card win"><h3>Going back</h3><p>The version before stays on disk, so the row offers Go back while
+  it's older than the installed one. Bifrost checks its files against the record first, asks only for what you
+  haven't allowed before, and swaps the two versions, so Update can go forward again.</p></div>
+</div>
+
+<h2 id="developer">Developer mode and the author's tools</h2>
+<p class="lead"><a class="g" href="#g-devmode">Developer mode</a> in Settings &gt; Modules, off by default, is for
+whoever's writing a module: it loads one straight from its folder, reloads it whenever the build writes new files
+and can answer its calls from sample data, so an author never has to install their own work to try it.</p>
 <div class="grid2">
   <div class="card go"><h3>Load from folder</h3><p>Load reads <code>bifrost-module.json</code> and
-  <code>module.js</code> from one open folder, with a cap on each, checks the manifest and that the code is
-  UTF-8 and not empty, and records the code's SHA-256. Nothing in the folder ever runs inside Bifrost. The list
-  of loaded modules lives in <code>Modules/dev-modules.json</code>, and every start checks the code against the
-  recorded hash again, so a rebuilt module needs a Reload. A module that asks for permissions shows its
-  approval before it joins the list, and one that asks for nothing starts at once.</p></div>
-  <div class="card go"><h3>On and off</h3><p>Turning Developer mode off stops every module and closes its
-  panels, but keeps the list, so the modules come back when it's turned on again. A module runs while any of its
-  panels is open and stops when the last one closes, and Bifrost kills every host as it quits, once its last
-  saves are done.</p></div>
+  <code>module.js</code> from one open folder, with a cap on each and neither a link, checks the manifest and
+  that the code is UTF-8 and not empty, and records the code's SHA-256. Nothing in the folder ever runs inside
+  Bifrost. The list of loaded modules lives in <code>Modules/dev-modules.json</code>, and every start checks the
+  code against the recorded hash again. A module that asks for permissions shows its approval before it joins
+  the list, and one that asks for nothing starts at once.</p></div>
+  <div class="card go"><h3>On and off</h3><p>Turning Developer mode off stops every dev module and closes its
+  panels, but keeps the list, so the modules come back when it's turned on again. Installed modules run on, and
+  an install's or an update's approval stays. A module runs while any of its panels is open and stops when the
+  last one closes, and Bifrost kills every host as it quits, once its last saves are done.</p></div>
+  <div class="card win"><h3>Reloading as you build</h3><p>FSEvents watches each dev module's folder for its two
+  files, and for <code>sample-data.json</code> in sample mode. 300 ms after the last change the module reloads
+  exactly as Reload would, approvals included, so a rebuild shows up on its own and a new permission still
+  asks.</p></div>
+  <div class="card win"><h3>Use sample data</h3><p>A dev module's switch that answers its data calls from
+  <code>sample-data.json</code> in its folder, with storage in memory and notifications and Discuss requests only
+  logged, so nothing real can be reached and the title bar says "Sample data". A call the file can't answer gets
+  <code>no-sample-data</code>.</p></div>
 </div>
 <p>The host for Bifrost Dev comes from <code>scripts/build-module-host.sh</code>, which builds it into
 <code>.build/module-host</code> and signs it ad hoc with the hardened runtime. Bifrost Dev finds it through the
 <code>BifrostModuleHost</code> key of its Info.plist as it starts. The check app in
 <code>tools/module-host-check</code> runs the real host the same way Heimdall does and proves the sandbox, the
-protocol and the caps on it, as the test sandbox can't start a host of its own.</p>
+protocol and the caps on it, as the test sandbox can't start a host of its own. Its two test modules, the host
+check in <code>dist</code> and the demo in <code>dist-demo</code>, are what the hands-on tests load and
+install.</p>
 
 <h2 id="code-map">Where the code lives</h2>
 <div class="scroll"><table>
@@ -597,15 +686,28 @@ protocol and the caps on it, as the test sandbox can't start a host of its own.<
   <code>ModulePanels.swift</code>, <code>ModulePanelView.swift</code> and the blocks in
   <code>Heimdall/UI/Blocks</code></td></tr>
   <tr><td>Loading and the list</td><td><code>Heimdall/Services/DevFolder.swift</code>,
-  <code>DevModuleStore.swift</code>, <code>Heimdall/UI/ModuleHub.swift</code></td></tr>
+  <code>ModuleFolder.swift</code>, <code>DevModuleStore.swift</code>, <code>Heimdall/Model/ModuleEntry.swift</code>,
+  <code>ModuleVersion.swift</code> and <code>Heimdall/UI/ModuleHub.swift</code>,
+  <code>ModuleHub+Runs.swift</code></td></tr>
+  <tr><td>Installing and updating</td><td><code>Heimdall/Services/InstalledModules.swift</code>,
+  <code>ModuleInstaller.swift</code>, <code>InstalledModuleStore.swift</code>, <code>InstallFolders.swift</code>
+  and <code>Heimdall/Model/InstalledModule.swift</code>, <code>InstallRefusal.swift</code>,
+  <code>UpdateState.swift</code>, <code>InstallLimits.swift</code></td></tr>
+  <tr><td>Reading GitHub</td><td><code>Heimdall/Services/CodeHost.swift</code>, <code>GitHubReleases.swift</code>,
+  <code>GitHubWeb.swift</code>, <code>GitHubCLI.swift</code> and <code>Heimdall/Model/GitHubRepo.swift</code>,
+  <code>Release.swift</code>, <code>ReleaseRefusal.swift</code></td></tr>
+  <tr><td>The author's tools</td><td><code>BifrostFoundation/Services/FolderWatcher.swift</code>,
+  <code>Heimdall/Model/SampleData.swift</code>, <code>Heimdall/Services/SampleServices.swift</code></td></tr>
   <tr><td>The wiring</td><td><code>BifrostApp/UI/Shell.swift</code>,
   <code>BifrostApp/UI/ShellHeimdall.swift</code>, <code>BifrostApp/Services/ModuleHostPath.swift</code>,
-  <code>BifrostSettings/UI/ModulesSection.swift</code></td></tr>
+  <code>BifrostSettings/UI/ModulesSection.swift</code>, <code>InstalledModulesSection.swift</code>,
+  <code>BifrostWindows/UI/Actions/InstallModuleDialog.swift</code>, and the side bar's and the Fixed tab strip's
+  module parts</td></tr>
   <tr><td>The check app and the test module</td><td><code>tools/module-host-check</code>,
   <code>scripts/module-host-check/build.sh</code></td></tr>
   <tr><td>The rules in words</td><td><code>docs/behaviour/modules.md</code>,
-  <code>docs/behaviour/settings.md</code> (Settings &gt; Modules), <code>docs/behaviour/process.md</code> (the
-  channel)</td></tr>
+  <code>docs/behaviour/settings.md</code> (Settings &gt; Modules), <code>docs/behaviour/stores.md</code> (the
+  files), <code>docs/behaviour/process.md</code> (the channel)</td></tr>
 </table></div>
 
 <h2 id="glossary">Glossary</h2>
@@ -619,13 +721,19 @@ protocol and the caps on it, as the test sandbox can't start a host of its own.<
   shows.</dd>
   <dt id="g-batch">Batch</dt><dd>One line from the host with a list of ops that change the module's tree. Heimdall
   takes a batch whole or not at all.</dd>
+  <dt id="g-checksum">Checksum</dt><dd>The SHA-256 that GitHub gives each file attached to a release, as its
+  <code>digest</code>, for every file uploaded since June 2025. Bifrost won't install a release file without
+  one.</dd>
   <dt id="g-block">Building block</dt><dd>One of the kinds of node Bifrost can draw for a module, such as
   <code>Card</code>, <code>Button</code> or <code>TextField</code>, each with its own props and its own
   view.</dd>
   <dt id="g-desk">Desk</dt><dd><code>HeimdallDesk</code>, the queue behind Heimdall's panel. It holds the approvals
   and the Discuss request that wait for you and shows one at a time.</dd>
+  <dt id="g-dev">Dev module</dt><dd>A module loaded from a folder in Developer mode, which runs straight from that
+  folder while Developer mode is on.</dd>
   <dt id="g-devmode">Developer mode</dt><dd>The switch in Settings &gt; Modules, off by default, that lets Bifrost
-  Dev load a module from a folder and run it.</dd>
+  Dev load a module from a folder, reload it as it's rebuilt and give it sample data. Installed modules don't need
+  it.</dd>
   <dt id="g-frameclock">Frame clock</dt><dd><code>FrameClock</code>, which applies the batches waiting in every
   module's relay to its mirror tree at most once a frame, and only runs while a batch waits.</dd>
   <dt id="g-generation">Generation</dt><dd>The number of an attach. A mirror tree only takes batches sent under
@@ -636,6 +744,8 @@ protocol and the caps on it, as the test sandbox can't start a host of its own.<
   <code>onPress</code>. An event names it, and the module looks the function up.</dd>
   <dt id="g-hello">Hello</dt><dd>The host's first line, with its protocol version and the self-test's
   outcomes.</dd>
+  <dt id="g-installed">Installed module</dt><dd>A module installed from a GitHub release or a folder, which runs
+  from Bifrost's own copy of its two files whenever there's a host, and gets updates.</dd>
   <dt id="g-ime">Input method composing</dt><dd>When an input method, such as the one for Japanese, shows text
   you're still building with an underline. It isn't your text until you confirm it.</dd>
   <dt id="g-job">Module job</dt><dd>A short text sent to the Claude Code CLI for a module, with no tools, files or
@@ -650,6 +760,9 @@ protocol and the caps on it, as the test sandbox can't start a host of its own.<
   order.</dd>
   <dt id="g-spawn">posix_spawn</dt><dd>The system call that starts a program, with attributes for its signals,
   its descriptors and its QoS class that Foundation's <code>Process</code> doesn't offer.</dd>
+  <dt id="g-record">Record</dt><dd><code>Modules/installed.json</code>, which names each installed module's
+  current and previous version, their folders and the SHA-256 of both files, and the tags you approved with their
+  commits. Saving it is what installs or updates a module.</dd>
   <dt id="g-relay">Screen relay</dt><dd><code>ScreenRelay</code>, which carries checked batches from a runtime to
   the main actor, with the generation each was sent under.</dd>
   <dt id="g-sandbox">Sandbox</dt><dd>The deny-by-default profile the host gives <code>sandbox_init</code> before it
@@ -663,6 +776,9 @@ protocol and the caps on it, as the test sandbox can't start a host of its own.<
   typing.</dd>
   <dt id="g-shadow">Shadow tree</dt><dd><code>ShadowTree</code>, Heimdall's own copy of a module's tree in the
   runtime. Every batch is checked against it before the screen sees any of it.</dd>
+  <dt id="g-versionfolder">Version folder</dt><dd>One installed version's two files in
+  <code>Modules/installed/&lt;id&gt;/</code>, named by the first 16 hex characters of the manifest's SHA-256 and
+  never changed once written.</dd>
   <dt id="g-watchdog">Watchdog</dt><dd><code>Watchdog</code>, which reads a host's memory and pings it, and asks
   the runtime to kill a host that uses too much or stops answering.</dd>
 </dl>

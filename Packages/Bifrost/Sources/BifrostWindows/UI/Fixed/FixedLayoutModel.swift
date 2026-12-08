@@ -144,7 +144,12 @@ package final class FixedLayoutModel: LayoutRouter {
             opened.append(panel)
             front = .panel(panel)
             publish()
-        case .closeInMiddle(let panel): close(panel)
+        case .closeInMiddle(let panel):
+            close(panel)
+            // Only the hub closes a module's panel through the layout, when the module stops or
+            // goes, as when Developer mode goes off, so a frame of the hidden layout that holds
+            // the panel as well closes too, as it would in Panels.
+            if panel.kind == .module { return false }
         case .closeFront: if let topPanel { close(topPanel) }
         case .drop: break
         case .passThrough: return false

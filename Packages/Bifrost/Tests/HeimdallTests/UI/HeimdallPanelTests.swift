@@ -16,7 +16,9 @@ import Testing
 // an approval has shown. The views are drawn through
 // the blocks' fixture, which turns accessibility on. It can't see inside a ScrollView, so the
 // tests draw the part above the buttons on its own when they read it, and the whole panel when
-// they press its buttons.
+// they press its buttons. The release notes box is a ScrollView of its own, so its text is read
+// on its own too, and ImageRenderer draws nothing inside a ScrollView, so the box's clip is
+// measured on its frame around the bare text.
 
 @MainActor
 private func panelStyle() -> PanelStyle {
@@ -90,7 +92,7 @@ private final class PanelRig {
         let request = DiscussRequest.parse(
             title: .string("Flaky login tests"), cards: .array(cards), limits: .standard)
         let ask = DiscussAsk(
-            module: module, moduleName: name, folder: "/Users/test/code/\(module)-module/dist",
+            module: module, moduleName: name, source: "/Users/test/code/\(module)-module/dist",
             request: try #require(request))
         guard case .success = desk.discuss(ask) else { throw Refused() }
         return try #require(desk.current?.id)
@@ -148,13 +150,53 @@ private let reasons: [ModulePermission: String] = [
 private func ideas(
     _ kind: ApprovalRequest.Kind = .load,
     asks: [ModulePermission] = [.notify, .readSessions, .jobs],
-    new: Set<ModulePermission>? = nil, module: String = "ideas", name: String = "Ideas"
+    new: Set<ModulePermission>? = nil, module: String = "ideas", name: String = "Ideas",
+    source: String = "/Users/test/code/ideas-module/dist/"
 ) -> ApprovalRequest {
     ApprovalRequest(
-        module: module, name: name, folder: "/Users/test/code/ideas-module/dist/",
-        tier: .standard,
+        module: module, name: name, source: source, tier: .standard,
         permissions: asks.map { PermissionRequest(permission: $0, reason: reasons[$0] ?? "") },
         new: new ?? Set(asks), kind: kind)
+}
+
+private let repo = "github.com/example-owner/ideas-module"
+
+// The Ideas module's install, from a GitHub release unless it's given a folder. Every permission
+// is new to the desk, as the user hasn't answered any of them yet.
+private func installing(
+    asks: [ModulePermission] = [.notify, .readSessions, .jobs], source: String = repo,
+    version: String = "1.2.0"
+) -> ApprovalRequest {
+    var approval = ideas(.install, asks: asks, source: source)
+    approval.version = version
+    return approval
+}
+
+private let releaseNotes =
+    "Fixes the due date on notes made after midnight.\nNotes now sort by the date you last "
+    + "changed them."
+
+// The Ideas module's update from 1.2.0 to 1.3.0, with the release's notes, and new holding the
+// permissions the user hasn't answered.
+private func updating(
+    asks: [ModulePermission] = [.notify, .readSessions], new: Set<ModulePermission> = [],
+    notes: String = releaseNotes, from: String = "1.2.0", to: String = "1.3.0"
+) -> ApprovalRequest {
+    var approval = ideas(.update, asks: asks, new: new, source: repo)
+    approval.version = to
+    approval.fromVersion = from
+    approval.notes = notes
+    return approval
+}
+
+// The panel's Return key, as the window gets it.
+@MainActor
+private func returnKey(in window: NSWindow) throws -> NSEvent {
+    try #require(
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
 }
 
 private extension ShownBlocks {
@@ -182,7 +224,7 @@ struct HeimdallPanelTests {
         defer { shown.close() }
         shown.show(
             ApprovalDetails(
-                approval: approval, folder: rig.panels.shown(folder: approval.folder),
+                approval: approval, source: rig.panels.shown(folder: approval.source),
                 style: panelStyle()))
         await shown.render { shown.element("Allow Ideas?") != nil }
         #expect(shown.element("Standard") != nil)
@@ -230,7 +272,7 @@ struct HeimdallPanelTests {
                 == "Ideas now asks for more. The new permissions are marked.")
         let shown = ShownBlocks([])
         defer { shown.close() }
-        shown.show(ApprovalDetails(approval: reload, folder: "~/code/ideas", style: panelStyle()))
+        shown.show(ApprovalDetails(approval: reload, source: "~/code/ideas", style: panelStyle()))
         await shown.render { shown.element("New") != nil }
         #expect(shown.count("New") == 1)
         #expect(shown.element(ApprovalView.intro(reload)) != nil)
@@ -242,6 +284,252 @@ struct HeimdallPanelTests {
         #expect(ApprovalView.intro(switched) == ApprovalView.switchedOnIntro)
         #expect(ApprovalView.intro(ideas()) == ApprovalView.loadIntro)
         #expect(ApprovalView.intro(switched) != ApprovalView.intro(reload))
+
+        // An install names its version and its source as the heading shows it, and says when
+        // it asks for nothing, and an update names the version it replaces.
+        var install = ideas(.install)
+        install.version = "1.2.0"
+        #expect(
+            ApprovalView.intro(install, source: "~/code/ideas")
+                == "Version 1.2.0 from ~/code/ideas. It asks for these permissions, and you can "
+                + "remove any of them later in Settings > Modules.")
+        var bare = ideas(.install, asks: [])
+        bare.version = "0.4.0"
+        #expect(
+            ApprovalView.intro(bare)
+                == "Version 0.4.0 from /Users/test/code/ideas-module/dist/. It asks for no "
+                + "permissions.")
+        var update = ideas(.update, new: [])
+        update.fromVersion = "1.2.0"
+        #expect(
+            ApprovalView.intro(update) == "You're on 1.2.0. Here's what the release says is new:")
+    }
+
+    // An install asks to install the module by its name, with the module's id and repo under the
+    // heading, then names the version and where it comes from and lists every permission with
+    // the never list. Nothing's marked New, as it's all new, even though the desk counts every
+    // permission as unanswered. A folder install names the folder as the heading shows it.
+    @Test func anInstallShowsSourceVersionAndPermissions() async throws {
+        let rig = PanelRig()
+        defer { rig.end() }
+        let approval = installing()
+        #expect(approval.new == [.notify, .readSessions, .jobs])
+        let asked = await rig.ask(approval)
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(
+            ApprovalDetails(
+                approval: approval, source: rig.panels.shown(folder: approval.source),
+                style: panelStyle()))
+        await shown.render { shown.element("Install Ideas?") != nil }
+        #expect(shown.element("Standard") != nil)
+        #expect(shown.element("ideas \u{00B7} github.com/example-owner/ideas-module") != nil)
+        #expect(
+            shown.element(
+                "Version 1.2.0 from github.com/example-owner/ideas-module. It asks for these "
+                    + "permissions, and you can remove any of them later in Settings > Modules.")
+                != nil)
+        for permission in [ModulePermission.notify, .readSessions, .jobs] {
+            #expect(shown.element(permission.title) != nil)
+            #expect(shown.element("\"\(reasons[permission] ?? "")\"") != nil)
+        }
+        #expect(shown.element(ApprovalView.neverHeading) != nil)
+        #expect(shown.element("New") == nil)
+        #expect(ApprovalView.rows(approval).allSatisfy { !$0.new })
+        #expect(
+            ApprovalView.rows(approval).map(\.title)
+                == [ModulePermission.notify, .readSessions, .jobs].map(\.title))
+
+        let folder = installing(source: "/Users/test/code/ideas-module/")
+        #expect(
+            ApprovalView.intro(folder, source: rig.panels.shown(folder: folder.source))
+                == "Version 1.2.0 from ~/code/ideas-module. It asks for these permissions, and "
+                + "you can remove any of them later in Settings > Modules.")
+        rig.desk.answer(false, item: try #require(rig.desk.current?.id))
+        #expect(await ended(asked) == false)
+    }
+
+    // An install asking for no permissions still goes on the desk, so the user sees the name,
+    // version and source before anything of it runs, and says it asks for none, with no
+    // permission list and no never list.
+    @Test func anInstallAskingNothingSaysSo() async throws {
+        let rig = PanelRig()
+        defer { rig.end() }
+        let approval = installing(
+            asks: [], source: "/Users/test/code/tasks-module", version: "0.4.0")
+        let asked = await rig.ask(approval)
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(
+            ApprovalDetails(
+                approval: approval, source: rig.panels.shown(folder: approval.source),
+                style: panelStyle()))
+        await shown.render { shown.element("Install Ideas?") != nil }
+        #expect(
+            shown.element("Version 0.4.0 from ~/code/tasks-module. It asks for no permissions.")
+                != nil)
+        #expect(ApprovalView.listed(approval).isEmpty)
+        #expect(shown.element(ApprovalView.neverHeading) == nil)
+        for permission in ModulePermission.allCases {
+            #expect(shown.element(permission.title) == nil)
+        }
+        rig.desk.answer(false, item: try #require(rig.desk.current?.id))
+        #expect(await ended(asked) == false)
+    }
+
+    // An update names the version it puts in and the one the user's on, shows the release's
+    // notes in their box, then says the module asks for more and lists every permission with
+    // the new ones first and marked, and the never list.
+    @Test func anUpdateShowsBothVersionsNotesAndNewPermissions() async throws {
+        let rig = PanelRig()
+        defer { rig.end() }
+        let notes = "Adds a weekly summary you can send to a session."
+        let approval = updating(
+            asks: [.notify, .readSessions, .discuss], new: [.discuss], notes: notes, from: "2.0.1",
+            to: "2.1.0")
+        let asked = await rig.ask(approval)
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(
+            ApprovalDetails(
+                approval: approval, source: rig.panels.shown(folder: approval.source),
+                style: panelStyle()))
+        await shown.render { shown.element("Update Ideas to 2.1.0?") != nil }
+        #expect(shown.element("ideas \u{00B7} github.com/example-owner/ideas-module") != nil)
+        #expect(shown.element("You're on 2.0.1. Here's what the release says is new:") != nil)
+        #expect(ApprovalView.notes(approval) == notes)
+        #expect(shown.view(NSScrollView.self) != nil)
+        #expect(shown.element(ApprovalView.noNotes) == nil)
+        #expect(
+            shown.element("Ideas now asks for more. The new permissions are marked.") != nil)
+        #expect(shown.element(ApprovalView.nothingNew) == nil)
+        #expect(shown.count("New") == 1)
+        #expect(
+            ApprovalView.rows(approval).map(\.title)
+                == [ModulePermission.discuss, .notify, .readSessions].map(\.title))
+        #expect(ApprovalView.rows(approval).map(\.new) == [true, false, false])
+        for permission in [ModulePermission.notify, .readSessions, .discuss] {
+            #expect(shown.element(permission.title) != nil)
+        }
+        #expect(shown.element(ApprovalView.neverHeading) != nil)
+        rig.desk.answer(false, item: try #require(rig.desk.current?.id))
+        #expect(await ended(asked) == false)
+    }
+
+    // Every update asks, even one that asks for nothing new, and shows its notes and says it
+    // asks for nothing new, with no permission list and no never list. A release with no notes,
+    // or only blank lines, says so in place of the box.
+    @Test func anUpdateWithNothingNewSaysSo() async throws {
+        let rig = PanelRig()
+        defer { rig.end() }
+        let approval = updating()
+        let asked = await rig.ask(approval)
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(
+            ApprovalDetails(
+                approval: approval, source: rig.panels.shown(folder: approval.source),
+                style: panelStyle()))
+        await shown.render { shown.element(ApprovalView.nothingNew) != nil }
+        #expect(shown.element("Update Ideas to 1.3.0?") != nil)
+        #expect(shown.element("You're on 1.2.0. Here's what the release says is new:") != nil)
+        #expect(ApprovalView.notes(approval) == releaseNotes)
+        #expect(shown.view(NSScrollView.self) != nil)
+        #expect(shown.element(ApprovalView.noNotes) == nil)
+        #expect(shown.element(ApprovalView.more("Ideas")) == nil)
+        #expect(shown.element("New") == nil)
+        #expect(ApprovalView.listed(approval).isEmpty)
+        #expect(shown.element(ApprovalView.neverHeading) == nil)
+        for permission in ModulePermission.allCases {
+            #expect(shown.element(permission.title) == nil)
+        }
+        rig.desk.answer(false, item: try #require(rig.desk.current?.id))
+        #expect(await ended(asked) == false)
+
+        for notes in ["", " \n\t\n"] {
+            let bare = updating(notes: notes)
+            #expect(ApprovalView.notes(bare) == nil)
+            let plain = ShownBlocks([])
+            defer { plain.close() }
+            plain.show(ApprovalDetails(approval: bare, source: repo, style: panelStyle()))
+            await plain.render { plain.element(ApprovalView.noNotes) != nil }
+            #expect(plain.element(ApprovalView.nothingNew) != nil)
+            #expect(plain.view(NSScrollView.self) == nil)
+        }
+    }
+
+    // Release notes are the author's own words, so they show as plain text: a markdown link
+    // shows as the characters it's written with, and nothing in them is a link. Combining marks
+    // hang below their letter and pass cleanText, and the box clips them to its frame. The box
+    // keeps its height whatever the notes hold, and a long body scrolls inside it.
+    @Test func notesArePlainAndClipped() async throws {
+        let style = panelStyle()
+        let link = "See [the docs](https://e.example) for more."
+        #expect(ApprovalView.notes(updating(notes: link)) == link)
+        let text = ShownBlocks([])
+        defer { text.close() }
+        text.show(ReleaseNotesText(notes: link, style: style))
+        await text.render { text.element(link) != nil }
+        #expect(text.element("See the docs for more.") == nil)
+        #expect(!text.elements.contains { $0.role == .link })
+
+        // Four letters with 40 marks under each.
+        let marks = String(repeating: "a" + String(repeating: "\u{0316}", count: 40), count: 4)
+        let loose = try ink(of: ReleaseNotesText(notes: marks, style: style).font(style.font))
+        #expect(loose.inside > 0 && loose.below > 0)
+        let boxed = try ink(
+            of: ReleaseNotesText(notes: marks, style: style)
+                .modifier(ReleaseNotesFrame(style: style)).font(style.font))
+        #expect(boxed.inside > 0)
+        #expect(boxed.below == 0)
+
+        let long = (1...30).map { "Line \($0) of the notes." }.joined(separator: "\n")
+        for (notes, scrolls) in [(long, true), ("One line.", false)] {
+            let box = ShownBlocks([])
+            defer { box.close() }
+            box.show(
+                ReleaseNotesBox(notes: notes, style: style)
+                    .frame(width: 300)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
+            await box.render { (box.view(NSScrollView.self)?.documentView?.frame.height ?? 0) > 0 }
+            let scroll = try #require(box.view(NSScrollView.self))
+            let document = try #require(scroll.documentView)
+            #expect(scroll.frame.height == style.points(ReleaseNotesBox.height))
+            #expect((document.frame.height > scroll.frame.height) == scrolls, "\(scrolls)")
+        }
+    }
+
+    // An install's buttons are Don't install and Install, and an update's Not now and Update,
+    // in place of Don't allow and Allow, and each answers the desk the same way.
+    @Test func theButtonsFollowTheKind() async throws {
+        #expect(ApprovalView.install == "Install" && ApprovalView.dontInstall == "Don't install")
+        #expect(ApprovalView.update == "Update" && ApprovalView.notNow == "Not now")
+        let rig = PanelRig()
+        defer { rig.end() }
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(HeimdallPanelView(panels: rig.panels, style: { panelStyle() }))
+        let allow = [ApprovalView.dontAllow, ApprovalView.allow]
+        let install = [ApprovalView.dontInstall, ApprovalView.install]
+        let update = [ApprovalView.notNow, ApprovalView.update]
+        let cases: [(ApprovalRequest, buttons: [String], others: [String], press: String)] = [
+            (installing(), install, allow + update, ApprovalView.install),
+            (installing(), install, allow + update, ApprovalView.dontInstall),
+            (updating(), update, allow + install, ApprovalView.update),
+            (updating(), update, allow + install, ApprovalView.notNow),
+            (ideas(), allow, install + update, ApprovalView.allow),
+        ]
+        for (approval, buttons, others, press) in cases {
+            let asked = await rig.ask(approval)
+            let item = try #require(rig.desk.current?.id)
+            await shown.render { shown.element(press) != nil && rig.panels.seenItem == item }
+            for label in buttons { #expect(shown.element(label) != nil, "\(label)") }
+            for label in others { #expect(shown.element(label) == nil, "\(label)") }
+            rig.clock.advance(by: HeimdallPanels.settle)
+            #expect(try #require(shown.element(press)).press())
+            #expect(await ended(asked) == (press == buttons[1]), "\(press)")
+            #expect(rig.desk.current == nil)
+        }
     }
 
     // Allow and Don't allow answer the approval they were drawn for once it has shown for half a
@@ -576,6 +864,10 @@ struct HeimdallPanelTests {
         let intro = try ink(of: ApprovalIntro(approval: reload).font(style.font))
         #expect(intro.inside > 0)
         #expect(intro.below == 0)
+        // An update that asks for more says so in a line holding the name, clipped the same way.
+        let more = try ink(of: ModuleLine(text: ApprovalView.more(name)).font(style.font))
+        #expect(more.inside > 0)
+        #expect(more.below == 0)
     }
 
     // Allow isn't the default button, so Return answers nothing, even once the approval has shown
@@ -592,16 +884,34 @@ struct HeimdallPanelTests {
             shown.element(ApprovalView.allow) != nil && rig.panels.seenItem == item
         }
         rig.clock.advance(by: HeimdallPanels.settle)
-        let returnKey = try #require(
-            NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                windowNumber: shown.window.windowNumber, context: nil, characters: "\r",
-                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-        _ = shown.window.performKeyEquivalent(with: returnKey)
+        _ = shown.window.performKeyEquivalent(with: try returnKey(in: shown.window))
         await shown.render { true }
         #expect(rig.desk.current?.id == item)
         rig.desk.answer(false, item: item)
         #expect(await ended(asked) == false)
+    }
+
+    // Install and Update aren't the default button either, so Return installs and updates
+    // nothing.
+    @Test func returnNeverInstalls() async throws {
+        let rig = PanelRig()
+        defer { rig.end() }
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(HeimdallPanelView(panels: rig.panels, style: { panelStyle() }))
+        for (approval, yes) in [
+            (installing(), ApprovalView.install), (updating(), ApprovalView.update),
+        ] {
+            let asked = await rig.ask(approval)
+            let item = try #require(rig.desk.current?.id)
+            await shown.render { shown.element(yes) != nil && rig.panels.seenItem == item }
+            rig.clock.advance(by: HeimdallPanels.settle)
+            _ = shown.window.performKeyEquivalent(with: try returnKey(in: shown.window))
+            await shown.render { true }
+            #expect(rig.desk.current?.id == item, "\(yes)")
+            rig.desk.answer(false, item: item)
+            #expect(await ended(asked) == false)
+        }
     }
 
     // A folder shows with the home folder as "~" and without the characters that show nothing or
@@ -614,14 +924,14 @@ struct HeimdallPanelTests {
         #expect(rig.panels.shown(folder: "/Users/test") == "~")
         #expect(rig.panels.shown(folder: "/Users/tester/code") == "/Users/tester/code")
         let approval = ApprovalRequest(
-            module: "ideas", name: "Ideas", folder: tricky, tier: .standard,
+            module: "ideas", name: "Ideas", source: tricky, tier: .standard,
             permissions: [PermissionRequest(permission: .notify, reason: "To say it's done.")],
             new: [.notify], kind: .load)
         let shown = ShownBlocks([])
         defer { shown.close() }
         shown.show(
             ApprovalDetails(
-                approval: approval, folder: rig.panels.shown(folder: approval.folder),
+                approval: approval, source: rig.panels.shown(folder: approval.source),
                 style: panelStyle()))
         await shown.render { shown.element("ideas \u{00B7} ~/code/eviltxt.app") != nil }
         #expect(

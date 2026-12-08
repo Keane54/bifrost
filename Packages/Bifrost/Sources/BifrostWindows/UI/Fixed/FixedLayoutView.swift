@@ -6,7 +6,10 @@
 // It shows the same bodies the canvas does, from the one PanelBodies, so a panel never gets a
 // second body. The canvas moves no body while it's suspended, so the view simply takes the ones it
 // shows. Only the front body of the middle is in the window, the others are held, as the canvas
-// does with a stack's back tabs. A body that leaves the model's panels is taken out, and only let
+// does with a stack's back tabs, so a module tab behind another stops drawing, as its host tells
+// the hub when it leaves the window, and draws again from a snapshot when it's back in front. The
+// tab strip shows the front tab's badges and actions itself (FixedTabStrip), so a module tab has
+// them with no title bar. A body that leaves the model's panels is taken out, and only let
 // go when no frame of the hidden layout holds it. One a frame still holds goes to the canvas
 // (handBack), which may never have asked for it if the panel is a back tab there, so the canvas
 // puts it back in its frame when the panels come back and lets go of it when the panel closes.

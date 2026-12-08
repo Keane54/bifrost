@@ -16,6 +16,8 @@
 //   start run, New session stays open.
 // - Esc and a click on the backdrop do nothing for the Setup dialog: only its Skip and Done
 //   close it. Esc and a click on the backdrop close the release notes dialog.
+// - Esc cancels the install dialog even while it fetches, and a click on the backdrop closes it
+//   unless it's fetching.
 import AppKit
 import BifrostFoundation
 import BifrostKeyboard
@@ -35,6 +37,7 @@ package final class DialogHost {
         case newSession(NewSessionDialogModel)
         case setup(SetupDialogModel)
         case releaseNotes(ReleaseNotesDialogModel)
+        case installModule(InstallModuleDialogModel)
 
         var model: AnyObject {
             switch self {
@@ -43,6 +46,7 @@ package final class DialogHost {
             case .newSession(let model): model
             case .setup(let model): model
             case .releaseNotes(let model): model
+            case .installModule(let model): model
             }
         }
     }
@@ -146,6 +150,24 @@ package final class DialogHost {
         return true
     }
 
+    // Show the install dialog of Settings > Modules. fetch gets the latest release of what the
+    // user typed and gives the reason of a refusal, or nil once it's ready, and then the dialog
+    // closes before done hears it. cancelled hears the dialog close without a ready release.
+    // False when another dialog shows: then nothing opens.
+    @discardableResult
+    package func openInstallModule(
+        fetch: @escaping @MainActor (String, @escaping @Sendable (InstallStep) -> Void) async
+            -> String?,
+        done: @escaping @MainActor () -> Void, cancelled: @escaping @MainActor () -> Void = {}
+    ) -> Bool {
+        guard dialog == nil else { return false }
+        let model = InstallModuleDialogModel(fetch: fetch, done: done, cancelled: cancelled)
+        model.holdFocus = { [weak self] in self?.holdFocus() }
+        model.onClose = { [weak self] in self?.close($0) }
+        open(.installModule(model))
+        return true
+    }
+
     // Esc: the dialog cancels. The Setup dialog stays.
     package func escape() {
         switch dialog {
@@ -153,17 +175,19 @@ package final class DialogHost {
         case .rename(let model): model.cancel()
         case .newSession(let model): model.cancel()
         case .releaseNotes(let model): model.close()
+        case .installModule(let model): model.cancel()
         case .setup, nil: break
         }
     }
 
-    // A click on the backdrop closes Rename, New session and the release notes. A confirmation
-    // and the Setup dialog stay.
+    // A click on the backdrop closes Rename, New session, the release notes and the install
+    // dialog, which stays while it fetches. A confirmation and the Setup dialog stay.
     package func backdropClick() {
         switch dialog {
         case .rename(let model): model.cancel()
         case .newSession(let model): model.cancel()
         case .releaseNotes(let model): model.close()
+        case .installModule(let model): model.backdropClick()
         case .confirm, .setup, nil: break
         }
     }
@@ -404,6 +428,7 @@ package struct DialogLayer: View {
             case .newSession(let model): NewSessionDialogView(model: model, style: style)
             case .setup(let model): SetupDialogView(model: model, style: style)
             case .releaseNotes(let model): ReleaseNotesDialogView(model: model, style: style)
+            case .installModule(let model): InstallModuleDialogView(model: model, style: style)
             }
         }
         .padding(style.points(16))
@@ -421,7 +446,7 @@ package struct DialogLayer: View {
         switch dialog {
         case .releaseNotes: style.points(560)
         case .newSession, .setup: style.points(440)
-        case .confirm, .rename: style.points(420)
+        case .confirm, .rename, .installModule: style.points(420)
         }
     }
 }

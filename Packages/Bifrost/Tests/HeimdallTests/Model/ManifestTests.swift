@@ -13,7 +13,7 @@ private func parse(_ json: String) -> Result<ModuleManifest, ManifestRefusal> {
 // A manifest that passes, with some of its keys swapped for other JSON, or left out for nil.
 private func manifest(_ changes: [String: String?] = [:]) -> String {
     var fields = [
-        "id": #""finder""#, "name": #""Finder""#, "framework": "1",
+        "id": #""finder""#, "name": #""Finder""#, "framework": "1", "version": #""1.0.0""#,
         "panels": #"[{"id":"main","title":"Finder"}]"#,
     ]
     for (key, value) in changes { fields[key] = value }
@@ -27,6 +27,9 @@ private func panels(_ count: Int) -> String {
     "[" + (0..<count).map { #"{"id":"p\#($0)","title":"Panel"}"# }.joined(separator: ",") + "]"
 }
 
+private let one = ModuleVersion.parse("1.0.0")!
+private let hash = String(repeating: "0123456789abcdef", count: 4)
+
 // A permissions list that asks for these ids, each with the same short reason.
 private func asks(_ ids: [String], reason: String = "To help.") -> String {
     "[" + ids.map { #"{"id":"\#($0)","reason":"\#(reason)"}"# }.joined(separator: ",") + "]"
@@ -34,20 +37,30 @@ private func asks(_ ids: [String], reason: String = "To help.") -> String {
 
 @Suite("Module manifest")
 struct ManifestTests {
-    // Keys Bifrost doesn't read, the version included, are ignored.
-    @Test func aValidManifestParses() {
+    // Every key a manifest can hold. A panel's icon can be left out, and so can the code hash.
+    @Test func aFullManifestParses() {
         let json = #"""
             {"framework":1,"id":"opportunity-finder","name":"Opportunity finder",
-            "panels":[{"id":"main","title":"Opportunities"},{"id":"side-2","title":"Settings"}],
-            "version":"0.1.0","later":{"slack":["read"]}}
+            "version":"0.1.0-beta.2","codeSha256":"\#(hash)",
+            "panels":[{"id":"main","title":"Opportunities","icon":"list"},
+            {"id":"side-2","title":"Settings"}],
+            "permissions":[{"id":"notify","reason":"Says when it's done."}],
+            "suggests":{"model":"haiku","dailyCap":20}}
             """#
         let expected = ModuleManifest(
             id: "opportunity-finder", name: "Opportunity finder", framework: 1,
             panels: [
-                ModulePanel(id: "main", title: "Opportunities"),
+                ModulePanel(id: "main", title: "Opportunities", icon: "list"),
                 ModulePanel(id: "side-2", title: "Settings"),
-            ])
+            ],
+            permissions: [PermissionRequest(permission: .notify, reason: "Says when it's done.")],
+            suggests: JobSuggestion(model: .haiku, dailyCap: 20),
+            version: ModuleVersion.parse("0.1.0-beta.2")!, codeSha256: hash)
         #expect(parse(json) == .success(expected))
+        let plain = try? parse(manifest()).get()
+        #expect(plain?.version == one)
+        #expect(plain?.codeSha256 == nil)
+        #expect(plain?.panels.first?.icon == nil)
     }
 
     @Test func eachBadManifestIsRefused() {
@@ -96,7 +109,8 @@ struct ManifestTests {
         #expect((try? parse(json).get())?.panels.count == 8)
         let hostCheck = #"""
             {"framework":1,"id":"host-check","name":"Host check",
-            "panels":[{"id":"main","title":"Host check"}],"version":"0.1.0"}
+            "panels":[{"id":"main","title":"Host check","icon":"check"}],"version":"0.1.0",
+            "codeSha256":"\#(hash)"}
             """#
         #expect((try? parse(hostCheck).get())?.id == "host-check")
         // A reason caps at 200 UTF-16 units, here 100 emoji, and every permission can be asked
@@ -111,11 +125,10 @@ struct ManifestTests {
         #expect(least?.suggests?.dailyCap == 1)
     }
 
-    // An entry's keys other than id and reason are ignored, and either key of suggests can be
-    // left out. A manifest with neither asks for nothing.
+    // Either key of suggests can be left out. A manifest with neither asks for nothing.
     @Test func aManifestWithPermissionsAndSuggestsParses() {
         let list = #"[{"id":"llm-jobs","reason":"Sorts the ideas."},"#
-            + #"{"id":"notify","later":1,"reason":"Says when it's done."}]"#
+            + #"{"id":"notify","reason":"Says when it's done."}]"#
         let json = manifest(["permissions": list, "suggests": #"{"dailyCap":20,"model":"haiku"}"#])
         let expected = ModuleManifest(
             id: "finder", name: "Finder", framework: 1,
@@ -124,7 +137,7 @@ struct ManifestTests {
                 PermissionRequest(permission: .jobs, reason: "Sorts the ideas."),
                 PermissionRequest(permission: .notify, reason: "Says when it's done."),
             ],
-            suggests: JobSuggestion(model: .haiku, dailyCap: 20))
+            suggests: JobSuggestion(model: .haiku, dailyCap: 20), version: one)
         #expect(parse(json) == .success(expected))
         let capOnly = try? parse(manifest(["suggests": #"{"dailyCap":5}"#])).get()
         #expect(capOnly?.suggests == JobSuggestion(dailyCap: 5))
@@ -296,7 +309,7 @@ struct ManifestTests {
         }
     }
 
-    @Test func theRefusalTextsAreTheDrafts() {
+    @Test func theRefusalTextsAreTheApprovedOnes() {
         #expect(ManifestRefusal.notJSON.text == "bifrost-module.json isn't valid JSON.")
         #expect(
             ManifestRefusal.badID.text
@@ -323,5 +336,159 @@ struct ManifestTests {
             ManifestRefusal.badSuggests.text
                 == "bifrost-module.json suggests only supports opus, sonnet or haiku models, with "
                 + "a daily cap from 1-500.")
+        #expect(
+            ManifestRefusal.badVersion.text == "bifrost-module.json needs a version like 1.2.0.")
+        #expect(
+            ManifestRefusal.badIcon.text
+                == "bifrost-module.json gives a panel an icon Bifrost doesn't have.")
+        #expect(
+            ManifestRefusal.badCodeHash.text
+                == "bifrost-module.json needs codeSha256 to be 64 lower-case hex characters.")
+        #expect(
+            ManifestRefusal.unknownKey("panels[1].width").text
+                == "bifrost-module.json has a key Bifrost doesn't know: panels[1].width")
+    }
+
+    // A key Bifrost doesn't know, at any level, is named by its path. Bifrost writes the path
+    // itself, and the author's key keeps only ASCII letters, digits, "-", "." and "_", the rest
+    // as "?", with the whole path cut at 60 scalars. Of two unknown keys at one level the first in
+    // sorted order is named, whatever order the file has them in, and the top level is checked
+    // before the levels inside it. An empty key is named as "".
+    @Test func eachUnknownKeyIsRefusedByItsPath() {
+        let twoPanels = #"[{"id":"main","title":"A"},{"id":"side","title":"B","width":300}]"#
+        let hidden = #"ab\u202E"# + String(repeating: "c", count: 97)
+        let nested = #"x\u202E"# + String(repeating: "y", count: 80)
+        let rows: [(String, String, String)] = [
+            ("two at the top", String(manifest().dropLast()) + #","zeta":1,"alpha":1}"#, "alpha"),
+            (
+                "two in a panel",
+                manifest(["panels": #"[{"id":"main","title":"A","zeta":1,"alpha":1}]"#]),
+                "panels[0].alpha"
+            ),
+            ("the top before a panel", manifest(["panels": twoPanels, "zeta": "1"]), "zeta"),
+            ("an empty key", manifest(["": "1"]), "\"\""),
+            (
+                "an empty key in a panel",
+                manifest(["panels": #"[{"id":"main","title":"A","":1}]"#]), "panels[0].\"\""
+            ),
+            ("at the top", manifest(["colour": quoted("red")]), "colour"),
+            ("upper case", manifest(["Colour": quoted("red")]), "Colour"),
+            ("in a panel", manifest(["panels": twoPanels]), "panels[1].width"),
+            (
+                "in a permission",
+                manifest(["permissions": #"[{"id":"notify","reason":"To help.","scope":"all"}]"#]),
+                "permissions[0].scope"
+            ),
+            ("in suggests", manifest(["suggests": #"{"model":"haiku","tools":["x"]}"#]),
+             "suggests.tools"),
+            (
+                "with U+202E", manifest([hidden: "1"]),
+                "ab?" + String(repeating: "c", count: 57)
+            ),
+            (
+                "with U+202E in a panel",
+                manifest(["panels": #"[{"id":"main","title":"A","\#(nested)":1}]"#]),
+                "panels[0].x?" + String(repeating: "y", count: 48)
+            ),
+            ("the old later key", manifest(["later": #"{"slack":["read"]}"#]), "later"),
+        ]
+        for (label, json, path) in rows {
+            #expect(parse(json) == .failure(.unknownKey(path)), "\(label)")
+            if case .failure(.unknownKey(let shown)) = parse(json) {
+                #expect(shown.unicodeScalars.count <= 60, "\(label)")
+            }
+        }
+    }
+
+    // A module for a newer Bifrost may well have keys this one doesn't know, so it hears that it
+    // needs a newer version rather than which key.
+    @Test func aNewerFrameworkWinsOverUnknownKeys() {
+        #expect(
+            parse(manifest(["framework": "2", "colour": quoted("red")]))
+                == .failure(.newerFramework))
+        #expect(
+            parse(manifest(["framework": nil, "colour": quoted("red")]))
+                == .failure(.olderFramework))
+    }
+
+    // R3: the framework, then every level's keys, then the checks 1A and 1B had, then the
+    // version, then the code hash, so the refusals those tables pinned keep their answers.
+    @Test func theChecksGoInOrder() {
+        let rows: [(String, String, ManifestRefusal)] = [
+            ("unknown key and bad id", manifest(["id": quoted("A"), "colour": "1"]),
+             .unknownKey("colour")),
+            (
+                "unknown panel key and bad id",
+                manifest(["id": quoted("A"), "panels": #"[{"id":"main","title":"A","w":1}]"#]),
+                .unknownKey("panels[0].w")
+            ),
+            ("bad suggests and no version", manifest(["suggests": "1", "version": nil]),
+             .badSuggests),
+            ("bad id and no version", manifest(["id": quoted("A"), "version": nil]), .badID),
+            (
+                "bad version and bad hash",
+                manifest(["version": quoted("1"), "codeSha256": quoted("x")]), .badVersion
+            ),
+            (
+                "bad icon and bad version",
+                manifest([
+                    "panels": #"[{"id":"main","title":"A","icon":"rocket"}]"#, "version": "1",
+                ]),
+                .badIcon
+            ),
+        ]
+        for (label, json, refusal) in rows {
+            #expect(parse(json) == .failure(refusal), "\(label)")
+        }
+    }
+
+    // MAJOR.MINOR.PATCH with no leading zeros, then an optional pre-release of identifiers that
+    // aren't empty and, when they're all digits, have no leading zero either. No build part and
+    // 40 characters at most.
+    @Test func eachBadVersionIsRefused() {
+        let long = "1.0.0-" + String(repeating: "a", count: 35)
+        let rows: [(String, String?)] = [
+            ("missing", nil), ("a number", "1"), ("null", "null"), ("1.2", quoted("1.2")),
+            ("01.2.3", quoted("01.2.3")), ("1.2.3+build", quoted("1.2.3+build")),
+            ("1.2.3-", quoted("1.2.3-")), ("41 characters", quoted(long)),
+            ("v1.2.3", quoted("v1.2.3")), ("1.2.3-be ta", quoted("1.2.3-be ta")),
+            ("1.0.0-01", quoted("1.0.0-01")), ("1.0.0-a..b", quoted("1.0.0-a..b")),
+        ]
+        for (label, version) in rows {
+            #expect(parse(manifest(["version": version])) == .failure(.badVersion), "\(label)")
+        }
+        let forty = String(long.dropLast())
+        #expect((try? parse(manifest(["version": quoted(forty)])).get())?.version.text == forty)
+    }
+
+    @Test func aPanelIconIsAModuleIcon() {
+        func icon(_ value: String) -> Result<ModuleManifest, ManifestRefusal> {
+            parse(manifest(["panels": #"[{"id":"main","title":"A","icon":\#(value)}]"#]))
+        }
+        #expect((try? icon(quoted("list")).get())?.panels.first?.icon == "list")
+        #expect(icon(quoted("rocket")) == .failure(.badIcon))
+        #expect(icon(quoted("List")) == .failure(.badIcon))
+        #expect(icon("1") == .failure(.badIcon))
+        #expect(icon("null") == .failure(.badIcon))
+        #expect((try? parse(manifest()).get())?.panels.first?.icon == nil)
+        for name in ModuleIcons.names {
+            #expect((try? icon(quoted(name)).get())?.panels.first?.icon == name, "\(name)")
+        }
+    }
+
+    // The SHA-256 of module.js in the form Bifrost writes it, so a plain comparison is enough.
+    @Test func codeSha256IsSixtyFourLowerHex() {
+        #expect((try? parse(manifest(["codeSha256": quoted(hash)])).get())?.codeSha256 == hash)
+        let rows: [(String, String)] = [
+            ("upper case", quoted(hash.uppercased())),
+            ("63 characters", quoted(String(hash.dropLast()))),
+            ("65 characters", quoted(hash + "0")),
+            ("a g", quoted("g" + String(hash.dropFirst()))),
+            ("a number", "1"), ("null", "null"),
+        ]
+        for (label, value) in rows {
+            #expect(
+                parse(manifest(["codeSha256": value])) == .failure(.badCodeHash), "\(label)")
+        }
     }
 }

@@ -19,12 +19,14 @@ package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
     case discussOpen = "discuss-open"
     case discussTooSoon = "discuss-too-soon"
     case notAvailableYet = "not-available-yet"
+    // A dev module in sample mode made a call its sample-data.json has no answer for.
+    case noSampleData = "no-sample-data"
 
     package var code: String { rawValue }
 
     // The texts the user approved with the mockup on 2026-12-01, apart from not-available-yet,
-    // which keeps the one approved in 1A, and discuss-too-soon, approved on 2026-12-03 once the
-    // wait could double up to five minutes.
+    // which keeps the one approved in 1A, discuss-too-soon, approved on 2026-12-03 once the wait
+    // could double up to five minutes, and no-sample-data, approved on 2026-12-07.
     package var message: String {
         switch self {
         case .moduleOff: "This module has been turned off or removed."
@@ -42,6 +44,7 @@ package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
         case .discussOpen: "Bifrost is already showing a request, so wait until it's closed."
         case .discussTooSoon: "Wait a moment before you ask again."
         case .notAvailableYet: UnavailableCalls.message
+        case .noSampleData: "sample-data.json has no answer for this call."
         }
     }
 

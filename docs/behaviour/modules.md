@@ -8,66 +8,61 @@ panels itself, so they look and behave like any other panel. Heimdall is the par
 sits between a module and everything else: it starts and watches the host, checks everything the
 module sends before any of it reaches the screen, and passes your clicks and typing back.
 
-For now a module can only come from a folder on your own Mac while you build it, and only in Bifrost
-Dev, behind a switch that's off by default. This page covers that switch, loading a module, how its
-panels run and what they say when something goes wrong, what a module can ask Bifrost for and the
-permissions that guard it, and the caps Heimdall keeps. The explainer page
-`docs/explainers/heimdall.html` shows how the pieces fit together, and Settings > Modules has its
-own section in `docs/behaviour/settings.md`.
+A module gets onto Bifrost in one of two ways. You can install it from a GitHub release or a
+folder, and Bifrost keeps its own checked copy of the two files and offers each update as it comes.
+Or, while you're writing one, you can load it from its folder in Developer mode, and Bifrost runs it
+straight from there, reloads it whenever you rebuild and can feed it sample data. Both only work in
+Bifrost Dev for now. This page covers where a module can run, the manifest, installing, updating
+and going back, Developer mode and the author's tools, how a module's panels run and what they say
+when something goes wrong, what a module can ask Bifrost for and the permissions that guard it,
+and the caps Heimdall keeps. The explainer page `docs/explainers/heimdall.html` shows how the pieces
+fit together, Settings > Modules has its own section in `docs/behaviour/settings.md`, and the files
+Bifrost keeps for modules are in `docs/behaviour/stores.md`.
 
-The code is in `Heimdall`: the rules in `Model` (the manifest, the permissions, the calls, the
-shadow tree, the block schemas, the caps and the notices), the runtime, the call router, the core
-that keeps each module's grants, storage and jobs, the stores and the folder reads in `Services`,
-and the hub, Heimdall's panel, the mirror tree, the frame clock and the building block views in
-`UI`. The host itself
-is the `bifrost-module-host` product (`BifrostModuleHost`), and the protocol, the sandbox profile,
-the self-test and the exit codes it shares with Heimdall are in `BifrostModuleHostCore`.
-`CleanSpawn` and `ProcessChannel` in `BifrostFoundation` start the host and talk to it
-(`docs/behaviour/process.md`). The check app in `tools/module-host-check` runs the real host the way
-Heimdall does, since the test sandbox can't run one, and its test module is the one the hands-on
-tests load.
+The code is in `Heimdall`. `Model` holds the rules: the manifest and its version, the permissions,
+the calls, the shadow tree, the block schemas, the caps, the notices, GitHub repos and releases,
+and sample data. `Services` holds the runtime, the call router, the core that keeps each module's
+grants, storage and jobs, the stores and the folder reads, the code host that reads GitHub
+(`GitHubReleases`), the installer and `InstalledModules`, which installs, checks, updates and goes
+back. `UI` holds the hub, Heimdall's panel, the mirror tree, the frame clock and the building block
+views. The host itself is the `bifrost-module-host` product (`BifrostModuleHost`), and the
+protocol, the sandbox profile, the self-test and the exit codes it shares with Heimdall are in
+`BifrostModuleHostCore`. `CleanSpawn` and `ProcessChannel` in `BifrostFoundation` start the host
+and talk to it (`docs/behaviour/process.md`), and `FolderWatcher` there watches a dev module's
+folder. The check app in `tools/module-host-check` runs the real host the way Heimdall does, since
+the test sandbox can't run one, and its test modules are the ones the hands-on tests use.
 
 ## Where a module can run
 
-Nothing runs unless Bifrost has a module host and Developer mode is on, and every start checks both
-again.
+A module only runs in a build that has a module host, and every start checks that again.
 
 - Only Bifrost Dev can have a host. `scripts/build-module-host.sh` builds it into
   `.build/module-host/bifrost-module-host` and signs it ad hoc with the hardened runtime, and
   Bifrost Dev finds it through the `BifrostModuleHost` key of `Config/Debug-Info.plist`, as long as
   that's an absolute path to a file it can run and not a link (`ModuleHostPath`). It looks once, as
   it starts, so a host built while Bifrost Dev runs needs a restart.
-- The Release app has no host and no module UI. Settings > Modules shows its later-build text there,
-  and Bifrost never opens or creates the list of modules described below.
-- Developer mode is a check box in Settings > Modules, stored as `developerMode` in settings.json
-  and off by default.
+- The Release app has no host and no module UI. Settings > Modules shows its later-build text
+  there, and Bifrost never opens or creates `Modules/`, never checks for updates and never talks
+  to GitHub for a module.
+- An installed module runs whenever there's a host, with Developer mode on or off (user decision,
+  2026-12-07).
+- A module loaded from a folder, a dev module, also needs Developer mode, which is a check box in
+  Settings > Modules, stored as `developerMode` in settings.json and off by default.
 
-## Developer mode
+Both kinds share one list, with the installed modules first in the order they were installed and
+then the dev modules while Developer mode is on. An id belongs to one module at a time, as Heimdall
+keeps grants, storage and jobs by id alone. So an install refuses an id that a dev module has, even
+while Developer mode is off and the dev module isn't running, and a Load refuses an id that's
+installed or still being installed.
 
-Turning Developer mode on lists the modules loaded from a folder, starts any of them with a panel
-open, and checks that each module's folder is still there. Turning it off stops every one of those
-modules and closes its panels, but Bifrost keeps the list of folders, so they come back when you
-turn it on again (user decision, 2026-11-30). It also answers every approval waiting in Heimdall's
-panel No, a Load's included, and takes any Discuss request off it, and a permission you switch back
-on in Settings while it's off asks nothing. A Load or a Reload that was still reading its folder
-puts no approval up afterwards. You didn't deny anything, so a Reload whose approval it answers or
-holds back keeps the module as it was without saying its permissions were denied.
+## The manifest
 
-The settings open in the background as Bifrost starts, so a module panel in a saved layout can
-exist before Bifrost knows whether Developer mode is on. Until it does, the panel shows nothing at
-all, so it never says for a moment that its module isn't loaded, and once it knows, the module
-starts or the panel says why it can't. Developer mode being off at that point leaves the panel open
-with its "isn't loaded" notice. If Bifrost stops first, the hub counts Developer mode as off.
+Every module, however it arrives, is the same two files held to the same rules (`ModuleFolder` and
+`ModuleManifest`). The folder or the download is untrusted, so Bifrost reads both files with a cap,
+never follows a link to either of them and never runs anything from them: `module.js` only ever
+goes to the sandboxed host.
 
-## Loading a module from a folder
-
-"Load from folder…" in Settings > Modules asks for a folder that holds `bifrost-module.json` and
-`module.js`. The folder is untrusted, so Bifrost reads both files with a cap and never runs
-anything from it: `module.js` only ever goes to the sandboxed host. Both files come from the one
-open folder, so they can't come from two places if the folder moves halfway through.
-
-The manifest needs these keys, and Bifrost reads two optional ones as well (below). It reads no
-others, so a `version` or any other key is ignored:
+The manifest holds these keys and no others:
 
 - `framework`: the whole number 1. A higher number is newer than this Bifrost can run, and a lower
   one, a missing one or one that isn't a whole number counts as older.
@@ -78,15 +73,22 @@ others, so a `version` or any other key is ignored:
   checks first take out every character that draws as nothing (white space, line breaks, format
   characters such as joiners, the blank braille pattern and the Hangul fillers), so "Bifrost" with
   one of them added is still refused, and a name, title or reason made only of them is blank.
+- `version`: `MAJOR.MINOR.PATCH`, each part a whole number up to 999999 with no leading zero, then
+  optionally a `-` and dot-separated identifiers of letters, digits and hyphens, 40 characters in
+  all and no `+` build part. An identifier can't be empty, and one made only of digits can't start
+  with a zero. Versions compare the way semantic versions do, so `1.10.0` is newer than `1.9.0` and
+  `1.0.0-beta` comes before `1.0.0`.
 - `panels`: one to eight panels, each with an `id` of 1 to 30 lower-case letters, digits and
-  hyphens, which no other panel of the module has, and a `title` of 1 to 40 characters with no
-  hidden characters that isn't blank.
+  hyphens, which no other panel of the module has, a `title` of 1 to 40 characters with no hidden
+  characters that isn't blank, and optionally an `icon`. The icon is one of `check`, `x`, `copy`,
+  `plus`, `info`, `list`, `eye`, `activity`, `gauge`, `puzzle`, `message-square` and
+  `chevron-right` (`ModuleIcons.names`), and a panel with none shows the puzzle piece.
 
 No character in a name, a title or a reason can carry more than four combining marks, as a pile of
 them hangs far enough below its line to paint over the next one, and real text doesn't stack that
 many.
 
-Two more keys are optional:
+Three more keys are optional:
 
 - `permissions`: a list of what the module asks for, each as `{"id": …, "reason": …}`, with a
   known id (see "Permissions"), the author's reason in 1 to 200 characters on one line with no
@@ -96,18 +98,31 @@ Two more keys are optional:
 - `suggests`: what the module would like for its module jobs, `{"model": …, "dailyCap": …}`, with
   either key left out. The model is `opus`, `sonnet` or `haiku`, and the cap a whole number from 1
   to 500. The approval shows both on `llm-jobs`, and Settings > Modules can override them.
+- `codeSha256`: the SHA-256 of `module.js` as 64 lower-case hex characters. When it's there,
+  `module.js` has to hash to it. An install needs it, so every start can check Bifrost's copy, and a
+  dev module can leave it out.
+
+Any other key, at the top, in a panel, in a permission or in `suggests`, is refused with its path,
+such as `panels[1].width`, so a misspelt key is named instead of being quietly ignored. Bifrost
+writes the path itself, the author's key keeps only ASCII letters, digits, `-`, `.` and `_` with
+anything else shown as `?`, an empty key shows as `""`, and the whole path is cut at 60 characters.
+Of two unknown keys at one level the first in sorted order is named, and a top-level key is named
+before one inside a panel, so the answer never changes from one read to the next.
 
 The framework goes first, so a module built for another version hears that rather than something
-about a key whose shape has moved on. The file has to be one JSON object that nests no more than
-16 levels deep and is no bigger than 1 MiB, as no manifest comes close to that.
+about a key it doesn't know yet. Then come the keys at every level, then the values in the order
+above, with the version and the code hash last. The file has to be one JSON object that nests no
+more than 16 levels deep and is no bigger than 1 MiB, as no manifest comes close to that.
 
 `module.js` has to be a plain file of at most 4 MiB that isn't empty and is UTF-8 text. A FIFO or
 anything else that isn't a plain file is refused as unreadable without waiting on it, and a file
-over the cap is refused before it's read in. Load records the SHA-256 of the code it read, and
-every later start checks the file against it.
+over the cap is refused before it's read in. Neither file can be a link, not even one to a file in
+the same folder or to one that's gone, as Bifrost opens both without following links, though the
+folder itself can sit behind one, as a `~/dev` often does. Both come from one open folder, so they
+can't come from two places if the folder moves halfway through.
 
-A folder Bifrost won't load leaves the list as it was, and Settings shows the reason under the
-button (`LoadRefusal` and `ManifestRefusal`):
+These are the refusals of the two files (`LoadRefusal` and `ManifestRefusal`). Settings shows them
+under Load from folder… or Install from folder…, and the install dialog shows them for a release:
 
 | Refused | Text |
 | --- | --- |
@@ -117,16 +132,272 @@ button (`LoadRefusal` and `ManifestRefusal`):
 | Bad id, or `bifrost` or `heimdall` | bifrost-module.json needs an id of 2 to 40 lower-case letters, digits and hyphens, starting with a letter. |
 | Bad, blank or reserved name | bifrost-module.json needs a name of 1 to 40 characters, with no hidden characters. |
 | Bad panels | bifrost-module.json needs one to eight panels, each with its own id of 1 to 30 lower-case letters, digits and hyphens, and a title of 1 to 40 characters. |
+| A panel icon Bifrost doesn't have | bifrost-module.json gives a panel an icon Bifrost doesn't have. |
+| No version, or a bad one | bifrost-module.json needs a version like 1.2.0. |
 | Bad permissions or a repeated one, or a reason with a quote mark | bifrost-module.json needs each permission declared, with a known id, and a reason of 1-200 characters. llm-jobs-auto needs llm-jobs too. |
 | A permission this version doesn't know | This module asks for a permission this version of Bifrost doesn't support: \<id\> |
 | Bad suggestion | bifrost-module.json suggests only supports opus, sonnet or haiku models, with a daily cap from 1-500. |
+| A code hash that isn't 64 lower-case hex | bifrost-module.json needs codeSha256 to be 64 lower-case hex characters. |
+| A key Bifrost doesn't know | bifrost-module.json has a key Bifrost doesn't know: \<path\> |
 | Newer framework | This module needs a newer version of Bifrost. |
 | Older framework | This module was built for an older version of Bifrost. |
 | module.js over 4 MiB | module.js is bigger than 4 MB. |
 | module.js isn't UTF-8 | module.js isn't UTF-8 text. |
 | module.js is empty | module.js is empty. |
-| Another loaded module has the id | A module with the id \<id\> is already loaded. |
+| `module.js` doesn't hash to `codeSha256` | module.js doesn't match the codeSha256 in bifrost-module.json. |
+| Either file is a link | bifrost-module.json and module.js have to be plain files in the folder, not links. |
 | The folder or a file can't be read | Bifrost couldn't read that folder. |
+
+## Installing a module
+
+Settings > Modules has Install from GitHub… and Install from folder… in any Bifrost Dev with a host.
+An install always asks in Heimdall's panel, even for a module that asks for no permissions, so you
+see its name, version and source before anything of it runs (user decision, 2026-12-07), and
+nothing is written until you say Install.
+
+### From a folder
+
+Install from folder… opens the system's folder picker as a sheet, with "Choose the folder that
+holds bifrost-module.json and module.js. Bifrost installs its own copy of both." and Install as its
+button. Bifrost reads both files as "The manifest" describes, needs `codeSha256` in the manifest,
+and keeps the folder's path as the module's source, so Check for updates can read the folder again
+later (user decision, 2026-12-07). The module only ever runs from Bifrost's copy, never from your
+folder.
+
+### From a GitHub release
+
+Install from GitHub… opens a dialog that asks for the repository. It takes `owner/name`,
+`github.com/owner/name` or `https://github.com/owner/name`, with white space around it, a trailing
+slash, a `.git` or both, and anything else is refused with "That isn't a GitHub repository. Use
+owner/name or a github.com link." before anything is asked of GitHub. Typed or pasted text loses
+its hidden characters as it goes in. Install reads the repo's latest release and gets its two files
+ready, with "Looking for the latest release…" and then "Downloading…" under the field. A refusal
+keeps the dialog open with the reason and gives the field the focus back, and once the files are
+ready and checked the dialog closes and Heimdall's panel asks. Esc and Cancel close the dialog even
+while it's working, as nothing's installed before that answer, and a click on the backdrop closes
+it unless it's working.
+
+A release has to follow three rules (user decision, 2026-12-07), and the module scaffold's release
+workflow will follow them for an author:
+
+- Its tag names the manifest's version, as `v1.2.0` or `1.2.0` and nothing else, so Bifrost can see
+  an update from the tag alone, without downloading anything.
+- `bifrost-module.json` and `module.js` are attached to it under exactly those names, and GitHub
+  has a checksum for each, which it gives every file uploaded since June 2025. Bifrost holds each
+  download to its checksum, and to its cap by the bytes that arrive, whatever size GitHub claims.
+  Any other file on the release is ignored.
+- The manifest gives `codeSha256`.
+
+Bifrost also records the commit the tag points at, peeling an annotated tag through at most two
+levels, so it can tell later if the tag has been moved. The release's notes, cleaned of hidden
+characters and cut to 4,000 units at a whole character, are what an update's approval shows.
+
+Bifrost reads GitHub through its API (`GitHubReleases`, `GitHubWeb` and `GitHubCLI`):
+
+- First over plain HTTPS to `api.github.com`, with no login, no cookie and the API version
+  `2022-11-28`, and each request has 30 s. A download may follow GitHub's redirects, up to three,
+  only over HTTPS and only to `api.github.com`, `github.com`, `objects.githubusercontent.com` and
+  `release-assets.githubusercontent.com`. Every other read refuses a redirect.
+- A 404 on the latest release asks for the repo itself: a repo that's there means it has no
+  release yet, and one that isn't is private or missing. A private or missing repo, and GitHub's
+  rate limit (403 or 429), are tried again through `gh api`, but only when `gh auth status` says
+  you're signed in, so with no login `gh` never runs a request. `gh` always gets `--hostname
+  github.com`, so a `GH_HOST` in your environment can't send the read anywhere else, and it runs in
+  the support folder as every `gh` call of Bifrost's does.
+
+| Refused | Text |
+| --- | --- |
+| Not a repo | That isn't a GitHub repository. Use owner/name or a github.com link. |
+| Private or missing, with no `gh` login | Bifrost couldn't find that repository. If it's private, sign in to gh in Terminal and try again. |
+| `gh` can't see it either | Bifrost couldn't find that repository, and your gh login can't see it either. |
+| No release | That repository has no releases yet. |
+| A file missing from the release | The latest release needs both bifrost-module.json and module.js attached. |
+| No checksum for a file | GitHub has no checksums for the latest release's files, so Bifrost can't check them. Upload them to the release again. |
+| A download that doesn't match its checksum | A downloaded file doesn't match its checksum, so Bifrost didn't use it. |
+| A tag that isn't a version | The latest release's tag, \<tag\>, isn't a version like v1.2.0. |
+| A file over its cap | A file in the latest release is bigger than Bifrost allows. |
+| Rate limited | GitHub is limiting requests from this Mac, so try again later. |
+| No connection, or out of time | Bifrost couldn't reach GitHub. Check your connection and try again. |
+| Anything else, such as an answer that doesn't parse or a refused redirect | GitHub sent an answer Bifrost couldn't read, so try again later. |
+
+A tag in a refusal shows only its ASCII letters, digits, `-`, `.` and `_`, the rest as `?`, cut at
+40 characters.
+
+### The approval and the install
+
+Heimdall's panel asks "Install \<name\>?", with the module's id and source under the heading, the
+tier badge, and "Version 1.2.0 from github.com/owner/name." followed by "It asks for these
+permissions, and you can remove any of them later in Settings > Modules." with each permission, its
+reason and the list of what a module can never do, or "It asks for no permissions." alone. A folder
+install names its folder, with your home folder as `~`. Nothing is marked New, as it's all new. The
+buttons are Don't install and Install, and neither is the default, so Return answers nothing.
+
+Once you say Install, Bifrost checks the id is still free, copies the two files into a version
+folder of their own under `Modules/installed/<id>/`, and saves the record in
+`Modules/installed.json`, which pins the SHA-256 of both files, the version, the tag and its commit
+(`docs/behaviour/stores.md`). The files are written into a staging folder first, synced, read back
+and hashed, and only then renamed into place. The module counts as installed, starts if a panel of
+it is open and gets what you allowed only once the record is on disk, and the Event log says
+"\<id\>: Installed 1.2.0 from github.com/owner/name." If Bifrost dies at any point, the module is
+either installed on one complete version or not installed at all, and the next start clears
+whatever was left over.
+
+Anything Heimdall still keeps for the id, left from a Remove that didn't finish, is forgotten
+before the question, so a new install asks for everything and starts with empty storage. One
+install, update or going back of a module runs at a time, and a second one is called off with
+nothing to say.
+
+| Refused | Text |
+| --- | --- |
+| The manifest gives no `codeSha256` | bifrost-module.json needs codeSha256, the SHA-256 of module.js, before it can be installed. |
+| The tag names another version than the manifest | The release tag \<tag\> doesn't match the module's version, \<version\>. |
+| An installed module has the id, or comes from the same repo, whatever its case | A module with the id \<id\> is already installed. |
+| A dev module has the id, even with Developer mode off | A module with the id \<id\> is already loaded. |
+| You said Don't install, or closed Heimdall's panel | This module wasn't installed, as you didn't allow it. |
+| The files couldn't be written or didn't read back, the record didn't save, or `installed.json` is one Bifrost never saves over, such as a later version's, which is refused before anything's asked | Bifrost couldn't save this module's files. |
+
+A repo that's already installed is refused before anything is asked of GitHub, and every id and
+repo check runs again once the release has been read and once more as the install goes in. Any
+refusal of the two files or of the release can come up too, as the tables above give them.
+
+### An installed module's files
+
+Every start of an installed module reads both files from its version folder again and checks both
+hashes against the record. If either has changed, or the version folder or a file in it has gone,
+its panels say "This module's files changed on disk after you installed it, so Bifrost won't run
+them. Remove it and install it again." with no button, as no Reload could put that right. A folder
+that can't be opened for some other reason, such as too many open files, says "This module couldn't
+start." with Reload, as that can pass. Bifrost never watches an installed module's files.
+
+## Updates
+
+Bifrost checks every installed module for an update a minute after Bifrost Dev's window first
+shows, once `installed.json` has opened, then every 24 hours while it runs, and whenever you press
+Check for updates in Settings > Modules (user decision, 2026-12-07). Nothing about the checks is
+saved, so a module has no update state at all until the first check after a start. Check for
+updates pressed while a round of checks runs gets one more round once that one ends, as the
+running round may have started before a module you've just installed, and it's off until that
+round has ended too.
+
+A check downloads nothing. For a GitHub module it reads the latest release and, when its tag is one
+you approved before, the commit the tag points at now. A folder install's check reads both files
+from its source folder again, and if that folder has gone, can't be read or no longer holds both
+files, the check finds nothing on offer and says nothing, on the row or in the Event log, as Bifrost
+runs its own copy and the folder picker said so. Any offer goes, and Update pressed then ends
+without asking. A manifest that's there but wrong still says why. The row reads "Checking for
+updates…" while a check runs and "Up to date." once one finds nothing newer, and a newer version
+puts "Update to 1.3.0…" on the row and Update in the module's title bar, before Refresh. A source
+the check couldn't read says why on the row, and the Event log gets "Couldn't check for updates:
+\<reason\>" with no module id in front, as it goes once for each reason in a round of checks however
+many modules met it. If the reason only means the check didn't get through, because GitHub couldn't
+be reached, was limiting requests or sent an answer Bifrost couldn't read, a version already on
+offer stays beside it, with Update to… or Review… on the row and Update in the title bar. Any other
+reason, such as a repo that's gone or a release with no checksums, takes the offer away until a
+check finds it again.
+
+Two changes to a release are refused outright, and the module stays on its version:
+
+- A tag you approved that now points at another commit: "The tag \<tag\> now points to a different
+  commit, so Bifrost won't use it." Nothing is downloaded or staged.
+- The release of the installed version, or of the one before it, with files whose checksums aren't
+  the ones Bifrost keeps: "The files of \<tag\> have changed since you installed it, so Bifrost
+  won't use them."
+
+Update to… on the row, or Update in the title bar, reads the release again and holds it to the
+record as a check does, downloads both files and checks them as an install does, and then asks in
+Heimdall's panel every time (user decision, 2026-12-07). The approval reads "Update \<name\> to
+1.3.0?" and "You're on 1.2.0. Here's what the release says is new:", then the notes as plain text in
+a small box that scrolls and clips, so a markdown link shows as its own characters, or "This
+release has no notes." for none, as a folder install always has. Under the notes it says "It asks
+for nothing new.", or "\<name\> now asks for more. The new permissions are marked." with the new
+ones first, marked New, and the list of what a module can never do. The buttons are Not now and
+Update.
+
+After Update the tag has to point where it did before the question, so a tag moved in the meantime
+puts nothing in. Then the new version's folder is written and the record saves it as current, with
+the old version kept as the one before, which drops the version before that and its folder. A
+running module restarts on the new files, its panels that the new manifest no longer names close,
+and the Event log says "\<id\>: Updated from 1.2.0 to 1.3.0."
+
+Not now leaves the module on its version. When that version asks for permissions you haven't
+allowed, the row then reads "1.3.0 asks for 1 more permission. 1.2.0 will remain active until you
+approve." (or "asks for 2 more permissions") in the warning colour, with Review… in place of Update
+to…, and Review… asks again. Update stays in the title bar meanwhile. An update that didn't
+go ahead says why on the row, with a close button, whether you pressed it there or in the title
+bar. If the reason only means this try didn't get through, because GitHub couldn't be reached, was
+limiting requests or sent an answer Bifrost couldn't read (reading the tag again after your answer
+included), or the files or the record couldn't be saved, the offer stays, with Update to… or
+Review… on the row and Update in the title bar, so you can try again. A reason that says the
+release itself is wrong takes the offer away until a check finds it again, as pressing Update
+would only meet the same reason: a manifest with no codeSha256, a tag that doesn't match the
+version, missing files or checksums, a download that doesn't match its checksum, or a repo that's
+gone.
+
+| Refused | Text |
+| --- | --- |
+| The version on offer isn't newer | \<new\> isn't newer than \<installed\>, so there's nothing to update. |
+| An approved tag moved | The tag \<tag\> now points to a different commit, so Bifrost won't use it. |
+| A kept version's release has new files | The files of \<tag\> have changed since you installed it, so Bifrost won't use them. |
+| The repo or folder now holds a module with another id | This version has a different id, \<id\>, so it can't update this module. |
+| Another install, update or Go back of the same module is still running | Bifrost is already working on this module, try again when it's done. |
+
+Any refusal of the two files, of the release or of the save can come up too.
+
+### Going back
+
+While the version before is older than the installed one, the row offers "Go back to 1.2.0". Bifrost
+reads that version's folder and checks both hashes against the record first, and files that changed
+refuse it with "The older copy of this module is corrupted, so Bifrost can't go back to it." and
+leave everything as it was, so the module keeps running and its row stays as it is. It asks the way
+a Reload does: not at all when the older manifest asks for nothing you haven't allowed, as you've
+run it before, and otherwise for the ones that are new to you, marked New. The two versions swap
+places in the record and both folders stay, so the row then offers the version you left as an update
+and Update goes forward again. A running module restarts on the older files, and the Event log says
+"\<id\>: Went back to 1.2.0." A Go back that's refused says why on the row, with a close button, and
+so does one pressed while another install, update or Go back of the module is still running, with
+"Bifrost is already working on this module, try again when it's done." Update to… and Review… say
+the same on the row, and an install says it under the Install buttons. Not now and a closed dialog
+still show nothing.
+
+The record keeps the newest 100 tags you approved, by the versions they name, so a long-lived
+module's record stays small.
+
+## Developer mode
+
+Turning Developer mode on lists the modules loaded from a folder, starts any of them with a panel
+open, checks that each module's folder is still there and starts watching their folders. Turning it
+off stops every dev module, ends its jobs and closes its panels, but Bifrost keeps the list of
+folders, so they come back when you turn it on again (user decision, 2026-11-30). Installed modules
+run on and keep their panels (user decision, 2026-12-07).
+
+Turning it off also answers every Load waiting in Heimdall's panel No, along with a dev module's
+Reload or switched-on permission, and takes a dev module's Discuss request off it, while an
+install's or an update's approval stays. A dev module's permission you switch back on in Settings
+while it's off asks nothing. A Load or a Reload that was still reading its folder puts no approval
+up afterwards. You didn't deny anything, so a Reload whose approval it answers or holds back keeps
+the module as it was without saying its permissions were denied.
+
+The settings open in the background as Bifrost starts, so a dev module's panel in a saved layout can
+exist before Bifrost knows whether Developer mode is on. Until it does, the panel shows nothing at
+all, so it never says for a moment that its module isn't there, and once it knows, the module starts
+or the panel says why it can't. Developer mode being off at that point leaves the panel open with
+its "isn't installed or loaded" notice. An installed module's panel waits the same way for
+`installed.json` to open, then starts whatever Developer mode is. If Bifrost stops first, the hub
+counts Developer mode as off.
+
+## Loading a module from a folder
+
+"Load from folder…" in Settings > Modules, while Developer mode is on, asks for a folder that holds
+`bifrost-module.json` and `module.js` and checks both files as "The manifest" describes. Load
+records the SHA-256 of the code it read, and every later start checks the file against it. The
+manifest doesn't need `codeSha256` for a Load, but when it gives one, `module.js` has to match it.
+
+A folder Bifrost won't load leaves the list as it was, and Settings shows the reason under the
+button: one of the refusals in "The manifest", or one of these.
+
+| Refused | Text |
+| --- | --- |
+| Another listed module has the id, or an installed one does | A module with the id \<id\> is already loaded. |
 | You answered Don't allow when Load asked | This module didn't load, as its permissions were denied. |
 | The folder has gone | Bifrost couldn't find this module's folder. |
 
@@ -139,7 +410,7 @@ in the support folder (`docs/behaviour/stores.md`).
 
 ## Reload and Remove
 
-Reload reads the module's folder again and records the new code's hash, and if a panel of the
+Reload reads a dev module's folder again and records the new code's hash, and if a panel of the
 module is open, the module starts afresh with what's there now. When the new manifest asks for
 permissions you haven't answered yet, the approval shows first with the new ones marked, and
 "Don't allow" there keeps the module as it was and says "This version asked for permissions you
@@ -149,27 +420,92 @@ and model you allowed until you allow the new ones. A Reload that Bifrost refuse
 as it was: one that's running carries on and Settings shows the problem on its row, and one that
 isn't shows the problem in its panels as well. A folder that now holds a module with another id
 puts that module in the old one's place in the list, and the old module's panels close, and so does
-a panel whose id the new manifest no longer names.
+a panel whose id the new manifest no longer names. An installed module has no Reload on its row,
+and the Reload of a notice in its panels starts it again from its installed files.
 
 Remove takes the module off the list, stops it and closes its panels, and Bifrost forgets
 everything it kept for the module: its jobs end, what you allowed and its job settings go, its
 storage and its job folder are deleted, and an approval or a Discuss request that was waiting for it
-closes. Loading the same folder again asks again and starts the counter from 0. A quit waits for
-the last save of the list, along with Bifrost's other stores.
+closes. Loading the same folder again asks again and starts the counter from 0. For an installed
+module the record is saved without it first, and only once the file no longer names it does Bifrost
+forget the module, answer a waiting update No and delete its version folders, so a Remove whose save
+fails keeps the module just as it was. Installing it again asks for everything. A quit waits for
+the last save of both lists, along with Bifrost's other stores.
+
+## Reloading as you build
+
+While Developer mode is on, Bifrost watches each dev module's folder with FSEvents for a change to
+`bifrost-module.json` or `module.js`, and to `sample-data.json` while the module uses sample data.
+300 ms after the last change it reloads the module exactly as Reload does, approvals included, and
+the Event log says "\<id\>: Reloaded after its files changed." A burst of writes from one build
+reloads once, and a change that lands while a reload runs brings one more reload after it, so the
+module always ends up on the newest files. Only those names directly in the folder count, so other
+files and subfolders change nothing. The watch follows the list, so a Load, a Remove or Developer
+mode going off changes what's watched, and an installed module is never watched.
+
+## Use sample data
+
+A dev module's row has "Use sample data" at the top of its open part, with the hint "Answers this
+module's calls from sample-data.json in its folder, so it never reaches your real data." so an
+author can see the module with data of their choosing. The switch is saved with the module in
+`dev-modules.json` and survives a Reload, and switching it either way asks nothing and starts an
+open module afresh. While it's on:
+
+- The calls that read your data answer from `sample-data.json` in the module's folder, which is read
+  again at every start: `sessions.list`, `usage.get`, `serviceStatus.get` and `llm.job`, which gets
+  the file's text or JSON answer. A call the file has no answer for gets `no-sample-data`.
+- Storage starts from the file's `storage` and lives in memory for that run, with the real caps, so
+  nothing reaches the disk.
+- `notify` and `discuss.request` only write to the Event log, "Sample data: a notification,
+  \<title\>" and "Sample data: a Discuss request, \<title\>" with the module's id in front, and a
+  second Discuss request within 5 seconds gets `discuss-too-soon`. The DiscussButton is off.
+- A permission the manifest asks for counts as allowed whatever you allowed, since nothing real can
+  be reached, and a call the manifest doesn't ask for is refused `not-allowed` as usual. A Reload
+  still asks for new permissions, as they count again once the switch is off.
+- The title bar shows "Sample data" in place of "Dev".
+
+The file looks like this, with every key optional apart from `version`:
+
+```json
+{"version": 1,
+ "storage": {"count": 3},
+ "calls": {"sessions.list": [{"branch": null, "folder": "/tmp/x", "name": "One", "state": "idle"}],
+           "usage.get": null,
+           "serviceStatus.get": [],
+           "llm.job": {"text": "A sample answer.", "json": {"items": [1, 2]}}}}
+```
+
+Each answer has exactly the keys the real call gives (see "Calls"), storage keys are ones
+`storage.set` takes and the values fit its cap, and the file is at most 1 MiB, nests no more than 16
+deep and can't be a link. The demo module's `demo-sample-data.json` in
+`tools/module-host-check/module` has an answer for every call. A file Bifrost won't use stops the
+module with "This module's sample data couldn't be read, so it didn't start." and Reload, and the
+row says why:
+
+| Refused | Text |
+| --- | --- |
+| No file, a link or not a plain file | This module's folder has no sample-data.json. |
+| Not JSON, too deep or too big | sample-data.json isn't valid JSON. |
+| A key Bifrost doesn't know | sample-data.json has a key Bifrost doesn't know: \<key\> |
+| A version other than 1, or an answer or storage of the wrong shape | sample-data.json has an answer that isn't the shape the real call gives: \<key\> |
 
 ## A module's panels
 
 A module draws each panel its manifest names as a `Panel` node under the root of its tree, and the
 panel `module:<module id>:<panel id>` shows that node's blocks in one scrolling column, in Bifrost's
-font and colours at the Interface scale. Open in Settings > Modules opens every panel of the module.
+font and colours at the Interface scale. Open in Settings > Modules opens every panel of the module,
+and each panel also has its own side bar button with its icon (`docs/behaviour/windows.md`). In the
+Fixed layout a module's panel opens as a tab in the middle.
 
-- A loaded module's panel takes its title from the manifest and shows its tier ("Standard") and a
-  "Dev" badge after it. A panel of a module that isn't loaded is called "Module" and has no
-  badge, as nothing says what it was (`docs/behaviour/windows.md`).
+- A module's panel takes its title from the manifest and shows its tier ("Standard") as a badge
+  after it. A dev module adds a "Dev" badge, or "Sample data" while it uses sample data. A panel of
+  a module that's on neither list is called "Module" and has no badge, as nothing says what it was
+  (`docs/behaviour/windows.md`).
 - The title bar has a Refresh button for the module. It makes the module read its data again, as
   it hears a `refresh` signal while it runs, and it lets the module's waiting jobs start. While
-  jobs are waiting it reads "Refresh · 2 waiting" in the strong text colour. A bar too narrow for it
-  has Refresh in the Panel menu instead (`docs/behaviour/menu.md`).
+  jobs are waiting it reads "Refresh · 2 waiting" in the strong text colour. While an update waits,
+  Update comes before it, in the strong style, and runs the update (see "Updates"). A bar too narrow
+  for both puts Update in the Panel menu first, then Refresh (`docs/behaviour/menu.md`).
 - The module starts with its first open panel and stops when its last one closes. It keeps running
   while any of its panels is open, whether that panel shows, sits in a minimised frame or waits in
   a back tab of a stack, but it only sends its screen to Bifrost while at least one of them shows,
@@ -182,14 +518,32 @@ font and colours at the Interface scale. Open in Settings > Modules opens every 
   they came in, which is about 20 MB once they're read. Past that Heimdall drops them and the
   panels draw the module again from its own copy of the tree on the next frame, so Bifrost's
   memory doesn't grow while nothing is drawn.
-- Each start reads `module.js` again and only runs it when it still matches the hash Load or Reload
-  recorded, so code that's been rebuilt since never runs unseen. The host gets the code once, with
-  your locale and time zone, as it has neither of its own.
+- Each start of a dev module reads `module.js` again and only runs it when it still matches the
+  hash Load or Reload recorded, so code that's been rebuilt since never runs unseen. An installed
+  module's start checks both files against its record ("An installed module's files"). The host
+  gets the code once, with your locale and time zone, as it has neither of its own.
 - A new host has 5 s to say hello, and its hello carries the result of its sandbox self-test. If
   any descriptor besides its three pipes was open, or a file read, a network connection or a process
   start got through, the module never runs.
 - The panel's host never takes the keyboard focus itself, and a block that does, such as a text
   field, sits in Bifrost's control zone like any other panel's field (`docs/behaviour/keys.md`).
+
+### Signals
+
+A module hears three signals on protocol 2's signal line, each as `{"name": …, "type": "signal",
+"value": …}`, which the host hands to `__bifrostOnSignal`:
+
+- `refresh`, with no value, when you press Refresh.
+- `panels`, the ids of its open panels in the manifest's order, such as `["main","detail"]`,
+  straight after the code line and again whenever the set changes, so a module can skip work for a
+  panel nobody has open. A minimised panel, or one in a back tab, counts as open. A list that a
+  full outbox turns away isn't lost, as the newest one goes ahead of the next line.
+- `focus`, the id of its panel that has the keyboard focus, such as `"main"`, whenever a frame of
+  it is focused, its tab comes to the front of a stack or of the Fixed layout's middle, or the
+  window becomes key with it focused, and at the start of a run, straight after `panels`, when one
+  of its panels is focused already. The same panel twice sends once, a module that shows a notice
+  hears nothing, and while the window isn't key a change waits until it is, so a module in the
+  background never thinks it has your attention.
 
 ### Events and text fields
 
@@ -231,11 +585,13 @@ there.
 | This module stopped unexpectedly. | The host crashed, ended by itself or broke the protocol | Reload |
 | This module was stopped because it used too much memory. | The host's footprint went over 256 MB | Reload |
 | This module stopped responding, so Bifrost stopped it. | Five pings in a row got no answer | Reload |
-| This module's code has changed since it was loaded. | `module.js` doesn't match the hash Load or Reload recorded | Reload |
+| This module's code has changed since it was loaded. | A dev module's `module.js` doesn't match the hash Load or Reload recorded | Reload |
+| This module's files changed on disk after you installed it, so Bifrost won't run them. Remove it and install it again. | An installed module's files don't match its record, or its version folder or a file in it has gone | None |
+| This module's sample data couldn't be read, so it didn't start. | A dev module in sample mode has a `sample-data.json` Bifrost won't use | Reload |
 | This module couldn't start. | The folder couldn't be read, the host didn't start or gave no hello in time, its hello was wrong, its JavaScript engine didn't start, or the code was too big to send | Reload |
 | Bifrost couldn't start this module safely, so it didn't run it. | The host's sandbox didn't turn on, or its self-test found a way out | Reload |
-| This module isn't loaded. Load it again from Settings > Modules. | A panel restored from a saved layout whose module isn't in the list, or with Developer mode off | None |
-| Bifrost couldn't find this module's folder. | A start or a Reload found the folder gone | Reload |
+| This module isn't installed or loaded. Add it again from Settings > Modules. | A panel restored from a saved layout whose module is on neither list, or a dev module's panel with Developer mode off | None |
+| Bifrost couldn't find this module's folder. | A start or a Reload found a dev module's folder gone | Reload |
 
 A pause always means a fresh host, because a module whose batch was refused no longer agrees with
 Heimdall's copy of its tree, so every later batch would be refused too. Resume starts that fresh
@@ -271,8 +627,14 @@ when the strings in the module's tree add up to more than 400,000 units, and `sc
 second backlog overflow comes within 5 seconds of the first. A crash, a memory kill and a hang have
 no code to add, so they show only their notice, and a crash's stderr goes to the log as above.
 
+Installs and updates write their own lines, with the module's id in front like the rest: "Installed
+\<version\> from \<source\>.", "Updated from \<old\> to \<new\>." and "Went back to \<version\>." A
+dev module adds "Reloaded after its files changed." and, in sample mode, its two "Sample data:"
+lines. The one line with no id is "Couldn't check for updates: \<reason\>", as a round of checks
+writes it once for every module that met the reason.
+
 Bifrost kills every module host as it quits, once its last saves are done (2 s at most), so no
-module process outlives it.
+module process outlives it, and the update checks stop with it.
 
 ## Permissions and the approval
 
@@ -293,23 +655,26 @@ Standard for now, and the title bar, the approval and Settings show a module's t
 
 A grant only counts while the manifest asks for it, you allowed it and you haven't turned it off,
 and `llm-jobs-auto` also needs `llm-jobs`. Allow gives everything the manifest asks for apart from
-what you turned off, and a permission you turned off stays off through Reloads. A grant the
-manifest drops goes, so a later version that wants it back asks again.
+what you turned off, and a permission you turned off stays off through Reloads and updates. A grant
+the manifest drops goes, so a later version that wants it back asks again.
 
 The approval is the first thing in Heimdall's panel, which opens by itself (`HeimdallPanels` and
-`ApprovalView`). It reads "Allow \<name\>?" with the module's id and folder under it, the tier
-badge, the permissions it asks for each with the author's reason in quotes, and under `llm-jobs`
-the cap and model its jobs would run with, such as "Up to 20 jobs a day, with Haiku." (a draft
-text, with the standard cap and "the default model" for what the manifest leaves out), then the
-list headed "What a module can never do": access secrets, use the network or read files on this
+`ApprovalView`). For a Load it reads "Allow \<name\>?" with the module's id and source under it,
+the tier badge, the permissions it asks for each with the author's reason in quotes, and under
+`llm-jobs` the cap and model its jobs would run with, such as "Up to 20 jobs a day, with Haiku."
+(with the standard cap and "the default model" for what the manifest leaves out), then
+the list headed "What a module can never do": access secrets, use the network or read files on this
 Mac, start, read, type into or change a session, change Bifrost's settings, skills, hooks or repo
-trust, and give itself additional permissions. The buttons are Allow and Don't allow. The intro
+trust, and give itself additional permissions. The buttons are Allow and Don't allow. An install
+and an update have their own heading and buttons ("Installing a module" and "Updates"). The intro
 line depends on why it shows:
 
 | When | Intro | Marked "New" |
 | --- | --- | --- |
 | Load | It asks for these permissions. You can remove any of them later in Settings > Modules. | Nothing, as it's all new |
-| Reload that asks for more | \<name\> now asks for more. The new permissions are marked. | The new ones, listed first |
+| Install | Version \<version\> from \<source\>. It asks for these permissions, and you can remove any of them later in Settings > Modules. (or "It asks for no permissions.") | Nothing, as it's all new |
+| Reload, or going back, that asks for more | \<name\> now asks for more. The new permissions are marked. | The new ones, listed first |
+| Update | You're on \<current\>. Here's what the release says is new: (then the notes, and "It asks for nothing new." or the line above) | The new ones, listed first |
 | You turn a permission back on in Settings | You turned the marked permission back on in Settings, so it needs your Allow again. | That permission |
 
 One approval shows at a time and the rest queue in order. Closing Heimdall's panel answers every
@@ -376,6 +741,7 @@ A call Heimdall turns down gets one of these codes (`CallRefusal`), which an aut
 | `job-not-json` | This module job's answer wasn't one JSON value. |
 | `discuss-open` | Bifrost is already showing a request, so wait until it's closed. |
 | `discuss-too-soon` | Wait a moment before you ask again. |
+| `no-sample-data` | sample-data.json has no answer for this call. |
 | `not-available-yet` | Only a build with no call services gives this one, which no Bifrost Dev with a host does. |
 
 The host's own refusals, `too-many-calls`, `call-too-large`, `bad-call` and `bad-answer`, stay as
@@ -383,14 +749,14 @@ they were, and Heimdall never hears of them.
 
 ### Storage
 
-Each module has a small store of its own, which survives a Reload and a restart and goes when the
-module's removed. Keys are 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, the encoded values
-add up to at most 1 MiB, and a change waits a second for each 64 KiB the values take, from one
-second up to 16, before it reaches the disk, so a burst of sets writes once with the newest values
-and a module that keeps setting a big value can't have its file rewritten every second. The wait
-goes by the size the write takes, so values that grow while it runs make it wait longer. The file is
-compact JSON, so the cap counts exactly the bytes on disk (`docs/behaviour/stores.md`). A set that
-would go over the cap is refused with `storage-full` and changes nothing.
+Each module has a small store of its own, which survives a Reload, an update and a restart and goes
+when the module's removed. Keys are 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, the
+encoded values add up to at most 1 MiB, and a change waits a second for each 64 KiB the values take,
+from one second up to 16, before it reaches the disk, so a burst of sets writes once with the newest
+values and a module that keeps setting a big value can't have its file rewritten every second. The
+wait goes by the size the write takes, so values that grow while it runs make it wait longer. The
+file is compact JSON, so the cap counts exactly the bytes on disk (`docs/behaviour/stores.md`). A
+set that would go over the cap is refused with `storage-full` and changes nothing.
 
 ### Module jobs
 
@@ -422,11 +788,11 @@ without a fenced block around it, is `job-not-json`.
   before and after every run, and all of them are emptied when Bifrost starts and when a module is
   removed.
 - **When it stops.** A job ends when its module's last panel closes (user decision, 2026-12-01),
-  when the module's removed, when Developer mode goes off and when Bifrost quits, and the CLI
-  process goes with it, so none is left behind. A job that fails writes "A module job failed:
-  \<detail\>." to the Event log, with the first line of what went wrong, masked and cut short, for
-  example "the job stopped with code 1." or "the job's answer couldn't be read.". The module only
-  gets `job-failed`.
+  when the module's removed, when Developer mode goes off for a dev module and when Bifrost quits,
+  and the CLI process goes with it, so none is left behind. A job that fails writes "A module job
+  failed: \<detail\>." to the Event log, with the first line of what went wrong, masked and cut
+  short, for example "the job stopped with code 1." or "the job's answer couldn't be read.". The
+  module only gets `job-failed`.
 - A job's model is the one you picked in Settings, then the manifest's suggestion as you last
   allowed it, then the Claude Code CLI's own default.
 
@@ -441,11 +807,12 @@ a title and up to eight cards, each with a label and a text the module wrote. Th
   each card with a Copy button that reads Copied once pressed, then your prompt, which always
   starts empty and is the only thing sent to the session, and the folder.
 - Start session stays off until there's a prompt and a folder. Choose… picks the folder, and one
-  that holds module data (`Modules/`, the module job folders and anything inside them) is refused
-  with "Bifrost can't start a session in this folder because it contains module data. Choose
-  another folder." So is each loaded module's own folder and anything inside it, as its author
-  wrote it and a `CLAUDE.md`, settings or a hook there would steer the session. The check goes by
-  the device and inode of each folder, so a link or a path through `..` can't get round it.
+  that holds module data (`Modules/`, which holds every installed module's files, the module job
+  folders and anything inside them) is refused with "Bifrost can't start a session in this folder
+  because it contains module data. Choose another folder." So is each dev module's own folder, each
+  folder a module was installed from, and anything inside them, whatever Developer mode is, as the
+  author wrote them and a `CLAUDE.md`, settings or a hook there would steer the session. The check
+  goes by the device and inode of each folder, so a link or a path through `..` can't get round it.
 - The session starts with the default model and no permission mode, named "\<module name\>: " and
   the start of your prompt, and its chat opens as a New session's does. Bifrost remembers the ids
   of the sessions started this way, the newest 1,000 of them, which is 500 starts as each records
@@ -458,15 +825,15 @@ a title and up to eight cards, each with a label and a text the module wrote. Th
   the wait, to 10 seconds, 20 and so on up to 5 minutes, so a module can't keep putting the same
   request back in front of you. Starting a session from one of its requests takes it back to 5
   seconds. A press of a DiscussButton skips the wait, as it's you asking.
-- Turning off `discuss`, removing the module or turning off Developer mode takes its request off
-  the panel without counting as a cancel.
+- Turning off `discuss`, removing the module or turning off Developer mode for a dev module takes
+  its request off the panel without counting as a cancel.
 
 The `DiscussButton` block takes `title` (1 to 80 characters on one line), `cards`, `label` and
 `disabled`. It draws as a dialog button with a message icon that the module can't change and the
 label, or "Discuss" when it gives none. A press builds the request from the block's own `title`
 and `cards` and hands it straight to Heimdall, so the module never hears of it and can't fake one.
-The button is off while the module shows a notice, after `discuss` is turned off and while the
-module sets `disabled`.
+The button is off while the module shows a notice, after `discuss` is turned off, in sample mode
+and while the module sets `disabled`.
 
 ### Heimdall's panel
 
@@ -474,10 +841,11 @@ Heimdall's panel (`heimdall` in the layout) holds one item at a time, an approva
 request, and says "Nothing's waiting for you here." when you open it with nothing queued. It opens
 by itself when something needs you and closes again once the last item has been answered. Everything
 a module wrote in it is clipped to its own frame, so combining marks can't paint over the lines
-around it, and the module's id and folder sit under each heading so a module can't pass itself off
-as another or as Bifrost. Its frame has a purple top line and a purple border whenever it's the
-active tab, and a purple glow instead of the cyan one only while it's on top
-(`docs/behaviour/windows.md`).
+around it, and the module's id and source, as "\<id\> · \<source\>", sit under each heading, so a
+module can't pass itself off as another or as Bifrost. The source is a dev module's folder, a
+folder install's folder or `github.com/owner/name`, with your home folder as `~`. Its frame has a
+purple top line and a purple border whenever it's the active tab, and a purple glow instead of the
+cyan one only while it's on top (`docs/behaviour/windows.md`).
 
 ## Caps
 
@@ -527,6 +895,21 @@ marks.
 | Batches waiting for a frame | 2 MiB of the lines they came in (about 20 MB read), past which they're dropped and the panels draw again from a snapshot |
 | `bifrost-module.json` | 1 MiB |
 
+Installs, updates and the author's tools have caps of their own (`InstallLimits.standard`):
+
+| Cap | Value |
+| --- | --- |
+| A release's answer from GitHub | 1 MiB, nesting 16, checked on the raw bytes first |
+| A tag's answer | 64 KiB |
+| Release notes shown | 4,000 units after cleaning, cut at a whole character |
+| One request to GitHub, over HTTPS or `gh` | 30 s |
+| Redirects of a download | 3, over HTTPS, to the four GitHub hosts above |
+| Approved tags kept for each module | The newest 100 |
+| Versions kept for each module | The installed one and the one before |
+| Update checks | 60 s after the window first shows and `installed.json` has opened, then every 24 hours, and on Check for updates |
+| A dev reload after a change | 300 ms after the last change (`ModuleLimits.reloadDebounce`) |
+| `sample-data.json` | 1 MiB, nesting 16, no link |
+
 A module that goes over a tree or batch cap is paused, as is one that sends a line over 1 MiB, one
 nested too deeply or one that isn't JSON. A line the host won't take ends the host instead, which
 shows as a crash, though Heimdall checks its own lines against the host's caps first so that only a
@@ -553,3 +936,18 @@ These are known and left as they are for now.
 - Discuss refuses a module's own folder and anything inside it, but not a folder above it. A
   session started above a module's folder can read that module's `CLAUDE.md` if it works on files
   there, as it would in any folder you pick.
+- A renamed GitHub repo answers its old name with a redirect, which Bifrost's plain HTTPS reads
+  refuse, so an install or a check of a module whose repo was renamed says "GitHub sent an answer
+  Bifrost couldn't read, so try again later." and doesn't try `gh`, though `gh` would follow it.
+  Installing from the new name works.
+- A release uploaded before June 2025 has no checksums, so Bifrost refuses it by design until its
+  files are uploaded again.
+- Bifrost makes the `Modules` folder in the support folder 0700 the way every store's folder is,
+  without refusing a link in its place, so a link there would be followed. Everything below it,
+  `installed` and each module's folders and files, is opened without following links. Only a
+  program already running as you could put a link there, and that program could change the files
+  anyway.
+- A module panel that's a tab in Fixed and is also held by a frame of the hidden panel layout keeps
+  its ended session counted as open after the hub closes it, until you leave Fixed. Turning
+  Developer mode back on in Fixed then starts that dev module with no panel showing until you
+  switch back to Panels.

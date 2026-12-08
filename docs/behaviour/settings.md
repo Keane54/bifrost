@@ -56,7 +56,7 @@ Settings has nine sections, shown as tabs in this order:
 | Daily update | The daily update reminder and the drafts Claude writes for each channel |
 | Live details | The Claude Code plugin that sends Bifrost its live session details |
 | Skills | The Bifrost skills plugin |
-| Modules | Developer mode, which loads a module from a folder while you build it (Bifrost Dev only) |
+| Modules | Installing and updating modules, and Developer mode, which loads one from a folder while you build it (Bifrost Dev only) |
 | Updates | Automatic updates of Bifrost |
 
 Modules only has something to show in Bifrost Dev once its module host has been built. A Bifrost
@@ -140,9 +140,9 @@ Each section offers the search a set of rows, and each row has a text:
 - A Keys row is found by the name of its action, such as "Take control", or by its key.
 - Live details and Skills are each one row made of their words: the title, the state line, the
   button labels and, for Skills, the name of each skill. So "hand-over" finds the Skills section.
-- Modules has one row, Developer mode, found by its label, and only in a build with the module
-  host. The Load button and the list of modules under it aren't searched, but they come with the
-  row while Developer mode is on.
+- Modules has two rows, Installed modules and Developer mode, each found by its label, and only in
+  a build with the module host. The buttons and the lists of modules under them aren't searched,
+  but they come with their row, the dev modules only while Developer mode is on.
 
 A section with no rows isn't searched at all. That's how a section that still shows the later-build
 text stays out of the results, even when you type its title, and it's also true of Live details
@@ -372,9 +372,10 @@ Save never keeps Settings open with no error in sight. The full rules, with each
 ## Settings > Modules
 
 A module is an add-on panel that someone writes in JavaScript, and Bifrost runs each one in its own
-sandboxed process, the module host, while one of its panels is open. For now you can only load a
-module from a folder on your own Mac while you build it, and only in Bifrost Dev, so the whole
-section hangs off one switch that's off by default.
+sandboxed process, the module host, while one of its panels is open. The section has two parts:
+the modules you've installed from a GitHub release or a folder, which run whenever there's a host,
+and Developer mode, which loads a module from a folder on your own Mac while you build it and is off
+by default. Both only work in Bifrost Dev for now.
 
 The section only shows in a build that has the module host. `scripts/build-module-host.sh` builds
 it into `.build/module-host/bifrost-module-host` and signs it ad hoc, and Bifrost Dev finds it
@@ -382,10 +383,68 @@ through the `BifrostModuleHost` key of `Config/Debug-Info.plist`, as long as tha
 path to a file it can run, not a link (`ModuleHostPath`). The Release app has no such key, so the
 tab shows the later text. A Bifrost Dev whose host hasn't been built yet shows "This build has no
 module host. Run scripts/build-module-host.sh, then open Bifrost Dev again." instead. In both the
-search leaves the section out, and Bifrost never opens or creates the list of modules described
-below.
+search leaves the section out, and Bifrost never opens or creates the files described below.
 
-With the host there, the section is one row:
+### Installed modules
+
+With the host there, the installed modules come first, whether Developer mode is on or off (user
+decision, 2026-12-07):
+
+- **Installed modules** is the heading, in the strong label's look, with the hint "Each module runs
+  in its own sandbox and only gets what you allow." Under it sit Install from GitHub…, Install from
+  folder… and Check for updates.
+- Install from GitHub… opens the install dialog, which asks for the repository and gets the latest
+  release ready, and Install from folder… opens the system's folder picker as a sheet, with "Choose
+  the folder that holds bifrost-module.json and module.js. Bifrost installs its own copy of both."
+  and Install as its button. Either way Heimdall's panel then asks, and nothing is installed until
+  you say Install (`docs/behaviour/modules.md`, "Installing a module"). Both buttons are off while
+  an install runs. A refused install shows its reason under the buttons, in the error line's look
+  with a close button, such as "A module with the id notes is already installed." The reason goes
+  when you close it, when a later install works or when Settings closes, and a cancelled picker or
+  dialog leaves it where it is.
+- Check for updates checks every installed module, one after another, and it's off until every
+  check has ended. Bifrost also checks by itself a minute after it starts and then every day. A
+  source a check couldn't read goes to the Event log as "Couldn't check for updates: \<reason\>",
+  once for each reason and with no module id, as it covers every module that met it, where an
+  install, an update or a going back logs its own line with the module's id in front.
+- Under the buttons comes "No modules installed yet.", or one row for each installed module in the
+  order they were installed. A row shows the module's name with its id and tier badge beside it,
+  then "1.2.0 · owner/name", its version and where it came from: the repo, or the folder with your
+  home folder shown as `~` and without any character that could change how the row reads.
+- Under that the row says where the module stands with its updates: "Checking for updates…" while
+  a check runs, "Up to date." once one finds nothing newer, or, after you said Not now to a version
+  that asks for more, "1.3.0 asks for 1 more permission. 1.2.0 will remain active until you
+  approve." (or "asks for 2 more permissions") in the warning colour. A module has no such line
+  before the first check after a start.
+- The buttons on the right are Open, which opens every panel of the module, then "Update to 1.3.0…"
+  while a newer version is on offer, or Review… in its place for a version that asks for more, then
+  "Go back to 1.2.0" while the version before is older than the installed one, then Remove. Update
+  to…, Review… and Go back are off while that module's install, update or going back runs, and
+  Remove stays on.
+- Why an update, a check or a going back didn't go ahead shows under the row with a close button,
+  whether you pressed Update here or in the module's title bar, and so does a release the check
+  won't use, such as one whose tag moved. When an update or a check failed only because GitHub
+  couldn't be reached, was limiting requests or sent an answer Bifrost couldn't read, or the files
+  or record couldn't be saved, Update to… or Review… stays beside the reason so you can try again.
+  Any other reason, such as missing checksums, a manifest with no codeSha256 or a repo that's gone,
+  would fail the same way on every press, so it takes Update to… away until a check offers the
+  version again. A press while the module's install, update or going back is still running says
+  "Bifrost is already working on this module, try again when it's done.", and a Go back to an
+  older copy whose files don't match says "The older copy of this module is corrupted, so Bifrost
+  can't go back to it." and leaves the module running. Why the module can't run, such as "This
+  module's files changed on disk after you installed it, so Bifrost won't run them. Remove it and
+  install it again.", shows with no close
+  button and stays until an update or a going back puts the module on other files, or it's
+  removed.
+- A module that asks for permissions or module jobs has an arrow at the left of its row, which
+  opens the same Permissions and Module jobs groups a dev module's row has (below). An installed
+  module has no sample data switch.
+- Remove takes the module off the list, closes its panels and forgets everything Bifrost kept for
+  it, its version folders included. Installing it again asks for everything.
+
+### Developer mode
+
+Developer mode comes after the installed modules:
 
 - **Developer mode** is the usual check box, with the hint "Load a module from a folder on this
   Mac while you build it. Turning this off stops those modules and unloads them." It saves straight
@@ -410,9 +469,13 @@ With the host there, the section is one row:
   when the list opens, so a folder that moves while Bifrost runs shows on its row without a start.
   The folder text drops any character that could change how the row reads, such as a bidi
   control.
-- A row also shows the module's tier badge, "Standard", after its id. A module that asks for
-  permissions has an arrow at the left of its row, which opens it. A module that asks for nothing
-  has no arrow, as it has nothing to open.
+- A row also shows the module's tier badge, "Standard", after its id, and an arrow at its left,
+  which opens it.
+- An open row starts with "Use sample data", with the hint "Answers this module's calls from
+  sample-data.json in its folder, so it never reaches your real data." Switching it either way
+  asks nothing and starts an open module afresh (`docs/behaviour/modules.md`, "Use sample data").
+  While it's on, the row's problem, such as "This module's folder has no sample-data.json.", shows
+  under the switch in an open row and under the folder in a closed one.
 - An open row has a Permissions group with one switch for each permission the module asks for,
   each with Bifrost's title for it and the author's reason under it. A switch reads On only while
   the grant counts. Turning one off works at once, and the module's next call to it is refused with
@@ -432,18 +495,23 @@ With the host there, the section is one row:
 
 Turning Developer mode off stops every module that was loaded from a folder and closes its panels,
 but Bifrost keeps the list of folders, so they come back when you turn it on again (user decision,
-2026-11-30). The list lives in `Modules/dev-modules.json` in the support folder.
+2026-11-30). Installed modules carry on as they were. The list lives in `Modules/dev-modules.json`
+in the support folder, and the installed modules in `Modules/installed.json`
+(`docs/behaviour/stores.md`).
+
+### How the section is wired
 
 Settings knows nothing about how modules run. The shell makes Heimdall's module hub with the window
 and hands the section its links (`ModulesLinks`, built by `Shell.moduleLinks`): whether there's a
-host, the rows with their permissions and job settings, the folder picker and the load, Open,
-Reload and Remove, the switches, and the folder check. The
+host, the installed rows with their update states and the dev rows, each with their permissions and
+job settings, the folder pickers, the install dialog, Install, Load, Open, Update, Go back, Reload
+and Remove, Check for updates, the sample data and permission switches, and the folder check. The
 shell also gives the hub Developer mode each time the settings change, and until the first time it
-does, a module panel restored at launch shows no notice, so it never says "isn't loaded" for a
-moment while the settings open. If Bifrost stops first, the hub counts Developer mode as off. A
-quit waits for the last save of the list along with the other stores, then kills every module
-host. Each line a module or its host logs reaches the Event log with the module's id in front,
-such as `ideas: ...`.
+does, a dev module's panel restored at launch shows no notice, so it never says "isn't installed or
+loaded" for a moment while the settings open. If Bifrost stops first, the hub counts Developer mode
+as off. A quit stops the update checks, waits for the last save of both lists along with the other
+stores, then kills every module host. Each line a module or its host logs reaches the Event log
+with the module's id in front, such as `ideas: ...`.
 
-What Load checks in a folder, how a module's panels run and what they say when something goes
-wrong are in `docs/behaviour/modules.md`.
+What the two files have to hold, how installs, updates and loads check them, how a module's panels
+run and what they say when something goes wrong are in `docs/behaviour/modules.md`.

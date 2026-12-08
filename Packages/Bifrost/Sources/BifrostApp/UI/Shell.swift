@@ -112,16 +112,25 @@ import Heimdall
 // sessions continue. A closed window has no chats. A reopen makes them again.
 //
 // Modules: the shell makes Heimdall's module hub with the window, so a saved layout's module panel
-// gets its body at the start. The hub runs a module loaded from a folder only in a build with the
-// module host (Start.moduleHost, which only Bifrost Dev has) and only while Developer mode is on,
-// which apply(_:) hands it on each change of the settings, and which it hears is off if the
-// services stop before the settings open. Settings > Modules reaches the hub
-// through its links (moduleLinks()), Load from folder… asks for the folder with the system's
-// picker on the window, and the hosts' log lines reach the Event log in order. A build with the
-// host also gets Heimdall's core, which answers the modules' calls through the shell's links
-// (ShellHeimdall.swift), and Heimdall's own panel, where the user allows what a module asks for
-// and starts the sessions it suggests. detach() kills every host and ends every module job, so
-// closing the shell never leaves a module process behind.
+// gets its body at the start. The hub runs modules only in a build with the module host
+// (Start.moduleHost, which only Bifrost Dev has): installed modules whatever Developer mode is,
+// and a module loaded from a folder only while Developer mode is on, which apply(_:) hands it on
+// each change of the settings, and which it hears is off if the services stop before the settings
+// open. A build with the host also gets Heimdall's core, which answers the modules' calls through
+// the shell's links (ShellHeimdall.swift), Heimdall's own panel, where the user allows what a
+// module asks for and starts the sessions it suggests, the installed modules with their installer
+// and its code host, and a watcher that reloads a dev module when its files change
+// (ShellModuleParts). A build with no host makes none of these and never makes the Modules folder.
+// The installed modules start checking for updates once the window shows.
+//
+// Settings > Modules reaches the hub through its links (moduleLinks()). Load from folder… and
+// Install from folder… ask for the folder with the system's picker on the window, Install from
+// GitHub… opens the install dialog, and an install's refusal comes back to the line under the
+// buttons. The side bar has a button for each module panel from the hub's list, the hub hears
+// which panel has the focus (the focused frame's active panel, or the front tab in Fixed) and
+// whether the window is key, and the hosts' log lines reach the Event log in order. A quit stops
+// the update checks with the modules, and detach() kills every host and ends every module job,
+// so closing the shell never leaves a module process behind.
 //
 // Dictation: the chats share the dictation service of the services. The dictation key is the key of
 // the settings (Off gives none). Each chat that listens gives its voice level to the canvas, which
@@ -229,8 +238,15 @@ public final class Shell {
     let performance: PerformanceParts
     // The release notes dialog and What's new at the start.
     let releaseNotes: ReleaseNotesHost
-    // The modules loaded from a folder in Developer mode, and the bodies of their panels.
+    // The installed modules and the ones loaded from a folder in Developer mode, and the bodies
+    // of their panels.
     let modules: ModuleHub
+    // The installed modules' record, installs, updates and checks, only in a build with the host.
+    let installed: InstalledModules?
+    // Picks a folder for Load from folder… and Install from folder… with the message and button
+    // it's given, or nil for the system's picker on the window. A test sets it, as nothing can
+    // answer that picker.
+    var pickFolder: (@MainActor (_ message: String, _ button: String) async -> URL?)?
     // Heimdall's own panel, and what its core reaches in the app (ShellHeimdall.swift). Only a
     // build with the module host has the panel.
     let heimdall: HeimdallPanels?
@@ -299,10 +315,21 @@ public final class Shell {
     #endif
 
     // menu runs an action of the menu (the key of toggle-fullscreen).
-    public init(
+    public convenience init(
         start: Start, services: AppServices, uiStore: UIStateStore,
         windowStore: WindowStateStore, keys: KeyMap, updater: UpdaterHooks = .none,
         menu: @escaping (MenuItemModel.Action) -> Void
+    ) {
+        self.init(
+            start: start, services: services, uiStore: uiStore, windowStore: windowStore,
+            keys: keys, updater: updater, moduleParts: .system, menu: menu)
+    }
+
+    // The same, with what a build with the module host makes for installed and dev modules.
+    package init(
+        start: Start, services: AppServices, uiStore: UIStateStore,
+        windowStore: WindowStateStore, keys: KeyMap, updater: UpdaterHooks = .none,
+        moduleParts: ShellModuleParts, menu: @escaping (MenuItemModel.Action) -> Void
     ) {
         self.services = services
         self.updater = updater
@@ -432,6 +459,18 @@ public final class Shell {
                     support: services.supportFolder, temporary: start.temporaryFolder),
                 links: heimdallLinks, clock: services.clock, log: { moduleLog.yield($0) })
         }
+        // The installed modules, with their installer and its code host, and the watcher of the
+        // dev modules' folders come with the core, so a build with no host makes none of them.
+        let installed = core.map { core in
+            InstalledModules(
+                support: services.supportFolder,
+                installer: ModuleInstaller(
+                    host: moduleParts.codeHost(services), limits: .standard,
+                    moduleLimits: .standard),
+                core: core, limits: .standard, clock: services.clock,
+                log: { moduleLog.yield($0) })
+        }
+        self.installed = installed
         let modules = ModuleHub(
             config: ModuleHubConfig(
                 hostPath: start.moduleHost, storeFolder: services.supportFolder),
@@ -441,7 +480,7 @@ public final class Shell {
             open: { [layout] in layout.apply(.open($0)) },
             close: { [layout] in layout.apply(.close($0)) }, clock: services.clock,
             ticker: DisplayLinkTicker(window: { shellWindow }), log: { moduleLog.yield($0) },
-            core: core)
+            core: core, installed: installed, watcher: core.map { _ in moduleParts.watcher() })
         self.modules = modules
         let style = { @MainActor in
             PanelStyle(metrics: metrics(), transparency: look.panelTransparency)
@@ -493,6 +532,9 @@ public final class Shell {
                     nil
                 }
             })
+        // A button for each module panel. The hub's list is observed, so the buttons follow each
+        // install, Load, Remove and Developer mode change.
+        sideBar.modulePanels = { [modules] in Self.sideBarPanels(modules.modules) }
         // The frame of a chat that listens shows the green look with its voice level.
         chats.onDictationLook = { [weak canvas] in canvas?.setDictation($0, level: $1) }
         // Fixed's sessions column and chat header read the runner through the side bar, which
@@ -637,13 +679,20 @@ public final class Shell {
 
     // Show the window: at the start, at a reopen and at a click on a notification. A reopen makes
     // the chats again. A session of a click that waits for the window opens now, and a Usage HUD
-    // that shows asks for a poll.
+    // that shows asks for a poll. The first show starts the installed modules' update checks, a
+    // minute after installed.json opens and then daily (R38), and a later show changes nothing.
+    // The module hub takes the window as key until it hears otherwise, and a window that shows
+    // without becoming key, such as at a start at login while the user's in another app, never
+    // sends a key change, so the hub hears the real state here and no module hears focus before
+    // the window has it. A headless window stays key.
     public func show() {
         windowOpen = true
         window.show()
+        modules.windowKey(headless || window.window.isKeyWindow)
         syncChats()
         alerts.windowShown()
         usageHUD.windowShown()
+        installed?.startChecking()
     }
 
     // The service of dictation, for the test port.
@@ -662,15 +711,17 @@ public final class Shell {
 
     // A quit: the normal bounds of an open window, the layout save, the close of the Reviews
     // store with its last saves, the close of the Daily update store with its last save, a
-    // settings write in flight, the last save of the modules loaded from a folder and the save
-    // of the notified periods, for 2 s at most together (QuitWait). Then done runs. detach()
-    // comes after done. The closes of Reviews and of the Daily update start at once, so a slow
-    // step before them cannot use their time. The edit of the settings by Reviews comes before
-    // the wait for the settings writes. The save of the periods is the last one when the other
-    // waits end, so a change during those waits is in it too. The modules stop first, hosts and
-    // jobs alike, so nothing a module does after the waits start is left out of the last saves.
+    // settings write in flight, the last saves of the modules (dev-modules.json, installed.json
+    // with any Remove still under way, and Heimdall's records) and the save of the notified
+    // periods, for 2 s at most together (QuitWait). Then done runs. detach() comes after done.
+    // The closes of Reviews and of the Daily update start at once, so a slow step before them
+    // cannot use their time. The edit of the settings by Reviews comes before the wait for the
+    // settings writes. The save of the periods is the last one when the other waits end, so a
+    // change during those waits is in it too. The modules stop first, hosts, jobs and update
+    // checks alike, so nothing a module does or a check finds after the waits start is left out
+    // of the last saves.
     public func quit(_ done: @escaping @MainActor () -> Void) {
-        modules.stopAll()
+        stopModules()
         let bounds = window.isOpen ? window.normalBounds : nil
         let settings = services.settings
         let reviews = services.reviews?.closeForQuit()
@@ -692,7 +743,7 @@ public final class Shell {
     // child only), the dictation service stops, the live model reads and changes nothing more,
     // the tasks of the action runner that did not end get a cancel, the Daily update and the
     // Performance monitor stop, and every module host is killed and every module job ends, so no
-    // module process outlives Bifrost.
+    // module process outlives Bifrost, and the update checks stop.
     public func detach() {
         windowOpen = false
         chats.detachAll()
@@ -701,7 +752,14 @@ public final class Shell {
         runner?.stop()
         dailyUpdate.stop()
         performance.stop()
+        stopModules()
+    }
+
+    // Kills every module host, ends every module job and stops the update checks, with nothing
+    // to wait for. Only a quit or a close of the shell does it, as nothing starts again after.
+    private func stopModules() {
         modules.stopAll()
+        installed?.stopAll()
     }
 
     // The end of an update cycle of the updater (the release app only). The health log gets the
@@ -812,12 +870,28 @@ public final class Shell {
     }
 
     // A change of the layout model. The canvas gets it first: it moves the bodies into their
-    // frames, so a chat that gets the focus has its view in the window. Then the chats get the
-    // layout, and the UI store keeps it.
+    // frames, so a chat that gets the focus has its view in the window and a module panel's body
+    // has told the hub it's open before the hub hears it has the focus. Then the chats get the
+    // layout, the hub the focused panel, and the UI store keeps it.
     private func layoutChanged(_ change: WindowLayoutModel.Change) {
         canvas.modelChanged(change)
-        if change == .layout { syncChats() }
+        if change == .layout {
+            syncChats()
+            tellModuleFocus()
+        }
         layout.save(change, to: uiStore)
+    }
+
+    // The panel with the focus: the focused frame's active panel in Panels, or nil after a click
+    // on the canvas's background, and the front tab in Fixed, or nil while the chat is in front.
+    var focusedPanel: PanelID? {
+        layout.router === fixed ? fixed.topPanel : layout.layout.focusedFrame?.active
+    }
+
+    // The hub tells a module when one of its panels gets the focus. The same panel again says
+    // nothing, so each change of the layout or of Fixed can hand it over.
+    private func tellModuleFocus() {
+        modules.panelFocused(focusedPanel)
     }
 
     // The chats follow the layout and the rows, while the window is open. In Fixed only the picked
@@ -882,6 +956,7 @@ public final class Shell {
         view.update()
         syncChats()
         focusFixedChat()
+        tellModuleFocus()
     }
 
     // Back to the panels. Fixed stops being the router first, so its changes from here on don't
@@ -909,6 +984,7 @@ public final class Shell {
         fixedChatInFront = nil
         syncChats()
         if case .chat(let session) = layout.layout.focusedFrame?.active { focusChat(session) }
+        tellModuleFocus()
     }
 
     // Fixed's view, made on the first entry. Its columns borrow the bodies of the one hub, so a
@@ -925,13 +1001,14 @@ public final class Shell {
     }
 
     // A change of Fixed's model. It follows the selection in Panels too, so only a change while
-    // Fixed owns the window counts: the view shows it, the chats follow and a chat that comes to
-    // the front takes the focus.
+    // Fixed owns the window counts: the view shows it, the chats follow, a chat that comes to
+    // the front takes the focus and the hub hears which tab is in front.
     private func fixedChanged() {
         guard layout.router === fixed else { return }
         fixedView?.update()
         syncChats()
         focusFixedChat()
+        tellModuleFocus()
     }
 
     // A pick, also of the session already picked, gives its chat the focus again, as a click on
@@ -1031,8 +1108,7 @@ public final class Shell {
 
     private func moduleNotificationClicked(_ id: String) {
         showForAlert()
-        let module = modules.devModules.first { $0.manifest.id == id }
-        guard let panel = module?.manifest.panels.first else { return }
+        guard let panel = modules.entry(id)?.manifest.panels.first else { return }
         layout.apply(.open(.module(id: id, panel: panel.id)))
     }
 
@@ -1168,55 +1244,81 @@ public final class Shell {
             modules: moduleLinks())
     }
 
-    // The links of Settings > Modules to the module hub and Heimdall's core. The rows read the
-    // hub's observed list and problems and the core's observed records, so the section follows
-    // each load, reload and removal and each grant, model, cap and job. Each folder loses any
-    // character that could change how the row reads, then shows the home as "~". A switch turned
-    // off takes the permission away at once, and one turned on asks in Heimdall's panel first, so
-    // it only shows On once the user has allowed it there.
+    // The links of Settings > Modules to the module hub, the installed modules and Heimdall's
+    // core. The rows read the hub's observed list and problems, the installed modules' observed
+    // record and update states and the core's observed records, so the section follows each
+    // load, install, check, update, going back and removal and each grant, model, cap and job.
+    // Each folder loses any character that could change how the row reads, then shows the home
+    // as "~". A switch turned off takes the permission away at once, and one turned on asks in
+    // Heimdall's panel first, so it only shows On once the user has allowed it there. Open and
+    // Remove go through the hub for either kind of module. With no host there are no installed
+    // modules, and the installed links do nothing.
     private func moduleLinks() -> ModulesLinks {
         let modules = modules
+        let installed = installed
         let core = modules.core
         let home = services.home.path(percentEncoded: false)
         let hostMissing = moduleHostMissing
         return ModulesLinks(
             available: { modules.isAvailable }, hostMissing: { hostMissing },
             rows: {
-                modules.devModules.map { module in
-                    let id = module.manifest.id
+                modules.modules.filter(\.isDev).map { module in
+                    let id = module.id
                     return DevModuleRow(
                         id: id, name: module.manifest.name,
                         folder: ModulesRows.shortFolder(
                             withoutHiddenCharacters(module.folder), home: home),
                         problem: modules.problem(of: id)?.text, tier: module.manifest.tier.badge,
                         permissions: Self.permissionRows(module, core: core),
-                        jobs: Self.jobsRow(module, core: core))
+                        jobs: Self.jobsRow(module, core: core), sampleData: module.sampleData)
                 }
             },
             load: { [weak self] in
-                guard let folder = await self?.pickModuleFolder() else { return .cancelled }
-                return await modules.load(folder: folder).map { .refused($0.text) } ?? .loaded
+                let folder = await self?.pickModuleFolder(
+                    message: ModulesRows.pickerMessage, button: ModulesRows.pickerButton)
+                guard let folder else { return .cancelled }
+                return Self.moduleLoad(await modules.load(folder: folder))
             },
-            open: { modules.openPanels(of: $0) }, reload: { await modules.reload($0)?.text },
+            open: { modules.openPanels(of: $0) },
+            reload: { Self.reloadText(await modules.reload($0)) },
             remove: { modules.remove($0) }, checkFolders: { await modules.checkFolders() },
             setPermission: { id, permission, on in
                 guard let permission = ModulePermission(rawValue: permission) else { return }
                 core?.setPermission(permission, on: on, module: id)
             },
             setModel: { core?.setModel($1, module: $0) },
-            setDailyCap: { core?.setDailyCap($1, module: $0) })
+            setDailyCap: { core?.setDailyCap($1, module: $0) },
+            installed: { Self.installedRows(installed, hub: modules, home: home) },
+            installFromFolder: { [weak self] in
+                guard let installed else { return .cancelled }
+                let folder = await self?.pickModuleFolder(
+                    message: ModulesRows.installPickerMessage,
+                    button: ModulesRows.installPickerButton)
+                guard let folder else { return .cancelled }
+                return Self.installLoad(await installed.installFromFolder(folder))
+            },
+            installFromGitHub: { [weak self] in
+                guard let self, let installed else { return .cancelled }
+                return await installFromGitHub(installed)
+            },
+            update: { await installed?.update($0)?.text },
+            goBack: { await installed?.goBack($0)?.text },
+            checkForUpdates: { await installed?.checkForUpdates() },
+            setSampleData: { modules.setSampleData($1, for: $0) })
     }
 
-    // The system's folder picker, as a sheet on the window, for Load from folder…. nil when the
-    // user cancels.
-    private func pickModuleFolder() async -> URL? {
+    // The folder picker for Load from folder… and Install from folder…, with the message and
+    // button of each: the system's picker as a sheet on the window, unless a test has set its
+    // own. nil when the user cancels.
+    private func pickModuleFolder(message: String, button: String) async -> URL? {
+        if let pickFolder { return await pickFolder(message, button) }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
-        panel.message = ModulesRows.pickerMessage
-        panel.prompt = ModulesRows.pickerButton
+        panel.message = message
+        panel.prompt = button
         guard await panel.beginSheetModal(for: window.window) == .OK else { return nil }
         return panel.url
     }
@@ -1230,14 +1332,17 @@ public final class Shell {
     // MARK: - The animated background
 
     // The key state of the window: the background moves only in the key window, a drag turns
-    // the cursor rects on again when the window stops being the key window, and the key window
-    // lets a warning of Live details read again.
+    // the cursor rects on again when the window stops being the key window, the key window
+    // lets a warning of Live details read again, and the hub tells the module of the focused
+    // panel again when the window comes back. A headless window never changes its key state, so
+    // the hub keeps taking it as key.
     private func keyChanged(_ key: Bool) {
         windowKey = key
         if !key { canvas.windowResignedKey() }
         // A warning of Live details can read again when the window gets the focus.
         if key { live.windowFocused() }
         updateMotion()
+        modules.windowKey(key)
     }
 
     private func reduceMotionChanged() {

@@ -5,10 +5,11 @@ import Observation
 
 // An approval for the user to answer in Heimdall's panel: every permission the module's manifest
 // asks for, with new holding the ones the user hasn't answered yet, which a Reload or a switch
-// turned back on in Settings marks. The panel picks its intro by kind, and shows the folder the
-// module was loaded from under its heading. jobs is what the module's jobs run with when it asks
-// for llm-jobs, which the panel shows on that permission, so an Allow covers the cap and model
-// as well.
+// turned back on in Settings marks. The panel picks its intro by kind, and shows where the module
+// came from under its heading (ModuleEntry.source). jobs is what the module's jobs run with when
+// it asks for llm-jobs, which the panel shows on that permission, so an Allow covers the cap and
+// model as well. An install and an update carry the version they'd put in, and an update the
+// version it replaces and the release's notes, already cleaned and cut.
 package struct ApprovalRequest: Sendable, Equatable {
     package enum Kind: Sendable, Equatable {
         // A Load, or a Reload whose folder now holds another id, which is a new module.
@@ -17,28 +18,55 @@ package struct ApprovalRequest: Sendable, Equatable {
         case reload
         // A permission the user turned back on in Settings.
         case switchedOn
+        // An install from a folder or a GitHub release.
+        case install
+        // An update of an installed module to a newer version.
+        case update
     }
 
     package let module: String
     package let name: String
-    package let folder: String
+    package let source: String
     package let tier: ModuleTier
     package let permissions: [PermissionRequest]
     package let new: Set<ModulePermission>
     package let kind: Kind
     package var jobs: JobTerms? = nil
+    package var version: String? = nil
+    package var fromVersion: String? = nil
+    package var notes: String? = nil
 
-    // A module that asks for nothing, or a Reload or switch that adds nothing, never needs the
+    // An install always shows, so the user sees the module's name, version and source before
+    // anything of it runs, and so does every update (user decisions, 2026-12-07). Otherwise a
+    // module that asks for nothing, or a Reload or switch that adds nothing, never needs the
     // user's answer (user decision, 2026-12-01).
-    var asksForSomething: Bool { !permissions.isEmpty && (kind == .load || !new.isEmpty) }
+    var asksForSomething: Bool {
+        switch kind {
+        case .install, .update: true
+        case .load: !permissions.isEmpty
+        case .reload, .switchedOn: !permissions.isEmpty && !new.isEmpty
+        }
+    }
 }
 
-// A module's Discuss request as Heimdall's panel shows it, with the module it came from and the
-// folder it was loaded from, which the panel shows under the heading as an approval does.
+// What an update's approval shows besides the new version: the version it replaces and the
+// release's notes.
+package struct UpdateInfo: Sendable, Equatable {
+    package let from: String
+    package let notes: String
+
+    package init(from: String, notes: String) {
+        self.from = from
+        self.notes = notes
+    }
+}
+
+// A module's Discuss request as Heimdall's panel shows it, with the module it came from and where
+// that module came from, which the panel shows under the heading as an approval does.
 package struct DiscussAsk: Sendable, Equatable {
     package let module: String
     package let moduleName: String
-    package let folder: String
+    package let source: String
     package let request: DiscussRequest
 }
 
@@ -283,27 +311,38 @@ package final class HeimdallDesk {
         }
     }
 
-    // Cancels the module's Reload and switch approvals, showing or queued, as Bifrost forgets
-    // the module, so their askers hear No. A Load's approval stays, as it's for a module that
-    // isn't listed, and the Load checks the list again once it's answered.
+    // Cancels the module's Reload, update and switch approvals, showing or queued, as Bifrost
+    // forgets the module, so their askers hear No. A Load's or an install's approval stays, as
+    // it's for a module that isn't listed yet, and the Load or the install checks the list again
+    // once it's answered.
     package func refuseChanges(of module: String) {
         for item in items {
             guard case .approval(let approval) = item.kind, approval.module == module,
-                approval.kind != .load
+                approval.kind != .load, approval.kind != .install
             else { continue }
             settle(item.id, .cancelled)
         }
     }
 
-    // Cancels every approval, showing or queued, so their askers hear No, and takes every Discuss
-    // request off the desk, as Developer mode goes off. Neither is the user's answer, so no
-    // module has to wait after it and a Reload doesn't say its permissions were denied, and a
-    // Load's approval goes too, as no module can load while Developer mode is off.
-    package func clear() {
+    // Cancels the approvals and takes off the Discuss requests that Developer mode going off ends,
+    // showing or queued, so their askers hear No: every Load's, as no module can load while it's
+    // off and a Load's id isn't listed until it's allowed, and the Reload and switch approvals and
+    // Discuss requests of the dev modules named. Neither is the user's answer, so no module has to
+    // wait after it and a Reload doesn't say its permissions were denied. An install's or an
+    // update's approval stays, and so does anything of an installed module, as installed modules
+    // run whatever Developer mode is (user decision, 2026-12-07).
+    package func clear(modules: Set<String>) {
         for item in items {
             switch item.kind {
-            case .approval: settle(item.id, .cancelled)
-            case .discuss: remove(item.id)
+            case .approval(let approval):
+                switch approval.kind {
+                case .load: settle(item.id, .cancelled)
+                case .reload, .switchedOn:
+                    if modules.contains(approval.module) { settle(item.id, .cancelled) }
+                case .install, .update: break
+                }
+            case .discuss(let ask):
+                if modules.contains(ask.module) { remove(item.id) }
             }
         }
     }

@@ -79,12 +79,16 @@ private final class FakeServices: ModuleServices {
         record("notify \(title)") { _ in () }
     }
 
-    @MainActor func sessions() async -> [SessionSummary] { record("sessions") { $0.sessions } }
+    @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal> {
+        record("sessions") { .success($0.sessions) }
+    }
 
-    @MainActor func usage() async -> UsageSummary? { record("usage") { $0.usage } }
+    @MainActor func usage() async -> Result<UsageSummary?, CallRefusal> {
+        record("usage") { .success($0.usage) }
+    }
 
-    @MainActor func serviceStatus() async -> [ServiceSummary] {
-        record("serviceStatus") { $0.services }
+    @MainActor func serviceStatus() async -> Result<[ServiceSummary], CallRefusal> {
+        record("serviceStatus") { .success($0.services) }
     }
 
     @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal> {

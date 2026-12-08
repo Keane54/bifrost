@@ -1,18 +1,19 @@
 // The thin bar on the left edge, in SwiftUI in one NSHostingView: the Overview button, the New
-// Overview button, the Selected Item button, the panel buttons, a separator, the global buttons
-// (New session and Resume all), a separator when a frame is minimised, one button for each
-// minimised frame, then the Layouts button and the Settings button at the bottom. The bar is 40
-// units wide (40 points at the scale 100), on the title colour, with the panel edge colour as its
-// right border. Each button is 32 units square with an icon of 16 (15 for a global button): the
-// dim text colour, the panel colour and the text colour under the pointer, and the cyan tint
-// during a press. Each button has the Bifrost tooltip at its right, not the native tooltip (user
-// decision, 2026-11-09). While Live details or Claude Code has a warning, the Settings button
-// shows a small square dot at its top right, and its tooltip and its accessibility hint say that
-// something needs attention. The Reviews button shows the same dot while a pull request waits for
-// the user. The Daily update button has the same dot on a due day after the draft time while an
-// area is not sent. The Performance button, the last panel button, has a dot in the colour of
-// the level while Bifrost's health is Warning or Problem. The other panel buttons come with their
-// panels in later phases.
+// Overview button, the Selected Item button, the panel buttons, a separator and one button for
+// each module panel while there are any, a separator, the global buttons (New session and Resume
+// all), a separator when a frame is minimised, one button for each minimised frame, then the
+// Layouts button and the Settings button at the bottom. The bar is 40 units wide (40 points at
+// the scale 100), on the title colour, with the panel edge colour as its right border. Each
+// button is 32 units square with an icon of 16 (15 for a global button): the dim text colour, the
+// panel colour and the text colour under the pointer, and the cyan tint during a press. Each
+// button has the Bifrost tooltip at its right, not the native tooltip (user decision,
+// 2026-11-09). While Live details or Claude Code has a warning, the Settings button shows a small
+// square dot at its top right, and its tooltip and its accessibility hint say that something
+// needs attention. The Reviews button shows the same dot while a pull request waits for the user.
+// The Daily update button has the same dot on a due day after the draft time while an area is not
+// sent. The Performance button, the last panel button, has a dot in the colour of the level while
+// Bifrost's health is Warning or Problem. A module panel's button and its minimised button show
+// the icon from the module's manifest.
 import AppKit
 import BifrostKeyboard
 import BifrostLayout
@@ -32,9 +33,11 @@ public struct SideBarView: View {
     // The width of the bar, in layout units.
     public static let width = 40.0
 
-    // The icon of a minimised frame: the icon of the kind of its active panel. The icon of the
-    // session of a chat and the icon of the manifest of a module come with those panels.
-    static func icon(of panel: PanelID) -> IconName { panel.kind.icon }
+    // The icon of a minimised frame: the icon its active panel's part gives, such as the one from
+    // a module's manifest, else the icon of the panel's kind.
+    func icon(of panel: PanelID) -> IconName {
+        bodies.icon(for: panel).flatMap(IconName.init(rawValue:)) ?? panel.kind.icon
+    }
 
     // The Overview button opens the top Overview, else overview:1.
     var overviewButton: SideBarButton {
@@ -84,6 +87,26 @@ public struct SideBarView: View {
     // The text of the dot of the Reviews button.
     package static let reviewsAttention = "Reviews - a pull request waits for you"
 
+    // One button for each module panel, in the order SideBarModel.modulePanels gives them, in the
+    // panel buttons' style. Each opens its panel or brings it to the front, with the icon from
+    // the module's manifest, and its tooltip names the module when the panel's title doesn't.
+    var moduleButtons: [SideBarButton] {
+        model.modulePanels().map { module in
+            SideBarButton(
+                id: module.panel.text, icon: IconName(rawValue: module.icon) ?? .puzzle,
+                label: module.tip, tip: module.tip
+            ) { [model] in model.open(module.panel) }
+        }
+    }
+
+    // The first dev module panel's button when an installed module's comes before it, which a
+    // small gap sets apart from them, as the mockup draws it. nil with only one kind.
+    var moduleGapBefore: String? {
+        let panels = model.modulePanels()
+        guard let first = panels.firstIndex(where: \.dev), first > 0 else { return nil }
+        return panels[first].panel.text
+    }
+
     // The buttons of the actions that need no row: New session, then Resume all. Each has the
     // state of the action model. The tooltip gives the title, and the reason of an off button on
     // a second line. An off button takes no click.
@@ -110,7 +133,7 @@ public struct SideBarView: View {
         model.minimised.map { frame in
             let title = bodies.title(for: frame.active)
             return SideBarButton(
-                id: frame.id.text, icon: Self.icon(of: frame.active), label: "Restore \(title)",
+                id: frame.id.text, icon: icon(of: frame.active), label: "Restore \(title)",
                 tip: title
             ) { [model] in model.restore(frame.id) }
         }
@@ -150,6 +173,13 @@ public struct SideBarView: View {
             ForEach(panelButtons) { button in
                 SideButton(
                     button: button, metrics: metrics, transparency: model.panelTransparency)
+            }
+            let modules = moduleButtons
+            if !modules.isEmpty {
+                Separator(metrics: metrics)
+                ModuleGroup(
+                    buttons: modules, gapBefore: moduleGapBefore, metrics: metrics,
+                    transparency: model.panelTransparency)
             }
             Separator(metrics: metrics)
             ForEach(globalButtons) { button in
@@ -201,6 +231,37 @@ struct SideBarButton: Identifiable {
     // The size of the icon, in layout units.
     var iconSize = 16.0
     let action: () -> Void
+}
+
+// The module panels' buttons. The group takes the height of its buttons while the bar has room,
+// before the minimised frames get any, and scrolls when it hasn't, so many modules never push the
+// Layouts and Settings buttons out of the window. gapBefore is the button that a gap of 4 more
+// units sits above, the first dev module's when installed ones come before it.
+private struct ModuleGroup: View {
+    let buttons: [SideBarButton]
+    let gapBefore: String?
+    let metrics: CanvasMetrics
+    let transparency: Int
+
+    var body: some View {
+        let count = Double(buttons.count)
+        let gap = gapBefore == nil ? 0.0 : 8
+        let height = metrics.points(count * 32 + (count - 1) * 4 + gap)
+        ScrollView(.vertical) {
+            VStack(spacing: metrics.points(4)) {
+                ForEach(buttons) { button in
+                    if button.id == gapBefore {
+                        Color.clear.frame(height: metrics.points(4)).accessibilityHidden(true)
+                    }
+                    SideButton(button: button, metrics: metrics, transparency: transparency)
+                }
+            }
+        }
+        .scrollIndicators(.automatic)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: height)
+        .layoutPriority(1)
+    }
 }
 
 // The line between two groups of side bar buttons: 24 units wide in the panel edge colour.

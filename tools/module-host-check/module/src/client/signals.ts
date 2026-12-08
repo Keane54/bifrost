@@ -3,9 +3,12 @@
 // of components can listen without taking the hook from each other.
 import type { Json } from './calls.ts'
 
-// refresh comes when the user presses Refresh in the panel's title bar. update is for Slack's
-// changes, which a later Bifrost sends.
-export type SignalName = 'refresh' | 'update'
+// refresh comes when the user presses Refresh in the panel's title bar. panels comes straight
+// after the code runs and again whenever the module's open panels change, with their ids in the
+// manifest's order, minimised ones included. focus comes with a panel's id when that panel gets
+// the focus, and again when the window comes back to it. update is for Slack's changes, which a
+// later Bifrost sends.
+export type SignalName = 'refresh' | 'panels' | 'focus' | 'update'
 export type SignalListener = (value: Json) => void
 
 const host = globalThis as typeof globalThis & {

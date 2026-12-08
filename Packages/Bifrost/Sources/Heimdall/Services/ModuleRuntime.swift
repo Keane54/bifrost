@@ -24,15 +24,39 @@ package struct ModuleEvent: Sendable, Equatable {
 // reader, the writer, the watchdog and the calls all live in one task group, so whatever ends the
 // run kills the host, and the group and the reap follow from there.
 //
-// The first end wins. It's kept under a lock with the channel, so kill(), pause(_:), send(_:) and
-// signal(_:value:) work from any thread with no hop onto the actor, and a kill during the spawn
-// still lands once the channel exists.
+// The first end wins. It's kept under a lock with the channel, so kill(), pause(_:), send(_:),
+// signal(_:value:) and setPanels(_:) work from any thread with no hop onto the actor, and a kill
+// during the spawn still lands once the channel exists.
 package actor ModuleRuntime {
     private struct Life {
         var channel: ProcessChannel?
         var end: RuntimeEnd?
         // Events can go to the host, which is only between the code line and the end.
         var accepting = false
+        // The newest panels line and the newest focus line, and whether the host still has to
+        // get each, as one set before the code line or turned away by a full outbox waits for
+        // the next chance to go. Only the newest focus is kept, as an older one is stale.
+        var panels: [UInt8]?
+        var panelsOwed = false
+        var focus: [UInt8]?
+        var focusOwed = false
+
+        // Hands the owed lines to the outbox if the host takes lines now, the panels first so
+        // the focus can't overtake the list it's about. True once nothing's owed, so a line
+        // after it can go without overtaking either.
+        mutating func payOwed() -> Bool {
+            guard panelsOwed || focusOwed else { return true }
+            guard accepting, let channel else { return false }
+            if panelsOwed, let panels {
+                guard channel.offer(panels) else { return false }
+                panelsOwed = false
+            }
+            if focusOwed, let focus {
+                guard channel.offer(focus) else { return false }
+                focusOwed = false
+            }
+            return true
+        }
     }
 
     private enum Read {
@@ -129,9 +153,14 @@ package actor ModuleRuntime {
         if stopped { channel.kill() }
         if Task.isCancelled { finish(.stopped) }
         if await greet(channel) {
-            // The outbox is empty, so the code line goes in at once and ahead of any event.
+            // The outbox is empty, so the code line goes in at once and ahead of any event, and
+            // the owed panels list and focus straight after it, under the same lock as any later
+            // list.
             _ = await channel.send(line)
-            life.withLock { s in s.accepting = s.end == nil }
+            life.withLock { s in
+                s.accepting = s.end == nil
+                _ = s.payOwed()
+            }
             await serve(channel, elapsed: elapsed)
         }
         return await close(channel)
@@ -188,13 +217,64 @@ package actor ModuleRuntime {
         offer(.signal(name: name, value: value))
     }
 
+    // Tells the module that one of its panels got the focus, as a focus signal with the panel's
+    // id. Only the newest focus is kept: it goes now while the module runs, and straight after
+    // the panels list and the code line when it comes before, or when a full outbox turned it
+    // away, so the module always hears the newest one. True when it went out now.
+    package nonisolated func focus(_ panel: String) -> Bool {
+        guard let line = Self.line(.signal(name: "focus", value: .string(panel))) else {
+            return false
+        }
+        return life.withLock { s in
+            s.focus = line
+            s.focusOwed = true
+            _ = s.payOwed()
+            return !s.focusOwed
+        }
+    }
+
+    // Drops a focus the module hasn't heard yet, as the panel that had it has gone or lost it.
+    package nonisolated func clearFocus() {
+        life.withLock { s in
+            s.focus = nil
+            s.focusOwed = false
+        }
+    }
+
+    // Tells the module which of its panels are open, as a panels signal with their ids. Only the
+    // newest list is kept: it goes now while the module runs, and straight after the code line
+    // when it comes before. Every list goes out under the one lock, so an older one can never
+    // overtake a newer one, and one that a full outbox turns away goes ahead of the next event or
+    // signal, or at the watchdog's next tick, so the module always ends up with the newest list.
+    package nonisolated func setPanels(_ ids: [String]) {
+        let list = WireValue.array(ids.map(WireValue.string))
+        guard let line = Self.line(.signal(name: "panels", value: list)) else { return }
+        life.withLock { s in
+            s.panels = line
+            s.panelsOwed = true
+            _ = s.payOwed()
+        }
+    }
+
+    // Owed lines go first, so the line can't overtake them. When the last slot goes to an owed
+    // line, the event behind it is refused although it would have fitted. That's fine: a full
+    // outbox already drops events and every caller handles the false, while an owed list or
+    // focus that were lost would leave the module stale until something changed them.
     private nonisolated func offer(_ message: HostMessage) -> Bool {
-        guard let channel = life.withLock({ $0.accepting ? $0.channel : nil }),
-            let data = try? message.encoded(),
-            data.count <= HostLimits.lineBytes,
+        guard let line = Self.line(message) else { return false }
+        return life.withLock { s in
+            guard s.accepting, let channel = s.channel, s.payOwed() else { return false }
+            return channel.offer(line)
+        }
+    }
+
+    // The message's line, or nil when it would be over the host's cap or nested deeper than the
+    // host takes, either of which would end the host if it went out.
+    private static func line(_ message: HostMessage) -> [UInt8]? {
+        guard let data = try? message.encoded(), data.count <= HostLimits.lineBytes,
             JSONNesting.isWithin(data, depth: HostLimits.nesting)
-        else { return false }
-        return channel.offer(Array(data))
+        else { return nil }
+        return Array(data)
     }
 
     // MARK: Ending
@@ -480,11 +560,13 @@ package actor ModuleRuntime {
 
     // Ticks the watchdog every footprintPoll until the run ends. A ping that doesn't fit in the
     // outbox is dropped, and as a full outbox means the host isn't reading, the missed pong is
-    // fair.
+    // fair. Each tick also hands over a panels list that a full outbox turned away, so it reaches
+    // the module even when nothing else goes out.
     private func watch(_ channel: ProcessChannel, elapsed: @Sendable () -> Duration) async {
         while true {
             do { try await clock.sleep(for: limits.footprintPoll) } catch { return }
             if hasEnded { return }
+            life.withLock { _ = $0.payOwed() }
             for action in watchdog.tick(at: elapsed(), footprint: channel.footprint()) {
                 switch action {
                 case .ping(let id):
