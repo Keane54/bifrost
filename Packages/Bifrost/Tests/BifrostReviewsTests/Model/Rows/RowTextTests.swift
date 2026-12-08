@@ -480,8 +480,12 @@ struct RowTextTests {
         #expect(
             try tag(0, running)
                 == RowLabel(text: "", tone: .amber, tip: "CI is running.", loader: true))
+        // A count beside a running rollup is an older or cancelled run, so the loader still shows.
         #expect(
-            try tag(2, running) == RowLabel(text: "\u{2715}", tone: .red, tip: "2 checks failed"))
+            try tag(2, running)
+                == RowLabel(text: "", tone: .amber, tip: "CI is running.", loader: true))
+        #expect(
+            try tag(2, .failing) == RowLabel(text: "\u{2715}", tone: .red, tip: "2 checks failed"))
         #expect(try tag(0, .passed) == nil)
         #expect(try tag(0, nil) == nil)
     }

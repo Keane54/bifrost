@@ -342,8 +342,11 @@ package enum RowText {
     // The mark after the title of a My PRs row: the cross for failed checks, which wins, then the
     // loader while CI runs, or nothing.
     static func checksMark(failed: Int, ci: CIState?) -> RowLabel? {
-        if failed > 0 { return failedChecks(failed) }
-        return ci == .running ? ciRunningMark : nil
+        // GitHub's rollup only says running while no current check has failed, so a count next to
+        // it comes from an older run that a re-run has replaced, or a cancelled one, and the
+        // loader wins.
+        if ci == .running { return ciRunningMark }
+        return failed > 0 ? failedChecks(failed) : nil
     }
 
     static func laterCopilot(_ count: Int) -> String {
