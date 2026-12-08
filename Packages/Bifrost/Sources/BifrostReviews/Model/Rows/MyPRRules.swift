@@ -191,7 +191,7 @@ enum MyPRRules {
             let waiting = items.older.count + (autoFix ? 0 : items.work.count)
             let row = ReviewRow(
                 id: pr.key, state: .mine(status, claude), repo: pr.key.repo.name, title: pr.title,
-                dot: nil, tag: pr.failedChecks > 0 ? RowText.failedChecks(pr.failedChecks) : nil,
+                dot: nil, tag: RowText.checksMark(failed: pr.failedChecks, ci: pr.ci),
                 review: RowText.status(status, cut: isCut(pr)),
                 reviewers: reviewers(pr, viewer: answer.viewer),
                 notes: [

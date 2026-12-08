@@ -748,8 +748,11 @@ use.
 
 Each row has two lines. The first has the repository, the PR number and the title, with a `team`
 tag after the title for a team request, or a red cross for a PR whose checks failed, whose tip says
-how many ("2 checks failed"). The second line has notes on the left and a status on the right, and
-every text on a row has a colour and, where it helps, a tip.
+how many ("2 checks failed"). A My PRs row whose CI is running and has no failed check shows a small
+amber turning loader in the cross's place instead, with the tip "CI is running." Failed checks win,
+and passed, unknown or no CI show nothing. With Reduce Motion on the loader keeps still.
+The second line has notes on the left and a status on the right, and every text on a row has a
+colour and, where it helps, a tip.
 
 Three things keep a PR off the panel altogether:
 

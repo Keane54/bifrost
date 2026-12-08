@@ -1309,6 +1309,8 @@ struct ReviewsPanelTests {
         #expect(!TurningIcon.turns(true, reduceMotion: true))
         #expect(!TurningIcon.turns(false, reduceMotion: false))
         #expect(TurningIcon.turn == WriteProgressLabel.turn)
+        // The loader mark of a My PRs row is the one the row view turns with that same rule.
+        #expect(RowText.ciRunningMark.loader && RowText.ciRunningMark.text.isEmpty)
     }
 
     // The display clock asks for new time texts at the start and at each tick, with no poll, and

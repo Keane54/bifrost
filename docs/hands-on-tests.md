@@ -673,6 +673,10 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   more checks fail. The row's cross should count every failed check, and the row shouldn't say
   "Bifrost read only the newest items of this PR." for the checks alone.
   ([reviews R34](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Push a commit to one of your own PRs so its CI starts. While CI runs, the My PRs row should
+  show a small amber turning loader after the title, in the place of the red cross, and its tip
+  should say "CI is running." When CI passes the loader should go, and if a check fails the red
+  cross should show instead. With Reduce Motion on, the loader shouldn't turn.
 - [ ] After the first start of Reviews in Bifrost Dev, `~/.bifrost/reviews/state.json.before-native`
   should be there and match the state file that the Electron app left. A request round that the
   Electron app hadn't finished should show "Bifrost stopped this round before it finished. Choose

@@ -85,8 +85,8 @@ struct ReviewRowView: View {
         }
     }
 
-    // The team tag of a To review row has a border. The cross of a My PRs row is red, with its
-    // tip.
+    // The team tag of a To review row has a border. The mark of a My PRs row is the red cross of
+    // failed checks or the amber loader of running CI, each with its tip.
     @ViewBuilder
     private func tagView(_ tag: RowLabel) -> some View {
         switch row.tab {
@@ -101,10 +101,21 @@ struct ReviewRowView: View {
                 }
                 .fixedSize()
         case .mine:
-            Text(tag.text)
+            if tag.loader {
+                // The loader takes the slot of the cross and turns with the same rule as the
+                // other loaders, so it keeps still with Reduce Motion on.
+                TurningIcon(
+                    turning: true, icon: ButtonIcon(icon: .loader, size: style.points(10))
+                )
                 .foregroundStyle(tag.tone.colour)
                 .fixedSize()
                 .tip(tag.tip)
+            } else {
+                Text(tag.text)
+                    .foregroundStyle(tag.tone.colour)
+                    .fixedSize()
+                    .tip(tag.tip)
+            }
         }
     }
 

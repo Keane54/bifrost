@@ -133,11 +133,15 @@ package struct RowLabel: Sendable, Equatable {
     package var text: String
     package var tone: RowTone
     package var tip: String?
+    // True for a mark that the row draws as the turning loader instead of its text, such as CI
+    // running on a My PRs row.
+    package var loader: Bool
 
-    package init(text: String, tone: RowTone, tip: String?) {
+    package init(text: String, tone: RowTone, tip: String?, loader: Bool = false) {
         self.text = text
         self.tone = tone
         self.tip = tip
+        self.loader = loader
     }
 }
 

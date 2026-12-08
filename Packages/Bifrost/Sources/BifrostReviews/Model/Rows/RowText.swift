@@ -334,6 +334,18 @@ package enum RowText {
             text: "\u{2715}", tone: .red, tip: "\(Self.count(count, "check", "checks")) failed")
     }
 
+    // The turning loader after the title of a PR whose CI is running, in the place of the cross.
+    // The row draws the loader, so the text is empty.
+    package static let ciRunningMark = RowLabel(
+        text: "", tone: .amber, tip: "CI is running.", loader: true)
+
+    // The mark after the title of a My PRs row: the cross for failed checks, which wins, then the
+    // loader while CI runs, or nothing.
+    static func checksMark(failed: Int, ci: CIState?) -> RowLabel? {
+        if failed > 0 { return failedChecks(failed) }
+        return ci == .running ? ciRunningMark : nil
+    }
+
     static func laterCopilot(_ count: Int) -> String {
         "Copilot: \(count) more"
     }

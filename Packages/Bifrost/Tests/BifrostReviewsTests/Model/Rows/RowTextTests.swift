@@ -468,6 +468,24 @@ struct RowTextTests {
         #expect(one.tag?.tip == "1 check failed" && one.notes.isEmpty)
     }
 
+    // CI running on a PR with no failed checks gives the amber loader with its tip in the slot of
+    // the cross. Failed checks win, and passed, unknown or no CI give no mark.
+    @Test func runningCIShowsTheLoaderInPlaceOfTheCross() throws {
+        let state = R.turnedOn()
+        func tag(_ failed: Int, _ ci: CIState?) throws -> RowLabel? {
+            let pr = try R.pull("owner-a/repo-a#1", ci: ci, failedChecks: failed)
+            return try #require(R.mine(R.answer(mine: [pr]), state).first).tag
+        }
+        let running = CIState.running
+        #expect(
+            try tag(0, running)
+                == RowLabel(text: "", tone: .amber, tip: "CI is running.", loader: true))
+        #expect(
+            try tag(2, running) == RowLabel(text: "\u{2715}", tone: .red, tip: "2 checks failed"))
+        #expect(try tag(0, .passed) == nil)
+        #expect(try tag(0, nil) == nil)
+    }
+
     // The safety net of a CI round has the short text of the safety net, with a tip that names
     // the failed checks, and it needs the user like the other short texts.
     @Test func theCISafetyNetHasItsText() {
