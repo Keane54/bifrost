@@ -184,6 +184,35 @@ package enum ProposalTexts {
         "Bifrost couldn't update \(key), check the Event log for details."
     }
 
+    // MARK: - Why an Apply didn't go
+
+    // The card's line when an Apply didn't go, so the click never ends with nothing to show.
+    package static func notNow(_ reason: NotNowReason) -> String {
+        switch reason {
+        case .roundRuns: "Bifrost is working on this PR, try again when it's done."
+        case .otherRuns: "Something else is running on this PR, try again when it's finished."
+        case .unsentWrites:
+            "This PR has unsent changes from an earlier round, use Try again or Don't send the "
+                + "rest first."
+        case .notReady: "Reviews hasn't checked GitHub yet, try again in a moment."
+        case .changed: "This proposal has changed, so it can't be applied."
+        }
+    }
+
+    // The Event log line when an Apply didn't go, such as "Reviews: couldn't apply a proposal on
+    // Owner/Repo#7: a round is running."
+    package static func notNowEvent(_ pr: PRKey, _ reason: NotNowReason) -> String {
+        let why =
+            switch reason {
+            case .roundRuns: "a round is running"
+            case .otherRuns: "something else is running"
+            case .unsentWrites: "it has unsent changes from an earlier round"
+            case .notReady: "Reviews hasn't checked GitHub yet"
+            case .changed: "the proposal is gone"
+            }
+        return "Reviews: couldn't apply a proposal on \(pr.text): \(why)."
+    }
+
     // MARK: - Asks with no proposal
 
     package static let offLimits =

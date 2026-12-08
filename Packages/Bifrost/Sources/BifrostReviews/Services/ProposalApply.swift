@@ -22,6 +22,8 @@
 //   (ReviewRounds.checkApplies).
 // - Each Apply runs in a task of ReviewRounds apart from the queue, one for each PR, and only
 //   while nothing else of the PR runs, so its push and its prune of held refs never meet a round's.
+//   One that can't go ends notNow with the reason (NotNowReason), which the card shows and the
+//   Event log gets once for the click, so an Apply never ends with nothing to show.
 import BifrostFoundation
 import Foundation
 
@@ -33,12 +35,30 @@ package enum ApplyEnd: Sendable, Equatable {
     case outOfDate
     // The change touches a workflow file and the gh login has no workflow scope.
     case noWorkflowScope
-    // Something else of the PR runs, Reviews is off, or there's nothing to apply now.
-    case notNow
+    // Nothing went, and the reason says why, for the card and the Event log.
+    case notNow(NotNowReason)
     // The board's apply job failed, so nothing was posted and the card stays as it was.
     case ticketFailed
     // The writes stopped or never started, with the row's text of the reason.
     case failed(String)
+}
+
+// Why an Apply didn't go, so the card can say so rather than doing nothing visible
+// (ProposalTexts.notNow, and ProposalTexts.notNowEvent for the Event log).
+package enum NotNowReason: Sendable, Equatable {
+    // A round of the PR runs, or its job is still doing its last steps after the round cleared.
+    case roundRuns
+    // Another Apply, an own request, a drop or a discard runs on the PR.
+    case otherRuns
+    // The PR has an outbox this Apply can't go on with, usually the unsent writes of an earlier
+    // round.
+    case unsentWrites
+    // Reviews has no poll answer yet, or it's stopping (a stop that cuts an Apply off included)
+    // or removing the clones.
+    case notReady
+    // The proposal changed or left the state since the card showed it, or nothing of it is left
+    // to apply.
+    case changed
 }
 
 @MainActor
@@ -98,27 +118,28 @@ final class ProposalApply {
     // Apply the proposal of the item, or go on with the kept applying outbox that holds it. The
     // caller runs it only while nothing else of the PR runs (ReviewRounds.applyProposals).
     func apply(_ pr: PRKey, item: NodeID) async -> ApplyEnd {
-        guard let prState = store.state.prs[pr] else { return .notNow }
+        guard let prState = store.state.prs[pr] else { return .notNow(.changed) }
         if let outbox = prState.outbox {
-            guard outbox.applying, outbox.seen[item] != nil else { return .notNow }
+            // An earlier item of this Apply all left its outbox behind when its writes stopped.
+            guard outbox.applying, outbox.seen[item] != nil else { return .notNow(.unsentWrites) }
             switch await send(outbox, pr, kept: true) {
             case .ended(let end): return end
             case .moved: return await moved(Self.heldCommit(outbox), pr, tries: 1)
             }
         }
         guard let question = prState.questions[item], question.answer == nil else {
-            return .notNow
+            return .notNow(.changed)
         }
         if question.outOfDate { return .outOfDate }
         switch question.ask {
         case .change(let change):
             // The user sent this change back from a card that shares it, so it never goes, even
             // from a card the rework left alone.
-            if ProposalRules.sentBack(change.commit, in: prState) { return .notNow }
+            if ProposalRules.sentBack(change.commit, in: prState) { return .notNow(.changed) }
             return await applyChange(change, pr, tries: 2)
         case .reply(let text): return await applyReply(text, item: item, pr)
         case .ticket(let edit): return await applyTicket(edit, item: item, pr)
-        case .question, .choices: return .notNow
+        case .question, .choices: return .notNow(.changed)
         }
     }
 
@@ -166,14 +187,14 @@ final class ProposalApply {
             change = try await place(held, full: full, pr: pr)
             let prState = store.state.prs[pr] ?? PRState()
             let items = ProposalRules.sharing(change.commit, in: prState)
-            guard !items.isEmpty else { throw .end(.notNow) }
+            guard !items.isEmpty else { throw .end(.notNow(.changed)) }
             outbox = OutboxRules.planApply(
                 items: items, change: change, reply: nil, full: full,
                 seen: Self.seen(items, prState), startedAt: now(), signed: signed(),
                 sent: Self.sent(items, prState))
             try await save(outbox, pr)
         } catch {
-            if Task.isCancelled { return .notNow }
+            if Task.isCancelled { return .notNow(.notReady) }
             switch error {
             case .end(let end): return end
             case .outOfDate: return await outOfDate(held.commit, pr)
@@ -193,14 +214,14 @@ final class ProposalApply {
             let prState = store.state.prs[pr] ?? PRState()
             guard let question = prState.questions[item], question.answer == nil,
                 !question.outOfDate, question.ask == .reply(text)
-            else { throw .end(.notNow) }
+            else { throw .end(.notNow(.changed)) }
             outbox = OutboxRules.planApply(
                 items: [item], change: nil, reply: text, full: full,
                 seen: Self.seen([item], prState), startedAt: now(), signed: signed(),
                 sent: Self.sent([item], prState))
             try await save(outbox, pr)
         } catch {
-            if Task.isCancelled { return .notNow }
+            if Task.isCancelled { return .notNow(.notReady) }
             if case .end(let end) = error { return end }
             return .outOfDate
         }
@@ -218,28 +239,29 @@ final class ProposalApply {
     // written and the card goes out of date. A job that fails (nil) posts nothing and leaves the
     // card as it was.
     private func applyTicket(_ edit: TicketEdit, item: NodeID, _ pr: PRKey) async -> ApplyEnd {
+        // The card offers no Apply without them, so the board or the texts changed since it did.
         guard let board = board(), board.canEdit(edit.field), let texts = edit.texts else {
-            return .notNow
+            return .notNow(.changed)
         }
         let full: FullPR
         do throws(Stop) {
             full = try await read(pr)
             try check(full)
         } catch {
-            if Task.isCancelled { return .notNow }
+            if Task.isCancelled { return .notNow(.notReady) }
             if case .end(let end) = error { return end }
             return .outOfDate
         }
         // The read took a moment, so the card may have moved on.
         guard let question = store.state.prs[pr]?.questions[item], question.answer == nil,
             !question.outOfDate, question.ask == .ticket(edit)
-        else { return .notNow }
+        else { return .notNow(.changed) }
         // A text stored before Bifrost took AI credit out of it loses it here.
         let write = await board.apply(
             key: edit.key, field: edit.field, expected: texts.current,
             new: texts.withoutCredit.new)
         switch write {
-        case nil: return Task.isCancelled ? .notNow : .ticketFailed
+        case nil: return Task.isCancelled ? .notNow(.notReady) : .ticketFailed
         case .changed?: return await ticketOutOfDate(edit, item: item, pr)
         case .written?: break
         }
@@ -272,7 +294,7 @@ final class ProposalApply {
         do throws(GitHubError) {
             full = try await RequestQueries.full(pr, client: github)
         } catch {
-            if Task.isCancelled { throw .end(.notNow) }
+            if Task.isCancelled { throw .end(.notNow(.notReady)) }
             event("Reviews: Bifrost couldn't read \(pr.text). \(error.message)")
             throw .end(.failed(RoundFailure.readFailed(error).message(for: .request)))
         }
@@ -289,7 +311,7 @@ final class ProposalApply {
     // board write comes before them: the user's PR, a read that isn't cut short, so a reply that
     // went can't hide, and no draft review of the user, which the reply would go into.
     private func check(_ full: FullPR) throws(Stop) {
-        guard let viewer = viewer() else { throw .end(.notNow) }
+        guard let viewer = viewer() else { throw .end(.notNow(.notReady)) }
         guard full.author.lowercased() == viewer.lowercased() else {
             throw .end(.failed(RoundFailure.notYours.message(for: .request)))
         }
@@ -320,7 +342,7 @@ final class ProposalApply {
         do throws(PushRefusal) {
             remote = try await pusher.fetchBranch(target.branch, pr: pr)
         } catch {
-            if Task.isCancelled { throw .end(.notNow) }
+            if Task.isCancelled { throw .end(.notNow(.notReady)) }
             if let detail = error.detail {
                 event("Reviews: the push of \(pr.text) stopped. git said: \(detail)")
             }
@@ -382,7 +404,7 @@ final class ProposalApply {
         do throws(RoundFailure) {
             final = try await writes.run(outbox, for: pr)
         } catch {
-            if Task.isCancelled { return .ended(.notNow) }
+            if Task.isCancelled { return .ended(.notNow(.notReady)) }
             changed()
             switch error {
             case .pushFailed(.moved), .pushFailed(.rewritten): return .moved
@@ -520,16 +542,24 @@ extension ReviewRounds {
     // Apply the items' proposals in the order given (the panel gives card order), in one task of
     // ReviewRounds for the PR, apart from the queue. The result has an end for each item, and for
     // each other item an Apply covered with it, such as the second item of a shared change. All
-    // are notNow unless Reviews is on (a poll came, and no stop), nothing else of the PR runs (no
-    // round, job, own request, other Apply, drop, discard or Remove all clones) and the PR has no
-    // outbox, or only a kept applying one whose items are all among these. While it runs, no
-    // round, own request or drop of the PR starts. The job check covers a round's last steps too,
-    // after its round clears, where it moves and prunes its held changes.
+    // are notNow, with the reason (applyRefusal), unless Reviews is on (a poll came, and no stop),
+    // nothing else of the PR runs (no round, job, own request, other Apply, drop, discard or
+    // Remove all clones) and the PR has no outbox, or only a kept applying one whose items are all
+    // among these. While it runs, no round, own request or drop of the PR starts. The job check
+    // covers a round's last steps too, after its round clears, where it moves and prunes its held
+    // changes. Each reason an Apply didn't go gets one Event log line, so Apply all logs once for
+    // the PR rather than once for each card, but an Apply that a stop cut off gets none: the stop
+    // is the reason, and a kept outbox goes on after the next start.
     package func applyProposals(_ pr: PRKey, items: [NodeID]) async -> [NodeID: ApplyEnd] {
-        let notNow = Dictionary(items.map { ($0, ApplyEnd.notNow) }) { first, _ in first }
+        guard !items.isEmpty else { return [:] }
         let proposals = proposals
         let covered = Set(items.flatMap { proposals.covered(pr, item: $0) })
-        guard !items.isEmpty, mayApply(pr, items: covered) else { return notNow }
+        if let reason = applyRefusal(pr, items: covered) {
+            let end = ApplyEnd.notNow(reason)
+            let ends = Dictionary(uniqueKeysWithValues: covered.map { ($0, end) })
+            logNotNow(pr, items: items, ends)
+            return ends
+        }
         let ends = await startApply(pr, items: covered) {
             var ends: [NodeID: ApplyEnd] = [:]
             for item in items where ends[item] == nil {
@@ -540,7 +570,22 @@ extension ReviewRounds {
             }
             return ends
         }.value
-        return notNow.merging(ends) { _, end in end }
+        // An item the loop never reached was cut off by a stop.
+        let cut = Dictionary(items.map { ($0, ApplyEnd.notNow(.notReady)) }) { first, _ in first }
+        let all = cut.merging(ends) { _, end in end }
+        if !stopped { logNotNow(pr, items: items, all) }
+        return all
+    }
+
+    // One Event log line for each reason that kept items of an Apply from going, in the order of
+    // the items.
+    private func logNotNow(_ pr: PRKey, items: [NodeID], _ ends: [NodeID: ApplyEnd]) {
+        var logged: [NotNowReason] = []
+        for item in items {
+            guard case .notNow(let reason)? = ends[item], !logged.contains(reason) else { continue }
+            logged.append(reason)
+            eventLine(ProposalTexts.notNowEvent(pr, reason))
+        }
     }
 
     // The items that an Apply of the PR covers while it runs, for the cards. A stored outbox
@@ -585,13 +630,22 @@ extension ReviewRounds {
 
     // True when an Apply of the items can start on the PR now (applyProposals).
     func mayApply(_ pr: PRKey, items: Set<NodeID>) -> Bool {
-        guard !stopped, !removing, answer() != nil, applies[pr] == nil, ownRuns[pr] == nil,
-            drops[pr] == nil, discards[pr] == nil, queue.runningJob(of: pr) == nil,
-            let prState = store.state.prs[pr], prState.round == nil
-        else { return false }
-        guard let outbox = prState.outbox else { return true }
-        return outbox.applying && !outbox.seen.isEmpty
-            && Set(outbox.seen.keys).isSubset(of: items)
+        applyRefusal(pr, items: items) == nil
+    }
+
+    // Why an Apply of the items can't start on the PR now, or nil when it can.
+    func applyRefusal(_ pr: PRKey, items: Set<NodeID>) -> NotNowReason? {
+        if stopped || removing || answer() == nil { return .notReady }
+        if applies[pr] != nil || ownRuns[pr] != nil || drops[pr] != nil || discards[pr] != nil {
+            return .otherRuns
+        }
+        if queue.runningJob(of: pr) != nil { return .roundRuns }
+        guard let prState = store.state.prs[pr] else { return .changed }
+        if prState.round != nil { return .roundRuns }
+        guard let outbox = prState.outbox else { return nil }
+        let covers =
+            outbox.applying && !outbox.seen.isEmpty && Set(outbox.seen.keys).isSubset(of: items)
+        return covers ? nil : .unsentWrites
     }
 
     // Start an Apply of the PR in its task, with the items it covers. Its end leaves applies and

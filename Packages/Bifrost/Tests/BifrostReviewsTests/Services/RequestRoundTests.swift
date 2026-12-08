@@ -3676,7 +3676,7 @@ extension RequestRoundTests.Proposals {
         f.rounds.applyItems[pr] = nil
         // The backstop: with the first card sent back, the second can't push their commit.
         await f.store.update { $0.prs[pr]?.questions[one]?.answer = notes }
-        #expect(await f.rounds.proposals.apply(pr, item: two) == .notNow)
+        #expect(await f.rounds.proposals.apply(pr, item: two) == .notNow(.changed))
         #expect(try await f.branch() == f.head && f.writes.isEmpty)
         await f.store.update { $0.prs[pr]?.questions[one]?.answer = nil }
         let resolved = Rows.answer(mine: [
@@ -3705,7 +3705,7 @@ extension RequestRoundTests.Proposals {
             result: f.result([RequestFixture.proposal("PRRT_1", "reply", .string(reply))]))
         await ended(round)
         #expect(await f.heldRefs().isEmpty)
-        #expect(await f.rounds.applyProposals(pr, items: [two]) == [two: .notNow])
+        #expect(await f.rounds.applyProposals(pr, items: [two]) == [two: .notNow(.changed)])
         #expect(try await f.branch() == f.head && f.writes.isEmpty)
         // The thread reopens: with no question, handled mark or hold, it's new work.
         let reopened = try #require(try f.answer(threads: ["PRRT_2"]).mine.first)

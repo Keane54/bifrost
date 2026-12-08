@@ -954,6 +954,13 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   handle it. Click Redo it: the card should say "Reworking this one with your notes, it shouldn't
   take long." and come back with a new diff made on the new head. Is the out-of-date text clear?
   ([reviews R43](ports/reviews/DELIBERATE-DIFFERENCES.md))
+- [ ] Get two held changes or held replies on a test PR, then start a round on it (Handle now on
+  its row) and, while the round runs, open the Proposals panel and click Apply all. Nothing should
+  be pushed or posted, every card should say "Bifrost is working on this PR, try again when it's
+  done." in amber under its buttons with Apply and resolve still there, and the Event log should
+  get one line, "Reviews: couldn't apply a proposal on <owner>/<repo>#<number>: a round is
+  running.", rather than one for each card. Once the round has ended, Apply and resolve on a card
+  should go. Does an Apply that can't go now always tell you why?
 - [ ] Ticket proposals use the board of the daily update, so do this in Bifrost Dev on your real
   home, with a test ticket and a test PR whose title or branch name has the ticket's key in the
   case the board writes it (a branch like `ptf-0808-preview` gives no key). Have your second

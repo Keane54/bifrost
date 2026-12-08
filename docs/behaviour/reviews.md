@@ -1778,6 +1778,23 @@ nothing else of that PR is running: no round (right up to the end of its job, af
 and pruned its held changes), own request, drop, discard or Remove all clones. Nothing else of the
 PR starts while it runs either, so its push and its tidy-up of held refs never meet a round's.
 
+An Apply that can't go never ends with nothing to show. The card says why and keeps its buttons, so
+you can click again once the reason has passed, and the Event log gets a line for the reason, such
+as "Reviews: couldn't apply a proposal on owner/repo#7: a round is running.", once for the click,
+so Apply all writes one line for the PR rather than one for each card:
+
+| Why | What the card says | The Event log's reason |
+| --- | --- | --- |
+| A round of the PR runs, or its job is still finishing after it | "Bifrost is working on this PR, try again when it's done." | a round is running |
+| Another Apply, an own request, a drop or a discard runs on the PR | "Something else is running on this PR, try again when it's finished." | something else is running |
+| The PR holds writes that didn't go, from an earlier round or an Apply of other cards | "This PR has unsent changes from an earlier round, use Try again or Don't send the rest first." | it has unsent changes from an earlier round |
+| Reviews has no answer from GitHub yet, or it's stopping or removing its clones | "Reviews hasn't checked GitHub yet, try again in a moment." | Reviews hasn't checked GitHub yet |
+| The proposal changed or left the state since the card showed it, or nothing of it is left to apply | "This proposal has changed, so it can't be applied." | the proposal is gone |
+
+An Apply that Watch GitHub off or a quit cuts off gets no line, since the stop is the reason and its
+kept outbox goes on after the next start (see below). `ApplyEnd.notNow` carries the reason
+(`NotNowReason`), and `ReviewRounds.applyRefusal` finds it before an Apply starts.
+
 For a held change, Bifrost first checks that the held commit is still in the clone, then reads the
 PR (open, and not a fork) and fetches its branch:
 
@@ -2707,7 +2724,8 @@ whatever size you give it.
 The intro counts the comments that need you: "3 comments need you, and there's a proposal for each."
 when every one has a held change, a ticket edit or a held reply ready to apply, and "3 comments need
 you." when a choice or a question is among them, with "1 comment needs you, and there's a proposal
-for it." and "1 comment needs you." for one. The CI card and a card whose Apply went don't count.
+for it." and "1 comment needs you." for one. The CI card, a card whose Apply went and one whose
+proposal has gone don't count.
 When only the question about failed CI is left, the panel keeps that question's own intro, "The
 failed checks on this PR require your input before Bifrost can continue.", and with nothing left it
 says "Nothing to review right now." Apply all, as "Apply all 3", sits at the right of the intro once
@@ -2770,7 +2788,16 @@ was written." for a ticket) with Redo it and I'll handle it. A card that can't a
 its body, so you still see what it would send, and the reason takes the place of the line under its
 buttons in amber, such as the workflow scope text (see "The workflow scope"), "This change is too
 large for Bifrost to read, so it can't be applied from here." for a diff past git's 16 MiB output
-limit, or "Turn on ticket edits in Settings to apply this from here."
+limit, or "Turn on ticket edits in Settings to apply this from here." An Apply that didn't go shows
+its reason there in the same way and keeps the buttons (see "Applying a proposal" for the texts),
+until you click again or the card's proposal changes. An Apply that ends out of date has already
+marked the card's question, so the card offers Redo it from the state.
+
+A round or a poll can take a card's proposal away while the panel still shows it, just as you click
+Apply. That card says "This proposal has changed, so it can't be applied." in place of its body,
+with no buttons, and stays until you close the panel, as a done card does, unless the comment gets
+a new proposal, which brings its card back as usual. The panel hands the flow the card as it showed
+it at the click, so this works even when the proposal went before the Apply could start.
 
 For the CI card, Send starts one CI round in the PR's request session and allows one more fix,
 while I'll handle it stops the CI rounds on that head and starts nothing. The card only shows while

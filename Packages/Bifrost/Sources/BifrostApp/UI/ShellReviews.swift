@@ -632,8 +632,9 @@ package final class ReviewsParts {
 
     // A new flow for an open of the Proposals panel of the PR, or nil while the rounds don't
     // run. Apply, the answers and the reworks go to the rounds, the cards read the ticket board,
-    // the workflow scope of the gh login and the threads the last poll shows resolved, and a
-    // change card's patch comes from the PR's clone.
+    // the workflow scope of the gh login and the threads the last poll shows resolved, a change
+    // card's patch comes from the PR's clone, and an Apply on a card that has gone gets its line in
+    // the Event log.
     package func proposalsFlow(for pr: PRKey) -> ProposalsFlow? {
         guard let open, let rounds = open.rounds, let repos else { return nil }
         let (watcher, board) = (open.watcher, board)
@@ -652,7 +653,8 @@ package final class ReviewsParts {
                 return BoardFacts(name: board.name) { board.canEdit($0) }
             },
             patch: { await held.patch($0, pr: pr) },
-            resolved: { [weak rounds] in rounds?.resolvedThreads(pr) ?? [] })
+            resolved: { [weak rounds] in rounds?.resolvedThreads(pr) ?? [] },
+            eventLine: eventLine)
         return ProposalsFlow(pr: pr, store: open.store, links: links)
     }
 

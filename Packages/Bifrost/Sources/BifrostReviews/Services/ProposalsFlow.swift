@@ -2,7 +2,8 @@
 // panel"): the cards (ProposalCards) with what only the panel knows on top, and the clicks on them.
 // - Apply and resolve, and Apply all, go to ReviewRounds.applyProposals. A card shows applying
 //   while its Apply runs, then what went, and a done card stays until the panel closes although
-//   the store dropped its question.
+//   the store dropped its question. An Apply that didn't go says why on the card and leaves its
+//   buttons, and a card whose proposal left the store before its Apply could go stays to say so.
 // - Ask for changes and Redo it go back to the session in a rework round (ReviewRounds.rework),
 //   except Redo it on a ticket edit, which only has the ticket read again (redoTicket). A pick,
 //   Something else and a question card's answer go through answerQuestions, and the CI card's
@@ -48,6 +49,9 @@ package struct ProposalsLinks {
     // ReviewRounds.resolvedThreads: the threads the last poll shows resolved, whose cards only keep
     // Apply and I'll handle it. None by default.
     package var resolved: @MainActor () -> Set<NodeID>
+    // A line for the Event log, for an Apply on a card whose proposal has gone. The rounds log
+    // the Applies they refuse themselves. Nothing by default.
+    package var eventLine: @MainActor (String) -> Void
 
     package init(
         apply: @escaping @MainActor ([NodeID]) async -> [NodeID: ApplyEnd],
@@ -60,7 +64,8 @@ package struct ProposalsLinks {
         lacksWorkflowScope: @escaping @MainActor () -> Bool,
         board: @escaping @MainActor () -> BoardFacts,
         patch: @escaping @MainActor (HeldChange) async -> PatchRead,
-        resolved: @escaping @MainActor () -> Set<NodeID> = { [] }
+        resolved: @escaping @MainActor () -> Set<NodeID> = { [] },
+        eventLine: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.apply = apply
         self.rework = rework
@@ -73,6 +78,7 @@ package struct ProposalsLinks {
         self.board = board
         self.patch = patch
         self.resolved = resolved
+        self.eventLine = eventLine
     }
 }
 
@@ -149,7 +155,7 @@ package final class ProposalsFlow {
                 if applying.contains(id) {
                     card.phase = .applying
                     card.canApply = false
-                } else if let mark, mark.question == question {
+                } else if let mark, mark.question == question, mark.phase != .gone {
                     card.phase = mark.phase
                     if mark.phase.isSettled { card.canApply = false }
                 }
@@ -162,10 +168,15 @@ package final class ProposalsFlow {
             }
         }
         for (cardID, mark) in marks {
-            guard case .done = mark.phase, let item = cardID.item, let question = mark.question,
-                prState.questions[item] == nil
-            else { continue }
-            items.append((question.at, item.text, mark.card))
+            guard let item = cardID.item, let at = mark.card.at else { continue }
+            // A done card stays once the store dropped its question, and a gone one while the
+            // store has no open question for it.
+            switch mark.phase {
+            case .done: guard prState.questions[item] == nil else { continue }
+            case .gone: guard !Self.isOpen(item, prState) else { continue }
+            default: continue
+            }
+            items.append((at, item.text, mark.card))
         }
         items.sort { ($0.at, $0.id) < ($1.at, $1.id) }
         return cards + items.map(\.card)
@@ -230,10 +241,20 @@ package final class ProposalsFlow {
 
     // MARK: - The clicks
 
-    // Apply and resolve on one card.
-    package func apply(_ id: CardID) async {
-        guard let item = id.item, !busy.contains(id), card(id)?.actions.contains(.apply) == true
-        else { return }
+    // Apply and resolve on one card. shown: the card as the panel showed it at the click, so a
+    // card whose proposal left the store since still says why nothing went, and the Event log
+    // gets a line. A busy card, or one that's still there without Apply, already shows why.
+    package func apply(_ id: CardID, shown: ProposalCard? = nil) async {
+        guard let item = id.item, !busy.contains(id), store.isOpen else { return }
+        guard let card = card(id) else {
+            links.eventLine(ProposalTexts.notNowEvent(pr, .changed))
+            if let shown, shown.id == id, shown.at != nil {
+                marks[id] = Mark(phase: .gone, card: settled(shown, .gone), question: nil, ci: nil)
+                closeBox(id)
+            }
+            return
+        }
+        guard card.actions.contains(.apply) else { return }
         await run([item])
     }
 
@@ -415,7 +436,9 @@ package final class ProposalsFlow {
     }
 
     // The card after its Apply: what went, or why it didn't. An out-of-date end is in the store
-    // already, and one that couldn't start leaves the card as it was.
+    // already (ProposalApply marks the question), so the card offers Redo it from there. One that
+    // didn't go says why and keeps its buttons, so the user can try again, or says the proposal
+    // has gone when the store has no open question for it any more.
     private func settle(_ card: ProposalCard, _ question: Question, _ end: ApplyEnd) {
         let phase: CardPhase
         switch end {
@@ -432,15 +455,30 @@ package final class ProposalsFlow {
             phase = .blocked(ProposalTexts.couldntUpdate(edit.key))
         case .failed(let text):
             phase = .blocked(text)
-        case .outOfDate, .notNow:
+        case .notNow(let reason):
+            let prState = store.state.prs[pr] ?? PRState()
+            let open = card.id.item.map { Self.isOpen($0, prState) } ?? false
+            phase = open ? .blocked(ProposalTexts.notNow(reason)) : .gone
+        case .outOfDate:
             return
         }
         marks[card.id] = Mark(
             phase: phase, card: settled(card, phase), question: question, ci: nil)
-        if case .done = phase {
-            asking.remove(card.id)
-            typed[card.id] = nil
+        switch phase {
+        case .done, .gone: closeBox(card.id)
+        default: break
         }
+    }
+
+    // The card's box closes and its text goes, once nothing can send it.
+    private func closeBox(_ id: CardID) {
+        asking.remove(id)
+        typed[id] = nil
+    }
+
+    // True when the store holds an unanswered question for the item, so it has a card of its own.
+    private static func isOpen(_ item: NodeID, _ prState: PRState) -> Bool {
+        prState.questions[item].map { $0.answer == nil } ?? false
     }
 
     // The card after a click that went back to the session or the CI rounds. Its box closes.

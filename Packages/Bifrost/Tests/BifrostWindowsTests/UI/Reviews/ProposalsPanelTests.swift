@@ -451,6 +451,26 @@ struct ProposalsPanelTests {
         await f.end()
     }
 
+    // Apply on a card whose proposal leaves the store before the Apply starts: the panel keeps the
+    // card it showed at the click, which says the proposal has changed in place of its body, with
+    // no buttons, and the intro stops counting it. Nothing goes to the rounds.
+    @Test func applyOnACardThatWentSaysTheProposalChanged() async throws {
+        let f = try await ProposalsPanelFixture()
+        await f.open()
+        let item = try f.node("PRRT_3")
+        f.proposals.apply(.item(item))
+        f.store.change { [pr = f.pr] state in state.prs[pr]?.questions[item] = nil }
+        await f.proposals.task?.value
+        #expect(f.applied.isEmpty)
+        let card = try f.card("PRRT_3")
+        #expect(card.phase == .gone && f.labels(card).isEmpty)
+        #expect(card.phase.text == "This proposal has changed, so it can't be applied.")
+        #expect(f.proposals.intro == "2 comments need you, and there's a proposal for each.")
+        let host = NSHostingController(rootView: ProposalsPanel(panels: f.proposals))
+        #expect(host.sizeThatFits(in: CGSize(width: 780, height: 10_000)).height > 0)
+        await f.end()
+    }
+
     // With only the question about failed CI left, the panel keeps that question's own intro. A
     // panel with nothing to show says so. View on GitHub opens the comment at its https address,
     // and one that doesn't open says why in the error line.

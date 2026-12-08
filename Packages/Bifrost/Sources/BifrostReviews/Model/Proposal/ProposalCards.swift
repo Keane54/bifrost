@@ -48,8 +48,11 @@ package enum CardPhase: Sendable, Equatable {
     case outOfDate(String)
     // A workflow change that the gh login can't push.
     case noWorkflowScope
-    // Why Apply is off, or why the last Apply stopped.
+    // Why Apply is off, or why the last Apply stopped or didn't go.
     case blocked(String)
+    // Its proposal left the state before its Apply could go, so it says so and takes no click.
+    // Like a done card, it stays until the panel closes.
+    case gone
 
     // The line that stands for the card's state, or nil while it's ready.
     package var text: String? {
@@ -60,13 +63,15 @@ package enum CardPhase: Sendable, Equatable {
         case .reworking: ProposalTexts.reworking
         case .working: ProposalTexts.working
         case .noWorkflowScope: ProposalTexts.noWorkflowScope
+        case .gone: ProposalTexts.notNow(.changed)
         }
     }
 
-    // True while the card waits on something that runs, or once it's done: it takes no click.
+    // True while the card waits on something that runs, or once it's done or gone: it takes no
+    // click.
     package var isSettled: Bool {
         switch self {
-        case .applying, .done, .reworking, .working: true
+        case .applying, .done, .reworking, .working, .gone: true
         case .ready, .outOfDate, .noWorkflowScope, .blocked: false
         }
     }
@@ -127,13 +132,15 @@ package struct ProposalCard: Identifiable, Equatable {
     // card could send back would ever be answered: it only keeps Apply, where that's on, and I'll
     // handle it. The flow sets it.
     package var resolved = false
+    // When the comment's question was asked, which orders the cards. nil for the CI card.
+    package var at: Date?
 
     // The buttons that do something now, in the card's order.
     package var actions: [CardAction] {
         if busy { return [] }
         let all: [CardAction]
         switch phase {
-        case .applying, .done, .reworking, .working: return []
+        case .applying, .done, .reworking, .working, .gone: return []
         case .outOfDate: all = [.redo, .handleMyself]
         case .ready, .noWorkflowScope, .blocked:
             switch tag {
@@ -201,7 +208,7 @@ package enum ProposalCards {
             id: .item(id), tag: .question, place: place, url: question.url, author: author,
             quote: author == nil ? nil : question.body, summary: question.text, line: nil,
             after: nil, ask: question.ask, phase: .ready, canApply: false,
-            canAskForChanges: false)
+            canAskForChanges: false, at: question.at)
         switch question.ask {
         case .question(let reason):
             // Why it needs you goes under the summary. The session's line never shows here: an
@@ -323,11 +330,12 @@ package enum ProposalCards {
         cards.allSatisfy { $0.ask?.isProposal == true }
     }
 
-    // The intro counts the comment cards that still need the user (not the CI card, and not a
-    // card whose Apply went). nil with none, so a panel with only the CI card keeps the CI intro.
+    // The intro counts the comment cards that still need the user (not the CI card, a card whose
+    // Apply went or one whose proposal has gone). nil with none, so a panel with only the CI card
+    // keeps the CI intro.
     package static func intro(_ cards: [ProposalCard]) -> String? {
         let comments = cards.filter { card in
-            if card.id == .ci { return false }
+            if card.id == .ci || card.phase == .gone { return false }
             if case .done = card.phase { return false }
             return true
         }

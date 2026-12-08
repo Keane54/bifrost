@@ -604,7 +604,8 @@ struct ProposalApplyTests {
         let first = Task { await f.rounds.applyProposals(f.pr, items: [item]) }
         try #require(await gate.waitUntilHolding(1))
         #expect(f.rounds.applying(f.pr) == [item])
-        #expect(await f.rounds.applyProposals(f.pr, items: [item]) == [item: .notNow])
+        #expect(
+            await f.rounds.applyProposals(f.pr, items: [item]) == [item: .notNow(.otherRuns)])
         let job = QueuedJob(pr: f.pr, kind: .request, since: Rows.now)
         #expect(!f.rounds.queue.isReady(job))
         gate.openAll()
@@ -659,7 +660,7 @@ struct ProposalApplyTests {
         rounds.start()
         try #require(await gate.waitUntilHolding(1))
         let job = try #require(rounds.queue.task(of: pr))
-        #expect(await rounds.applyProposals(pr, items: [item]) == [item: .notNow])
+        #expect(await rounds.applyProposals(pr, items: [item]) == [item: .notNow(.roundRuns)])
         #expect(f.written.isEmpty)
         gate.openAll()
         await ended(job)
@@ -711,7 +712,7 @@ struct ProposalApplyTests {
         let run = Task { await f.rounds.applyProposals(f.pr, items: [item]) }
         await waitUntil { manual.sleeperCount == 1 }
         f.rounds.stop()
-        #expect(await ended(run) == [item: .notNow])
+        #expect(await ended(run) == [item: .notNow(.notReady)])
         await f.rounds.waitForEnd()
         let kept = try #require(f.state?.outbox)
         #expect(kept.applying && f.state?.lastError == nil)
@@ -794,7 +795,8 @@ struct ProposalApplyTests {
         try await f.ask("PRRT_2", .reply("It stays."))
         f.rounds.stop()
         let (calls, runs) = (f.github.calls.count, f.git.all.count)
-        #expect(try await f.apply(["PRRT_2"]) == [try ReviewData.node("PRRT_2"): .notNow])
+        #expect(
+            try await f.apply(["PRRT_2"]) == [try ReviewData.node("PRRT_2"): .notNow(.notReady)])
         #expect(f.github.calls.count == calls && f.git.all.count == runs)
         #expect(try f.question("PRRT_2") != nil)
         await f.end()
@@ -902,15 +904,15 @@ struct ProposalApplyTests {
         board.fields = [.description]
         try await f.ask("PRRT_1", .ticket(ApplyFixture.ticket))
         let item = try ReviewData.node("PRRT_1")
-        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow])
+        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow(.changed)])
         board.fields = Set(TicketField.allCases)
         var waiting = ApplyFixture.ticket
         waiting.texts = nil
         try await f.ask("PRRT_1", .ticket(waiting))
-        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow])
+        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow(.changed)])
         try await f.ask("PRRT_1", .ticket(ApplyFixture.ticket))
         f.rounds.board = nil
-        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow])
+        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow(.changed)])
         #expect(board.calls.isEmpty && f.github.calls.isEmpty)
         #expect(try f.question("PRRT_1") != nil)
         await f.end()
@@ -1288,7 +1290,7 @@ struct ProposalApplyTests {
         try #require(await gate.waitUntilHolding(1))
         await f.store.update { $0.prs[pr]?.questions[item]?.answer = "Make it shorter." }
         gate.openAll()
-        #expect(await ended(run) == [item: .notNow])
+        #expect(await ended(run) == [item: .notNow(.changed)])
         #expect(board.calls.isEmpty && f.written.isEmpty && f.state?.outbox == nil)
         await f.end()
     }
@@ -1334,7 +1336,7 @@ struct ProposalApplyTests {
         try #require(await gate.waitUntilHolding(1))
         f.rounds.stop()
         gate.openAll()
-        #expect(await ended(run) == [item: .notNow])
+        #expect(await ended(run) == [item: .notNow(.notReady)])
         #expect(lines.values.isEmpty && f.written.isEmpty && f.state?.outbox == nil)
         #expect(try f.question("PRRT_1")?.ask == .ticket(ApplyFixture.ticket))
         #expect(try f.question("PRRT_1")?.outOfDate == false)
@@ -1356,7 +1358,7 @@ struct ProposalApplyTests {
         try #require(await gate.waitUntilHolding(1))
         f.rounds.stop()
         gate.openAll()
-        #expect(await ended(run) == [item: .notNow])
+        #expect(await ended(run) == [item: .notNow(.notReady)])
         let kept = try #require(f.state?.outbox)
         #expect(kept.applying && !kept.stopped && f.written.isEmpty)
         await f.restart()
@@ -1369,6 +1371,94 @@ struct ProposalApplyTests {
             ])
         #expect(board.calls == [ApplyFixture.ticketApply])
         #expect(f.state?.outbox == nil && f.state?.questions.isEmpty == true)
+        await f.end()
+    }
+}
+
+extension ProposalApplyTests {
+    // An Apply that can't go now ends with its reason and writes one Event log line saying why,
+    // with nothing read or written: Reviews with no poll answer yet, another job of the PR, a
+    // round in the state, a round's unsent writes and a proposal that left the state.
+    @Test func eachRefusalEndsWithItsReasonAndOneEventLine() async throws {
+        let f = try await ApplyFixture()
+        let lines = Recorder<String>()
+        f.rounds.eventLine = { lines.record($0) }
+        try await f.ask("PRRT_1", .reply("It stays."))
+        let (pr, item, answer) = (f.pr, try ReviewData.node("PRRT_1"), f.answer)
+        let (calls, runs) = (f.github.calls.count, f.git.all.count)
+        f.rounds.answer = { nil }
+        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow(.notReady)])
+        f.rounds.answer = { answer }
+        f.rounds.ownRuns[pr] = Task {}
+        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow(.otherRuns)])
+        f.rounds.ownRuns[pr] = nil
+        await f.store.update { state in
+            state.prs[pr]?.round = ActiveRound(
+                phase: .running, startedAt: Rows.now, at: Rows.now, kind: .request,
+                items: [item: Rows.at(-120)])
+        }
+        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow(.roundRuns)])
+        let outbox = Outbox(
+            headSHA: f.repo.head, mergeBase: f.repo.head, startedAt: Rows.at(-10),
+            seen: [item: Rows.at(-120)], posts: [try Posts.reply("PRRT_1", "It stays.")])
+        await f.store.update { state in
+            state.prs[pr]?.round = nil
+            state.prs[pr]?.outbox = outbox
+        }
+        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow(.unsentWrites)])
+        await f.store.update { state in
+            state.prs[pr]?.outbox = nil
+            state.prs[pr]?.questions[item] = nil
+        }
+        #expect(try await f.apply(["PRRT_1"]) == [item: .notNow(.changed)])
+        #expect(
+            lines.values == [
+                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: Reviews hasn't checked "
+                    + "GitHub yet.",
+                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: something else is "
+                    + "running.",
+                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: a round is running.",
+                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: it has unsent changes "
+                    + "from an earlier round.",
+                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: the proposal is gone.",
+            ])
+        #expect(f.github.calls.count == calls && f.git.all.count == runs)
+        await f.end()
+    }
+
+    // Apply all while a round of the PR runs: every card it took says Bifrost is working on the
+    // PR and keeps Apply, so it can go once the round is done, and the Event log gets one line
+    // for the PR rather than one for each card.
+    @Test func applyAllWithARoundRunningShowsTheReasonOnEveryCard() async throws {
+        let f = try await ApplyFixture(threads: ["PRRT_1", "PRRT_2"])
+        let lines = Recorder<String>()
+        f.rounds.eventLine = { lines.record($0) }
+        try await f.ask("PRRT_1", .reply("It stays."), minutes: -30)
+        try await f.ask("PRRT_2", .reply("It's on purpose."), minutes: -20)
+        let (pr, rounds) = (f.pr, f.rounds)
+        let links = ProposalsLinks(
+            apply: { await rounds.applyProposals(pr, items: $0) }, rework: { _, _ in false },
+            redoTicket: { _ in false }, answer: { _ in false }, answerCI: { _ in false },
+            ciQuestion: { nil }, applying: { rounds.applying(pr) }, lacksWorkflowScope: { false },
+            board: { .none }, patch: { _ in .missing })
+        let flow = ProposalsFlow(pr: pr, store: f.store, links: links)
+        await f.store.update { state in
+            state.prs[pr]?.round = ActiveRound(
+                phase: .running, startedAt: Rows.now, at: Rows.now, kind: .request, items: [:])
+        }
+        #expect(flow.showsApplyAll && flow.applyAllCount == 2)
+        await flow.applyAll()
+        let cards = flow.cards
+        #expect(
+            cards.map(\.phase) == Array(
+                repeating: .blocked("Bifrost is working on this PR, try again when it's done."),
+                count: 2))
+        #expect(cards.allSatisfy { $0.actions.first == .apply })
+        #expect(
+            lines.values == [
+                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: a round is running."
+            ])
+        #expect(f.written.isEmpty)
         await f.end()
     }
 }

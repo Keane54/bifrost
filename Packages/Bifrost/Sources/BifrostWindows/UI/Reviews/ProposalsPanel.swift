@@ -191,7 +191,12 @@ package final class ProposalsPanels: PanelBodiesPart {
 
     // MARK: - The clicks
 
-    package func apply(_ id: CardID) { run { await $0.apply(id) } }
+    // Apply takes the card as the panel showed it, or as it is at the click, so a card whose
+    // proposal goes before the Apply starts can still say so.
+    package func apply(_ id: CardID, shown: ProposalCard? = nil) {
+        let shown = shown ?? flow?.card(id)
+        run { await $0.apply(id, shown: shown) }
+    }
     package func applyAll() { run { await $0.applyAll() } }
     package func send(_ id: CardID) { run { await $0.send(id) } }
     package func pick(_ id: CardID, index: Int) { run { await $0.pick(id, index: index) } }
@@ -440,7 +445,7 @@ private struct ProposalCardView: View {
     // keeps its body, so what it would send stays in view.
     static func compact(_ phase: CardPhase) -> Bool {
         switch phase {
-        case .applying, .done, .reworking, .working, .outOfDate: true
+        case .applying, .done, .reworking, .working, .outOfDate, .gone: true
         case .ready, .noWorkflowScope, .blocked: false
         }
     }
@@ -467,7 +472,7 @@ private struct ProposalCardView: View {
     }
 
     // What the card is doing, in its place: a loader while a click or a round runs, a tick once
-    // Apply went, or why it's out of date with Redo it.
+    // Apply went, why it's out of date with Redo it, or that its proposal has gone.
     private var state: some View {
         HStack(alignment: .center, spacing: style.points(8)) {
             switch card.phase {
@@ -478,7 +483,7 @@ private struct ProposalCardView: View {
                 ButtonIcon(icon: .check, size: style.points(12))
                     .foregroundStyle(RowTone.green.colour)
                 phaseText(RowTone.green.colour)
-            case .outOfDate, .ready, .noWorkflowScope, .blocked:
+            case .outOfDate, .ready, .noWorkflowScope, .blocked, .gone:
                 phaseText(RowTone.amber.colour)
                 Spacer(minLength: 0)
                 ActionButtons(panels: panels, card: card, style: style, split: false)
@@ -581,7 +586,7 @@ private struct ActionButtons: View {
 
     private func click(_ action: CardAction) {
         switch action {
-        case .apply: panels.apply(card.id)
+        case .apply: panels.apply(card.id, shown: card)
         case .askForChanges: panels.askForChanges(card.id)
         case .redo: panels.redo(card.id)
         case .somethingElse: panels.somethingElse(card.id)

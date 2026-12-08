@@ -47,6 +47,8 @@ private final class ProposalsFixture {
     // The patch the clone gives for each held commit, and the commits it was asked for.
     var patches: [CommitID: PatchRead] = [:]
     var patchReads: [CommitID] = []
+    // The lines the flow wrote to the Event log.
+    var lines: [String] = []
 
     init() async throws {
         folder = try TemporaryFolder()
@@ -121,7 +123,7 @@ private final class ProposalsFixture {
                 patchReads.append(held.commit)
                 return patches[held.commit] ?? .missing
             },
-            resolved: { [self] in resolved })
+            resolved: { [self] in resolved }, eventLine: { [self] in lines.append($0) })
         return ProposalsFlow(pr: pr, store: store, links: links)
     }
 
@@ -828,6 +830,107 @@ extension ProposalsFlowTests {
         await flow.loadPatches()
         #expect(try f.question("PRRT_1")?.outOfDate == true)
         #expect(f.store.state.prs[pr]?.lastError == nil)
+        await f.end()
+    }
+}
+
+extension ProposalsFlowTests {
+    // An Apply that didn't go says why on the card, in the approved words for each reason, and
+    // keeps its buttons, so the next click goes again. The rounds log these, not the flow.
+    @Test func anApplyThatDidntGoSaysWhyAndKeepsItsButtons() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([("PRRT_1", Sample.question(.reply("No."), minutes: 60))])
+        let item = try ReviewData.node("PRRT_1")
+        let flow = f.flow()
+        let reasons: [(NotNowReason, String)] = [
+            (.roundRuns, "Bifrost is working on this PR, try again when it's done."),
+            (.otherRuns, "Something else is running on this PR, try again when it's finished."),
+            (
+                .unsentWrites,
+                "This PR has unsent changes from an earlier round, use Try again or Don't send "
+                    + "the rest first."
+            ),
+            (.notReady, "Reviews hasn't checked GitHub yet, try again in a moment."),
+            (.changed, "This proposal has changed, so it can't be applied."),
+        ]
+        for (reason, text) in reasons {
+            f.ends = [item: .notNow(reason)]
+            await flow.apply(.item(item))
+            let card = try #require(flow.card(.item(item)))
+            #expect(card.phase == .blocked(text))
+            #expect(card.actions == [.apply, .askForChanges, .handleMyself])
+        }
+        #expect(f.applied.count == reasons.count && f.lines.isEmpty)
+        f.ends = [item: .done(pushed: nil)]
+        await flow.apply(.item(item))
+        #expect(flow.card(.item(item))?.phase == .done(ProposalTexts.replied))
+        await f.end()
+    }
+
+    // A card whose proposal left the store before Apply could go stays to say so, with no
+    // buttons, out of the intro's count, and the Event log gets a line. That holds for a card
+    // gone before the Apply starts, which never reaches the rounds, and for one that goes while
+    // its Apply waits. A new question for the item brings its card back as usual.
+    @Test func aCardWhoseProposalLeftTheStateSaysSo() async throws {
+        let f = try await ProposalsFixture()
+        try await f.ask([
+            ("PRRT_1", Sample.question(.reply("No."), minutes: 60)),
+            ("PRRT_2", Sample.question(.reply("Yes."), minutes: 50)),
+            ("PRRT_3", Sample.question(.reply("Maybe."), minutes: 40)),
+        ])
+        let ids = try (1...3).map { try ReviewData.node("PRRT_\($0)") }
+        let pr = f.pr
+        let flow = f.flow()
+        let shown = try #require(flow.card(.item(ids[0])))
+        await f.store.update { $0.prs[pr]?.questions[ids[0]] = nil }
+        await flow.apply(.item(ids[0]), shown: shown)
+        #expect(f.applied.isEmpty)
+        let gone = try #require(flow.card(.item(ids[0])))
+        #expect(gone.phase == .gone && gone.actions.isEmpty)
+        #expect(gone.phase.text == "This proposal has changed, so it can't be applied.")
+        #expect(
+            f.lines == [
+                "Reviews: couldn't apply a proposal on Owner-A/Repo-A#7: the proposal is gone."
+            ])
+        // The rounds found it gone while its Apply waited.
+        f.ends = [ids[1]: .notNow(.changed)]
+        f.holdApply = true
+        let task = Task { await flow.apply(.item(ids[1])) }
+        try #require(await f.gate.waitUntilHolding(1))
+        await f.store.update { $0.prs[pr]?.questions[ids[1]] = nil }
+        f.gate.open()
+        await task.value
+        #expect(flow.cards.map(\.id) == ids.map(CardID.item))
+        #expect(flow.cards.map(\.phase) == [.gone, .gone, .ready])
+        #expect(
+            ProposalCards.intro(flow.cards)
+                == ProposalTexts.intro(comments: 1, allProposals: true))
+        #expect(f.lines.count == 1 && flow.applyAllItems == [ids[2]])
+        try await f.ask([("PRRT_1", Sample.question(.reply("No, it stays."), minutes: 30))])
+        #expect(flow.card(.item(ids[0]))?.phase == .ready)
+        await f.end()
+    }
+
+    // An out-of-date end is in the store already, since the Apply marks the question, so the card
+    // offers Redo it from there rather than nothing.
+    @Test func anOutOfDateApplyOffersRedoIt() async throws {
+        let f = try await ProposalsFixture()
+        let held = try Sample.held()
+        try await f.ask([("PRRT_1", Sample.question(.change(held), minutes: 60))])
+        f.patches[held.commit] = .text(ProposalsFixture.patch)
+        let (pr, item) = (f.pr, try ReviewData.node("PRRT_1"))
+        let flow = f.flow()
+        await flow.loadPatches()
+        f.ends = [item: .outOfDate]
+        f.holdApply = true
+        let task = Task { await flow.apply(.item(item)) }
+        try #require(await f.gate.waitUntilHolding(1))
+        await f.store.update { $0.prs[pr]?.questions[item]?.outOfDate = true }
+        f.gate.open()
+        await task.value
+        let card = try #require(flow.card(.item(item)))
+        #expect(card.phase == .outOfDate(ProposalTexts.outOfDate))
+        #expect(card.actions == [.redo, .handleMyself])
         await f.end()
     }
 }
