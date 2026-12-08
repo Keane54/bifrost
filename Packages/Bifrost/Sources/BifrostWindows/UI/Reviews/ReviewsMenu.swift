@@ -96,7 +96,8 @@ package enum ReviewsMenu {
         }
         if hasSession { items.append(.stopSession) }
         switch state {
-        case .newRequest: items.append(.pause)
+        // Pause only stops a flash, so a new request whose CI fails, which can't flash, has none.
+        case .newRequest: if row.flash { items.append(.pause) }
         case .paused: items.append(.endPause)
         case .draftReady, .reviewed, .newCommits, .failed, .waitingForYou, .trustNeeded,
             .reviewing, .queued, .youApproved, .youRequestedChanges, .youCommented,
@@ -166,8 +167,8 @@ package enum ReviewsMenu {
     // row that others approved, with Review after it while a round can start (the PR may be in a
     // repo the user owns); Review on a request that waits for the user (Try again on a failed
     // row) while a round can start, on a New commits row, and on a Looks good row with no Approve;
-    // and Pause for a new request. Each button is also an item of the menu of the row, except an
-    // Approve that waits.
+    // and Pause for a new request that can flash. Each button is also an item of the menu of the
+    // row, except an Approve that waits.
     package static func buttons(_ row: ReviewRow) -> [ReviewsMenuItem] {
         guard case .toReview(let state) = row.state else { return mineButtons(row) }
         var buttons: [ReviewsMenuItem] = []
@@ -175,7 +176,9 @@ package enum ReviewsMenu {
         if let draft = row.draft { buttons.append(draftItem(draft)) }
         switch state {
         case .approvedByOthers: buttons += row.reviewable ? [.remove, .review] : [.remove]
-        case .newRequest: buttons += row.reviewable ? [.review, .pause] : [.pause]
+        case .newRequest:
+            if row.reviewable { buttons.append(.review) }
+            if row.flash { buttons.append(.pause) }
         case .waitingForYou, .teamRequest, .newCommits:
             if row.reviewable { buttons.append(.review) }
         case .reviewed: if row.reviewable && row.approve == nil { buttons.append(.review) }

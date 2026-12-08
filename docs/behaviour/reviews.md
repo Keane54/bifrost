@@ -817,10 +817,10 @@ flash setting is off.
 
 A new request whose CI fails doesn't flash either, and it doesn't turn the To review count red or
 light the attention dot. Bifrost won't review or approve it while CI fails, so it doesn't need you
-yet. The row stays a new request: it keeps its place at the top, the "CI failing" text and the
-Pause button. At the first poll where CI no longer fails (it runs, it passed, or the PR has no
-checks), and you still haven't acted on the request, it flashes, turns the count red and notifies,
-as any new request does (see "The watcher").
+yet. The row stays a new request: it keeps its place at the top and the "CI failing" text, but it
+has no Pause, since there's no flash to pause. At the first poll where CI no longer fails (it
+runs, it passed, or the PR has no checks), and you still haven't acted on the request, it flashes,
+turns the count red and notifies, as any new request does (see "The watcher").
 
 New commits replaces Claude's result when the head commit has moved on since Claude's review. The
 row shows no verdict and no Approve button, because Bifrost offers Approve only for the exact commit
@@ -2400,9 +2400,10 @@ with no Review button, but Review stays in the menu and a click on the row still
   or findings and nothing is being written to the PR; Review
   (Try again on a failed row) whenever a round can start; Remove on a row that others approved;
   Cancel review while a review waits in the queue or for trust; Stop session; Pause on a new
-  request; and End pause now on a paused row. On a My PRs row: Open on GitHub; Open session; Review
-  while proposals or questions are pending, also while a round runs or waits; Handle now and Handle
-  Copilot comments while their items wait and Claude is waiting, needs you or failed; Resolve now
+  request that can flash (not while its CI fails); and End pause now on a paused row. On a My PRs
+  row: Open on GitHub; Open session; Review while proposals or questions are pending, also while a
+  round runs or waits; Handle now and Handle Copilot comments while their items wait and Claude is
+  waiting, needs you or failed; Resolve now
   while the PR has conflicts that a round can resolve (no round, no queued round, no unsent
   updates); Try again after a failed round; Don't send the rest while the writes of a stopped
   round wait for Try again; Cancel while a round waits in the queue; and Stop session while a

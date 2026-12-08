@@ -381,6 +381,12 @@ struct ReviewsPanelTests {
         let model = try p.model()
         #expect(model.menuItems(new) == [.openOnGitHub, .review, .pause])
         #expect(ReviewsMenu.buttons(newRow) == [.review, .pause])
+        // A new request whose CI fails can't flash, so it has nothing to pause.
+        var failingRow = newRow
+        failingRow.ci = .failing
+        failingRow.reviewable = false
+        #expect(ReviewsMenu.buttons(failingRow).isEmpty)
+        #expect(!ReviewsMenu.items(failingRow, hasSession: false).contains(.pause))
         #expect(model.menuItems(failed) == [.openOnGitHub, .tryAgain])
         #expect(ReviewsMenu.buttons(failedRow) == [.tryAgain])
         #expect(model.menuItems(queued) == [.openOnGitHub, .cancelReview])
