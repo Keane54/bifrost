@@ -45,7 +45,8 @@ struct ReviewRowTests {
         #expect(mine[0].tag?.tip == "1 check failed")
         #expect(mine[1].mineState?.status == .approved)
         #expect(mine[1].reviewers == [Reviewer(name: "user-f", tone: .green)])
-        #expect(mine[1].notes.isEmpty && mine[1].tag == nil)
+        // Its CI passed, so it shows the green tick.
+        #expect(mine[1].notes.isEmpty && mine[1].tag?.tip == "CI passed.")
     }
 
     // A held row that the new rows drop stays at its old place, or at the end. A held row that
