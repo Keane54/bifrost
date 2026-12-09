@@ -70,6 +70,14 @@ const missingMetadata =
   "\npnpm has no metadata for a package the module needs. Run pnpm --dir modules seed-offline " +
   'once with the network, as check.sh does, and try again.'
 
+// pnpm 12 says an offline install has no metadata in one of two ways: with the NO_OFFLINE_META
+// code, or as "Failed to resolve <package> in package mirror <cache file>", which is what a GitHub
+// runner got. It wraps long lines, so the spaces are evened out before the match.
+function lacksOfflineMetadata(output: string): boolean {
+  const flat = output.replace(/\s+/g, ' ')
+  return /NO_OFFLINE_META|Failed to resolve \S+ in package mirror/.test(flat)
+}
+
 // Runs a command and gives back how it went, rather than failing the test.
 async function attempt(
   command: string,
@@ -99,7 +107,7 @@ async function run(
 ): Promise<string> {
   const done = await attempt(command, args, cwd, env)
   if (!done.ok) {
-    const hint = /NO_OFFLINE_META|Failed to resolve/.test(done.output) ? missingMetadata : ''
+    const hint = lacksOfflineMetadata(done.output) ? missingMetadata : ''
     assert.fail(`${command} ${args.join(' ')} failed in ${cwd}:\n${done.output}${hint}`)
   }
   return done.stdout
@@ -171,14 +179,15 @@ test('theClosedProxyFailsFastWithoutTheSeedOrOffline', { timeout: 60_000 }, asyn
     pnpm_config_store_dir: join(root, 'store'),
   }
   for (const [args, cause] of [
-    [['install', '--offline'], /NO_OFFLINE_META/],
-    [['install'], /Connection refused|ECONNREFUSED/],
+    [['install', '--offline'], lacksOfflineMetadata],
+    [['install'], (output: string) => /Connection refused|ECONNREFUSED/.test(output)],
   ] as const) {
     const started = performance.now()
     const done = await attempt('pnpm', [...args], project, env)
     const seconds = (performance.now() - started) / 1000
     assert.equal(done.ok, false, `pnpm ${args.join(' ')} installed with the network closed`)
-    assert.match(done.output, cause)
+    const why = `pnpm ${args.join(' ')} failed for another reason:\n${done.output}`
+    assert.ok(cause(done.output), why)
     assert.ok(seconds < 10, `pnpm ${args.join(' ')} took ${seconds.toFixed(1)} s to fail`)
   }
   assert.equal(existsSync(join(project, 'node_modules', 'react')), false)
