@@ -1,0 +1,14 @@
+// The harness, the build and release tools and the bifrost-module command run under Node, so
+// they're built with Node's types in a program of their own. The module-facing code in
+// tsconfig.build.json leaves them out, so fetch stays a type error there, and the few
+// module-facing files these import come out the same from either program.
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2022"],
+    "types": ["node"],
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src/testing", "src/build", "src/release", "src/cli.ts"]
+}

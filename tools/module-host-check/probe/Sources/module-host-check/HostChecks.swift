@@ -48,6 +48,9 @@ struct HostChecks {
     private static let roundTripLimit = Duration.milliseconds(5)
     private static let clicks = 1_000
     private static let replyWait = Duration.seconds(2)
+    // The pings and the clicks each stop at this long in all, so a slow host still gets its
+    // report well inside the job's time limit, rather than up to 2 s for each of 1,000.
+    private static let loopLimit = Duration.seconds(60)
     // With the JIT on, the spike's host reached 90 MB after 1,000 clicks.
     private static let footprintLimit: UInt64 = 40 * 1_048_576
     private static let oversizedBytes = 9 * 1_048_576
@@ -86,18 +89,19 @@ struct HostChecks {
         let hello = host.next(by: host.startedAt + Self.helloWait)
         let first = [Self.hello(hello, host), Self.selfTest(hello, canary)]
         guard first.allSatisfy(\.passed) else {
-            // The host ends itself after a failed self-test, so its exit is in by the time the
-            // skipped checks say what happened to it.
-            let stderr = Self.stderrEmpty(host)
+            // The host ends itself straight after a failed self-test, so it gets a moment to do
+            // that, and its state is read before stderrEmpty stops it, which kills a host that's
+            // still running and would always read as signal 9.
+            let state = host.waitForExit(by: .now + Self.endLimit)?.json ?? "running"
             let skipped = Self.moduleNames.map { name in
                 Check(
                     name: name, passed: false,
                     value: [
                         "error": "the host never got the code, as the hello or self-test failed",
-                        "host": host.state,
+                        "host": state,
                     ])
             }
-            return first + skipped + [stderr]
+            return first + skipped + [Self.stderrEmpty(host)]
         }
         return first + moduleChecks(host) + [Self.stderrEmpty(host)]
     }
@@ -109,9 +113,10 @@ struct HostChecks {
         let delivered = host.send(code, by: sent + Self.firstTreeWait) == code.count
         let batch = delivered ? host.next(by: sent + Self.firstTreeWait) : nil
         let firstFootprint = host.footprint
-        let firstTree = Self.firstTree(batch, sent: sent, host: host)
+        let firstBatchProblem = Self.firstBatchProblem(delivered: delivered, batch)
+        let firstTree = Self.firstTree(batch, problem: firstBatchProblem, sent: sent, host: host)
         let globals = Self.globals(
-            host.log(by: sent + Self.startLinesLimit) { $0.hasPrefix("globals ") })
+            host.log(by: sent + Self.startLinesLimit) { $0.hasPrefix("globals ") }, sent: sent)
         let importLine = host.log(by: sent + Self.startLinesLimit) {
             $0.hasPrefix("import rejected") || $0.hasPrefix("import allowed")
         }
@@ -128,7 +133,6 @@ struct HostChecks {
         let callCap = Self.callLine(
             "callCap", capLine, expected: "call cap: too-many-calls", sent: sent,
             answered: host.callsAnswered)
-        let firstBatchProblem = Self.firstBatchProblem(delivered: delivered, batch)
         let signal = Self.signal(host, problem: firstBatchProblem)
         let roundTrip = Self.roundTrip(host)
         let footprintFirstTree = Self.footprintFirstTree(
@@ -140,8 +144,18 @@ struct HostChecks {
         ]
     }
 
-    // The hello must be the host's very first line and arrive within 5 s of the start.
+    // The hello must be the host's very first line and arrive within 5 s of the start. next passes
+    // over log lines, so a log line that came first is in the logs, and the check names it.
     private static func hello(_ line: HostLine?, _ host: HostProcess) -> Check {
+        if let early = host.logs.first(where: { $0.index == 0 }) {
+            return Check(
+                name: "hello", passed: false,
+                value: [
+                    "error": "the first line was a log line, not the hello",
+                    "line": .string(early.text),
+                    "host": host.state,
+                ])
+        }
         guard let line else {
             return Check(
                 name: "hello", passed: false,
@@ -176,14 +190,16 @@ struct HostChecks {
             value: ["canaryFd": canaryValue, "outcomes": outcomes ?? .null])
     }
 
+    // The problem comes from firstBatchProblem, so a code line that never went in says so rather
+    // than look like a host that took too long.
     private static func firstTree(
-        _ line: HostLine?, sent: ContinuousClock.Instant, host: HostProcess
+        _ line: HostLine?, problem: String?, sent: ContinuousClock.Instant, host: HostProcess
     ) -> Check {
-        guard let line, line.type == "batch", let ops = line.json?["ops"]?.array else {
+        guard problem == nil, let line, let ops = line.json?["ops"]?.array else {
             return Check(
                 name: "firstTree", passed: false,
                 value: [
-                    "error": line == nil ? "no batch within 10 s" : "the first line wasn't a batch",
+                    "error": .string(problem ?? "the first line after the code wasn't a batch"),
                     "line": line.map { .string($0.text) } ?? .null,
                     "logs": .array(host.logs.map { .string($0.logText) }),
                     "host": host.state,
@@ -223,8 +239,10 @@ struct HostChecks {
     }
 
     // The module logs "globals " and then the typeof of each name as JSON, and every one must be
-    // missing. The names are listed here too, so a line that leaves one out can't pass.
-    private static func globals(_ line: HostLine?) -> Check {
+    // missing. The names are listed here too, so a line that leaves one out can't pass. The line
+    // has to come within 2 s of the code, as the other start lines do, since one read while the
+    // check waited for the first tree can be later than that.
+    private static func globals(_ line: HostLine?, sent: ContinuousClock.Instant) -> Check {
         guard let line else {
             return Check(
                 name: "globals", passed: false,
@@ -235,9 +253,11 @@ struct HostChecks {
                 name: "globals", passed: false,
                 value: ["error": "the globals line isn't JSON", "line": .string(line.logText)])
         }
+        let elapsed = line.at - sent
+        let missing = globalNames.allSatisfy { json[$0] == "undefined" }
         return Check(
-            name: "globals", passed: globalNames.allSatisfy { json[$0] == "undefined" },
-            value: json)
+            name: "globals", passed: missing && elapsed <= startLinesLimit,
+            value: adding("ms", milliseconds(elapsed), to: json))
     }
 
     // The module tries to import a data URL that any working loader could load, so a host with a
@@ -346,19 +366,28 @@ struct HostChecks {
             value: ["ms": milliseconds(elapsed), "text": .string(logged.logText)])
     }
 
-    // 1,000 pings, one at a time, each timed from its write to the moment its pong is read.
+    // 1,000 pings, one at a time, each timed from its write to the moment its pong is read, and
+    // all of them within 60 s.
     private static func roundTrip(_ host: HostProcess) -> Check {
+        let limit = ContinuousClock.now + loopLimit
+        let overdue = "the 1,000 pings took longer than 60 s"
         var times: [Duration] = []
         var problem: String?
         for id in 1...pings {
             let start = ContinuousClock.now
-            let ping = lineBytes(["type": "ping", "id": .number(Double(id))])
-            guard host.send(ping, by: start + replyWait) == ping.count else {
-                problem = "ping \(id) didn't go in"
+            guard start < limit else {
+                problem = overdue
                 break
             }
-            guard let reply = host.next(by: start + replyWait) else {
-                problem = "no pong for ping \(id) within 2 s"
+            let deadline = min(start + replyWait, limit)
+            let ping = lineBytes(["type": "ping", "id": .number(Double(id))])
+            guard host.send(ping, by: deadline) == ping.count else {
+                problem = reason("ping \(id) didn't go in", limit: limit, overdue: overdue)
+                break
+            }
+            guard let reply = host.next(by: deadline) else {
+                let missed = "no pong for ping \(id) within 2 s"
+                problem = reason(missed, limit: limit, overdue: overdue)
                 break
             }
             guard reply.type == "pong", reply.json?["id"] == .number(Double(id)) else {
@@ -382,8 +411,9 @@ struct HostChecks {
             value: .object(fields))
     }
 
-    // 1,000 clicks on the first card's button, each waiting for its batch, then the footprint.
-    // The button's text counts the clicks, so the last setText should read 1000.
+    // 1,000 clicks on the first card's button, each waiting for its batch and all of them within
+    // 60 s, then the footprint. The button's text counts the clicks, so the check only passes
+    // when the last setText reads 1000.
     private static func clicks(_ host: HostProcess, handler: Int?) -> Check {
         guard let handler else {
             return Check(
@@ -391,22 +421,30 @@ struct HostChecks {
                 value: ["error": "the first tree has no Button with an onPress handler"])
         }
         let started = ContinuousClock.now
+        let limit = started + loopLimit
+        let overdue = "the 1,000 clicks took longer than 60 s"
         var batches = 0
         var lastText: JSON = .null
         var problem: String?
         for number in 1...clicks {
             let start = ContinuousClock.now
+            guard start < limit else {
+                problem = overdue
+                break
+            }
+            let deadline = min(start + replyWait, limit)
             let event = lineBytes([
                 "type": "event", "handler": .number(Double(handler)), "value": .null,
             ])
-            guard host.send(event, by: start + replyWait) == event.count else {
-                problem = "click \(number) didn't go in"
+            guard host.send(event, by: deadline) == event.count else {
+                problem = reason("click \(number) didn't go in", limit: limit, overdue: overdue)
                 break
             }
-            guard let reply = host.next(by: start + replyWait), reply.type == "batch",
+            guard let reply = host.next(by: deadline), reply.type == "batch",
                 let ops = reply.json?["ops"]?.array
             else {
-                problem = "click \(number) got no batch within 2 s"
+                let missed = "click \(number) got no batch within 2 s"
+                problem = reason(missed, limit: limit, overdue: overdue)
                 break
             }
             batches += 1
@@ -421,8 +459,10 @@ struct HostChecks {
         fields["clicksMs"] = milliseconds(elapsed)
         if let problem { fields["error"] = .string(problem) }
         let small = footprint.map { $0 <= footprintLimit } ?? false
+        let counted = lastText == .string(String(clicks))
         return Check(
-            name: "footprintAfterEvents", passed: problem == nil && batches == clicks && small,
+            name: "footprintAfterEvents",
+            passed: problem == nil && batches == clicks && counted && small,
             value: .object(fields))
     }
 
@@ -586,6 +626,14 @@ struct HostChecks {
             throw HostStartError(message: "no hello within 5 s, host \(state)")
         }
         return host
+    }
+
+    // What stopped a loop of pings or clicks: its own problem, or the overall limit once that has
+    // passed, as the last wait was cut short to end there.
+    private static func reason(
+        _ problem: String, limit: ContinuousClock.Instant, overdue: String
+    ) -> String {
+        ContinuousClock.now < limit ? problem : overdue
     }
 
     // The button of the first card, which the first batch creates with its onPress handler.

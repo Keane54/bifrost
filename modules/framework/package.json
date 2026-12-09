@@ -1,0 +1,53 @@
+{
+  "name": "@bifrost-modules/module-framework",
+  "version": "0.0.0",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24.2"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./testing": {
+      "types": "./lib/testing/index.d.ts",
+      "default": "./lib/testing/index.js"
+    },
+    "./build": {
+      "types": "./lib/build/index.d.ts",
+      "default": "./lib/build/index.js"
+    },
+    "./release": {
+      "types": "./lib/release/index.d.ts",
+      "default": "./lib/release/index.js"
+    }
+  },
+  "bin": {
+    "bifrost-module": "./lib/cli.js"
+  },
+  "files": [
+    "lib",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build-node.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "react-reconciler": "0.34.0"
+  },
+  "peerDependencies": {
+    "esbuild": "0.28.2",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "react": "19.3.1"
+  }
+}

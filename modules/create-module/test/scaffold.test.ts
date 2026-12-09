@@ -1,0 +1,505 @@
+// The scaffold's checks, what it writes and the command around it. Each refusal is checked to
+// leave the disk as it was, and the id and name rules are held to the framework's checkManifest,
+// which they're copied from.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+
+import {
+  checkManifest,
+  ManifestError,
+  manifestRefusals,
+  manifestRules,
+} from '../../framework/src/build/manifest.ts'
+import { maxMarksPerCharacter } from '../../framework/src/testing/call-args.ts'
+import { hiddenRanges } from '../../framework/src/text.ts'
+import {
+  badNameText,
+  moduleManifest,
+  nameRules,
+  scaffold,
+  ScaffoldError,
+} from '../src/scaffold.ts'
+import { FRAMEWORK, isTooOld, packageManager, versions } from '../src/versions.ts'
+
+const createModule = join(import.meta.dirname, '..')
+const workspace = join(createModule, '..')
+const main = join(createModule, 'src', 'main.ts')
+
+const readJSON = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
+
+function tempFolder(t: TestContext): string {
+  const folder = mkdtempSync(join(tmpdir(), 'create-module-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  return folder
+}
+
+// Every file under the folder, as paths relative to it, sorted.
+function filesIn(folder: string): string[] {
+  return readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => join(entry.parentPath, entry.name).slice(folder.length + 1))
+    .sort()
+}
+
+// Runs the command as pnpm create would, with Node and the folder given.
+function runMain(args: string[], cwd: string) {
+  const done = spawnSync(process.execPath, [main, ...args], { cwd, encoding: 'utf8' })
+  return { status: done.status, stdout: done.stdout, stderr: done.stderr }
+}
+
+const refusal = (text: string) => (error: unknown) =>
+  error instanceof ScaffoldError && error.message === text
+
+test('theIdComesFromTheFolderName', async t => {
+  const root = tempFolder(t)
+  const made = await scaffold({ folder: join(root, 'hello-module'), framework: '1.4.0' })
+  assert.deepEqual(made, {
+    folder: join(root, 'hello-module'),
+    id: 'hello-module',
+    name: 'Hello module',
+  })
+  assert.deepEqual(filesIn(made.folder), [
+    '.github/workflows/release.yml',
+    '.gitignore',
+    'README.md',
+    'bifrost-module.json',
+    'package.json',
+    'pnpm-workspace.yaml',
+    'sample-data.json',
+    'src/module.tsx',
+    'test/module.test.ts',
+    'tsconfig.json',
+  ])
+  const manifest = readJSON(join(made.folder, 'bifrost-module.json'))
+  assert.deepEqual(manifest, {
+    id: 'hello-module',
+    name: 'Hello module',
+    version: '0.1.0',
+    framework: 1,
+    panels: [{ id: 'main', title: 'Hello module', icon: 'list' }],
+    permissions: [{ id: 'llm-jobs', reason: 'Summarises your note when you press Summarise.' }],
+    suggests: { model: 'haiku', dailyCap: 20 },
+  })
+  checkManifest(manifest)
+  assert.equal(readJSON(join(made.folder, 'package.json')).name, 'bifrost-module-hello-module')
+  const readme = readFileSync(join(made.folder, 'README.md'), 'utf8')
+  assert.equal(readme.split('\n')[0], '# Hello module')
+  const costs = await scaffold({ folder: join(root, 'costs'), name: 'Costs $&', framework: 'x' })
+  assert.equal(readFileSync(join(costs.folder, 'README.md'), 'utf8').split('\n')[0], '# Costs $&')
+  // Every other file is the template's, byte for byte, with its dot back where it had one.
+  const template = join(createModule, 'template')
+  for (const [from, to] of [
+    ['gitignore', '.gitignore'],
+    ['github/workflows/release.yml', '.github/workflows/release.yml'],
+    ['src/module.tsx', 'src/module.tsx'],
+    ['test/module.test.ts', 'test/module.test.ts'],
+    ['sample-data.json', 'sample-data.json'],
+  ] as const) {
+    const copied = readFileSync(join(made.folder, to), 'utf8')
+    assert.equal(copied, readFileSync(join(template, from), 'utf8'), to)
+  }
+})
+
+test('aFolderThatCantBeAnIdAsksForOne', async t => {
+  const root = tempFolder(t)
+  const folder = join(root, 'My Module!')
+  const rule = 'An id is 2 to 40 lower-case letters, digits and hyphens, starting with a letter.'
+  const text =
+    `The folder's name, "My Module!", can't be a module id, so pass one with --id, such as ` +
+    `--id my-module. ${rule}`
+  await assert.rejects(scaffold({ folder, framework: '1.4.0' }), refusal(text))
+  assert.equal(existsSync(folder), false)
+  const reservedFolder = join(root, 'heimdall')
+  await assert.rejects(
+    scaffold({ folder: reservedFolder, framework: '1.4.0' }),
+    refusal(
+      `The folder's name, "heimdall", is kept for Bifrost's own parts, so pick another id with ` +
+        '--id.',
+    ),
+  )
+  assert.equal(existsSync(reservedFolder), false)
+
+  // A bad --id is quoted as it was given, with a lower-case form to try when there's a good one.
+  const bad = (id: string, hint = '') =>
+    `"${id}" can't be a module id, so pass another with --id${hint && `, such as --id ${hint}`}. ` +
+    rule
+  const texts = {
+    MyModule: bad('MyModule', 'my-module'),
+    'h\u{E9}llo_world': bad('h\u{E9}llo_world', 'hello-world'),
+    '1abc': bad('1abc'),
+    a: bad('a'),
+    '': `The id can't be empty, so pass one with --id. ${rule}`,
+    heimdall: `"heimdall" is kept for Bifrost's own parts, so pick another id with --id.`,
+  }
+  for (const [id, expected] of Object.entries(texts)) {
+    await assert.rejects(scaffold({ folder, id, framework: '1.4.0' }), refusal(expected))
+    assert.equal(existsSync(folder), false)
+  }
+  const empty = runMain(['hello-module', '--id', '', '--framework', 'x'], root)
+  assert.deepEqual([empty.status, empty.stderr], [1, `${texts['']}\n`])
+
+  const made = await scaffold({ folder, id: 'my-module', framework: '1.4.0' })
+  assert.deepEqual([made.id, made.name], ['my-module', 'My module'])
+})
+
+test('aModuleNamedLikeADependencyHasAPackageNameOfItsOwn', async t => {
+  const root = tempFolder(t)
+  for (const id of ['react', 'esbuild', 'typescript']) {
+    const made = await scaffold({ folder: join(root, id), framework: '1.4.0' })
+    const written = readJSON(join(made.folder, 'package.json'))
+    assert.equal(written.name, `bifrost-module-${id}`)
+    assert.equal(written.private, true)
+    const dependencies = [written.dependencies, written.devDependencies].flatMap(Object.keys)
+    assert.ok(dependencies.includes(id))
+    assert.ok(!dependencies.includes(written.name))
+  }
+})
+
+test('aFolderWithFilesIsRefused', async t => {
+  const root = tempFolder(t)
+  const folder = join(root, 'hello-module')
+  mkdirSync(folder)
+  writeFileSync(join(folder, 'notes.txt'), 'mine')
+  const text = `${folder} already has files in it, so pick a new or empty folder.`
+  await assert.rejects(scaffold({ folder, framework: '1.4.0' }), refusal(text))
+  assert.deepEqual(filesIn(folder), ['notes.txt'])
+
+  // A file where the folder would go is refused the same way, and an empty folder is fine.
+  const file = join(folder, 'notes.txt')
+  await assert.rejects(
+    scaffold({ folder: file, framework: '1.4.0' }),
+    refusal(`${file} already has files in it, so pick a new or empty folder.`),
+  )
+  const empty = join(root, 'empty-module')
+  mkdirSync(empty)
+  await scaffold({ folder: empty, framework: '1.4.0' })
+})
+
+test('aFolderInsideABifrostCheckoutIsRefused', async t => {
+  const checkout = tempFolder(t)
+  mkdirSync(join(checkout, 'Bifrost.xcodeproj'))
+  writeFileSync(join(checkout, 'Bifrost.xcodeproj', 'project.pbxproj'), '// a fake marker\n')
+  const folder = join(checkout, 'modules', 'hello-module')
+  const text =
+    `${folder} is inside a Bifrost checkout. A module lives in a repo of its own, so pick a ` +
+    'folder outside it.'
+  await assert.rejects(scaffold({ folder, framework: '1.4.0' }), refusal(text))
+  assert.deepEqual(readdirSync(checkout), ['Bifrost.xcodeproj'])
+})
+
+test('aSymlinkIntoACheckoutIsRefused', async t => {
+  const checkout = tempFolder(t)
+  mkdirSync(join(checkout, 'Bifrost.xcodeproj'))
+  writeFileSync(join(checkout, 'Bifrost.xcodeproj', 'project.pbxproj'), '// a fake marker\n')
+  mkdirSync(join(checkout, 'modules'))
+  const elsewhere = tempFolder(t)
+  symlinkSync(join(checkout, 'modules'), join(elsewhere, 'modules'))
+  const folder = join(elsewhere, 'modules', 'hello-module')
+  const text =
+    `${folder} is inside a Bifrost checkout. A module lives in a repo of its own, so pick a ` +
+    'folder outside it.'
+  await assert.rejects(scaffold({ folder, framework: '1.4.0' }), refusal(text))
+  assert.deepEqual(readdirSync(join(checkout, 'modules')), [])
+})
+
+test('aFolderUnderAFileGetsAPlainReason', t => {
+  const root = tempFolder(t)
+  writeFileSync(join(root, 'notes.txt'), 'mine')
+  const done = runMain(['notes.txt/hello-module', '--framework', 'x'], root)
+  assert.equal(done.status, 1)
+  assert.equal(
+    done.stderr,
+    "Couldn't write the module to notes.txt/hello-module: part of the path is a file, not a " +
+      'folder.\n',
+  )
+  assert.deepEqual(readdirSync(root), ['notes.txt'])
+})
+
+test('aWriteThatFailsPartWayTakesOutOnlyTheFolderItMade', async t => {
+  // A file mode doesn't stop root, so these failures can't be made when the test runs as root.
+  if (process.getuid?.() === 0) return t.skip('runs as root')
+  const root = tempFolder(t)
+  // A template with a file that can't be read fails after some of the module is written. The
+  // temp folder's removal still takes out the locked file and the read-only folder below, as
+  // their own modes don't stop that.
+  const template = join(root, 'template')
+  cpSync(join(createModule, 'template'), template, { recursive: true })
+  const locked = join(template, 'src', 'module.tsx')
+  chmodSync(locked, 0o000)
+  const folder = join(root, 'new', 'hello-module')
+  await assert.rejects(
+    scaffold({ folder, framework: '1.4.0', template }),
+    refusal(
+      `Couldn't write the module to ${folder}: you haven't got permission for ${locked}. The new ` +
+        "folder's been removed, so nothing's left behind.",
+    ),
+  )
+  // mkdir made new as well as hello-module, so new goes, and nothing else.
+  assert.deepEqual(readdirSync(root), ['template'])
+
+  // An empty folder that was there already stays, and so does what's in it after a failure.
+  const kept = join(root, 'kept')
+  mkdirSync(kept)
+  await assert.rejects(
+    scaffold({ folder: kept, framework: '1.4.0', template }),
+    (error: unknown) =>
+      error instanceof ScaffoldError &&
+      error.message.startsWith(`Couldn't write the module to ${kept}: you haven't got`) &&
+      error.message.endsWith(
+        'Part of the module may be in there already, so empty the folder before you try again.',
+      ),
+  )
+  assert.ok(existsSync(kept))
+
+  // A folder that can't be written to stays as it was, with nothing in it.
+  const readOnly = join(root, 'read-only')
+  mkdirSync(readOnly, 0o555)
+  const denied = `Couldn't write the module to ${readOnly}: you haven't got permission for `
+  await assert.rejects(
+    scaffold({ folder: readOnly, framework: '1.4.0' }),
+    (error: unknown) =>
+      error instanceof ScaffoldError &&
+      error.message.startsWith(`${denied}${readOnly}/`) &&
+      // One sentence, the reason, as nothing was written and nothing needed taking out.
+      /^[^ ]+\.$/.test(error.message.slice(denied.length)),
+  )
+  assert.deepEqual(readdirSync(readOnly), [])
+
+  // A folder that can't be read is refused while the scaffold looks, before it writes anything.
+  const unreadable = join(root, 'unreadable')
+  mkdirSync(unreadable, 0o000)
+  await assert.rejects(
+    scaffold({ folder: unreadable, framework: '1.4.0' }),
+    refusal(`Couldn't read ${unreadable}: you haven't got permission for ${unreadable}.`),
+  )
+  chmodSync(unreadable, 0o755)
+  assert.deepEqual(readdirSync(unreadable), [])
+})
+
+test('aNameBifrostWouldRefuseIsRefusedFirst', async t => {
+  const root = tempFolder(t)
+  const folder = join(root, 'hello-module')
+  for (const name of ['Heimdall', 'My\u{200B}notes']) {
+    await assert.rejects(scaffold({ folder, name, framework: '1.4.0' }), refusal(badNameText))
+    assert.equal(existsSync(folder), false)
+  }
+  assert.equal(badNameText, manifestRefusals.badName)
+})
+
+test('theScaffoldsRulesAgreeWithTheFramework', async t => {
+  // The copied values first, so a change on either side shows here by name.
+  assert.deepEqual(nameRules.hiddenRanges, hiddenRanges)
+  assert.deepEqual(nameRules.blankLetters, manifestRules.blankLetters)
+  assert.deepEqual(nameRules.reserved, manifestRules.reserved)
+  assert.deepEqual(nameRules.idLength, manifestRules.idLength)
+  assert.deepEqual(nameRules.nameLength, manifestRules.nameLength)
+  assert.equal(nameRules.maxMarksPerCharacter, maxMarksPerCharacter)
+
+  const root = tempFolder(t)
+  let count = 0
+  const scaffoldTakes = async (id: string, name: string) => {
+    const folder = join(root, `module-${count++}`)
+    try {
+      await scaffold({ folder, id, name, framework: '1.4.0' })
+    } catch (error) {
+      if (error instanceof ScaffoldError) return false
+      throw error
+    }
+    assert.deepEqual(readJSON(join(folder, 'bifrost-module.json')), moduleManifest(id, name))
+    return true
+  }
+  const frameworkTakes = (id: string, name: string) => {
+    try {
+      checkManifest(moduleManifest(id, name))
+      return true
+    } catch (error) {
+      if (error instanceof ManifestError) return false
+      throw error
+    }
+  }
+
+  const mark = '\u{301}'
+  const memo = '\u{1F4DD}'
+  const ids = [
+    'hello-module', 'ab', 'a', 'a'.repeat(40), 'a'.repeat(41), 'a1-', 'x-1-2', '1abc', '-abc',
+    'Hello', 'hello_module', 'hello.module', 'hello module', 'h\u{E9}llo', 'bifrost',
+    'heimdall', 'bifrost-tools', 'heimdall2', 'my\u{200B}module', '',
+  ]
+  const names = [
+    'Hello module', 'H', 'x'.repeat(40), 'x'.repeat(41), '', ' ', '\u{2800}', 'A\u{2800}',
+    '\u{3164}', 'Heimdall', 'heimdall', 'HEIMDALL', 'Bifrost', 'Bif rost', 'Heim\u{200D}dall',
+    'Bifrost tools', 'Notes\u{200B}', 'Notes\n', 'Notes\t', 'Note\u{202E}s', 'A\u{AD}B',
+    'Caf\u{E9}', `e${mark}`, `e${mark.repeat(4)}`, `e${mark.repeat(5)}`, '\u{65E5}\u{672C}',
+    `${memo} Notes`, memo.repeat(20), memo.repeat(21), 'Notes\u{FE0F}', '\u{200D}',
+  ]
+  const cases = [
+    ...ids.map(id => [id, 'Demo module'] as const),
+    ...names.map(name => ['demo-module', name] as const),
+  ]
+  const disagree: string[] = []
+  const taken: boolean[] = []
+  for (const [id, name] of cases) {
+    const scaffolded = await scaffoldTakes(id, name)
+    taken.push(scaffolded)
+    if (scaffolded !== frameworkTakes(id, name)) disagree.push(JSON.stringify([id, name]))
+  }
+  assert.deepEqual(disagree, [])
+  // Some of each, so the two can't agree by both taking everything or nothing.
+  assert.ok(taken.includes(true) && taken.includes(false))
+  assert.equal(await scaffoldTakes('demo-module', 'Heimdall'), false)
+  assert.equal(await scaffoldTakes('hello-module', 'Hello module'), true)
+})
+
+test('theScaffoldPinsTheWorkspacesVersions', async t => {
+  const root = readJSON(join(workspace, 'package.json'))
+  const framework = readJSON(join(workspace, 'framework', 'package.json'))
+  assert.deepEqual(versions, {
+    react: framework.peerDependencies.react,
+    esbuild: framework.peerDependencies.esbuild,
+    typescript: root.devDependencies.typescript,
+    '@types/react': root.devDependencies['@types/react'],
+    pnpm: '12.3.4',
+  })
+  // pnpm with its hash, the same in a new module, the workspace and the repo, so none can drift.
+  const repoRoot = readJSON(join(workspace, '..', 'package.json'))
+  assert.match(packageManager, /^pnpm@(\d+\.\d+\.\d+)\+sha512\.[0-9a-f]{128}$/)
+  assert.equal(packageManager.slice('pnpm@'.length).split('+')[0], versions.pnpm)
+  assert.equal(root.packageManager, packageManager)
+  assert.equal(repoRoot.packageManager, packageManager)
+
+  // A released copy, which is this package with its version set, pins the framework at that
+  // version, and every other version as the workspace has it.
+  const copy = tempFolder(t)
+  cpSync(join(createModule, 'src'), join(copy, 'src'), { recursive: true })
+  cpSync(join(createModule, 'template'), join(copy, 'template'), { recursive: true })
+  const released = { ...readJSON(join(createModule, 'package.json')), version: '1.4.0' }
+  writeFileSync(join(copy, 'package.json'), JSON.stringify(released))
+  const out = tempFolder(t)
+  const done = spawnSync(process.execPath, [join(copy, 'src', 'main.ts'), 'hello-module'], {
+    cwd: out,
+    encoding: 'utf8',
+  })
+  assert.equal(done.status, 0, done.stderr)
+  const made = readJSON(join(out, 'hello-module', 'package.json'))
+  assert.equal(made.packageManager, packageManager)
+  assert.deepEqual(made.dependencies, { [FRAMEWORK]: '1.4.0', react: versions.react })
+  assert.deepEqual(made.devDependencies, {
+    '@types/react': versions['@types/react'],
+    esbuild: versions.esbuild,
+    typescript: versions.typescript,
+  })
+  const pinned = [made.dependencies.react, ...Object.values(made.devDependencies)]
+  for (const version of pinned) assert.match(String(version), /^\d+\.\d+\.\d+$/)
+  assert.equal(made.private, true)
+  assert.equal(made.type, 'module')
+  assert.deepEqual(made.engines, { node: '>=24.2' })
+  assert.deepEqual(made.scripts, {
+    build: 'bifrost-module build',
+    test: "bifrost-module build && node --test 'test/*.test.ts'",
+    typecheck: 'tsc --noEmit',
+  })
+})
+
+test('anUnreleasedCopyNeedsAFramework', t => {
+  assert.equal(readJSON(join(createModule, 'package.json')).version, '0.0.0')
+  const out = tempFolder(t)
+  const done = runMain(['hello-module'], out)
+  assert.equal(done.status, 1)
+  assert.equal(
+    done.stderr,
+    "This copy of create-module isn't a release, so pass --framework with a packed framework to " +
+      'try it.\n',
+  )
+  assert.deepEqual(readdirSync(out), [])
+})
+
+test('theCommandMakesTheModuleAndSaysWhatsNext', t => {
+  const out = tempFolder(t)
+  const done = runMain(['hello-module', '--framework', 'file:/packs/framework.tgz'], out)
+  assert.equal(done.status, 0, done.stderr)
+  assert.equal(
+    done.stdout,
+    'Made Hello module in hello-module. Next, cd into it and run pnpm install, pnpm test and ' +
+      'pnpm build, then load its dist folder in Bifrost Dev with Developer mode on.\n' +
+      'Once pnpm install has run, commit pnpm-lock.yaml too, as the release workflow installs ' +
+      'from it.\n',
+  )
+  const made = readJSON(join(out, 'hello-module', 'package.json'))
+  assert.equal(made.dependencies[FRAMEWORK], 'file:/packs/framework.tgz')
+
+  // --id and --name go through, and a refusal is the scaffold's text with exit 1.
+  const named = runMain(['other', '--id', 'notes', '--name', 'My notes', '--framework', 'x'], out)
+  assert.equal(named.status, 0, named.stderr)
+  assert.deepEqual(
+    [readJSON(join(out, 'other', 'bifrost-module.json')).id, named.stdout.split('.')[0]],
+    ['notes', 'Made My notes in other'],
+  )
+  const refused = runMain(['hello-module', '--framework', 'x'], out)
+  assert.equal(refused.status, 1)
+  assert.equal(
+    refused.stderr,
+    'hello-module already has files in it, so pick a new or empty folder.\n',
+  )
+})
+
+test('theCommandPrintsItsUsageForAnythingElse', t => {
+  const out = tempFolder(t)
+  const usage = 'Usage: pnpm create @bifrost-modules/module <folder> [--id <id>] [--name <name>]\n'
+  for (const args of [[], ['one', 'two'], ['hello-module', '--force'], ['hello-module', '--id']]) {
+    const done = runMain(args, out)
+    assert.deepEqual([done.status, done.stderr, done.stdout], [2, usage, ''], args.join(' '))
+  }
+  assert.doesNotMatch(usage, /framework/)
+  assert.deepEqual(readdirSync(out), [])
+})
+
+test('anOldNodeIsTurnedAway', () => {
+  for (const version of ['22.12.0', '23.9.0', '24.0.0', '24.1.9']) assert.ok(isTooOld(version))
+  for (const version of ['24.2.0', '24.10.1', '25.0.0', '26.13.1']) {
+    assert.ok(!isTooOld(version), version)
+  }
+})
+
+test('theLockfileGoesUpWithTheModule', () => {
+  // The workflow installs with --frozen-lockfile, so the lockfile can't be ignored, and the
+  // README says to commit it.
+  const ignored = readFileSync(join(createModule, 'template', 'gitignore'), 'utf8')
+  assert.deepEqual(ignored.split('\n'), ['node_modules/', 'dist/', ''])
+  const readme = readFileSync(join(createModule, 'template', 'README.md'), 'utf8')
+  assert.match(readme.replace(/\s+/g, ' '), /Commit `pnpm-lock\.yaml` too/)
+  const workflow = readFileSync(
+    join(createModule, 'template', 'github', 'workflows', 'release.yml'),
+    'utf8',
+  )
+  assert.match(workflow, /pnpm install --frozen-lockfile --ignore-scripts/)
+})
+
+test('everyPackageNamesTheSameScope', () => {
+  const framework = readJSON(join(workspace, 'framework', 'package.json')).name
+  const create = readJSON(join(createModule, 'package.json')).name
+  const hostCheck = readJSON(join(workspace, 'host-check', 'package.json')).dependencies
+  const usage = readFileSync(main, 'utf8').match(/pnpm create (@[\w-]+)\/module/)?.[1]
+  assert.equal(framework, FRAMEWORK)
+  assert.equal(hostCheck[FRAMEWORK], 'workspace:*')
+  const scopes = new Set([framework, create, FRAMEWORK].map(name => name.split('/')[0]))
+  scopes.add(usage)
+  assert.deepEqual([...scopes], ['@bifrost-modules'])
+  // pnpm create @scope/module runs @scope/create-module.
+  assert.equal(create, `${usage}/create-module`)
+})

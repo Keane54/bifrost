@@ -1,0 +1,185 @@
+// A module made from the packed create package, in a folder outside the repo, installs with no
+// network, type-checks, passes its own test and builds. It catches a module that leans on
+// something only this workspace has, or on a file npm leaves out of a package.
+//
+// pnpm resolves a project with no lockfile from its metadata cache, even with --offline, and a
+// --frozen-lockfile install never fills that cache. So on a fresh machine, such as a CI runner,
+// pnpm --dir modules seed-offline has to run first, with the network, which check.sh's install
+// step does. The test uses the real store and metadata cache on purpose, as they're what the
+// workspace's install and the seed fill, and an offline install can't get packages anywhere else.
+//
+// Every command runs with pnpm's proxy pointed at a closed port and no retries, so anything that
+// does reach for the network fails at once, which the second test proves. pnpm 12 takes its
+// settings from pnpm_config_* rather than npm_config_*, and it keys the cache by the registry, so
+// the registry itself stays as it is. pnpm and npm get an empty user config in the temp folder,
+// so nothing in the user's own .npmrc or pnpm config, such as another registry or strict
+// settings, changes the result.
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { promisify } from 'node:util'
+
+import { versions } from '../src/versions.ts'
+
+const workspace = join(import.meta.dirname, '..', '..')
+const closed = 'http://127.0.0.1:9'
+
+// The test's own environment, less anything that would change how pnpm or the module's test
+// runs: the settings pnpm hands its scripts, a proxy bypass, and the test runner's marker, which
+// would turn the module's own node --test into a child of this one. Then the closed proxy, and
+// a user config of nothing for pnpm (its .npmrc and its own config folder) and for npm.
+function environment(root: string): NodeJS.ProcessEnv {
+  const config = join(root, 'config')
+  mkdirSync(config, { recursive: true })
+  writeFileSync(join(config, 'npmrc'), '')
+  const env: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !/^(npm_|pnpm_config_|no_proxy$|node_test_context$|xdg_config_home$)/i.test(key),
+    ),
+  )
+  return Object.assign(env, {
+    pnpm_config_proxy: closed,
+    pnpm_config_https_proxy: closed,
+    pnpm_config_fetch_retries: '0',
+    npm_config_userconfig: join(config, 'npmrc'),
+    npm_config_globalconfig: join(config, 'npmrc'),
+    XDG_CONFIG_HOME: config,
+  })
+}
+
+function tempRoot(t: TestContext): string {
+  const root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  return root
+}
+
+const missingMetadata =
+  "\npnpm has no metadata for a package the module needs. Run pnpm --dir modules seed-offline " +
+  'once with the network, as check.sh does, and try again.'
+
+// Runs a command and gives back how it went, rather than failing the test.
+async function attempt(
+  command: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ ok: boolean; stdout: string; output: string }> {
+  try {
+    const { stdout, stderr } = await promisify(execFile)(command, args, {
+      cwd,
+      env,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+    })
+    return { ok: true, stdout, output: `${stdout}${stderr}` }
+  } catch (error) {
+    const { stdout = '', stderr = '' } = error as { stdout?: string; stderr?: string }
+    return { ok: false, stdout, output: `${stdout}${stderr}` }
+  }
+}
+
+async function run(
+  command: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string> {
+  const done = await attempt(command, args, cwd, env)
+  if (!done.ok) {
+    const hint = /NO_OFFLINE_META|Failed to resolve/.test(done.output) ? missingMetadata : ''
+    assert.fail(`${command} ${args.join(' ')} failed in ${cwd}:\n${done.output}${hint}`)
+  }
+  return done.stdout
+}
+
+test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000 }, async t => {
+  const root = tempRoot(t)
+  const env = environment(root)
+
+  const pack = ['scripts/pack.ts', '--out', join(root, 'npm')]
+  const packed = await run(process.execPath, pack, workspace, env)
+  const [framework, create, ...more] = packed.trim().split('\n')
+  assert.ok(framework?.endsWith('module-framework-0.0.0.tgz') && more.length === 0, packed)
+  assert.ok(create?.endsWith('create-module-0.0.0.tgz'), packed)
+
+  // dlx needs nothing from the cache for a tarball with no dependencies, so it gets one of its
+  // own here, which goes with the folder rather than leaving an entry behind on each run.
+  const folder = join(root, 'hello-module')
+  const dlx = ['dlx', `file:${create}`, folder, '--framework', `file:${framework}`]
+  await run('pnpm', dlx, root, { ...env, pnpm_config_cache_dir: join(root, 'dlx-cache') })
+  assert.ok(existsSync(join(folder, '.gitignore')))
+  assert.ok(existsSync(join(folder, '.github', 'workflows', 'release.yml')))
+  assert.equal(existsSync(join(folder, 'pnpm-lock.yaml')), false)
+
+  await run('pnpm', ['install', '--offline'], folder, env)
+  await run('pnpm', ['typecheck'], folder, env)
+
+  // A module sees the globals the host gives it, through the framework's types, and not fetch.
+  const check = join(folder, 'src', 'globals-check.ts')
+  writeFileSync(
+    check,
+    [
+      "import { useStorage } from '@bifrost-modules/module-framework'",
+      'const timer: number = setTimeout(() => console.log(typeof useStorage), 10)',
+      'clearTimeout(timer)',
+      "queueMicrotask(() => console.warn('done'))",
+      '// @ts-expect-error A module has no fetch.',
+      "fetch('x')",
+      '',
+    ].join('\n'),
+  )
+  await run('pnpm', ['typecheck'], folder, env)
+  rmSync(check)
+
+  await run('pnpm', ['test'], folder, env)
+  await run('pnpm', ['build'], folder, env)
+  const dist = join(folder, 'dist')
+  const files = readdirSync(dist).sort()
+  assert.deepEqual(files, ['bifrost-module.json', 'module.js', 'sample-data.json'])
+  const built = JSON.parse(readFileSync(join(dist, 'bifrost-module.json'), 'utf8'))
+  const hash = createHash('sha256').update(readFileSync(join(dist, 'module.js'))).digest('hex')
+  assert.equal(built.codeSha256, hash)
+})
+
+// The guard the test above leans on. With an empty cache, which is a machine the seed hasn't run
+// on, an offline install of the module's React fails, and without --offline the install reaches
+// for the closed proxy and fails too. Both fail within seconds, where pnpm's own retries would
+// take over a minute. The cache and the store here are the temp folder's own, so neither run
+// touches the real ones.
+test('theClosedProxyFailsFastWithoutTheSeedOrOffline', { timeout: 60_000 }, async t => {
+  const root = tempRoot(t)
+  const project = join(root, 'control')
+  mkdirSync(project)
+  const manifest = { name: 'control', private: true, dependencies: { react: versions.react } }
+  writeFileSync(join(project, 'package.json'), JSON.stringify(manifest))
+  const env = {
+    ...environment(root),
+    pnpm_config_cache_dir: join(root, 'cache'),
+    pnpm_config_store_dir: join(root, 'store'),
+  }
+  for (const [args, cause] of [
+    [['install', '--offline'], /NO_OFFLINE_META/],
+    [['install'], /Connection refused|ECONNREFUSED/],
+  ] as const) {
+    const started = performance.now()
+    const done = await attempt('pnpm', [...args], project, env)
+    const seconds = (performance.now() - started) / 1000
+    assert.equal(done.ok, false, `pnpm ${args.join(' ')} installed with the network closed`)
+    assert.match(done.output, cause)
+    assert.ok(seconds < 10, `pnpm ${args.join(' ')} took ${seconds.toFixed(1)} s to fail`)
+  }
+  assert.equal(existsSync(join(project, 'node_modules', 'react')), false)
+})

@@ -131,6 +131,7 @@ put bad/long-line.txt Packages/Kit/Package.resolved
 put bad/long-line.txt pnpm-lock.yaml
 put bad/long-line.txt .releaserc.json
 put bad/long-line.txt package.json
+put bad/long-line.txt modules/package.json
 put bad/long-line.txt Packages/Kit/Sources/Kit/Resources/Fonts/LICENSE
 put bad/long-line.txt Packages/Kit/Sources/Kit/Resources/Icons/icon.svg
 put bad/long-line.txt App/Bifrost/Resources/live-mod/.claude-plugin/plugin.json
@@ -142,10 +143,13 @@ new_repo
 put bad/long-line.txt releaserc.json
 expect_finding "another JSON file" releaserc.json 2 long-line
 
-# Only the package.json at the root skips the long-line rule.
+# Only the package.json at the root and the one at the root of modules/ skip the long-line rule.
 new_repo
 put bad/long-line.txt tools/package.json
 expect_finding "a package.json in a folder" tools/package.json 2 long-line
+new_repo
+put bad/long-line.txt modules/framework/package.json
+expect_finding "a package.json below modules/" modules/framework/package.json 2 long-line
 
 # Only a setting line of an xcconfig file skips the long-line rule. A comment line keeps it.
 new_repo

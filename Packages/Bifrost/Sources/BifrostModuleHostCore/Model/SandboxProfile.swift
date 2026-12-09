@@ -32,9 +32,9 @@ package enum SandboxProfile {
             (literal "/dev/urandom")
             (literal "/dev/null"))
 
-        ; Chromium's list, plus hw.pagesize_compat, which getpagesize reads. Without it getpagesize
-        ; gives -1 and JavaScriptCore traps as its first context starts, when it remaps its config
-        ; page to that size.
+        ; Picked from Chromium's list. getpagesize reads hw.pagesize_compat, so without it
+        ; getpagesize gives -1 and JavaScriptCore traps as its first context starts, when it
+        ; remaps its config page to that size.
         (allow sysctl-read
             (sysctl-name "hw.activecpu")
             (sysctl-name "hw.byteorder")

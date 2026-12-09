@@ -644,14 +644,27 @@ and can answer its calls from sample data, so an author never has to install the
   <code>sample-data.json</code> in its folder, with storage in memory and notifications and Discuss requests only
   logged, so nothing real can be reached and the title bar says "Sample data". A call the file can't answer gets
   <code>no-sample-data</code>.</p></div>
+  <div class="card go"><h3>The framework</h3><p><code>@bifrost-modules/module-framework</code> on npm holds
+  everything a module's built with: the <a class="g" href="#g-block">building blocks</a> as React components,
+  typed from the same rules Heimdall checks, the renderer, which takes hidden characters out of every string
+  before it leaves the module, the hooks over the calls and signals, a test harness that runs a bundle the way
+  the host does and checks each <a class="g" href="#g-batch">batch</a> against Heimdall's rules, and the
+  <code>bifrost-module</code> command that builds <code>dist</code> and releases it.</p></div>
+  <div class="card win"><h3>The scaffold and a release</h3><p><code>pnpm create @bifrost-modules/module</code>
+  makes a working module with one panel, a storage call, a module job, sample data, a test and a release
+  workflow. A pushed version tag runs the workflow, which checks the tag is the version, tests the module and
+  attaches the manifest and <code>module.js</code> to that tag's GitHub release, checking GitHub's checksums.
+  Both packages go to npm with every Bifrost release, at its version.</p></div>
 </div>
 <p>The host for Bifrost Dev comes from <code>scripts/build-module-host.sh</code>, which builds it into
 <code>.build/module-host</code> and signs it ad hoc with the hardened runtime. Bifrost Dev finds it through the
 <code>BifrostModuleHost</code> key of its Info.plist as it starts. The check app in
 <code>tools/module-host-check</code> runs the real host the same way Heimdall does and proves the sandbox, the
-protocol and the caps on it, as the test sandbox can't start a host of its own. Its two test modules, the host
-check in <code>dist</code> and the demo in <code>dist-demo</code>, are what the hands-on tests load and
-install.</p>
+protocol and the caps on it, as the test sandbox can't start a host of its own. Its two test modules live in
+<code>modules/host-check</code> and are built with the framework as an author's module is, so the check app is
+also the renderer's contract test: every pull request that changes React, the renderer or the host runs it in
+the real host. The host check in <code>dist</code> and the demo in <code>dist-demo</code> are what the hands-on
+tests load and install. <code>docs/writing-modules.md</code> is the guide for authors.</p>
 
 <h2 id="code-map">Where the code lives</h2>
 <div class="scroll"><table>
@@ -703,9 +716,16 @@ install.</p>
   <code>BifrostSettings/UI/ModulesSection.swift</code>, <code>InstalledModulesSection.swift</code>,
   <code>BifrostWindows/UI/Actions/InstallModuleDialog.swift</code>, and the side bar's and the Fixed tab strip's
   module parts</td></tr>
-  <tr><td>The check app and the test module</td><td><code>tools/module-host-check</code>,
-  <code>scripts/module-host-check/build.sh</code></td></tr>
-  <tr><td>The rules in words</td><td><code>docs/behaviour/modules.md</code>,
+  <tr><td>The module framework and the scaffold</td><td><code>modules/framework</code> (the building blocks,
+  the renderer, the hooks, the harness in <code>src/testing</code> and the command in <code>src/cli.ts</code>,
+  <code>src/build</code> and <code>src/release</code>), <code>modules/create-module</code> and its
+  <code>template</code>,
+  <code>modules/scripts/pack.ts</code>, the npm jobs of <code>.github/workflows/release.yml</code></td></tr>
+  <tr><td>The check app and the test modules</td><td><code>tools/module-host-check/probe</code>,
+  <code>modules/host-check</code>, <code>scripts/module-host-check/build.sh</code>,
+  <code>contract.sh</code> and <code>.github/workflows/module-host-check.yml</code></td></tr>
+  <tr><td>The rules in words</td><td><code>docs/writing-modules.md</code> (the guide for authors),
+  <code>docs/behaviour/modules.md</code>,
   <code>docs/behaviour/settings.md</code> (Settings &gt; Modules), <code>docs/behaviour/stores.md</code> (the
   files), <code>docs/behaviour/process.md</code> (the channel)</td></tr>
 </table></div>

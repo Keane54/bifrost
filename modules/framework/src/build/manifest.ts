@@ -1,0 +1,346 @@
+// Checks a module's bifrost-module.json the way Bifrost's Load does (ModuleManifest.parse in
+// ModuleManifest.swift), so a build or a release refuses a manifest Bifrost would refuse, in
+// Bifrost's own words. The checks go in the Swift's order, so the first thing wrong is the one
+// named, and test/manifest.test.ts holds every rule and text here to the Swift.
+//
+// Two things are left to Bifrost: how big the file is and how deep its JSON nests, which only
+// matter for a file nobody wrote by hand. The blank, reserved-name and stacked-mark checks read
+// Unicode's own tables, which Node and macOS can each have at a different version, so a character
+// newer than one of them can come out differently here, and Bifrost's Load has the last word.
+import { icons } from '../blocks/schema.ts'
+import type { IconName } from '../blocks/schema.ts'
+import { hasStackedMarks } from '../testing/call-args.ts'
+import { isHidden } from '../text.ts'
+import { parseVersion } from './version.ts'
+
+// What a module can ask for, in the order Bifrost lists them (ModulePermission).
+export const permissionIds = [
+  'notify',
+  'read-sessions',
+  'read-usage',
+  'read-service-status',
+  'llm-jobs',
+  'llm-jobs-auto',
+  'discuss',
+] as const
+
+export type PermissionId = (typeof permissionIds)[number]
+
+// The models a manifest can suggest for its jobs, which are the ones --model takes (ModelChoice
+// without its empty default).
+export const models = ['opus', 'sonnet', 'haiku'] as const
+
+export interface Manifest {
+  id: string
+  name: string
+  version: string
+  framework: number
+  panels: { id: string; title: string; icon?: IconName }[]
+  permissions?: { id: PermissionId; reason: string }[]
+  suggests?: { model?: (typeof models)[number]; dailyCap?: number }
+  codeSha256?: string
+}
+
+// The lengths and sets ModuleManifest keeps. Lengths are whole ranges, both ends included, with
+// ids counted in bytes, which is characters as an id is all ASCII, and texts in UTF-16 units.
+export const manifestRules = Object.freeze({
+  frameworks: { min: 1, max: 1 },
+  idLength: { min: 2, max: 40 },
+  nameLength: { min: 1, max: 40 },
+  panelCount: { min: 1, max: 8 },
+  panelIDLength: { min: 1, max: 30 },
+  reasonLength: { min: 1, max: 200 },
+  dailyCaps: { min: 1, max: 500 },
+  hashLength: 64,
+  // The longest an unknown key's path gets in a refusal, and an unknown permission id.
+  pathLength: 60,
+  idShown: 40,
+  topKeys: [
+    'id',
+    'name',
+    'version',
+    'framework',
+    'codeSha256',
+    'panels',
+    'permissions',
+    'suggests',
+  ],
+  panelKeys: ['id', 'title', 'icon'],
+  permissionKeys: ['id', 'reason'],
+  suggestsKeys: ['model', 'dailyCap'],
+  // The names Bifrost's own parts go by, which no module can take as its id or name.
+  reserved: ['bifrost', 'heimdall'],
+  // The quote marks a reason can't hold, as Bifrost shows it in quotes.
+  quotes: ['\u{22}', '\u{AB}', '\u{BB}', '\u{201C}', '\u{201D}'],
+  // Letters that draw as an empty space: the blank braille pattern and the Hangul fillers.
+  blankLetters: ['\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{FFA0}'],
+})
+
+// Bifrost's refusal texts (ManifestRefusal.text), with {id} or {path} where it puts the author's
+// id or key.
+export const manifestRefusals = Object.freeze({
+  notJSON: "bifrost-module.json isn't valid JSON.",
+  badID:
+    'bifrost-module.json needs an id of 2 to 40 lower-case letters, digits and hyphens, ' +
+    'starting with a letter.',
+  badName: 'bifrost-module.json needs a name of 1 to 40 characters, with no hidden characters.',
+  badPanels:
+    'bifrost-module.json needs one to eight panels, each with its own id of 1 to 30 ' +
+    'lower-case letters, digits and hyphens, and a title of 1 to 40 characters.',
+  newerFramework: 'This module needs a newer version of Bifrost.',
+  olderFramework: 'This module was built for an older version of Bifrost.',
+  badPermissions:
+    'bifrost-module.json needs each permission declared, with a known id, and a reason ' +
+    'of 1-200 characters. llm-jobs-auto needs llm-jobs too.',
+  unknownPermission:
+    "This module asks for a permission this version of Bifrost doesn't support: {id}",
+  badSuggests:
+    'bifrost-module.json suggests only supports opus, sonnet or haiku models, with a ' +
+    'daily cap from 1-500.',
+  badVersion: 'bifrost-module.json needs a version like 1.2.0.',
+  badIcon: "bifrost-module.json gives a panel an icon Bifrost doesn't have.",
+  badCodeHash: 'bifrost-module.json needs codeSha256 to be 64 lower-case hex characters.',
+  unknownKey: "bifrost-module.json has a key Bifrost doesn't know: {path}",
+})
+
+export type ManifestRefusal = keyof typeof manifestRefusals
+
+// A manifest Bifrost would refuse. The message is Bifrost's own text, and refusal names which one.
+export class ManifestError extends Error {
+  readonly refusal: ManifestRefusal
+
+  constructor(refusal: ManifestRefusal, shown = '') {
+    super(manifestRefusals[refusal].replace(/\{\w+\}/, () => shown))
+    this.name = 'ManifestError'
+    this.refusal = refusal
+  }
+}
+
+type Fields = Record<string, unknown>
+
+const isObject = (value: unknown): value is Fields =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// A field the JSON itself has, never one from Object's prototype.
+const field = (fields: Fields, key: string): unknown =>
+  Object.hasOwn(fields, key) ? fields[key] : undefined
+
+const within = (length: number, range: { min: number; max: number }) =>
+  length >= range.min && length <= range.max
+
+// Gives back the manifest as it was when Bifrost would take it, and throws a ManifestError with
+// Bifrost's text when it wouldn't. The framework goes first, so a module built for another
+// version hears that rather than something about a key whose shape has moved on.
+export function checkManifest(value: unknown): Manifest {
+  if (!isObject(value)) throw new ManifestError('notJSON')
+  checkFramework(field(value, 'framework'))
+  checkKeys(value)
+  const id = field(value, 'id')
+  if (typeof id !== 'string' || !isValidID(id) || isReserved(id)) throw new ManifestError('badID')
+  const name = field(value, 'name')
+  if (!isLabel(name) || isReserved(name)) throw new ManifestError('badName')
+  checkPanels(field(value, 'panels'))
+  checkPermissions(value)
+  checkSuggests(value)
+  const version = field(value, 'version')
+  if (typeof version !== 'string' || parseVersion(version) === null) {
+    throw new ManifestError('badVersion')
+  }
+  if (Object.hasOwn(value, 'codeSha256')) {
+    const hash = value.codeSha256
+    const length = manifestRules.hashLength
+    if (typeof hash !== 'string' || hash.length !== length || !/^[0-9a-f]*$/.test(hash)) {
+      throw new ManifestError('badCodeHash')
+    }
+  }
+  return value as unknown as Manifest
+}
+
+// A missing framework, or one that isn't a whole number, comes from before frameworks were
+// numbered, so it counts as older.
+function checkFramework(value: unknown) {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new ManifestError('olderFramework')
+  }
+  if (value > manifestRules.frameworks.max) throw new ManifestError('newerFramework')
+  if (value < manifestRules.frameworks.min) throw new ManifestError('olderFramework')
+}
+
+// The top level, each panel, each permission and suggests hold only their own keys. A level whose
+// value has the wrong shape is left for its own check to refuse.
+function checkKeys(fields: Fields) {
+  refuseUnknownKey(fields, manifestRules.topKeys, '')
+  const panels = field(fields, 'panels')
+  if (Array.isArray(panels)) {
+    panels.forEach((panel: unknown, index) => {
+      if (isObject(panel)) refuseUnknownKey(panel, manifestRules.panelKeys, `panels[${index}].`)
+    })
+  }
+  const permissions = field(fields, 'permissions')
+  if (Array.isArray(permissions)) {
+    permissions.forEach((entry: unknown, index) => {
+      const path = `permissions[${index}].`
+      if (isObject(entry)) refuseUnknownKey(entry, manifestRules.permissionKeys, path)
+    })
+  }
+  const suggests = field(fields, 'suggests')
+  if (isObject(suggests)) refuseUnknownKey(suggests, manifestRules.suggestsKeys, 'suggests.')
+}
+
+// When a level has more than one unknown key, the first in code point order is named, as Swift
+// sorts strings, so the refusal doesn't change from one read to the next. Only the author's key
+// is made printable, and the whole path is cut at pathLength.
+function refuseUnknownKey(fields: Fields, known: readonly string[], path: string) {
+  const unknown = Object.keys(fields).filter(key => !known.includes(key))
+  const first = unknown.sort(byCodePoint)[0]
+  if (first === undefined) return
+  const limit = manifestRules.pathLength
+  throw new ManifestError('unknownKey', (path + printableKey(first, limit)).slice(0, limit))
+}
+
+export function byCodePoint(one: string, other: string): number {
+  const left = Array.from(one, character => character.codePointAt(0) ?? 0)
+  const right = Array.from(other, character => character.codePointAt(0) ?? 0)
+  for (let index = 0; index < Math.min(left.length, right.length); index++) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0)
+    if (difference !== 0) return difference
+  }
+  return left.length - right.length
+}
+
+// An id Load would take: 2 to 40 lower-case ASCII letters, digits and hyphens, starting with a
+// letter.
+function isValidID(id: string): boolean {
+  return within(id.length, manifestRules.idLength) && /^[a-z][a-z0-9-]*$/.test(id)
+}
+
+// A name or a panel title fits on one line with no hidden characters, isn't blank and has no
+// character piled with combining marks.
+function isLabel(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    within(value.length, manifestRules.nameLength) &&
+    isPlainText(value)
+  )
+}
+
+// No hidden character (isUnsafeInText), not blank and no character piled with marks, which a
+// name, a title and a reason all need.
+function isPlainText(text: string): boolean {
+  for (const character of text) {
+    if (isHidden(character.codePointAt(0) ?? 0)) return false
+  }
+  return !isBlank(text) && !hasStackedMarks(text)
+}
+
+// White space and line breaks of any kind, a format character (Cf) such as a joiner or a bidi
+// mark, anything Unicode says a font can skip, and the letters that look blank.
+const drawsNothingPattern = /^[\p{White_Space}\p{Cf}\p{Default_Ignorable_Code_Point}]$/u
+
+function drawsNothing(character: string): boolean {
+  return drawsNothingPattern.test(character) || manifestRules.blankLetters.includes(character)
+}
+
+// A text that would show as empty, as every character in it draws as nothing.
+function isBlank(text: string): boolean {
+  return Array.from(text).every(drawsNothing)
+}
+
+// True for Bifrost or Heimdall in any case once everything that draws as nothing is taken out,
+// wherever it sits, so a space or a joiner can't make a name that reads as one of them pass.
+function isReserved(text: string): boolean {
+  const shown = Array.from(text).filter(character => !drawsNothing(character)).join('')
+  return manifestRules.reserved.includes(shown.toLowerCase())
+}
+
+function checkPanels(value: unknown) {
+  if (!Array.isArray(value) || !within(value.length, manifestRules.panelCount)) {
+    throw new ManifestError('badPanels')
+  }
+  const found: string[] = []
+  for (const panel of value as unknown[]) {
+    const id = isObject(panel) ? field(panel, 'id') : undefined
+    if (
+      !isObject(panel) ||
+      typeof id !== 'string' ||
+      !within(id.length, manifestRules.panelIDLength) ||
+      !/^[a-z0-9-]*$/.test(id) ||
+      found.includes(id)
+    ) {
+      throw new ManifestError('badPanels')
+    }
+    if (!isLabel(field(panel, 'title'))) throw new ManifestError('badPanels')
+    if (Object.hasOwn(panel, 'icon') && !icons.some(icon => icon === panel.icon)) {
+      throw new ManifestError('badIcon')
+    }
+    found.push(id)
+  }
+}
+
+// A missing list asks for nothing. The list holds each permission once at most, so a longer one
+// is refused before any entry is read. An unknown id is named, made printable, and llm-jobs-auto
+// can't come without llm-jobs.
+function checkPermissions(fields: Fields) {
+  if (!Object.hasOwn(fields, 'permissions')) return
+  const value = fields.permissions
+  if (!Array.isArray(value) || value.length > permissionIds.length) {
+    throw new ManifestError('badPermissions')
+  }
+  const found: string[] = []
+  for (const entry of value as unknown[]) {
+    const id = isObject(entry) ? field(entry, 'id') : undefined
+    if (!isObject(entry) || typeof id !== 'string') throw new ManifestError('badPermissions')
+    if (!permissionIds.some(known => known === id)) {
+      throw new ManifestError('unknownPermission', printableID(id))
+    }
+    const reason = field(entry, 'reason')
+    if (
+      found.includes(id) ||
+      typeof reason !== 'string' ||
+      !within(reason.length, manifestRules.reasonLength) ||
+      !isPlainText(reason) ||
+      Array.from(reason).some(character => manifestRules.quotes.includes(character))
+    ) {
+      throw new ManifestError('badPermissions')
+    }
+    found.push(id)
+  }
+  if (found.includes('llm-jobs-auto') && !found.includes('llm-jobs')) {
+    throw new ManifestError('badPermissions')
+  }
+}
+
+// Either key can be left out. The model has to be one --model takes, and the cap a whole number
+// Settings would take.
+function checkSuggests(fields: Fields) {
+  if (!Object.hasOwn(fields, 'suggests')) return
+  const value = fields.suggests
+  if (!isObject(value)) throw new ManifestError('badSuggests')
+  if (Object.hasOwn(value, 'model') && !models.some(model => model === value.model)) {
+    throw new ManifestError('badSuggests')
+  }
+  if (Object.hasOwn(value, 'dailyCap')) {
+    const cap = value.dailyCap
+    if (typeof cap !== 'number' || !Number.isInteger(cap)) throw new ManifestError('badSuggests')
+    if (!within(cap, manifestRules.dailyCaps)) throw new ManifestError('badSuggests')
+  }
+}
+
+// An id that didn't pass, made safe to show: only a-z, 0-9, "-", "." and "_" are kept, anything
+// else becomes "?", and it stops at idShown characters (printableID).
+function printableID(id: string): string {
+  const shown = Array.from(id).slice(0, manifestRules.idShown)
+  return shown.map(character => (/^[a-z0-9._-]$/.test(character) ? character : '?')).join('')
+}
+
+// An author's text made safe to show in a refusal: ASCII letters of either case, digits, "-", "."
+// and "_" stay and anything else becomes "?", up to limit characters (printable).
+export function printable(text: string, limit: number): string {
+  const shown = Array.from(text).slice(0, limit)
+  return shown.map(character => (/^[A-Za-z0-9._-]$/.test(character) ? character : '?')).join('')
+}
+
+// An author's JSON key as a refusal names it, with "" for an empty one (printableKey).
+export function printableKey(key: string, limit: number): string {
+  return key === '' ? '""' : printable(key, limit)
+}

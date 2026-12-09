@@ -1,0 +1,13 @@
+// The command runs under Node, so it's built with Node's types. Only src is in it: template/ is
+// the new module's own code, which its own tsconfig checks once it's scaffolded.
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2022"],
+    "types": ["node"],
+    "declaration": false,
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src"]
+}

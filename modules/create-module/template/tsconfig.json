@@ -1,0 +1,17 @@
+// Checks the module's code as Bifrost runs it, with no DOM and no Node, so fetch, document or
+// process is a type error. esbuild bundles it, hence the bundler settings. The test runs under
+// Node, which strips its types, so it's left out here.
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2022",
+    "lib": ["es2022"],
+    "types": [],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "verbatimModuleSyntax": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}

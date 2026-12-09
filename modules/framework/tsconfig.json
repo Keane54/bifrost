@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2022"],
+    "types": [],
+    "noEmit": true
+  },
+  "include": ["src", "test/types.check.tsx"],
+  "exclude": ["src/testing", "src/build", "src/release", "src/cli.ts"]
+}

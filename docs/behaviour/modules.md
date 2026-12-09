@@ -17,7 +17,8 @@ and going back, Developer mode and the author's tools, how a module's panels run
 when something goes wrong, what a module can ask Bifrost for and the permissions that guard it,
 and the caps Heimdall keeps. The explainer page `docs/explainers/heimdall.html` shows how the pieces
 fit together, Settings > Modules has its own section in `docs/behaviour/settings.md`, and the files
-Bifrost keeps for modules are in `docs/behaviour/stores.md`.
+Bifrost keeps for modules are in `docs/behaviour/stores.md`. For writing a module, from the
+scaffold to a release, see `docs/writing-modules.md`.
 
 The code is in `Heimdall`. `Model` holds the rules: the manifest and its version, the permissions,
 the calls, the shadow tree, the block schemas, the caps, the notices, GitHub repos and releases,
@@ -30,7 +31,9 @@ protocol, the sandbox profile, the self-test and the exit codes it shares with H
 `BifrostModuleHostCore`. `CleanSpawn` and `ProcessChannel` in `BifrostFoundation` start the host
 and talk to it (`docs/behaviour/process.md`), and `FolderWatcher` there watches a dev module's
 folder. The check app in `tools/module-host-check` runs the real host the way Heimdall does, since
-the test sandbox can't run one, and its test modules are the ones the hands-on tests use.
+the test sandbox can't run one. Its test modules, in `modules/host-check`, are the ones the
+hands-on tests use, and they're built with the module framework in `modules/framework`, as an
+author's module is.
 
 ## Where a module can run
 
@@ -177,8 +180,9 @@ ready and checked the dialog closes and Heimdall's panel asks. Esc and Cancel cl
 while it's working, as nothing's installed before that answer, and a click on the backdrop closes
 it unless it's working.
 
-A release has to follow three rules (user decision, 2026-12-07), and the module scaffold's release
-workflow will follow them for an author:
+A release has to follow three rules (user decision, 2026-12-07), and the release workflow that
+`pnpm create @bifrost-modules/module` gives a new module follows them for its author
+(`docs/writing-modules.md`):
 
 - Its tag names the manifest's version, as `v1.2.0` or `1.2.0` and nothing else, so Bifrost can see
   an update from the tag alone, without downloading anything.
@@ -477,10 +481,11 @@ The file looks like this, with every key optional apart from `version`:
 
 Each answer has exactly the keys the real call gives (see "Calls"), storage keys are ones
 `storage.set` takes and the values fit its cap, and the file is at most 1 MiB, nests no more than 16
-deep and can't be a link. The demo module's `demo-sample-data.json` in
-`tools/module-host-check/module` has an answer for every call. A file Bifrost won't use stops the
-module with "This module's sample data couldn't be read, so it didn't start." and Reload, and the
-row says why:
+deep and can't be a link. The framework's `bifrost-module build` checks the file the same way and
+copies it into the folder it builds. The demo module's `demo-sample-data.json` in
+`modules/host-check` has an answer for every call, and its build puts it in `dist-demo` as
+`sample-data.json`. A file Bifrost won't use stops the module with "This module's sample data
+couldn't be read, so it didn't start." and Reload, and the row says why:
 
 | Refused | Text |
 | --- | --- |

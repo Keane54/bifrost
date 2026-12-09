@@ -1,0 +1,20 @@
+{
+  "name": "bifrost-module-host-check",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.2"
+  },
+  "scripts": {
+    "build": "node build.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node build.ts && node --test 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "@bifrost-modules/module-framework": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

@@ -1,0 +1,104 @@
+# This releases the module when you push a version tag, like v0.1.0 for version 0.1.0 in
+# bifrost-module.json. The check job makes sure the tag matches the version, installs exactly what
+# pnpm-lock.yaml holds, checks the types and runs the tests, with a token that can only read the
+# repo. Once that passes, the release job builds the module and attaches bifrost-module.json and
+# module.js to that tag's GitHub release, which is what Bifrost installs from.
+#
+# A job's token is there for every step in it, not just the step that's handed it, so the write
+# token lives in the release job alone, and that job runs nothing but pnpm, the build and gh. Your
+# tests, the type check and anything they pull in never share a job with it. The actions are
+# pinned to a commit.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "[0-9]*"
+
+# One run per tag at a time, so a tag pushed again while its run is going waits for it.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Reads the pnpm version from packageManager in package.json.
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      # No cache, so nothing another run saved can end up in a release.
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      # A tag that isn't the version in bifrost-module.json stops the run here, before the install
+      # and the test. The release job checks it again, along with the version's own rules.
+      - name: Check the tag is the version
+        run: |
+          version=$(node -p 'require("./bifrost-module.json").version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ] && [ "$GITHUB_REF_NAME" != "$version" ]; then
+            message="The tag $GITHUB_REF_NAME doesn't match the manifest's version, $version, so"
+            message="$message nothing was released. Tag the commit v$version, or change the"
+            echo "::error::$message version and tag again."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Check the types
+        run: pnpm typecheck
+
+      - name: Run the tests
+        run: pnpm test
+
+  release:
+    name: Release
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      # Without install scripts, so no package's own code runs while the write token's here.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      # Refuses a tag that isn't the manifest's version, and a release that already has the files.
+      - name: Attach the build to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm exec bifrost-module release "$GITHUB_REF_NAME"

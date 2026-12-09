@@ -6,10 +6,12 @@
 #
 # The check app stands in for Heimdall: it carries the real module host in Contents/Helpers and the
 # test module in Contents/Resources, starts the host the way Heimdall will and runs the checks of
-# tools/module-host-check/probe. The script builds the host, the check app and the test module,
-# puts them together in .build/module-host-check/Bifrost Module Host Check.app and signs the host
-# first, then the app, both with the hardened runtime and no entitlements. It doesn't use
-# codesign --deep, because the host and the app each get their own identifier.
+# tools/module-host-check/probe. The script builds the host, the check app and the test module in
+# modules/host-check, which takes the renderer from the module framework in the same workspace as
+# an author's module does. It puts them together in .build/module-host-check/Bifrost Module Host
+# Check.app and signs the host first, then the app, both with the hardened runtime and no
+# entitlements. It doesn't use codesign --deep, because the host and the app each get their own
+# identifier.
 #
 # With no identity it signs ad hoc with no timestamp, which is enough to run the app on this Mac.
 # With --identity (a Developer ID Application certificate, by name or SHA-1 hash) each signature
@@ -21,7 +23,7 @@
 #
 # The IDs come from BIFROST_RELEASE_BUNDLE_ID in Config/Base.xcconfig: the app is
 # <id>.module-host-check and the host signs as <id>.module-host, so neither is the installed
-# Bifrost. The test module's install needs the npm registry the first time, and only then.
+# Bifrost. The module workspace's install needs the npm registry the first time, and only then.
 #
 # Exit 0: the app is built (or only signed, with --sign-only) and its signature verifies. Exit 1: a
 # step failed, and the script says which. Exit 2: a bad argument.
@@ -80,7 +82,7 @@ host_id=$base_id.module-host
 
 out=.build/module-host-check
 app="$out/Bifrost Module Host Check.app"
-module=tools/module-host-check/module
+module=modules/host-check
 
 # Signs one item with its identifier. The host goes first, because the app's signature seals the
 # signatures of the code inside it.
@@ -132,9 +134,11 @@ set -- -c release --package-path tools/module-host-check/probe \
 swift build "$@" -Xswiftc -warnings-as-errors || fail "The check app build failed."
 probe_bin=$(swift build "$@" --show-bin-path)/module-host-check || fail "No check app folder."
 
+# The test module takes the framework from its built lib/, as an author's module does, so the
+# workspace installs and builds before the bundle.
 echo "build the test module"
-(cd "$module" && pnpm install --frozen-lockfile && node build.ts) ||
-    fail "The test module build failed."
+pnpm --dir modules install --frozen-lockfile --ignore-scripts && pnpm --dir modules build &&
+    (cd "$module" && node build.ts) || fail "The test module build failed."
 
 echo "put the app together"
 rm -rf "$app"

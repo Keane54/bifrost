@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2022"],
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": [
+    ".",
+    "../src/testing",
+    "../src/build",
+    "../src/release",
+    "../src/cli.ts",
+    "../src/renderer/reconciler.d.ts"
+  ],
+  "exclude": ["types.check.tsx"]
+}

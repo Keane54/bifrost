@@ -1,0 +1,207 @@
+// What npm gets. Both packages are packed once, as npm publish would take them, and each tarball's
+// file list and package.json are checked. The framework ships only its build and README, and the
+// scaffold its build, README and template. Neither has a licence file (the packages are
+// UNLICENSED), a test outside the template or a workspace: range, and the scaffold depends on
+// nothing at all.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { after, before, test } from 'node:test'
+
+const workspace = join(import.meta.dirname, '..')
+const closed = 'http://127.0.0.1:9'
+
+// pack.ts only builds and packs, which needs no network, so pnpm's proxy points at a closed port
+// with no retries in case anything reaches for it. The settings pnpm hands a script it runs are
+// left out, so a run through pnpm test packs the same as one through node --test.
+const env: NodeJS.ProcessEnv = {
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^(npm_|pnpm_config_|no_proxy$)/i.test(key)),
+  ),
+  pnpm_config_proxy: closed,
+  pnpm_config_https_proxy: closed,
+  pnpm_config_fetch_retries: '0',
+}
+
+interface Packed {
+  files: string[]
+  manifest: Record<string, unknown>
+}
+
+const packed: { framework?: Packed; create?: Packed } = {}
+let out = ''
+
+function read(tarball: string): Packed {
+  const files = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' })
+    .split('\n')
+    .filter(line => line !== '')
+    .sort()
+  const json = execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], {
+    encoding: 'utf8',
+  })
+  return { files, manifest: JSON.parse(json) as Record<string, unknown> }
+}
+
+// A file an older build left in each package's lib/, which pack.ts has to clear before it packs.
+const leftOver = join('lib', 'left-over', 'old.js')
+
+before(() => {
+  for (const name of ['framework', 'create-module']) {
+    mkdirSync(join(workspace, name, 'lib', 'left-over'), { recursive: true })
+    writeFileSync(join(workspace, name, leftOver), 'export const old = true\n')
+  }
+  out = mkdtempSync(join(tmpdir(), 'bifrost-packages-'))
+  const script = join(workspace, 'scripts', 'pack.ts')
+  const paths = execFileSync(process.execPath, [script, '--out', out], {
+    cwd: workspace,
+    env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 16 * 1024 * 1024,
+  })
+  const [framework, create, ...more] = paths.trim().split('\n')
+  assert.deepEqual(more, [])
+  assert.ok(framework?.endsWith('bifrost-modules-module-framework-0.0.0.tgz'), paths)
+  assert.ok(create?.endsWith('bifrost-modules-create-module-0.0.0.tgz'), paths)
+  packed.framework = read(framework)
+  packed.create = read(create)
+})
+
+after(() => {
+  if (out !== '') rmSync(out, { recursive: true, force: true })
+})
+
+// Every file under a folder on disk, as paths relative to it, sorted, less Finder's .DS_Store,
+// which npm leaves out of a package too.
+function filesUnder(folder: string): string[] {
+  return readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name !== '.DS_Store')
+    .map(entry => relative(folder, join(entry.parentPath, entry.name)))
+    .sort()
+}
+
+// The files git holds under a folder, as paths relative to it, sorted. pack.ts packs from disk, so
+// a file that isn't in git, such as a dist or node_modules left from trying the template in place,
+// ends up in the tarball and fails the test rather than shipping. A new file only needs a git add.
+function trackedUnder(folder: string): string[] {
+  return execFileSync('git', ['-C', folder, 'ls-files', '-z'], { encoding: 'utf8' })
+    .split('\0')
+    .filter(path => path !== '')
+    .sort()
+}
+
+// What tsc builds from a package's src: a .js for each .ts, and a .d.ts beside it when the build
+// writes declarations. A hand-written .d.ts in src only serves the build, so it isn't copied.
+function builtFrom(src: string, declarations: boolean): string[] {
+  return filesUnder(src)
+    .filter(path => path.endsWith('.ts') && !path.endsWith('.d.ts'))
+    .flatMap(path => {
+      const base = path.slice(0, -'.ts'.length)
+      return declarations ? [`${base}.d.ts`, `${base}.js`] : [`${base}.js`]
+    })
+    .map(path => `package/lib/${path}`)
+}
+
+// The paths a package.json's exports and bin point at, as files in the tarball.
+function entryPoints(manifest: Record<string, unknown>): string[] {
+  const exported = Object.values((manifest.exports ?? {}) as Record<string, Record<string, string>>)
+    .flatMap(entry => Object.values(entry))
+  const bins = Object.values((manifest.bin ?? {}) as Record<string, string>)
+  return [...exported, ...bins].map(path => join('package', path))
+}
+
+function checkShared(name: string, { files, manifest }: Packed) {
+  assert.ok(files.includes('package/package.json'), name)
+  assert.ok(files.includes('package/README.md'), name)
+  assert.deepEqual(files.filter(file => /(^|\/)LICEN[CS]E/i.test(file)), [], name)
+  // The package's own source and tests stay behind. The scaffold's template has a src and a test
+  // of its own, which are the new module's.
+  assert.deepEqual(files.filter(file => /^package\/(src|test)\//.test(file)), [], name)
+  assert.deepEqual(files.filter(file => file.endsWith('.tsbuildinfo')), [], name)
+  assert.deepEqual(files.filter(file => file.endsWith('.DS_Store')), [], name)
+  for (const entry of entryPoints(manifest)) assert.ok(files.includes(entry), `${name}: ${entry}`)
+}
+
+test('thePackedFrameworkHoldsOnlyItsBuild', () => {
+  const framework = packed.framework as Packed
+  checkShared('framework', framework)
+  const lib = builtFrom(join(workspace, 'framework', 'src'), true)
+  assert.deepEqual(
+    framework.files,
+    ['package/README.md', ...lib, 'package/package.json'].sort(),
+  )
+  assert.deepEqual(framework.files.filter(file => /\.test\.|\/src\//.test(file)), [])
+  // The four entry points and the command are among them.
+  assert.deepEqual(entryPoints(framework.manifest).sort(), [
+    'package/lib/build/index.d.ts',
+    'package/lib/build/index.js',
+    'package/lib/cli.js',
+    'package/lib/index.d.ts',
+    'package/lib/index.js',
+    'package/lib/release/index.d.ts',
+    'package/lib/release/index.js',
+    'package/lib/testing/index.d.ts',
+    'package/lib/testing/index.js',
+  ])
+})
+
+test('thePackedScaffoldHoldsItsBuildAndEveryTemplateFile', () => {
+  const create = packed.create as Packed
+  checkShared('create-module', create)
+  const lib = builtFrom(join(workspace, 'create-module', 'src'), false)
+  const template = trackedUnder(join(workspace, 'create-module', 'template')).map(
+    path => `package/template/${path}`,
+  )
+  assert.deepEqual(
+    create.files,
+    ['package/README.md', ...lib, 'package/package.json', ...template].sort(),
+  )
+  // The files a module needs that npm would drop or lose under their usual names, and the
+  // module's own test, which is the one test file the scaffold ships.
+  for (const path of ['gitignore', 'github/workflows/release.yml', 'test/module.test.ts']) {
+    assert.ok(create.files.includes(`package/template/${path}`), path)
+  }
+  assert.deepEqual(
+    create.files.filter(file => file.includes('.test.')),
+    ['package/template/test/module.test.ts'],
+  )
+  assert.ok(create.files.includes('package/lib/main.js'))
+})
+
+test('aFileLeftInLibNeverReachesATarball', () => {
+  for (const [name, folder] of [['framework', 'framework'], ['create', 'create-module']] as const) {
+    const { files } = packed[name] as Packed
+    assert.deepEqual(files.filter(file => file.includes('left-over')), [], name)
+    assert.equal(existsSync(join(workspace, folder, leftOver)), false, folder)
+  }
+})
+
+test('noPublishedPackageUsesTheWorkspaceProtocol', () => {
+  for (const [name, { manifest }] of Object.entries(packed) as [string, Packed][]) {
+    assert.doesNotMatch(JSON.stringify(manifest), /workspace:/, name)
+  }
+  const create = (packed.create as Packed).manifest
+  for (const field of [
+    'dependencies',
+    'devDependencies',
+    'peerDependencies',
+    'optionalDependencies',
+    'bundleDependencies',
+    'bundledDependencies',
+  ]) {
+    assert.equal(create[field], undefined, field)
+  }
+})
+
+test('bothPackagesArePublicAndUnlicensed', () => {
+  for (const [name, { manifest }] of Object.entries(packed) as [string, Packed][]) {
+    assert.equal(manifest.license, 'UNLICENSED', name)
+    assert.deepEqual(manifest.publishConfig, { access: 'public' }, name)
+    assert.equal(manifest.type, 'module', name)
+    assert.deepEqual(manifest.engines, { node: '>=24.2' }, name)
+  }
+  assert.deepEqual((packed.framework as Packed).manifest.files, ['lib', 'README.md'])
+  assert.deepEqual((packed.create as Packed).manifest.files, ['lib', 'template', 'README.md'])
+})

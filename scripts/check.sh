@@ -4,8 +4,10 @@
 # Usage: scripts/check.sh [--clean] [--keep-going]
 #
 # The script runs each step in order. It prints "ok <step>" or "FAIL <step>" for each step.
-# The steps tests and smoke-debug run in the test sandbox (scripts/run-sandboxed.sh).
-# The sandbox refuses the real shared state and the network.
+# The steps tests and smoke-debug run in the test sandbox (scripts/run-sandboxed.sh), which refuses
+# the real shared state and the network. The steps resolve and modules-install fetch packages, so
+# they run outside it. So does modules, as the module workspace's tests need pnpm's own store and
+# cache, though none of them reaches the network.
 # The full output of each step goes to .build/check/<step>.log.
 # The script stops at the first failed step and exits 1.
 # With --keep-going, it runs each step and reports each failure in one run, as CI does. A step
@@ -259,6 +261,15 @@ refuse_release() {
     [ "$?" -eq 2 ]
 }
 
+# Installs the module workspace in modules/ from its lockfile, then fills pnpm's metadata cache with
+# what a scaffolded module installs, because the scaffold's clean-machine test installs a module
+# offline and pnpm resolves it from that cache (modules/scripts/seed-offline.ts). Both need the
+# network, so the step runs outside the test sandbox, as resolve does.
+modules_install() {
+    pnpm --dir modules install --frozen-lockfile --ignore-scripts &&
+        pnpm --dir modules seed-offline
+}
+
 # Resolves the dependencies of the package, outside the test sandbox. The sandbox refuses the
 # network, so the test step needs the resolved package. The step uses the scratch folder of the
 # test step.
@@ -301,6 +312,10 @@ run_step forbidden python3 -I scripts/check_forbidden.py Packages App
 # Node 24 or later runs the mod's TypeScript as it is, so the test of the Live details mod needs no
 # build and no packages.
 run_step live-mod node --test scripts/test-live-mod.ts
+# The module workspace's build, type check and tests: the framework, the scaffold, the host check's
+# test module and the workspace's own tests of the Release and host check workflows.
+run_step modules-install modules_install
+run_step modules --after modules-install pnpm --dir modules test
 run_step resolve resolve_package
 run_step sandbox-selftest scripts/test-run-sandboxed.sh
 run_step tests --after resolve package_tests

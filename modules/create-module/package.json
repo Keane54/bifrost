@@ -1,0 +1,25 @@
+{
+  "name": "@bifrost-modules/create-module",
+  "version": "0.0.0",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24.2"
+  },
+  "bin": {
+    "create-module": "./lib/main.js"
+  },
+  "files": [
+    "lib",
+    "template",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test 'test/*.test.ts'"
+  }
+}

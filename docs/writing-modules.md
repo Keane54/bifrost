@@ -1,0 +1,581 @@
+# Writing a Bifrost module
+
+A module is an add-on panel for Bifrost that you write in TypeScript and React. It's two files: a
+manifest, `bifrost-module.json`, which says what the module's called, which panels it has and which
+permissions it asks for, and `module.js`, one bundled script that draws those panels with Bifrost's
+own building blocks. Bifrost runs the script in a sandboxed process of its own, the module host, and
+draws the panels itself, so a module looks and behaves like the rest of the app and can't reach
+anything the user hasn't allowed. Heimdall is the part of Bifrost in between: it checks everything
+a module sends before it reaches the screen, and every call it makes before Bifrost answers.
+
+This guide goes from nothing to a released module: making one with the scaffold, what's in it, the
+building blocks and the hooks, how text and storage work, module jobs and sample data, trying it in
+Bifrost Dev, testing it, releasing it and keeping its framework up to date.
+[`behaviour/modules.md`](behaviour/modules.md) has every rule Bifrost keeps, in full, and this
+guide points there for the details.
+
+You'll need Node 24.2 or later and pnpm. Modules only run in Bifrost Dev for now, once its module
+host is built, as the README's "Running the app" explains.
+
+## What a module can and can't do
+
+A module can draw its panels and keep a small store of its own without asking for anything.
+Everything else sits behind a permission, which the manifest asks for with a reason, and the user
+allows it or doesn't when the module loads or installs:
+
+| Permission | What it lets the module do | How you use it |
+| --- | --- | --- |
+| `notify` | Show notifications | `useNotify`, `bifrost.notify` |
+| `read-sessions` | See the session list: names, states, folders and branches | `bifrost.sessions` |
+| `read-usage` | See the user's plan usage | `bifrost.usage` |
+| `read-service-status` | See the service status Bifrost checks | `bifrost.serviceStatus` |
+| `llm-jobs` | Send text to an AI model for short jobs, with no web, files or tools | `useModuleJob`, `bifrost.job` |
+| `llm-jobs-auto` | Run those jobs without waiting for the user to press Refresh, so it needs `llm-jobs` too | Nothing, it changes when jobs start |
+| `discuss` | Suggest a session for the user to start | `useDiscuss`, `bifrost.discuss`, `DiscussButton` |
+
+The user can turn any permission off later, and the module keeps running and gets `not-allowed`
+for those calls, so it should still make sense without each one. Some things no module can ever
+do, whatever it asks for, and every approval lists them: access secrets, use the network or read
+files on the Mac, start, read, type into or change a session, change Bifrost's settings, skills,
+hooks or repo trust, or give itself more permissions.
+
+Your code runs in JavaScriptCore with the language's own built-ins and only the few globals the
+host adds: `setTimeout`, `clearTimeout`, `queueMicrotask` and `console`, whose lines go to Bifrost's
+Event log with the module's id in front. There's no DOM, no Node and no network, so `fetch`,
+`document`, `process` and `setInterval` aren't there. Nor are helpers a browser or Node would give
+you, such as `TextEncoder` and `structuredClone`, as the host adds nothing beyond its own few
+globals and JavaScriptCore on its own has neither. The scaffold's `tsconfig.json` leaves the DOM
+and Node out so that using one is a type error rather than a crash in Bifrost.
+
+The host also sets `__bifrostEnvironment` to `{ locale, timeZone }`. Local time in the host is
+already the user's, so `Date` gives local times as you'd expect, but the host has no locale of its
+own, so pass `__bifrostEnvironment.locale` to `Intl` when you format a date or a number. The
+framework doesn't type it, so declare it where you use it:
+
+```ts
+declare const __bifrostEnvironment: { readonly locale: string; readonly timeZone: string }
+```
+
+## Making a module
+
+```sh
+pnpm create @bifrost-modules/module my-module
+```
+
+pnpm runs `@bifrost-modules/create-module`, which makes the module in a new folder, `my-module`.
+The folder has to be new or empty, and it can't be inside a Bifrost checkout, as a module lives in
+a repo of its own. The id comes from the folder's name and the name from the id, so `my-module`
+becomes "My module", and you can pass either one:
+
+```sh
+pnpm create @bifrost-modules/module notes --id my-notes --name "My notes"
+```
+
+An id is 2 to 40 lower-case letters, digits and hyphens, starting with a letter, and a name is 1 to
+40 characters on one line. Neither can be Bifrost or Heimdall in any mix of capitals, as those names
+are Bifrost's own. The scaffold checks all of that before it writes anything and says what to
+change.
+
+It doesn't run `pnpm install` or `git init`, so those are yours:
+
+```sh
+cd my-module
+pnpm install
+pnpm test
+pnpm build
+git init
+git add .
+git commit -m "Start the module"
+```
+
+Commit `pnpm-lock.yaml` with the rest, as the release workflow installs exactly what it holds and
+stops without it.
+
+## What the scaffold made
+
+| File | What it is |
+| --- | --- |
+| `bifrost-module.json` | The manifest |
+| `src/module.tsx` | The code: one panel with a note you can save and a Summarise button that asks a module job for a one-line summary |
+| `test/module.test.ts` | A test that runs the module the way Bifrost does |
+| `sample-data.json` | Answers to the module's calls, for Use sample data and for the test |
+| `package.json` | The scripts and the pinned versions |
+| `tsconfig.json` | The type check, with only what the host gives a module |
+| `pnpm-workspace.yaml` | Tells pnpm not to run esbuild's install script, which isn't needed |
+| `.github/workflows/release.yml` | Releases the module when you push a version tag |
+| `.gitignore`, `README.md` | Keep `node_modules` and `dist` out of git, and say how to work on the module |
+
+`package.json` has three scripts. `pnpm build` runs `bifrost-module build`, which checks the
+manifest and the sample data the way Bifrost will, bundles `src/module.tsx` into one script and
+writes `dist`: `module.js`, the manifest with `codeSha256` (the SHA-256 of `module.js`) added, and
+a copy of `sample-data.json`. `dist` is the folder Bifrost loads. `pnpm test` builds and then runs
+every `test/*.test.ts` with Node, and `pnpm typecheck` runs `tsc`. Every version is pinned exactly,
+the framework at the version of the scaffold you ran, so the module keeps building with what it was
+tested with until you change one, and the package is private, so it can't go to npm by accident.
+
+The manifest holds this, spread over more lines:
+
+```json
+{
+  "id": "my-module",
+  "name": "My module",
+  "version": "0.1.0",
+  "framework": 1,
+  "panels": [{ "id": "main", "title": "My module", "icon": "list" }],
+  "permissions": [{ "id": "llm-jobs", "reason": "Summarises your note when you press Summarise." }],
+  "suggests": { "model": "haiku", "dailyCap": 20 }
+}
+```
+
+- `id` is how Bifrost knows the module, so its storage and what the user allowed stay with it, and
+  a new id makes a new module.
+- `version` is `MAJOR.MINOR.PATCH`, with an optional pre-release part such as `1.0.0-beta.1`, and
+  every release needs a new one (see "Releasing").
+- `framework` is 1, the only one Bifrost runs today (see "Keeping the framework up to date").
+- `panels` lists one to eight panels, each with an id of 1 to 30 lower-case letters, digits and
+  hyphens, a title and an optional icon from Bifrost's set (see "Building blocks").
+- `permissions` gives each permission a reason of up to 200 characters on one line, with no quote
+  marks, as the approval shows it in quotes. Write it for the person deciding.
+- `suggests` asks for the model (`opus`, `sonnet` or `haiku`) and the daily cap (1 to 500) of the
+  module's jobs. The approval shows both, and the user can change them in Settings > Modules.
+
+A key Bifrost doesn't know is refused with its path, such as `panels[0].width`, so a typo never
+goes unnoticed. `bifrost-module build` refuses a manifest Bifrost would refuse, in Bifrost's own
+words, and "The manifest" in [`behaviour/modules.md`](behaviour/modules.md) has every rule.
+
+## Building blocks
+
+A module draws only with Bifrost's building blocks, which the framework exports as React
+components. There's no HTML, and a block offers no colours, fonts or sizes beyond its own props, so
+every module fits the app around it.
+
+| Block | What it draws | Holds |
+| --- | --- | --- |
+| `Stack` | Blocks one under another, with a `gap` from 0 to 32 and an `align` | Blocks |
+| `Row` | Blocks side by side, with a `gap` and an `align` | Blocks |
+| `Card` | A box round its blocks, with an optional `title` | Blocks |
+| `Toolbar` | A row of controls with a line under it, for the actions at the top of a panel | Blocks |
+| `List` | Blocks one under another like a Stack, but only the ones in view are drawn, so it suits a long list | Blocks |
+| `Text` | Text in a `tone` of normal, dim or strong, cut short after `lines` lines when you give it | Text |
+| `Heading` | A heading of `level` 1 to 3 | Text |
+| `Badge` | A small label in one of Bifrost's tones | Text |
+| `Stat` | A `label` and a `value` | Nothing |
+| `Button` | A button with a `label` or text, an optional `icon` and `style`, and `onPress` | Text |
+| `Segmented` | Two to eight `options` side by side, with `onChange` | Nothing |
+| `Select` | A pop-up of one to 50 `options`, with `onChange` | Nothing |
+| `TextField` | A text field, with `onChange` after each edit and `onSubmit` on Return | Nothing |
+| `Loading` | A spinner with an optional `label` | Nothing |
+| `EmptyState` | A `title`, a `detail` and an `icon`, for when there's nothing to show | Nothing |
+| `ErrorLine` | A line in the error colour | Text |
+| `DiscussButton` | A button that offers the user a session to start, with a `title` and `cards` | Nothing |
+| `Panel` | One of the module's panels, which `Panels` makes for you | Blocks |
+
+Every prop is typed from the same rules Heimdall checks, so your editor shows what each block takes
+and `pnpm typecheck` refuses what Bifrost would: a `gap` that's a string, a Stat without its value,
+an icon Bifrost hasn't got or a block inside a Text. The types, with a line on each block, are in
+`lib/blocks/types.d.ts` in the framework's package (`modules/framework/src/blocks/types.ts` in the
+Bifrost repo), and the rules behind them in `blocks/schema.ts` beside it. Icons come from
+Bifrost's own twelve: `check`, `x`, `copy`, `plus`, `info`, `list`, `eye`, `activity`, `gauge`,
+`puzzle`, `message-square` and `chevron-right`.
+
+A TextField owns its text while it has the focus, so typing never waits on your module. Give it a
+`value` and an `onChange` as you would in React, and the framework sends what Bifrost needs to tell
+your value from newer typing, so you never set `valueSeq` yourself.
+
+## Hooks and calls
+
+The hooks wrap Bifrost's calls with types and a loading and error state, and can't do anything the
+call itself can't. The functions they hand back never reject, so a button can call one as it is,
+and a refusal lands in `error`, a `BifrostCallError` with a `code` that stays the same, so you can
+branch on it.
+
+- `useStorage(key, initial)` gives `[value, set, { loading, error }]`. The value is `initial` until
+  the stored one loads, and `set` shows the new value at once and goes back to the stored one if
+  Bifrost refuses it.
+- `useModuleJob()` gives `{ run, result, loading, error }`. `run({ prompt, input, json })` starts a
+  job, and `result` is `{ text }`, or `{ json }` for a job with `json: true`.
+- `useRefresh(listener)` runs the listener each time the user presses Refresh in the panel's title
+  bar.
+- `useDiscuss()` gives `{ request, error }`, where `request(title, cards)` asks Bifrost to show a
+  Discuss request, which the user can start a session from.
+- `useNotify()` gives the notify function itself, which rejects with the refusal, as there's no
+  state to keep.
+- `usePanels()` and `useFocus(listener)` follow the module's panels (see the next section).
+
+The session list, usage and service status have no hook, so call them from an effect and again
+from `useRefresh`, which is what Refresh is for:
+
+```tsx
+import { bifrost, Text, useRefresh } from '@bifrost-modules/module-framework'
+import type { BifrostCallError, Session } from '@bifrost-modules/module-framework'
+import { useEffect, useState } from 'react'
+
+function SessionCount() {
+  const [sessions, setSessions] = useState<Session[] | null>(null)
+  const [error, setError] = useState<BifrostCallError | null>(null)
+  const load = () => {
+    bifrost.sessions().then(setSessions, setError)
+  }
+  useEffect(load, [])
+  useRefresh(load)
+  if (error !== null) return <Text tone="dim">Couldn't read the sessions ({error.code}).</Text>
+  return <Text>{sessions === null ? 'Loading…' : `${sessions.length} sessions`}</Text>
+}
+```
+
+`bifrost` holds every call, `limits` the caps on what each one sends and `onSignal(name, listener)`
+Bifrost's raw signals, for when a hook doesn't fit. "Calls" in
+[`behaviour/modules.md`](behaviour/modules.md) lists every call, what it needs and what each
+refusal code means.
+
+### Typing useStorage
+
+A stored value takes its type from `initial`, widened, so `useStorage('note', '')` saves any
+string, `useStorage('count', 0)` any number, and an object keeps its shape with each field widened.
+Name the type when the default doesn't say enough:
+
+- A union stays as you name it: `useStorage<'list' | 'grid'>('view', 'list')`.
+- An empty array widens to nothing, so `useStorage('items', [])` gives `never[]` and nothing can go
+  in it. Write `useStorage<string[]>('items', [])`. `null` is the same, so write
+  `useStorage<string | null>('picked', null)`.
+- In a generic hook of your own, name the type, `useStorage<T>(key, initial)`, as TypeScript can't
+  match the widened type to `T` while `T` is still generic.
+
+### What goes in storage
+
+Each module has a store of its own, up to 1 MiB of JSON, with keys of 1 to 64 characters of `a-z`,
+`0-9`, `.`, `_` and `-`. It survives a reload, an update and a restart, and goes when the module's
+removed. A set that would go over the cap is refused with `storage-full` and changes nothing, and
+Bifrost writes the store a moment after a change, so a burst of sets writes once.
+
+Keep what your module works out itself there, along with links and ids. Don't keep a copy of
+something someone wrote elsewhere, such as a message or a comment (a close paraphrase counts as a
+copy), or anyone's name. Keep the link or the id instead and fetch the text when you show it, so an
+edit or a deletion shows up as it really is. What the user types into your own panel, like the
+scaffold's note, is theirs, so that's fine to keep.
+
+## Panels, usePanels and useFocus
+
+A module draws each panel its manifest names, and `Panels` does it for you:
+
+```tsx
+render(<Panels panels={{ main: () => <Notes />, detail: () => <Detail /> }} />)
+```
+
+`render` can only be called once. `Panels` draws an entry only while Bifrost has that panel open,
+even if it's minimised or in a back tab, so nothing runs for a panel nobody has open. Each entry
+gets a component of its own, so its hooks belong to its panel. Until Bifrost's first list of open
+panels arrives it draws them all. Name each entry after a panel in the manifest, as a `Panel` the
+manifest doesn't have is refused.
+
+`usePanels()` gives the ids of the open panels in the manifest's order, or `null` before the first
+list, and draws again whenever the list changes, for when you'd rather decide what to draw yourself.
+
+`useFocus(listener)` calls the listener with a panel's id each time that panel gets the keyboard
+focus: when a frame of it is clicked, its tab comes to the front or the window comes back to it. A
+focus is a moment, not a state, so a component that mounts later never hears a focus that's already
+gone, which matters for a panel that opens while the module's running. Bifrost sends the new list of
+panels and then the new panel's focus straight after, and that panel's own `useFocus` may not be
+listening yet. So read the focus where the panel's parent can keep it, in a component that's always
+on screen, and keep the focused id in state:
+
+```tsx
+function Module() {
+  const [focused, setFocused] = useState<string | null>(null)
+  useFocus(setFocused)
+  return (
+    <Panels
+      panels={{
+        main: () => <Notes focused={focused === 'main'} />,
+        detail: () => <Detail focused={focused === 'detail'} />,
+      }}
+    />
+  )
+}
+
+render(<Module />)
+```
+
+`useRefresh(listener)` runs when the user presses Refresh in a panel's title bar, which is the
+signal to read your data again, and Refresh also lets the module's waiting jobs start (see "Module
+jobs and Refresh").
+
+## Text
+
+Everything your module draws goes through the framework's renderer, which cleans each string the
+way Heimdall checks it before the string leaves the module, so text you pass on from a session
+name, a job's answer or a field never gets your module paused:
+
+- Hidden characters come out: control characters, zero-width spaces, bidi controls and the rest of
+  the characters Heimdall refuses, which are listed in the framework's `text.ts` and held by a test
+  to Bifrost's own list. The joiners and variation selectors that emoji need stay.
+- Line breaks and tabs stay only where a block takes lines: the text inside a block that holds
+  text, an EmptyState's `detail` and a TextField's value. Anywhere else, such as a label, a title,
+  a placeholder or an option, each one becomes a space, so the words on either side stay apart.
+- A lone surrogate, half of a character that cutting a string can leave behind, becomes the
+  replacement character, `U+FFFD`.
+
+This changes what options do in two ways. A Select or Segmented option whose value had a hidden
+character comes back cleaned in `onChange`, so compare against the cleaned value, and two options
+that differ only by a hidden character end up with the same value, which Heimdall refuses, as no two
+options can share one.
+
+Your module's text isn't cut to fit a cap for you, so keep each string within its cap. The one
+exception is what a user types into a TextField, which Bifrost cuts to `maxLength`. The caps are
+counted in UTF-16 units as a string's `length` counts them, and a module that goes over one is
+paused with "This module was paused because it sent more changes than Bifrost allows." and a line
+in the Event log that says what was wrong and where:
+
+| What | Cap |
+| --- | --- |
+| A label, title, placeholder, option, Stat or panel id | 200 units on one line, or 80 for a DiscussButton's title |
+| The text inside a block, and an EmptyState's detail | 8,000 units |
+| A TextField's value | 10,000 units, and `maxLength` is 1 to 10,000, 2,000 when you leave it out |
+| Every string in the module's tree together | 400,000 units |
+| Blocks and text nodes in the tree | 5,000, nested at most 24 deep |
+| Changes in one update of the screen | 20,000 |
+
+The calls work the other way round: their text is checked rather than cleaned, so Bifrost never
+shows something other than what you sent. A notification's title or body, or a Discuss request's
+title or cards, with a hidden character, a line break where it can't go, more than four combining
+marks on one character or more than its cap is refused with `bad-input`. `limits` holds each cap:
+a notification's title is 80 units and its body 300, and a Discuss request's title is 80 with up to
+8 cards, each with a label of up to 40 and a text of up to 4,000. A job's prompt (8,000) and input
+(24,000) are the exception, as Bifrost cleans them before it measures them. A DiscussButton's
+`title` and `cards` are props, so the renderer cleans those like any other.
+
+## Module jobs and Refresh
+
+A module job sends a prompt, and any input it works on, to an AI model through the AI command-line
+tool Bifrost already uses, and gives back text or, with `json: true`, one JSON value. It needs
+`llm-jobs`, it can't use the web, files or tools, and nothing about it is saved. The user picks the
+model and a daily cap for each module in Settings > Modules, starting from what the manifest's
+`suggests` asks for.
+
+A job runs on the user's own account and counts against their plan's usage, so by default it waits
+until they press Refresh in the panel's title bar, which reads "Refresh · 1 waiting" in the
+meantime. That's why the scaffold's Summarise waits: the module asks only for `llm-jobs`. A module
+that also asks for `llm-jobs-auto`, and gets it, runs its jobs as soon as they're asked for, but
+that's the user's choice, so a module should work well without it.
+
+Jobs also wait their turn, one at a time for each module and two across all of them, for at most
+10 minutes, and each runs for at most 2 minutes. A job that doesn't finish comes back as a refusal:
+`job-cap-reached` once the day's cap is used, `job-timed-out`, `job-cancelled`, `job-failed`, or
+`job-not-json` for a JSON job whose answer wasn't one JSON value. "Module jobs" in
+[`behaviour/modules.md`](behaviour/modules.md) has the rest.
+
+## Sample data
+
+`sample-data.json` gives Bifrost answers to use instead of real ones while Use sample data is on,
+and the scaffold's test answers from it too:
+
+```json
+{
+  "version": 1,
+  "storage": { "note": "Try Summarise on this note." },
+  "calls": {
+    "sessions.list": [{ "branch": null, "folder": "/tmp/x", "name": "One", "state": "idle" }],
+    "usage.get": null,
+    "serviceStatus.get": [],
+    "llm.job": { "text": "A sample answer.", "json": { "items": [1, 2] } }
+  }
+}
+```
+
+Every key but `version` is optional. Storage starts from `storage` and lives in memory, with the
+real cap. The calls that read Bifrost's data get the file's answer, `llm.job` its `text` for a text
+job and its `json` for a JSON one, and a call the file has no answer for gets `no-sample-data`. A
+notification or a Discuss request only goes to the Event log. Each answer has exactly the keys the
+real call gives, `usage.get` is the only one that can be `null`, and the file can be at most 1 MiB.
+`bifrost-module build` checks the file as Bifrost will and copies it into `dist`, which is where
+Bifrost reads it.
+
+## Trying it in Bifrost Dev
+
+1. Run `pnpm build` in the module's folder.
+2. In Bifrost Dev, open Settings > Modules and tick Developer mode.
+3. Click Load from folder… and pick the module's `dist` folder. A module that asks for permissions
+   shows its approval in Heimdall's panel first, so click Allow.
+4. Click Open on the module's row. The panel opens with a Dev badge after its title, and the side
+   bar gets a button with the panel's icon.
+
+Bifrost then watches `dist`, and 300 ms after a build writes new files it reloads the module by
+itself, so you can keep it open while you work. A reload works as Reload in Settings does, so a
+manifest that now asks for more asks first. The Event log has your `console` lines, why the module
+was paused if it was, and "Reloaded after its files changed." after each build, each line with the
+module's id in front.
+
+Use sample data, on the module's row in Settings > Modules, answers its calls from
+`sample-data.json` in `dist` and never reaches the real data, and the badge then reads "Sample
+data". Switching it either way starts the module afresh. While it's on, every permission the
+manifest asks for counts as allowed, as nothing real can be reached, a job answers at once from the
+file with no Refresh to wait for, and the DiscussButton is off.
+
+If a panel shows a notice across the top, "Notices" in
+[`behaviour/modules.md`](behaviour/modules.md) says what each one means. The one you'll meet most
+while writing a module is the pause after a refused update, and Resume starts the module again.
+
+## Testing with runModule
+
+`pnpm test` builds the module and runs every `test/*.test.ts` with Node's test runner. The
+scaffold's test shows the shape: it bundles the module, runs it, presses Save and Summarise, and
+checks what Bifrost would show at each step.
+
+```ts
+const run = runModule(await bundle({ root }), {
+  manifest: readJSON('bifrost-module.json'),
+  answer: sampleAnswers(readJSON('sample-data.json')),
+})
+await run.settle()
+run.press(run.find('Button', 'Summarise'))
+await run.settle()
+run.find('Text', 'A one-line note about trying Summarise.')
+assert.deepEqual(run.refusals, [])
+```
+
+`runModule(code, options)` runs the bundle in a `node:vm` context with only the host's globals,
+sends the list of open panels straight after the code as Bifrost does, and checks every update the
+module sends against Heimdall's rules. It takes the module's `manifest`, an `answer` for its calls,
+the `openPanels` (every panel when you leave it out), and the `locale` and `timeZone` that
+`__bifrostEnvironment` holds. The run it gives back has:
+
+- `tree()`, what Bifrost would show, and `find(type, text)`, the first block of that type whose
+  text or text props hold the text, which throws when there isn't one;
+- `press(node)`, `edit(field, text)` and `signal(name, value)`, to act as the user and Bifrost
+  would, such as `run.signal('refresh', null)` for a press of Refresh;
+- `calls`, `logs`, `batches` and `refusals`, to look at;
+- `settle()`, which waits until the module has had 20 ms with nothing to do.
+
+`refusals` says in plain words why Heimdall would refuse an update, naming the block and the prop,
+such as `Stack node 3: gap 40 isn't a whole number from 0 to 32`. Bifrost pauses a module at its
+first refused update, so the run stops there too, and `press`, `edit` and `signal` throw after it.
+
+`sampleAnswers(sample)` answers calls from sample data as Bifrost does in sample mode. For anything
+else pass your own `answer`, which gets each call's name and args and gives back the answer, or
+throws `{ code, message }` to refuse it:
+
+```ts
+const sample = sampleAnswers(readJSON('sample-data.json'))
+const answer: Answer = (name, args, context) => {
+  if (name === 'llm.job') throw { code: 'job-cap-reached', message: 'No jobs left today.' }
+  return sample(name, args, context)
+}
+```
+
+Either way, a call whose permission the manifest doesn't ask for gets `not-allowed` before your
+answer sees it, as in Bifrost. To run the tests yourself, quote the glob so Node expands it,
+`node --test 'test/*.test.ts'`, as Node 24 reads a bare folder after `--test` as a file to run.
+
+### Where the harness differs from Bifrost
+
+The harness runs your module as the host does, but a few things can't be the same:
+
+- Local time is the test process's own, as one Node process has one time zone, so `timeZone` only
+  reaches `__bifrostEnvironment`. Run the test with `TZ` set, such as `TZ=Asia/Tokyo pnpm test`, to
+  try another one.
+- A promise your module rejects and never handles fails the test, where Bifrost would only drop it,
+  so catch what your calls can refuse, as the hooks do.
+- Jobs answer at once, as they do with Use sample data on, where a real one waits for Refresh, and
+  none of Bifrost's rate caps apply: on calls, storage sets, notifications or how fast the screen
+  changes.
+- Bifrost's caps on the lines between it and the host aren't kept either, so a job's answer over
+  64 KiB, which reaches a module in Bifrost as `call-too-large`, or an update over 1 MiB, which
+  pauses it, goes through here.
+- `edit` sends the text as it is, where Bifrost cuts a field's text to its `maxLength`, so a test
+  that types past it sees more than a user could.
+- Sizes are measured with `JSON.stringify`, which writes a few numbers differently from Bifrost, so
+  a call right at the 32 KiB cap can come out a byte or two apart.
+- Node's V8 isn't the host's JavaScriptCore. esbuild's `es2022` target only rewrites syntax, so a
+  newer built-in that Node has and the user's macOS hasn't passes the test and fails in Bifrost.
+  Stick to ES2022's built-ins, and try each change in Bifrost Dev as well. The harness does take
+  out V8's `WebAssembly`, `SharedArrayBuffer` and `Atomics`, so a module that uses one fails its
+  test.
+- `node:vm` keeps your module apart from Node's own globals, but it isn't a sandbox, so the
+  harness is for testing your own module, not for running a `module.js` you don't trust.
+
+## Releasing
+
+A module's release is a GitHub release whose tag is its version, with `bifrost-module.json` and
+`module.js` attached. Install from GitHub… installs a repo's latest release, and Bifrost checks
+each installed module's repo for a newer one a minute after it starts and then every day. The
+workflow the scaffold made does the work, so a release is:
+
+1. Bump `version` in `bifrost-module.json` and commit.
+2. Tag the commit `v` and the version, and push the tag:
+
+   ```sh
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+The workflow checks that the tag is the manifest's version before anything else, installs exactly
+what `pnpm-lock.yaml` holds, checks the types and runs the tests, all in a job that can only read
+the repo. Then a second job, the only one that can write, installs again without any package's
+scripts and runs `bifrost-module release` with the tag, so your tests and their dependencies never
+run beside the write token. That builds the module, creates the tag's release with GitHub's
+generated notes and the two files (or adds the files to a release for the tag that hasn't got them
+yet), and checks that GitHub's checksum of each file matches the file it built. The tag can be
+`v0.2.0` or `0.2.0` for version `0.2.0`, and any other tag releases nothing. If there's a draft
+release for the tag on GitHub, publish or delete it before you push the tag, as the command can't
+see a draft and would try to make a second release beside it.
+
+Bifrost shows the release's notes when it offers the update, so they're worth a line or two of
+your own, which you can add on GitHub once the workflow has run.
+
+A tag's files never change. The command won't add files to a release that already has them, and
+Bifrost refuses a release whose files changed after it installed them, or a tag that's been moved
+to another commit, so a fix always goes out as a new version.
+
+A version with a pre-release part, such as `1.0.0-beta.1`, goes up as a GitHub prerelease. GitHub
+never gives a prerelease as a repo's latest release, which is what Bifrost reads, so nobody gets
+it from Install from GitHub… or as an update. To try one in Bifrost, download its two files into a
+folder and use Install from folder… or Load from folder…. A pre-release also counts as older than
+the same version without one, so `1.0.0` comes after `1.0.0-beta.1`.
+
+## Keeping the framework up to date
+
+```sh
+pnpm update @bifrost-modules/module-framework --latest
+```
+
+That moves the module onto the newest framework, and then it's worth running `pnpm typecheck` and
+`pnpm test` and trying the module in Bifrost Dev. The framework's published with every Bifrost
+release, at Bifrost's version number, whether or not the framework itself changed, so the number
+tells you which Bifrost it came with, and a newer one doesn't mean you have to update. React and
+esbuild are peer dependencies at exact versions, as the renderer's written against one React, so if
+the new framework pins different ones, pnpm says so and you update yours to match, with
+`pnpm add react@<version>` and `pnpm add -D esbuild@<version>`.
+
+The manifest's `framework` number is something else: the version of the contract between a module
+and Bifrost, which only changes when a module built for one Bifrost can't run on another. Every
+Bifrost so far runs `framework: 1` and nothing else. A module with a higher number gets "This
+module needs a newer version of Bifrost.", and one with a lower number "This module was built for
+an older version of Bifrost.", so leave it at 1 until a framework release says otherwise.
+
+If you set pnpm up through the environment, for a proxy or a registry of your own, pnpm 12 reads
+`pnpm_config_*` variables such as `pnpm_config_registry` and `pnpm_config_https_proxy`. It ignores
+`npm_config_registry` and the like, though it still reads `npm_config_userconfig`, so an `.npmrc`
+you point at that way still counts.
+
+## Working on the framework itself
+
+The framework and the scaffold live in `modules/` in the Bifrost repo, a pnpm workspace with the
+framework (`framework`), the scaffold (`create-module`) and the host check's test modules
+(`host-check`), which use the framework as an author's module does. `pnpm --dir modules test`
+builds, type-checks and tests all of it, and `scripts/check.sh` runs that too. Both packages go to
+npm from Bifrost's Release workflow, as [`release.md`](release.md) explains.
+
+To try the scaffold and the framework as an author would before they're released, pack both:
+
+```sh
+cd modules
+pnpm pack-all
+```
+
+That prints the paths of the two tarballs, the framework's first. Then make a module from them in a
+folder outside the repo, with `--framework` pointing at the framework's tarball, since a copy of the
+scaffold that isn't a release has no version of its own to pin:
+
+```sh
+pnpm dlx file:<create tarball> <folder> --framework file:<framework tarball>
+```

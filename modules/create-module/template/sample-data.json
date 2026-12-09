@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "storage": {
+    "note": "Try Summarise on this note."
+  },
+  "calls": {
+    "llm.job": {
+      "text": "A one-line note about trying Summarise."
+    }
+  }
+}

@@ -81,6 +81,13 @@ Before each commit, run the same check as CI:
 
     scripts/check.sh
 
+The check also builds and tests the module workspace in `modules/`, so it needs Node 24.2 or later
+and pnpm, and its `modules-install` step needs the network, as it installs the workspace from its
+lockfile and fills pnpm's cache for the scaffold's offline test. To run only the workspace's
+checks, use `pnpm --dir modules test`. For one package's tests, run `node --test 'test/*.test.ts'`
+in its folder, with the glob in quotes so Node expands it, as Node 24 reads a bare folder after
+`--test` as a file to run.
+
 Run any other test through the test sandbox, which keeps tests away from your real Claude Code
 files, the network and the Keychain:
 
@@ -105,9 +112,15 @@ Modules only run in Bifrost Dev, and only once you've built its module host:
 The script builds the host into `.build/module-host` and signs it ad hoc, and `scripts/check.sh`
 runs it too. Bifrost Dev looks for the host as it starts, so build the host first, or quit Bifrost
 Dev and open it again afterwards. Then turn on Developer mode in Settings > Modules and load a
-module's folder. The test module is a good first one: run `pnpm install --frozen-lockfile` and
-`node build.ts` in `tools/module-host-check/module`, then load its `dist` folder.
-[`docs/behaviour/modules.md`](docs/behaviour/modules.md) has the rest.
+module's folder. The host check's test module is a good first one. Build it from the repo root:
+
+    pnpm --dir modules install --frozen-lockfile --ignore-scripts
+    pnpm --dir modules build
+    pnpm --dir modules/host-check build
+
+Then load `modules/host-check/dist`. [`docs/behaviour/modules.md`](docs/behaviour/modules.md) has
+the rest, and to write a module of your own, start with
+[`docs/writing-modules.md`](docs/writing-modules.md).
 
 ## Repo layout
 
@@ -118,7 +131,8 @@ module's folder. The test module is a good first one: run `pnpm install --frozen
 | `Config/` | Build settings and the Debug app's Info.plist |
 | `scripts/` | The check script, the test sandbox, the smoke test and the fake `claude` and `gh` |
 | `tools/bench/` | The performance bench |
-| `tools/module-host-check/` | The host check app, which runs the real module host the way Bifrost does, and the test module it runs |
+| `modules/` | The module workspace: the framework and the scaffold that go to npm, and the host check's test modules |
+| `tools/module-host-check/` | The host check app, which runs the real module host the way Bifrost does |
 
 ## Docs
 
@@ -130,5 +144,7 @@ module's folder. The test module is a good first one: run `pnpm install --frozen
   [Live details and skills](docs/explainers/live-and-skills.html),
   [Reviews](docs/explainers/reviews.html) and
   [Heimdall and modules](docs/explainers/heimdall.html).
+- [`docs/writing-modules.md`](docs/writing-modules.md) walks through writing a module, from the
+  scaffold to a release.
 - [`docs/release.md`](docs/release.md) explains releases.
 - [`docs/WRITING.md`](docs/WRITING.md) explains how to write the docs.

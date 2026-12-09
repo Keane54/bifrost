@@ -1,0 +1,294 @@
+// The build tools an author's module uses, through the bifrost-module command or its own tests:
+// bundle makes the one script Bifrost's host runs, and buildModule checks the module's files the
+// way Bifrost will and writes the folder Bifrost loads, module.js with its manifest beside it,
+// naming it by its SHA-256, and the sample data when there is one.
+import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+
+import { build } from 'esbuild'
+
+import { moduleLimits } from '../blocks/schema.ts'
+import { checkManifest, ManifestError } from './manifest.ts'
+import type { Manifest } from './manifest.ts'
+import { checkSampleData, sampleRules, SampleDataError } from './sample-data.ts'
+
+export { checkManifest, ManifestError, permissionIds } from './manifest.ts'
+export type { Manifest, ManifestRefusal, PermissionId } from './manifest.ts'
+export { checkSampleData, SampleDataError } from './sample-data.ts'
+export { checkTag, parseVersion } from './version.ts'
+export type { Version } from './version.ts'
+
+// A module the build won't make, with the reason in plain words.
+export class BuildError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'BuildError'
+  }
+}
+
+export interface BundleOptions {
+  // The module's folder, which the entry and its imports resolve from.
+  root: string
+  // The module's code, src/module.tsx when it's left out.
+  entry?: string
+}
+
+// The module's code as one script the host runs as it is: an IIFE for ES2022 with React's
+// production build inside and nothing it would need to load later. esbuild prints its own
+// warnings and errors, with where each one is, and a failed bundle throws.
+export async function bundle(options: BundleOptions): Promise<string> {
+  return (await bundleWithInputs(options)).code
+}
+
+// The bundle, and every file esbuild read to make it, as esbuild's metafile names them: paths
+// from the module's folder, with / between folders.
+async function bundleWithInputs(
+  options: BundleOptions,
+): Promise<{ code: string; inputs: string[] }> {
+  const result = await build({
+    absWorkingDir: resolve(options.root),
+    entryPoints: [options.entry ?? 'src/module.tsx'],
+    write: false,
+    bundle: true,
+    format: 'iife',
+    target: 'es2022',
+    jsx: 'automatic',
+    minify: true,
+    define: { 'process.env.NODE_ENV': '"production"' },
+    logLevel: 'warning',
+    metafile: true,
+  })
+  const [output] = result.outputFiles
+  if (output === undefined) throw new BuildError('esbuild gave no output for the module.')
+  return { code: output.text, inputs: Object.keys(result.metafile.inputs) }
+}
+
+export interface BuildModuleOptions extends BundleOptions {
+  // The manifest, bifrost-module.json when it's left out.
+  manifest?: string
+  // The sample data, sample-data.json when the module has one. A file named here has to be there.
+  sampleData?: string
+  // The folder the build writes, dist when it's left out.
+  out?: string
+}
+
+export interface Built {
+  // The folder it wrote, as a full path.
+  out: string
+  // The SHA-256 of module.js in lower-case hex, as the built manifest gives it.
+  codeSha256: string
+  // The size of module.js.
+  bytes: number
+}
+
+// Checks the manifest and the sample data, bundles the code, checks the out folder holds none of
+// the files the code was bundled from, and only then empties it and writes exactly module.js,
+// bifrost-module.json with codeSha256, and sample-data.json when there's one, so a build that's
+// refused leaves the last one as it was.
+export async function buildModule(options: BuildModuleOptions): Promise<Built> {
+  const root = resolve(options.root)
+  const entry = options.entry ?? 'src/module.tsx'
+  const manifestName = options.manifest ?? 'bifrost-module.json'
+  const sampleName = options.sampleData ?? 'sample-data.json'
+  const out = outFolder(root, options.out ?? 'dist', [entry, manifestName, sampleName])
+
+  const manifest = readManifest(root, manifestName)
+  const sample = readSample(root, sampleName, options.sampleData !== undefined)
+  const bundled = await bundleWithInputs({ root, entry })
+  const code = Buffer.from(bundled.code, 'utf8')
+  if (code.length > moduleLimits.codeBytes) {
+    throw new BuildError(`module.js is ${code.length} bytes, and Bifrost takes up to 4 MiB.`)
+  }
+  refuseAnOutTheCodeUses(root, out, options.out ?? 'dist', bundled.inputs)
+  const codeSha256 = sha256(code)
+
+  rmSync(out, { recursive: true, force: true })
+  mkdirSync(out)
+  writeFileSync(join(out, 'module.js'), code)
+  const built = { ...manifest, codeSha256 }
+  writeFileSync(join(out, 'bifrost-module.json'), `${JSON.stringify(built, null, 2)}\n`)
+  if (sample !== null) writeFileSync(join(out, 'sample-data.json'), sample)
+  return { out, codeSha256, bytes: code.length }
+}
+
+export function sha256(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+// The build empties its out folder first, so it has to be a folder of its own at the top of the
+// module: not the module itself or anywhere outside it, not a folder the module's own files are
+// in, and not one that holds something else, such as src, test, node_modules or a dot folder.
+// Names are compared ignoring case, as a Mac's disk does, but a disk can fold more than that
+// (\u017Fsrc is src on APFS), so a folder that's there is also checked on the disk: it has to be
+// a plain folder, not a file or a link, and not the same one as any of the folders above.
+function outFolder(root: string, out: string, files: readonly string[]): string {
+  const path = resolve(root, out)
+  const inside = relative(root, path)
+  if (inside === '' || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+    const shown = inside === '' ? 'the module folder itself' : out
+    throw new BuildError(`The out folder has to be a folder inside the module, and ${shown} isn't.`)
+  }
+  const name = inside.toLowerCase()
+  const taken = new Set(['src', 'test', 'node_modules'])
+  const protectedPaths = [root, ...[...taken].map(each => join(root, each))]
+  for (const file of files) {
+    const full = resolve(root, file)
+    const parts = relative(root, full).split(sep)
+    if (parts.length > 1) {
+      taken.add((parts[0] ?? '').toLowerCase())
+      protectedPaths.push(join(root, parts[0] ?? ''))
+    }
+    protectedPaths.push(dirname(full))
+  }
+  const notOwn = () =>
+    new BuildError(
+      `The out folder can't be ${out}, as the build empties it first, so use a folder of its ` +
+        'own at the top of the module, such as dist.',
+    )
+  if (inside.includes(sep) || name.startsWith('.') || taken.has(name)) throw notOwn()
+
+  const found = lookAt(path)
+  if (found === null) return path
+  if (!found.isDirectory()) throw notOwn()
+  const same = statSync(path)
+  for (const other of protectedPaths) {
+    const there = lookAt(other, true)
+    if (there !== null && there.dev === same.dev && there.ino === same.ino) throw notOwn()
+  }
+  return path
+}
+
+// The bundle comes before the out folder's emptied, so an out folder that holds a file the code
+// imports, such as a lib folder of the module's own, is refused rather than emptied. Both sides
+// go through the disk's real path, which on a Mac also settles the case of each name.
+function refuseAnOutTheCodeUses(
+  root: string,
+  out: string,
+  shown: string,
+  inputs: readonly string[],
+): void {
+  const realOut = realPath(out)
+  if (realOut === null) return
+  for (const input of inputs) {
+    const real = realPath(resolve(root, input))
+    if (real !== null && real.startsWith(realOut + sep)) {
+      throw new BuildError(
+        `The out folder can't be ${shown}, as the module's code uses ${input} from it and the ` +
+          'build empties it first, so use a folder of its own at the top of the module, such as ' +
+          'dist.',
+      )
+    }
+  }
+}
+
+function realPath(path: string): string | null {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return null
+  }
+}
+
+// What's at the path, or null when there's nothing, with a link as a link unless follow says to
+// look through it.
+function lookAt(path: string, follow = false) {
+  try {
+    return follow ? statSync(path) : lstatSync(path)
+  } catch {
+    return null
+  }
+}
+
+// The file's text, which has to be UTF-8, or null when it isn't.
+function decode(bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+// True when the brackets and braces outside strings never go deeper than depth, counted on the
+// text as Bifrost counts the raw bytes (JSONNesting.isWithin), before anything parses it.
+function isWithinNesting(text: string, depth: number): boolean {
+  let level = 0
+  let inString = false
+  let afterBackslash = false
+  for (const character of text) {
+    if (inString) {
+      if (afterBackslash) afterBackslash = false
+      else if (character === '\\') afterBackslash = true
+      else if (character === '"') inString = false
+    } else if (character === '"') {
+      inString = true
+    } else if (character === '[' || character === '{') {
+      level += 1
+      if (level > depth) return false
+    } else if (character === ']' || character === '}') {
+      if (level === 0) return false
+      level -= 1
+    }
+  }
+  return true
+}
+
+// The file's JSON, or null when Bifrost would call it not JSON: not UTF-8, not JSON, a lone
+// surrogate in it, or, when depth is given, nested deeper than that.
+function parseJSON(bytes: Uint8Array, depth?: number): { value: unknown } | null {
+  const text = decode(bytes)
+  if (text === null) return null
+  if (depth !== undefined && !isWithinNesting(text, depth)) return null
+  try {
+    const value: unknown = JSON.parse(text)
+    // A lone surrogate escape such as \ud800 parses here, but Bifrost's decoder refuses it.
+    return isWellFormedJSON(value) ? { value } : null
+  } catch {
+    return null
+  }
+}
+
+// False when a key or a string anywhere in the value holds a lone surrogate. With the u flag a
+// surrogate pair is one character, so only a lone one matches.
+function isWellFormedJSON(value: unknown): boolean {
+  const lone = /[\uD800-\uDFFF]/u
+  if (typeof value === 'string') return !lone.test(value)
+  if (typeof value !== 'object' || value === null) return true
+  return Object.entries(value).every(([key, each]) => !lone.test(key) && isWellFormedJSON(each))
+}
+
+function readFile(root: string, name: string): Buffer {
+  const path = resolve(root, name)
+  if (!existsSync(path)) throw new BuildError(`There's no ${name} in ${root}.`)
+  return readFileSync(path)
+}
+
+// The module's manifest, checked as Bifrost's Load checks it. Bifrost reads any file name as
+// bifrost-module.json, so its texts name that one.
+export function readManifest(root: string, name = 'bifrost-module.json'): Manifest {
+  const parsed = parseJSON(readFile(root, name))
+  if (parsed === null) throw new ManifestError('notJSON')
+  return checkManifest(parsed.value)
+}
+
+// The sample data's bytes as they are, once Bifrost would take them, or null when the module has
+// none, which is fine unless the file was named.
+function readSample(root: string, name: string, named: boolean): Buffer | null {
+  if (!named && !existsSync(resolve(root, name))) return null
+  const bytes = readFile(root, name)
+  // One over the cap, or nested deeper than Bifrost reads, isn't valid JSON to it.
+  const parsed = bytes.length > sampleRules.maxBytes ? null : parseJSON(bytes, sampleRules.nesting)
+  if (parsed === null) throw new SampleDataError('notJSON')
+  checkSampleData(parsed.value)
+  return bytes
+}

@@ -1,0 +1,171 @@
+// Attaches a module's build to its GitHub release, which the module's release workflow runs on a
+// pushed tag. Bifrost installs a release from exactly two files, bifrost-module.json and
+// module.js, and won't take files that change on a tag it's seen, so this only ever adds them to
+// a release that hasn't got them, and then checks GitHub's checksum of each against the file it
+// built. gh runs with its arguments as a list and no shell, in the module's folder, so it finds
+// the repo there.
+import { execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
+
+import { buildModule, readManifest, sha256 } from '../build/index.ts'
+import { checkTag, parseVersion } from '../build/version.ts'
+
+export interface ReleaseOptions {
+  // The module's folder.
+  root: string
+  // The gh to run, gh on the PATH when it's left out.
+  gh?: string
+  // How long one gh call can take before it's stopped, in milliseconds: 30 seconds to read a
+  // release and 2 minutes to create one or upload to it, when they're left out.
+  timeouts?: { read?: number; write?: number }
+}
+
+// A release that didn't go up, or went up wrong, with the reason in plain words.
+export class ReleaseError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ReleaseError'
+  }
+}
+
+// The files of a release, in the order they go up and are checked.
+const FILES = ['bifrost-module.json', 'module.js'] as const
+
+interface Asset {
+  name: string
+  digest?: string | null
+}
+
+interface Release {
+  assets: Asset[]
+}
+
+// Checks the manifest and that the tag is its version before anything else, so a wrong tag
+// builds nothing, then builds the module into dist, creates the release with the two files or
+// uploads them to one that's there but hasn't got them, and reads it back to check each checksum.
+export async function attachRelease(tag: string, options: ReleaseOptions): Promise<void> {
+  const root = resolve(options.root)
+  const gh = options.gh ?? 'gh'
+  const limits = {
+    read: options.timeouts?.read ?? 30_000,
+    write: options.timeouts?.write ?? 120_000,
+  }
+  const { version } = readManifest(root)
+  if (!checkTag(tag, version)) {
+    throw new ReleaseError(
+      `The tag ${tag} doesn't match the manifest's version, ${version}, so nothing was ` +
+        `released. Tag the commit v${version}, or change the version and tag again.`,
+    )
+  }
+  const built = await buildModule({ root })
+  const folder = relative(root, built.out)
+  const paths = FILES.map(file => `${folder}/${file}`)
+  const hashes = FILES.map(file => sha256(readFileSync(join(built.out, file))))
+
+  const existing = await readRelease(gh, root, tag, limits.read)
+  if (existing === null) {
+    const prerelease = (parseVersion(version)?.prerelease.length ?? 0) > 0
+    const flags = ['--verify-tag', '--generate-notes', ...(prerelease ? ['--prerelease'] : [])]
+    const create = ['release', 'create', tag, ...paths, ...flags]
+    await run(gh, create, root, `create the release ${tag}`, limits.write)
+  } else {
+    const there = FILES.find(file => existing.assets.some(asset => asset.name === file))
+    if (there !== undefined) {
+      throw new ReleaseError(
+        `The release ${tag} already has ${there}. Bifrost won't use files that change on a tag ` +
+          "it's seen, so make a new version instead.",
+      )
+    }
+    const upload = ['release', 'upload', tag, ...paths]
+    await run(gh, upload, root, `upload to the release ${tag}`, limits.write)
+  }
+
+  const after = await readRelease(gh, root, tag, limits.read)
+  FILES.forEach((file, index) => {
+    const digest = after?.assets.find(asset => asset.name === file)?.digest
+    if (typeof digest !== 'string' || !digest.startsWith('sha256:')) {
+      throw new ReleaseError(
+        `GitHub hasn't given ${file} a checksum, and Bifrost won't install a release without one.`,
+      )
+    }
+    if (digest !== `sha256:${hashes[index]}`) {
+      throw new ReleaseError(
+        `GitHub's checksum for ${file} doesn't match the file that was built, so check the ` +
+          'release before anyone installs it.',
+      )
+    }
+  })
+}
+
+// The release for the tag as GitHub's API gives it, or null when there isn't one, which gh says
+// with an HTTP 404. gh fills in {owner} and {repo} from the repo it runs in.
+async function readRelease(
+  gh: string,
+  root: string,
+  tag: string,
+  timeout: number,
+): Promise<Release | null> {
+  const path = `repos/{owner}/{repo}/releases/tags/${encodeURIComponent(tag)}`
+  const what = `read the release ${tag}`
+  const answer = await run(gh, ['api', path], root, what, timeout, true)
+  if (answer === null) return null
+  let release: unknown
+  try {
+    release = JSON.parse(answer)
+  } catch {
+    throw new ReleaseError(`gh couldn't ${what}: its answer wasn't JSON`)
+  }
+  const assets = (release as { assets?: unknown } | null)?.assets
+  if (!Array.isArray(assets)) {
+    throw new ReleaseError(`gh couldn't ${what}: the release GitHub gave back had no list of files`)
+  }
+  return { assets }
+}
+
+// What gh printed, or null for an HTTP 404 when notFound says that's an answer. Anything else it
+// can't do is refused with the first line of what it said.
+function run(
+  gh: string,
+  args: string[],
+  root: string,
+  what: string,
+  timeout: number,
+  notFound = false,
+): Promise<string | null> {
+  return new Promise((done, fail) => {
+    // SIGKILL rather than execFile's SIGTERM, so a gh that ignores SIGTERM can't outlive its limit.
+    const options = {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1_048_576,
+      timeout,
+      killSignal: 'SIGKILL',
+    } as const
+    execFile(gh, args, options, (error, stdout, stderr) => {
+      if (error === null) return done(stdout)
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        const text = "gh isn't installed here, or isn't on the PATH, so nothing was released."
+        return fail(new ReleaseError(text))
+      }
+      if (error.killed) {
+        return fail(
+          new ReleaseError(
+            `gh couldn't ${what}: it took longer than ${howLong(timeout)}, so it was stopped. ` +
+              'Check the release on GitHub before you try again.',
+          ),
+        )
+      }
+      if (notFound && /\bHTTP 404\b/.test(stderr)) return done(null)
+      const said = stderr.split('\n').find(line => line.trim() !== '') ?? error.message
+      fail(new ReleaseError(`gh couldn't ${what}: ${said.trim()}`))
+    })
+  })
+}
+
+// A time limit in words, such as 30 seconds or 2 minutes.
+function howLong(milliseconds: number): string {
+  const seconds = Math.max(1, Math.round(milliseconds / 1_000))
+  const [count, unit] = seconds % 60 === 0 ? [seconds / 60, 'minute'] : [seconds, 'second']
+  return `${count} ${unit}${count === 1 ? '' : 's'}`
+}

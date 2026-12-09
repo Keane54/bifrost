@@ -6,12 +6,15 @@ name: Release
 # push. docs/release.md tells how a release runs and how the first native release takes over from
 # the Electron app.
 #
-# The workflow has four jobs (user decisions, 2026-11-19). The check job finds the next version
-# and the release notes. The build job builds the app with no secret, because the build runs the
-# code of the Swift packages, also their build plug-ins. The sign job holds the signing secrets.
-# It builds nothing, runs no package plug-in, no npm code and no third-party action, and its
-# token can only read. The publish job runs semantic-release with no secret. So no third-party
-# code runs next to the signing keys.
+# The workflow has six jobs (user decisions, 2026-11-19 and 2026-12-08). The check job finds the
+# next version and the release notes. The build job builds the app with no secrets, because the
+# build runs the Swift packages' code, their build plug-ins included. The sign job holds the
+# signing secrets, but it builds nothing, runs no package plug-in, no npm code and no third-party
+# action, and its token can only read. The publish job runs semantic-release with no secrets. The
+# npm-pack job builds and packs the module framework and the scaffold with no secrets either, and
+# npm-publish holds only the short-lived token npm's trusted publishing swaps for GitHub's OIDC
+# token, and runs just GitHub's own actions and npm on the packed files. So no third-party code
+# runs next to the signing keys or the npm token.
 #
 # Each action is pinned by the SHA of its commit, because a tag can move. The comment gives the
 # tag of that commit.
@@ -28,8 +31,9 @@ on:
       mode:
         description: >-
           release: publish the next version with a signed DMG, the update ZIP, latest-mac.yml and
-          appcast.xml. dry-run: build, sign and notarise the same files, and keep them as a
-          download, with no tag and no release.
+          appcast.xml, and the module packages on npm. dry-run: build, sign and notarise the same
+          files and pack the module packages, and keep them as downloads, with no tag, no release
+          and nothing on npm.
         type: choice
         options:
           - release
@@ -393,15 +397,16 @@ jobs:
         run: >-
           scripts/release/prepare.sh "$UNSIGNED_APP" "$APP_VERSION" "$RUNNER_TEMP/notes.md"
 
-      # No later step needs a key. The step also runs after a failed step.
+      # No later step needs a key. The step also runs after a failed step, and it removes the key
+      # files first, so a failed delete-keychain under bash -e can't leave them behind.
       - name: Remove the signing keychain and the key files
         if: always()
         run: |
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/AuthKey.p8"
           keychain="$RUNNER_TEMP/signing.keychain-db"
           if [ -e "$keychain" ]; then
             security delete-keychain "$keychain"
           fi
-          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/AuthKey.p8"
 
       # Each mode keeps the files as a download. A release also gives them to the publish job.
       # When the publish fails, the signed files stay here.
@@ -493,3 +498,172 @@ jobs:
             exit 1
           fi
           echo "The tag v$APP_VERSION is on GitHub."
+
+  npm-pack:
+    name: Pack the npm packages (no secrets)
+    needs: check
+    # As for the build job, a release needs a next version, and a dry run always packs.
+    if: needs.check.outputs.version != '' || inputs.mode == 'dry-run'
+    runs-on: ubuntu-latest
+    # The install and the build run the workspace's packages, so this job has no environment and no
+    # secret, and its token can only read. It hands npm-publish only the two tarballs, and each
+    # one's SHA-256 as a job output, which no other job can change.
+    permissions:
+      contents: read
+    outputs:
+      module_framework_sha256: ${{ steps.checksums.outputs.module_framework_sha256 }}
+      create_module_sha256: ${{ steps.checksums.outputs.create_module_sha256 }}
+
+    env:
+      APP_VERSION: ${{ needs.check.outputs.app_version }}
+
+    steps:
+      # The commit whose CI result the check job read, so the packages match the app.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      # No cache, so nothing another run saved can end up in a package.
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install the module workspace
+        run: pnpm --dir modules install --frozen-lockfile --ignore-scripts
+
+      # Every copy in the repo is 0.0.0, so the packages get the release's version here, and the
+      # scaffold pins the framework at it. npm's provenance check wants each package's repository
+      # to be the repo that publishes it, and the repo's files never name its owner, so it comes
+      # from GITHUB_REPOSITORY.
+      - name: Set the version and the repository
+        run: |
+          for package in modules/framework modules/create-module; do
+            (
+              cd "$package"
+              npm pkg set version="$APP_VERSION"
+              npm pkg set repository.type=git \
+                repository.url="git+https://github.com/$GITHUB_REPOSITORY.git"
+            )
+          done
+
+      - name: Build and pack the packages
+        run: node modules/scripts/pack.ts --out "$RUNNER_TEMP/npm"
+
+      # Any job in the run can replace an artifact, so npm-publish checks the tarballs it downloads
+      # against these before it publishes anything.
+      - name: Record the packages' checksums
+        id: checksums
+        run: |
+          for package in module-framework create-module; do
+            tarball="$RUNNER_TEMP/npm/bifrost-modules-$package-$APP_VERSION.tgz"
+            sum=$(sha256sum "$tarball" | cut -d ' ' -f 1)
+            echo "$(echo "$package" | tr - _)_sha256=$sum" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/npm/
+          if-no-files-found: error
+          retention-days: 7
+
+  npm-publish:
+    name: Publish the npm packages
+    needs: [check, publish, npm-pack]
+    if: inputs.mode == 'release'
+    runs-on: ubuntu-latest
+    # npm's trusted publisher for each package names this workflow and the npm environment, which
+    # allows only main, and npm swaps the job's OIDC token for a short-lived publish token, so no
+    # npm secret exists. The job checks nothing out, installs nothing and runs no package's code,
+    # just GitHub's own two actions and npm on the tarballs npm-pack made, once each one matches
+    # the SHA-256 npm-pack gave for it.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      APP_VERSION: ${{ needs.check.outputs.app_version }}
+
+    steps:
+      # No cache, as this job holds a publish token.
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Check npm can use trusted publishing
+        run: |
+          lowest=11.5.1
+          found=$(npm --version)
+          if [ "$(printf '%s\n' "$lowest" "$found" | sort -V | head -n 1)" != "$lowest" ]; then
+            message="Trusted publishing needs npm $lowest or later, and this runner's Node 24 has"
+            echo "::error::$message npm $found. Pin a newer Node 24 in this job."
+            exit 1
+          fi
+          echo "npm $found can use trusted publishing."
+
+      - name: Download the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/npm
+
+      # Another job in the run could have replaced the artifact, so each tarball has to match the
+      # SHA-256 npm-pack wrote as a job output before anything goes to npm.
+      - name: Check the packages are the ones npm-pack made
+        env:
+          MODULE_FRAMEWORK_SHA256: ${{ needs.npm-pack.outputs.module_framework_sha256 }}
+          CREATE_MODULE_SHA256: ${{ needs.npm-pack.outputs.create_module_sha256 }}
+        run: |
+          for package in module-framework create-module; do
+            if [ "$package" = module-framework ]; then
+              wanted="$MODULE_FRAMEWORK_SHA256"
+            else
+              wanted="$CREATE_MODULE_SHA256"
+            fi
+            file="bifrost-modules-$package-$APP_VERSION.tgz"
+            if [ ! -f "$RUNNER_TEMP/npm/$file" ]; then
+              echo "::error::The npm-packages artifact has no $file."
+              exit 1
+            fi
+            found=$(sha256sum "$RUNNER_TEMP/npm/$file" | cut -d ' ' -f 1)
+            if [ -z "$wanted" ] || [ "$found" != "$wanted" ]; then
+              message="$file isn't the file npm-pack made, as its SHA-256 is different, so"
+              echo "::error::$message nothing was published."
+              exit 1
+            fi
+          done
+
+      # The framework goes first, as the scaffold's modules depend on it. A version npm already
+      # lists is skipped, so "Re-run failed jobs" after a publish that stopped halfway finishes
+      # the job. The check reads npm with no config, so setup-node's placeholder token can't get
+      # in its way. npm runs no lifecycle script for a tarball today, and --ignore-scripts keeps
+      # it that way.
+      - name: Publish the packages
+        run: |
+          for package in module-framework create-module; do
+            name="@bifrost-modules/$package"
+            tarball="$RUNNER_TEMP/npm/bifrost-modules-$package-$APP_VERSION.tgz"
+            if [ ! -f "$tarball" ]; then
+              echo "::error::The npm-packages artifact has no $(basename "$tarball")."
+              exit 1
+            fi
+            listed=$(npm view "$name@$APP_VERSION" version --userconfig /dev/null \
+              2> /dev/null || true)
+            if [ "$listed" = "$APP_VERSION" ]; then
+              echo "$name $APP_VERSION is on npm already, so it's skipped."
+              continue
+            fi
+            npm publish "$tarball" --access public --provenance --ignore-scripts
+          done

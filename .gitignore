@@ -13,11 +13,13 @@ dist/
 .release-version
 .release-notes.md
 
-# The packages and the bundles of the host check's test module and demo module, which its build
-# script makes.
-tools/module-host-check/module/node_modules/
-tools/module-host-check/module/dist/
-tools/module-host-check/module/dist-demo/
+# What the module workspace builds: each published package's lib/ from pnpm build, and the demo
+# module's folder from the host check's build.ts. The lines above already cover the workspace's
+# node_modules/ and the test module's dist/.
+modules/framework/lib/
+modules/create-module/lib/
+modules/host-check/dist-demo/
+*.tsbuildinfo
 
 # The design, the plans and the phase records stay on the machine that writes them.
 docs/specs/

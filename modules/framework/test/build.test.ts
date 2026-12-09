@@ -1,0 +1,353 @@
+// Tests buildModule, the sample data check and the bifrost-module command on small modules in
+// temporary folders, whose code needs nothing installed. Node runs this file as it is:
+// node --test 'test/*.test.ts'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { buildModule, checkManifest, sha256 } from '../src/build/index.ts'
+import { manifestRefusals } from '../src/build/manifest.ts'
+import { sampleRefusals, sampleRules } from '../src/build/sample-data.ts'
+import type { SampleRefusal } from '../src/build/sample-data.ts'
+import { runModule } from '../src/testing/index.ts'
+import {
+  findLet,
+  readCaseTexts,
+  readFields,
+  readStrings,
+  readSwift,
+  SwiftFields,
+} from './swift-source.ts'
+import { manifest, tempModule } from './temp-module.ts'
+
+const listing = (folder: string) => readdirSync(folder).sort()
+
+const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
+
+test('theBuildWritesTheHashOfItsOwnCode', async t => {
+  const sample = json({ version: 1, storage: { note: 'Kept' } })
+  const root = tempModule(t, { 'sample-data.json': sample })
+  const built = await buildModule({ root })
+  const dist = join(root, 'dist')
+  assert.equal(built.out, dist)
+  assert.deepEqual(listing(dist), ['bifrost-module.json', 'module.js', 'sample-data.json'])
+
+  const code = readFileSync(join(dist, 'module.js'))
+  assert.equal(built.codeSha256, sha256(code))
+  assert.equal(built.bytes, code.length)
+  const written = JSON.parse(readFileSync(join(dist, 'bifrost-module.json'), 'utf8'))
+  assert.deepEqual(written, { ...manifest(), codeSha256: built.codeSha256 })
+  assert.equal(checkManifest(written), written)
+  assert.equal(readFileSync(join(dist, 'sample-data.json'), 'utf8'), sample)
+
+  // One script the host runs as it is, which draws the module's panel.
+  assert.ok(code.toString().startsWith('(()=>{'), 'module.js is an IIFE')
+  const run = runModule(code.toString(), { manifest: written })
+  await run.settle()
+  assert.deepEqual(run.refusals, [])
+  assert.equal(run.find('Panel').props.id, 'main')
+
+  // The same code builds to the same file, so its hash names it.
+  assert.equal((await buildModule({ root })).codeSha256, built.codeSha256)
+})
+
+test('theBuildEmptiesDistFirst', async t => {
+  const root = tempModule(t, {
+    'dist/old.js': 'stale',
+    'dist/nested/deep.txt': 'stale',
+    'dist/sample-data.json': '{"version": 1}',
+  })
+  await buildModule({ root })
+  assert.deepEqual(listing(join(root, 'dist')), ['bifrost-module.json', 'module.js'])
+})
+
+test('theBuildRefusesAnOutFolderOutsideTheModule', async t => {
+  const root = tempModule(t, {
+    'config/bifrost-module.json': json(manifest()),
+    'samples/sample-data.json': json({ version: 1 }),
+  })
+  const outside = (out: string, shown = out) =>
+    `The out folder has to be a folder inside the module, and ${shown} isn't.`
+  const notOwn = (out: string) =>
+    `The out folder can't be ${out}, as the build empties it first, so use a folder of its own ` +
+    'at the top of the module, such as dist.'
+  const elsewhere = join(tmpdir(), 'elsewhere')
+  for (const out of ['..', '../dist', elsewhere, join(root, '..', 'other')]) {
+    await assert.rejects(buildModule({ root, out }), { name: 'BuildError', message: outside(out) })
+  }
+  // The module's own folder is named in words, as an empty path or a dot reads badly in a text.
+  for (const out of ['.', '', root]) {
+    const message = outside(out, 'the module folder itself')
+    await assert.rejects(buildModule({ root, out }), { name: 'BuildError', message })
+  }
+  for (const out of ['src', 'SRC', 'test', 'node_modules', '.cache', '.git', 'dist/inner']) {
+    await assert.rejects(buildModule({ root, out }), { name: 'BuildError', message: notOwn(out) })
+  }
+  // Nor the folder the manifest or the sample data is in.
+  const named = { manifest: 'config/bifrost-module.json', sampleData: 'samples/sample-data.json' }
+  for (const out of ['config', 'samples']) {
+    const message = notOwn(out)
+    await assert.rejects(buildModule({ root, ...named, out }), { name: 'BuildError', message })
+  }
+  assert.ok(existsSync(join(root, 'src', 'module.tsx')))
+  assert.ok(existsSync(join(root, 'config', 'bifrost-module.json')))
+
+  // A folder of its own at the top of the module is fine, however it's written.
+  for (const out of ['build', './out/', join(root, 'release')]) await buildModule({ root, out })
+  assert.deepEqual(listing(join(root, 'build')), ['bifrost-module.json', 'module.js'])
+  assert.ok(existsSync(join(root, 'out', 'module.js')))
+  assert.ok(existsSync(join(root, 'release', 'module.js')))
+})
+
+test('theBuildChecksTheDiskForAnOutFolder', async t => {
+  const root = tempModule(t, {
+    'package.json': '{"name": "keep-me"}\n',
+    'notes/readme.txt': 'keep me',
+    'config/bifrost-module.json': json(manifest()),
+  })
+  const notOwn = (out: string) =>
+    `The out folder can't be ${out}, as the build empties it first, so use a folder of its own ` +
+    'at the top of the module, such as dist.'
+  // A file is never swapped for a folder, a link to a folder only loses nothing because it's
+  // refused, and the manifest and package files stay as they were.
+  symlinkSync(join(root, 'notes'), join(root, 'linked'))
+  symlinkSync(join(root, 'src'), join(root, 'to-src'))
+  for (const out of ['bifrost-module.json', 'package.json', 'linked', 'to-src']) {
+    const message = notOwn(out)
+    await assert.rejects(buildModule({ root, out }), { name: 'BuildError', message })
+  }
+  assert.equal(readFileSync(join(root, 'package.json'), 'utf8'), '{"name": "keep-me"}\n')
+  assert.ok(existsSync(join(root, 'bifrost-module.json')))
+  assert.ok(lstatSync(join(root, 'linked')).isSymbolicLink())
+  assert.deepEqual(listing(join(root, 'src')), ['module.tsx'])
+  assert.deepEqual(listing(join(root, 'notes')), ['readme.txt'])
+
+  // A name the disk reads as src is src, whatever its letters are: U+017F folds to s on a
+  // disk that ignores case the way APFS does, and is just another name on one that doesn't.
+  const folded = '\u017Frc'
+  if (existsSync(join(root, folded))) {
+    await assert.rejects(buildModule({ root, out: folded }), { message: notOwn(folded) })
+    assert.deepEqual(listing(join(root, 'src')), ['module.tsx'])
+  }
+  // The folder of the manifest, found through the disk as well as the name.
+  const named = { manifest: 'config/bifrost-module.json' }
+  const config = notOwn('config')
+  await assert.rejects(buildModule({ root, ...named, out: 'config' }), { message: config })
+  assert.deepEqual(listing(join(root, 'config')), ['bifrost-module.json'])
+
+  // A plain folder that's there already, with something in it, is emptied as it always was.
+  await buildModule({ root, out: 'notes' })
+  assert.deepEqual(listing(join(root, 'notes')), ['bifrost-module.json', 'module.js'])
+})
+
+// The build bundles before it empties the out folder, so a folder the code imports from is
+// refused with the file it uses, and nothing in it is lost.
+test('theBuildRefusesAnOutFolderTheCodeImportsFrom', async t => {
+  const root = tempModule(t, {
+    'src/module.tsx': "import { panel } from '../lib/panel.ts'\n__bifrostSend([panel])\n",
+    'lib/panel.ts': "export const panel = ['create', 1, 'Panel', { id: 'main' }]\n",
+    'notes/readme.txt': 'keep me',
+  })
+  // LIB is lib on a disk that ignores case, as a Mac's does by default.
+  const outs = ['lib', './lib/', ...(existsSync(join(root, 'LIB')) ? ['LIB'] : [])]
+  for (const out of outs) {
+    await assert.rejects(buildModule({ root, out }), {
+      name: 'BuildError',
+      message:
+        `The out folder can't be ${out}, as the module's code uses lib/panel.ts from it and the ` +
+        'build empties it first, so use a folder of its own at the top of the module, such as ' +
+        'dist.',
+    })
+  }
+  assert.deepEqual(listing(join(root, 'lib')), ['panel.ts'])
+  // A folder the code doesn't use is still fine, and so is dist.
+  await buildModule({ root, out: 'notes' })
+  assert.deepEqual(listing(join(root, 'notes')), ['bifrost-module.json', 'module.js'])
+  await buildModule({ root })
+  assert.deepEqual(listing(join(root, 'dist')), ['bifrost-module.json', 'module.js'])
+})
+
+test('aBundleOverFourMiBIsRefused', async t => {
+  // Random text doesn't shrink, so the bundle is as big as the string.
+  const text = randomBytes(3_200_000).toString('base64')
+  const root = tempModule(t, {
+    'src/module.tsx': `console.log(${JSON.stringify(text)})`,
+    'dist/old.js': 'the last build',
+  })
+  const error = await buildModule({ root }).then(
+    () => assert.fail('the build went ahead'),
+    (thrown: unknown) => thrown as Error,
+  )
+  const found = /^module\.js is (\d+) bytes, and Bifrost takes up to 4 MiB\.$/.exec(error.message)
+  assert.ok(found !== null, error.message)
+  assert.ok(Number(found[1]) > 4 * 1_048_576)
+  assert.equal(error.name, 'BuildError')
+  // A refused build leaves the last one as it was.
+  assert.deepEqual(listing(join(root, 'dist')), ['old.js'])
+})
+
+test('aManifestBifrostWouldRefuseStopsTheBuild', async t => {
+  const root = tempModule(t, { 'dist/old.js': 'the last build' })
+  const refusals: [string, string][] = [
+    [json(manifest({ panels: [{ id: 'main', title: 'Main', width: 3 }] })), 'unknownKey'],
+    ['{"id": ', 'notJSON'],
+    [json([manifest()]), 'notJSON'],
+  ]
+  for (const [text, refusal] of refusals) {
+    const named = tempModule(t, { 'bifrost-module.json': text, 'dist/old.js': 'the last build' })
+    await assert.rejects(buildModule({ root: named }), { name: 'ManifestError', refusal })
+    assert.deepEqual(listing(join(named, 'dist')), ['old.js'])
+  }
+  const message = `There's no missing.json in ${root}.`
+  await assert.rejects(buildModule({ root, manifest: 'missing.json' }), { message })
+  const sampleData = 'demo-sample-data.json'
+  const missing = `There's no ${sampleData} in ${root}.`
+  await assert.rejects(buildModule({ root, sampleData }), { message: missing })
+  assert.deepEqual(listing(join(root, 'dist')), ['old.js'])
+})
+
+const sampleSwift = readSwift('Heimdall/Model/SampleData.swift')
+
+// InstallLimits.standard from the Swift, with the two limits it takes from other files read too.
+function installLimits() {
+  const folderSwift = readSwift('Heimdall/Services/ModuleFolder.swift')
+  const ModuleFolder = new SwiftFields(
+    new Map([['manifestBytes', findLet(folderSwift, 'manifestBytes')]]),
+  )
+  const moduleLimits = readFields(readSwift('Heimdall/Model/ModuleLimits.swift'), 'standard')
+  const ModuleLimits = new SwiftFields(new Map([['standard', moduleLimits]]))
+  return readFields(readSwift('Heimdall/Model/InstallLimits.swift'), 'standard', {
+    ModuleFolder,
+    ModuleLimits,
+  })
+}
+
+test('theSampleDataRulesMatchHeimdall', () => {
+  const sorted = (list: readonly string[]) => [...list].sort()
+  assert.deepEqual(sorted(sampleRules.topKeys), sorted(readStrings(sampleSwift, 'topKeys')))
+  const names = ['sessionsList', 'usageGet', 'serviceStatusGet', 'llmJob']
+  const environment = Object.fromEntries(names.map(name => [name, findLet(sampleSwift, name)]))
+  const callKeys = readStrings(sampleSwift, 'callKeys', environment)
+  assert.deepEqual(sorted(sampleRules.callKeys), sorted(callKeys))
+  assert.equal(sampleRules.pathLength, findLet(sampleSwift, 'pathLength'))
+
+  const install = installLimits()
+  assert.equal(sampleRules.maxBytes, install.fields.get('sampleDataBytes'))
+
+  // Each text the check uses is Bifrost's own.
+  const texts = readCaseTexts(sampleSwift, 'package enum SampleRefusal', '\n}\n')
+  for (const [refusal, text] of Object.entries(sampleRefusals)) {
+    assert.equal(text, texts.get(refusal), refusal)
+  }
+})
+
+test('aFileBifrostReadsAsNotJSONIsRefused', async t => {
+  // A lone surrogate escape parses in JavaScript, but Swift's decoder refuses it, so Bifrost
+  // would too. A pair is two escapes that make one character, which is fine.
+  const lone = '{"version": 1, "storage": {"note": "Kept \\ud800"}}'
+  const key = '{"version": 1, "storage": {"\\udc00": 1}}'
+  const pair = '{"version": 1, "storage": {"note": "Kept \\ud83d\\ude00"}}'
+  for (const sample of [lone, key]) {
+    const root = tempModule(t, { 'sample-data.json': sample })
+    const message = sampleRefusals.notJSON
+    await assert.rejects(buildModule({ root }), { name: 'SampleDataError', message })
+    assert.ok(!existsSync(join(root, 'dist')))
+  }
+  await buildModule({ root: tempModule(t, { 'sample-data.json': pair }) })
+
+  const text = JSON.stringify(manifest()).replace('"Demo module"', '"Notes \\ud800"')
+  const bad = tempModule(t, { 'bifrost-module.json': text })
+  await assert.rejects(buildModule({ root: bad }), {
+    name: 'ManifestError',
+    message: manifestRefusals.notJSON,
+  })
+  assert.ok(!existsSync(join(bad, 'dist')))
+
+  // Bifrost reads a sample no deeper than InstallLimits.nesting, counting the top object.
+  const nesting = installLimits().fields.get('nesting')
+  assert.equal(typeof nesting, 'number')
+  assert.equal(sampleRules.nesting, nesting)
+  const deep = (levels: number) => {
+    const inner = '['.repeat(levels - 2) + ']'.repeat(levels - 2)
+    return `{"version": 1, "storage": {"note": ${inner}}}`
+  }
+  const limit = Number(nesting)
+  await buildModule({ root: tempModule(t, { 'sample-data.json': deep(limit) }) })
+  const over = tempModule(t, { 'sample-data.json': deep(limit + 1) })
+  const message = sampleRefusals.notJSON
+  await assert.rejects(buildModule({ root: over }), { name: 'SampleDataError', message })
+  assert.ok(!existsSync(join(over, 'dist')))
+})
+
+test('sampleDataWithAnUnknownKeyIsRefused', async t => {
+  const refused: [string | Uint8Array, SampleRefusal, string][] = [
+    [json({ version: 1, extra: 1 }), 'unknownKey', 'extra'],
+    [json({ version: 1, Calls: {}, extra: 1 }), 'unknownKey', 'Calls'],
+    [json({ version: 1, calls: { 'storage.get': 1 } }), 'unknownKey', 'calls.storage.get'],
+    [json({ version: 1, calls: { 'caf\u{E9}': 1 } }), 'unknownKey', 'calls.caf?'],
+    [json({ version: 2, extra: 1 }), 'badAnswer', 'version'],
+    [json({ calls: {} }), 'badAnswer', 'version'],
+    [json({ version: 1, calls: [] }), 'badAnswer', 'calls'],
+    // Only usage.get answers null, as it does before Bifrost has read any usage.
+    [json({ version: 1, calls: { 'sessions.list': null } }), 'badAnswer', 'sessions.list'],
+    [json({ version: 1, calls: { 'serviceStatus.get': {} } }), 'badAnswer', 'serviceStatus.get'],
+    [json({ version: 1, calls: { 'llm.job': {} } }), 'badAnswer', 'llm.job'],
+    [json({ version: 1, calls: { 'llm.job': { text: 1 } } }), 'badAnswer', 'llm.job'],
+    [json({ version: 1, calls: { 'llm.job': { text: 'a', extra: 1 } } }), 'badAnswer', 'llm.job'],
+    [json({ version: 1, storage: [] }), 'badAnswer', 'storage'],
+    [json({ version: 1, storage: { Note: 1, b: 2 } }), 'badAnswer', 'storage.Note'],
+    ['{"version": 1', 'notJSON', ''],
+    [json([]), 'notJSON', ''],
+    [new Uint8Array([0x7b, 0xff, 0x7d]), 'notJSON', ''],
+    // Bifrost reads a file over its cap as not JSON, as no real sample file is that big.
+    [`{"version": 1}${' '.repeat(sampleRules.maxBytes)}`, 'notJSON', ''],
+  ]
+  for (const [contents, refusal, key] of refused) {
+    const root = tempModule(t, { 'sample-data.json': contents })
+    const message = sampleRefusals[refusal].replace('{key}', key)
+    await assert.rejects(buildModule({ root }), { name: 'SampleDataError', refusal, message })
+    assert.ok(!existsSync(join(root, 'dist')), message)
+  }
+
+  const taken = {
+    version: 1,
+    storage: { note: 'Kept', gone: null },
+    calls: { 'usage.get': null, 'sessions.list': [], 'llm.job': { json: null } },
+  }
+  const root = tempModule(t, { 'sample-data.json': json(taken) })
+  await buildModule({ root })
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'dist', 'sample-data.json'), 'utf8')), taken)
+})
+
+const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
+
+function command(root: string, ...args: string[]) {
+  const done = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' })
+  return { status: done.status, stdout: done.stdout, stderr: done.stderr }
+}
+
+test('theCommandBuildsAndSaysHowToUseIt', async t => {
+  const root = tempModule(t)
+  const built = command(root, 'build')
+  assert.equal(built.status, 0, built.stderr)
+  const code = readFileSync(join(root, 'dist', 'module.js'))
+  const line = `Built dist: module.js is ${code.length} bytes, with codeSha256 ${sha256(code)}.\n`
+  assert.equal(built.stdout, line)
+
+  const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>\n'
+  for (const args of [[], ['release'], ['build', 'now'], ['publish'], ['release', 'v1', 'v2']]) {
+    assert.deepEqual(command(root, ...args), { status: 2, stdout: '', stderr: usage }, `${args}`)
+  }
+
+  // A refusal prints its text, and a tag that isn't the version stops before gh would run.
+  const refused = tempModule(t, { 'bifrost-module.json': json(manifest({ id: 'bifrost' })) })
+  const badID = `${manifestRefusals.badID}\n`
+  assert.deepEqual(command(refused, 'build'), { status: 1, stdout: '', stderr: badID })
+  const tag = command(root, 'release', 'v9.9.9')
+  assert.equal(tag.status, 1)
+  assert.match(tag.stderr, /^The tag v9\.9\.9 doesn't match the manifest's version, 1\.2\.0, /)
+})

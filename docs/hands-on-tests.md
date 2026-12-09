@@ -1503,13 +1503,15 @@ pulse line. Use Bifrost Dev on your real home, with a few sessions running.
 ## Modules
 
 These checks load the host check's test module into Bifrost Dev on your real home. Get it ready
-first: run `pnpm install --frozen-lockfile` once and then `node build.ts` in
-`tools/module-host-check/module`, run `scripts/build-module-host.sh`, and only then build and open
-Bifrost Dev, as it looks for the module host when it starts.
+first, from the repo root: run `pnpm --dir modules install --frozen-lockfile --ignore-scripts` and
+`pnpm --dir modules build` once, then `pnpm --dir modules/host-check build`, which builds the test
+module into `modules/host-check/dist` and the demo into `modules/host-check/dist-demo`. Run
+`scripts/build-module-host.sh`, and only then build and open Bifrost Dev, as it looks for the
+module host when it starts.
 
 - [ ] Open Settings > Modules: the installed modules should come first, with "No modules installed
   yet.", and Developer mode should be off, with nothing under it. Turn it on,
-  click "Load from folder…" and pick `tools/module-host-check/module/dist`. A "Host check" row
+  click "Load from folder…" and pick `modules/host-check/dist`. A "Host check" row
   should show, with its folder starting with `~`. Click Open: the "Host check" panel should open
   with a Dev badge after its title, a Filter field, a "Filter:" line and 50 cards, each with a
   "Liked 0" button. A panel that draws at all means the host's sandbox self-test passed on the
@@ -1528,19 +1530,21 @@ Bifrost Dev, as it looks for the module host when it starts.
 - [ ] With the Host check panel open, minimise Bifrost's window and restore it, then close the
   window with Cmd-W and open it again from the Dock. Each time, click a card's Liked button: its
   count should go up by one, and the panel should show what it did before.
-- [ ] Change a card's heading in `tools/module-host-check/module/src/app.tsx`, for example
-  "Opportunity" to "Idea", and run `node build.ts` again. The open panel should carry on with the
-  old code. Close it and open it again from Settings: it should say "This module's code has changed
-  since it was loaded." with a Reload button, and Reload should bring up the cards with the new
-  heading. Put `app.tsx` back, run `node build.ts` and click Reload on the module's row afterwards.
+- [ ] Change a card's heading in `modules/host-check/src/app.tsx`, for example
+  "Opportunity" to "Idea", and run `pnpm --dir modules/host-check build` again. A module loaded
+  from its folder follows its build, so the open panel should reload by itself with the new
+  heading, and the Event log should say "host-check: Reloaded after its files changed." Put
+  `app.tsx` back and run the build again: it should reload once more with the old heading. An
+  installed module never follows its folder like this, and one whose files change on disk won't
+  run until it's installed again, which a check further down tries.
 - [ ] With the panel open, find `bifrost-module-host` in Activity Monitor: it should be using
   roughly 15 to 20 MB. Quit Bifrost Dev, and the host should leave the list at the same time.
 - [ ] Open Bifrost Dev, open the Host check panel again from its row, then turn Developer mode
   off: the panel should close and the list of modules loaded from a folder should go. Turn it on
   again: the Host check row should come back, and Open should start the module.
 
-These checks use the demo module, which makes every call a module has. Run `node build.ts` in
-`tools/module-host-check/module` as above, and load `tools/module-host-check/module/dist-demo`.
+These checks use the demo module, which makes every call a module has. Build it with
+`pnpm --dir modules/host-check build` as above, and load `modules/host-check/dist-demo`.
 
 - [ ] Load `dist-demo`. Heimdall's panel should open by itself with a purple top line and border
   and a purple glow while it's on top. It should say "Allow Heimdall demo?" with the Standard badge,
@@ -1595,7 +1599,7 @@ These checks use the demo module, which makes every call a module has. Run `node
   appear.
 
 These checks install modules and use the author's tools. Remove the demo from the dev list first,
-so its id is free, and build both test modules again with `node build.ts`.
+so its id is free, and build both test modules again with `pnpm --dir modules/host-check build`.
 
 - [ ] With Developer mode off, click Install from folder… and pick `dist-demo`. Heimdall's panel
   should ask "Install Heimdall demo?" with "heimdall-demo · " and the folder under the heading, and
@@ -1605,12 +1609,12 @@ so its id is free, and build both test modules again with `node build.ts`.
   should show only the Standard badge, and the side bar should have a button with the list icon.
 - [ ] Install from folder… with `dist-demo` once more: it should say "A module with the id
   heimdall-demo is already installed."
-- [ ] Change the version in `demo-module.json` to 0.2.0, run `node build.ts` and click Check for
-  updates. The row should offer "Update to 0.2.0…" and the demo's title bar should show Update
-  before Refresh. Click Update: Heimdall's panel should ask "Update Heimdall demo to 0.2.0?" with
-  "You're on 0.1.0.", "This release has no notes." and "It asks for nothing new." Click Update: the
-  panel should restart on 0.2.0, and "Go back to 0.1.0" should appear. Click it: it should go back
-  with no question, and the row should offer "Update to 0.2.0…" again.
+- [ ] Change the version in `modules/host-check/demo-module.json` to 0.2.0, run the build and
+  click Check for updates. The row should offer "Update to 0.2.0…" and the demo's title bar should
+  show Update before Refresh. Click Update: Heimdall's panel should ask "Update Heimdall demo to
+  0.2.0?" with "You're on 0.1.0.", "This release has no notes." and "It asks for nothing new."
+  Click Update: the panel should restart on 0.2.0, and "Go back to 0.1.0" should appear. Click
+  it: it should go back with no question, and the row should offer "Update to 0.2.0…" again.
 - [ ] Make the next version ask for one more permission than the installed one asks for (take one
   out, update to it, then put it back with a higher version), build and Check for updates. Update
   should mark the new permission "New" under "Heimdall demo now asks for more. The new permissions
@@ -1631,9 +1635,6 @@ so its id is free, and build both test modules again with `node build.ts`.
   commit, so Bifrost won't use it." Don't make a repo for this.
 - [ ] Turn Developer mode on and off with the demo installed and its panel open: the demo should run
   on, untouched.
-- [ ] With Developer mode on, Load `dist`, open the Host check, change a card heading in
-  `src/app.tsx` and run `node build.ts`. The panel should reload by itself and the Event log should
-  say "host-check: Reloaded after its files changed."
 - [ ] Remove the installed demo, Load `dist-demo` and turn on "Use sample data" in its open row. The
   title bar should show "Sample data" in place of "Dev", the cards should show the sample rows, and
   Notify should show no notification but log "heimdall-demo: Sample data: a notification, …".
@@ -1642,6 +1643,43 @@ so its id is free, and build both test modules again with `node build.ts`.
 - [ ] Quit Bifrost Dev while Heimdall's panel asks about an install or an update. No
   `bifrost-module-host` should be left in Activity Monitor, and after a restart the module should be
   on one complete version, as its row shows.
+
+These checks try the author's tools as a module's author would, from the scaffold to a release
+([`writing-modules.md`](writing-modules.md)). The tests already make a module from the packed
+packages, build it and run its test, so these only cover the real app, real npm and real GitHub.
+The first four need nothing published.
+
+- [ ] Make `~/Developer/hello-module` from the packed packages, as the test does: run
+  `pnpm --dir modules pack-all` from the repo root, which prints the two tarball paths, the
+  framework's first, then `pnpm dlx file:<create tarball> ~/Developer/hello-module --framework
+  file:<framework tarball>`, and `pnpm install`, `pnpm test` and `pnpm build` in the new folder.
+  What the scaffold and the `bifrost-module` command print should read well.
+- [ ] In Bifrost Dev with Developer mode on, Load from folder… `hello-module/dist`. The approval
+  should show its one permission with "Summarises your note when you press Summarise." and "Up to
+  20 jobs a day, with Haiku." Click Allow, then Open on its row: the "Hello module" panel should
+  show, with the list icon on its side bar button. Type a note, press Save and click Reload on the
+  row: the note should still be there.
+- [ ] Press Summarise: the title bar should read "Refresh · 1 waiting" until you press Refresh, and
+  then a one-line summary of the note should show.
+- [ ] Turn on Use sample data on the module's row. The Sample data badge should show, the field
+  should hold "Try Summarise on this note.", and Summarise should show "A one-line note about
+  trying Summarise." straight away, as a sample job doesn't wait for Refresh. Then put the escape
+  `\u200B` into that answer in `sample-data.json`, run `pnpm build` and press Summarise again: the
+  answer should show with no gap, and the module shouldn't be paused.
+- [ ] After the npm set-up in [`release.md`](release.md) and the first release that publishes, run
+  `pnpm create @bifrost-modules/module hello-two` from any folder outside the repo. It should make
+  the module, its `package.json` should pin `@bifrost-modules/module-framework` at that release's
+  version, and npmjs.com should show provenance on both packages.
+- [ ] If you already have a module repo on GitHub that builds with the framework, copy in the
+  scaffold's `.github/workflows/release.yml` and push a tag `v0.1.0`, the manifest's version, with
+  `git -C <your module clone>`. Its release should hold exactly `bifrost-module.json` and
+  `module.js`, and Install from GitHub… should install it. Bifrost doesn't need a test repo of its
+  own, so don't make one.
+- [ ] Once 1C2 is on main, start Module host check by hand (Actions > Module host check > Run
+  workflow). Each macOS image's artifact should hold a `report.json` where all 18 checks pass. A
+  check that fails says what really went wrong, such as "the first line was a log line, not the
+  hello", "the code line didn't go in", "no batch within 10 s", "the first line after the code
+  wasn't a batch" or "the 1,000 pings took longer than 60 s" (or clicks).
 
 ## Fixed layout
 

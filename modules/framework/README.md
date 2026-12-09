@@ -1,0 +1,97 @@
+# @bifrost-modules/module-framework
+
+Everything a Bifrost module is built with, in one package: the building blocks its panels are made
+of, the renderer that draws them in Bifrost, hooks for its calls and signals, a test harness that
+runs a module the way Bifrost does, and the `bifrost-module` command that builds and releases it.
+
+The quickest way in is `pnpm create @bifrost-modules/module my-module`, which makes a working
+module with this package set up and pinned. Bifrost's module guide, `docs/writing-modules.md` in
+the Bifrost repo, goes from there to a release.
+
+## What a module looks like
+
+```tsx
+import { Button, Card, Panels, Text, render, useStorage } from '@bifrost-modules/module-framework'
+
+function Counter() {
+  const [count, setCount] = useStorage('count', 0)
+  return (
+    <Card title="Counter">
+      <Text>Presses: {count}</Text>
+      <Button label="Press" onPress={() => setCount(count + 1)} />
+    </Card>
+  )
+}
+
+render(<Panels panels={{ main: () => <Counter /> }} />)
+```
+
+`main` is a panel named in the module's `bifrost-module.json`, and `Panels` only draws a panel while
+it's open. Every block's props are typed from Heimdall's own rules, so your editor shows what each
+block takes. Leave the DOM and Node out of the module's `tsconfig`, as the scaffold does, and
+`fetch` or `document` becomes a type error, since Bifrost gives a module neither.
+
+## What's in it
+
+- `@bifrost-modules/module-framework` has the building blocks (`Stack`, `Row`, `Card`, `Text`,
+  `Button`, `TextField`, `List` and the rest), `render` and `Panels`, the hooks (`useStorage`,
+  `useModuleJob`, `useRefresh`, `useDiscuss`, `useNotify`, `usePanels` and `useFocus`), `bifrost`
+  for the calls themselves and `onSignal` for Bifrost's signals.
+- `@bifrost-modules/module-framework/testing` has `runModule`, which runs a bundled module in a
+  `node:vm` context with only the globals Bifrost's host gives it, checks every batch it sends the
+  way Heimdall does and lets a test press buttons, type into fields and send signals. `node:vm`
+  isn't a sandbox, so it's for testing your own module, not for running code you don't trust. Its
+  `sampleAnswers` answers the module's calls from its sample data.
+- `@bifrost-modules/module-framework/build` has `bundle` and `buildModule`, and the checks behind
+  the command: `checkManifest`, `parseVersion` and `checkTag`.
+- `@bifrost-modules/module-framework/release` has `attachRelease`, which the command's `release`
+  runs.
+
+## The command
+
+Run it in a module's folder, usually through the module's own scripts:
+
+- `bifrost-module build` checks `bifrost-module.json` and `sample-data.json` the way Bifrost will,
+  bundles `src/module.tsx` into one script and writes `dist`, the folder Bifrost Dev loads.
+- `bifrost-module release <tag>` checks the tag is the manifest's version, builds, and attaches
+  `bifrost-module.json` and `module.js` to the tag's GitHub release with `gh`, then checks GitHub's
+  checksums match. It won't add files to a release that already has them, as Bifrost won't use
+  files that change on a tag it's seen. The scaffold's release workflow runs it when you push a
+  tag.
+
+## Testing a module
+
+```ts
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+
+import { bundle } from '@bifrost-modules/module-framework/build'
+import { runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
+
+const readJSON = (name: string) => JSON.parse(readFileSync(name, 'utf8'))
+
+test('a press counts', async () => {
+  const run = runModule(await bundle({ root: '.' }), {
+    manifest: readJSON('bifrost-module.json'),
+    answer: sampleAnswers(readJSON('sample-data.json')),
+  })
+  await run.settle()
+  run.press(run.find('Button', 'Press'))
+  await run.settle()
+  assert.deepEqual(run.refusals, [])
+  run.find('Text', 'Presses: 1')
+})
+```
+
+`run.refusals` says in plain words why Heimdall would refuse a batch, such as a `gap` outside its
+range, naming the block and the prop, so you find out in a test rather than when Bifrost pauses
+the module.
+
+## Versions
+
+The package needs Node 24.2 or later. React and esbuild are peer dependencies at exact versions,
+as the renderer's written against one React, so a module needs the same ones, and the scaffold
+pins them for you. The framework's published with each Bifrost release at the same version number,
+and `pnpm update @bifrost-modules/module-framework --latest` moves a module onto the newest. If
+that release pins a different React or esbuild, update those to match.

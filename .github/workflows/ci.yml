@@ -108,8 +108,14 @@ jobs:
       - name: Let Xcode reuse the restored build
         run: defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
 
-      # The live-mod step of check.sh runs the mod's TypeScript in Node, which needs 24 or later
-      # to strip the types. It installs nothing, so there's no cache.
+      # check.sh's modules steps install the module workspace with pnpm, which reads its version
+      # from the packageManager field.
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      # The live-mod and modules steps of check.sh run TypeScript in Node, which needs 24 or later
+      # to strip the types. The modules steps install from the registry on each run, with no
+      # cache.
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -117,8 +123,9 @@ jobs:
           package-manager-cache: false
 
       # The steps of check.sh: the self-tests of the checkers, the rules, the test of the Live
-      # details mod, the package tests in the test sandbox, the module host of Bifrost Dev, the
-      # Debug and the Release builds, the release self-test and the smoke test.
+      # details mod, the module workspace's install and tests, the package tests in the test
+      # sandbox, the module host of Bifrost Dev, the Debug and the Release builds, the release
+      # self-test and the smoke test.
       # The Release build has no BIFROST_CUTOVER, so the smoke script refuses to start it.
       # --keep-going runs each step and lists each failure, so one run shows all of them.
       # GitHub sets CI=true, so the Xcode builds skip the trust prompt of the package build

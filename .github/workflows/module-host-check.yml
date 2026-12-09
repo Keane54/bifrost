@@ -1,20 +1,70 @@
 name: Module host check
 
-# Proves the module host works when it's built like a release: signed with the Developer ID and
-# the hardened runtime, notarised and stapled. It only runs by hand on main, from Actions > Module
-# host check > Run workflow or with "gh workflow run module-host-check.yml", and each macOS image
-# leaves an artifact with the stapled app and its report.json for seven days.
+# Two kinds of run check the module host, the process Heimdall runs each module in.
 #
-# It has three jobs for the same reason as the Release workflow: no third-party code ever runs next
-# to the signing keys (user decision, 2026-11-19, docs/release.md). The build job runs SwiftPM,
-# pnpm and esbuild with no secrets, the sign job holds the secrets but only signs and notarises the
-# app it's handed, and the check job runs the stapled app with no secrets at all. Each job checks
-# out the commit the run started on, so all three use the same scripts and the same code.
+# The contract job runs on each pull request and push to main that changes what the renderer or
+# the host is made of: the module workspace's lockfile and shared settings, the framework's source
+# and build settings, the check app and its test module, the host's Swift and its package, the
+# scripts that build them, and this workflow. It builds the check app ad hoc with
+# scripts/module-host-check/contract.sh, with no secrets and no signing, and runs the test module
+# in the real host, so a React or react-reconciler bump that breaks the renderer fails on its PR
+# before it merges. A new push to a pull request stops that PR's old contract run, but a run on
+# main always completes. Its report stays as an artifact for seven days.
+#
+# The signed run proves the host works when it's built like a release: signed with the Developer
+# ID and the hardened runtime, notarised and stapled. It only runs by hand on main, from Actions >
+# Module host check > Run workflow or with "gh workflow run module-host-check.yml", and each macOS
+# image leaves an artifact with the stapled app and its report.json for seven days. Each of its
+# jobs checks the event as well as the branch, so a pull request or a push never starts it.
+#
+# The signed run has three jobs for the same reason as the Release workflow: no third-party code
+# ever runs next to the signing keys (user decision, 2026-11-19, docs/release.md). The build job
+# runs SwiftPM, pnpm and esbuild with no secrets, the sign job holds the secrets but only signs and
+# notarises the app it's handed, and the check job runs the stapled app with no secrets at all. The
+# build and sign jobs check out the commit the run started on, so both use the same scripts.
 #
 # Each action is pinned by the SHA of its commit, as in ci.yml, because a tag can move. The comment
 # gives the tag of that commit.
 on:
   workflow_dispatch:
+  # The contract job's paths, the same for pull requests and pushes, which
+  # modules/test/host-check-workflow.test.ts holds together.
+  pull_request:
+    branches: [main]
+    paths:
+      - modules/pnpm-lock.yaml
+      - modules/package.json
+      - modules/pnpm-workspace.yaml
+      - modules/tsconfig.base.json
+      - modules/framework/package.json
+      - modules/framework/tsconfig*.json
+      - modules/framework/src/**
+      - modules/host-check/**
+      - tools/module-host-check/**
+      - Packages/Bifrost/Package.swift
+      - Packages/Bifrost/Package.resolved
+      - Packages/Bifrost/Sources/BifrostModuleHost*/**
+      - scripts/module-host-check/**
+      - scripts/release/lib.sh
+      - .github/workflows/module-host-check.yml
+  push:
+    branches: [main]
+    paths:
+      - modules/pnpm-lock.yaml
+      - modules/package.json
+      - modules/pnpm-workspace.yaml
+      - modules/tsconfig.base.json
+      - modules/framework/package.json
+      - modules/framework/tsconfig*.json
+      - modules/framework/src/**
+      - modules/host-check/**
+      - tools/module-host-check/**
+      - Packages/Bifrost/Package.swift
+      - Packages/Bifrost/Package.resolved
+      - Packages/Bifrost/Sources/BifrostModuleHost*/**
+      - scripts/module-host-check/**
+      - scripts/release/lib.sh
+      - .github/workflows/module-host-check.yml
 
 permissions:
   contents: read
@@ -22,9 +72,9 @@ permissions:
 jobs:
   build:
     name: Build the check app (no secrets)
-    # Only main can sign, as the "release" environment allows only main, so a run from another
-    # branch stops here before any runner starts.
-    if: github.ref == 'refs/heads/main'
+    # Only a run by hand on main can sign, as the "release" environment allows only main, so a run
+    # from another branch, a pull request or a push stops here before any runner starts.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     env:
       # The pinned Xcode, as in ci.yml.
@@ -81,6 +131,8 @@ jobs:
   sign:
     name: Sign and notarise
     needs: build
+    # The build job's check again, so the secrets never depend on that job alone.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     # The signing secrets live only in this environment, and it allows only main. This job builds
     # nothing and restores no cache, and it runs nothing inside the app: only GitHub's own
@@ -179,15 +231,16 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: scripts/release/notarise.sh "$APP"
 
-      # No later step needs a key. The step also runs after a failed step.
+      # No later step needs a key. The step also runs after a failed step, and it removes the key
+      # files first, so a failed delete-keychain under bash -e can't leave them behind.
       - name: Remove the signing keychain and the key files
         if: always()
         run: |
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/AuthKey.p8"
           keychain="$RUNNER_TEMP/signing.keychain-db"
           if [ -e "$keychain" ]; then
             security delete-keychain "$keychain"
           fi
-          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/AuthKey.p8"
 
       - name: Pack the stapled app
         run: |
@@ -206,6 +259,8 @@ jobs:
   check:
     name: Check the host on ${{ matrix.image }} (no secrets)
     needs: sign
+    # The same check as the build and sign jobs.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     strategy:
       # One image failing shouldn't hide what the others found.
       fail-fast: false
@@ -299,4 +354,60 @@ jobs:
         with:
           name: module-host-check-${{ matrix.image }}
           path: ${{ runner.temp }}/out/
+          retention-days: 7
+
+  contract:
+    name: Run the renderer contract in the real host (no secrets)
+    # Pull requests and pushes only, as a run by hand is the signed run.
+    if: github.event_name != 'workflow_dispatch'
+    # A new push to a pull request stops that PR's old run, as macOS runners can queue for a long
+    # time, but a run on main always completes, as in ci.yml.
+    concurrency:
+      group: module-host-check-contract-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      # The pinned Xcode, as in ci.yml.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the Xcode version
+        run: |
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            message="The runner has no $DEVELOPER_DIR."
+            echo "::error::$message Pin an Xcode of the runner image (docs/release.md)."
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          xcodebuild -version
+          echo "macOS SDK $(xcrun --sdk macosx --show-sdk-version)"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      # The test module's build runs its TypeScript in Node, which needs 24 or later to strip the
+      # types. No cache, so each run installs from the lockfile it's checking.
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      # Builds the check app ad hoc, runs its checks with --ci and fails on any FAIL.
+      - name: Run the renderer contract
+        run: scripts/module-host-check/contract.sh
+
+      # Also after a failed run, so a failed contract still gives its report.
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module-host-check-contract
+          path: .build/module-host-check/contract-report.json
           retention-days: 7

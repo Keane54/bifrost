@@ -1,0 +1,37 @@
+# @bifrost-modules/create-module
+
+Makes a new Bifrost module that's ready to build, test and release:
+
+```sh
+pnpm create @bifrost-modules/module my-module
+```
+
+The folder has to be new or empty. You get a module with one panel, where you can save a note and
+press Summarise for a one-line summary from a module job, plus a test that runs it the way Bifrost
+does, sample data to try it with and a GitHub workflow that releases it when you push a version
+tag. The id comes from the folder's name unless you pass `--id`, and the name comes from the id
+unless you pass `--name`:
+
+```sh
+pnpm create @bifrost-modules/module notes --id my-notes --name "My notes"
+```
+
+It doesn't run `pnpm install` or `git init`, so those are yours to run:
+
+```sh
+cd my-module
+pnpm install
+pnpm test
+pnpm build
+```
+
+Then, in Bifrost Dev with Developer mode on, use Load from folder… in Settings > Modules and pick
+the `dist` folder. When you commit, include `pnpm-lock.yaml`, as the release workflow installs
+exactly what's in it. The module's own README covers its commands, trying it in Bifrost and
+releasing, and Bifrost's module guide, `docs/writing-modules.md` in the Bifrost repo, covers the
+rest.
+
+The new module pins `@bifrost-modules/module-framework` at this package's own version, so it starts
+on the framework it was released with, and pins React, esbuild and TypeScript exactly too. It needs
+Node 24.2 or later and pnpm, and it won't go inside a Bifrost checkout, as a module lives in a repo
+of its own.

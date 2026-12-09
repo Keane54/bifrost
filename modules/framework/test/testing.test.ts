@@ -1,0 +1,719 @@
+// Tests the harness an author tests a module with: runModule against a real bundle, the batch
+// checker fed raw ops so the renderer's clean can't hide a mistake, the sample answers, and the
+// host's caps on calls. Every number and text the harness shares with Bifrost is read from the
+// Swift here rather than typed in twice. Node runs this file as it is: node --test 'test/*.test.ts'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { limits } from '../src/client/calls.ts'
+import { maxMarksPerCharacter } from '../src/testing/call-args.ts'
+import { hostLimits, prelude } from '../src/testing/host.ts'
+import { BatchChecker, replay, runModule, sampleAnswers } from '../src/testing/index.ts'
+import type { Json, ModuleRun, Op } from '../src/testing/index.ts'
+import {
+  callPermissions,
+  discussWait,
+  permissionFor,
+  refusalTexts,
+} from '../src/testing/sample.ts'
+import { bundle } from './bundle.ts'
+import {
+  findLet,
+  matchesBetween,
+  readCases,
+  readFields,
+  readSwift,
+  SwiftCase,
+  SwiftRange,
+  swiftFile,
+} from './swift-source.ts'
+
+const repo = join(import.meta.dirname, '..', '..', '..')
+const manifest = { panels: [{ id: 'main' }, { id: 'detail' }] }
+
+// The ids of the Panels a run shows.
+const panelIds = (run: ModuleRun) =>
+  run.tree().map(panel => (typeof panel === 'string' ? panel : panel.props.id))
+
+test('replayDeletesRemovedNodes', () => {
+  const batches: Op[][] = [
+    [
+      ['create', 1, 'Stack', {}],
+      ['create', 2, 'Text', {}],
+      ['text', 3, 'Gone'],
+      ['append', 2, 3],
+      ['append', 1, 2],
+      ['append', 0, 1],
+    ],
+    [['remove', 0, 1]],
+  ]
+  assert.deepEqual(replay(batches), [])
+  // Node 3 went with its grandparent, so naming it now is an op the host would refuse.
+  assert.throws(() => replay([...batches, [['setText', 3, 'Back']]]), /node 3 wasn't created/)
+  assert.throws(() => replay([...batches, [['append', 0, 2]]]), /node 2 wasn't created/)
+})
+
+// The module listens for panels as soon as its code runs, and draws every panel until the first
+// list comes, so the first batch has both. Then the list comes, in the manifest's order whatever
+// order the test gives, and only the open panel stays.
+test('runModuleSendsPanelsAfterTheCode', async () => {
+  const code = await bundle(`
+    import { onSignal, Panels, render, Text } from '../src/index.ts'
+    onSignal('panels', panels => console.log('panels', JSON.stringify(panels)))
+    const entries = { main: () => <Text>Main</Text>, detail: () => <Text>Detail</Text> }
+    render(<Panels panels={entries} />)
+  `)
+
+  const one = runModule(code, { manifest, openPanels: ['detail'] })
+  await one.settle()
+  const created = (batch: Op[] = []) =>
+    batch.flatMap(op => (op[0] === 'create' && op[2] === 'Panel' ? [op[3].id] : []))
+  assert.deepEqual(created(one.batches[0]), ['main', 'detail'])
+  assert.deepEqual(one.logs, ['panels ["detail"]'])
+  assert.deepEqual(panelIds(one), ['detail'])
+  assert.deepEqual(one.find('Panel').children, [
+    { id: one.find('Text').id, type: 'Text', props: {}, children: ['Detail'] },
+  ])
+  assert.deepEqual(one.refusals, [])
+
+  const both = runModule(code, { manifest, openPanels: ['detail', 'main'] })
+  await both.settle()
+  assert.deepEqual(both.logs, ['panels ["main","detail"]'])
+  assert.deepEqual(panelIds(both), ['main', 'detail'])
+
+  const all = runModule(code, { manifest })
+  await all.settle()
+  assert.deepEqual(all.logs, ['panels ["main","detail"]'])
+  assert.throws(() => runModule(code, { manifest, openPanels: ['extra'] }), /extra/)
+})
+
+// A note that loads from storage, a field that edits it and a Save that stores it, run against
+// sample answers the way an author's own test would.
+test('aRunPressesEditsAndCallsAsBifrostWould', async () => {
+  const code = await bundle(`
+    import { useState } from 'react'
+    import { Button, Panels, render, Stack, Text, TextField, useStorage } from '../src/index.ts'
+    function Note() {
+      const [note, setNote, { loading }] = useStorage('note', '')
+      const [draft, setDraft] = useState<string | null>(null)
+      return (
+        <Stack>
+          <TextField label="Note" value={draft ?? note} onChange={setDraft} />
+          <Button label="Save" disabled={draft === null} onPress={() => setNote(draft ?? '')} />
+          <Text>{loading ? 'Loading' : 'Saved: ' + note}</Text>
+        </Stack>
+      )
+    }
+    render(<Panels panels={{ main: () => <Note /> }} />)
+  `)
+  const answer = sampleAnswers({ version: 1, storage: { note: 'First' } })
+  const run = runModule(code, { manifest: { panels: [{ id: 'main' }] }, answer })
+  await run.settle()
+  run.find('Text', 'Saved: First')
+  assert.throws(() => run.press(run.find('Button', 'Save')), /Button node \d+ is disabled/)
+
+  const field = run.find('TextField', 'Note')
+  run.edit(field, 'Second')
+  await run.settle()
+  // The field's value comes back with the seq of the edit, so Bifrost knows it's caught up.
+  const echo = run.batches.at(-1)?.find(op => op[1] === field.id)
+  assert.deepEqual(echo, ['update', field.id, { value: 'Second', valueSeq: 1 }])
+  run.press(run.find('Button', 'Save'))
+  await run.settle()
+
+  assert.equal(run.find('TextField', 'Note').props.value, 'Second')
+  run.find('Text', 'Saved: Second')
+  assert.deepEqual(run.calls, [
+    { name: 'storage.get', args: { key: 'note' } },
+    { name: 'storage.set', args: { key: 'note', value: 'Second' } },
+  ])
+  assert.equal(await answer('storage.get', { key: 'note' }), 'Second')
+  assert.deepEqual(run.refusals, [])
+  assert.throws(() => run.find('Text', 'Nothing like this'), /no Text holding "Nothing like this"/)
+})
+
+// Bifrost pauses a module at the first batch it refuses, so the run stops there as well.
+test('aRefusedBatchPausesTheRun', async () => {
+  const run = runModule(
+    `__bifrostSend([['create', 1, 'Stack', {}], ['append', 0, 1]])
+     __bifrostSend([['create', 2, 'Panel', { id: 'main' }], ['append', 0, 2]])`,
+    { manifest },
+  )
+  await run.settle()
+  const line = "Stack node 1 can't go at the root, which only takes Panels"
+  assert.deepEqual(run.refusals, [line])
+  assert.equal(run.batches.length, 2)
+  assert.deepEqual(run.tree(), [])
+  assert.throws(() => run.signal('refresh', null), new RegExp(`paused.*${line}`))
+})
+
+// A Panel for main at node 1, which most checks put their ops under.
+const mainPanel: Op[] = [
+  ['create', 1, 'Panel', { id: 'main' }],
+  ['append', 0, 1],
+]
+const check = (ops: unknown[]) => new BatchChecker(['main']).check([...mainPanel, ...ops])
+
+test('aGapOutsideItsRangeIsRefused', () => {
+  const stack = (gap: number) => [['create', 2, 'Stack', { gap }], ['append', 1, 2]]
+  assert.deepEqual(check(stack(40)), ["Stack node 2: gap 40 isn't a whole number from 0 to 32"])
+  assert.deepEqual(check(stack(8.5)), ["Stack node 2: gap 8.5 isn't a whole number from 0 to 32"])
+  assert.deepEqual(check(stack(32)), [])
+})
+
+// The cap counts UTF-16 units, so 100 emoji and a letter are 201 of them.
+test('aLabelOverItsCapIsRefused', () => {
+  const button = (label: string) => [['create', 2, 'Button', { label }], ['append', 1, 2]]
+  const label = '\u{1F600}'.repeat(100) + 'x'
+  assert.equal(label.length, 201)
+  assert.deepEqual(check(button(label)), [
+    'Button node 2: label is 201 UTF-16 units long, over its cap of 200',
+  ])
+  assert.deepEqual(check(button(label.slice(0, -1))), [])
+})
+
+test('aBlockInsideTextIsRefused', () => {
+  const ops = [
+    ['create', 2, 'Text', {}],
+    ['create', 3, 'Stack', {}],
+    ['append', 2, 3],
+    ['append', 1, 2],
+  ]
+  assert.deepEqual(check(ops), ["Text node 2 only holds text, so Stack node 3 can't go in it"])
+})
+
+test('aPanelTheManifestDoesntNameIsRefused', () => {
+  const checker = new BatchChecker(['main', 'detail'])
+  const panel = (node: number, id: string) => [
+    ['create', node, 'Panel', { id }],
+    ['append', 0, node],
+  ]
+  assert.deepEqual(checker.check(panel(1, 'extra')), [
+    'Panel node 1: the manifest has no panel "extra", only main or detail',
+  ])
+  assert.deepEqual(checker.check(panel(1, 'main')), [])
+  // A manifest panel is drawn once, but an update can move a Panel to another one.
+  assert.deepEqual(checker.check(panel(2, 'main')), [
+    'Panel node 2: the panel "main" is already drawn by Panel node 1',
+  ])
+  assert.deepEqual(checker.check([['update', 1, { id: 'detail' }]]), [])
+  assert.deepEqual(checker.check(panel(2, 'main')), [])
+})
+
+test('aBlockAtTheRootThatIsntAPanelIsRefused', () => {
+  const checker = new BatchChecker(['main'])
+  assert.deepEqual(checker.check([['create', 1, 'Stack', {}], ['append', 0, 1]]), [
+    "Stack node 1 can't go at the root, which only takes Panels",
+  ])
+  assert.deepEqual(checker.check([['text', 1, 'Loose'], ['append', 0, 1]]), [
+    "The text node 1 can't go at the root, which only takes Panels",
+  ])
+  // And a Panel only goes at the root.
+  const inner = [['create', 2, 'Panel', { id: 'detail' }], ['append', 1, 2]]
+  assert.deepEqual(new BatchChecker(['main', 'detail']).check([...mainPanel, ...inner]), [
+    "Panel node 2 can't go in Panel node 1, as a Panel only goes at the root",
+  ])
+})
+
+test('anUnknownPropIsRefused', () => {
+  assert.deepEqual(check([['create', 2, 'Stack', { colour: 'red' }], ['append', 1, 2]]), [
+    `Stack node 2 has a prop Heimdall doesn't know, "colour", as it only takes gap and align`,
+  ])
+  // A null prop is left out on the way to the screen, but an update can't take away one the block
+  // doesn't have.
+  assert.deepEqual(check([['create', 2, 'Stack', { colour: null }], ['append', 1, 2]]), [])
+  assert.deepEqual(check([['update', 1, { colour: null }]]), [
+    `Panel node 1 has a prop Heimdall doesn't know, "colour", as it only takes id`,
+  ])
+})
+
+test('aMissingRequiredPropIsRefused', () => {
+  assert.deepEqual(check([['create', 2, 'Stat', { label: 'Sessions' }], ['append', 1, 2]]), [
+    'Stat node 2: value is required',
+  ])
+  // Taking one away later is refused too.
+  const stat = [['create', 2, 'Stat', { label: 'Sessions', value: '3' }], ['append', 1, 2]]
+  assert.deepEqual(check([...stat, ['update', 2, { value: null }]]), [
+    'Stat node 2: value is required',
+  ])
+})
+
+test('aHiddenCharacterInARawOpIsRefused', () => {
+  const text = (content: string) => [
+    ['create', 2, 'Text', {}],
+    ['text', 3, content],
+    ['append', 2, 3],
+    ['append', 1, 2],
+  ]
+  assert.deepEqual(check(text('a\u{200B}b')), [
+    'The text node 3 holds the hidden character U+200B, which Heimdall refuses in any text',
+  ])
+  // A text node can hold lines.
+  assert.deepEqual(check(text('one\ntwo\tthree')), [])
+
+  const button = (label: string) => [['create', 2, 'Button', { label }], ['append', 1, 2]]
+  assert.deepEqual(check(button('Save\u{202E}')), [
+    'Button node 2: label holds the hidden character U+202E, which Heimdall refuses in any text',
+  ])
+  assert.deepEqual(check(button('Save\nnow')), [
+    'Button node 2: label has a line break or tab, but it has to be on one line',
+  ])
+  const select = [
+    ['create', 2, 'Select', { options: [{ value: 'a', label: 'A\u{2060}' }] }],
+    ['append', 1, 2],
+  ]
+  assert.deepEqual(check(select), [
+    'Select node 2: options[0].label holds the hidden character U+2060, ' +
+      'which Heimdall refuses in any text',
+  ])
+})
+
+// A chain of Stacks under the Panel, where node n sits at depth n, built top down as a person
+// would write the ops, or bottom up and hung on the root last, as the renderer sends a new tree.
+function chain(deepest: number, bottomUp = false): Op[] {
+  const made: Op[] = [['create', 1, 'Panel', { id: 'main' }]]
+  const hung: Op[] = []
+  for (let id = 2; id <= deepest; id++) {
+    made.push(['create', id, 'Stack', {}])
+    hung.push(['append', id - 1, id])
+  }
+  if (!bottomUp) return [...mainPanel, ...made.slice(1).flatMap((op, at) => [op, hung[at]!])]
+  return [...made, ...hung.reverse(), ['append', 0, 1]]
+}
+
+test('tooDeepATreeIsRefused', () => {
+  const checker = () => new BatchChecker(['main'])
+  assert.deepEqual(checker().check(chain(24)), [])
+  assert.deepEqual(checker().check(chain(25)), [
+    "Op 49 puts node 25 in Stack node 24, which takes the tree deeper than Heimdall's cap of " +
+      '24 levels',
+  ])
+  assert.deepEqual(checker().check(chain(24, true)), [])
+  assert.deepEqual(checker().check(chain(25, true)), [
+    "Op 48 puts node 2 in Panel node 1, which takes the tree deeper than Heimdall's cap of " +
+      '24 levels',
+  ])
+})
+
+// Node 5,001 is one over the cap, and the checker keeps its tree across batches, so it counts the
+// 5,000 already there.
+test('aNodeOverTheCapIsRefused', () => {
+  const checker = new BatchChecker(['main'])
+  const full: Op[] = [...mainPanel]
+  for (let id = 2; id <= 5_000; id++) full.push(['create', id, 'Stack', {}], ['append', 1, id])
+  assert.deepEqual(checker.check(full), [])
+  const one = (id: number): Op[] => [['create', id, 'Stack', {}], ['append', 1, id]]
+  assert.deepEqual(checker.check(one(5_001)), [
+    "Op 0 makes node 5001, which would take the tree over Heimdall's cap of 5,000 nodes",
+  ])
+  // Taking one away makes room again.
+  assert.deepEqual(checker.check([['remove', 1, 5_000], ...one(5_001)]), [])
+})
+
+// Heimdall takes a batch whole or not at all, so after a refusal the tree is as it was, and the
+// same ids can be used again.
+test('aRefusedBatchChangesNothing', () => {
+  const checker = new BatchChecker(['main'])
+  assert.deepEqual(checker.check(mainPanel), [])
+  const stack: Op[] = [['create', 2, 'Stack', {}], ['append', 1, 2]]
+  assert.deepEqual(checker.check([...stack, ['setText', 2, 'Not text']]), [
+    "Op 2 sets the text of Stack node 2, which isn't a text node",
+  ])
+  assert.deepEqual(checker.check(stack), [])
+  assert.deepEqual(checker.check([['create', 3, 'Stack', {}]]), [
+    'Stack node 3 was made but never put in the tree',
+  ])
+})
+
+test('theOpAndTextCapsHold', () => {
+  const ops = Array.from({ length: 20_001 }, (): Op => ['hide', 1])
+  assert.deepEqual(new BatchChecker(['main']).check(ops), [
+    "The batch has 20,001 ops, over Heimdall's cap of 20,000",
+  ])
+
+  // 50 text nodes of up to 8,000 units each, and the Panel's id, come to exactly 400,000.
+  const checker = new BatchChecker(['main'])
+  const texts: Op[] = [...mainPanel]
+  for (let at = 0; at < 50; at++) {
+    const block = 2 + at * 2
+    const length = at === 49 ? 8_000 - 'main'.length : 8_000
+    texts.push(['create', block, 'Text', {}], ['text', block + 1, 'x'.repeat(length)])
+    texts.push(['append', block, block + 1], ['append', 1, block])
+  }
+  assert.deepEqual(checker.check(texts), [])
+  assert.deepEqual(checker.check([['setText', 101, 'x'.repeat(7_997)]]), [
+    "The tree would hold 400,001 UTF-16 units of text, over Heimdall's budget of 400,000",
+  ])
+})
+
+const refusal = (code: string) => ({
+  code,
+  message: refusalTexts[code as keyof typeof refusalTexts],
+})
+
+test('sampleAnswersServeStorageAndCalls', async () => {
+  const sessions = [{ branch: null, folder: '/Users/example/notes', name: 'Notes', state: 'idle' }]
+  const answer = sampleAnswers({
+    version: 1,
+    storage: { note: 'Kept', gone: null },
+    calls: {
+      'sessions.list': sessions,
+      'usage.get': null,
+      'llm.job': { text: 'A text answer', json: { items: ['one'] } },
+    },
+  })
+  assert.equal(await answer('storage.get', { key: 'note' }), 'Kept')
+  assert.equal(await answer('storage.get', { key: 'gone' }), null)
+  assert.equal(await answer('storage.set', { key: 'note', value: 'New' }), null)
+  assert.equal(await answer('storage.get', { key: 'note' }), 'New')
+  assert.equal(await answer('storage.set', { key: 'note', value: null }), null)
+  assert.equal(await answer('storage.get', { key: 'note' }), null)
+
+  assert.deepEqual(await answer('llm.job', { prompt: 'Sum it up', json: true }), {
+    json: { items: ['one'] },
+  })
+  assert.deepEqual(await answer('llm.job', { prompt: 'Sum it up' }), { text: 'A text answer' })
+  assert.deepEqual(await answer('sessions.list', {}), sessions)
+  // usage.get's null is the answer before Bifrost has read any usage.
+  assert.equal(await answer('usage.get', {}), null)
+  await assert.rejects(async () => answer('serviceStatus.get', {}), refusal('no-sample-data'))
+
+  // Only the four calls that read Bifrost's data, and a job asking for the answer the file
+  // hasn't got, have no answer.
+  const empty = sampleAnswers({ version: 1, calls: { 'llm.job': { text: 'Only text' } } })
+  for (const [name, args] of [
+    ['sessions.list', {}],
+    ['usage.get', {}],
+    ['serviceStatus.get', {}],
+    ['llm.job', { prompt: 'Sum it up', json: true }],
+  ] as const) {
+    await assert.rejects(async () => empty(name, args), refusal('no-sample-data'), name)
+  }
+  assert.equal(await empty('storage.get', { key: 'note' }), null)
+})
+
+// Storage keeps the real cap, measured as compact JSON: braces, "key":value and a comma between.
+test('sampleStorageKeepsTheRealCap', async () => {
+  const answer = sampleAnswers({ version: 1 })
+  const value = (length: number) => 'x'.repeat(length)
+  // {"big":"xx...x"} is 10 bytes besides the value.
+  const fits = limits.storageBytes - 10
+  await assert.rejects(
+    async () => answer('storage.set', { key: 'big', value: value(fits + 1) }),
+    refusal('storage-full'),
+  )
+  assert.equal(await answer('storage.get', { key: 'big' }), null)
+  assert.equal(await answer('storage.set', { key: 'big', value: value(fits) }), null)
+  await assert.rejects(
+    async () => answer('storage.set', { key: 'b', value: 1 }),
+    refusal('storage-full'),
+  )
+})
+
+// Bifrost reads every call before the sample answers it, so args it would turn down are turned
+// down here too.
+test('aCallBifrostWouldTurnDownIsTurnedDown', async () => {
+  const answer = sampleAnswers({ version: 1 })
+  const turnedDown: [string, Json, string][] = [
+    ['storage.list', {}, 'unknown-call'],
+    ['storage.get', { key: 'Note' }, 'bad-input'],
+    ['storage.get', { key: 'note', extra: 1 }, 'bad-input'],
+    ['storage.set', { key: 'note' }, 'bad-input'],
+    ['notify', { title: 'One\ntwo' }, 'bad-input'],
+    ['llm.job', { prompt: ' \u{200B}\n' }, 'bad-input'],
+    ['llm.job', { prompt: 'Sum it up', json: 'yes' }, 'bad-input'],
+    ['discuss.request', { title: 'Plan', cards: [{ label: 'Notes', text: '' }] }, 'bad-input'],
+    ['sessions.list', { all: true }, 'bad-input'],
+  ]
+  for (const [name, args, code] of turnedDown) {
+    const what = `${name} ${JSON.stringify(args)}`
+    await assert.rejects(async () => answer(name, args), refusal(code), what)
+  }
+})
+
+// As in sample mode, a notification and a Discuss request only go to the log, and a second
+// request before the wait is over is turned down.
+test('notifyAndDiscussAnswerAsInSampleMode', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 })
+  const logs: string[] = []
+  const context = { log: (text: string) => logs.push(text) }
+  const answer = sampleAnswers({ version: 1 })
+
+  assert.equal(await answer('notify', { title: 'Saved', body: 'All done' }, context), null)
+  const cards = [{ label: 'Notes', text: 'The plan so far' }]
+  assert.equal(await answer('discuss.request', { title: 'Plan it', cards }, context), null)
+  t.mock.timers.setTime(discussWait - 1)
+  await assert.rejects(
+    async () => answer('discuss.request', { title: 'Again' }, context),
+    refusal('discuss-too-soon'),
+  )
+  t.mock.timers.setTime(discussWait)
+  assert.equal(await answer('discuss.request', { title: 'Later' }, context), null)
+  assert.deepEqual(logs, [
+    'Sample data: a notification, Saved',
+    'Sample data: a Discuss request, Plan it',
+    'Sample data: a Discuss request, Later',
+  ])
+
+  // In a run the lines go to the run's log.
+  const notifying = { ...manifest, permissions: [{ id: 'notify', reason: 'Says hello.' }] }
+  const run = runModule(`__bifrostCall('notify', { title: 'Hi' })`, { manifest: notifying })
+  await run.settle()
+  assert.deepEqual(run.logs, ['Sample data: a notification, Hi'])
+})
+
+// Bifrost turns down a call whose permission the manifest doesn't ask for before anything answers
+// it, sample data or not, so a module that forgot one fails its own test first.
+test('aCallWithoutItsPermissionIsNotAllowed', async () => {
+  const code = `
+    for (const [name, args] of [
+      ['notify', { title: 'Hi' }],
+      ['sessions.list', {}],
+      ['storage.get', { key: 'note' }],
+      ['storage.list', {}],
+    ]) {
+      __bifrostCall(name, args).then(
+        value => console.log(name, 'answered', JSON.stringify(value)),
+        error => console.log(name, error.code, error.message),
+      )
+    }`
+  const answered: string[] = []
+  const answer = (name: string) => {
+    answered.push(name)
+    return name === 'sessions.list' ? [] : null
+  }
+  const without = runModule(code, { manifest, answer })
+  await without.settle()
+  const notAllowed = refusalTexts['not-allowed']
+  assert.deepEqual([...without.logs].sort(), [
+    `notify not-allowed ${notAllowed}`,
+    `sessions.list not-allowed ${notAllowed}`,
+    'storage.get answered null',
+    `storage.list unknown-call ${refusalTexts['unknown-call']}`,
+  ])
+  // The answer only hears of a call Bifrost's router would pass on, which goes unknown name, then
+  // permission, then args, so a name Bifrost doesn't know is unknown-call, never answered.
+  assert.deepEqual(answered, ['storage.get'])
+  assert.equal(without.calls.length, 4)
+
+  const permissions = [
+    { id: 'notify', reason: 'Says hello.' },
+    { id: 'read-sessions', reason: 'Lists your sessions.' },
+  ]
+  const asking = runModule(code, { manifest: { ...manifest, permissions } })
+  await asking.settle()
+  assert.deepEqual([...asking.logs].sort(), [
+    'Sample data: a notification, Hi',
+    'notify answered null',
+    `sessions.list no-sample-data ${refusalTexts['no-sample-data']}`,
+    'storage.get answered null',
+    `storage.list unknown-call ${refusalTexts['unknown-call']}`,
+  ])
+})
+
+// Bifrost's router reads a call's args last, so args in the wrong shape are bad-input only for a
+// call that's allowed, and an answer of the test's own never hears them.
+test('badArgsAreTurnedDownBeforeAnAnswerHearsThem', async () => {
+  const code = `
+    for (const [name, args] of [
+      ['notify', { title: '' }],
+      ['storage.get', { key: 'Bad Key' }],
+      ['sessions.list', { extra: 1 }],
+    ]) {
+      __bifrostCall(name, args).then(
+        value => console.log(name, 'answered', JSON.stringify(value)),
+        error => console.log(name, error.code, error.message),
+      )
+    }`
+  const answered: string[] = []
+  const answer = (name: string) => {
+    answered.push(name)
+    return null
+  }
+  const permissions = [{ id: 'notify', reason: 'Says hello.' }]
+  const run = runModule(code, { manifest: { ...manifest, permissions }, answer })
+  await run.settle()
+  const text = refusalTexts
+  assert.deepEqual([...run.logs].sort(), [
+    `notify bad-input ${text['bad-input']}`,
+    `sessions.list not-allowed ${text['not-allowed']}`,
+    `storage.get bad-input ${text['bad-input']}`,
+  ])
+  assert.deepEqual(answered, [])
+})
+
+// Each call needs the permission ModuleCall.Name.permission gives it, by its wire name.
+test('theCallPermissionsAreBifrosts', () => {
+  const moduleCall = readSwift('Heimdall/Model/ModuleCall.swift')
+  const wire = new Map(readCases(moduleCall, 'Name').map(({ name, value }) => [name, value]))
+  const permissionSwift = readSwift('Heimdall/Model/Permissions.swift')
+  const raw = new Map(
+    readCases(permissionSwift, 'ModulePermission').map(({ name, value }) => [name, value]),
+  )
+  const pattern = /case ((?:\.\w+, )*\.\w+): (nil|\.\w+)/g
+  const found = matchesBetween(
+    moduleCall,
+    'var permission: ModulePermission? {',
+    'package static func permission',
+    pattern,
+    'the permission of each call',
+  )
+  const fromSwift: Record<string, string | null> = {}
+  for (const [, cases = '', permission = ''] of found) {
+    for (const each of cases.split(', ')) {
+      const name = wire.get(each.slice(1))
+      assert.ok(name !== undefined, each)
+      fromSwift[name] = permission === 'nil' ? null : (raw.get(permission.slice(1)) ?? permission)
+    }
+  }
+  assert.deepEqual({ ...callPermissions }, fromSwift)
+  assert.deepEqual(Object.keys(fromSwift).sort(), [...wire.values()].sort())
+  assert.equal(permissionFor('constructor'), null)
+  assert.equal(permissionFor('llm.job'), 'llm-jobs')
+})
+
+// The sample answers take only a sample Bifrost would, which the build checks the same way.
+test('aSampleBifrostWouldRefuseIsRefused', () => {
+  const shape = (key: string) => ({
+    name: 'SampleDataError',
+    message: `sample-data.json has an answer that isn't the shape the real call gives: ${key}`,
+  })
+  // Only usage.get answers null, which it gives before Bifrost has read any usage.
+  for (const key of ['sessions.list', 'serviceStatus.get']) {
+    assert.throws(() => sampleAnswers({ version: 1, calls: { [key]: null } }), shape(key))
+  }
+  sampleAnswers({ version: 1, calls: { 'usage.get': null } })
+  assert.throws(() => sampleAnswers({ calls: {} }), shape('version'))
+  const big = { version: 1, storage: { big: 'x'.repeat(limits.storageBytes) } }
+  assert.throws(() => sampleAnswers(big), shape('storage'))
+  const unknown = "sample-data.json has a key Bifrost doesn't know: calls.storage.get"
+  const extra = { version: 1, calls: { 'storage.get': 'x' } }
+  assert.throws(() => sampleAnswers(extra), { name: 'SampleDataError', message: unknown })
+})
+
+// The module runs in a context of its own with only JavaScript's built-ins and the host's few
+// globals, so nothing of Node's is there for it to lean on, and nor are the V8 globals the host
+// hasn't got. Every global the check app proves missing in the real host is in the list.
+test('aModuleReachesNoNodeGlobals', async () => {
+  const node = ['process', 'Buffer', 'require', 'module', 'setImmediate', 'structuredClone']
+  const web = ['fetch', 'XMLHttpRequest', 'WebSocket', 'Worker', 'TextEncoder']
+  const v8 = ['WebAssembly', 'SharedArrayBuffer', 'Atomics']
+  const names = [...node, ...web, ...v8, 'global']
+  const checkApp = 'tools/module-host-check/probe/Sources/module-host-check/HostChecks.swift'
+  const hostChecks = swiftFile(checkApp, readFileSync(join(repo, checkApp), 'utf8'))
+  const missingInTheHost = findLet(hostChecks, 'globalNames')
+  assert.ok(Array.isArray(missingInTheHost) && missingInTheHost.length > 0)
+  for (const name of missingInTheHost as readonly unknown[]) {
+    assert.ok(typeof name === 'string' && names.includes(name), `${String(name)} isn't checked`)
+  }
+  const host = ['setTimeout', 'clearTimeout', 'queueMicrotask', '__bifrostCall', '__bifrostSend']
+  const run = runModule(
+    `const kinds = names => names.map(name => typeof globalThis[name]).join(' ')
+     console.log(kinds(${JSON.stringify(names)}))
+     console.log(kinds(${JSON.stringify(host)}))
+     console.log(typeof process, typeof require)`,
+    { manifest },
+  )
+  await run.settle()
+  assert.deepEqual(run.logs, [
+    names.map(() => 'undefined').join(' '),
+    host.map(() => 'function').join(' '),
+    'undefined undefined',
+  ])
+})
+
+const hostSwift = readSwift('BifrostModuleHostCore/Model/HostProtocol.swift')
+
+test('theHostsCallCapsHold', async () => {
+  const inFlight = findLet(hostSwift, 'callsInFlight')
+  const argsBytes = findLet(hostSwift, 'callArgsBytes')
+  assert.equal(hostLimits.callsInFlight, inFlight)
+  assert.equal(hostLimits.callArgsBytes, argsBytes)
+  assert.equal(hostLimits.callNameCharacters, findLet(hostSwift, 'callNameCharacters'))
+  assert.equal(hostLimits.nesting, findLet(hostSwift, 'nesting'))
+
+  // Every call waits, as the answer never comes, so the one after the cap is turned down.
+  const waiting = runModule(
+    `for (let call = 0; call <= ${inFlight}; call++) {
+       __bifrostCall('storage.get', { key: 'note' }).catch(error => console.log(error.code))
+     }`,
+    { manifest, answer: () => new Promise<Json>(() => {}) },
+  )
+  await waiting.settle()
+  assert.equal(waiting.calls.length, inFlight)
+  assert.deepEqual(waiting.logs, ['too-many-calls'])
+
+  // Args right at the cap as JSON go, and one byte more is turned down.
+  const around = JSON.stringify({ key: 'note', value: '' }).length
+  const sized = runModule(
+    `for (const [name, length] of [['at', ${Number(argsBytes) - around}],
+                                   ['over', ${Number(argsBytes) - around + 1}]]) {
+       __bifrostCall('storage.set', { key: 'note', value: 'x'.repeat(length) })
+         .then(() => console.log(name, 'went'), error => console.log(name, error.code))
+     }`,
+    { manifest },
+  )
+  await sized.settle()
+  assert.deepEqual([...sized.logs].sort(), ['at went', 'over call-too-large'])
+  assert.equal(sized.calls.length, 1)
+})
+
+// The harness runs the prelude Bifrost's host runs, so the globals, the timers and the host's own
+// refusal texts are the host's.
+test('thePreludeIsTheHosts', () => {
+  const engine = readSwift('BifrostModuleHost/Services/ModuleEngine.swift')
+  const opening = 'private static let prelude = """\n'
+  const from = engine.text.indexOf(opening)
+  assert.ok(from >= 0, `${engine.name} has no prelude`)
+  const body = engine.text.slice(from + opening.length)
+  const closing = /\n( *)"""/.exec(body)
+  assert.ok(closing !== null, `${engine.name}'s prelude has no end`)
+  const indent = closing[1] ?? ''
+  const lines = body.slice(0, closing.index).split('\n')
+  assert.ok(lines.every(line => line === '' || line.startsWith(indent)))
+  const text = lines.map(line => line.slice(indent.length)).join('\n')
+  // A backslash would be a Swift escape, which this doesn't read.
+  assert.ok(!text.includes('\\'), 'the prelude has an escape in it')
+  assert.equal(prelude, text)
+})
+
+// The numbers and texts the sample answers and the call checks share with Bifrost.
+test('theSampleAnswersKeepBifrostsCapsAndTexts', () => {
+  const callLimits = readFields(readSwift('Heimdall/Model/CallLimits.swift'), 'standard').fields
+  const cooldown = callLimits.get('discussCooldown')
+  assert.ok(cooldown instanceof SwiftCase && cooldown.name === 'seconds')
+  assert.equal(discussWait, Number(cooldown.args?.[0]?.value) * 1_000)
+  const storageKey = callLimits.get('storageKey')
+  assert.ok(storageKey instanceof SwiftRange)
+  assert.equal(limits.storageKey, storageKey.upperBound)
+  for (const key of [
+    'storageBytes',
+    'notifyTitle',
+    'notifyBody',
+    'jobPrompt',
+    'jobInput',
+    'discussTitle',
+    'discussCards',
+    'discussLabel',
+    'discussText',
+  ] as const) {
+    assert.equal(limits[key], callLimits.get(key), key)
+  }
+  const moduleCall = readSwift('Heimdall/Model/ModuleCall.swift')
+  assert.equal(maxMarksPerCharacter, findLet(moduleCall, 'maxMarksPerCharacter'))
+
+  const refusals = readSwift('Heimdall/Model/CallRefusal.swift')
+  const codes = new Map(readCases(refusals, 'CallRefusal').map(({ name, value }) => [value, name]))
+  const pattern = /case \.(\w+): "([^"\\]*)"/g
+  const texts = new Map(
+    matchesBetween(refusals, 'var message', 'var outcome', pattern, 'the messages').map(found => [
+      found[1],
+      found[2],
+    ]),
+  )
+  for (const [code, text] of Object.entries(refusalTexts)) {
+    assert.equal(text, texts.get(codes.get(code) ?? ''), code)
+  }
+})
