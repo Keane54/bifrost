@@ -1,6 +1,7 @@
 // Every text of the Proposals panel (docs/behaviour/reviews.md, "The Proposals panel"), each as
 // one constant or function so a reword is one line. None of them names the provider, since other
 // providers may come. The row's texts live in RowText.
+import BifrostFoundation
 import Foundation
 
 package enum ProposalTexts {
@@ -20,6 +21,14 @@ package enum ProposalTexts {
         return allProposals
             ? "\(comments) comments need you, and there's a proposal for each."
             : "\(comments) comments need you."
+    }
+
+    // "<n> comments and <m> CI fixes need you." when both kinds wait, each with its singular for
+    // one, such as "1 comment and 1 CI fix need you."
+    package static func intro(comments: Int, ciFixes: Int) -> String {
+        let commentCount = comments == 1 ? "1 comment" : "\(comments) comments"
+        let fixCount = ciFixes == 1 ? "1 CI fix" : "\(ciFixes) CI fixes"
+        return "\(commentCount) and \(fixCount) need you."
     }
 
     package static func applyAll(_ count: Int) -> String { "Apply all \(count)" }
@@ -124,6 +133,8 @@ package enum ProposalTexts {
     // MARK: - Buttons and boxes
 
     package static let applyAndResolve = "Apply and resolve"
+    // Apply on a held CI fix, which has no thread to resolve.
+    package static let applyAndPush = "Apply and push"
     package static let askForChanges = "Ask for changes"
     package static let handleIt = "I'll handle it"
     package static let somethingElse = "Something else"
@@ -233,6 +244,53 @@ package enum ProposalTexts {
         let shown = names.prefix(5).joined(separator: ", ")
         let more = names.count - 5
         return "Failed: " + shown + (more > 0 ? " and \(more) more" : "")
+    }
+
+    // MARK: - A held CI fix
+
+    // The line of a CI fix that waits for the user rather than going out at once, after
+    // "Changes ready - ...": why Bifrost held it (CIFixRule). A path shows as ciPath does.
+    package static func ciHeld(_ why: CIHoldReason) -> String {
+        switch why {
+        case .notTestsOnly(let first, let others):
+            let more =
+                switch others {
+                case 0: ""
+                case 1: " and 1 more file"
+                default: " and \(others) more files"
+                }
+            return "Pending review - changes \(ciPath(first))\(more)"
+        case .changesBehaviour:
+            return "Pending review - marked as a behaviour change"
+        case .unchecked:
+            return "Pending review - Bifrost couldn't read the whole change"
+        case .weakensTests(let path):
+            return "Pending review - removes or skips tests in \(ciPath(path))"
+        }
+    }
+
+    // What Apply does on a held CI fix, which has no thread to reply to or resolve.
+    package static let afterCIFix = "Apply pushes this fix."
+
+    // A held CI fix once a poll shows the head moved or its checks all passed. It only offers
+    // I'll handle it then.
+    package static let ciOutOfDate =
+        "The checks have changed since this fix was made, so it might be outdated."
+
+    // A held CI fix whose Apply went.
+    package static func pushedFix(_ commit: CommitID) -> String {
+        "Pushed \(commit.short)."
+    }
+
+    // A path on one line of a card: with no control or text-direction character, and with only
+    // its last ciPathLength characters after an ellipsis when it's longer.
+    package static let ciPathLength = 100
+
+    private static func ciPath(_ path: String) -> String {
+        let clean = String(
+            String.UnicodeScalarView(path.unicodeScalars.filter { !$0.isControlOrDirection }))
+        guard clean.count > ciPathLength else { return clean }
+        return "\u{2026}" + clean.suffix(ciPathLength)
     }
 
     // MARK: - A held change Bifrost couldn't keep

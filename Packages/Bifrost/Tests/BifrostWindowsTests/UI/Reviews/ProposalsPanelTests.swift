@@ -166,7 +166,7 @@ private final class ProposalsPanelFixture {
 
     // The labels of a card's buttons, in its order.
     func labels(_ card: ProposalCard) -> [String] {
-        card.actions.compactMap(ProposalsPanels.label)
+        card.actions.compactMap { ProposalsPanels.label($0, on: card) }
     }
 
     func end() async {
@@ -241,7 +241,9 @@ struct ProposalsPanelTests {
         f.proposals.askForChanges(change.id)
         #expect(f.proposals.flow?.asking == [change.id])
         #expect(change.placeholder == "What should change?")
-        #expect(ProposalsPanels.label(.send) == "Send" && ProposalsPanels.label(.pick) == nil)
+        #expect(
+            ProposalsPanels.label(.send, on: change) == "Send"
+                && ProposalsPanels.label(.pick, on: change) == nil)
         f.proposals.draft(change.id).wrappedValue = "Keep write on the deploy job."
         f.proposals.send(change.id)
         await f.proposals.task?.value
@@ -249,6 +251,24 @@ struct ProposalsPanelTests {
         // The whole body lays out, a card with a box open included.
         let host = NSHostingController(rootView: ProposalsPanel(panels: f.proposals))
         #expect(host.sizeThatFits(in: CGSize(width: 780, height: 10_000)).height > 0)
+        await f.end()
+    }
+
+    // Apply on a held CI fix says it pushes, since there's no thread to resolve, while a comment's
+    // card keeps "Apply and resolve".
+    @Test func applyOnAHeldCIFixSaysItPushes() async throws {
+        let f = try await ProposalsPanelFixture()
+        let held = HeldChange(
+            owner: CIHold.item, commit: f.commit, base: f.commit, message: "fix: the limit",
+            paths: ["src/limit.ts"], stat: DiffStat(files: 1, added: 1, removed: 1))
+        let question = CIHold.question(
+            held, why: .changesBehaviour, summary: "The test expects 20.", at: f.at)
+        let card = ProposalCards.card(
+            CIHold.item, question, board: .none, lacksWorkflowScope: false)
+        #expect(f.labels(card) == ["Apply and push", "Ask for changes", "I'll handle it"])
+        let comment = ProposalCards.card(
+            try f.node("PRRT_1"), question, board: .none, lacksWorkflowScope: false)
+        #expect(f.labels(comment) == ["Apply and resolve", "Ask for changes", "I'll handle it"])
         await f.end()
     }
 

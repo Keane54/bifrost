@@ -103,7 +103,7 @@ package enum DiffLines {
     }
 
     // The new path of a "diff --git a/<old> b/<new>" line, for a file with no marker lines (a
-    // binary file).
+    // binary file, or a rename with no change), with either name or both quoted.
     private static func headerPath(_ rest: Substring) -> String {
         if rest.hasPrefix("\"") {
             guard let end = rest.dropFirst().range(of: "\" ") else {
@@ -111,6 +111,10 @@ package enum DiffLines {
             }
             let second = rest[end.upperBound...]
             return withoutPrefix(unquote(second.isEmpty ? rest[...end.lowerBound] : second), "b/")
+        }
+        // Only the new name needed quotes, as in a rename to a name with a tab in it.
+        if rest.hasSuffix("\""), let at = rest.range(of: " \"b/", options: .backwards) {
+            return withoutPrefix(unquote(rest[rest.index(after: at.lowerBound)...]), "b/")
         }
         guard let at = rest.range(of: " b/") else { return String(rest) }
         return withoutPrefix(unquote(rest[rest.index(after: at.lowerBound)...]), "b/")

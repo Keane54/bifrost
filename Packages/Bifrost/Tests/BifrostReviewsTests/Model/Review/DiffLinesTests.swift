@@ -16,8 +16,9 @@ struct DiffLinesTests {
         #expect(files[0].hunks == [Hunk(left: 10...13, right: 10...14)])
     }
 
-    // A deleted file keeps its old path, a quoted name of git is read back to UTF-8, and a hunk
-    // with no lines on one side has no range there.
+    // A deleted file keeps its old path, a quoted name of git is read back to UTF-8, also when only
+    // the new name of a rename needs quotes, and a hunk with no lines on one side has no range
+    // there.
     @Test func quotedAndDeletedPaths() {
         let text = """
             diff --git "a/caf\\303\\251.txt" "b/caf\\303\\251.txt"
@@ -36,9 +37,13 @@ struct DiffLinesTests {
             -b
             diff --git "a/sp ace.png" "b/sp ace.png"
             Binary files "a/sp ace.png" and "b/sp ace.png" differ
+            diff --git a/old.ts "b/a\\tb.ts"
+            similarity index 100%
+            rename from old.ts
+            rename to "a\\tb.ts"
             """
         let files = DiffLines.parse(text)
-        #expect(files.map(\.path) == ["caf\u{e9}.txt", "gone.txt", "sp ace.png"])
+        #expect(files.map(\.path) == ["caf\u{e9}.txt", "gone.txt", "sp ace.png", "a\tb.ts"])
         #expect(files[0].hunks == [Hunk(left: 1...1, right: 1...2)])
         #expect(files[1].hunks == [Hunk(left: 1...2, right: nil)])
         #expect(files[2].binary)

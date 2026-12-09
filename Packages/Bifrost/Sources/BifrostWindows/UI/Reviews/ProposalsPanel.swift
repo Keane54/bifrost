@@ -108,11 +108,11 @@ package final class ProposalsPanels: PanelBodiesPart {
     package var cards: [ProposalCard] { flow?.cards ?? [] }
 
     // The intro: how many comments need the user, or the CI question's own intro when only its
-    // card waits. nil when every card is done.
+    // card or a held CI fix waits. nil when every card is done.
     package var intro: String? {
         let cards = cards
         if let intro = ProposalCards.intro(cards) { return intro }
-        guard let ci = cards.first(where: { $0.id == .ci }), !ci.phase.isSettled else {
+        guard let ci = cards.first(where: \.isCI), !ci.phase.isSettled else {
             return nil
         }
         return Self.ciIntroText
@@ -176,10 +176,13 @@ package final class ProposalsPanels: PanelBodiesPart {
         }
     }
 
-    // The label of a card's button, or nil for a pick, whose buttons are the options.
-    nonisolated package static func label(_ action: CardAction) -> String? {
+    // The label of a card's button, or nil for a pick, whose buttons are the options. Apply on a
+    // held CI fix pushes it with no thread to resolve, so it says so.
+    nonisolated package static func label(_ action: CardAction, on card: ProposalCard)
+        -> String?
+    {
         switch action {
-        case .apply: ProposalTexts.applyAndResolve
+        case .apply: card.isCI ? ProposalTexts.applyAndPush : ProposalTexts.applyAndResolve
         case .askForChanges: ProposalTexts.askForChanges
         case .redo: ProposalTexts.redoIt
         case .somethingElse: ProposalTexts.somethingElse
@@ -560,7 +563,7 @@ private struct ActionButtons: View {
     var body: some View {
         let actions = card.actions
         ForEach(actions.filter { $0 != .handleMyself && $0 != .pick }, id: \.self) { action in
-            if let label = ProposalsPanels.label(action) {
+            if let label = ProposalsPanels.label(action, on: card) {
                 Button(label) { click(action) }
                     .buttonStyle(RowButtonStyle(tone: tone(action), style: style))
                     .disabled(action == .send && blank)

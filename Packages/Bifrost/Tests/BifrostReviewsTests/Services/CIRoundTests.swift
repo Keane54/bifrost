@@ -1,6 +1,7 @@
 // The CI rounds (docs/behaviour/reviews.md, "My PRs"), end to end: the real git on a local bare
 // source that plays GitHub, where the branch feat (the head of PR 7, also at refs/pull/7/head)
-// changes line 11 of src/a.swift, a Reviews store and a trusted clone in a temporary folder, the
+// changes line 11 of the test file tests/a.test.ts (src/app.ts is the app code), a Reviews store
+// and a trusted clone in a temporary folder, the
 // in-process FakeGitHub for the poll, the fresh head reads, the job logs and the re-run writes,
 // and the real registry on scripted session lists with a fake claude (FakeActionDeps). The test
 // plays the session: it shows its rows, edits the worktree and writes the result file. A later
@@ -49,6 +50,10 @@ private final class CIFixture {
     static let shortID = ShortID("abcdef12")
     // The failed job of the head, unless the test gives other jobs.
     static let test = CIJob(id: 101, run: 9001, name: "test")
+    // The test file that the head changes and a fix edits, so a fix goes out at once, and a file
+    // of app code, whose fix waits for the user (CIFixRule).
+    static let file = "tests/a.test.ts"
+    static let app = "src/app.ts"
 
     let repos: RepoFixture
     let deps = FakeActionDeps()
@@ -86,7 +91,8 @@ private final class CIFixture {
         let repo = try #require(RepoName("Owner-A/Repo-A"))
         pr = try #require(PRKey(repo: repo, number: 7))
         let made = try await repos.shared("ci") { repos in
-            let base = try await repos.source(repo, files: ["src/a.swift": Self.lines()])
+            let base = try await repos.source(
+                repo, files: [Self.file: Self.lines(), Self.app: "export const limit = 10\n"])
             let work = repos.root + "/work/" + repo.key
             try await repos.setup(["checkout", "-q", "-b", "feat"], in: work)
             let head = try await Self.commit(
@@ -176,17 +182,17 @@ private final class CIFixture {
 
     // MARK: - The data
 
-    // The 20 lines of src/a.swift, with the changed lines by number.
+    // The 20 lines of the test file, with the changed lines by number.
     static func lines(_ changed: [Int: String] = [:]) -> String {
         (1...20).map { changed[$0] ?? "line \($0)" }.joined(separator: "\n") + "\n"
     }
 
-    // A commit of src/a.swift with the lines in the work repository, pushed to the refs of the
+    // A commit of the test file with the lines in the work repository, pushed to the refs of the
     // bare source. The result is the commit.
     static func commit(
         _ repos: RepoFixture, _ work: String, _ changed: [Int: String], refs: [String]
     ) async throws -> CommitID {
-        try lines(changed).write(toFile: work + "/src/a.swift", atomically: false, encoding: .utf8)
+        try lines(changed).write(toFile: work + "/" + file, atomically: false, encoding: .utf8)
         try await repos.setup(["commit", "-q", "-am", "change"], in: work)
         let bare = repos.root + "/sources/Owner-A/Repo-A.git"
         try await repos.setup(["push", "-q", "-f", bare] + refs.map { "HEAD:" + $0 }, in: work)
@@ -448,14 +454,16 @@ private final class CIFixture {
     // The session fixes line 11 in the worktree, as Claude does.
     func fix(_ text: String = "line eleven fixed") throws {
         try Self.lines([11: text]).write(
-            toFile: worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+            toFile: worktree + "/" + Self.file, atomically: false, encoding: .utf8)
     }
 
-    // A result file of the round: fix with src/a.swift, retry, or needs-you with the question.
-    // The token and the head come from the input file, as the session reads them.
-    func result(_ outcome: String = "fix", question: String = "Is the network down?") throws
-        -> Data
-    {
+    // A result file of the round: fix with the paths (the test file by default) and the session's
+    // flag (left out for nil), retry, or needs-you with the question. The token and the head come
+    // from the input file, as the session reads them.
+    func result(
+        _ outcome: String = "fix", question: String = "Is the network down?",
+        paths: [String] = [CIFixture.file], changesBehaviour: Bool? = false
+    ) throws -> Data {
         let input = try inputFile()
         var fields: [String: JSONValue] = [
             "version": 1, "pr": "Owner-A/Repo-A#7",
@@ -464,8 +472,12 @@ private final class CIFixture {
         ]
         switch outcome {
         case "fix":
-            fields["commit"] = ["message": "fix: correct line eleven", "paths": ["src/a.swift"]]
+            fields["commit"] = [
+                "message": "fix: correct line eleven",
+                "paths": .array(paths.map(JSONValue.string)),
+            ]
             fields["checks"] = "passed"
+            fields["changesBehaviour"] = changesBehaviour.map(JSONValue.bool)
         case "needs-you":
             fields["question"] = .string(question)
         default:
@@ -509,7 +521,7 @@ private final class CIFixture {
         try await placeCopy()
         try fix()
         let fix = try await FixCommit.make(
-            paths: ["src/a.swift"], message: "fix: correct line eleven", head: head, pr: pr,
+            paths: [Self.file], message: "fix: correct line eleven", head: head, pr: pr,
             git: store.git)
         if pushed {
             try await repos.setup(
@@ -552,7 +564,7 @@ private final class CIFixture {
     func writeOwnRequest(head: CommitID) throws {
         try ReviewData.json([
             "version": 1, "pr": "Owner-A/Repo-A#7", "headSha": .string(head.hex),
-            "commit": ["message": "refactor: rename the helper", "paths": ["src/a.swift"]],
+            "commit": ["message": "refactor: rename the helper", "paths": [.string(Self.file)]],
         ]).write(to: URL(filePath: ownFile))
     }
 
@@ -583,8 +595,38 @@ private final class CIFixture {
 
     var mark: CIMark? { store.state.prs[pr]?.ci }
 
-    // The text of src/a.swift in the worktree.
-    var fileA: String? { try? String(contentsOfFile: worktree + "/src/a.swift", encoding: .utf8) }
+    // The session changes the app code too, so its fix waits for the user.
+    func changeApp() throws {
+        try "export const limit = 20\n".write(
+            toFile: worktree + "/" + Self.app, atomically: false, encoding: .utf8)
+    }
+
+    // The CI fix that Bifrost holds for the user, and its change.
+    var held: Question? { store.state.prs[pr]?.questions[CIHold.item] }
+    var heldChange: HeldChange? {
+        if case .change(let change)? = held?.ask { change } else { nil }
+    }
+
+    // A round of the failure of the poll whose fix changes the app code, so it waits.
+    func heldRound() async throws {
+        let round = try pollNow()
+        await sessionWorks()
+        try fix()
+        try changeApp()
+        try await endTurn(result: result(paths: [Self.app, Self.file]))
+        await ended(round)
+    }
+
+    // GitHub gives the full read of PR 7 on the head with no threads or comments, for an Apply.
+    func givesFullRead(head: CommitID) {
+        github.answers[RequestQueries.contextName] = .success(WritesData.context(head: head))
+        github.answers[RequestQueries.threadsName] = .success(WritesData.threads([]))
+        github.answers[RequestQueries.commentsName] = .success(WritesData.comments([]))
+        github.answers[RequestQueries.stateName] = .success(WritesData.lifecycle())
+    }
+
+    // The text of the test file in the worktree.
+    var fileA: String? { try? String(contentsOfFile: worktree + "/" + Self.file, encoding: .utf8) }
 
     // The commit that the worktree is at.
     func worktreeHead() async -> CommitID? { await repos.store.worktreeHead(pr) }
@@ -615,6 +657,8 @@ struct CIRoundTests {
     struct Writes {}
     @MainActor @Suite("the logs, the work of a person and the starts", .serialized)
     struct People {}
+    @MainActor @Suite("fixes held for the user", .serialized)
+    struct Held {}
 }
 
 extension CIRoundTests.Rounds {
@@ -873,7 +917,7 @@ extension CIRoundTests.Rounds {
         let f = try await CIFixture()
         try await f.askedRound()
         try "person\n".write(
-            toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+            toFile: f.worktree + "/" + CIFixture.file, atomically: false, encoding: .utf8)
         #expect(await f.rounds.answerCI(f.pr, .text("Fix the test.")))
         await ended(f.rounds.queue.task(of: f.pr))
         #expect(f.store.state.prs[f.pr]?.waiting?.kind == .unpushedCI && f.prompts.sends.isEmpty)
@@ -1264,7 +1308,7 @@ extension CIRoundTests.Writes {
                 nil
             }
         }
-        #expect(paths == [["src/a.swift"]])
+        #expect(paths == [[CIFixture.file]])
         let made = try await f.branch()
         #expect(made != fix && made != f.head)
         #expect(try await f.object(made).parents == [f.head])
@@ -1381,12 +1425,12 @@ extension CIRoundTests.People {
         let f = try await CIFixture()
         try await f.placeCopy()
         try "person\n".write(
-            toFile: f.worktree + "/src/a.swift", atomically: false, encoding: .utf8)
+            toFile: f.worktree + "/" + CIFixture.file, atomically: false, encoding: .utf8)
         await ended(try f.pollNow())
         #expect(f.bgRuns.isEmpty && f.prompts.sends.isEmpty)
         let state = try #require(f.store.state.prs[f.pr])
         #expect(state.waiting?.reason == RoundFailure.changesNotOnGitHub.message(for: .ci))
-        #expect(state.waiting?.kind == .unpushedCI && state.waiting?.files == ["src/a.swift"])
+        #expect(state.waiting?.kind == .unpushedCI && state.waiting?.files == [CIFixture.file])
         #expect(state.round == nil && state.lastError == nil && state.ci?.question == nil)
         #expect(state.ci?.handledHead == nil && state.ci?.handled == [])
         #expect(f.fileA == "person\n")
@@ -1705,6 +1749,294 @@ extension CIRoundTests.People {
         #expect(try await f.branch() == f.head)
         f.rounds.afterPoll(f.poll)
         #expect(f.rounds.queue.task(of: f.pr) != nil)
+        await f.end()
+    }
+}
+
+extension CIRoundTests.Held {
+    // MARK: - Fixes that wait for the user
+
+    // A fix that changes app code waits as a held change on the head: nothing reaches the branch,
+    // the commit sits under its held ref, the question names the first file that isn't a test,
+    // the fix counts in the chain, the row says a proposal waits and the worktree is back at the
+    // head. A second failure on the head starts no round while it waits. Apply then pushes the
+    // held commit itself, with no review request, and it joins the chain.
+    @Test func anAppCodeFixWaitsAndApplyPushesItsPatch() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.fix()
+        try f.changeApp()
+        try await f.endTurn(result: f.result(paths: [CIFixture.app, CIFixture.file]))
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        let question = try #require(f.held)
+        let change = try #require(f.heldChange)
+        #expect(change.base == f.head && change.owner == CIHold.item)
+        #expect(change.paths == [CIFixture.app, CIFixture.file])
+        #expect(change.message == "fix: correct line eleven")
+        #expect(question.text == "The test expects line eleven." && !question.outOfDate)
+        #expect(
+            question.line
+                == "Pending review - changes src/app.ts and 1 more file")
+        #expect(question.place == ProposalTexts.ciPlace(f.head))
+        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.ci?.fixes == 1 && state.ci?.chain == [f.head] && state.ci?.question == nil)
+        #expect(state.round == nil && state.lastError == nil && state.waiting == nil)
+        #expect(f.notices.values == [.ciFixHeld(f.pr)])
+        #expect(f.claude == .proposals(proposals: 1, questions: 0))
+        #expect(await f.worktreeHead() == f.head)
+        #expect(f.fileA == CIFixture.lines([11: "line eleven feat"]))
+        // Another failure on the same head waits for the user too.
+        try f.github(head: f.head, jobs: [CIJob(id: 104, run: 9003, name: "test")])
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.bgRuns.count == 1)
+        #expect(f.held?.outOfDate == false)
+        // The poll also looked for an own request file of the session: that check ends first.
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
+        // Apply.
+        f.givesFullRead(head: f.head)
+        let ends = await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+        #expect(ends == [CIHold.item: .done(pushed: change.commit)])
+        let pushed = try await f.branch()
+        #expect(pushed == change.commit)
+        #expect(try await f.object(pushed).parents == [f.head])
+        #expect(f.held == nil && f.mark?.chain == [f.head, pushed] && f.mark?.fixes == 1)
+        #expect(!f.github.calls.contains { call in
+            if case .write(.requestReviews) = call { true } else { false }
+        })
+        await f.end()
+    }
+
+    // A test-only fix that takes a test line out weakens the tests, so it waits and says where.
+    @Test func aFixThatWeakensATestWaits() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        let lines = CIFixture.lines([11: "line eleven feat"]).split(separator: "\n")
+        try (lines.filter { $0 != "line 12" }.joined(separator: "\n") + "\n").write(
+            toFile: f.worktree + "/" + CIFixture.file, atomically: false, encoding: .utf8)
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(
+            f.held?.line == "Pending review - removes or skips tests in tests/a.test.ts")
+        #expect(f.mark?.fixes == 1)
+        await f.end()
+    }
+
+    // The session can make the rule stricter: its flag holds a fix of the test file alone, and a
+    // result that leaves the flag out holds it too rather than losing the fix.
+    @Test(arguments: [true, nil] as [Bool?])
+    func theSessionsFlagHoldsATestOnlyFix(_ flag: Bool?) async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.fix()
+        try await f.endTurn(result: f.result(changesBehaviour: flag))
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(
+            f.held?.line
+                == "Pending review - marked as a behaviour change")
+        #expect(f.heldChange?.paths == [CIFixture.file])
+        await f.end()
+    }
+
+    // A held fix spends one of the chain's two fixes: after one pushed fix, the held one is the
+    // last, and once Apply sends it, a failure on it gets a round with only a re-run left.
+    @Test func aHeldFixUsesTheChainsBudget() async throws {
+        let f = try await CIFixture()
+        let first = try await f.fixedRound()
+        try await f.followBranch()
+        try f.github(head: first, jobs: [CIJob(id: 102, run: 9002, name: "lint")])
+        let round = try f.pollNow()
+        await f.typedTurnWorks(sends: 1)
+        #expect(try f.inputFile()["allowed"] == ["fix", "retry"])
+        try f.changeApp()
+        try await f.endTurn(result: f.result(paths: [CIFixture.app]))
+        await ended(round)
+        let change = try #require(f.heldChange)
+        #expect(change.base == first && f.mark?.fixes == 2)
+        #expect(f.mark?.chain == [f.head, first])
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
+        f.givesFullRead(head: first)
+        #expect(
+            await f.rounds.applyProposals(f.pr, items: [CIHold.item])
+                == [CIHold.item: .done(pushed: change.commit)])
+        #expect(f.mark?.chain == [f.head, first, change.commit])
+        try await f.followBranch()
+        try f.github(head: change.commit, jobs: [CIJob(id: 103, run: 9003, name: "test")])
+        let last = try f.pollNow()
+        await f.typedTurnWorks(sends: 2)
+        #expect(try f.inputFile()["allowed"] == ["retry"])
+        #expect(try f.inputFile()["tried"] == ["fixes": 2, "retries": 0])
+        try await f.endTurn(result: f.result("needs-you"))
+        await ended(last)
+        await f.end()
+    }
+
+    // A poll sends a held fix out of date once every check of its head passes. Its card then only
+    // offers I'll handle it, and nothing sends it back, since there's nothing left to redo. It
+    // no longer blocks its head either, so a new failure there gets a round, and the fix that
+    // round holds takes its place, ref and all, in the same chain.
+    @Test func aHeldFixGoesOutOfDateWhenCIPasses() async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let old = try #require(f.heldChange)
+        try f.github(head: f.head, jobs: [])
+        f.rounds.afterPoll(f.poll)
+        #expect(f.held?.outOfDate == true)
+        let card = ProposalCards.card(
+            CIHold.item, try #require(f.held), board: .none, lacksWorkflowScope: false)
+        #expect(card.phase == .outOfDate(ProposalTexts.ciOutOfDate))
+        #expect(card.actions == [.handleMyself])
+        #expect(!(await f.rounds.rework(f.pr, item: CIHold.item, notes: "Fix only the test.")))
+        #expect(!(await f.rounds.rework(f.pr, item: CIHold.item, notes: nil)))
+        #expect(f.held?.outOfDate == true && f.mark?.question == nil)
+        // The row still counts the card the panel shows.
+        #expect(f.claude == .proposals(proposals: 1, questions: 0))
+        await waitUntil { f.rounds.ownRuns[f.pr] == nil }
+        try f.github(head: f.head, jobs: [CIJob(id: 104, run: 9003, name: "test")])
+        let round = try f.pollNow()
+        await f.typedTurnWorks(sends: 1)
+        try f.fix("line eleven fixed again")
+        try f.changeApp()
+        try await f.endTurn(result: f.result(paths: [CIFixture.app, CIFixture.file]))
+        await ended(round)
+        let change = try #require(f.heldChange)
+        #expect(change.commit != old.commit && f.held?.outOfDate == false)
+        #expect(f.mark?.fixes == 2 && f.mark?.chain == [f.head])
+        #expect(!(await HeldChanges(git: f.repos.store.git).exists(old, pr: f.pr)))
+        #expect(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr))
+        await f.end()
+    }
+
+    // A poll sends a held fix out of date once the head moves, and the new head gets a round of
+    // its own, in a fresh chain.
+    @Test func aHeldFixGoesOutOfDateWhenTheHeadMoves() async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let next = try await f.userPush()
+        try f.github(head: next, jobs: [CIJob(id: 105, run: 9005, name: "test")])
+        let round = try f.pollNow()
+        #expect(f.held?.outOfDate == true)
+        await f.typedTurnWorks(sends: 1)
+        try await f.endTurn(result: f.result("needs-you"))
+        await ended(round)
+        #expect(f.mark?.chain == [next] && f.mark?.question?.head == next)
+        await f.end()
+    }
+
+    // A fix that moves a test file out of its runner's pattern waits, even with no line changed:
+    // git shows the rename, and the card names the new path.
+    @Test func aRenamedTestWaits() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        let moved = CIFixture.file + ".skip"
+        try FileManager.default.moveItem(
+            atPath: f.worktree + "/" + CIFixture.file, toPath: f.worktree + "/" + moved)
+        try await f.endTurn(result: f.result(paths: [CIFixture.file, moved]))
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(
+            f.held?.line == "Pending review - removes or skips tests in tests/a.test.ts.skip")
+        #expect(f.heldChange?.paths == [CIFixture.file, moved] && f.mark?.fixes == 1)
+        await f.end()
+    }
+
+    // A fix that adds a file git calls binary waits, even in a test folder, since no line check
+    // can see what it changes.
+    @Test func aBinaryTestFileWaits() async throws {
+        let f = try await CIFixture()
+        let round = try f.pollNow()
+        await f.sessionWorks()
+        try f.fix()
+        let data = "tests/fixtures/data.bin"
+        try FileManager.default.createDirectory(
+            atPath: f.worktree + "/tests/fixtures", withIntermediateDirectories: true)
+        try Data([0x00, 0x01, 0x02, 0xFF]).write(to: URL(filePath: f.worktree + "/" + data))
+        try await f.endTurn(result: f.result(paths: [CIFixture.file, data]))
+        await ended(round)
+        #expect(try await f.branch() == f.head)
+        #expect(
+            f.held?.line == "Pending review - changes tests/fixtures/data.bin and 1 more file")
+        await f.end()
+    }
+
+    // A quit between the held ref and the save that adds its question leaves the round running,
+    // with the fix commit in the worktree and under its ref. After the restart the round finds
+    // that commit again and holds it once: one question, one fix in the chain and one ref.
+    @Test func aFixHeldJustBeforeAQuitIsHeldOnceAfterTheRestart() async throws {
+        let f = try await CIFixture()
+        _ = try f.pollNow()
+        await f.sessionWorks()
+        await f.restart()
+        #expect(f.store.state.prs[f.pr]?.round?.phase == .running)
+        let resumed = try #require(f.rounds.queue.task(of: f.pr))
+        // What the round did before the quit: the fix commit on the head, and its held ref.
+        try f.fix()
+        try f.changeApp()
+        let paths = [CIFixture.app, CIFixture.file]
+        let git = f.repos.store.git
+        let fix = try await FixCommit.make(
+            paths: paths, message: "fix: correct line eleven", head: f.head, pr: f.pr, git: git)
+        let plan = HeldPlan(owner: CIHold.item, message: "fix: correct line eleven", paths: paths)
+        _ = try await HeldChanges(git: git).hold(fix, plan, head: f.head, pr: f.pr)
+        try await f.endTurn(result: f.result(paths: paths))
+        await ended(resumed)
+        let change = try #require(f.heldChange)
+        #expect(change.commit == fix && change.base == f.head)
+        let state = try #require(f.store.state.prs[f.pr])
+        #expect(state.round == nil && state.ci?.fixes == 1 && state.heldCommits == [fix])
+        #expect(await HeldChanges(git: git).exists(change, pr: f.pr))
+        #expect(try await f.branch() == f.head && f.notices.values == [.ciFixHeld(f.pr)])
+        #expect(await f.worktreeHead() == f.head)
+        await f.end()
+    }
+
+    // Ask for changes sends the held fix back as the answer to a CI question about its head: the
+    // fix and its ref go, one round reads the notes with one more fix allowed, and its new fix
+    // goes through the rule again, here a test-only fix that's pushed.
+    @Test func askForChangesSendsTheFixBackToACIRound() async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        #expect(await f.rounds.rework(f.pr, item: CIHold.item, notes: "Fix only the test."))
+        #expect(f.held == nil && f.mark?.question?.answer == "Fix only the test.")
+        #expect(!(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr)))
+        let round = try #require(f.rounds.queue.task(of: f.pr))
+        await f.typedTurnWorks(sends: 1)
+        let answer = try #require(f.inputFile()["answer"]?.object)
+        #expect(answer["answer"] == "Fix only the test.")
+        #expect(answer["question"]?.string?.hasSuffix("The test expects line eleven.") == true)
+        #expect(try f.inputFile()["allowed"] == ["fix", "retry"])
+        try f.fix()
+        try await f.endTurn(result: f.result())
+        await ended(round)
+        let pushed = try await f.branch()
+        #expect(pushed != f.head && f.held == nil)
+        #expect(f.mark?.chain == [f.head, pushed] && f.mark?.fixes == 2)
+        #expect(f.mark?.question == nil)
+        await f.end()
+    }
+
+    // I'll handle it on a held fix drops it and its ref, and marks the head as the user's, so no
+    // round starts on it, even for other failed jobs. A text answer can't go to it.
+    @Test func handleMyselfOnAHeldFixStopsTheRoundsOnThatHead() async throws {
+        let f = try await CIFixture()
+        try await f.heldRound()
+        let change = try #require(f.heldChange)
+        #expect(await f.rounds.answerQuestions(f.pr, [CIHold.item: .text("Push it.")]) == false)
+        #expect(await f.rounds.answerQuestions(f.pr, [CIHold.item: .handleMyself]))
+        #expect(f.held == nil && f.mark?.userHandles == f.head)
+        #expect(f.store.state.prs[f.pr]?.handled[CIHold.item] == nil)
+        #expect(!(await HeldChanges(git: f.repos.store.git).exists(change, pr: f.pr)))
+        try f.github(head: f.head, jobs: [CIJob(id: 104, run: 9003, name: "test")])
+        f.rounds.afterPoll(f.poll)
+        #expect(f.rounds.queue.task(of: f.pr) == nil && f.bgRuns.count == 1)
         await f.end()
     }
 }

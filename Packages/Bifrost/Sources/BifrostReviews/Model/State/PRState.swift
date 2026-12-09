@@ -481,11 +481,20 @@ package struct PRState: Sendable, Equatable, StoredValue {
 
     // The proposals that an applying outbox sent (OutboxRules.applied) leave the questions, so no
     // later Apply posts them a second time. One whose answer may have gone keeps its card with the
-    // outbox's start (Question.sentFrom), so its next Apply looks on GitHub before it posts. Any
-    // other outbox changes nothing.
+    // outbox's start (Question.sentFrom), so its next Apply looks on GitHub before it posts. A
+    // held CI fix that went adds the commit the branch now has to the CI chain it was made in, so
+    // it keeps counting in that chain's budget, as a fix a round pushes does. Any other outbox
+    // changes nothing.
     package mutating func dropApplied(_ outbox: Outbox) {
         guard outbox.applying else { return }
-        for item in OutboxRules.applied(outbox) { questions[item] = nil }
+        let applied = OutboxRules.applied(outbox)
+        if applied.contains(CIHold.item), let pushed = OutboxRules.pushedHead(outbox),
+            var mark = ci, mark.chain.contains(outbox.headSHA), !mark.chain.contains(pushed)
+        {
+            mark.chain.append(pushed)
+            ci = mark
+        }
+        for item in applied { questions[item] = nil }
         for item in OutboxRules.maybeSent(outbox) {
             guard let question = questions[item] else { continue }
             questions[item]?.sentFrom = min(question.sentFrom ?? outbox.startedAt, outbox.startedAt)

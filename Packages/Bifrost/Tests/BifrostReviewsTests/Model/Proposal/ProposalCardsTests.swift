@@ -285,6 +285,96 @@ struct ProposalCardsTests {
         #expect(reply.after == "Apply posts this reply and resolves the thread.")
     }
 
+    // A held CI fix is a change card about the checks: its place is the failed checks of its
+    // head, its line says why Bifrost held it, and what Apply does and why it went out of date say
+    // so without a thread. Out of date, it only offers I'll handle it, since there's nothing left
+    // for a round to redo, and a patch git can't hand over gives it the same text.
+    @Test func aHeldCIFixHasItsOwnTexts() throws {
+        let held = HeldChange(
+            owner: CIHold.item, commit: try ReviewData.commit(ReviewData.oldHex),
+            base: try ReviewData.commit(), message: "fix: the limit", paths: ["src/limit.ts"],
+            stat: DiffStat(files: 1, added: 5, removed: 2))
+        var question = CIHold.question(
+            held, why: .notTestsOnly(first: "src/limit.ts", others: 2),
+            summary: "The test expects the new limit.", at: Rows.at(-5))
+        let card = ProposalCards.card(
+            CIHold.item, question, board: Self.board, lacksWorkflowScope: false)
+        #expect(card.tag == .code && card.isCI && card.author == nil && card.quote == nil)
+        #expect(card.place == ProposalTexts.ciPlace(held.base))
+        #expect(card.summary == "The test expects the new limit.")
+        #expect(
+            card.line
+                == "Changes ready - 1 file, +5 \u{2212}2. Pending review - changes src/limit.ts "
+                + "and 2 more files")
+        #expect(card.after == "Apply pushes this fix.")
+        #expect(card.actions == [.apply, .askForChanges, .handleMyself])
+        #expect(card.fold == ProposalTexts.changeFold && card.phase == .ready)
+        #expect(
+            ProposalCards.showing(card, patch: .missing, shows: true).phase
+                == .outOfDate(ProposalTexts.ciOutOfDate))
+        question.outOfDate = true
+        let old = ProposalCards.card(
+            CIHold.item, question, board: Self.board, lacksWorkflowScope: false)
+        #expect(
+            old.phase
+                == .outOfDate(
+                    "The checks have changed since this fix was made, so it might be outdated."))
+        #expect(old.actions == [.handleMyself])
+        let comment = ProposalCards.card(
+            try ReviewData.node("PRRT_1"), question, board: Self.board, lacksWorkflowScope: false)
+        #expect(comment.after == ProposalTexts.afterChange && !comment.isCI)
+        #expect(comment.phase == .outOfDate(ProposalTexts.outOfDate))
+    }
+
+    // The intro counts a held CI fix the way Apply all does, as one more card that needs the
+    // user, and names comments and CI fixes apart once both are there, with the plurals right.
+    // With only CI cards the panel keeps the CI intro.
+    @Test func theIntroCountsAHeldCIFixLikeApplyAll() throws {
+        let held = HeldChange(
+            owner: CIHold.item, commit: try ReviewData.commit(ReviewData.baseHex),
+            base: try ReviewData.commit(), message: "fix: the limit", paths: ["src/limit.ts"],
+            stat: DiffStat(files: 1, added: 1, removed: 1))
+        var state = try Self.one(.change(try Self.held()))
+        state.questions[CIHold.item] = CIHold.question(
+            held, why: .changesBehaviour, summary: "The test expects 20.", at: Rows.at(-5))
+        let cards = Self.cards(state, ci: try Self.ci())
+        #expect(cards.count == 3)
+        #expect(ProposalCards.intro(cards) == "1 comment and 1 CI fix need you.")
+        #expect(
+            ProposalTexts.intro(comments: 2, ciFixes: 1) == "2 comments and 1 CI fix need you.")
+        #expect(
+            ProposalTexts.intro(comments: 1, ciFixes: 2) == "1 comment and 2 CI fixes need you.")
+        var alone = PRState()
+        alone.questions[CIHold.item] = state.questions[CIHold.item]
+        #expect(ProposalCards.intro(Self.cards(alone, ci: try Self.ci())) == nil)
+    }
+
+    // The line of a held CI fix for each reason, with a path cut to its end.
+    @Test func theLineSaysWhyACIFixWaits() throws {
+        #expect(
+            ProposalTexts.ciHeld(.notTestsOnly(first: "package.json", others: 0))
+                == "Pending review - changes package.json")
+        #expect(
+            ProposalTexts.ciHeld(.notTestsOnly(first: "src/a.ts", others: 1))
+                == "Pending review - changes src/a.ts and 1 more file")
+        #expect(
+            ProposalTexts.ciHeld(.changesBehaviour)
+                == "Pending review - marked as a behaviour change")
+        #expect(
+            ProposalTexts.ciHeld(.unchecked)
+                == "Pending review - Bifrost couldn't read the whole change")
+        #expect(
+            ProposalTexts.ciHeld(.weakensTests("tests/a.test.ts"))
+                == "Pending review - removes or skips tests in tests/a.test.ts")
+        let long = String(repeating: "x", count: 150) + "/a.test.ts"
+        #expect(
+            ProposalTexts.ciHeld(.weakensTests("tests/\n" + long))
+                == "Pending review - removes or skips tests in \u{2026}"
+                + String(long.suffix(ProposalTexts.ciPathLength)))
+        let commit = try ReviewData.commit()
+        #expect(ProposalTexts.pushedFix(commit) == "Pushed \(commit.short).")
+    }
+
     // No text of a card, in any kind or state, names the provider.
     @Test func theCardsNameNoProvider() throws {
         var failed = Self.ticket
@@ -337,8 +427,16 @@ struct ProposalCardsTests {
             ProposalTexts.heldNotKept(ProposalTexts.eventLogDetails),
             ProposalTexts.heldNotKeptEvent(try ReviewData.pr(), "git failed."),
             ProposalTexts.showChange(DiffStat(files: 7, added: 56, removed: 56)),
-            ProposalTexts.showFile, ProposalTexts.showFullLine,
+            ProposalTexts.showFile, ProposalTexts.showFullLine, ProposalTexts.afterCIFix,
+            ProposalTexts.applyAndPush, ProposalTexts.intro(comments: 2, ciFixes: 2),
+            ProposalTexts.ciOutOfDate, ProposalTexts.pushedFix(try ReviewData.commit()),
         ]
+        let reasons: [CIHoldReason] = [
+            .notTestsOnly(first: "src/a.ts", others: 0), .notTestsOnly(first: "a", others: 1),
+            .notTestsOnly(first: "a", others: 3), .changesBehaviour, .unchecked,
+            .weakensTests("tests/a.test.ts"),
+        ]
+        texts += reasons.map(ProposalTexts.ciHeld)
         for text in texts {
             #expect(!text.localizedCaseInsensitiveContains("claude"), "\(text)")
         }

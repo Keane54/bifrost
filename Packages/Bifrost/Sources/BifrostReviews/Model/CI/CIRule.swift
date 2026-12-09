@@ -111,7 +111,8 @@ package enum CIRule {
     // - The user does not fix the CI of this head (CIMark.userHandles).
     // - The failure is not the one that the last round took: the same head and the same failed
     //   job IDs never start a second round.
-    // - No CI question waits for an answer on this head.
+    // - No CI question waits for an answer on this head, and no CI fix that Bifrost held for the
+    //   user waits on it, unless that fix has gone out of date (CIHold.blocks).
     // - No round runs, no writes wait (an outbox, also an own outbox), and the work of the user
     //   does not wait (PRState.waiting). A CI round moves the worktree, so it must not start over
     //   that work.
@@ -133,6 +134,7 @@ package enum CIRule {
         let mark = prState.ci
         if mark?.userHandles == head { return false }
         if let mark, mark.handledHead == head, mark.handled == pr.checks.jobKey { return false }
+        if CIHold.blocks(prState, head: head) { return false }
         return visibleQuestion(pr, mark, allowed: true) == nil
     }
 }

@@ -5,7 +5,8 @@
 //   the store dropped its question. An Apply that didn't go says why on the card and leaves its
 //   buttons, and a card whose proposal left the store before its Apply could go stays to say so.
 // - Ask for changes and Redo it go back to the session in a rework round (ReviewRounds.rework),
-//   except Redo it on a ticket edit, which only has the ticket read again (redoTicket). A pick,
+//   except Redo it on a ticket edit, which only has the ticket read again (redoTicket), and Ask
+//   for changes on a held CI fix, which goes to a CI round as the answer to a CI question. A pick,
 //   Something else and a question card's answer go through answerQuestions, and the CI card's
 //   through answerCI. The card then says it's on its way while the store holds the answer, until
 //   the round gives a new proposal or settles the item.
@@ -316,7 +317,11 @@ package final class ProposalsFlow {
             else { return }
             let sharers = sharers(of: item)
             guard await links.rework(item, text) else { return }
-            settleReworking(card, sharers)
+            if item == CIHold.item {
+                settleCIRework(card)
+            } else {
+                settleReworking(card, sharers)
+            }
             return
         }
         settle(card, phase, ci: answered)
@@ -336,7 +341,7 @@ package final class ProposalsFlow {
 
     // Redo it on a card that's out of date. A held change or reply goes back to the session; a
     // ticket edit only has its field read again, so its card shows the edit made to the new text
-    // once the board answers.
+    // once the board answers. A held CI fix never offers it (ProposalCard.actions).
     package func redo(_ id: CardID) async {
         guard !busy.contains(id), let item = id.item, let card = card(id),
             card.actions.contains(.redo)
@@ -444,7 +449,11 @@ package final class ProposalsFlow {
         switch end {
         case .done(let pushed):
             switch question.ask {
-            case .change(let held): phase = .done(ProposalTexts.pushed(pushed ?? held.commit))
+            case .change(let held):
+                let commit = pushed ?? held.commit
+                phase = .done(
+                    card.id == .item(CIHold.item)
+                        ? ProposalTexts.pushedFix(commit) : ProposalTexts.pushed(commit))
             case .ticket(let edit): phase = .done(ProposalTexts.updated(edit.key))
             case .reply, .question, .choices: phase = .done(ProposalTexts.replied)
             }
@@ -498,6 +507,16 @@ package final class ProposalsFlow {
         for sharer in sharers where sharer.id.item.flatMap({ questions[$0]?.answer }) != nil {
             settle(sharer, .reworking, ci: nil)
         }
+    }
+
+    // A held CI fix went back with Ask for changes as the answer to a CI question about it
+    // (ReviewRounds.reworkCI), so its card says it's reworking for as long as the store holds that
+    // answered question, the way the CI card does after Send. Its box closes.
+    private func settleCIRework(_ card: ProposalCard) {
+        let asked = store.state.prs[pr]?.ci?.question
+        marks[.ci] = Mark(
+            phase: .reworking, card: settled(card, .reworking), question: nil, ci: asked)
+        closeBox(card.id)
     }
 
     // The other open cards that hold the item's held change, out of date ones included, which a

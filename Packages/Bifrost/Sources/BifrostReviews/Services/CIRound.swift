@@ -32,8 +32,12 @@
 //    write that GitHub may have made never goes again.
 // 9. fix: the work of a person stops the fix (an own request file, or a change that no round
 //    made), then the commit of the fix (RoundWrites.commit, with its checks of the listed paths),
-//    a fresh read and the gate again, one save of the fix (posting), the gate again, and the push
-//    (RoundWrites.push: Pusher with BranchMoved.stop, or SignedPusher, never force).
+//    a fresh read and the gate again, and the rule that holds a fix for the user (CIFixRule) on
+//    the paths and the patch git gives for the commit. A fix that goes has one save of the fix
+//    (posting), the gate again, and the push (RoundWrites.push: Pusher with BranchMoved.stop, or
+//    SignedPusher, never force). A fix the rule holds goes under a held ref, and one save adds
+//    its question (CIHold), counts it and ends the round, before the worktree goes back to the
+//    head.
 // From step 5 on, each failure resets the worktree to the head while nobody uses the session, and
 // only when the worktree has no change that no round made (RepoStore.resetIfKnown). A round whose
 // session ran when Bifrost started goes on at step 6 (resume), and a posting fix pushes again
@@ -77,6 +81,8 @@ final class CIRound {
         case retried
         // Claude asks the user, with the text of the question.
         case asked(String)
+        // The fix waits for the user as a held change. The round saved it and ended itself.
+        case held
         // The chain has no fix and no re-run left. The round had no session.
         case limits
     }
@@ -455,8 +461,9 @@ final class CIRound {
         case .retry:
             await resetWorktree(to: turn.head)
             return try await retry(turn)
-        case .fix(let plan, _):
-            return try await fix(plan, turn: turn)
+        case .fix(let plan, _, let changesBehaviour):
+            return try await fix(
+                plan, changesBehaviour: changesBehaviour, summary: outcome.reason, turn: turn)
         }
     }
 
@@ -549,9 +556,11 @@ final class CIRound {
         return .retried
     }
 
-    // Step 9: the checks of the work of a person, the commit, a fresh read and the gate, one save
-    // of the fix, then the push.
-    private func fix(_ plan: CommitPlan, turn: Turn) async throws(Stop) -> Ended {
+    // Step 9: the checks of the work of a person, the commit, a fresh read and the gate, the rule
+    // that holds a fix, then one save of the fix and the push, or the hold.
+    private func fix(
+        _ plan: CommitPlan, changesBehaviour: Bool, summary: String, turn: Turn
+    ) async throws(Stop) -> Ended {
         let head = turn.head
         switch await shared.personWork() {
         case .none:
@@ -602,6 +611,12 @@ final class CIRound {
             await resetWorktree(to: head)
             throw .quiet
         }
+        let (choice, paths) = try await route(fix, head: head, changesBehaviour: changesBehaviour)
+        if case .hold(let why) = choice {
+            let message = parts.writes.commitMessage(plan.message)
+            let plan = HeldPlan(owner: CIHold.item, message: message, paths: paths)
+            return try await hold(fix, plan, why: why, summary: summary, head: head)
+        }
         let pr = pr
         let saved = await store.update { state in
             guard var prState = state.prs[pr], var round = prState.round, round.kind == .ci,
@@ -620,6 +635,84 @@ final class CIRound {
             throw .failed(.session(.notSaved))
         }
         return try await push(fix, head: head, paths: plan.paths, read: read)
+    }
+
+    // Whether the fix goes or waits (CIFixRule), from the paths that the commit changes against
+    // the head and their patch, as git gives them in the clone, never from the result. A patch git
+    // can't hand over is nil, so a test-only fix waits. git failing to list the paths stops the
+    // fix, and the worktree goes back to the head.
+    private func route(_ fix: CommitID, head: CommitID, changesBehaviour: Bool)
+        async throws(Stop) -> (CIFixRoute, [String])
+    {
+        let listed = await repos.git.run(.changedPaths(head, fix), in: .clone(pr.repo))
+        guard listed.succeeded else {
+            try checkHalt()
+            await resetWorktree(to: head)
+            throw .failed(.commit(.git(RepoStore.reason(listed))))
+        }
+        let paths = listed.stdout.split(separator: "\0").map(String.init)
+        var patch: String?
+        if !paths.isEmpty {
+            let diff = await repos.git.run(.pathDiff(head, fix, paths), in: .clone(pr.repo))
+            if diff.end != .overflow && diff.succeeded { patch = diff.stdout }
+        }
+        try checkHalt()
+        let choice = CIFixRule.route(
+            paths: paths, patch: patch, changesBehaviour: changesBehaviour)
+        return (choice, paths)
+    }
+
+    // A fix that waits for the user: its commit goes under a held ref, and one save adds its
+    // question to the PR, counts it as a fix of the chain, drops a CI question the round answered,
+    // clears an old reason to wait (the round proved the copy clean) and ends the round, so a
+    // quit after the save never holds or counts the fix twice, and a quit before it finds the
+    // commit again. Then the worktree goes back to the head, and the ref of a held fix it
+    // replaced goes. A fix Bifrost couldn't hold stops as a commit that didn't go.
+    private func hold(
+        _ fix: CommitID, _ plan: HeldPlan, why: CIHoldReason, summary: String, head: CommitID
+    ) async throws(Stop) -> Ended {
+        let keeper = HeldChanges(git: repos.git)
+        let held: HeldChange
+        do throws(HeldFailure) {
+            held = try await keeper.hold(fix, plan, head: head, pr: pr)
+        } catch {
+            try checkHalt()
+            await resetWorktree(to: head)
+            switch error {
+            case .refused(let refusal): throw .failed(.commit(.refused(refusal)))
+            case .git(let line): throw .failed(.commit(.git(line)))
+            }
+        }
+        let pr = pr
+        let question = CIHold.question(held, why: why, summary: summary, at: parts.now())
+        var replaced: CommitID?
+        var done = false
+        await store.update { state in
+            guard var prState = state.prs[pr], prState.round?.kind == .ci, var ci = prState.ci
+            else { return }
+            if let old = CIHold.waiting(in: prState)?.change.commit, old != held.commit {
+                replaced = old
+            }
+            ci.fixes += 1
+            if ci.question?.answer != nil { ci.question = nil }
+            prState.ci = ci
+            prState.questions[CIHold.item] = question
+            prState.waiting = nil
+            prState.round = nil
+            state.prs[pr] = prState
+            done = true
+        }
+        hooks.changed()
+        guard done else {
+            await resetWorktree(to: head)
+            if store.state.prs[pr]?.heldCommits.contains(held.commit) != true {
+                await keeper.drop([held.commit], of: pr)
+            }
+            throw .failed(.session(.notSaved))
+        }
+        await resetWorktree(to: head)
+        if let replaced { await keeper.drop([replaced], of: pr) }
+        return .held
     }
 
     // The push of the fix to the head branch of the fresh read, with the gate checked again just

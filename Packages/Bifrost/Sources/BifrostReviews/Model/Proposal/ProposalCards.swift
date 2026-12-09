@@ -141,7 +141,9 @@ package struct ProposalCard: Identifiable, Equatable {
         let all: [CardAction]
         switch phase {
         case .applying, .done, .reworking, .working, .gone: return []
-        case .outOfDate: all = [.redo, .handleMyself]
+        // A held CI fix goes out of date when its head moves or its checks pass, which leaves a
+        // round nothing to redo, so it only offers I'll handle it.
+        case .outOfDate: all = isCI ? [.handleMyself] : [.redo, .handleMyself]
         case .ready, .noWorkflowScope, .blocked:
             switch tag {
             case .choice: all = [.pick, .somethingElse, .handleMyself]
@@ -175,6 +177,10 @@ package struct ProposalCard: Identifiable, Equatable {
         case .question?, .choices?, nil: nil
         }
     }
+
+    // True for the card of the question about failed CI or of a held CI fix, which are about the
+    // checks rather than a comment.
+    package var isCI: Bool { id == .ci || id == .item(CIHold.item) }
 
     // The title of the closed fold of the reviewer's comment.
     package var commentFold: String? {
@@ -219,12 +225,15 @@ package enum ProposalCards {
             case .unrelatedTicket: card.line = ProposalTexts.unrelatedTicket
             }
         case .change(let held):
+            // A held CI fix has no thread, so its texts say what Apply does and why it went out
+            // of date without one.
+            let ci = id == CIHold.item
             card.tag = held.touchesWorkflow ? .workflow : .code
             card.line = ProposalTexts.changesReady(held.stat, question.line)
-            card.after = ProposalTexts.afterChange
+            card.after = ci ? ProposalTexts.afterCIFix : ProposalTexts.afterChange
             card.canAskForChanges = true
             if question.outOfDate {
-                card.phase = .outOfDate(ProposalTexts.outOfDate)
+                card.phase = .outOfDate(ci ? ProposalTexts.ciOutOfDate : ProposalTexts.outOfDate)
             } else {
                 // Without the workflow scope the card says what to run, and Apply stays on, since
                 // Apply reads the scopes again before it gives up (ProposalApply).
@@ -298,8 +307,8 @@ package enum ProposalCards {
     // once the patch can show, since the user has to see what goes, but size never stops it: the
     // card shows a large one collapsed (HeldDiff). A patch past git's output limit or one that
     // HeldPatch.files can't read turns it off with the reason, and one git can't hand over any
-    // more (the held commit is gone) sends the card out of date. A card that's already out of
-    // date stays so, and a missing scope keeps its own reason.
+    // more (the held commit is gone) sends the card out of date, with a held CI fix's own text. A
+    // card that's already out of date stays so, and a missing scope keeps its own reason.
     package static func showing(_ card: ProposalCard, patch: PatchRead?, shows: Bool)
         -> ProposalCard
     {
@@ -310,7 +319,8 @@ package enum ProposalCards {
         case nil:
             card.canApply = false
         case .missing?:
-            card.phase = .outOfDate(ProposalTexts.outOfDate)
+            card.phase = .outOfDate(
+                card.isCI ? ProposalTexts.ciOutOfDate : ProposalTexts.outOfDate)
             card.canApply = false
         case .overflow?:
             if card.phase == .ready { card.phase = .blocked(ProposalTexts.tooLargeToRead) }
@@ -330,18 +340,22 @@ package enum ProposalCards {
         cards.allSatisfy { $0.ask?.isProposal == true }
     }
 
-    // The intro counts the comment cards that still need the user (not the CI card, a card whose
-    // Apply went or one whose proposal has gone). nil with none, so a panel with only the CI card
-    // keeps the CI intro.
+    // The intro counts the cards that still need the user the way Apply all counts them: the
+    // comment cards and a held CI fix, but not the CI card, a card whose Apply went or one whose
+    // proposal has gone. With both kinds it names each, and with no comment card it's nil, so a
+    // panel with only CI cards keeps the CI intro.
     package static func intro(_ cards: [ProposalCard]) -> String? {
-        let comments = cards.filter { card in
+        let open = cards.filter { card in
             if card.id == .ci || card.phase == .gone { return false }
             if case .done = card.phase { return false }
             return true
         }
-        guard !comments.isEmpty else { return nil }
-        let ready = comments.allSatisfy { $0.ask?.allReady == true }
-        return ProposalTexts.intro(comments: comments.count, allProposals: ready)
+        let fixes = open.count(where: \.isCI)
+        let comments = open.count - fixes
+        guard comments > 0 else { return nil }
+        if fixes > 0 { return ProposalTexts.intro(comments: comments, ciFixes: fixes) }
+        let ready = open.allSatisfy { $0.ask?.allReady == true }
+        return ProposalTexts.intro(comments: comments, allProposals: ready)
     }
 
     // The name the card gives the comment's author: GitHub's Copilot login reads as "Copilot".

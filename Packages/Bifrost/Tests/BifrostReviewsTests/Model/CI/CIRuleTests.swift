@@ -256,6 +256,27 @@ struct CIRuleTests {
         #expect(inputs.startsRound)
     }
 
+    // A fix that Bifrost held for the user waits on its head, so no round starts there until the
+    // user deals with it. One that's gone out of date doesn't wait, so a new failure gets a
+    // round, and neither does a held fix on another head.
+    @Test func aHeldFixWaitsOnItsHead() throws {
+        var inputs = try RuleInputs()
+        let change = HeldChange(
+            owner: CIHold.item, commit: try R.commit("f"), base: try R.commit("a"),
+            message: "fix: use the new limit", paths: ["src/limit.ts"],
+            stat: DiffStat(files: 1, added: 1, removed: 1))
+        inputs.prState.questions[CIHold.item] = CIHold.question(
+            change, why: .changesBehaviour, summary: "The test expects 20.", at: R.at(-5))
+        #expect(!inputs.startsRound)
+        inputs.prState.questions[CIHold.item]?.outOfDate = true
+        #expect(inputs.startsRound)
+        inputs.prState.questions[CIHold.item]?.outOfDate = false
+        var other = change
+        other.base = try R.commit("e")
+        inputs.prState.questions[CIHold.item]?.ask = .change(other)
+        #expect(inputs.startsRound)
+    }
+
     // Each gate of the consent, of the repository and of the state of the PR stops the rule.
     @Test(arguments: CIGateCase.all)
     func theGateAndTheStateStopTheRule(_ gate: CIGateCase) throws {

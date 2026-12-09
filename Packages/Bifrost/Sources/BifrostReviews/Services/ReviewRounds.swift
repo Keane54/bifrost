@@ -341,6 +341,7 @@ package final class ReviewRounds {
         checkApplies(poll)
         queueNewWork(poll)
         queueConflicts(poll)
+        markStaleCIFixes(poll)
         queueCIWork(poll)
         // A round that starts now lets a waiting own request go first itself.
         checkOwnRequests(poll)

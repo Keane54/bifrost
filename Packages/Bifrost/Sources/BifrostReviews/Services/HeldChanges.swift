@@ -68,6 +68,15 @@ package struct HeldChanges: Sendable {
         return results
     }
 
+    // A commit made on the head elsewhere, a CI round's fix, kept as a held change of the plan:
+    // checked with the held rule, with the stat of its diff and under its own ref, as snapshot
+    // keeps a change it made.
+    @concurrent package func hold(_ commit: CommitID, _ plan: HeldPlan, head: CommitID, pr: PRKey)
+        async throws(HeldFailure) -> HeldChange
+    {
+        try await keep(commit, plan, head: head, pr: pr)
+    }
+
     // The held change made again on the head with git's merge, from its own base. It's the same
     // only when it touches the same paths and HeldPatch.same holds for the two patches, and only
     // then does a ref keep the new commit. A conflict, a patch too large to compare and a commit

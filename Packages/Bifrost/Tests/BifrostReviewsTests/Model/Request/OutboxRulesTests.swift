@@ -272,6 +272,23 @@ struct OutboxRulesTests {
             again.posts.map(\.state) == [.done, .todo, .todo, .todo, .sending, .todo])
     }
 
+    // An Apply of a held CI fix alone has the commit and the push and nothing else: it answers no
+    // comment, so it asks nobody for a new review, as the round's own push wouldn't.
+    @Test func anApplyOfAHeldCIFixAsksForNoReview() throws {
+        let (head, held) = (try ReviewData.commit(), try ReviewData.commit(ReviewData.oldHex))
+        let change = HeldChange(
+            owner: CIHold.item, commit: held, base: head, message: "fix: the limit",
+            paths: ["src/limit.ts"], stat: DiffStat(files: 1, added: 1, removed: 1))
+        let outbox = OutboxRules.planApply(
+            items: [CIHold.item], change: change, reply: nil, full: try Self.full(head),
+            seen: [CIHold.item: Rows.at(-5)], startedAt: Rows.now, signed: false)
+        #expect(outbox.posts.map(\.id) == ["commit", "push"] && outbox.headSHA == head)
+        #expect(OutboxRules.applied(outbox).isEmpty)
+        var pushed = outbox
+        pushed.posts[1].state = .done
+        #expect(OutboxRules.applied(pushed) == [CIHold.item])
+    }
+
     // An applying outbox that drops holds no item. An item whose writes all went is handled, an
     // item whose reply went loses its proposal so it's never posted twice, an item whose reply
     // may have gone (sending) keeps it with the outbox's start so the next Apply looks for the

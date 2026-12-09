@@ -11,8 +11,10 @@ import Foundation
 // What Claude decided for the failed jobs of a round.
 package enum CIDecision: Sendable, Equatable {
     // Claude fixed a fault in the code in the worktree: the commit of the fix and the result of
-    // the checks that the session ran. The checks never failed.
-    case fix(CommitPlan, ChecksState)
+    // the checks that the session ran, which never failed. changesBehaviour is the session's own
+    // word that the fix changes behaviour, true when the result leaves it out, which holds even a
+    // test-only fix for the user (CIFixRule).
+    case fix(CommitPlan, ChecksState, changesBehaviour: Bool)
     // The failure is flaky or comes from the infrastructure: Bifrost re-runs the failed jobs.
     case retry
     // A question for the user, for the Proposals panel.
@@ -39,8 +41,9 @@ package enum CIResult {
 
     // The fields that each file has, in the order of the checks.
     private static let needed = ["version", "pr", "headSha", "round", "outcome", "reason"]
-    // Also the fields of the outcomes: commit and checks for fix, question for needs-you.
-    private static let known = Set(needed + ["commit", "checks", "question"])
+    // Also the fields of the outcomes: commit, checks and changesBehaviour for fix, question for
+    // needs-you.
+    private static let known = Set(needed + ["commit", "checks", "changesBehaviour", "question"])
 
     // Check the bytes of the file against the input of the round: the PR, the head, the token and
     // the allowed outcomes. changed holds the paths that changed in the worktree; with nil (the
@@ -105,15 +108,25 @@ package enum CIResult {
             guard let checks, checks != .failed else {
                 throw ResultRefusal("the checks field of a fix is not passed, blocked or none")
             }
+            // A fix that says nothing about its behaviour counts as one that changes it, so it's
+            // held rather than lost, since the flag can only ever hold a fix.
+            let changes: Bool
+            switch fields["changesBehaviour"] {
+            case nil, .null?: changes = true
+            case .bool(let value)?: changes = value
+            default:
+                throw ResultRefusal("the changesBehaviour field of a fix is not true or false")
+            }
             if has("question") { throw ResultRefusal("a fix result has a question field") }
-            return CIOutcome(decision: .fix(plan, checks), reason: why)
+            return CIOutcome(
+                decision: .fix(plan, checks, changesBehaviour: changes), reason: why)
         case .retry:
-            if let other = ["commit", "checks", "question"].first(where: has) {
+            if let other = ["commit", "checks", "changesBehaviour", "question"].first(where: has) {
                 throw ResultRefusal("a retry result has a \(other) field")
             }
             return CIOutcome(decision: .retry, reason: why)
         case nil:
-            if let other = ["commit", "checks"].first(where: has) {
+            if let other = ["commit", "checks", "changesBehaviour"].first(where: has) {
                 throw ResultRefusal("a needs-you result has a \(other) field")
             }
             return CIOutcome(decision: .needsYou(try question(fields["question"])), reason: why)

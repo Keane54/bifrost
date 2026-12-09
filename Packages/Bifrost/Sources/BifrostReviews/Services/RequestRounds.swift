@@ -294,6 +294,8 @@ extension ReviewRounds {
                 return false
             }
             if case .text(let raw) = answer {
+                // A held CI fix only goes back through Ask for changes or Redo it (reworkCI).
+                guard id != CIHold.item else { return false }
                 let text = raw.trimmed()
                 guard !text.isEmpty, text.utf16.count <= Question.maxAnswer,
                     takesAnswer(id, prState, pr), !resolved.contains(id)
@@ -318,6 +320,17 @@ extension ReviewRounds {
                 guard let question = prState.questions[id] else { continue }
                 switch answer {
                 case .text: prState.questions[id]?.answer = texts[id]
+                case .handleMyself where id == CIHold.item:
+                    // The user takes the failed CI of that head over, as I'll handle it on the CI
+                    // card does, so no CI round starts on it. It's no comment, so nothing is
+                    // handled.
+                    prState.questions[id] = nil
+                    if case .change(let held) = question.ask {
+                        dropped.insert(held.commit)
+                        if prState.ci?.chain.contains(held.base) == true {
+                            prState.ci?.userHandles = held.base
+                        }
+                    }
                 case .handleMyself:
                     prState.keepSentFrom(id, now: time)
                     prState.questions[id] = nil
@@ -368,6 +381,8 @@ extension ReviewRounds {
     // too.
     @discardableResult
     package func rework(_ pr: PRKey, item: NodeID, notes: String?) async -> Bool {
+        // A held CI fix goes to a CI round instead, and only with notes.
+        if item == CIHold.item { return await reworkCI(pr, notes: notes) }
         guard !removing, let prState = store.state.prs[pr],
             let question = prState.questions[item], question.ask.isProposal,
             question.answer == nil

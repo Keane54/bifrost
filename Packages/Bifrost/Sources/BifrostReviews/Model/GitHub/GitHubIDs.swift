@@ -193,6 +193,15 @@ package struct NodeID: Sendable, Hashable, Codable, CustomStringConvertible {
 
     package var description: String { text }
 
+    // The item of a CI fix that Bifrost holds for the user (CIHold), the one question of a PR
+    // that isn't about a GitHub node. A GitHub ID has a type prefix and "_", or is base64, so it's
+    // never a lower-case word with "-" like this one.
+    package static let heldCIFix = NodeID(reserved: "bifrost-ci-fix")
+
+    private init(reserved text: String) {
+        self.text = text
+    }
+
     package init(from decoder: any Decoder) throws {
         let container = try decoder.singleValueContainer()
         guard let id = NodeID(try container.decode(String.self)) else {

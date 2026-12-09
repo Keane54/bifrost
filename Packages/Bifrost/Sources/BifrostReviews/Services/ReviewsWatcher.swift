@@ -56,6 +56,8 @@ package enum ReviewsNotice: Sendable, Equatable {
     // findings of the mark, or says that Claude found nothing to flag.
     case reviewed(PRKey)
     case needsYou(PRKey, questions: Int)
+    // A CI round held its fix for the user (CIHold).
+    case ciFixHeld(PRKey)
     case trustNeeded(RepoName)
 }
 
@@ -465,6 +467,7 @@ package final class ReviewsWatcher {
         case .draftReady: "Your review draft is ready"
         case .reviewed: "Claude suggests you approve"
         case .needsYou: "Comments need you"
+        case .ciFixHeld: "CI fix pending review"
         case .trustNeeded: "Claude needs your trust"
         }
     }
@@ -489,6 +492,8 @@ package final class ReviewsWatcher {
             return questions == 1
                 ? "1 comment on \(pr.text) needs you."
                 : "\(questions) comments on \(pr.text) need you."
+        case .ciFixHeld(let pr):
+            return "A CI fix on \(pr.text) is pending review."
         case .trustNeeded(let repo):
             return "Trust the folder of \(repo) so Claude can start on it."
         }

@@ -153,7 +153,8 @@ struct CIInputTests {
             }
         }
         names += [
-            "headSha", "outcome", "reason", "commit", "checks", "question", "message", "paths",
+            "headSha", "outcome", "reason", "commit", "checks", "changesBehaviour", "question",
+            "message", "paths",
             "fix", "retry", "needs-you", "passed", "blocked", "none", "failed",
         ]
         for name in names {
@@ -187,7 +188,8 @@ struct CIInputTests {
         input.pr = pr
         input.headSHA = head
         let fix = CIResult.check(examples[0], input: input)
-        guard case .success(let outcome) = fix, case .fix(let plan, .passed) = outcome.decision
+        guard case .success(let outcome) = fix,
+            case .fix(let plan, .passed, false) = outcome.decision
         else {
             Issue.record("the fix example is not a good result")
             return

@@ -18,7 +18,7 @@ private func result(_ change: (inout [String: JSONValue]) -> Void = { _ in }) ->
         "round": .string(CIData.token), "outcome": "fix",
         "reason": "The test expects the old limit of 10.",
         "commit": ["message": "fix: use the new limit in the test", "paths": ["src/limit.ts"]],
-        "checks": "passed",
+        "checks": "passed", "changesBehaviour": false,
     ]
     change(&fields)
     return D.json(.object(fields))
@@ -30,6 +30,7 @@ private func retry(_ change: (inout [String: JSONValue]) -> Void = { _ in }) -> 
         $0["outcome"] = "retry"
         $0["commit"] = nil
         $0["checks"] = nil
+        $0["changesBehaviour"] = nil
         change(&$0)
     }
 }
@@ -40,6 +41,7 @@ private func needsYou(_ question: JSONValue?) -> Data {
         $0["outcome"] = "needs-you"
         $0["commit"] = nil
         $0["checks"] = nil
+        $0["changesBehaviour"] = nil
         $0["question"] = question
     }
 }
@@ -70,12 +72,16 @@ struct CIResultTests {
     @Test func aFixNeedsACommitAndChecks() throws {
         let plan = CommitPlan(
             message: "fix: use the new limit in the test", paths: ["src/limit.ts"])
-        #expect(try check(result()) == outcome(.fix(plan, .passed)))
+        #expect(try check(result()) == outcome(.fix(plan, .passed, changesBehaviour: false)))
         #expect(
             try check(result { $0["checks"] = "blocked" }, changed: ["src/limit.ts"])
-                == outcome(.fix(plan, .blocked)))
-        #expect(try check(result { $0["checks"] = "none" }) == outcome(.fix(plan, .none)))
-        #expect(try check(result { $0["question"] = .null }) == outcome(.fix(plan, .passed)))
+                == outcome(.fix(plan, .blocked, changesBehaviour: false)))
+        #expect(
+            try check(result { $0["checks"] = "none" })
+                == outcome(.fix(plan, .none, changesBehaviour: false)))
+        #expect(
+            try check(result { $0["question"] = .null })
+                == outcome(.fix(plan, .passed, changesBehaviour: false)))
         #expect(try check(result { $0["commit"] = nil }) == refusal("a fix result has no commit"))
         #expect(
             try check(result { $0["commit"] = .null }) == refusal("a fix result has no commit"))
@@ -95,6 +101,39 @@ struct CIResultTests {
         #expect(
             try check(result { $0["commit"] = ["message": "fix", "paths": [".git/config"]] })
                 == refusal("path 1 of the commit is in a .git folder"))
+    }
+
+    // A fix says whether it changes behaviour, as true or false, so a session can hold even a
+    // test-only fix. One that leaves it out, or gives null, counts as true, so the fix is held
+    // rather than lost, and any other value refuses the file. A retry or a needs-you can't say it,
+    // though null is fine.
+    @Test func aFixSaysWhetherItChangesBehaviour() throws {
+        let plan = CommitPlan(
+            message: "fix: use the new limit in the test", paths: ["src/limit.ts"])
+        for value: JSONValue? in [true, nil, .null] {
+            #expect(
+                try check(result { $0["changesBehaviour"] = value })
+                    == outcome(.fix(plan, .passed, changesBehaviour: true)),
+                "\(String(describing: value))")
+        }
+        for value: JSONValue? in ["true", 1, 0, "false", ["value": false]] {
+            #expect(
+                try check(result { $0["changesBehaviour"] = value })
+                    == refusal("the changesBehaviour field of a fix is not true or false"),
+                "\(String(describing: value))")
+        }
+        #expect(
+            try check(retry { $0["changesBehaviour"] = false })
+                == refusal("a retry result has a changesBehaviour field"))
+        #expect(try check(retry { $0["changesBehaviour"] = .null }) == outcome(.retry))
+        let asked = result {
+            $0["outcome"] = "needs-you"
+            $0["commit"] = nil
+            $0["checks"] = nil
+            $0["question"] = "Should I raise the limit?"
+            $0["changesBehaviour"] = true
+        }
+        #expect(try check(asked) == refusal("a needs-you result has a changesBehaviour field"))
     }
 
     // A retry re-runs the failed jobs: it has no commit, no checks and no question. Each one can
@@ -214,7 +253,7 @@ struct CIResultTests {
                 == outcome(.fix(
                     CommitPlan(
                         message: "fix: use the new limit in the test", paths: ["src/limit.ts"]),
-                    .passed)))
+                    .passed, changesBehaviour: false)))
         #expect(try check(result { $0["reason"] = 5 }) == refusal("the reason field is not text"))
         #expect(
             try check(result { $0["reason"] = .null }) == refusal("the reason field is not text"))

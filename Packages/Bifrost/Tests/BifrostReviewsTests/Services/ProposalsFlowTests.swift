@@ -86,6 +86,19 @@ private final class ProposalsFixture {
             rework: { [self] item, notes in
                 reworked.append(Rework(item: item, notes: notes))
                 if holdRework { await gate.pass() }
+                // A held CI fix becomes an answered CI question, as ReviewRounds.reworkCI makes it.
+                if item == CIHold.item {
+                    await store.update { [pr] state in
+                        guard let held = CIHold.waiting(in: state.prs[pr]) else { return }
+                        state.prs[pr]?.questions[item] = nil
+                        var ci = state.prs[pr]?.ci ?? CIMark(chain: [held.change.base])
+                        ci.question = CIHold.sentBack(
+                            held.question, change: held.change, answer: notes ?? "",
+                            at: Rows.now)
+                        state.prs[pr]?.ci = ci
+                    }
+                    return true
+                }
                 // As the rounds do, every open card of a shared change gets the answer.
                 await store.update { [pr] state in
                     guard let prState = state.prs[pr] else { return }
@@ -175,6 +188,54 @@ struct ProposalsFlowTests {
         #expect(done.actions.isEmpty && flow.cards.count == 1)
         #expect(ProposalCards.intro(flow.cards) == nil)
         await f.end()
+    }
+
+    // A held CI fix says what went without a thread, and Ask for changes leaves a reworking card
+    // while the CI question it turned the fix into waits with its answer.
+    @Test func aHeldCIFixSaysWhatWentAndKeepsAReworkingCard() async throws {
+        let f = try await ProposalsFixture()
+        let held = HeldChange(
+            owner: CIHold.item, commit: try ReviewData.commit(ReviewData.oldHex),
+            base: try ReviewData.commit(), message: "fix: the limit",
+            paths: [".github/workflows/ci.yml"], stat: DiffStat(files: 1, added: 1, removed: 1))
+        let question = CIHold.question(
+            held, why: .changesBehaviour, summary: "The test expects 20.", at: Rows.at(-5))
+        await f.store.update { [pr = f.pr] state in
+            var prState = PRState()
+            prState.ci = CIMark(chain: [held.base], fixes: 1)
+            prState.questions[CIHold.item] = question
+            state.prs[pr] = prState
+        }
+        let id = CardID.item(CIHold.item)
+        let flow = f.flow()
+        f.patches[held.commit] = .text(ProposalsFixture.patch)
+        await flow.loadPatches()
+        #expect(flow.card(id)?.after == "Apply pushes this fix.")
+        f.ends = [CIHold.item: .done(pushed: try Self.pushed())]
+        await flow.apply(id)
+        #expect(flow.card(id)?.phase == .done("Pushed 4f2a91c."))
+        await f.end()
+
+        let g = try await ProposalsFixture()
+        await g.store.update { [pr = g.pr] state in
+            var prState = PRState()
+            prState.ci = CIMark(chain: [held.base], fixes: 1)
+            prState.questions[CIHold.item] = question
+            state.prs[pr] = prState
+        }
+        let again = g.flow()
+        again.askForChanges(id)
+        again.setDraft(id, "Fix only the test.")
+        await again.send(id)
+        let sent = ProposalsFixture.Rework(item: CIHold.item, notes: "Fix only the test.")
+        #expect(g.reworked == [sent])
+        let card = try #require(again.cards.first)
+        #expect(card.id == id && card.phase == .reworking && again.cards.count == 1)
+        #expect(again.asking.isEmpty && again.draft(id).isEmpty)
+        // The round of the answer takes the question away, and the card goes with it.
+        await g.store.update { [pr = g.pr] state in state.prs[pr]?.ci?.question = nil }
+        #expect(again.cards.isEmpty)
+        await g.end()
     }
 
     // A ticket edit's done card names the ticket, and a held reply's says it replied.

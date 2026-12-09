@@ -569,6 +569,45 @@ struct PRSessionsTests {
         await f.end()
     }
 
+    // A held change keeps the PR's request session from the idle stop until the user acts on it,
+    // and a CI fix Bifrost held is no different from a comment's. The follow has checked the idle
+    // row once it saw the row free, the 10 idle minutes are long gone by then, and a stop it sent
+    // would have run by the end of the commands.
+    @Test(arguments: ["bifrost-ci-fix", "PRRT_1"])
+    func aHeldChangeKeepsTheSessionFromTheIdleStop(_ item: String) async throws {
+        let f = try await SessionsFixture()
+        await f.deps.start()
+        let row = try await f.show(SessionsFixture.entry(.idle))
+        let pr = try ReviewData.pr()
+        let id = try #require(SessionID(SessionsFixture.id))
+        let node = try #require(NodeID(item))
+        let held = HeldChange(
+            owner: node, commit: try ReviewData.commit(ReviewData.oldHex),
+            base: try ReviewData.commit(), message: "fix: the limit", paths: ["src/limit.ts"],
+            stat: DiffStat(files: 1, added: 1, removed: 1))
+        await f.store.update { state in
+            var prState = PRState()
+            prState.requestSession = SessionRef(
+                sessionID: id, name: SessionsFixture.name, shortID: SessionsFixture.shortID)
+            prState.questions[node] = Question(
+                text: "The test expects 20.", ask: .change(held), place: "src/limit.ts",
+                at: Rows.at(-30), seenUntil: Rows.at(-30))
+            state.prs[pr] = prState
+        }
+        let wall = Wall(Date(timeIntervalSince1970: Double(row.lastActivity) / 1000 + 3600))
+        let sessions = PRSessions(
+            store: f.store, registry: f.deps.registry, actions: f.deps.makeActions(),
+            claude: f.deps.claudeRunner(), clock: f.deps.clock, now: { wall.date },
+            testPrefix: true)
+        sessions.start()
+        await waitUntil { sessions.sawFree(row) }
+        await sessions.waitForEnd()
+        #expect(!f.deps.calls.claudeRuns.contains(["stop", "abcdef12"]))
+        #expect(sessions.idleTimerTask == nil)
+        sessions.stop()
+        await f.end()
+    }
+
     // The start runs claude --bg in the folder, marks the row as a PR session, and keeps the
     // session in the state. A trust error gives notTrusted and releases the name.
     @Test func aStartMarksThePRSessionAndKeepsIt() async throws {

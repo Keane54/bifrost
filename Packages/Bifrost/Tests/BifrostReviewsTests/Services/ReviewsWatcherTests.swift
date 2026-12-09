@@ -634,6 +634,10 @@ struct ReviewsWatcherTests {
         #expect(one.body == "1 comment on \(key.text) needs you.")
         harness.watcher.notify(.needsYou(key, questions: 3))
         #expect(harness.notifier.shown.last?.body == "3 comments on \(key.text) need you.")
+        // A CI fix that Bifrost held for the user says so, with the PR the same way.
+        harness.watcher.notify(.ciFixHeld(key))
+        #expect(harness.notifier.shown.last?.title == "CI fix pending review")
+        #expect(harness.notifier.shown.last?.body == "A CI fix on \(key.text) is pending review.")
         await harness.end()
     }
 

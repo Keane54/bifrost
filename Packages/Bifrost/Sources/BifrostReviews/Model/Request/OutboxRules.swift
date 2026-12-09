@@ -88,7 +88,12 @@ package enum OutboxRules {
             }
             posts += writes
         }
-        posts.append(OutboxPost(id: rerequestID, state: .todo, write: .rerequest(logins: nil)))
+        // A held CI fix answers no comment, so it asks nobody for a new review, the same as the
+        // push its CI round would have made.
+        if items.contains(where: { $0 != CIHold.item }) {
+            posts.append(
+                OutboxPost(id: rerequestID, state: .todo, write: .rerequest(logins: nil)))
+        }
         let head = change?.base ?? full.headSHA
         let start = min(startedAt, sent.filter { items.contains($0.key) }.values.min() ?? startedAt)
         return Outbox(

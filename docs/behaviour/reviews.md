@@ -586,7 +586,8 @@ field's whole text now and after the edit, or `prepareFailed` when Bifrost could
 with the board. A held reply keeps its text, and choices keep two to four labels with exactly one
 suggested. For a proposal, the question's text is its summary and `proposal` is the one line that
 says what's ready and why, while `outOfDate` is only there once the PR has moved on and the
-proposal no longer applies as it is.
+proposal no longer applies as it is. A CI fix that Bifrost held for you is one of these questions
+too, a held change under the fixed item `bifrost-ci-fix` rather than a GitHub ID (see "CI").
 
 A plain question has a reason instead: `off-limits` for a comment that asked the session to break
 its rules, and `unrelated-ticket` for a ticket edit whose key isn't one of the PR's. A question
@@ -1007,15 +1008,15 @@ failed jobs of the head and is waiting for the result (Retrying CI), the PR come
 Waiting. A round in the queue shows Cloning while the clone of its repository runs, and Trust
 needed while that clone waits for your trust (see "Clones and trust").
 
-The pending texts count what you haven't answered yet. A held change, a ticket edit, a held reply
-and a set of choices each count as a proposal (`Ask.isProposal`, counted by
+The pending texts count what you haven't answered yet. A held change, a held CI fix, a ticket
+edit, a held reply and a set of choices each count as a proposal (`Ask.isProposal`, counted by
 `ProposalRules.openCounts`), and anything else is a question, including an off-limits comment and
 the question about failed CI while the row shows it. A proposal that's gone out of date still
-counts, since it waits for Redo it, but one you've already sent back, with notes, a pick or an
-answer, drops off the row while its round works on it. The text only names the kinds that are
-there, and the Review button opens the panel of that PR's proposals and questions, just as a click
-on the row does. That's a different action from Review on a To review row, which starts a review
-round.
+counts, since it waits for Redo it (or I'll handle it, for a held CI fix), but one you've already
+sent back, with notes, a pick or an answer, drops off the row while its round works on it. The text
+only names the kinds that are there, and the Review button opens the panel of that PR's proposals
+and questions, just as a click on the row does. That's a different action from Review on a To
+review row, which starts a review round.
 
 Has conflicts turns red, with the failure as its tip, only when Bifrost's attempt on this exact
 head and base commit failed. As soon as either branch moves there's a new pair to try, so the row
@@ -1197,11 +1198,13 @@ wouldn't be right: after ten rounds, so the context doesn't grow without limit; 
 to make the worktree again; and when the flags would change, for example because you picked
 another model for request sessions, since a resume can't change them. A new session replaces the
 old one: Bifrost removes the old session with its chat and its own requests, so read or copy
-anything you need from it before then. Like a review session, the
-request session stays after each round so you can read its chat, and Bifrost stops it after 10
-minutes idle with nothing open on it. Between rounds you can also ask it for a change yourself, and
-Bifrost commits and pushes that change for you (see "Your own requests"). It goes for good when the
-PR merges or closes, or when you use Remove all clones.
+anything you need from it before then. Like a review session, the request session stays after
+each round so you can read its chat, and Bifrost stops it after 10 minutes idle with nothing open on
+it. Nothing open means no round, and no proposal or question from the PR's comments waiting for
+you, and a CI fix Bifrost held counts as one, so a held change keeps the session up until you've
+dealt with it, whichever round held it. Between rounds you can also ask it for a change yourself,
+and Bifrost commits and pushes that change for you (see "Your own requests"). It goes for good when
+the PR merges or closes, or when you use Remove all clones.
 
 ### When a turn ends
 
@@ -1808,12 +1811,13 @@ PR (open, and not a fork) and fetches its branch:
 | Is still at the change's base | Pushes the held commit itself as a fast-forward, or for signed commits sends the same `createCommitOnBranch` as a fix, with only the change's files |
 | Has new commits on top of the base | Rebuilds the change on the new head and goes on only when the patch comes out byte for byte the same, with only the hunk line numbers allowed to differ. The cards take the rebuilt change before anything goes, so what's pushed is what they show |
 | Already has the held commit, or the signed commit GitHub made of it, from an Apply whose replies stopped after its push | Pushes nothing and posts the replies |
-| Anything else: a different patch, a rewritten branch, a held commit that's gone, or a git failure on the way | Pushes and posts nothing, and the card goes out of date with Redo it |
+| Anything else: a different patch, a rewritten branch, a held commit that's gone, or a git failure on the way | Pushes and posts nothing, and the card goes out of date with Redo it (only I'll handle it on a held CI fix) |
 
 Then every item whose question holds that change gets "Fixed by" and the short commit ID and a
 resolve, or a PR comment with the quote, so a change that two items share resolves both. A held
-reply goes the same way with the session's text and no push. A ticket edit has steps of its own
-(see "Ticket edits").
+reply goes the same way with the session's text and no push. A held CI fix only has its push,
+with no replies and no review requests, and the commit it leaves on the branch joins the CI chain
+it was made in. A ticket edit has steps of its own (see "Ticket edits").
 
 The push of an applying outbox never merges: if the branch moves between the fetch and the push,
 nothing else of the outbox goes, and Apply rebuilds the change and tries once more before the card
@@ -2279,13 +2283,15 @@ all of this holds (`CIRule.startsRound`):
   CI round moves the worktree, so it never starts over work of yours that isn't on GitHub.
 - The same head with the same failed jobs didn't start a round before, and you haven't said that
   you fix CI yourself on this head.
-- No question about failed CI waits for your answer on this head.
+- No question about failed CI waits for your answer on this head, and no fix that Bifrost held
+  for you waits on it, unless that fix has gone out of date.
 
 **The chain and its limits.** A chain is the commit you pushed plus each commit that Bifrost pushed
-on top of it, which are its CI fixes and its conflict merges. A chain gets two fixes and one
-re-run. Your own push starts a new chain with a fresh budget. When you answer a question about
-failed CI, that allows one more fix. A PR record that didn't read in full spends the budget of its
-head, so a damaged record never gives a fresh one.
+on top of it, which are its CI fixes and its conflict merges. A chain gets two fixes and one re-run,
+and a fix Bifrost holds for you counts as one of the two from the moment it's held. Your own push
+starts a new chain with a fresh budget. When you answer a question about failed CI, that allows one
+more fix. A PR record that didn't read in full spends the budget of its head, so a damaged record
+never gives a fresh one.
 
 **The logs.** Before Claude starts, Bifrost reads the log of each failed job through GitHub, at
 most five jobs (`GET repos/<owner>/<repo>/actions/jobs/<id>/logs`). It keeps the last 200,000 bytes
@@ -2297,7 +2303,7 @@ the chain still allows:
 
 | Result | What Bifrost does | The row |
 | --- | --- | --- |
-| Fix | Makes the fix commit with the same checks as a request round's (see "What a fix commit can hold"), then pushes it with the push that never merges a moved branch. The commit joins the chain. | "Fixing CI" while it runs, then the next poll shows the new head |
+| Fix | Makes the fix commit with the same checks as a request round's (see "What a fix commit can hold"). A fix of tests alone is pushed with the push that never merges a moved branch, and the commit joins the chain. Any other fix waits for you (see below). | "Fixing CI" while it runs, then the next poll shows the new head, or "1 proposal pending" for a fix that waits |
 | Retry | Re-runs the failed jobs, once for each failed run, in one write each. After an unknown answer from GitHub, it never sends it again. | "Retrying CI" until the checks of the head change |
 | Needs you | Records Claude's question for the Proposals panel. | "1 question pending" in amber, or the question joins the row's other pending ones |
 
@@ -2306,6 +2312,130 @@ again right before each push and each re-run write, so turning the setting off i
 the rest. If that happens before the first re-run goes, the round ends quietly and the row doesn't
 show "Retrying CI", but the re-run still counts. Other CI services are status only. Bifrost never
 re-runs or fixes their jobs.
+
+**Which fixes go out at once.** Bifrost only pushes a fix by itself when every file it changes is a
+test and the change doesn't weaken the tests. Anything else waits as a held change on a card in
+the Proposals panel, the same card a comment's change gets, so nothing but a test change reaches
+your branch without you seeing it first. Bifrost decides from the commit it made, with git in the
+round's clone, never from what the session says it changed (`CIFixRule`):
+
+- A test is a file inside a `test`, `tests`, `Tests`, `__tests__`, `e2e` or `__fixtures__` folder,
+  fixtures included, as long as no source root sits above that folder. The source roots are `src`,
+  `source`, `Sources`, `lib`, `app`, `pages`, `routes`, `public`, `static`, `pkg`, `internal` and
+  `cmd`, in any case, since a test folder below one of them can be app code, such as a route at
+  `app/test/page.tsx` or helpers a library exports from `src/test`. Maven's and Gradle's
+  `src/test/java`, `kotlin`, `scala`, `groovy` and `resources` are the one layout below a source
+  root that still counts. A file named as a test counts wherever it is, as long as its last
+  extension is a language's (`limit.test.ts`, `Button.spec.tsx`, `limit.spec.mjs`, and the same for
+  Swift, Python, Go, Rust, Java, Kotlin, Ruby, PHP, C# and so on), so `openapi.spec.yaml` or
+  `app.test.json` don't. So does a Swift test named `*Tests.swift` or `*Test.swift` inside a test
+  target's folder (`Tests`, or one ending in `Tests` such as `AppTests`).
+- Some files never count as tests, wherever they are, because they change how the project builds,
+  installs or runs its checks: anything whose name or folder starts with a dot (so all of
+  `.github/`), `package.json`, `tsconfig*`, `jsconfig*`, lint and formatter settings
+  (`eslint*`, `prettier*`, `biome.json`, `stylelint*`), any `*.config.*` or `*.conf.*` file,
+  lockfiles and other dependency files (`pnpm-lock.yaml`, `yarn.lock`, `Package.swift`,
+  `Package.resolved`, `go.mod`, `requirements*.txt` and the like), build files (`Makefile`,
+  `Dockerfile`), scripts (`.sh`, `.ps1` and so on), settings files (`.ini`, `.cfg`, `.toml`,
+  `.properties`) and Xcode's settings and test plans (`.xcconfig`, `.pbxproj`, `.xcscheme`,
+  `.xctestplan`, `.plist`). Workflow files were already off limits for a fix, and they still are:
+  a fix commit can never hold one, so a fix that needs one ends with a question instead.
+- A test runner's own files don't count either, since a change to one changes how every test runs:
+  `conftest.py`, `pytest.ini`, PHPUnit's `phpunit.xml`, Mocha's `mocha.opts`, Minitest's and RSpec's
+  helpers, JUnit's `junit-platform.properties`, the setup and teardown files runners load
+  (`setup.ts`, `setupTests.js`, `test-setup.ts`, `global-setup.ts`, `bootstrap.php`, and any name
+  with a `.setup.`, `.teardown.` or `.workspace.` part, such as `jest.setup.js`, `auth.setup.ts` or
+  `vitest.workspace.ts`), and anything below a `__mocks__` folder, which Jest puts in place of the
+  module it mocks.
+- Snapshots and images never count, wherever they are: a `.snap` file, anything in a
+  `__snapshots__`, `__image_snapshots__` or Playwright `*-snapshots` folder, and images and PDFs by
+  their extension. Updating one accepts whatever the app does now, which only you can judge. Any
+  other file git calls binary waits too, since no line check can see what it changes, and the card
+  names it the way it names a file that isn't a test.
+- A test-only fix still waits when it weakens the tests, which Bifrost reads from the lines of the
+  patch, file by file. A fix weakens a test file when it deletes, renames or copies it (a test that
+  moves can drop out of its runner's pattern), when it only takes lines out of it, or when its code
+  lines end up with fewer test declarations or fewer assertions than before. The lines it removes
+  count against the lines it adds, so taking a test out counts even when other lines go in, and a
+  comment never counts, whether it has a line of its own or comes after code, so commenting a test
+  out takes it away, and so does moving an assertion into a comment at the end of a line. Where a
+  comment mark could be inside a string, Bifrost reads the line the way that holds the fix. The
+  declarations are the test cases and groups of the tools we know (`it(`, `test(`, `describe(` and
+  their forms, RSpec's, XCTest's `func test…`, Swift Testing's and JUnit's `@Test`, pytest's
+  `def test…` and `class Test…`, Go's `func Test…` and subtests in a Go file, Rust's `#[test]`, C#'s
+  attributes), and the assertions are `expect(`, `assert` in its forms (`assert(`, `assertEqual(`,
+  `assert_eq!(`, a bare `assert`), XCTest's `XCTAssert…`, Swift Testing's `#expect(` and
+  `#require(`, C#'s `Assert.`, testify's `require.`, `should`, Go's `t.Error` and `t.Fatal`, and
+  `pytest.raises`.
+- It also waits when the added code lines hold more skip, focus or known-issue markers than the
+  removed ones (`.skip(`, `.only(`, `.todo(`, `.fixme(`, `.fails(`, `.failing(`, `xit(`, `fit(`,
+  `pending(`, `self.skipTest(`, `pytest.xfail(`, `pytestmark = pytest.mark.skip`, `@unittest.skip…`,
+  Swift Testing's `.disabled(`, `.enabled(if:` and `withKnownIssue`, XCTest's `XCTSkip`, Go's
+  `t.Skip(`, JUnit's `@Disabled`, `@Ignore` and assumptions, Rust's `#[ignore]`, ExUnit's
+  `@tag :skip`, Playwright's `test.fail(` and the like), when an added comment holds a line of code
+  the fix removed, when an added line opens a block comment (`/*` with no `*/` after it,
+  `#if false`, a Python `"""` block or Ruby's `=begin`), which can hide whole tests that stay in the
+  diff as context, and when an added line leaves the file or part of it out of the build: Go's
+  `//go:build` and `// +build`, Rust's `#![cfg(…)]`, `#[cfg(…)]` and `#[cfg_attr(…)]`, a
+  preprocessor `#if` in Swift, the C family and C#, and Ruby's `__END__`. A line that already had a
+  marker can change without counting.
+- It's a check of lines, so some changes that weaken a test go out at once all the same: an import
+  that points the test at another module, an added mock (`jest.mock(`, `vi.mock(`,
+  `unittest.mock.patch` and the like), an expected value that changed (`toBe(10)` to `toBe(20)`), a
+  looser matcher, a setup file with a name Bifrost doesn't know that a runner loads through its
+  config, or a test that's still there but no longer runs for some other reason. It also holds a few
+  fixes it didn't need to, such as one that adds a JSDoc or docstring block, or `#[cfg(test)]`. Test
+  code also still runs in CI with the workflow's secrets, so test-only is about what you need to
+  review, not about what can run.
+- The session can only make this stricter. A fix result says `changesBehaviour`, true or false,
+  and true holds even a test-only fix. A result that leaves it out counts as true, so the fix is
+  held rather than lost. Nothing in the result can make Bifrost push a fix the rule holds.
+- If git's patch of the fix isn't one Bifrost can read, a test-only fix waits too, since Bifrost
+  can't check it. A patch with a byte that isn't UTF-8 is held that way, but its card can't show the
+  diff, so Apply stays off with "Bifrost can't show you one of the files in this fix, so 'Apply' is
+  disabled. Ask for changes, or handle the comment yourself." and only Ask for changes and I'll
+  handle it work. A patch git can't hand over at all, because it's past git's 16 MiB output limit
+  or git fails, can't be held either, since a held change needs its diff. The round then stops
+  without pushing anything and asks "Bifrost couldn't commit Claude's fix, the Event log has the
+  details. Tell Claude what to try next, or fix it yourself.", and the Event log has git's reason,
+  or "The held change is too large for Bifrost to read." for a patch past the limit.
+
+A held fix is a question of the PR under the fixed item `bifrost-ci-fix`, with the held change as
+its ask and its commit under a held ref, so the row says "1 proposal pending" and the panel shows a
+"Code change" card. Its place is "Failed checks on 4f2a91c", its summary is the session's reason,
+and the line under it adds why Bifrost held it to "Changes ready - 1 file, +5 −2.":
+
+| Why | The line |
+| --- | --- |
+| A file that isn't a test, a snapshot or a binary file | "Pending review - changes src/limit.ts and 2 more files" (or "and 1 more file", or nothing after the path for one file) |
+| The session's flag | "Pending review - marked as a behaviour change" |
+| A patch Bifrost can't read | "Pending review - Bifrost couldn't read the whole change" |
+| A weakened test | "Pending review - removes or skips tests in tests/limit.test.ts" (a renamed test file shows its new path) |
+
+A long path shows its last 100 characters after an ellipsis. The round that holds a fix sends one
+notification, "CI fix pending review" with "A CI fix on <pr> is pending review.". The card's Apply
+button says "Apply and push", under the buttons it says "Apply pushes this fix.", and once it's
+gone, "Pushed 4f2a91c.", since there's no thread to reply to or resolve. Apply works as it does for
+any held change, pushing exactly the patch the card shows, and it sends no review requests, so it's
+the same push the round would have made. The pushed commit joins the chain. A held fix counts as
+one of the chain's two fixes from the moment it's held, and while it waits no CI round starts on its
+head. Once a poll shows the head has moved, or every check on it is done and none failed, the card
+goes out of date with "The checks have changed since this fix was made, so it might be outdated.",
+unless an Apply has it at that moment. There's nothing left for a round to redo then, so the card
+only offers I'll handle it, and it stops holding up its head: a new failure there gets a round, and
+a fix that round holds takes the old card's place. Until you click it, the row keeps counting the
+old card as a pending proposal, the same as the panel shows it.
+
+Ask for changes sends a current fix back the way an answer to the CI card does: the held fix and its
+ref go, it becomes a CI question about the head it was made for with your notes as the answer, and
+one CI round goes into the queue with one more fix allowed. The round makes the fix again, and the
+rule checks the new one like any other. The card says it's reworking for as long as that answer
+waits. If the head moves before the round takes it, the answer belongs to the old head and the round
+only looks at the new one. It doesn't go while the PR has a question about failed CI on another
+head, answered or not, so that one's never lost. I'll handle it drops the fix and, while its head is
+still in the chain, stops the CI rounds on that head, as it does on the CI card. A held fix keeps
+the PR's request session from the idle stop until you've dealt with it, just like a comment's held
+change (see "PR sessions").
 
 **When a round can't go on.** Each stop that isn't quiet becomes the CI question of the PR, so you
 can tell Claude what to try next. Hitting the limits asks with no new session turn: "Claude has
@@ -2336,12 +2466,15 @@ the pull request there." instead, and the row doesn't show "Retrying CI".
 
 `ReviewRounds` runs the rounds, with the poll, the question and the ends in
 `BifrostReviews/Services/CIRounds.swift`, and the steps of one round in `CIRound.swift`. The rules,
-the stop texts and the logs are in `BifrostReviews/Model/CI`, and `CIRoundTests` runs whole rounds
-with real git, the fake GitHub and scripted session rows.
+the stop texts and the logs are in `BifrostReviews/Model/CI`, with the rule that holds a fix in
+`CIFixRule` and the held fix itself in `CIHold`, and `CIRoundTests` runs whole rounds with real
+git, the fake GitHub and scripted session rows.
 
 **Trying it by hand.** On a scratch PR of one of your own repositories with "Fix failing CI
-automatically" on, make a job fail. The row shows "Fixing CI" and then a fix commit lands on the
-branch. A flaky job shows "Retrying CI" and GitHub shows one re-run.
+automatically" on, make a test fail. The row shows "Fixing CI" and then a fix of the test lands on
+the branch. Break the app code instead and the row ends on "1 proposal pending", with a card that
+says why Bifrost held the fix, and Apply pushes it. A flaky job shows "Retrying CI" and GitHub
+shows one re-run.
 
 ## The panel
 
@@ -2730,14 +2863,16 @@ whatever size you give it.
 The intro counts the comments that need you: "3 comments need you, and there's a proposal for each."
 when every one has a held change, a ticket edit or a held reply ready to apply, and "3 comments need
 you." when a choice or a question is among them, with "1 comment needs you, and there's a proposal
-for it." and "1 comment needs you." for one. The CI card, a card whose Apply went and one whose
-proposal has gone don't count.
-When only the question about failed CI is left, the panel keeps that question's own intro, "The
-failed checks on this PR require your input before Bifrost can continue.", and with nothing left it
-says "Nothing to review right now." Apply all, as "Apply all 3", sits at the right of the intro once
-it covers two cards (see "Applying a proposal" for what it does). It counts the cards it would
-apply, so a held change whose oldest card is busy with another click stays out of the count, as it
-stays out of the Apply. The reason of the last failed round shows under the intro.
+for it." and "1 comment needs you." for one. A held CI fix counts as one more, the way Apply all
+counts it, and with both kinds the intro names each, as in "1 comment and 1 CI fix need you.", "2
+comments and 1 CI fix need you." or "1 comment and 2 CI fixes need you.". The CI card, a card whose
+Apply went and one whose proposal has gone don't count. When only the question about failed CI or a
+held CI fix is left, the panel keeps the CI intro, "The failed checks on this PR require your input
+before Bifrost can continue.", and with nothing left it says "Nothing to review right now." Apply
+all, as "Apply all 3", sits at the right of the intro once it covers two cards (see "Applying a
+proposal" for what it does). It counts the cards it would apply, so a held change whose oldest card
+is busy with another click stays out of the count, as it stays out of the Apply. The reason of the
+last failed round shows under the intro.
 
 The CI card comes first, then one card for each comment, oldest first. Each card starts with its
 tag ("Workflow change" in amber, "Code change" in green, "Ticket" in the accent colour, "Your call"
@@ -2765,9 +2900,10 @@ ticket edit has both. A field of more than 2,000 words a side shows its new text
 reviewer's comment sits in a fold named after its author, such as "Copilot's comment", which starts
 closed. A click on a fold's title opens or closes it, and the panel keeps that while it's open.
 
-A held change, a ticket edit and a held reply each offer Apply and resolve, Ask for changes and I'll
-handle it, with a line under them that says what Apply does: "Apply pushes this change and resolves
-the thread.", "Apply updates <ticket> in <board>, then replies and resolves the thread." or "Apply
+A held change, a ticket edit and a held reply each offer Apply and resolve (Apply and push on a held
+CI fix, which has no thread), Ask for changes and I'll handle it, with a line under them that says
+what Apply does: "Apply pushes this change and resolves the thread." ("Apply pushes this fix." for a
+held CI fix), "Apply updates <ticket> in <board>, then replies and resolves the thread." or "Apply
 posts this reply and resolves the thread." Until the board has given a ticket edit's texts, its line
 says "Reading <ticket> from <board>, this can take a few minutes..." instead, and Apply waits. A
 choice card lists its options as buttons, with "Suggested" on the one the session suggests, then
@@ -2781,29 +2917,36 @@ while a click on it is on its way, and only Apply while an Apply or the PR's run
 so what gets pushed is always there to open, and it works the same whether the change is collapsed
 or shown.
 
-After a click the card's state takes the place of its body, so the other cards stay where they
-are. Apply shows "Applying - pushing changes and resolving..." with a turning loader, then "Pushed
-4f2a91c, replied and resolved the thread." (or "Updated <ticket>, replied and resolved the thread."
-or "Replied and resolved the thread.") with a tick, and that card stays until you close the panel.
-Ask for changes and Redo it show "Reworking this one with your notes, it shouldn't take long.", and
-a pick, your own option or a typed answer shows "Working on it, shouldn't take long...". These cards
-live only in the panel, so if you close it and open it again, an item you answered stays hidden
-until its round ends and brings the next proposal. A card that's out of date says "Someone pushed
-to the PR and this change doesn't apply cleanly any more." (or "Someone changed <ticket> since this
-was written." for a ticket) with Redo it and I'll handle it. A card that can't apply as it is keeps
-its body, so you still see what it would send, and the reason takes the place of the line under its
-buttons in amber, such as the workflow scope text (see "The workflow scope"), "This change is too
-large for Bifrost to read, so it can't be applied from here." for a diff past git's 16 MiB output
-limit, or "Turn on ticket edits in Settings to apply this from here." An Apply that didn't go shows
-its reason there in the same way and keeps the buttons (see "Applying a proposal" for the texts),
-until you click again or the card's proposal changes. An Apply that ends out of date has already
-marked the card's question, so the card offers Redo it from the state.
+After a click the card's state takes the place of its body, so the other cards stay where they are.
+Apply shows "Applying - pushing changes and resolving..." with a turning loader, then "Pushed
+4f2a91c, replied and resolved the thread." (or "Pushed 4f2a91c." for a held CI fix, "Updated
+<ticket>, replied and resolved the thread." or "Replied and resolved the thread.") with a tick, and
+that card stays until you close the panel. Ask for changes and Redo it show "Reworking this one with
+your notes, it shouldn't take long.", and a pick, your own option or a typed answer shows "Working
+on it, shouldn't take long...". These cards live only in the panel, so if you close it and open it
+again, an item you answered stays hidden until its round ends and brings the next proposal. A card
+that's out of date says "Someone pushed to the PR and this change doesn't apply cleanly any more."
+(or "Someone changed <ticket> since this was written." for a ticket, and the CI text for a held CI
+fix) with Redo it and I'll handle it, or only I'll handle it on a held CI fix. A card that can't
+apply as it is keeps its body, so you still see what it would send, and the reason takes the place
+of the line under its buttons in amber, such as the workflow scope text (see "The workflow scope"),
+"This change is too large for Bifrost to read, so it can't be applied from here." for a diff past
+git's 16 MiB output limit, or "Turn on ticket edits in Settings to apply this from here." An Apply
+that didn't go shows its reason there in the same way and keeps the buttons (see "Applying a
+proposal" for the texts), until you click again or the card's proposal changes. An Apply that ends
+out of date has already marked the card's question, so the card offers Redo it from the state, or
+only I'll handle it on a held CI fix.
 
 A round or a poll can take a card's proposal away while the panel still shows it, just as you click
 Apply. That card says "This proposal has changed, so it can't be applied." in place of its body,
 with no buttons, and stays until you close the panel, as a done card does, unless the comment gets
 a new proposal, which brings its card back as usual. The panel hands the flow the card as it showed
 it at the click, so this works even when the proposal went before the Apply could start.
+
+On a held CI fix, Ask for changes goes to a CI round rather than a comment round, and the card says
+it's reworking until that round takes your notes. Out of date, a held CI fix only offers I'll handle
+it, since its head has moved or its checks have passed and there's nothing left to redo (see
+"CI").
 
 For the CI card, Send starts one CI round in the PR's request session and allows one more fix,
 while I'll handle it stops the CI rounds on that head and starts nothing. The card only shows while

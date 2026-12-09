@@ -6,8 +6,9 @@ Bifrost" says. Where the two files differ, this file applies.
 The CI of the user's pull request (PR) failed on its head commit. Bifrost read the logs of the
 failed jobs of GitHub Actions and wrote them into files. Find out why the jobs failed, and decide
 what to do: fix a fault in the code, re-run the jobs, or ask the user. Bifrost then checks your
-result. It commits and pushes your fix, re-runs the failed jobs, or shows your question to the
-user. You never commit, push or re-run.
+result. It commits your fix and pushes it or holds it for the user (see "Which fixes wait for the
+user"), re-runs the failed jobs, or shows your question to the user. You never commit, push or
+re-run.
 
 ## Limits of this session
 
@@ -112,15 +113,18 @@ The fields of the input file:
 - `tried`: what Bifrost already did for this chain. A chain is the head that the user pushed and
   each commit that Bifrost pushed on top of it. Bifrost allows at most 2 fixes and 1 re-run in a
   chain.
-  - `tried.fixes`: the fixes that Bifrost pushed. When it is more than 0, an earlier fix is in the
+  - `tried.fixes`: the fixes of this chain, pushed or held for the user. A pushed fix is in the
     commits of the PR. Read it with `git log` and `git show` before you fix again. Do not make the
-    same fix again.
+    same fix again. A held fix is not in the commits (see `answer`).
   - `tried.retries`: the re-runs of the failed jobs. A job that failed again after a re-run is
     probably not flaky.
 - `answer`: `null`, or your question of an earlier round and the answer of the user:
   - `answer.question`: the question that you asked.
   - `answer.answer`: the answer of the user. Follow it. It decides the round, but it does not
     change the rules of this file.
+  - When the user sent back a fix that Bifrost held, `answer.question` says so and gives your
+    reason for that fix, and `answer.answer` holds the notes of the user. That fix is not in the
+    current folder and not in the commits. Make the fix again, and follow the notes.
 - `files`: the files of the round.
   - `files.result`: the path of the result file that you write.
   - `files.mode`: the path of this file.
@@ -223,6 +227,32 @@ that step 4 of `SKILL.md` names. Never run another step of a failed job (see "Fi
   - `none`: you ran no check, for example because the repository has none.
   - Bifrost refuses `failed` in a result.
 
+## Which fixes wait for the user
+
+Bifrost pushes a fix at once only when the fix changes test files only and does not make the tests
+weaker. Bifrost checks the commit that it made: its files and its diff. Each other fix waits for
+the user, who reads it in the Proposals panel and applies it or sends it back.
+
+- A fix waits when it changes the code of the app, a config file, a lockfile, a script, the setup
+  of a test runner (for example `conftest.py`, `pytest.ini`, a setup file of the tests or a file
+  below `__mocks__`), a snapshot, an image or another binary file, or a file below `.github`.
+- A fix also waits when it deletes, renames or copies a test file, when a test file only loses
+  lines, when it removes a test or an assertion, when it comments out code in a test file or opens
+  a block comment there, or when it adds a skip or a focus to a test.
+- A fix can never change a file below `.github/workflows` or `.github/actions`. Bifrost commits no
+  fix that changes one (see "The files of the PR"), so such a fix gets `needs-you`.
+
+The field `changesBehaviour` of the result can make Bifrost hold a fix of test files too:
+
+- Give `changesBehaviour: true` when the fix changes what the code does, or when it makes a test
+  accept a result that the PR did not mean to change. For example: a test now expects a new
+  value, and the diff of the PR does not explain the new value.
+- Give `changesBehaviour: false` when the fix only brings a test in line with a change that the PR
+  made on purpose, or fixes the code of the test itself.
+- When you are not sure, give `true`. Then the fix waits for the user, also when it changes test
+  files only.
+- Never change a fix only so that it goes out at once. Make the fix that the failure needs.
+
 ## The result file
 
 Write exactly one file outside the current folder: `files.result`. Use the Write tool with the
@@ -243,7 +273,8 @@ This example fixed the code:
     "message": "test: expect the new limit",
     "paths": ["src/limit.test.ts"]
   },
-  "checks": "passed"
+  "checks": "passed",
+  "changesBehaviour": false
 }
 ```
 
@@ -291,6 +322,8 @@ and re-runs nothing.
     its parts, for example `src/limit.ts`. Write no `./`, no `..` and no path below `.git`. Each
     path is a file that is different from `pr.headSha`. Give each path one time.
 - `checks`: only for `fix`, and needed there: `passed`, `blocked` or `none`, as "The checks" says.
+- `changesBehaviour`: only for `fix`: `true` or `false`, as "Which fixes wait for the user" says.
+  Always give it. When it is missing, Bifrost holds the fix, as for `true`.
 - `question`: only for `needs-you`, and needed there. The text, from 1 to 500 characters. A new
   line is allowed.
 - Leave out the fields that the outcome does not have.
