@@ -155,20 +155,29 @@ test('aTagThatLooksLikeAnOptionNeverReachesGh', async t => {
   assert.deepEqual(fake.calls(), [])
 })
 
+// Only the call that hangs gets the short limit. The fake gh is a Node script, and on a busy Mac
+// just starting it can take longer than 400 ms, which used to stop the read before the create.
 test('aGhThatHangsIsStoppedWithAPlainText', async t => {
-  const timeouts = { read: 400, write: 400 }
   const reading = setUp(t, { hang: 'api' })
   const readText =
     "gh couldn't read the release v1.2.0: it took longer than 1 second, so it was stopped. " +
     'Check the release on GitHub before you try again.'
   await assert.rejects(
-    attachRelease('v1.2.0', { root: reading.root, gh: reading.fake.gh, timeouts }),
+    attachRelease('v1.2.0', {
+      root: reading.root,
+      gh: reading.fake.gh,
+      timeouts: { read: 400, write: 30_000 },
+    }),
     refusal(readText),
   )
   const creating = setUp(t, { hang: 'release create' })
   const createText = readText.replace('read the release', 'create the release')
   await assert.rejects(
-    attachRelease('v1.2.0', { root: creating.root, gh: creating.fake.gh, timeouts }),
+    attachRelease('v1.2.0', {
+      root: creating.root,
+      gh: creating.fake.gh,
+      timeouts: { read: 30_000, write: 400 },
+    }),
     refusal(createText),
   )
 })
