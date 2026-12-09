@@ -78,6 +78,15 @@ function lacksOfflineMetadata(output: string): boolean {
   return /NO_OFFLINE_META|Failed to resolve \S+ in package mirror/.test(flat)
 }
 
+// The same goes for a fetch through the closed proxy: here pnpm names the refused connection, but
+// on a GitHub runner it only says it couldn't send the request for the registry's URL.
+function couldntReachTheRegistry(output: string): boolean {
+  const flat = output.replace(/\s+/g, ' ')
+  const refused = /Connection refused|ECONNREFUSED/
+  const unsent = /error sending request for url \(https:\/\/registry\./
+  return refused.test(flat) || unsent.test(flat)
+}
+
 // Runs a command and gives back how it went, rather than failing the test.
 async function attempt(
   command: string,
@@ -180,7 +189,7 @@ test('theClosedProxyFailsFastWithoutTheSeedOrOffline', { timeout: 60_000 }, asyn
   }
   for (const [args, cause] of [
     [['install', '--offline'], lacksOfflineMetadata],
-    [['install'], (output: string) => /Connection refused|ECONNREFUSED/.test(output)],
+    [['install'], couldntReachTheRegistry],
   ] as const) {
     const started = performance.now()
     const done = await attempt('pnpm', [...args], project, env)
