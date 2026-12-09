@@ -339,13 +339,17 @@ package enum RowText {
     package static let ciRunningMark = RowLabel(
         text: "", tone: .amber, tip: "CI is running.", loader: true)
 
-    // The mark after the title of a My PRs row: the cross for failed checks, which wins, then the
-    // loader while CI runs, or nothing.
+    // The tick after the title of a PR whose CI passed, in the place of the cross.
+    package static let passedMark = RowLabel(text: "\u{2713}", tone: .green, tip: "CI passed.")
+
+    // The mark after the title of a My PRs row: the loader while CI runs, then the tick when it
+    // passed, then the cross for failed checks, or nothing.
     static func checksMark(failed: Int, ci: CIState?) -> RowLabel? {
-        // GitHub's rollup only says running while no current check has failed, so a count next to
-        // it comes from an older run that a re-run has replaced, or a cancelled one, and the
-        // loader wins.
+        // GitHub's rollup is current for the head, and it only says running or passed while no
+        // current check has failed. A count next to either comes from an older run that a re-run
+        // has replaced, or a cancelled one, so the loader or the tick wins.
         if ci == .running { return ciRunningMark }
+        if ci == .passed { return passedMark }
         return failed > 0 ? failedChecks(failed) : nil
     }
 

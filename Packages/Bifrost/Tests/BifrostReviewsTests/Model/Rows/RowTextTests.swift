@@ -469,7 +469,8 @@ struct RowTextTests {
     }
 
     // CI running on a PR with no failed checks gives the amber loader with its tip in the slot of
-    // the cross. Failed checks win, and passed, unknown or no CI give no mark.
+    // the cross, and CI passed gives the green tick there. Failed checks give the cross, and no CI
+    // gives no mark.
     @Test func runningCIShowsTheLoaderInPlaceOfTheCross() throws {
         let state = R.turnedOn()
         func tag(_ failed: Int, _ ci: CIState?) throws -> RowLabel? {
@@ -486,7 +487,9 @@ struct RowTextTests {
                 == RowLabel(text: "", tone: .amber, tip: "CI is running.", loader: true))
         #expect(
             try tag(2, .failing) == RowLabel(text: "\u{2715}", tone: .red, tip: "2 checks failed"))
-        #expect(try tag(0, .passed) == nil)
+        let tick = RowLabel(text: "\u{2713}", tone: .green, tip: "CI passed.")
+        #expect(try tag(0, .passed) == tick)
+        #expect(try tag(2, .passed) == tick)
         #expect(try tag(0, nil) == nil)
     }
 
@@ -554,5 +557,21 @@ struct RowTextTests {
             #expect(RowText.claude(state) == label(text, .amber), "\(state)")
             #expect(state.needsTheUser && !state.waitsForUser, "\(state)")
         }
+    }
+
+    // The mark after the title of a My PRs row: running wins, then passed shows the tick, and a
+    // failed count beside either is stale. Failed checks show the cross, no CI shows nothing.
+    @Test func theChecksMarkFollowsTheStateOfCI() {
+        let tick = label("\u{2713}", .green, "CI passed.")
+        #expect(RowText.checksMark(failed: 0, ci: .passed) == tick)
+        #expect(RowText.checksMark(failed: 2, ci: .passed) == tick)
+        #expect(RowText.checksMark(failed: 0, ci: .running) == RowText.ciRunningMark)
+        #expect(RowText.checksMark(failed: 2, ci: .running) == RowText.ciRunningMark)
+        #expect(
+            RowText.checksMark(failed: 2, ci: .failing)
+                == label("\u{2715}", .red, "2 checks failed"))
+        #expect(RowText.checksMark(failed: 0, ci: .failing) == nil)
+        #expect(RowText.checksMark(failed: 0, ci: nil) == nil)
+        #expect(!RowText.passedMark.loader)
     }
 }
