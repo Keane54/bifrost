@@ -1,0 +1,92 @@
+// A PR you've reviewed, as the reviewed and closed searches of a poll read it
+// (docs/behaviour/reviews.md, "The GitHub data"). It carries only what the Reviewed and Closed tabs
+// need: your newest verdict, how many commits landed after your review, and whether it's merged or
+// closed.
+import Foundation
+
+package enum PRClosure: String, Sendable, Equatable {
+    case merged, closed
+}
+
+// The commits that landed after your review. It's none when there's no review of yours or your
+// review is on the head, and unknown when the newest commits don't hold your review's commit,
+// after a rewrite or when more than recentCommitsLimit came after it. A review with no readable
+// commit is unknown too, even when the head is known, as there's nothing to count from.
+package enum CommitsSince: Sendable, Equatable {
+    case none, count(Int), unknown
+}
+
+package struct YourReview: Sendable, Equatable {
+    package var verdict: ReviewVerdict
+    // The newest of your submitted reviews in the two lists.
+    package var at: Date
+    // That review's commit.
+    package var commit: String?
+}
+
+package struct ReviewedPR: Sendable, Equatable {
+    package var key: PRKey
+    package var title: String, author: String
+    package var updatedAt: Date
+    // nil while the PR is open.
+    package var closure: PRClosure?
+    // When it merged, else when it closed, and nil while it's open.
+    package var closedAt: Date?
+    // nil when neither list holds a submitted review of yours.
+    package var yours: YourReview?
+    package var since: CommitsSince
+}
+
+extension YourReview {
+    // Your review from your reviews in both lists: your opinion (latestOpinionatedReviews) and
+    // your latest review (latestReviews). A comment-only review only shows in the second, and a
+    // comment after an approval hides the approval there, so it takes both. The verdict is your
+    // newest approval or change request, and any other review of yours, a comment or a dismissed
+    // review, reads as a comment. So a comment after an approval keeps the approval, as on To
+    // review, while the time and the commit are the comment's, so the commits since count from
+    // the last time you looked. A pending review isn't submitted, so it doesn't count.
+    init?(_ reviews: [ViewerOpinion]) {
+        let submitted = reviews.filter { $0.state != .pending && $0.submittedAt != nil }
+        guard let newest = Self.newest(submitted), let at = newest.submittedAt else { return nil }
+        let decided = Self.newest(
+            submitted.filter { $0.state == .approved || $0.state == .changesRequested })
+        verdict =
+            switch decided?.state {
+            case .approved: .approve
+            case .changesRequested: .requestChanges
+            default: .comment
+            }
+        self.at = at
+        commit = newest.commit
+    }
+
+    private static func newest(_ reviews: [ViewerOpinion]) -> ViewerOpinion? {
+        reviews.max { ($0.submittedAt ?? .distantPast) < ($1.submittedAt ?? .distantPast) }
+    }
+}
+
+extension CommitsSince {
+    // The commits after your review's commit. commits holds the IDs of the newest commits of the
+    // PR, oldest first, and is nil when Bifrost can't read the list. A commit with no readable ID
+    // still counts, as it's still a commit.
+    init(after yours: YourReview?, head: String?, commits: [String?]?) {
+        guard let yours else {
+            self = .none
+            return
+        }
+        guard let commit = yours.commit else {
+            self = .unknown
+            return
+        }
+        if commit == head {
+            self = .none
+            return
+        }
+        guard let commits, let index = commits.lastIndex(of: commit) else {
+            self = .unknown
+            return
+        }
+        let after = commits.count - 1 - index
+        self = after == 0 ? .none : .count(after)
+    }
+}

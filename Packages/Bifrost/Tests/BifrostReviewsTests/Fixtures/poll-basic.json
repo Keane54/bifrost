@@ -1,5 +1,11 @@
 {
   "data": {
+    "closed": {
+      "nodes": [],
+      "pageInfo": {
+        "hasNextPage": false
+      }
+    },
     "mine": {
       "nodes": [
         {
@@ -329,6 +335,12 @@
       "limit": 5000,
       "remaining": 4930,
       "resetAt": "2026-11-09T11:00:00Z"
+    },
+    "reviewed": {
+      "nodes": [],
+      "pageInfo": {
+        "hasNextPage": false
+      }
     },
     "toReview": {
       "nodes": [

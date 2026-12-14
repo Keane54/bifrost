@@ -1,12 +1,14 @@
 # Reviews: behaviour
 
 Reviews watches GitHub for the pull requests (PRs) that need you and shows them in the Reviews
-panel, which has two tabs: To review, for the PRs where someone has asked for your review, and My
-PRs, for the PRs you opened. On your own PRs, Claude can handle the review comments for you,
-fixing the code, replying and resolving threads, and only asks you when a comment needs your
-decision. On other people's PRs, Claude writes a careful, adversarial review, but only after you
-click Review, and what it leaves is a pending review that nobody but you can see until you submit
-it.
+panel, which has four tabs. To review has the PRs where someone has asked for your review, and My
+PRs the ones you opened. Reviewed keeps other people's PRs that you've approved, commented on or
+asked to change, which usually drop off your review requests once you've reviewed them, and Closed
+keeps the ones of those that have merged or closed since, both until you clear them. On your own
+PRs, Claude can handle the review comments for you, fixing the code, replying and resolving
+threads, and only asks you when a comment needs your decision. On other people's PRs, Claude
+writes a careful, adversarial review, but only after you click Review, and what it leaves is a
+pending review that nobody but you can see until you submit it.
 
 The point is to stop doing three things by hand: finding what needs you across many repositories,
 starting Claude on it, and copying the results back to GitHub. Plain Swift code does the watching,
@@ -467,11 +469,15 @@ out of scope, so a test can name the writes it checks.
 ## The GitHub data
 
 Each poll asks GitHub for everything in one call, a single GraphQL query (`PollQuery`) that `gh`
-sends through the same read path as every other read. The query has two searches, written as
+sends through the same read path as every other read. The query has four searches, written as
 variables so nothing changes the query text: the open pull requests that ask for your review
-(`is:pr is:open review-requested:@me archived:false`) and the open ones you wrote (`is:pr is:open
-author:@me archived:false`). The answer comes back as a `PollAnswer`, which `GitHubClient.poll`
-reads off the main thread, so a busy account never stalls the app.
+(`is:pr is:open review-requested:@me archived:false`), the open ones you wrote (`is:pr is:open
+author:@me archived:false`), and for Reviewed and Closed the open and the closed PRs of other
+people that you've reviewed (`is:pr is:open reviewed-by:@me -author:@me archived:false
+sort:updated-desc`, and the same with `is:closed`). The answer comes back as a `PollAnswer`, which
+`GitHubClient.poll` reads off the main thread, so a busy account never stalls the app. The two
+searches for the PRs you've reviewed add about two points of GitHub's GraphQL rate limit to each
+poll.
 
 A search gives at most 50 PRs, and each list inside a PR has a limit too. When GitHub has more, the
 list is marked cut, so the rows know that a missing PR may only be on the next page. A list that
@@ -482,7 +488,11 @@ without dropping the PR.
 
 | What | How many | Marked cut as |
 | --- | --- | --- |
-| PRs of a search | The first 50 | `toReviewCut`, `mineCut` |
+| PRs of the To review and My PRs searches | The first 50 | `toReviewCut`, `mineCut` |
+| Open PRs you've reviewed | The 50 updated last | `reviewedCut` |
+| Closed PRs you've reviewed | The 30 updated last | `closedCut` |
+| Your reviews on a PR you've reviewed | The latest opinion and the latest review of 20 reviewers | Not marked |
+| Commits of a PR you've reviewed | The newest 20 | Not marked |
 | Reviews of a PR | The first 30 | `truncatedReviews` |
 | Latest opinion of each reviewer | 20 | `truncatedReviews` |
 | Review threads | The newest 20, with their first 10 comments | `truncatedThreads` |
@@ -504,6 +514,27 @@ give as null, so an error in one of them only takes that object with it rather t
 When GitHub leaves one of these out, or gives null, the button just doesn't show and the log names
 the field. A PR of yours whose draft flag is missing counts as a draft for the same reason, and the
 log names that too.
+
+A PR you've reviewed reads only what its Reviewed or Closed row needs (`ReviewedPR`): the title,
+the author, when it last changed, whether and when it merged or closed, its head commit, your
+reviews and its newest 20 commits. Your reviews come from two lists, the latest opinion and the
+latest review of each reviewer, because a review that's only a comment never shows in the first.
+Your verdict is your newest approval or change request that still stands, and with neither, a
+comment or a dismissed review reads as Commented, so a comment after an approval still reads You
+approved, as it does on To review. The time of your review is the time of your newest one of any
+kind, so the new commits count from the last time you looked: they're the commits after that
+review's commit among the newest 20, and the count is unknown when that commit isn't there, after
+a force push say, or once more than 20 commits have landed. A pending review isn't submitted, so
+it doesn't count. Each list covers 20 reviewers, so on a PR with more than that your review can be
+missing until you review again, and such a PR makes no new mark (see "What each poll records").
+
+Neither of the reviewed searches ever fails a poll. When one is missing or can't be read, the answer
+still counts and that list counts as cut, while an error inside one PR only drops that PR. GitHub's
+errors on those two searches are kept apart from the others, so they never stop To review and My PRs
+from seeing that a request has gone. A closed PR whose state is neither merged nor closed is left
+out and counted with the dropped PRs. The closed search only reads the 30 updated last, so a kept PR
+that closed while Bifrost was off, behind more than 30 other closes, stays in Reviewed until
+something on GitHub updates it.
 
 Each check carries its name, its outcome and where it comes from (`HeadChecks`). A check run of
 GitHub Actions (the app `github-actions`) also brings its job ID and the ID of its workflow run,
@@ -549,8 +580,8 @@ Some details that the rows rely on:
   your own PR, and no other bot is trusted (`Authors`).
 - GitHub can answer with data and errors together. The poll then keeps the data, remembers the
   errors for the panel and logs them as private. Only an answer with no viewer, or with errors and
-  no result for one of the two searches, fails. A PR with no valid key, such as an odd repository
-  name, is dropped and counted; the rest stay.
+  no result for the To review or the My PRs search, fails. A PR with no valid key, such as an odd
+  repository name, is dropped and counted; the rest stay.
 
 ## The state
 
@@ -585,6 +616,18 @@ new held change the round couldn't keep, a sharer a rework dropped because its t
 an item you handle yourself. The item's next question takes the mark back, so its Apply still looks
 on GitHub before it posts. A held item keeps its mark while it's held, and any other item for a day
 after its question went.
+
+Three more fields keep the PRs you've reviewed for the Reviewed and Closed tabs
+(`ReviewedMarks.swift`). `reviewed` holds a mark for each of those PRs: its title and author, your
+verdict (`APPROVED`, `CHANGES_REQUESTED` or `COMMENTED`, as GitHub names a review's state), the
+time of your review (`reviewedAt`) and of the PR's last change (`updatedAt`), and the new commits
+since your review (`newCommits`, a count, or -1 when it's unknown). A PR that has merged or closed
+also has its `closure`, `merged` or `closed`, and when that happened (`closedAt`). `cleared` keeps
+the time of each Clear, and `reviewedFrom` the time of the first poll that read the reviewed
+search, which decides which closed PRs count (see "What each poll records"). Like Bifrost's other
+fields, these are only in the file once they have a value, and so are a mark's `newCommits`,
+`closure` and `closedAt`. A mark that's lost a field, or has one Bifrost can't read, goes on its
+own while the rest stay, and the log names `reviewed`.
 
 An open question also says what kind of ask it is, in its `ask` field. Most needs-you items are
 proposals you can apply, and each kind keeps what Apply needs. A held change keeps its commit, the
@@ -655,6 +698,7 @@ read is lenient one field at a time:
 | The queue | The oldest 200, one entry for each PR and kind (the oldest wins) |
 | Posted comments and draft comments | The newest 2,000 of each |
 | Voice pairs | The newest 1,000 |
+| The PRs you've reviewed, and the clears | The newest 1,000 of each, by the time of your review and of the clear |
 | Held items of a PR | The newest 200, each once |
 | A question, its place and its answer | At most 500, 300 and 2,000 UTF-16 units, or the question goes |
 | A proposal's line, a held reply and a choice's label | At most 300, 4,000 and 100 UTF-16 units, or the question goes |
@@ -717,16 +761,27 @@ each form of the Electron file in `Tests/BifrostReviewsTests/Fixtures/`.
 ## The watcher
 
 `ReviewsWatcher` polls GitHub while Watch GitHub is on in Settings, and it is the one owner of the
-poll. It keeps the last good answer and gives the two tabs their rows.
+poll. It keeps the last good answer and gives the four tabs their rows.
 
 - A poll runs, then a timer waits one poll interval from the end of the poll. Refresh ends the wait
   and polls at once. A Refresh during a poll starts one more poll when that poll ends, because the
   poll that runs can carry an answer from before your change. Several clicks give one more poll,
   and two polls never overlap. A new interval counts from the start of the wait that runs: a
   shorter interval than the time that has passed polls at once.
-- A good poll first writes its marks into the state in one update (see "What each poll records"),
-  and only then builds the rows. That order is why the first poll after the first turn-on shows no
-  flash and sends no notification. The update runs only when the marks changed the state.
+- A good poll first writes its marks into the state in one update, the requests and the PRs you've
+  reviewed together (see "What each poll records"), and only then builds the rows. That order is
+  why the first poll after the first turn-on shows no flash and sends no notification. The update
+  runs only when the marks changed the state.
+- Reviewed and Closed are built after To review, and a PR with a To review row stays out of them,
+  also while that row is held for the end of an approval or a send, so a PR is never in two tabs
+  and a new request for your review moves it back to To review.
+- A review you give in Bifrost makes its Reviewed mark as soon as GitHub confirms it, or as soon
+  as the check finds an unsure Comment (`noteReview`), because GitHub's reviewed search can trail a
+  review by a minute or so. The mark takes the To review PR from the start of the write, so it's
+  made even when a poll has dropped the request in the meantime, and the PR is in Reviewed as soon
+  as its To review row goes. A review given on GitHub itself shows a poll or two later.
+- Clear takes a PR off Reviewed or Closed only while it has a row there, so a clear never reaches
+  a PR that has moved back to To review, and it changes nothing on GitHub.
 - A poll that fails keeps the last good answer and its rows, and the panel shows the reason (gh
   missing or logged out, a timeout, or an answer that Bifrost can't read). The log gets one line
   for each new reason, not one for each poll.
@@ -746,16 +801,16 @@ poll. It keeps the last good answer and gives the two tabs their rows.
 - When the store can't open (another copy of Bifrost runs Reviews, or `state.json` has another
   version), the watcher doesn't poll, and the panel shows the message of the store.
 - The attention dot is on while a row flashes, a draft waits for you, or Claude has a question on
-  one of your PRs.
+  one of your PRs. Reviewed and Closed never light it and never send a notification.
 
 ## The rows
 
-The Reviews panel has a row for each PR, in one of its two tabs. The rows come from four things
+The Reviews panel has a row for each PR, in one of its four tabs. The rows come from four things
 only: the last poll answer, the Reviews state, the settings and the current time, so the same
 inputs always give the same rows and the rules can be tested as plain values. `ReviewRows` in
-`BifrostReviews/Model/Rows/` builds both tabs; `ToReviewRules` and `MyPRRules` hold the rules,
-`RowText` holds the texts, and `ReviewsConfig` carries the Reviews settings in the types the rules
-use.
+`BifrostReviews/Model/Rows/` builds the tabs; `ToReviewRules`, `MyPRRules` and `ReviewedRules`
+hold the rules, `RowText` holds the texts, and `ReviewsConfig` carries the Reviews settings in the
+types the rules use.
 
 Each row has two lines. The first has the repository, the PR number and the title, with a `team`
 tag after the title for a team request, or a red cross for a PR whose checks failed, whose tip says
@@ -938,6 +993,35 @@ one time, at the first poll where its row flashes:
   leaves a full answer loses its entry, and the mark with it. A request made again is new again,
   with no mark.
 
+In the same update as the requests, `ReviewsState.recordReviewed` brings the PRs you've reviewed
+up to date for Reviewed and Closed:
+
+- The first poll that has the reviewed search is the first run, and it sets `reviewedFrom`. It
+  takes every open PR you've reviewed that the search lists, and from then on any PR that closes.
+  A PR that closed before the first run never shows, so the tabs don't fill up with every PR
+  you've ever reviewed.
+- Each PR with a review of yours gets a mark, or brings its mark up to date: its title, author,
+  last change, and whether and when it merged or closed. A PR that's reopened loses its closure
+  and goes back to Reviewed.
+- The verdict, the time of your review and the new commits only change when the poll's review is
+  at least as new as the mark's, or has the same verdict. A poll that started before a review you
+  gave in Bifrost can still list the review before it, and that never turns your verdict back,
+  while a poll that lists the same review moves the mark to GitHub's time for it.
+- A PR with no review of yours in the answer, such as one where you only have a pending review,
+  makes no mark, and only brings the title, author, last change and closure of a mark it already
+  has up to date.
+- A cleared PR stays cleared until you review it again after the clear, so new commits, a merge
+  or a close don't bring it back. A Clear keeps the later of now and the time of your review, so a
+  clock that runs behind GitHub's can't let the same review bring the PR back.
+- No poll ever removes a mark, whether its searches are cut, fail or just stop listing the PR, so
+  only Clear takes a PR off these tabs. While the reviewed search is missing or can't be read, a
+  poll records nothing here and never starts the first run.
+
+A review you give in Bifrost makes or replaces its PR's mark straight away
+(`ReviewsState.noteReview`), at GitHub's time for it and with no new commits, and it brings a
+cleared PR back. A comment there keeps the approval or change request you'd given before, as the
+next poll will read it, so the mark doesn't stick on You commented.
+
 ### My PRs
 
 A My PRs row shows the review status with a coloured dot, the reviewers, the later Copilot comments
@@ -1054,6 +1138,48 @@ and Approved, and inside a group the most recently updated PR comes first.
 
 `ToReviewRulesTests`, `MyPRRulesTests`, `RowTextTests`, `IgnoreRuleTests` and `ReviewRowTests`
 cover these rules, each with a fixed time.
+
+### Reviewed
+
+Approving, commenting on or asking for changes on someone else's PR usually takes you off its
+requested reviewers, so GitHub drops it from the review-requested search and its To review row
+goes. Those are often the PRs you want to come back to, so Reviewed keeps every open PR of someone
+else's that you've reviewed until you clear it, whether you reviewed it in Bifrost or on GitHub
+itself. A plain comment in the PR's conversation isn't a review, so it doesn't put a PR here.
+
+The rows sit in three groups, Changes requested, Commented and Approved, in that order, so the PRs
+you usually come back to are at the top and a folded Approved sits at the bottom. A PR is in the
+group of your verdict (see "The GitHub data"), and inside a group the PR that changed last comes
+first. A PR with a To review row shows only there, so a new request for your review moves it back
+to To review, and your next review brings it back here with the new verdict, even if you'd cleared
+it.
+
+Line 1 has the repository, the PR number and the title, as on To review, with no dot and no tag,
+and an × at the end while the pointer is on the row (see "The panel"). Line 2 has the author and
+when you reviewed it, such as "reviewed 2d ago", then in amber the commits that have landed since
+your review, and on the right your verdict, with the words, colours and tips of To review's You
+approved, You requested changes and You commented. Only new commits count, as new comments and
+replies would need a much heavier read of every PR at each poll.
+
+| Since your review | Note | Tip |
+| --- | --- | --- |
+| No new commits | Nothing | |
+| One new commit | "1 new commit" | "1 new commit since your review." |
+| More | "3 new commits" | "3 new commits since your review." |
+| An unknown count | "New commits" | "New commits since your review." |
+
+### Closed
+
+Closed keeps the PRs you've reviewed that have since merged or closed, also until you clear them.
+A PR moves here from Reviewed at the first poll that finds it merged or closed, and back again if
+it's reopened, and the latest to merge or close comes first. Line 2 starts with "Merged" in the
+accent colour or "Closed" in the dim colour, each with its square as on a My PRs row, then the
+author and how long ago it merged or closed, and your verdict on the right. A Closed row doesn't
+count new commits.
+
+`ReviewedRules` builds the rows of both tabs from the marks in the state alone, so a PR stays after
+GitHub's search stops listing it. `ReviewedRulesTests`, `ReviewedMarksTests` and
+`ReviewsWatcherTests` cover them.
 
 ## Clones and trust
 
@@ -2495,15 +2621,22 @@ shows one re-run.
 
 The Reviews button sits in the side bar after Service status, and it shows a small dot while
 something waits for you: a request that flashes, a draft to check, or a question from Claude or a
-change of yours that needs you on one of your PRs. It opens the Reviews panel, which has the two
-tabs, To review and My PRs, each with its count. The To review count turns red while a row flashes,
-and the My PRs count while a row of yours needs you, with proposals or questions pending or your own
-change waiting. To the right of the tabs, "Last checked 09:07" says when the last good poll was
-(with the day too once that's another day), and Refresh polls straight away. Its icon turns, once a
-second and with no end, from your click until the poll that the click asked for ends, also when
-that poll fails. A click during a poll of the timer asks for one more poll, so the icon turns until
-that one ends. A poll of the timer and the first poll never turn it, and with Reduce Motion on it
-stays still (`ReviewsWatcher.refreshing`).
+change of yours that needs you on one of your PRs. It opens the Reviews panel, which has the four
+tabs, To review, My PRs, Reviewed and Closed, each with its count. The To review count turns red
+while a row flashes, and the My PRs count while a row of yours needs you, with proposals or
+questions pending or your own change waiting. Reviewed and Closed stay quiet: their counts never
+turn red and their rows never flash. To the right of the tabs, "Last checked 09:07" says when the
+last good poll was (with the day too once that's another day), and Refresh polls straight away. Its
+icon turns, once a second and with no end, from your click until the poll that the click asked for
+ends, also when that poll fails. A click during a poll of the timer asks for one more poll, so the
+icon turns until that one ends. A poll of the timer and the first poll never turn it, and with
+Reduce Motion on it stays still (`ReviewsWatcher.refreshing`).
+
+When the panel is too narrow for all of that, as in the 300-unit right column of the Fixed layout,
+the bar gives way one step at a time. "Last checked" drops to just the time, then the time goes
+and Refresh's tip says it instead ("Refresh. Last checked 09:07."), then the tabs close up their
+padding, and last the tabs scroll sideways, with Refresh staying where it is and the open tab
+scrolled into view. While the bar still shows the time, Refresh's tip is just "Refresh".
 
 What the panel shows below the tabs depends on where Reviews is:
 
@@ -2515,11 +2648,26 @@ What the panel shows below the tabs depends on where Reviews is:
 | The store didn't open | The store's own line, such as "Reviews is running in another copy of Bifrost.", with no tabs; this copy does nothing on GitHub |
 | gh is missing or logged out before the first good poll | The friendly gh line in place of the rows |
 | Any other failure of the first poll | Only the gh line, at the bottom |
-| A good answer | The rows of the open tab, or "Nothing needs you here." |
+| A good answer | The rows of the open tab, or when it has none, "Nothing needs you here." on To review and My PRs, "Pull requests you've reviewed show here until you clear them." on Reviewed and "Pull requests you've reviewed show here when they merge or close." on Closed |
 
 When a later poll fails, the rows of the last good poll stay where they are and the gh line sits at
 the bottom of the panel until a poll works again. While a repository needs trust, the Trust needed
 strip sits under the tabs (see "Clones and trust").
+
+On Reviewed and Closed, while the tab has rows, a strip under the tabs says "Kept until you clear
+them." with a Clear all button. Clear all asks first in Bifrost's own dialog, with the count of
+the tab's rows, folded groups included, since there's no undo: "Clear 7 pull requests?" (or "Clear
+1 pull request?"), with "They'll only come back if you review them again." on Reviewed or "They
+won't come back." on Closed, and the button Clear all. Only the rows it counted go, so a PR that a
+poll adds while the dialog is open stays. To clear one row, click the × at the end of its first
+line, which shows while the pointer is on the row and has the tip "Clear from Bifrost.", or choose
+Clear in its row menu. A click on the × only ever clears, Cmd+click included, and clearing changes
+nothing on GitHub.
+
+On Reviewed each group has a header with its name and count, such as "Changes requested · 2", and
+a chevron. A click on the header folds the group or opens it again, and a folded group still
+counts in the tab. Bifrost remembers the folds in ui-state.json, so a restart keeps Approved
+folded (`docs/behaviour/stores.md`).
 
 Each row has the two lines described in "The rows". A new request flashes, unless its CI fails (see
 "To review"): a red layer behind the row fades from full to a quarter and back once a second, the
@@ -2557,11 +2705,13 @@ the panel.
   while the PR has conflicts that a round can resolve (no round, no queued round, no unsent
   updates); Try again after a failed round; Don't send the rest while the writes of a stopped
   round wait for Try again; Cancel while a round waits in the queue; and Stop session while a
-  round runs. A PR from a fork has Open on GitHub only. While the menu is open it follows the row,
-  and it closes if the row goes. Only Approve writes to GitHub, and only because you chose it: a
-  review round only ever leaves a pending review, Comment and Request changes just open the Review
-  panel, See Claude's review only opens the Review panel on Claude's findings, Don't send the rest
-  sends nothing, and a request round's result is checked before Bifrost posts anything.
+  round runs. A PR from a fork has Open on GitHub only. On a Reviewed or Closed row: Open on
+  GitHub; Open session, as on To review; and Clear. While the menu is open it follows
+  the row, and it closes if the row goes. Only Approve writes to GitHub, and only because you chose
+  it: a review round only ever leaves a pending review, Comment and Request changes just open the
+  Review panel, See Claude's review only opens the Review panel on Claude's findings, Don't send
+  the rest sends nothing, Clear only changes what Bifrost keeps, and a request round's result is
+  checked before Bifrost posts anything.
 - The rows never take the keyboard focus, and neither does the panel.
 
 The ages on line 2 and "Paused 42m" are worked out when the rows are built, so the panel keeps them
@@ -2619,8 +2769,10 @@ the review request once you've approved, which would make the row vanish at once
 row in place until the 3 seconds are up, and then it goes, or moves to You approved if GitHub still
 lists the request. GitHub can take a moment to list a new review, so Bifrost remembers the approval
 that GitHub confirmed, and the row says You approved until a poll shows the review too (or until
-you start a new review round on the PR): it never goes back to offering Approve. If the approval
-doesn't go through, the Approve button comes back at once and the reason shows in the error line.
+you start a new review round on the PR): it never goes back to offering Approve. Once the row goes,
+the PR is already under Approved in Reviewed, even if GitHub's reviewed search hasn't listed the
+approval yet (see "The watcher"). If the approval doesn't go through, the Approve button comes back
+at once and the reason shows in the error line.
 
 The progress never pushes the rest of the row around, because the space for the state text and the
 buttons is always as wide as the wider of the two: what the row shows before you click, or the
@@ -2729,7 +2881,9 @@ two forms, one for each kind of result: the draft form, for a Comment or Request
 Claude left on GitHub, and the findings form, for an approval, where Claude's findings stay in
 Bifrost until you choose what to post. The panel shows one form at a time, and its title has the
 PR after it, such as "Review Owner/Repo #7". Closing the panel drops whatever you'd done in it,
-and turning Watch GitHub off closes it.
+and turning Watch GitHub off closes it. A review you send from either form gives the PR its place
+in Reviewed as soon as GitHub confirms it, so it's there when the To review row goes (see "The
+watcher").
 
 #### The draft form
 

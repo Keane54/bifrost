@@ -493,8 +493,7 @@ package enum TestPortMessage {
         let rows = (snapshot.toReview + snapshot.mine).map { row -> JSONValue in
             let paused = if case .toReview(.paused) = row.state { true } else { false }
             var fields: [String: JSONValue] = [
-                "pr": .string(row.id.text),
-                "tab": .string(row.tab == .toReview ? "toReview" : "mine"),
+                "pr": .string(row.id.text), "tab": .string(tabName(row.tab)),
                 "flash": .bool(row.flash), "paused": .bool(paused),
                 "state": .string(Self.state(row)),
             ]
@@ -509,6 +508,17 @@ package enum TestPortMessage {
             "rows": .array(rows), "autoFixConsent": consent.map(JSONValue.bool) ?? .null,
             "problem": problem.map(JSONValue.string) ?? .null,
         ]
+    }
+
+    // The name of a row's tab. Each tab has its own, so a Reviewed or Closed row never reads as
+    // My PRs.
+    private static func tabName(_ tab: ReviewsTab) -> String {
+        switch tab {
+        case .toReview: "toReview"
+        case .mine: "mine"
+        case .reviewed: "reviewed"
+        case .closed: "closed"
+        }
     }
 
     // The text at the right of line 2 of a row, or "merge" for the Merge button in its place.

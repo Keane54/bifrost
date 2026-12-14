@@ -129,13 +129,15 @@ package enum DraftAnswers {
         ])
     }
 
-    // The answer of a write that GitHub made: its review with the state (or no state), or the
-    // comment of an edit of a comment.
-    package static func written(_ write: GitHubWrite, id: String = "PRR_done", state: String? = nil)
-        -> Data
-    {
+    // The answer of a write that GitHub made: its review with the state (or no state) and the
+    // time GitHub gives a submitted review (or none), or the comment of an edit of a comment.
+    package static func written(
+        _ write: GitHubWrite, id: String = "PRR_done", state: String? = nil,
+        submittedAt: String? = nil
+    ) -> Data {
         var object: [String: JSONValue] = ["id": .string(id)]
         if let state { object["state"] = .string(state) }
+        if let submittedAt { object["submittedAt"] = .string(submittedAt) }
         let field = write.mutation ?? ""
         let key: String =
             if case .editDraftComment = write { "pullRequestReviewComment" } else {

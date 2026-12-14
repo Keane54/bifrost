@@ -14,6 +14,9 @@
 //   You commented until a poll shows that review on the head (reviewedHere). GitHub can take a
 //   moment to list a new review, and the row must not offer the same write again in that time.
 //   A new review round of the PR also ends it (forget): the user acts on the request again.
+//   Each review that GitHub confirmed also goes to confirmedReview with the To review PR from the
+//   start of its write and GitHub's time for it, so the PR gets its Reviewed mark at once
+//   (ReviewsWatcher.noteReview), even when a poll has dropped the request by then.
 // - A review write of the findings form that GitHub may have made is never sent again by itself.
 //   The PR then waits for a good answer of a poll that started after the result (waitsForPoll),
 //   and the form sends nothing for it in that time.
@@ -24,6 +27,18 @@
 import BifrostFoundation
 import Foundation
 import Observation
+
+// What a review write gives back once GitHub confirmed it: the head commit the review is on, and
+// GitHub's time for it (submittedAt), which is nil when the answer didn't have one.
+package struct SubmittedReview: Sendable, Equatable {
+    package var head: String
+    package var at: Date?
+
+    package init(head: String, at: Date? = nil) {
+        self.head = head
+        self.at = at
+    }
+}
 
 @MainActor
 @Observable
@@ -48,14 +63,32 @@ package final class ReviewWrites {
     // poll shows it. Only in memory: after a start, the polls decide.
     @ObservationIgnored private var reviewedHeads: [PRKey: ConfirmedReview] = [:]
 
+    // Called with each review that GitHub confirmed, beside reviewedHeads, and the To review PR
+    // it went on, so the PR gets its Reviewed mark at once (ReviewsWatcher.noteReview). A review
+    // of a PR that the last answer didn't list when its write started doesn't come here. The
+    // default does nothing.
+    @ObservationIgnored package var confirmedReview:
+        @MainActor (PullRequest, ConfirmedReview) -> Void = { _, _ in }
+
+    // The To review PR of the last good answer, or nil. The default gives nil.
+    @ObservationIgnored package var requested: @MainActor (PRKey) -> PullRequest? = { _ in nil }
+
+    // The To review PR of each write as it was when the write started. A poll can drop the
+    // request before GitHub confirms the write, or before a check finds an unsure Comment, and
+    // the mark still needs the PR's title and author. Only in memory, and the entry goes when the
+    // write ends, however it ends, unless an unsure Comment takes it along (commentMayHaveGone).
+    @ObservationIgnored private var requests: [PRKey: PullRequest] = [:]
+
     // The PRs whose last review write of the findings form may have gone, each with the number of
     // the last poll that started before its result. Only in memory.
     private var unsure: [PRKey: Int] = [:]
 
-    // An unsure Comment of the findings form: the head it went on and when we heard back.
+    // An unsure Comment of the findings form: the head it went on, when we heard back and the
+    // To review PR it went on.
     private struct UnsureComment: Equatable {
         let head: String
         let at: Date
+        let request: PullRequest?
     }
 
     // The unsure Comments that no check has settled yet, by PR. Only in memory.
@@ -154,9 +187,12 @@ package final class ReviewWrites {
     }
 
     // A Comment of the findings form on the head of the PR may have reached GitHub. A poll can't
-    // show it, so the PR waits until a check of your own reviews settles it (checkComments).
+    // show it, so the PR waits until a check of your own reviews settles it (checkComments). It
+    // keeps the To review PR from the start of the send, or from the last good answer when no
+    // send of the PR started here.
     package func commentMayHaveGone(_ pr: PRKey, head: String) {
-        unsureComments[pr] = UnsureComment(head: head, at: now())
+        let request = requests.removeValue(forKey: pr) ?? requested(pr)
+        unsureComments[pr] = UnsureComment(head: head, at: now(), request: request)
     }
 
     // Check each unsure Comment against your own reviews on GitHub. The shell calls this after
@@ -176,19 +212,19 @@ package final class ReviewWrites {
 
     // A review of yours on that head from the time of the send on is the comment (or what GitHub
     // made of it): the row shows it with the usual You commented, and nothing goes again for that
-    // head. A good read without one means it didn't go, so the wait ends. A failed read keeps the
-    // wait for the next poll.
+    // head. Its mark takes GitHub's time for it. A good read without one means it didn't go, so
+    // the wait ends. A failed read keeps the wait for the next poll.
     private func checked(_ pr: PRKey, _ comment: UnsureComment, _ reviews: [ViewerOpinion]?) {
         checks[pr] = nil
         guard unsureComments[pr] == comment, let reviews else { return }
         unsureComments[pr] = nil
         let slack = Double(FindingsPlan.savedSlack.components.seconds)
         let since = comment.at.addingTimeInterval(-slack)
-        guard let saved = FindingsPlan.savedReview(reviews, head: comment.head, since: since) else {
-            return
-        }
-        reviewedHeads[pr] = ConfirmedReview(saved, head: comment.head)
+        guard let review = FindingsPlan.savedReview(reviews, head: comment.head, since: since)
+        else { return }
+        reviewedHeads[pr] = review
         foundComments[pr] = comment.head
+        if let request = comment.request { confirmedReview(request, review) }
         progressEnded()
     }
 
@@ -208,19 +244,23 @@ package final class ReviewWrites {
     }
 
     // Start an approval of the PR: work runs in its own task and gives the head commit that GitHub
-    // confirmed the approval of. nil when a write of the PR runs: then nothing starts. The task
-    // runs on the main actor after this call stored it, so its end changes it.
+    // confirmed the approval of, with GitHub's time for it. nil when a write of the PR runs: then
+    // nothing starts. The task runs on the main actor after this call stored it, so its end
+    // changes it.
     func approve(
-        _ pr: PRKey, _ work: @escaping @MainActor () async throws(ApproveRefusal) -> String
+        _ pr: PRKey,
+        _ work: @escaping @MainActor () async throws(ApproveRefusal) -> SubmittedReview
     ) -> Task<Result<Void, ApproveRefusal>, Never>? {
         guard !isRunning(pr) else { return nil }
         stopHold(pr)
+        requests[pr] = requested(pr)
         let approval = Task { () async -> Result<Void, ApproveRefusal> in
             do throws(ApproveRefusal) {
-                let head = try await work()
-                self.confirmed(pr, .approve, head: head)
+                let review = try await work()
+                self.confirmed(pr, .approve, review)
                 return .success(())
             } catch {
+                self.requests[pr] = nil
                 self.endProgress(pr)
                 return .failure(error)
             }
@@ -230,24 +270,30 @@ package final class ReviewWrites {
     }
 
     // Send a review of the PR with the event: work runs the reads and the writes and gives the
-    // head commit that the review is on. A write of the PR that runs refuses the send with busy,
-    // and nothing is sent. The progress starts before the first suspension, so the click that
-    // calls this shows it at once.
+    // head commit that the review is on, with GitHub's time for it. A write of the PR that runs
+    // refuses the send with busy, and nothing is sent. The progress starts before the first
+    // suspension, so the click that calls this shows it at once. A failure goes to failed once
+    // the progress has ended, while the write's To review PR is still kept, so an unsure Comment
+    // can take it along. Then the PR goes.
     func send<Failure: Error>(
         _ pr: PRKey, _ event: DraftEvent, busy: Failure,
-        _ work: () async throws(Failure) -> String
+        failed: (Failure) -> Void = { _ in },
+        _ work: () async throws(Failure) -> SubmittedReview
     ) async throws(Failure) {
         guard !isRunning(pr) else { throw busy }
         stopHold(pr)
         writes[pr] = .sending(event)
-        let head: String
+        requests[pr] = requested(pr)
+        let review: SubmittedReview
         do throws(Failure) {
-            head = try await work()
+            review = try await work()
         } catch {
             endProgress(pr)
+            failed(error)
+            requests[pr] = nil
             throw error
         }
-        confirmed(pr, ReviewVerdict(event), head: head)
+        confirmed(pr, ReviewVerdict(event), review)
     }
 
     // MARK: - The steps
@@ -267,11 +313,13 @@ package final class ReviewWrites {
     // GitHub confirmed the write of the review on the head of the PR. The row shows it for the
     // time of hold, then the state of the review until a poll shows it (reviewedHere). A refusal
     // ends the progress at once (endProgress).
-    private func confirmed(_ pr: PRKey, _ review: ReviewVerdict, head: String) {
-        reviewedHeads[pr] = ConfirmedReview(review, head: head)
+    private func confirmed(_ pr: PRKey, _ verdict: ReviewVerdict, _ review: SubmittedReview) {
+        let confirmed = ConfirmedReview(verdict, head: review.head, at: review.at)
+        reviewedHeads[pr] = confirmed
         let timer = TimerSlot(clock: clock)
-        writes[pr] = .confirmed(review, timer)
+        writes[pr] = .confirmed(verdict, timer)
         timer.start(after: Self.hold) { [weak self] in self?.endProgress(pr) }
+        if let request = requests.removeValue(forKey: pr) { confirmedReview(request, confirmed) }
     }
 
     // Remove the progress of the PR, and build the rows again.

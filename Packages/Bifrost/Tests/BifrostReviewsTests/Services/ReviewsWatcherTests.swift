@@ -7,10 +7,9 @@ import Testing
 @testable import BifrostReviews
 
 // The Reviews watcher (docs/behaviour/reviews.md, "The watcher"): the polls on the manual clock,
-// the marks of the first turn-on, the notifications, the pauses, the rows that an approval holds
-// and the health events. Each test
-// uses the FakeGitHub, a Reviews folder in a temporary folder and a notifier that shows nothing.
-// No test reaches GitHub.
+// the marks of the first turn-on, the notifications, the pauses, the rows that an approval holds,
+// the Reviewed and Closed rows and the health events. Each test uses the FakeGitHub, a Reviews
+// folder in a temporary folder and a notifier that shows nothing. No test reaches GitHub.
 
 // The wall time of the tests. It moves with the manual clock.
 @MainActor
@@ -59,6 +58,12 @@ private func droppedAnswer(_ number: Int = 102) throws -> Data {
             search["nodes"] = nodes
         }
     }
+}
+
+// A PR of poll-reviewed.json, where every PR is in owner-a/repo-d: 301 to 306 are open and
+// reviewed (306 also asks for your review again), 308 closed and 307 merged.
+private func reviewedKey(_ number: Int) throws -> PRKey {
+    try #require(PRKey(text: "owner-a/repo-d#\(number)"))
 }
 
 // The PRs that the approvals of a test hold.
@@ -165,6 +170,16 @@ private struct Harness {
     func start(_ config: ReviewsConfig = ReviewsConfig(watch: true)) async {
         watcher.apply(config)
         await settle()
+    }
+
+    // Turn Watch GitHub on with poll-reviewed.json on 2026-12-07 12:00 UTC, a day after its newest
+    // update. The first run of the reviewed search was on 2026-12-01, so the PRs that merged or
+    // closed after it show in Closed.
+    func startReviewed() async throws {
+        wall.date = Date(timeIntervalSince1970: 1_796_644_800)
+        await store.update { $0.reviewedFrom = Date(timeIntervalSince1970: 1_796_126_400) }
+        github.answers["poll"] = .success(try FixtureFiles.data("poll-reviewed"))
+        await start()
     }
 
     // Wait for the poll that runs and the timer of the next poll.
@@ -856,6 +871,175 @@ struct ReviewsWatcherTests {
         await harness.start()
         #expect(harness.github.calls.count == 2)
         #expect(harness.watcher.toReview.allSatisfy { !$0.flash })
+        await harness.end()
+    }
+
+    // MARK: - Reviewed and Closed
+
+    // A poll fills Reviewed with the open PRs you've reviewed, in their groups (Changes
+    // requested, Commented, Approved) with the newest update first, and Closed with the ones that
+    // merged or closed after the first run, the newest close first. The re-requested 306 has a
+    // mark but shows only in To review.
+    @Test func aPollFillsReviewedAndClosed() async throws {
+        let harness = try await Harness()
+        try await harness.startReviewed()
+        let watcher = harness.watcher
+        #expect(watcher.reviewed.map(\.id.number) == [302, 303, 305, 301, 304])
+        let groups: [RowState] = [
+            RowState.reviewed(.requestChanges), RowState.reviewed(.comment),
+            RowState.reviewed(.comment), RowState.reviewed(.approve), RowState.reviewed(.approve),
+        ]
+        #expect(watcher.reviewed.map(\.state) == groups)
+        #expect(watcher.closed.map(\.id.number) == [308, 307])
+        let closures: [RowState] = [.closed(.closed, .comment), .closed(.merged, .approve)]
+        #expect(watcher.closed.map(\.state) == closures)
+        #expect(harness.store.state.reviewed.keys.map(\.number).sorted() == Array(301...308))
+        await harness.end()
+    }
+
+    // A PR you reviewed that asks for your review again shows only in To review. Once the request
+    // goes, it's back in Reviewed with your verdict.
+    @Test func aRequestedPRShowsOnlyInToReview() async throws {
+        let harness = try await Harness()
+        try await harness.startReviewed()
+        let watcher = harness.watcher
+        let key = try reviewedKey(306)
+        #expect(watcher.toReview.map(\.id) == [key])
+        #expect(!(watcher.reviewed + watcher.closed).contains { $0.id == key })
+        #expect(harness.store.state.reviewed[key]?.verdict == .requestChanges)
+        await harness.poll(
+            try FixtureFiles.edited("poll-reviewed") { root in
+                edit(&root, list: "toReview") { $0["nodes"] = [Any]() }
+            })
+        #expect(watcher.toReview.isEmpty)
+        #expect(watcher.reviewed.map(\.id.number) == [306, 302, 303, 305, 301, 304])
+        #expect(watcher.reviewed.first?.state == RowState.reviewed(.requestChanges))
+        await harness.end()
+    }
+
+    // Clear takes only the PRs with a Reviewed or Closed row now. A PR with a To review row or an
+    // unknown key changes no state, and a later poll that still lists the cleared PRs doesn't
+    // bring them back.
+    @Test func clearTakesOnlyRowsThatShowNow() async throws {
+        let harness = try await Harness()
+        try await harness.startReviewed()
+        let watcher = harness.watcher
+        let approved = try reviewedKey(301)
+        let shut = try reviewedKey(308)
+        let requested = try reviewedKey(306)
+        let unknown = try reviewedKey(399)
+        let before = harness.store.state
+        watcher.clear([requested, unknown])
+        #expect(harness.store.state == before)
+        watcher.clear([approved, shut, requested, unknown])
+        let state = harness.store.state
+        #expect(state.cleared == [approved: harness.wall.date, shut: harness.wall.date])
+        #expect(state.reviewed[approved] == nil && state.reviewed[shut] == nil)
+        #expect(state.reviewed[requested] != nil)
+        #expect(watcher.reviewed.map(\.id.number) == [302, 303, 305, 304])
+        #expect(watcher.closed.map(\.id.number) == [307])
+        await harness.poll(try FixtureFiles.data("poll-reviewed"))
+        #expect(watcher.reviewed.map(\.id.number) == [302, 303, 305, 304])
+        #expect(watcher.closed.map(\.id.number) == [307])
+        await harness.end()
+    }
+
+    // An approval given here makes its mark as soon as GitHub confirms it, from the To review PR
+    // it went on, and with this computer's time when GitHub gave none. While the answer still
+    // lists the request, the To review row says You approved and the PR stays out of Reviewed. A
+    // poll that has dropped the request but whose reviewed search doesn't list the review yet
+    // takes the To review row away, and the PR is in Reviewed at once (R22).
+    @Test func aReviewConfirmedHereLandsInReviewedBeforeTheSearchListsIt() async throws {
+        let harness = try await Harness()
+        let key = try #require(PRKey(text: approvedKey))
+        let review = ConfirmedReview(.approve, head: "aaaa111")
+        harness.watcher.reviewedHere = { answer in
+            answer.toReview.contains { $0.key == key } ? [key: review] : [:]
+        }
+        await harness.start()
+        let watcher = harness.watcher
+        let request = try #require(watcher.answer?.toReview.first { $0.key == key })
+        watcher.noteReview(request, review)
+        #expect(harness.store.state.reviewed[key]?.verdict == .approve)
+        #expect(harness.store.state.reviewed[key]?.reviewedAt == harness.wall.date)
+        let row = watcher.toReview.first { $0.id == key }
+        #expect(row?.status.text == "You approved" && watcher.reviewed.isEmpty)
+        await harness.poll(try droppedAnswer())
+        #expect(harness.watcher.answer?.reviewed.isEmpty == true)
+        #expect(!watcher.toReview.contains { $0.id == key })
+        #expect(watcher.reviewed.map(\.id) == [key])
+        #expect(watcher.reviewed.first?.state == RowState.reviewed(.approve))
+        #expect(watcher.reviewed.first?.notes.last == "reviewed just now")
+        await harness.end()
+    }
+
+    // The Reviewed and Closed rows come from the state, so a poll that fails keeps them, and so
+    // does a poll whose reviewed search faulted: the rest of its answer still counts, so the
+    // re-requested 306 moves back to Reviewed, but the marks stay as they were.
+    @Test func aFailedOrPartPollKeepsTheReviewedAndClosedRows() async throws {
+        let harness = try await Harness()
+        try await harness.startReviewed()
+        let watcher = harness.watcher
+        let marks = harness.store.state.reviewed
+        harness.github.answers["poll"] = .failure(.timedOut)
+        watcher.refresh()
+        await harness.settle()
+        #expect(watcher.problem == .timedOut)
+        #expect(watcher.reviewed.map(\.id.number) == [302, 303, 305, 301, 304])
+        #expect(watcher.closed.map(\.id.number) == [308, 307])
+        await harness.poll(
+            try FixtureFiles.edited("poll-reviewed") { root in
+                edit(&root, list: "toReview") { $0["nodes"] = [Any]() }
+                var data = root["data"] as? [String: Any] ?? [:]
+                data["reviewed"] = "unreadable"
+                root["data"] = data
+            })
+        #expect(watcher.answer?.faults.contains(.reviewed) == true)
+        #expect(watcher.toReview.isEmpty)
+        #expect(watcher.reviewed.map(\.id.number) == [306, 302, 303, 305, 301, 304])
+        #expect(watcher.closed.map(\.id.number) == [308, 307])
+        #expect(harness.store.state.reviewed == marks)
+        await harness.end()
+    }
+
+    // Reviewed and Closed stay quiet: their rows never flash and never light the attention dot.
+    @Test func theNewTabsNeverLightTheAttentionDot() async throws {
+        let harness = try await Harness()
+        try await harness.startReviewed()
+        let watcher = harness.watcher
+        #expect(!watcher.reviewed.isEmpty && !watcher.closed.isEmpty)
+        #expect((watcher.reviewed + watcher.closed).allSatisfy { !$0.flash })
+        #expect(!watcher.attention)
+        await harness.end()
+    }
+
+    // A stop empties Reviewed and Closed and keeps the marks, so a new turn-on shows them again.
+    @Test func aStopEmptiesTheNewTabs() async throws {
+        let harness = try await Harness()
+        try await harness.startReviewed()
+        let kept = harness.store.state
+        harness.watcher.stop()
+        #expect(harness.watcher.reviewed.isEmpty && harness.watcher.closed.isEmpty)
+        #expect(harness.store.state == kept && kept.reviewed.count == 8)
+        await harness.start()
+        #expect(harness.watcher.reviewed.count == 5 && harness.watcher.closed.count == 2)
+        await harness.end()
+    }
+
+    // The first poll that has the reviewed search starts the first run (reviewedFrom) in the
+    // same save as the first turn-on, and a second poll that brings nothing new saves nothing.
+    @Test func aSecondPollWithNothingNewSavesNothing() async throws {
+        let harness = try await Harness(poll: .success(try FixtureFiles.data("poll-reviewed")))
+        await harness.start()
+        let state = harness.store.state
+        #expect(state.reviewedFrom == harness.wall.date && state.turnedOnAt == harness.wall.date)
+        #expect(!state.reviewed.isEmpty)
+        #expect(await harness.store.saved(harness.store.change { _ in }))
+        let saves = harness.writeGate.writes
+        await harness.tick(.seconds(120))
+        #expect(harness.github.calls.count == 2)
+        #expect(await harness.store.saved(harness.store.change { _ in }))
+        #expect(harness.writeGate.writes == saves && harness.store.state == state)
         await harness.end()
     }
 

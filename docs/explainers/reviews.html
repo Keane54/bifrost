@@ -139,6 +139,7 @@ a PR's text asks of it.</p>
     <div class="where">reached only through <code>gh</code>, with your own login</div>
     <div class="inner"><div class="t">Your review requests</div>the To review tab</div>
     <div class="inner"><div class="t">Your own PRs</div>the My PRs tab, with their threads and comments</div>
+    <div class="inner"><div class="t">PRs you've reviewed</div>the Reviewed and Closed tabs</div>
     <div class="inner"><div class="t">Pending reviews, replies, fixes</div>only ever written by Bifrost</div>
   </div>
   <div class="arrow"><b>&harr;</b>reads, and<br>typed writes</div>
@@ -175,19 +176,19 @@ what a good poll found.</p>
   <rect class="node" x="10" y="40" width="200" height="96" rx="4"/>
   <text x="26" y="68" class="h">One poll</text>
   <text x="26" y="90" class="m">gh api graphql</text>
-  <text x="26" y="110" class="d">both tabs in one read,</text>
+  <text x="26" y="110" class="d">all four tabs in one read,</text>
   <text x="26" y="126" class="d">every 2 minutes</text>
   <line class="ln" x1="210" y1="88" x2="258" y2="88"/>
   <rect class="node" x="260" y="40" width="230" height="96" rx="4"/>
   <text x="276" y="68" class="h">Record the marks</text>
   <text x="276" y="90" class="d">the first sight of each request,</text>
-  <text x="276" y="108" class="d">the pauses and the hidden rows,</text>
+  <text x="276" y="108" class="d">pauses, hidden rows and reviews,</text>
   <text x="276" y="126" class="m">state.json</text>
   <line class="ln" x1="490" y1="88" x2="538" y2="88"/>
   <rect class="node" x="540" y="40" width="200" height="96" rx="4"/>
   <text x="556" y="68" class="h">Build the rows</text>
   <text x="556" y="90" class="d">state, texts and order</text>
-  <text x="556" y="108" class="d">of To review and My PRs</text>
+  <text x="556" y="108" class="d">of the four tabs</text>
   <line class="ln gr" x1="740" y1="88" x2="788" y2="88"/>
   <rect class="node" x="790" y="40" width="200" height="96" rx="4"/>
   <text x="806" y="68" class="h">The panel</text>
@@ -204,8 +205,9 @@ after that, or when the author asks you again.</p>
 <div class="grid2">
   <div class="card go"><h3>What the rows are for</h3><p>To review lists the PRs where someone asked for your
   review, with Review, Pause, Approve or Claude's draft as the row allows. My PRs lists your own, with whether
-  Claude is waiting, working, needs your answer or failed. A right-click opens the Bifrost menu with only the
-  items that fit the row.</p></div>
+  Claude is waiting, working, needs your answer or failed. Reviewed keeps the PRs you've reviewed, grouped by
+  your verdict, and Closed the ones of those that merged or closed, both until you clear them. A right-click
+  opens the Bifrost menu with only the items that fit the row.</p></div>
   <div class="card go"><h3>Refresh and the clones</h3><p>Refresh polls at once, and a Refresh during a poll
   runs one more when it ends. After each good poll Bifrost clones any repository it hasn't seen yet and reads
   Claude Code's <a class="g" href="#g-trust">trust</a> of each clone, so the Trust needed strip can ask you

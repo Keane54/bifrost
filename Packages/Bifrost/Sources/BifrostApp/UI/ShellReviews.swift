@@ -58,8 +58,10 @@
 //   Review panel. The watcher keeps the row of a PR with a progress (ReviewWrites.held) and reads
 //   the reviews that GitHub confirmed (ReviewWrites.reviewedHere), and the end of a progress
 //   builds the rows again. The start of a new review round of a PR ends its confirmed review
-//   (ReviewWrites.forget).
+//   (ReviewWrites.forget). Each review that GitHub confirmed also gives its PR a Reviewed mark at
+//   once (ReviewWrites.confirmedReview to ReviewsWatcher.noteReview).
 import BifrostFoundation
+import BifrostLayout
 import BifrostReviews
 import BifrostSessions
 import BifrostSettings
@@ -312,6 +314,7 @@ package final class ReviewsParts {
         case .cancelRequest(let pr): roundCommand { await $0.cancelRequest(pr) }
         case .dropUpdates(let pr, let click):
             roundCommand { await $0.dropOutbox(pr, click: click) }
+        case .clear(let prs): watcher.clear(prs)
         }
     }
 
@@ -362,7 +365,8 @@ package final class ReviewsParts {
             return ReviewsSnapshot(phase: .starting, rowFlash: rowFlash)
         }
         return ReviewsSnapshot(
-            phase: .on, toReview: watcher.toReview, mine: watcher.mine, problem: watcher.problem,
+            phase: .on, toReview: watcher.toReview, mine: watcher.mine,
+            reviewed: watcher.reviewed, closed: watcher.closed, problem: watcher.problem,
             lastPoll: watcher.lastPoll, needsConsent: parts.autoFixConsent != true,
             rowFlash: rowFlash, needsTrust: parts.setup?.needsTrust ?? [:],
             refreshing: watcher.refreshing)
@@ -597,6 +601,10 @@ package final class ReviewsParts {
                 ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine)
             watcher.held = { [weak writes] in writes?.held ?? [] }
             watcher.reviewedHere = { [weak writes] in writes?.reviewedHere($0) ?? [:] }
+            writes.requested = { [weak watcher] pr in
+                watcher?.answer?.toReview.first { $0.key == pr }
+            }
+            writes.confirmedReview = { [weak watcher] in watcher?.noteReview($0, $1) }
             phase = .on(
                 OpenParts(
                     store: store, watcher: watcher, setup: setup,
@@ -873,7 +881,20 @@ extension Shell {
         links.discard = { [weak services] pr, click in
             await services?.reviews?.rounds?.discardChanges(pr, click: click) ?? .notNow
         }
+        links.folded = { [weak services] in
+            reviewsFolded(services?.uiState?.state.reviewsFolded ?? [])
+        }
+        links.setFolded = { [weak services] folded in
+            services?.uiState?.change { $0.reviewsFolded = Set(folded.map(\.foldName)) }
+        }
         return links
+    }
+
+    // The folded groups of the Reviewed tab from their names in ui-state.json. A name this copy
+    // doesn't know, from a newer one say, reads as nothing, and the next fold writes only the
+    // names it knows.
+    static func reviewsFolded(_ names: Set<String>) -> Set<ReviewVerdict> {
+        Set(names.compactMap(ReviewVerdict.init(foldName:)))
     }
 }
 

@@ -1,10 +1,16 @@
-// The one GraphQL read of a poll (docs/behaviour/reviews.md, "The GitHub data"). It asks for both
-// lists at once, so a poll costs one call. The two search texts go in variables.
+// The one GraphQL read of a poll (docs/behaviour/reviews.md, "The GitHub data"). It asks for all
+// four lists at once, so a poll costs one call. The search texts go in variables.
 
 package enum PollQuery {
     package static let name = "poll"
     package static let toReviewSearch = "is:pr is:open review-requested:@me archived:false"
     package static let mineSearch = "is:pr is:open author:@me archived:false"
+    // Someone else's PRs that you've reviewed, open and closed, newest update first. GitHub drops
+    // a PR from the review-requested search once you review it, and these keep it in sight.
+    package static let reviewedSearch =
+        "is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc"
+    package static let closedSearch =
+        "is:pr is:closed reviewed-by:@me -author:@me archived:false sort:updated-desc"
 
     // The limits of the lists of one PR. A list with more than its limit is marked cut.
     package static let pullRequestsPerSearch = 50
@@ -12,11 +18,17 @@ package enum PollQuery {
     package static let threadCommentsLimit = 10, commentsLimit = 30, checksLimit = 20
     // A PR of the user reads more checks, because the CI rounds act only on a full list.
     package static let mineChecksLimit = 50
+    // The closed search reads fewer PRs, as only the ones that close after the first run count.
+    // A reviewed PR reads the latest review of 20 reviewers and its 20 newest commits.
+    package static let closedPerSearch = 30, latestReviewsLimit = 20, recentCommitsLimit = 20
 
     package static var query: GitHubQuery {
         GitHubQuery(
             name: name, text: text,
-            variables: ["toReview": .string(toReviewSearch), "mine": .string(mineSearch)])
+            variables: [
+                "toReview": .string(toReviewSearch), "mine": .string(mineSearch),
+                "reviewed": .string(reviewedSearch), "closed": .string(closedSearch),
+            ])
     }
 
     private static let author = "author { login __typename } authorAssociation"
@@ -110,8 +122,23 @@ package enum PollQuery {
         }
         """
 
+    // A review in either list of a reviewed PR. Your reviews are read by your login, so no ID.
+    private static let yourReview = "author { login } state submittedAt commit { oid }"
+
+    // The fields of a PR you've reviewed, open or closed: its row, both lists of reviews, as a
+    // comment-only review never shows in latestOpinionatedReviews, and its newest commits, to
+    // count the ones after your review.
+    private static let reviewed = """
+        number title updatedAt state mergedAt closedAt headRefOid
+        repository { name owner { login } }
+        author { login }
+        latestOpinionatedReviews(first: \(opinionsLimit)) { nodes { \(yourReview) } }
+        latestReviews(first: \(latestReviewsLimit)) { nodes { \(yourReview) } }
+        recentCommits: commits(last: \(recentCommitsLimit)) { nodes { commit { oid } } }
+        """
+
     private static let text = """
-        query Poll($toReview: String!, $mine: String!) {
+        query Poll($toReview: String!, $mine: String!, $reviewed: String!, $closed: String!) {
           viewer { login }
           toReview: search(query: $toReview, type: ISSUE, first: \(pullRequestsPerSearch)) {
             pageInfo { hasNextPage }
@@ -121,7 +148,16 @@ package enum PollQuery {
             pageInfo { hasNextPage }
             nodes { ... on PullRequest { ...MineFields } }
           }
+          reviewed: search(query: $reviewed, type: ISSUE, first: \(pullRequestsPerSearch)) {
+            pageInfo { hasNextPage }
+            nodes { ... on PullRequest { ...ReviewedFields } }
+          }
+          closed: search(query: $closed, type: ISSUE, first: \(closedPerSearch)) {
+            pageInfo { hasNextPage }
+            nodes { ... on PullRequest { ...ReviewedFields } }
+          }
         }
+        fragment ReviewedFields on PullRequest { \(reviewed) }
         fragment ToReviewFields on PullRequest { \(head) \(opinions) \(checks(checksLimit)) }
         fragment MineFields on PullRequest {
           \(head) \(opinions) \(conversation) \(checks(mineChecksLimit)) \(mergeState)

@@ -1,10 +1,12 @@
 // The rows of the Reviews panel (docs/behaviour/reviews.md, "The rows"). A pure function of the
 // last poll answer, the Reviews state, the settings and the time makes the rows of each tab:
-// ToReviewRules and MyPRRules hold the rules, and RowText holds the texts.
+// ToReviewRules, MyPRRules and ReviewedRules hold the rules, and RowText holds the texts.
 import Foundation
 
+// Reviewed holds the open PRs you've reviewed and Closed the ones that merged or closed since,
+// both kept until you clear them.
 package enum ReviewsTab: Sendable {
-    case toReview, mine
+    case toReview, mine, reviewed, closed
 }
 
 // The state of a To review row. ToReviewRules.order gives the order of the groups of the tab.
@@ -198,21 +200,27 @@ package enum ReviewWriteProgress: Sendable, Equatable {
 }
 
 // A review of the user that Bifrost wrote and GitHub confirmed, with the head commit that it is
-// on (ReviewWrites.reviewedHere).
+// on (ReviewWrites.reviewedHere) and GitHub's time for it, which is nil when GitHub's answer
+// didn't give one.
 package struct ConfirmedReview: Sendable, Equatable {
     package var verdict: ReviewVerdict
     package var head: String
+    package var at: Date?
 
-    package init(_ verdict: ReviewVerdict, head: String) {
+    package init(_ verdict: ReviewVerdict, head: String, at: Date? = nil) {
         self.verdict = verdict
         self.head = head
+        self.at = at
     }
 }
 
-// The state of a row in its tab.
+// The state of a row in its tab. A Reviewed row carries your verdict, which picks its group, and a
+// Closed row whether it merged or closed as well.
 package enum RowState: Sendable, Equatable {
     case toReview(ToReviewState)
     case mine(ReviewStatus, ClaudeState)
+    case reviewed(ReviewVerdict)
+    case closed(PRClosure, ReviewVerdict)
 }
 
 // One row of the panel: two lines. Line 1 has the repository, the number and the title. Line 2
@@ -227,14 +235,18 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package var title: String
     package var dot: RowTone?
     package var tag: RowLabel?
-    // Line 2, from the left. review is the review status (My PRs), and the reviewers follow it.
-    // notes are the other texts: the author, the size and the age, or the line of Claude's
-    // result (To review); the later Copilot comments and the older comments (My PRs). status is
-    // the text on the right, with its colour and its tip. A new request has no text there: the
-    // panel shows its buttons.
+    // Line 2, from the left. review is the review status (My PRs), or Merged or Closed (Closed),
+    // and the reviewers follow it. notes are the other texts: the author, the size and the age,
+    // or the line of Claude's result (To review); the later Copilot comments and the older
+    // comments (My PRs); the author and when you reviewed it (Reviewed) or when it closed
+    // (Closed). since is the amber note of the commits that landed after your review, which
+    // follows the notes on a Reviewed row, and nil anywhere else. status is the text on the
+    // right, with its colour and its tip. A new request has no text there: the panel shows its
+    // buttons.
     package var review: RowLabel?
     package var reviewers: [Reviewer]
     package var notes: [String]
+    package var since: RowLabel?
     package var status: RowLabel
     // True when a review round can start on the row (To review): no round runs or waits, CI does
     // not fail, and the pending review of the user is not Claude's draft, which a new round would
@@ -276,7 +288,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
     package init(
         id: PRKey, state: RowState, repo: String, title: String, dot: RowTone? = nil,
         tag: RowLabel? = nil, review: RowLabel? = nil, reviewers: [Reviewer] = [],
-        notes: [String] = [], status: RowLabel, reviewable: Bool = false,
+        notes: [String] = [], since: RowLabel? = nil, status: RowLabel, reviewable: Bool = false,
         approve: ApproveOffer? = nil, draft: DraftEvent? = nil, approveCheck: ApproveCheck? = nil,
         findingsPanel: Bool = false, nits: Int = 0, ci: CIState? = nil, waiting: Int = 0,
         laterCopilot: Int = 0, questions: Int = 0, unsentUpdates: Bool = false,
@@ -291,6 +303,7 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         self.review = review
         self.reviewers = reviewers
         self.notes = notes
+        self.since = since
         self.status = status
         self.reviewable = reviewable
         self.approve = approve
@@ -311,6 +324,8 @@ package struct ReviewRow: Sendable, Equatable, Identifiable {
         switch state {
         case .toReview: .toReview
         case .mine: .mine
+        case .reviewed: .reviewed
+        case .closed: .closed
         }
     }
 

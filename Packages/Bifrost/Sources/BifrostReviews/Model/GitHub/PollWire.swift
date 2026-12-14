@@ -5,11 +5,26 @@ import BifrostFoundation
 import Foundation
 
 struct PollWire: Decodable {
-    struct Failure: Decodable { var message: String? }
+    // A GraphQL error, with the first name of its path, such as "reviewed" for an error inside
+    // the reviewed search. A path that isn't a list, or starts with a number, gives no root.
+    struct Failure: Decodable {
+        var message: String?
+        var root: String?
+
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: AnyKey.self)
+            let key = AnyKey(stringValue: "message")
+            message = try fields.decodeIfPresent(String.self, forKey: key)
+            let path: [Lenient<String>]? = fields.lenient("path")
+            root = path?.first?.decoded
+        }
+    }
     struct Body: Decodable {
         var viewer: Viewer?
         var toReview: Search?
         var mine: Search?
+        var reviewed: Search?
+        var closed: Search?
 
         // A field of the wrong type reads as missing.
         init(from decoder: any Decoder) throws {
@@ -17,6 +32,8 @@ struct PollWire: Decodable {
             viewer = fields.lenient(.viewer)
             toReview = fields.lenient(.toReview)
             mine = fields.lenient(.mine)
+            reviewed = fields.lenient(.reviewed)
+            closed = fields.lenient(.closed)
         }
     }
     struct Viewer: Decodable { var login: String? }
@@ -50,6 +67,8 @@ struct AnyKey: CodingKey {
     static let viewer = AnyKey(stringValue: "viewer")
     static let toReview = AnyKey(stringValue: "toReview")
     static let mine = AnyKey(stringValue: "mine")
+    static let reviewed = AnyKey(stringValue: "reviewed")
+    static let closed = AnyKey(stringValue: "closed")
 }
 
 extension KeyedDecodingContainer where Key == AnyKey {
@@ -303,6 +322,12 @@ struct PullRequestWire: Decodable {
     var mergeable: String?
     var mergeStateStatus: String?
     var baseRepository: MergeSettingsWire?
+    // Only a PR of the reviewed and closed searches reads these.
+    var state: String?
+    var mergedAt: String?
+    var closedAt: String?
+    var latestReviews: Page<ReviewWire>?
+    var recentCommits: Commits?
 
     // A field of the wrong type reads as missing, so the PR stays with that field empty.
     init(from decoder: any Decoder) throws {
@@ -333,19 +358,29 @@ struct PullRequestWire: Decodable {
         mergeable = fields.lenient("mergeable")
         mergeStateStatus = fields.lenient("mergeStateStatus")
         baseRepository = fields.lenient("baseRepository")
+        state = fields.lenient("state")
+        mergedAt = fields.lenient("mergedAt")
+        closedAt = fields.lenient("closedAt")
+        latestReviews = fields.lenient("latestReviews")
+        recentCommits = fields.lenient("recentCommits")
     }
 }
 
 // The change of the wire values into the types of Reviews.
 extension PullRequestWire {
-    // nil when the PR cannot get a valid key: it is then dropped, because the state and the
-    // writes take only a valid PR key. faults gets the merge and check fields that read as
+    // nil when the PR has no valid key. Such a PR is dropped, because the state and the writes
+    // take only a valid PR key.
+    var key: PRKey? {
+        guard let number, let owner = repository?.owner?.login, let name = repository?.name,
+            let repo = RepoName(owner: owner, name: name)
+        else { return nil }
+        return PRKey(repo: repo, number: number)
+    }
+
+    // nil when the PR cannot get a valid key. faults gets the merge and check fields that read as
     // missing.
     func pullRequest(viewer: String, isToReview: Bool, faults: inout WireFaults) -> PullRequest? {
-        guard let number, let owner = repository?.owner?.login, let name = repository?.name,
-            let repo = RepoName(owner: owner, name: name),
-            let key = PRKey(repo: repo, number: number)
-        else { return nil }
+        guard let key else { return nil }
         let created = Self.date(createdAt) ?? Self.never
 
         var users: [String] = [], teams: [String] = []
@@ -453,6 +488,32 @@ extension PullRequestWire {
             complete ? MergeSettings(allowed: allowed, viewerDefault: $0) : nil
         }
         return (status, settings)
+    }
+
+    // A PR of the reviewed or closed search, or nil when it cannot get a valid key. Your reviews
+    // are read by your login alone, as latestReviews asks for no review ID. A list of reviews
+    // that Bifrost can't read goes to faults and reads as empty, so your review then comes from
+    // the other list. These lists ask for no page info: no rule needs to know they're cut.
+    func reviewedPR(viewer: String, faults: inout WireFaults) -> ReviewedPR? {
+        guard let key else { return nil }
+        if latestOpinionatedReviews?.readNodes != true { faults.add(.opinions) }
+        if latestReviews?.readNodes != true { faults.add(.latestReviews) }
+        let reviews = (latestOpinionatedReviews?.nodes ?? []) + (latestReviews?.nodes ?? [])
+        let yours = YourReview(reviews.compactMap { $0.opinion(of: viewer) })
+        let closure: PRClosure? =
+            switch state {
+            case "MERGED": .merged
+            case "CLOSED": .closed
+            default: nil
+            }
+        return ReviewedPR(
+            key: key, title: title ?? "", author: author?.login ?? "ghost",
+            updatedAt: Self.date(updatedAt) ?? Self.never, closure: closure,
+            closedAt: closure == nil ? nil : Self.date(mergedAt) ?? Self.date(closedAt),
+            yours: yours,
+            since: CommitsSince(
+                after: yours, head: headRefOid,
+                commits: recentCommits?.nodes?.map { $0.decoded?.commit?.oid }))
     }
 
     // The merge state, or nil when GitHub gave none or a value that Bifrost does not know.
@@ -611,6 +672,9 @@ extension CheckWire {
 // fixed word, so the log shows it.
 package enum WireFault: String, Sendable, Comparable, CaseIterable {
     case mergeable, baseRefOid, headRefOid, headRefName, baseRefName
+    // A PR of the closed search that's neither merged nor closed. It would read as open, so the
+    // poll leaves it out.
+    case state
     // The draft flag of a PR of the user, and what the Merge button reads: GitHub's merge status
     // and the merge settings of the base repository.
     case isDraft
@@ -621,7 +685,7 @@ package enum WireFault: String, Sendable, Comparable, CaseIterable {
     case rebaseMergeAllowed = "baseRepository.rebaseMergeAllowed"
     // A search, or a list of a PR, that is missing or whose nodes or page info Bifrost can't read.
     // Bifrost then marks it cut.
-    case toReview, mine, reviews, comments
+    case toReview, mine, reviewed, closed, reviews, comments, latestReviews
     case opinions = "latestOpinionatedReviews"
     case threads = "reviewThreads"
     case threadComments = "reviewThreads.comments"

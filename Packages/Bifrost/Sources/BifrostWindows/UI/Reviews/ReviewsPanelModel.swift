@@ -32,6 +32,12 @@
 //   menu, so nothing goes a second time. The tip of Approve then says to click Refresh.
 // - A display clock ticks while the panel is in a frame. Each tick asks the watcher for new time
 //   texts of the rows, with no poll, and moves the time of "Last checked".
+// - Reviewed and Closed keep the PRs you've reviewed until you clear them, and their counts are
+//   never red. Reviewed shows its rows in their groups (ReviewRows.groups), each under a header
+//   that folds it. A folded group still counts in the tab, and the folds go to ui-state.json
+//   through the links. Under the tabs, a strip offers Clear all, which asks first and then clears
+//   only the rows it counted. Each row has Clear in its menu and an x while the pointer is on it.
+//   Clear only changes what Bifrost keeps, never anything on GitHub.
 import AppKit
 import BifrostFoundation
 import BifrostLayout
@@ -62,6 +68,10 @@ package struct ReviewsSnapshot: Sendable, Equatable {
     package var phase: Phase
     package var toReview: [ReviewRow]
     package var mine: [ReviewRow]
+    // The PRs you've reviewed, kept until you clear them: the open ones, and the ones that merged
+    // or closed (ReviewsWatcher.reviewed and closed).
+    package var reviewed: [ReviewRow]
+    package var closed: [ReviewRow]
     // The reason of the last poll, when it failed.
     package var problem: GitHubError?
     // The time of the last good poll, or nil before the first one.
@@ -79,12 +89,15 @@ package struct ReviewsSnapshot: Sendable, Equatable {
 
     package init(
         phase: Phase, toReview: [ReviewRow] = [], mine: [ReviewRow] = [],
-        problem: GitHubError? = nil, lastPoll: Date? = nil, needsConsent: Bool = false,
-        rowFlash: Bool = true, needsTrust: [RepoName: Int] = [:], refreshing: Bool = false
+        reviewed: [ReviewRow] = [], closed: [ReviewRow] = [], problem: GitHubError? = nil,
+        lastPoll: Date? = nil, needsConsent: Bool = false, rowFlash: Bool = true,
+        needsTrust: [RepoName: Int] = [:], refreshing: Bool = false
     ) {
         self.phase = phase
         self.toReview = toReview
         self.mine = mine
+        self.reviewed = reviewed
+        self.closed = closed
         self.problem = problem
         self.lastPoll = lastPoll
         self.needsConsent = needsConsent
@@ -115,6 +128,8 @@ package enum ReviewsCommand: Sendable, Equatable {
     case cancelRequest(PRKey)
     // Don't send the rest: the kept writes of a stopped request round go, and nothing is sent.
     case dropUpdates(PRKey, click: UserClick)
+    // Clear these Reviewed or Closed rows from Bifrost. Nothing changes on GitHub.
+    case clear([PRKey])
 }
 
 // The values of the services that the panel reads, and the calls that it makes. Each link has a
@@ -161,6 +176,9 @@ package final class ReviewsPanelLinks {
     // Ask in Bifrost's own dialog. True only after a click on the confirm button. The shell sets
     // it.
     package var confirm: @MainActor (ConfirmText) async -> Bool = { _ in false }
+    // The folded groups of the Reviewed tab as ui-state.json keeps them, and a change of them.
+    package var folded: @MainActor () -> Set<ReviewVerdict> = { [] }
+    package var setFolded: @MainActor (Set<ReviewVerdict>) -> Void = { _ in }
 
     // The trust panel (TrustPanels): the trust run in the clone of a repository, the trust read
     // of that clone, the change events of ~/.claude.json, and the end of a trust step.
@@ -208,7 +226,13 @@ package final class ReviewsPanelModel {
     nonisolated package static let checkingText = "Checking GitHub\u{2026}"
     nonisolated package static let noClaudeText =
         "Reviews needs Claude Code, and Bifrost can't find it. Install it, then open Bifrost again."
-    nonisolated package static let emptyText = "Nothing needs you here."
+    nonisolated package static let clearHint = "Kept until you clear them."
+    nonisolated package static let clearAllText = "Clear all"
+    nonisolated package static let clearTip = "Clear from Bifrost."
+    nonisolated package static let refreshText = "Refresh"
+
+    // The tabs of the bar, in their order.
+    nonisolated package static let tabs: [ReviewsTab] = [.toReview, .mine, .reviewed, .closed]
     nonisolated package static let openSettingsText = "Open Settings"
     nonisolated package static let autoFixHint =
         "Want Claude to fix and answer new review comments for you? Turn on "
@@ -220,6 +244,9 @@ package final class ReviewsPanelModel {
     package private(set) var now: Date
     // The reason of the last failed action of the panel, until the user closes it.
     package private(set) var error: String?
+    // The folded groups of Reviewed. The model keeps its own copy, seeded from the links, so the
+    // list follows each fold, and it writes each change back through them.
+    package private(set) var folded: Set<ReviewVerdict>
 
     @ObservationIgnored package let links: ReviewsPanelLinks
     @ObservationIgnored private let opener: any AppOpener
@@ -237,6 +264,8 @@ package final class ReviewsPanelModel {
     // The last Discard these changes, from the read of the files to the command. A test waits
     // for it.
     @ObservationIgnored package private(set) var discarding: Task<Void, Never>?
+    // The last Clear all, from the confirm to the command. A test waits for it.
+    @ObservationIgnored package private(set) var clearing: Task<Void, Never>?
     // The PRs whose merge runs, from the click to the end of the write. Their Merge button and its
     // arrow are off, so nothing asks twice.
     package private(set) var merging: Set<PRKey> = []
@@ -260,6 +289,7 @@ package final class ReviewsPanelModel {
         self.zone = zone
         timer = TimerSlot(clock: clock)
         self.now = now()
+        folded = links.folded()
     }
 
     package var metrics: CanvasMetrics { look.metrics }
@@ -292,16 +322,117 @@ package final class ReviewsPanelModel {
         return rows(tab).isEmpty ? .empty : .rows
     }
 
-    // The rows of the tab.
+    // The rows of the tab, as the snapshot gives them.
     package func rows(_ tab: ReviewsTab) -> [ReviewRow] {
-        tab == .toReview ? snapshot.toReview : snapshot.mine
+        switch tab {
+        case .toReview: snapshot.toReview
+        case .mine: snapshot.mine
+        case .reviewed: snapshot.reviewed
+        case .closed: snapshot.closed
+        }
     }
 
+    // The count of the tab. The rows of a folded group count too.
     package func count(_ tab: ReviewsTab) -> Int { rows(tab).count }
+
+    // The text in place of the rows of a tab that has none. To review and My PRs share one.
+    nonisolated package static func emptyText(for tab: ReviewsTab) -> String {
+        switch tab {
+        case .toReview, .mine: "Nothing needs you here."
+        case .reviewed: "Pull requests you've reviewed show here until you clear them."
+        case .closed: "Pull requests you've reviewed show here when they merge or close."
+        }
+    }
+
+    // MARK: - The groups of Reviewed
+
+    // The groups of the Reviewed tab, in their order, each with its rows.
+    package var groups: [ReviewedGroup] { ReviewRows.groups(snapshot.reviewed) }
+
+    package func isFolded(_ verdict: ReviewVerdict) -> Bool { folded.contains(verdict) }
+
+    // A click on a group's header folds it, or opens it again, and the fold goes to ui-state.json.
+    package func toggleGroup(_ verdict: ReviewVerdict) {
+        if folded.remove(verdict) == nil { folded.insert(verdict) }
+        links.setFolded(folded)
+    }
+
+    // One line of the open tab's list: a group's header, with its title and whether it's open,
+    // or a row.
+    package enum ListItem: Equatable, Identifiable {
+        case header(ReviewVerdict, title: String, open: Bool)
+        case row(ReviewRow)
+
+        package enum ID: Hashable {
+            case header(ReviewVerdict)
+            case row(PRKey)
+        }
+
+        package var id: ID {
+            switch self {
+            case .header(let verdict, _, _): .header(verdict)
+            case .row(let row): .row(row.id)
+            }
+        }
+    }
+
+    // The open tab's list, line by line, as the view draws it. On Reviewed each group's header
+    // comes first, then its rows unless it's folded. The other tabs have only their rows.
+    package var listItems: [ListItem] {
+        guard tab == .reviewed else { return rows(tab).map(ListItem.row) }
+        return groups.flatMap { group in
+            let open = !isFolded(group.verdict)
+            let title = Self.groupTitle(group.verdict, count: group.rows.count)
+            let header = ListItem.header(group.verdict, title: title, open: open)
+            return [header] + (open ? group.rows.map(ListItem.row) : [])
+        }
+    }
+
+    // The header of a group: its name, a middle dot and its count.
+    nonisolated package static func groupTitle(_ verdict: ReviewVerdict, count: Int) -> String {
+        let name =
+            switch verdict {
+            case .requestChanges: "Changes requested"
+            case .comment: "Commented"
+            case .approve: "Approved"
+            }
+        return "\(name) \u{00B7} \(count)"
+    }
+
+    // MARK: - Clear
+
+    // The strip with Clear all shows under the tabs while Reviewed or Closed is open and has rows.
+    package var showsClearStrip: Bool {
+        (tab == .reviewed || tab == .closed) && body == .rows
+    }
+
+    // Clear all: Bifrost's own dialog asks first, with the count of the rows the tab has now. Only
+    // those rows go, so a row that a poll adds while the dialog is open stays. Cancel changes
+    // nothing.
+    package func clearAll() {
+        guard showsClearStrip else { return }
+        let keys = rows(tab).map(\.id)
+        let text = Self.clearConfirm(tab, count: keys.count)
+        let links = links
+        clearing = Task {
+            guard await links.confirm(text) else { return }
+            links.run(.clear(keys))
+        }
+    }
+
+    // The confirm of Clear all on the tab, with the count of its rows.
+    nonisolated package static func clearConfirm(_ tab: ReviewsTab, count: Int) -> ConfirmText {
+        let title = count == 1 ? "Clear 1 pull request?" : "Clear \(count) pull requests?"
+        let body =
+            tab == .closed
+            ? "They won't come back." : "They'll only come back if you review them again."
+        return ConfirmText(title: title, body: body, confirm: clearAllText)
+    }
 
     // True when the count of the tab is red: a To review row flashes (ReviewRow.flash: a new
     // request whose CI does not fail), or Claude needs the user on a My PRs row. The Row flash
-    // setting stops the flash of the rows, not the red count.
+    // setting stops the flash of the rows, not the red count. Reviewed and Closed stay quiet, so
+    // their counts are never red (user decision, 2026-12-07).
     package func isHot(_ tab: ReviewsTab) -> Bool {
         switch tab {
         case .toReview:
@@ -310,6 +441,8 @@ package final class ReviewsPanelModel {
             return snapshot.mine.contains {
                 if case .mine(_, let claude) = $0.state { claude.needsTheUser } else { false }
             }
+        case .reviewed, .closed:
+            return false
         }
     }
 
@@ -359,10 +492,22 @@ package final class ReviewsPanelModel {
     // "Last checked 09:07", with the day for a poll of another day, or nil before the first good
     // poll.
     package var lastChecked: String? {
+        lastCheckedTime.map { "Last checked \($0)" }
+    }
+
+    // The time of the last good poll alone, "09:07" or "Tue 09:07", which a tight tab bar shows
+    // in place of "Last checked", or nil before the first good poll.
+    package var lastCheckedTime: String? {
         guard snapshot.phase == .on, let poll = snapshot.lastPoll else { return nil }
-        let text = TimeText.clockOrDay(
+        return TimeText.clockOrDay(
             poll.millisecondsSince1970, now: now.millisecondsSince1970, zone: zone)
-        return "Last checked \(text)"
+    }
+
+    // The tip of Refresh. When the tab bar has no room for the time of the last check, the tip
+    // says it instead.
+    package func refreshTip(hidesLastChecked: Bool) -> String {
+        guard hidesLastChecked, let time = lastCheckedTime else { return Self.refreshText }
+        return "Refresh. Last checked \(time)."
     }
 
     // The friendly line of gh when the last poll failed, under the rows. A failure that the body
@@ -373,10 +518,12 @@ package final class ReviewsPanelModel {
         return problem.message
     }
 
-    // The row of the PR in its tab, or nil when the PR has no row.
+    // The row of the PR in its tab, or nil when the PR has no row. A PR has a row in one tab at
+    // most, and the tabs are read in the order of the bar.
     package func row(_ pr: PRKey) -> ReviewRow? {
         let snapshot = snapshot
-        return snapshot.toReview.first { $0.id == pr } ?? snapshot.mine.first { $0.id == pr }
+        return (snapshot.toReview + snapshot.mine + snapshot.reviewed + snapshot.closed)
+            .first { $0.id == pr }
     }
 
     // The items of the row menu of the PR, or nil when the PR has no row. An item of a review
@@ -452,6 +599,7 @@ package final class ReviewsPanelModel {
             }
         case .comment, .requestChanges: return Self.draftTip
         case .remove: return Self.removeTip
+        case .clear: return Self.clearTip
         default: return nil
         }
     }
@@ -503,6 +651,7 @@ package final class ReviewsPanelModel {
         case .cancel: links.run(.cancelRequest(pr))
         case .dropUpdates: links.run(.dropUpdates(pr, click: UserClick()))
         case .discardChanges: discard(pr)
+        case .clear: links.run(.clear([pr]))
         }
     }
 

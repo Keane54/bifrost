@@ -16,24 +16,29 @@ struct GitHubClientTests {
         #expect(answer.toReview.count == 3 && answer.mine.count == 2)
     }
 
-    @Test func thePollQueryIsAReadWithTheTwoSearchesAndTheLimits() {
+    @Test func thePollQueryIsAReadWithTheFourSearchesAndTheLimits() {
         let query = PollQuery.query
         #expect(query.isRead)
         #expect(
             query.variables == [
                 "toReview": .string("is:pr is:open review-requested:@me archived:false"),
                 "mine": .string("is:pr is:open author:@me archived:false"),
+                "reviewed": .string(
+                    "is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc"),
+                "closed": .string(
+                    "is:pr is:closed reviewed-by:@me -author:@me archived:false sort:updated-desc"),
             ])
         // Each limit of the design is in the text.
         for part in [
             "first: 50", "reviews(first: 30)", "latestOpinionatedReviews(first: 20)",
             "reviewThreads(last: 20)", "comments(first: 10)", "comments(last: 30)",
             "contexts(first: 20)", "headRefName", "headRefOid", "REVIEW_REQUESTED_EVENT",
+            "first: 30", "latestReviews(first: 20)", "commits(last: 20)",
         ] {
             #expect(query.text.contains(part), "\(part)")
         }
         // The searches are values, never text of the query.
-        #expect(!query.text.contains("review-requested"))
+        #expect(!query.text.contains("review-requested") && !query.text.contains("reviewed-by"))
     }
 
     @Test func aPartialAnswerKeepsItsDataAndItsErrors() async throws {

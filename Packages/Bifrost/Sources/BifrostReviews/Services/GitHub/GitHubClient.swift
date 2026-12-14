@@ -16,12 +16,12 @@ import OSLog
         self.access = access
     }
 
-    // One call for both lists. An answer with data and errors is kept, and the errors go to the
-    // log.
+    // One call for all four lists. An answer with data and errors is kept, and the errors go to
+    // the log.
     package func poll() async throws(GitHubError) -> PollAnswer {
         let data = try await access.read(PollQuery.query)
         let answer = try await Self.decode(data).get()
-        for message in answer.errors {
+        for message in answer.errors + answer.reviewedErrors {
             Self.logger.error("GitHub gave an error to a poll. \(message, privacy: .private)")
         }
         if answer.dropped > 0 {

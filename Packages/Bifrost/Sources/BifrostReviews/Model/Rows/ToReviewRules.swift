@@ -120,8 +120,9 @@ enum ToReviewRules {
         reviewOnHead(opinions, head: head) == .approve
     }
 
-    // The state of a row whose head commit has the review of the user.
-    private static func you(_ review: ReviewVerdict) -> ToReviewState {
+    // The state of a row whose head commit has the review of the user. A Reviewed or Closed row
+    // shows the verdict with this state's text (RowText.verdict).
+    static func you(_ review: ReviewVerdict) -> ToReviewState {
         switch review {
         case .approve: .youApproved
         case .comment: .youCommented

@@ -147,32 +147,30 @@ package final class FindingsFlow {
             let (post, summary) = (post, summary)
             let problem = FindingsPlan.problem(post, summary: summary, event: ReviewEvent(event))
             if let problem { throw problem }
-            do throws(FindingsRefusal) {
-                try await sendReview(
-                    pr, event, mark: mark, viewer: viewer, post: post, click: click)
-            } catch {
-                // The poll that act asks for starts after this, so its answer ends the wait. A
-                // poll can't see a comment, so an unsure Comment waits for the check instead.
-                if error == .unknown, event == .comment {
-                    writes.commentMayHaveGone(pr, head: mark.headSHA.hex)
-                } else if error.mayHaveChanged {
-                    writes.mayHaveGone(pr)
-                }
-                throw error
-            }
+            try await sendReview(pr, event, mark: mark, viewer: viewer, post: post, click: click)
         }
     }
 
     // MARK: - The steps
 
     // The one review write of Comment or Request changes, with the progress on the row
-    // (ReviewWrites.send): the fresh read, the checks, the guard and the write.
+    // (ReviewWrites.send): the fresh read, the checks, the guard and the write. A write that may
+    // have gone makes the PR wait, and the poll that act asks for starts after this, so its
+    // answer ends the wait. A poll can't see a comment, so an unsure Comment waits for the check
+    // instead, and takes the To review PR of the send along for its mark.
     private func sendReview(
         _ pr: PRKey, _ event: DraftEvent, mark: RecommendationMark, viewer: String,
         post: ReviewPost, click: UserClick
     ) async throws(FindingsRefusal) {
-        try await writes.send(pr, event, busy: .busy) {
-            () async throws(FindingsRefusal) -> String in
+        let failed = { (error: FindingsRefusal) in
+            if error == .unknown, event == .comment {
+                self.writes.commentMayHaveGone(pr, head: mark.headSHA.hex)
+            } else if error.mayHaveChanged {
+                self.writes.mayHaveGone(pr)
+            }
+        }
+        try await writes.send(pr, event, busy: .busy, failed: failed) {
+            () async throws(FindingsRefusal) -> SubmittedReview in
             let fresh = try await readFresh(pr, viewer: viewer)
             if let refusal = FindingsPlan.refusal(fresh, viewer: viewer, mark: mark) {
                 throw refusal
@@ -197,7 +195,7 @@ package final class FindingsFlow {
             ended()
             // The review is on the reviewed commit, which is the head of the PR
             // (FindingsPlan.refusal).
-            return mark.headSHA.hex
+            return SubmittedReview(head: mark.headSHA.hex, at: write.submittedAt(answer))
         }
     }
 

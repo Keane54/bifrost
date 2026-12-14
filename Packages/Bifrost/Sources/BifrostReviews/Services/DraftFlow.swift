@@ -123,20 +123,22 @@ package final class DraftFlow {
         try await act { () async throws(DraftRefusal) in
             let (pr, mark, viewer) = try startWrite()
             try await writes.send(pr, event, busy: .busy) {
-                () async throws(DraftRefusal) -> String in
+                () async throws(DraftRefusal) -> SubmittedReview in
                 let fresh = try await readFresh(pr, viewer: viewer, mark: mark, needsHead: true)
                 let draft = try await readDraft(pr, mark: mark)
                 guard offeredMark(pr) == mark, let opened else { throw .gone }
                 let steps = try DraftEdits.plan(
                     draft, opened: opened, summary: summary, comments: comments, event: event
                 ).get()
+                var submittedAt: Date?
                 for step in steps {
                     switch step {
                     case .body, .comment, .remove: try await checkPending(pr, mark: mark)
                     case .submit, .discard: break
                     }
-                    try await write(
+                    let at = try await write(
                         step, pr: pr, mark: mark, fresh: fresh, draft: draft, click: click)
+                    if case .submit = step { submittedAt = at }
                     remember(step)
                 }
                 // The review isn't a draft any more, so the mark goes.
@@ -144,7 +146,7 @@ package final class DraftFlow {
                 ended()
                 // The submitted review is on the reviewed commit, which is the head of the PR
                 // (DraftEdits.refusal with needsHead).
-                return mark.headSHA.hex
+                return SubmittedReview(head: mark.headSHA.hex, at: submittedAt)
             }
         }
     }
@@ -296,11 +298,13 @@ package final class DraftFlow {
         }
     }
 
-    // Send the one write of the step through the guard, and check the answer of GitHub.
+    // Send the one write of the step through the guard, and check the answer of GitHub. The
+    // result is GitHub's time for a submitted review, and nil for the other steps.
+    @discardableResult
     private func write(
         _ step: DraftStep, pr: PRKey, mark: RecommendationMark, fresh: FreshPR, draft: DraftRead,
         click: UserClick
-    ) async throws(DraftRefusal) {
+    ) async throws(DraftRefusal) -> Date? {
         guard
             let write = DraftEdits.write(
                 step, pr: pr, mark: mark, fresh: fresh, draft: draft, click: click)
@@ -320,6 +324,7 @@ package final class DraftFlow {
             throw refusal
         }
         if let refusal = DraftEdits.outcome(answer, of: step, write: write) { throw refusal }
+        return write.submittedAt(answer)
     }
 
     // After a good edit write, the opened draft holds the text that Bifrost wrote, so a second

@@ -72,7 +72,7 @@ package final class ApproveFlow {
         if let panel, panel.mark != mark { throw .notSuggested }
         // The result is nil while a send of a review of the PR runs. The mark of Claude's draft
         // does not let the user approve, and the Review panel sends one write at a time.
-        let approval = writes.approve(pr) { () async throws(ApproveRefusal) -> String in
+        let approval = writes.approve(pr) { () async throws(ApproveRefusal) -> SubmittedReview in
             try await self.send(pr, viewer: viewer, mark: mark, post: panel?.post, click: click)
         }
         guard let approval else { throw panel == nil ? .notSuggested : .busy }
@@ -80,11 +80,12 @@ package final class ApproveFlow {
     }
 
     // The approval itself: the fresh read, the checks and the one write. The result is the head
-    // commit that the write approved: the guard refuses a head that is not the reviewed one.
+    // commit that the write approved, as the guard refuses a head that is not the reviewed one,
+    // with GitHub's time for the approval.
     private func send(
         _ pr: PRKey, viewer: String, mark: RecommendationMark, post: ReviewPost?,
         click: UserClick
-    ) async throws(ApproveRefusal) -> String {
+    ) async throws(ApproveRefusal) -> SubmittedReview {
         let fresh: FreshPR
         do throws(GitHubError) {
             fresh = try await DraftQueries.fresh(pr, viewer: viewer, on: github)
@@ -110,7 +111,7 @@ package final class ApproveFlow {
         // The next poll shows the true state on GitHub.
         ended()
         if let refusal { throw refusal }
-        return fresh.headSHA.hex
+        return SubmittedReview(head: fresh.headSHA.hex, at: write.submittedAt(answer))
     }
 
     // The mark of the PR while Approve approves: a mark with no draft that lets the user approve,

@@ -265,6 +265,79 @@ struct ApproveFlowTests {
         await f.end()
     }
 
+    // A confirmed review goes to confirmedReview with GitHub's time for it and the To review PR
+    // from the start of its write, even when a poll drops the request while the write runs. A
+    // write of a PR that the last answer didn't list makes no mark.
+    @Test func aConfirmedReviewGoesOutWithThePRFromTheStartOfItsWrite() async throws {
+        let writes = ReviewWrites(clock: ManualClock())
+        let request = try Rows.pull("owner-a/repo-a#7")
+        var listed: PullRequest? = request
+        writes.requested = { pr in listed?.key == pr ? listed : nil }
+        var sent: [PullRequest] = []
+        var reviews: [ConfirmedReview] = []
+        writes.confirmedReview = {
+            sent.append($0)
+            reviews.append($1)
+        }
+        let at = Date(timeIntervalSince1970: 1_797_242_405)
+        try await writes.send(request.key, .comment, busy: DraftRefusal.busy) {
+            () async throws(DraftRefusal) -> SubmittedReview in
+            // A poll answers while the write runs and has dropped the request.
+            listed = nil
+            return SubmittedReview(head: "aaaa", at: at)
+        }
+        #expect(sent == [request])
+        #expect(reviews == [ConfirmedReview(.comment, head: "aaaa", at: at)])
+        try await writes.send(request.key, .requestChanges, busy: DraftRefusal.busy) {
+            () async throws(DraftRefusal) -> SubmittedReview in SubmittedReview(head: "aaaa")
+        }
+        #expect(sent == [request] && reviews.count == 1)
+    }
+
+    // A write that fails keeps nothing of its PR, whether it's an approval or a send. So a later
+    // unsure Comment with no send of its own takes the PR from the last good answer, which has
+    // dropped the request here, and its mark doesn't go out with the failed write's PR.
+    @Test func aWriteThatFailsKeepsNoPR() async throws {
+        let head = "aaaa"
+        let writes = ReviewWrites(
+            clock: ManualClock(),
+            ownReviews: { _ in
+                [ViewerOpinion(state: .commented, commit: head, submittedAt: Rows.now)]
+            }, now: { Rows.now })
+        let request = try Rows.pull("owner-a/repo-a#7")
+        let pr = request.key
+        var listed: PullRequest?
+        writes.requested = { listed?.key == $0 ? listed : nil }
+        var sent: [PullRequest] = []
+        writes.confirmedReview = { marked, _ in sent.append(marked) }
+        // A poll drops the request, then the check of a Comment that may have gone finds it.
+        func commentFound() async {
+            listed = nil
+            writes.commentMayHaveGone(pr, head: head)
+            writes.checkComments()
+            await writes.checkTask(pr)?.value
+        }
+        listed = request
+        let approval = try #require(
+            writes.approve(pr) { () async throws(ApproveRefusal) -> SubmittedReview in
+                throw .headMoved
+            })
+        guard case .failure(.headMoved) = await approval.value else {
+            Issue.record("The approval didn't fail with headMoved.")
+            return
+        }
+        await commentFound()
+        #expect(writes.commented(pr, on: head) && sent.isEmpty)
+        listed = request
+        await #expect(throws: DraftRefusal.gone) {
+            try await writes.send(pr, .requestChanges, busy: DraftRefusal.busy) {
+                () async throws(DraftRefusal) -> SubmittedReview in throw .gone
+            }
+        }
+        await commentFound()
+        #expect(sent.isEmpty)
+    }
+
     @Test func theProgressGoesFromApprovingToApprovedAndEndsAfterTheHold() async throws {
         let f = try await FlowFixture()
         await f.setMark(try f.mark(.approve, draft: false))
@@ -399,9 +472,9 @@ struct ApproveFlowTests {
         let send = Task { () async -> DraftRefusal? in
             do throws(DraftRefusal) {
                 try await writes.send(pr, .comment, busy: .busy) {
-                    () async throws(DraftRefusal) -> String in
+                    () async throws(DraftRefusal) -> SubmittedReview in
                     await sending.pass()
-                    return head
+                    return SubmittedReview(head: head)
                 }
                 return nil
             } catch {

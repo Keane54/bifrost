@@ -1,9 +1,10 @@
-// The Reviews panel (docs/behaviour/reviews.md, "The panel"): the To review tab and the My PRs
-// tab, each with its count, the rows of the tab, Refresh and "Last checked <time>", the Trust
-// needed strip (TrustStrip), the line of gh when a poll fails, and the hint of the automatic
-// comment handling. SwiftUI in one NSHostingView (ReviewsPanels). The model (ReviewsPanelModel)
-// gives each text and each state, so the view only lays them out. The rows are not focusable, and
-// the panel never takes the focus.
+// The Reviews panel (docs/behaviour/reviews.md, "The panel"): the To review, My PRs, Reviewed and
+// Closed tabs, each with its count, the rows of the tab, Refresh and "Last checked <time>", the
+// Trust needed strip (TrustStrip), the line of gh when a poll fails, the hint of the automatic
+// comment handling, and on Reviewed and Closed the strip with Clear all. Reviewed shows its rows
+// under the header of their group, which folds them. SwiftUI in one NSHostingView
+// (ReviewsPanels). The model (ReviewsPanelModel) gives each text and each state, so the view only
+// lays them out. The rows are not focusable, and the panel never takes the focus.
 import AppKit
 import BifrostFoundation
 import BifrostLook
@@ -14,6 +15,9 @@ package struct ReviewsPanel: View {
     package let model: ReviewsPanelModel
     // The frames of the rows, for the row menu and Cmd+click (ReviewsHost).
     package let frames = ItemFrames<PRKey>()
+    // The frames of the x of the Reviewed and Closed rows, so a Cmd+click on an x clears its row
+    // rather than opening the PR (ReviewsHost).
+    package let clears = ItemFrames<PRKey>()
     // The coordinate space of the frames: the panel.
     nonisolated static let rowSpace = "reviews-panel"
 
@@ -27,6 +31,7 @@ package struct ReviewsPanel: View {
             if model.showsTabs { ReviewsTabBar(model: model, metrics: metrics) }
             if !model.trustRows.isEmpty { TrustStrip(model: model, metrics: metrics) }
             if model.showsHint { hint(metrics) }
+            if model.showsClearStrip { clearStrip(metrics) }
             content(metrics)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             // The gh line stays until a poll works, so it has no close button.
@@ -62,29 +67,28 @@ package struct ReviewsPanel: View {
         case .failed:
             Color.clear
         case .empty:
-            padded(notice(ReviewsPanelModel.emptyText, metrics), metrics)
+            padded(notice(ReviewsPanelModel.emptyText(for: model.tab), metrics), metrics)
         case .rows:
             rowList(metrics)
         }
     }
 
+    // The lines of the list as the model gives them (listItems). On Reviewed a group's header
+    // comes before its rows. A header isn't a row, so it has no frame and no row menu.
     private func rowList(_ metrics: CanvasMetrics) -> some View {
-        let frames = frames
-        let rows = model.rows(model.tab)
+        let (frames, clears) = (frames, clears)
         let rowFlash = model.snapshot.rowFlash
         return ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    ReviewRowView(
-                        model: model, row: row, first: index == 0, rowFlash: rowFlash,
-                        style: model.style)
-                        .onGeometryChange(for: CGRect.self) {
-                            $0.frame(in: .named(ReviewsPanel.rowSpace))
-                        } action: {
-                            frames.items[row.id] = $0
-                        }
-                        .onAppear { frames.itemAppeared(row.id) }
-                        .onDisappear { frames.itemLeft(row.id) }
+                ForEach(Array(model.listItems.enumerated()), id: \.element.id) { index, item in
+                    switch item {
+                    case .header(let verdict, let title, let open):
+                        GroupHeader(
+                            title: title, open: open, first: index == 0, style: model.style
+                        ) { model.toggleGroup(verdict) }
+                    case .row(let row):
+                        rowView(row, first: index == 0, rowFlash: rowFlash)
+                    }
                 }
             }
         }
@@ -94,8 +98,46 @@ package struct ReviewsPanel: View {
             $0.frame(in: .named(ReviewsPanel.rowSpace))
         } action: {
             frames.visible = $0
+            clears.visible = $0
         }
-        .onDisappear { frames.listLeft() }
+        .onDisappear {
+            frames.listLeft()
+            clears.listLeft()
+        }
+    }
+
+    // A row of the list, with its frame for the row menu and Cmd+click.
+    private func rowView(_ row: ReviewRow, first: Bool, rowFlash: Bool) -> some View {
+        let frames = frames
+        return ReviewRowView(
+            model: model, row: row, first: first, rowFlash: rowFlash, style: model.style,
+            clears: clears
+        )
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .named(ReviewsPanel.rowSpace))
+        } action: {
+            frames.items[row.id] = $0
+        }
+        .onAppear { frames.itemAppeared(row.id) }
+        .onDisappear { frames.itemLeft(row.id) }
+    }
+
+    // The strip under the tabs of Reviewed and Closed: the dim hint at the left and Clear all at
+    // the right, which asks first.
+    private func clearStrip(_ metrics: CanvasMetrics) -> some View {
+        HStack(alignment: .center, spacing: metrics.points(8)) {
+            Text(ReviewsPanelModel.clearHint)
+                .foregroundStyle(ThemeTokens.textDim.color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(ReviewsPanelModel.clearAllText) { model.clearAll() }
+                .buttonStyle(RowButtonStyle(tone: .plain, style: model.style))
+                .focusable(false)
+        }
+        .padding(.horizontal, metrics.points(12))
+        .padding(.vertical, metrics.points(6))
+        .overlay(alignment: .bottom) { EdgeLineView(metrics: metrics) }
     }
 
     // The hint of the automatic comment handling, with Open Settings.
@@ -127,31 +169,23 @@ package struct ReviewsPanel: View {
     }
 }
 
-// The tab bar: the two tabs with their counts, then "Last checked <time>" and Refresh at the
+// The tab bar: the four tabs with their counts, then "Last checked <time>" and Refresh at the
 // right. The open tab has the strong text colour and a line of 2 units under it. The count of a
-// tab is red while the tab is hot.
+// tab is red while the tab is hot. When the bar is tight it gives way one step at a time:
+// "Last checked" drops to its time, then the time goes and Refresh's tip says it, then the tabs
+// narrow their padding, and last the tabs scroll sideways while Refresh stays where it is and the
+// open tab scrolls into view.
 private struct ReviewsTabBar: View {
     let model: ReviewsPanelModel
     let metrics: CanvasMetrics
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach([ReviewsTab.toReview, .mine], id: \.self) { tab in
-                TabButton(
-                    title: Self.title(tab), count: model.count(tab), hot: model.isHot(tab),
-                    active: model.tab == tab, metrics: metrics
-                ) { model.tab = tab }
-            }
-            Spacer(minLength: metrics.points(8))
-            if let text = model.lastChecked {
-                Text(text)
-                    .font(model.style.font(11))
-                    .foregroundStyle(ThemeTokens.textDim.color)
-                    .lineLimit(1)
-                    .padding(.trailing, metrics.points(4))
-            }
-            RefreshButton(model: model)
-                .padding(.trailing, metrics.points(4))
+        ViewThatFits(in: .horizontal) {
+            bar(padding: 8, checked: model.lastChecked)
+            bar(padding: 8, checked: model.lastCheckedTime)
+            bar(padding: 8, checked: nil)
+            bar(padding: 4, checked: nil)
+            scrolling
         }
         .frame(height: metrics.points(22))
         .overlay(alignment: .bottom) { EdgeLineView(metrics: metrics) }
@@ -159,10 +193,61 @@ private struct ReviewsTabBar: View {
         .accessibilityLabel("Tabs")
     }
 
+    // The tabs with this padding at each side of a tab's text.
+    private func tabs(padding: Double) -> some View {
+        ForEach(ReviewsPanelModel.tabs, id: \.self) { tab in
+            TabButton(
+                title: Self.title(tab), count: model.count(tab), hot: model.isHot(tab),
+                active: model.tab == tab, padding: padding, metrics: metrics
+            ) { model.tab = tab }
+            .id(tab)
+        }
+    }
+
+    // One form of the bar: the tabs, then the time of the last check in this form, or none, and
+    // Refresh.
+    private func bar(padding: Double, checked: String?) -> some View {
+        HStack(spacing: 0) {
+            tabs(padding: padding)
+            Spacer(minLength: metrics.points(8))
+            if let checked {
+                Text(checked)
+                    .font(model.style.font(11))
+                    .foregroundStyle(ThemeTokens.textDim.color)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.trailing, metrics.points(4))
+            }
+            RefreshButton(model: model, hidesLastChecked: checked == nil)
+                .padding(.trailing, metrics.points(4))
+        }
+    }
+
+    // The last form: the tabs scroll sideways and Refresh stays outside the scroll, so it's
+    // always there. The open tab scrolls into view when the bar takes this form and when it
+    // changes.
+    private var scrolling: some View {
+        HStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) { tabs(padding: 4) }
+                }
+                .scrollIndicators(.hidden)
+                .focusable(false)
+                .onAppear { proxy.scrollTo(model.tab) }
+                .onChange(of: model.tab) { _, tab in proxy.scrollTo(tab) }
+            }
+            RefreshButton(model: model, hidesLastChecked: true)
+                .padding(.horizontal, metrics.points(4))
+        }
+    }
+
     static func title(_ tab: ReviewsTab) -> String {
         switch tab {
         case .toReview: "To review"
         case .mine: "My PRs"
+        case .reviewed: "Reviewed"
+        case .closed: "Closed"
         }
     }
 }
@@ -172,6 +257,8 @@ private struct TabButton: View {
     let count: Int
     let hot: Bool
     let active: Bool
+    // The space at each side of the text, before the Interface scale.
+    let padding: Double
     let metrics: CanvasMetrics
     let action: () -> Void
     @State private var hovered = false
@@ -184,7 +271,8 @@ private struct TabButton: View {
                     .foregroundStyle(hot ? ThemeTokens.boxRed.color : colour)
             }
             .lineLimit(1)
-            .padding(.horizontal, metrics.points(8))
+            .fixedSize()
+            .padding(.horizontal, metrics.points(padding))
             .frame(maxHeight: .infinity)
             .foregroundStyle(colour)
             .overlay(alignment: .bottom) {
@@ -209,9 +297,11 @@ private struct TabButton: View {
 
 // The Refresh button: the refresh icon of 12 in a button of 16, with its Bifrost tooltip. The icon
 // turns as the loader of a review write does (TurningIcon) while a refresh that the user asked for
-// runs. The button keeps its size, its tip and its click.
+// runs. The button keeps its size, its tip and its click. While the tab bar has no room for the
+// time of the last check, the tip says it (hidesLastChecked).
 struct RefreshButton: View {
     let model: ReviewsPanelModel
+    var hidesLastChecked = false
 
     // True while a refresh that the user asked for runs.
     var turning: Bool { model.isRefreshing }
@@ -226,8 +316,38 @@ struct RefreshButton: View {
         }
         .buttonStyle(IconButtonStyle(style: style))
         .focusable(false)
-        .accessibilityLabel("Refresh")
-        .background(TipAnchor(text: "Refresh", side: .top))
+        .accessibilityLabel(ReviewsPanelModel.refreshText)
+        .background(
+            TipAnchor(text: model.refreshTip(hidesLastChecked: hidesLastChecked), side: .top))
+    }
+}
+
+// The header of a group of Reviewed: the chevron, which points down while the group is open, and
+// the group's name with its count. The whole line is one button that folds the group or opens it
+// again. Like a row, it has a line above it unless it's first in the list.
+private struct GroupHeader: View {
+    let title: String
+    let open: Bool
+    let first: Bool
+    let style: PanelStyle
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: style.points(6)) {
+                ButtonIcon(icon: .chevronRight, size: style.points(12))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, style.points(6))
+            .padding(.vertical, style.points(4))
+        }
+        .buttonStyle(IconButtonStyle(style: style, fills: true))
+        .focusable(false)
+        .overlay(alignment: .top) {
+            if !first { EdgeLineView(metrics: style.metrics) }
+        }
     }
 }
 

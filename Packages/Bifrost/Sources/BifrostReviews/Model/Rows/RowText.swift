@@ -232,6 +232,44 @@ package enum RowText {
         }
     }
 
+    // MARK: - Reviewed and Closed
+
+    // When you reviewed a kept PR, such as "reviewed 2d ago".
+    static func reviewedAge(_ reviewedAt: Date, now: Date) -> String {
+        "reviewed \(age(span(since: reviewedAt, now: now)))"
+    }
+
+    // The amber note of the commits that landed after your review, with its tip, or nil when
+    // there are none. An unknown count, after a rewrite or a long run of commits, just says there
+    // are new ones.
+    static func since(_ since: CommitsSince) -> RowLabel? {
+        switch since {
+        case .count(let commits) where commits > 0:
+            let text = count(commits, "new commit", "new commits")
+            return RowLabel(text: text, tone: .amber, tip: "\(text) since your review.")
+        case .unknown:
+            return RowLabel(
+                text: "New commits", tone: .amber, tip: "New commits since your review.")
+        case .none, .count:
+            return nil
+        }
+    }
+
+    // Your verdict on the right of a Reviewed or Closed row, in the words, colour and tip that a
+    // To review row gives it.
+    static func verdict(_ verdict: ReviewVerdict, now: Date) -> RowLabel {
+        let state = ToReviewRules.you(verdict)
+        return RowLabel(text: toReview(state, now: now), tone: verdict.tone, tip: tip(state))
+    }
+
+    // The label of a Closed row, which shows with its square as a My PRs review status does.
+    static func closure(_ closure: PRClosure) -> RowLabel {
+        switch closure {
+        case .merged: RowLabel(text: "Merged", tone: .accent, tip: nil)
+        case .closed: RowLabel(text: "Closed", tone: .dim, tip: nil)
+        }
+    }
+
     // MARK: - My PRs
 
     // The review status, with the tip of a PR whose lists GitHub cut.

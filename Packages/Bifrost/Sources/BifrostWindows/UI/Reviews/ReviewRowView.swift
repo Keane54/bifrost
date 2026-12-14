@@ -20,12 +20,16 @@
 //   merge now shows the Merge button in place of the Claude state (MergeButton). A row that needs
 //   you has the red box of the Overview before its text, and the Review button of a row where
 //   proposals wait is green, as it's the next step there.
+// - Line 2 of Reviewed: the author and when you reviewed it, then the amber note of the commits
+//   that landed since, with its tip, and your verdict at the right with its tip. Closed has Merged
+//   or Closed with its square first, as My PRs has the review status. On both, an x at the end of
+//   line 1 clears the row while the pointer is on it.
 // - The left part of line 2 shrinks first, so the text at the right always shows.
 // - A new request flashes while the Row flash setting is on: a red layer behind the row whose
 //   opacity goes from 1 to 0.25 and back in 1 s, as the brackets of the red box of the Overview.
 //   The red box of a My PRs row flashes the same way.
-// - A plain click on the row goes to the model. The host gives Cmd+click and the menu. No part of
-//   the row takes the focus.
+// - A plain click on the row goes to the model. The host gives Cmd+click and the menu, and a
+//   Cmd+click on the x still only clears. No part of the row takes the focus.
 import BifrostFoundation
 import BifrostLook
 import BifrostReviews
@@ -39,6 +43,10 @@ struct ReviewRowView: View {
     let rowFlash: Bool
     // The look of the panel: the sizes at the Interface scale, the fonts and the press tint.
     let style: PanelStyle
+    // The frames of the x of the rows, which the host reads for a Cmd+click (ReviewsHost).
+    let clears: ItemFrames<PRKey>
+    // True while the pointer is on the row, which shows the x of a Reviewed or Closed row.
+    @State private var hovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: style.points(2)) {
@@ -46,6 +54,7 @@ struct ReviewRowView: View {
             switch row.tab {
             case .toReview: toReviewLine
             case .mine: myPRLine
+            case .reviewed, .closed: keptLine
             }
         }
         .padding(.horizontal, style.points(6))
@@ -61,6 +70,7 @@ struct ReviewRowView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { model.click(row.id, command: false) }
+        .onHover { hovered = $0 }
         .accessibilityElement(children: .contain)
     }
 
@@ -83,15 +93,37 @@ struct ReviewRowView: View {
                 .truncationMode(.tail)
             if let tag = row.tag { tagView(tag) }
             Spacer(minLength: 0)
+            if row.tab == .reviewed || row.tab == .closed { clearButton }
         }
     }
 
+    // The x of a Reviewed or Closed row, which clears it. Its place is kept while the pointer is
+    // away, so line 1 never moves, but then it shows nothing and takes no click. Its frame goes to
+    // the host, which takes every Cmd+click on a row, so a Cmd+click here clears too.
+    private var clearButton: some View {
+        let (clears, id) = (clears, row.id)
+        return ClearRowButton(style: style, tip: model.tip(.clear, row)) {
+            model.choose(.clear, for: id)
+        }
+        .opacity(hovered ? 1 : 0)
+        .allowsHitTesting(hovered)
+        .accessibilityHidden(!hovered)
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .named(ReviewsPanel.rowSpace))
+        } action: {
+            clears.items[id] = $0
+        }
+        .onAppear { clears.itemAppeared(id) }
+        .onDisappear { clears.itemLeft(id) }
+    }
+
     // The team tag of a To review row has a border. The mark of a My PRs row is the red cross of
-    // failed checks or the amber loader of running CI, each with its tip.
+    // failed checks, the green tick of passed CI or the amber loader of running CI, each with its
+    // tip. A Reviewed or Closed row has no tag.
     @ViewBuilder
     private func tagView(_ tag: RowLabel) -> some View {
         switch row.tab {
-        case .toReview:
+        case .toReview, .reviewed, .closed:
             Text(tag.text)
                 .font(style.font(10))
                 .foregroundStyle(tag.tone.colour)
@@ -133,17 +165,7 @@ struct ReviewRowView: View {
 
     private var myPRLine: some View {
         HStack(alignment: .center, spacing: style.points(10)) {
-            if let review = row.review {
-                HStack(spacing: style.points(6)) {
-                    Rectangle().fill(review.tone.colour)
-                        .frame(width: style.points(6), height: style.points(6))
-                        .accessibilityHidden(true)
-                    Text(review.text)
-                }
-                .foregroundStyle(review.tone.colour)
-                .fixedSize()
-                .tip(review.tip)
-            }
+            if let review = row.review { squared(review) }
             if !row.reviewers.isEmpty {
                 Text(reviewerNames).lineLimit(1).truncationMode(.tail)
             }
@@ -179,8 +201,43 @@ struct ReviewRowView: View {
         .foregroundStyle(ThemeTokens.textDim.color)
     }
 
+    // Line 2 of a Reviewed or Closed row: Merged or Closed with its square on a Closed row, the
+    // notes, the amber note of the commits since your review on a Reviewed row, then your verdict
+    // at the right.
+    private var keptLine: some View {
+        HStack(alignment: .center, spacing: style.points(10)) {
+            if let review = row.review { squared(review) }
+            notes
+            if let since = row.since {
+                Text(since.text)
+                    .foregroundStyle(since.tone.colour)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .tip(since.tip)
+            }
+            Spacer(minLength: 0)
+            label(row.status).fixedSize()
+        }
+        .foregroundStyle(ThemeTokens.textDim.color)
+    }
+
+    // A label with the square of its colour before it: the review status of a My PRs row, or
+    // Merged or Closed on a Closed row.
+    private func squared(_ label: RowLabel) -> some View {
+        HStack(spacing: style.points(6)) {
+            Rectangle().fill(label.tone.colour)
+                .frame(width: style.points(6), height: style.points(6))
+                .accessibilityHidden(true)
+            Text(label.text)
+        }
+        .foregroundStyle(label.tone.colour)
+        .fixedSize()
+        .tip(label.tip)
+    }
+
     // The notes of a To review row: the author, the size and the age, or the line of Claude's
-    // result. The first note shrinks first.
+    // result. The first note shrinks first. A Reviewed or Closed row has the same two kinds: the
+    // author, and when you reviewed it or when it closed.
     private var notes: some View {
         HStack(spacing: style.points(10)) {
             ForEach(Array(row.notes.enumerated()), id: \.offset) { index, note in
@@ -446,6 +503,27 @@ struct TurningIcon: View {
         } else {
             icon
         }
+    }
+}
+
+// The x of a Reviewed or Closed row: the x icon of 12 in a button of 16, in the dim text colour and
+// the text colour under the pointer, with its Bifrost tooltip. It never takes the focus.
+private struct ClearRowButton: View {
+    let style: PanelStyle
+    let tip: String?
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            ButtonIcon(icon: .x, size: style.points(12))
+                .frame(width: style.points(16), height: style.points(16))
+        }
+        .buttonStyle(PressTintStyle())
+        .foregroundStyle((hovered ? ThemeTokens.text : ThemeTokens.textDim).color)
+        .onHover { hovered = $0 }
+        .focusable(false)
+        .tip(tip)
     }
 }
 

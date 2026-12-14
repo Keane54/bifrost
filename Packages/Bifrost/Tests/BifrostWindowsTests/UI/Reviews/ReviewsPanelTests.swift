@@ -103,6 +103,44 @@ private func mine(_ text: String, _ claude: ClaudeState) throws -> ReviewRow {
         review: RowText.status(.pending, cut: false), status: RowText.claude(claude))
 }
 
+// A row of Reviewed, or of Closed with a closure, for a PR with your verdict.
+private func kept(
+    _ text: String, _ verdict: ReviewVerdict = .approve, closure: PRClosure? = nil
+) throws -> ReviewRow {
+    let pr = try key(text)
+    return ReviewRow(
+        id: pr, state: closure.map { RowState.closed($0, verdict) } ?? RowState.reviewed(verdict),
+        repo: pr.repo.name, title: "Add a retry",
+        status: RowLabel(text: "You approved", tone: .plain, tip: nil))
+}
+
+// Seven Reviewed rows in the order the watcher gives them: 301 and 302 asked for changes, 303
+// and 304 have comments, and 305 to 307 are approved.
+private func reviewedRows() throws -> [ReviewRow] {
+    let verdicts: [ReviewVerdict] = [
+        .requestChanges, .requestChanges, .comment, .comment, .approve, .approve, .approve,
+    ]
+    return try verdicts.enumerated().map { index, verdict in
+        try kept("owner-a/repo-d#\(301 + index)", verdict)
+    }
+}
+
+// The PR numbers of the rows that the open tab's list draws, in order.
+@MainActor
+private func listedRows(_ model: ReviewsPanelModel) -> [Int] {
+    model.listItems.compactMap { if case .row(let row) = $0 { row.id.number } else { nil } }
+}
+
+// The titles of the group headers that the open tab's list draws, with ", folded" after a folded
+// one.
+@MainActor
+private func listedHeaders(_ model: ReviewsPanelModel) -> [String] {
+    model.listItems.compactMap { item in
+        guard case .header(_, let title, let open) = item else { return nil }
+        return open ? title : "\(title), folded"
+    }
+}
+
 // The first scroll view under the view, depth first: the one of a SwiftUI ScrollView.
 @MainActor
 private func firstScrollView(in view: NSView) -> NSScrollView? {
@@ -248,7 +286,218 @@ struct ReviewsPanelTests {
         // A tab with no row says so.
         p.feed.snapshot.mine = []
         #expect(model.count(.mine) == 0 && model.body == .empty)
-        #expect(ReviewsPanelModel.emptyText == "Nothing needs you here.")
+        #expect(ReviewsPanelModel.emptyText(for: .mine) == "Nothing needs you here.")
+    }
+
+    // The bar has the four tabs in their order, each with the count of its rows.
+    @Test func theFourTabsShowTheirCounts() async throws {
+        let p = Parts()
+        p.feed.snapshot.toReview = [
+            try toReview("owner-a/repo-a#1", .waitingForYou),
+            try toReview("owner-a/repo-a#2", .teamRequest),
+        ]
+        p.feed.snapshot.mine = [
+            try mine("owner-a/repo-c#4", .waiting), try mine("owner-a/repo-c#5", .fork),
+            try mine("owner-a/repo-c#6", .waiting),
+        ]
+        p.feed.snapshot.reviewed = try reviewedRows()
+        p.feed.snapshot.closed = [
+            try kept("owner-a/repo-d#311", closure: .merged),
+            try kept("owner-a/repo-d#312", .comment, closure: .closed),
+            try kept("owner-a/repo-d#313", .requestChanges, closure: .merged),
+        ]
+        let model = try p.model()
+        #expect(ReviewsPanelModel.tabs == [.toReview, .mine, .reviewed, .closed])
+        #expect(ReviewsPanelModel.tabs.map { model.count($0) } == [2, 3, 7, 3])
+        model.tab = .closed
+        #expect(model.body == .rows && listedRows(model) == [311, 312, 313])
+        #expect(listedHeaders(model).isEmpty)
+    }
+
+    // Only To review and My PRs can turn red: Reviewed and Closed stay quiet with rows of every
+    // verdict and closure, beside a To review row that flashes and a My PRs row that needs you.
+    @Test func theNewTabsCountsAreNeverRed() async throws {
+        let p = Parts()
+        p.feed.snapshot.toReview = [try toReview("owner-a/repo-a#1", .newRequest)]
+        p.feed.snapshot.mine = [try mine("owner-a/repo-c#4", .waitsForYou("Your change."))]
+        p.feed.snapshot.reviewed = try reviewedRows()
+        p.feed.snapshot.closed = [
+            try kept("owner-a/repo-d#311", closure: .merged),
+            try kept("owner-a/repo-d#312", .requestChanges, closure: .closed),
+        ]
+        let model = try p.model()
+        #expect(ReviewsPanelModel.tabs.map { model.isHot($0) } == [true, true, false, false])
+        let quiet = p.feed.snapshot.reviewed + p.feed.snapshot.closed
+        #expect(quiet.allSatisfy { !model.flashes($0) })
+    }
+
+    // Reviewed shows each group under its header, in the order of the groups. A folded group
+    // hides its rows from the list and still counts in the tab, and its header stays, so the tab
+    // keeps its rows body with every group folded. The tests read the list the view draws.
+    @Test func aFoldedGroupHidesItsRowsAndKeepsItsCount() async throws {
+        let p = Parts()
+        p.feed.snapshot.reviewed = try reviewedRows()
+        let model = try p.model()
+        model.tab = .reviewed
+        let (changes, comments, approved) = (
+            "Changes requested \u{00B7} 2", "Commented \u{00B7} 2", "Approved \u{00B7} 3"
+        )
+        // A header comes before the rows of its group.
+        let first = try key("owner-a/repo-d#301")
+        let firstTwo = Array(model.listItems.map(\.id).prefix(2))
+        #expect(firstTwo == [.header(.requestChanges), .row(first)])
+        #expect(listedHeaders(model) == [changes, comments, approved])
+        #expect(listedRows(model) == Array(301...307))
+        model.toggleGroup(.approve)
+        #expect(model.isFolded(.approve) && !model.isFolded(.comment))
+        #expect(listedHeaders(model) == [changes, comments, "\(approved), folded"])
+        #expect(listedRows(model) == [301, 302, 303, 304])
+        #expect(model.count(.reviewed) == 7)
+        model.toggleGroup(.requestChanges)
+        model.toggleGroup(.comment)
+        #expect(listedRows(model).isEmpty && listedHeaders(model).count == 3)
+        #expect(model.body == .rows && model.showsClearStrip)
+        model.toggleGroup(.approve)
+        #expect(!model.isFolded(.approve) && listedRows(model) == [305, 306, 307])
+        // Another tab's list has no groups.
+        p.feed.snapshot.toReview = [try toReview("owner-a/repo-a#1", .teamRequest)]
+        model.tab = .toReview
+        #expect(listedHeaders(model).isEmpty && listedRows(model) == [1])
+    }
+
+    // Each fold goes to the link, which keeps it in ui-state.json, and a new body of the panel
+    // starts with the folds that were kept.
+    @Test func theFoldGoesToTheLink() async throws {
+        let p = Parts()
+        let saved = Recorder<Set<ReviewVerdict>>()
+        p.panels.links.folded = { saved.values.last ?? [] }
+        p.panels.links.setFolded = { saved.record($0) }
+        p.feed.snapshot.reviewed = try reviewedRows()
+        let model = try p.model()
+        #expect(model.groups.allSatisfy { !model.isFolded($0.verdict) })
+        model.toggleGroup(.approve)
+        #expect(saved.values == [[.approve]])
+        p.panels.releaseBody(for: .reviews)
+        let next = try p.model()
+        #expect(next !== model && next.isFolded(.approve) && !next.isFolded(.comment))
+        next.toggleGroup(.approve)
+        #expect(saved.values == [[.approve], []])
+        p.panels.releaseBody(for: .reviews)
+        await p.clock.waitUntilNoSleepers()
+    }
+
+    // Clear all asks first with the count of the rows the tab has now, and then clears only those
+    // rows, so a row that a poll adds while the dialog is open stays. The strip and Clear all are
+    // only on Reviewed and Closed.
+    @Test func clearAllClearsOnlyTheCountedRows() async throws {
+        let p = Parts()
+        let rows = try reviewedRows()
+        p.feed.snapshot.reviewed = rows
+        let gate = TestGate()
+        defer { gate.openAll() }
+        let asked = Recorder<ConfirmText>()
+        p.panels.links.confirm = { text in
+            asked.record(text)
+            await gate.pass()
+            return true
+        }
+        let model = try p.model()
+        #expect(!model.showsClearStrip)
+        model.clearAll()
+        #expect(model.clearing == nil && asked.values.isEmpty)
+        model.tab = .reviewed
+        #expect(model.showsClearStrip)
+        #expect(ReviewsPanelModel.clearHint == "Kept until you clear them.")
+        #expect(ReviewsPanelModel.clearAllText == "Clear all")
+        model.clearAll()
+        #expect(await gate.waitUntilHolding(1))
+        p.feed.snapshot.reviewed.append(try kept("owner-a/repo-d#399"))
+        gate.open()
+        await model.clearing?.value
+        let text = ConfirmText(
+            title: "Clear 7 pull requests?",
+            body: "They'll only come back if you review them again.", confirm: "Clear all")
+        #expect(asked.values == [text])
+        #expect(p.feed.commands == [.clear(rows.map(\.id))])
+    }
+
+    // Cancel clears nothing. Closed has its own confirm, here for one row.
+    @Test func cancelClearsNothing() async throws {
+        let p = Parts()
+        p.feed.snapshot.closed = [try kept("owner-a/repo-d#307", closure: .merged)]
+        let asked = Recorder<ConfirmText>()
+        p.panels.links.confirm = { text in
+            asked.record(text)
+            return false
+        }
+        let model = try p.model()
+        model.tab = .closed
+        #expect(model.showsClearStrip)
+        model.clearAll()
+        await model.clearing?.value
+        let text = ConfirmText(
+            title: "Clear 1 pull request?", body: "They won't come back.", confirm: "Clear all")
+        #expect(asked.values == [text] && p.feed.commands.isEmpty)
+    }
+
+    // A Reviewed or Closed row's menu has Open on GitHub, Open session while the PR has one, and
+    // Clear, and the row has no buttons. Clear, from the menu or the x, sends only the clear of
+    // its row: it opens nothing on GitHub and no chat. A plain click and Cmd+click work as on
+    // the other tabs.
+    @Test func theRowMenuOfAReviewedRowHasClear() async throws {
+        let p = Parts()
+        let reviewed = try kept("owner-a/repo-d#301")
+        let merged = try kept("owner-a/repo-d#307", closure: .merged)
+        p.feed.snapshot.reviewed = [reviewed]
+        p.feed.snapshot.closed = [merged]
+        let model = try p.model()
+        #expect(model.menuItems(reviewed.id) == [.openOnGitHub, .clear])
+        #expect(model.menuItems(merged.id) == [.openOnGitHub, .clear])
+        #expect(ReviewsMenuItem.clear.label == "Clear")
+        #expect(ReviewsMenu.buttons(reviewed).isEmpty && ReviewsMenu.buttons(merged).isEmpty)
+        #expect(model.tip(.clear, reviewed) == "Clear from Bifrost.")
+        let session = SessionRow.test(sessionId: "bifrost-test-pr-301", state: .working)
+        p.feed.sessions[reviewed.id] = session
+        #expect(model.menuItems(reviewed.id) == [.openOnGitHub, .openSession, .clear])
+        model.choose(.clear, for: reviewed.id)
+        model.choose(.clear, for: merged.id)
+        #expect(p.feed.commands == [.clear([reviewed.id]), .clear([merged.id])])
+        #expect(model.opening == nil && p.opener.calls.isEmpty && p.feed.chats.isEmpty)
+        model.click(reviewed.id, command: false)
+        #expect(p.feed.chats == ["bifrost-test-pr-301"])
+        model.click(merged.id, command: true)
+        await model.opening?.value
+        #expect(p.opener.calls == [.browse("https://github.com/owner-a/repo-d/pull/307")])
+        #expect(p.feed.commands.count == 2)
+    }
+
+    // Each new tab has its own text in place of its rows, and no Clear all strip.
+    @Test func eachNewTabHasItsEmptyText() async throws {
+        let p = Parts()
+        let model = try p.model()
+        let texts: [(ReviewsTab, String)] = [
+            (.toReview, "Nothing needs you here."), (.mine, "Nothing needs you here."),
+            (.reviewed, "Pull requests you've reviewed show here until you clear them."),
+            (.closed, "Pull requests you've reviewed show here when they merge or close."),
+        ]
+        for (tab, text) in texts {
+            model.tab = tab
+            #expect(model.body == .empty && !model.showsClearStrip)
+            #expect(ReviewsPanelModel.emptyText(for: tab) == text)
+        }
+    }
+
+    // A tight tab bar shows the time of the last check alone, then none. Refresh's tip then says
+    // it, and says only Refresh before the first good poll.
+    @Test func aTightBarMovesTheLastCheckToRefreshsTip() async throws {
+        let p = Parts()
+        let model = try p.model()
+        #expect(model.lastChecked == "Last checked 12:00" && model.lastCheckedTime == "12:00")
+        #expect(model.refreshTip(hidesLastChecked: false) == "Refresh")
+        #expect(model.refreshTip(hidesLastChecked: true) == "Refresh. Last checked 12:00.")
+        p.feed.snapshot.lastPoll = nil
+        #expect(model.lastChecked == nil && model.lastCheckedTime == nil)
+        #expect(model.refreshTip(hidesLastChecked: true) == "Refresh")
     }
 
     // The count of To review is red while a row flashes, and the count of My PRs while Claude
@@ -266,6 +515,29 @@ struct ReviewsPanelTests {
         #expect(model.isHot(.mine))
         p.feed.snapshot.mine = [try mine("owner-a/repo-c#6", .waitsForYou("Your change."))]
         #expect(model.isHot(.mine))
+    }
+
+    // Reviewed and Closed show the rows of the snapshot, and a PR's row and menu are found in any
+    // of the four tabs. Both tabs stay quiet, so their counts are never red, even beside a To
+    // review row that flashes (user decision, 2026-12-07).
+    @Test func theReviewedAndClosedTabsShowTheirRowsAndStayQuiet() async throws {
+        let p = Parts()
+        let reviewed = try kept("owner-a/repo-d#301")
+        let merged = try kept("owner-a/repo-d#307", closure: .merged)
+        p.feed.snapshot.toReview = [try toReview("owner-a/repo-a#1", .newRequest)]
+        p.feed.snapshot.reviewed = [reviewed]
+        p.feed.snapshot.closed = [merged]
+        let model = try p.model()
+        #expect(model.rows(.reviewed) == [reviewed] && model.rows(.closed) == [merged])
+        #expect(model.count(.reviewed) == 1 && model.count(.closed) == 1)
+        #expect(model.isHot(.toReview) && !model.isHot(.reviewed) && !model.isHot(.closed))
+        #expect(model.row(reviewed.id) == reviewed && model.row(merged.id) == merged)
+        #expect(model.menuItems(reviewed.id) == [.openOnGitHub, .clear])
+        #expect(model.menuItems(merged.id) == [.openOnGitHub, .clear])
+        model.tab = .reviewed
+        #expect(model.body == .rows)
+        p.feed.snapshot.reviewed = []
+        #expect(model.body == .empty && model.row(reviewed.id) == nil)
     }
 
     // A new request whose CI fails does not flash and does not make the count red: the user
@@ -1126,7 +1398,7 @@ struct ReviewsPanelTests {
                 "See Claude's review", "Review", "Try again", "Remove", "Cancel review",
                 "Stop session", "Pause",
                 "End pause now", "Review", "Handle now", "Handle Copilot comments",
-                "Resolve now", "Cancel", "Don't send the rest", "Discard these changes",
+                "Resolve now", "Cancel", "Don't send the rest", "Discard these changes", "Clear",
             ])
         model.choose(.pause, for: new)
         model.choose(.endPause, for: paused)
@@ -1193,6 +1465,46 @@ struct ReviewsPanelTests {
         let below = rect.maxY + 40
         #expect(!host.showMenu(try #require(event(.rightMouseDown, [], y: below))))
         #expect(!p.menu.isOpen && p.opener.calls.count == 1)
+    }
+
+    // A click on the x of a Reviewed or Closed row only ever clears it: a Cmd+click there clears
+    // the row and opens nothing, while a Cmd+click elsewhere on the row still opens the PR.
+    @Test func aCmdClickOnTheXOnlyClearsTheRow() async throws {
+        let p = Parts()
+        let pr = try key("owner-a/repo-d#311")
+        p.feed.snapshot.closed = [try kept(pr.text, closure: .merged)]
+        let host = try p.host()
+        host.rootView.model.tab = .closed
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 420), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        let (frames, clears) = (host.rootView.frames, host.rootView.clears)
+        #expect(
+            await waitUntil {
+                host.layoutSubtreeIfNeeded()
+                return frames.isPlaced(pr) && clears.isPlaced(pr) && !clears.visible.isEmpty
+            })
+        let row = try #require(frames.items[pr])
+        let x = try #require(clears.items[pr])
+        #expect(row.contains(CGPoint(x: x.midX, y: x.midY)))
+        func cmdClick(at point: CGPoint) -> NSEvent? {
+            var point = point
+            if !host.isFlipped { point.y = host.bounds.height - point.y }
+            return NSEvent.mouseEvent(
+                with: .leftMouseDown, location: host.convert(point, to: nil),
+                modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: 1)
+        }
+        host.mouseDown(with: try #require(cmdClick(at: CGPoint(x: x.midX, y: x.midY))))
+        #expect(p.feed.commands == [.clear([pr])] && p.opener.calls.isEmpty)
+        host.mouseDown(with: try #require(cmdClick(at: CGPoint(x: row.minX + 4, y: row.midY))))
+        await host.rootView.model.opening?.value
+        #expect(p.opener.calls == [.browse("https://github.com/owner-a/repo-d/pull/311")])
+        #expect(p.feed.commands == [.clear([pr])])
     }
 
     // A row that the list no longer draws can't take a right-click. With the list scrolled down,

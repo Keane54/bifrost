@@ -14,6 +14,7 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     package static let maxPosted = 2_000
     package static let maxDrafts = 2_000
     package static let maxVoicePairs = 1_000
+    package static let maxReviewed = 1_000, maxCleared = 1_000
     // The reason of each request round that the take-over stopped.
     package static let takeOverReason =
         "Bifrost stopped this round before it finished. Choose Try again."
@@ -65,6 +66,14 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     // pair as tried (ReviewRounds.queueConflicts). The file keeps it (only when true) until a
     // complete poll settles it.
     package var marksInDoubt = false
+    // The time of the first poll that had the reviewed search: a closed PR that closed before it
+    // never shows (ReviewedMarks.swift).
+    package var reviewedFrom: Date?
+    // The PRs you've reviewed, kept until you clear them: the newest maxReviewed by reviewedAt.
+    package var reviewed: [PRKey: ReviewedMark] = [:]
+    // The PRs you cleared, with the time of the clear. Only a review after that time brings one
+    // back. The newest maxCleared stay.
+    package var cleared: [PRKey: Date] = [:]
 
     package init() {}
 
@@ -72,7 +81,8 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
     private static let known: Set<String> = [
         "version", "turnedOnAt", "baseline", "requests", "pauses", "prs", "posted", "drafts",
         "voicePairs", "queue", "repos", "setUpAt", "fixFrom", "autoFixConsent",
-        "conflictConsent", "ciConsent", "hidden", "marksInDoubt",
+        "conflictConsent", "ciConsent", "hidden", "marksInDoubt", "reviewedFrom", "reviewed",
+        "cleared",
     ]
 
     // A value that is not an object gives the empty state. A version other than 1 gives the
@@ -108,29 +118,44 @@ package struct ReviewsState: Sendable, Equatable, StoredValue {
         conflictConsent = object.read("conflictConsent", &dropped, \.flag)
         ciConsent = object.read("ciConsent", &dropped, \.flag)
         hidden = object.map("hidden", &dropped, key: { PRKey(text: $0) }, \.time)
+        reviewedFrom = object.read("reviewedFrom", &dropped, \.time)
+        reviewed = Self.keepNewest(
+            object.map(
+                "reviewed", &dropped, key: { PRKey(text: $0) },
+                ReviewedMark.init(stored:dropped:)),
+            Self.maxReviewed, \.reviewedAt)
+        cleared = Self.keepNewest(
+            object.map("cleared", &dropped, key: { PRKey(text: $0) }, \.time), Self.maxCleared
+        ) { $0 }
     }
 
+    // The fields of the Reviewed tab and the doubt flag are written only when they have a value,
+    // so the file of an older app gains no key.
     package var stored: JSONValue {
-        .object(
-            unknown.merged(with: [
-                "version": .int(Self.version),
-                "turnedOnAt": .time(turnedOnAt),
-                "baseline": .array(baseline.map { .string($0.text) }),
-                "requests": .stored(requests),
-                "pauses": .times(pauses),
-                "prs": .stored(prs),
-                "posted": .array(posted.map(\.stored)),
-                "drafts": .array(drafts.map(\.stored)),
-                "voicePairs": .array(voicePairs.map(\.stored)),
-                "queue": .array(queue.map(\.stored)),
-                "repos": .stored(repos),
-                "setUpAt": .time(setUpAt),
-                "fixFrom": .time(fixFrom),
-                "autoFixConsent": autoFixConsent.map(JSONValue.bool) ?? .null,
-                "conflictConsent": conflictConsent.map(JSONValue.bool) ?? .null,
-                "ciConsent": ciConsent.map(JSONValue.bool) ?? .null,
-                "hidden": .times(hidden),
-            ].merging(marksInDoubt ? ["marksInDoubt": .bool(true)] : [:]) { $1 }))
+        var fields: [String: JSONValue] = [
+            "version": .int(Self.version),
+            "turnedOnAt": .time(turnedOnAt),
+            "baseline": .array(baseline.map { .string($0.text) }),
+            "requests": .stored(requests),
+            "pauses": .times(pauses),
+            "prs": .stored(prs),
+            "posted": .array(posted.map(\.stored)),
+            "drafts": .array(drafts.map(\.stored)),
+            "voicePairs": .array(voicePairs.map(\.stored)),
+            "queue": .array(queue.map(\.stored)),
+            "repos": .stored(repos),
+            "setUpAt": .time(setUpAt),
+            "fixFrom": .time(fixFrom),
+            "autoFixConsent": autoFixConsent.map(JSONValue.bool) ?? .null,
+            "conflictConsent": conflictConsent.map(JSONValue.bool) ?? .null,
+            "ciConsent": ciConsent.map(JSONValue.bool) ?? .null,
+            "hidden": .times(hidden),
+        ]
+        if marksInDoubt { fields["marksInDoubt"] = .bool(true) }
+        if let reviewedFrom { fields["reviewedFrom"] = .time(reviewedFrom) }
+        if !reviewed.isEmpty { fields["reviewed"] = .stored(reviewed) }
+        if !cleared.isEmpty { fields["cleared"] = .times(cleared) }
+        return .object(unknown.merged(with: fields))
     }
 
     // True when new work on a PR of the user can start a request round by itself: the setting

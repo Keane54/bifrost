@@ -311,6 +311,31 @@ struct GitHubWriteTests {
         #expect(text.contains("body: $body") && text.contains("threads: $threads"))
     }
 
+    // Each write that gives a review asks for GitHub's time for it, and submittedAt reads that
+    // time from the answer, so a Reviewed mark never has to take this computer's clock.
+    @Test func eachReviewWriteAsksForTheTimeOfItsReview() throws {
+        let (click, oid) = (UserClick(), try commit())
+        let (pr, draft) = (try node("PR_1"), try node("PRR_1"))
+        let events: [ReviewEvent] = [.approve, .comment, .requestChanges]
+        let reviews: [GitHubWrite] =
+            [
+                .approveCommit(pr: pr, commit: oid, click: click),
+                .submitDraft(review: draft, event: .comment, click: click),
+                .submitDraft(review: draft, event: .requestChanges, click: click),
+            ]
+            + events.map {
+                .reviewCommit(pr: pr, commit: oid, event: $0, body: "", threads: [], click: click)
+            }
+        for write in reviews {
+            let text = try query(write)
+            #expect(text.contains("pullRequestReview { id state submittedAt }"), "\(text)")
+            let answer = DraftAnswers.written(
+                write, state: "APPROVED", submittedAt: "2026-12-14T10:00:05Z")
+            #expect(write.submittedAt(answer) == Date(timeIntervalSince1970: 1_797_242_405))
+            #expect(write.submittedAt(DraftAnswers.written(write, state: "APPROVED")) == nil)
+        }
+    }
+
     @Test func theSignedCommitExpectsTheHeadOfTheRound() throws {
         let write = GitHubWrite.createSignedCommit(try signedCommit())
         #expect(write.mutation == "createCommitOnBranch")

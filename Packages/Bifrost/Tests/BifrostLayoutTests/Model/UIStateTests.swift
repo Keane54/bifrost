@@ -702,4 +702,40 @@ struct UIStateTests {
             #expect(names(s) == ["A"])
         }
     }
+
+    // MARK: - The folded groups of Reviewed
+
+    // The folded groups are written as a sorted list of their names, and read back as the same
+    // set. This file keeps any name, as only the Reviews part of the app knows them.
+    @Test func theReviewsFoldRoundTrips() throws {
+        let decoded = state(["reviewsFolded": ["comment", "approve"]])
+        #expect(decoded.reviewsFolded == ["approve", "comment"])
+        #expect(
+            try encoded(decoded) == [
+                "current": .null, "layouts": [], "reviewsFolded": ["approve", "comment"],
+                "version": 1,
+            ])
+        let data = try JSONEncoder().encode(decoded)
+        #expect(try JSONDecoder().decode(UIState.self, from: data) == decoded)
+    }
+
+    // Nothing folded writes no key, so a file from before the Reviewed tab saves as it did. A
+    // value that isn't a list reads as nothing folded, and an item that isn't a name goes alone
+    // while the rest of the file stays.
+    @Test func anEmptyFoldWritesNoKey() throws {
+        let empty: JSONValue = ["current": .null, "layouts": [], "version": 1]
+        #expect(try encoded(state(["reviewsFolded": []])) == empty)
+        var folded = UIState()
+        folded.reviewsFolded = ["approve"]
+        folded.reviewsFolded = []
+        #expect(try encoded(folded) == empty)
+        let values: [JSONValue] = [.null, "approve", 1, true, ["approve": true]]
+        for value in values {
+            let s = state(["reviewsFolded": value, "layouts": [layout("A")]])
+            #expect(s.reviewsFolded.isEmpty, "\(value)")
+            #expect(names(s) == ["A"])
+        }
+        let mixed = state(["reviewsFolded": ["approve", 1, .null, ["comment"], "comment"]])
+        #expect(mixed.reviewsFolded == ["approve", "comment"])
+    }
 }

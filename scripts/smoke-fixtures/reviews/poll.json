@@ -159,6 +159,18 @@
           "isCrossRepository": false
         }
       ]
+    },
+    "reviewed": {
+      "pageInfo": {
+        "hasNextPage": false
+      },
+      "nodes": []
+    },
+    "closed": {
+      "pageInfo": {
+        "hasNextPage": false
+      },
+      "nodes": []
     }
   }
 }

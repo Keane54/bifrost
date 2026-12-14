@@ -1,3 +1,4 @@
+import BifrostDictation
 import BifrostFoundation
 import BifrostLayout
 import BifrostReviews
@@ -82,13 +83,38 @@ private enum Poll {
         ]
     }
 
-    static func answer(_ toReview: [[String: Any]], mine: [[String: Any]] = []) throws -> Data {
-        // A full page of each search, so the answer is not cut.
+    // A PR you approved, for the reviewed search, with only the fields its row reads. Your
+    // approval is on its head, by default a day before the wall time of the tests.
+    static func reviewed(
+        _ number: Int, at: String = "2026-11-09T12:00:00Z", head: String = "aaaa"
+    ) -> [String: Any] {
+        let approval: [String: Any] = [
+            "author": ["login": viewer], "state": "APPROVED", "submittedAt": at,
+            "commit": ["oid": head],
+        ]
+        return [
+            "number": number, "title": "Change \(number)", "updatedAt": "2026-11-09T12:00:00Z",
+            "state": "OPEN", "headRefOid": head,
+            "repository": ["name": "repo-a", "owner": ["login": "owner-a"]],
+            "author": ["login": "user-b"], "latestOpinionatedReviews": ["nodes": [approval]],
+            "latestReviews": ["nodes": [approval]],
+            "recentCommits": ["nodes": [["commit": ["oid": head]]]],
+        ]
+    }
+
+    // Each of the four searches is a full page, so the answer is never cut, and the reviewed and
+    // closed searches are always there, so every first poll starts the first run of Reviewed.
+    static func answer(
+        _ toReview: [[String: Any]], mine: [[String: Any]] = [],
+        reviewed: [[String: Any]] = [], closed: [[String: Any]] = []
+    ) throws -> Data {
         let page = ["hasNextPage": false]
         let data: [String: Any] = [
             "viewer": ["login": viewer],
             "toReview": ["nodes": toReview, "pageInfo": page] as [String: Any],
             "mine": ["nodes": mine, "pageInfo": page] as [String: Any],
+            "reviewed": ["nodes": reviewed, "pageInfo": page] as [String: Any],
+            "closed": ["nodes": closed, "pageInfo": page] as [String: Any],
         ]
         return try JSONSerialization.data(withJSONObject: ["data": data])
     }
@@ -317,7 +343,8 @@ private func sendRequestChanges(_ h: Harness) async throws -> PRKey {
         DraftAnswers.draft(review.text, body: "Fix the two bugs.", commit: head, comments: []))
     let submit = GitHubWrite.submitDraft(review: review, event: .requestChanges, click: UserClick())
     h.github.answers[FakeGitHub.key(submit)] = .success(
-        DraftAnswers.written(submit, state: "CHANGES_REQUESTED"))
+        DraftAnswers.written(
+            submit, state: "CHANGES_REQUESTED", submittedAt: "2026-11-10T12:00:05Z"))
     let flow = try #require(h.parts.draftFlow())
     try await flow.open(pr)
     try await flow.send(.requestChanges, click: UserClick())
@@ -1082,10 +1109,15 @@ struct ShellReviewsTests {
         #expect(h.github.calls.filter { $0 == .read("poll") }.count == 2)
         #expect(writes.progress(pr) == .confirmed(.approve))
         #expect(h.toReview() == ["owner-a/repo-a#101"])
+        // The confirmed approval made its Reviewed mark at once, and the held row keeps the PR
+        // out of Reviewed until the hold ends. Then it's there, though no poll listed the review.
+        #expect(store.state.reviewed[pr]?.verdict == .approve)
+        #expect(h.parts.watcher?.reviewed.isEmpty == true)
         let hold = try #require(writes.holdTask(pr))
         h.clock.advance(by: ReviewWrites.hold)
         await hold.value
         #expect(writes.progress(pr) == nil && h.toReview().isEmpty)
+        #expect(h.parts.watcher?.reviewed.map(\.id) == [pr])
         #expect(h.github.calls.filter { $0 == .read("poll") }.count == 2)
         await h.end()
     }
@@ -1138,6 +1170,12 @@ struct ShellReviewsTests {
         let row = try #require(h.parts.watcher?.toReview.first)
         #expect(row.id == pr && row.status.text == "You requested changes")
         #expect(row.draft == nil && row.approve == nil && ReviewsMenu.buttons(row).isEmpty)
+        // The send made its Reviewed mark at GitHub's time for the review, and the To review row
+        // keeps the PR out of Reviewed.
+        let mark = try #require(h.parts.store?.state.reviewed[pr])
+        #expect(mark.verdict == .requestChanges)
+        #expect(mark.reviewedAt == Date(timeIntervalSince1970: 1_794_312_005))
+        #expect(h.parts.watcher?.reviewed.isEmpty == true)
         let submits = h.github.calls.filter {
             if case .write(.submitDraft) = $0 { true } else { false }
         }
@@ -1164,6 +1202,63 @@ struct ShellReviewsTests {
         #expect(row.id == pr && row.state != .toReview(.youRequestedChanges))
         await h.parts.setupTask?.value
         await h.end()
+    }
+
+    // The snapshot carries the Reviewed and Closed rows of the watcher, and the Clear command of
+    // the panel reaches it: the row goes, the state records the clear, and nothing goes to
+    // GitHub.
+    @Test func theClearCommandReachesTheWatcher() async throws {
+        let h = try await Harness()
+        h.github.answers["poll"] = .success(try Poll.answer([], reviewed: [Poll.reviewed(201)]))
+        try await h.watch()
+        let pr = try #require(PRKey(text: "owner-a/repo-a#201"))
+        let shown = h.snapshot()
+        #expect(shown.reviewed.map(\.id) == [pr] && shown.closed.isEmpty)
+        #expect(shown.reviewed.first?.state == RowState.reviewed(.approve))
+        h.parts.run(.clear([pr]))
+        #expect(h.snapshot().reviewed.isEmpty)
+        #expect(h.parts.store?.state.cleared[pr] == h.wall.date)
+        #expect(!h.github.calls.contains { if case .write = $0 { true } else { false } })
+        await h.end()
+    }
+
+    // ui-state.json keeps the folded groups of Reviewed by name, and only the names Bifrost
+    // knows give folded groups, so an unknown name, from a newer copy say, reads as nothing.
+    @Test func theFoldNamesReadAsTheGroupsBifrostKnows() {
+        #expect(Shell.reviewsFolded(["approve", "comment"]) == [.approve, .comment])
+        let mixed = Shell.reviewsFolded(["requestChanges", "sideways", "APPROVED"])
+        #expect(mixed == [.requestChanges])
+        #expect(Shell.reviewsFolded(["sideways"]).isEmpty && Shell.reviewsFolded([]).isEmpty)
+    }
+
+    // The shell's links carry the folds between the panel and ui-state.json: a fold kept there
+    // starts the panel with that group folded, and each fold in the panel is written back by
+    // name. The services never start, so they only open their ui-state.json in the test's folder.
+    @Test func theFoldsOfReviewedGoThroughUIState() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let identity = try #require(AppIdentity(bundleID: "com.example.app.native-dev"))
+        let folders = DataFolders(identity: identity, home: folder.url)
+        try folders.create()
+        let plan = StartPlan(
+            identity: identity, home: folder.url, realHome: folder.url.appending(path: "real"),
+            testHome: true, folders: folders)
+        let services = AppServices(
+            plan: plan, home: folder.url, environment: ["PATH": "/nonexistent-bifrost-test"],
+            processes: FakeProcessInspector(), clock: ManualClock(),
+            speechEngine: { _ in FakeSpeechEngine() })
+        await services.openUIStores()
+        let uiState = try #require(services.uiState)
+        uiState.change { $0.reviewsFolded = ["comment"] }
+        let model = ReviewsPanelModel(
+            links: Shell.reviewsLinks(services), opener: FakeOpener(), look: PanelLook(),
+            menu: { nil }, clock: ManualClock(), now: { Date() })
+        #expect(model.isFolded(.comment) && !model.isFolded(.approve))
+        model.toggleGroup(.approve)
+        #expect(uiState.state.reviewsFolded == ["approve", "comment"])
+        model.toggleGroup(.comment)
+        #expect(uiState.state.reviewsFolded == ["approve"])
+        await uiState.saveNow()
     }
 
     // The review writes of the open store read the polls of its watcher: a write that may have
@@ -1215,6 +1310,80 @@ struct ShellReviewsTests {
         await h.settle()
         let row = try #require(h.parts.watcher?.toReview.first)
         #expect(row.id == pr && row.status.text == "You commented" && row.approve == nil)
+        await h.end()
+    }
+
+    // The check usually finds an unsure Comment after the poll that dropped its request. The
+    // comment still makes its Reviewed mark, from the To review PR of the answer before and at
+    // GitHub's time for it, so the PR is in Reviewed though GitHub's search doesn't list the
+    // review yet (R8).
+    @Test func anUnsureCommentFoundAfterItsRequestWentLandsInReviewed() async throws {
+        let h = try await Harness()
+        try await h.watch()
+        let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
+        let head = try #require(CommitID(String(repeating: "a", count: 40)))
+        let at = h.wall.date.addingTimeInterval(5)
+        h.github.answers[DraftQueries.ownReviewsName] = .success(
+            DraftAnswers.ownReviews([
+                DraftAnswers.Opinion(state: "COMMENTED", commit: head, at: at)
+            ]))
+        let writes = try #require(h.parts.writes)
+        writes.commentMayHaveGone(pr, head: head.hex)
+        h.github.answers["poll"] = .success(try Poll.answer([]))
+        h.parts.run(.refresh)
+        await h.settle()
+        await writes.checkTask(pr)?.value
+        #expect(!writes.waitsForPoll(pr) && writes.commented(pr, on: head.hex))
+        let mark = try #require(h.parts.store?.state.reviewed[pr])
+        #expect(mark.verdict == .comment && mark.reviewedAt == at && mark.title == "Change 101")
+        await h.settle()
+        #expect(h.parts.watcher?.toReview.isEmpty == true)
+        #expect(h.parts.watcher?.reviewed.map(\.id) == [pr])
+        await h.end()
+    }
+
+    // This computer's clock can be behind GitHub's. An approval given here makes its mark at
+    // GitHub's time for it, so a clear right after it holds against the poll that then lists the
+    // same review, and the PR doesn't come back.
+    @Test func aClearRightAfterAnApprovalHereHoldsWithThisClockBehind() async throws {
+        let h = try await Harness()
+        try await h.watch()
+        let pr = try #require(PRKey(text: "owner-a/repo-a#101"))
+        let head = try #require(CommitID(String(repeating: "a", count: 40)))
+        let store = try #require(h.parts.store)
+        let now = h.wall.date
+        await store.update { state in
+            var prState = state.prs[pr] ?? PRState()
+            prState.recommendation = RecommendationMark(
+                value: .approve, why: "Nothing to change.", headSHA: head, reviewID: nil, at: now)
+            state.prs[pr] = prState
+        }
+        h.github.answers[DraftQueries.freshName] = .success(DraftAnswers.fresh(pr, head: head))
+        let write = GitHubWrite.approveCommit(
+            pr: try #require(NodeID("PR_node7")), commit: head, click: UserClick())
+        // GitHub's clock is five seconds ahead of this computer's.
+        let github = "2026-11-10T12:00:05Z"
+        let at = now.addingTimeInterval(5)
+        h.github.answers[FakeGitHub.key(write)] = .success(
+            DraftAnswers.written(write, state: "APPROVED", submittedAt: github))
+        h.github.answers["poll"] = .success(try Poll.answer([]))
+        let approver = try #require(h.parts.approver)
+        let writes = try #require(h.parts.writes)
+        try await approver.approve(pr, click: UserClick())
+        await h.settle()
+        let hold = try #require(writes.holdTask(pr))
+        h.clock.advance(by: ReviewWrites.hold)
+        await hold.value
+        #expect(h.parts.watcher?.reviewed.map(\.id) == [pr])
+        #expect(store.state.reviewed[pr]?.reviewedAt == at)
+        h.parts.run(.clear([pr]))
+        #expect(store.state.cleared[pr] == at)
+        h.github.answers["poll"] = .success(
+            try Poll.answer([], reviewed: [Poll.reviewed(101, at: github, head: head.hex)]))
+        h.parts.run(.refresh)
+        await h.settle()
+        #expect(h.parts.watcher?.answer?.reviewed.map(\.key) == [pr])
+        #expect(h.parts.watcher?.reviewed.isEmpty == true && store.state.reviewed[pr] == nil)
         await h.end()
     }
 

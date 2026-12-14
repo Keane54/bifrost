@@ -4,7 +4,8 @@
 // at the choice): Review starts a round, which leaves only a pending review; Comment, Request
 // changes and See Claude's review open the Review panel, whose buttons make their own clicks; and
 // Handle now, Handle Copilot comments and Try again on a PR of the user start a request round,
-// whose result Bifrost checks before it posts.
+// whose result Bifrost checks before it posts. Clear on a Reviewed or Closed row only changes
+// what Bifrost keeps.
 //
 // The menu shows the row of now and follows it, as the row menu of a session does
 // (FollowingMenu): each change of the rows gives it the items of the row of now, and it closes
@@ -38,6 +39,8 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
     case cancel
     case dropUpdates = "drop-updates"
     case discardChanges = "discard-changes"
+    // Clear a Reviewed or Closed row from Bifrost. Nothing changes on GitHub.
+    case clear
 
     package var label: String {
         switch self {
@@ -61,6 +64,7 @@ package enum ReviewsMenuItem: String, Sendable, CaseIterable {
         case .cancel: "Cancel"
         case .dropUpdates: "Don't send the rest"
         case .discardChanges: "Discard these changes"
+        case .clear: "Clear"
         }
     }
 }
@@ -73,10 +77,14 @@ package enum ReviewsMenu {
     // the row shows an approval with Claude's note or findings; Review (Try again on a failed
     // row) while a round can start; Remove for a row that others approved; Cancel review for a
     // review that waits; Stop session; Pause for a new request and End pause now for a paused
-    // row. A My PRs row has its own items (mineItems).
+    // row. A My PRs row has its own items (mineItems), and so do Reviewed and Closed rows
+    // (keptItems).
     package static func items(_ row: ReviewRow, hasSession: Bool) -> [ReviewsMenuItem] {
-        guard case .toReview(let state) = row.state else {
-            return mineItems(row, hasSession: hasSession)
+        let state: ToReviewState
+        switch row.state {
+        case .toReview(let shown): state = shown
+        case .mine: return mineItems(row, hasSession: hasSession)
+        case .reviewed, .closed: return keptItems(hasSession: hasSession)
         }
         var items: [ReviewsMenuItem] = [.openOnGitHub]
         if hasSession { items.append(.openSession) }
@@ -105,6 +113,12 @@ package enum ReviewsMenu {
             break
         }
         return items
+    }
+
+    // The items of a Reviewed or Closed row: Open on GitHub, Open session while the PR has a
+    // session that is not parked, and Clear.
+    static func keptItems(hasSession: Bool) -> [ReviewsMenuItem] {
+        hasSession ? [.openOnGitHub, .openSession, .clear] : [.openOnGitHub, .clear]
     }
 
     // The items of a My PRs row, in their order: Open on GitHub; then, unless the PR comes from a

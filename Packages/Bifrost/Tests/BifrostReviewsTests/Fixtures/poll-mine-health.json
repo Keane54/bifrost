@@ -1,5 +1,11 @@
 {
   "data": {
+    "closed": {
+      "nodes": [],
+      "pageInfo": {
+        "hasNextPage": false
+      }
+    },
     "mine": {
       "nodes": [
         {
@@ -161,6 +167,12 @@
           "updatedAt": "2026-11-18T16:00:00Z"
         }
       ],
+      "pageInfo": {
+        "hasNextPage": false
+      }
+    },
+    "reviewed": {
+      "nodes": [],
       "pageInfo": {
         "hasNextPage": false
       }

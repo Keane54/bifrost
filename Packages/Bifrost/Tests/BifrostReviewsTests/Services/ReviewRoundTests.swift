@@ -485,7 +485,7 @@ extension ReviewRoundTests.Rounds {
         f.rounds.reviewStarted = { writes.forget($0) }
         let head = f.head.hex
         try await writes.send(f.pr, .comment, busy: .busy) {
-            () async throws(DraftRefusal) -> String in head
+            () async throws(DraftRefusal) -> SubmittedReview in SubmittedReview(head: head)
         }
         var request = try Rows.pull(f.pr.text)
         request.headSHA = head

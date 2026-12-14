@@ -1,4 +1,4 @@
-// The answer of one poll (docs/behaviour/reviews.md, "The GitHub data"): the viewer and the two
+// The answer of one poll (docs/behaviour/reviews.md, "The GitHub data"): the viewer and the four
 // lists of PRs. GitHub can answer with data and errors together. The answer then keeps the data,
 // and the errors go with it. Only an answer with no usable data fails.
 import BifrostFoundation
@@ -14,7 +14,9 @@ package struct PollAnswer: Sendable, Equatable {
     package var toReviewCut: Bool
     package var mineCut: Bool
     // The error messages of a partial answer, each one time, 200 characters at most. A list can
-    // then lack PRs that are open.
+    // then lack PRs that are open. An error inside the reviewed or closed search goes in
+    // reviewedErrors instead, so a failing new search never makes To review and My PRs look
+    // incomplete.
     package var errors: [String]
     // The count of PRs that the answer left out because they were not valid.
     package var dropped: Int
@@ -22,6 +24,16 @@ package struct PollAnswer: Sendable, Equatable {
     // one time, sorted. Each such field reads as missing, each such list as cut, and the PR
     // stays.
     package var faults: [WireFault]
+    // The open and the closed PRs you've reviewed, newest update first.
+    package var reviewed: [ReviewedPR]
+    package var closed: [ReviewedPR]
+    // True when GitHub has more, or the search is missing or unreadable. They're there for the
+    // log and the tests, and no rule reads them.
+    package var reviewedCut: Bool
+    package var closedCut: Bool
+    // The error messages whose path starts in the reviewed or closed search, kept as errors are.
+    // They go to the log with the others.
+    package var reviewedErrors: [String]
 
     // The longest error message that the answer keeps.
     static let errorLimit = 200
@@ -29,7 +41,8 @@ package struct PollAnswer: Sendable, Equatable {
     package init(
         viewer: String, toReview: [PullRequest] = [], mine: [PullRequest] = [],
         toReviewCut: Bool = false, mineCut: Bool = false, errors: [String] = [], dropped: Int = 0,
-        faults: [WireFault] = []
+        faults: [WireFault] = [], reviewed: [ReviewedPR] = [], closed: [ReviewedPR] = [],
+        reviewedCut: Bool = false, closedCut: Bool = false, reviewedErrors: [String] = []
     ) {
         self.viewer = viewer
         self.toReview = toReview
@@ -39,16 +52,25 @@ package struct PollAnswer: Sendable, Equatable {
         self.errors = errors
         self.dropped = dropped
         self.faults = faults
+        self.reviewed = reviewed
+        self.closed = closed
+        self.reviewedCut = reviewedCut
+        self.closedCut = closedCut
+        self.reviewedErrors = reviewedErrors
     }
 
     // Reads the output of gh. The answer is usable when it names the viewer and, if it holds
-    // errors, also has a result for both searches. An answer that is not JSON, or that names no
-    // viewer, is a bad answer. An answer with errors and no usable data is the refusal of GitHub.
+    // errors, also has a result for To review and My PRs. An answer that is not JSON, or that
+    // names no viewer, is a bad answer. An answer with errors and no usable data is the refusal
+    // of GitHub. A missing reviewed or closed search doesn't fail the answer: that list is empty,
+    // cut and has its fault, and its errors go in reviewedErrors. A closed PR that's neither
+    // merged nor closed is left out with its fault, as it would read as an open one.
     package static func decode(_ data: Data) -> Result<PollAnswer, GitHubError> {
         guard let wire = try? JSONDecoder().decode(PollWire.self, from: data) else {
             return .failure(.badAnswer)
         }
-        let errors = messages(wire.errors ?? [])
+        let failures = wire.errors ?? []
+        let errors = messages(failures)
         let body = wire.data
         let viewer = body?.viewer?.login
         if !errors.isEmpty, viewer == nil || body?.toReview == nil || body?.mine == nil {
@@ -56,23 +78,52 @@ package struct PollAnswer: Sendable, Equatable {
         }
         guard let body, let viewer else { return .failure(.badAnswer) }
         var faults = WireFaults()
-        let toReview = list(body.toReview, viewer: viewer, isToReview: true, faults: &faults)
-        let mine = list(body.mine, viewer: viewer, isToReview: false, faults: &faults)
+        let toReview = list(body.toReview, .toReview, &faults) {
+            $0.pullRequest(viewer: viewer, isToReview: true, faults: &$1)
+        }
+        let mine = list(body.mine, .mine, &faults) {
+            $0.pullRequest(viewer: viewer, isToReview: false, faults: &$1)
+        }
+        let reviewed = list(body.reviewed, .reviewed, &faults) {
+            $0.reviewedPR(viewer: viewer, faults: &$1)
+        }
+        let closed = list(body.closed, .closed, &faults) { node, faults -> ReviewedPR? in
+            guard let pr = node.reviewedPR(viewer: viewer, faults: &faults) else { return nil }
+            guard pr.closure != nil else {
+                faults.add(.state)
+                return nil
+            }
+            return pr
+        }
+        let inNewSearch = { (failure: PollWire.Failure) in
+            failure.root.map(newSearches.contains) ?? false
+        }
         return .success(
             PollAnswer(
-                viewer: viewer, toReview: toReview.pulls, mine: mine.pulls,
+                viewer: viewer, toReview: toReview.items, mine: mine.items,
                 toReviewCut: body.toReview?.isCut ?? true, mineCut: body.mine?.isCut ?? true,
-                errors: errors, dropped: toReview.dropped + mine.dropped, faults: faults.sorted))
+                errors: messages(failures.filter { !inNewSearch($0) }),
+                dropped: toReview.dropped + mine.dropped + reviewed.dropped + closed.dropped,
+                faults: faults.sorted, reviewed: reviewed.items, closed: closed.items,
+                reviewedCut: body.reviewed?.isCut ?? true, closedCut: body.closed?.isCut ?? true,
+                reviewedErrors: messages(failures.filter(inNewSearch))))
     }
 
-    private static func list(
-        _ search: PollWire.Search?, viewer: String, isToReview: Bool, faults: inout WireFaults
-    ) -> (pulls: [PullRequest], dropped: Int) {
-        if search?.unread ?? true { faults.add(isToReview ? .toReview : .mine) }
-        let pulls = (search?.items ?? []).compactMap {
-            $0.decoded?.pullRequest(viewer: viewer, isToReview: isToReview, faults: &faults)
+    // The names of the reviewed and closed searches in the query, which start the path of an
+    // error inside them.
+    private static let newSearches: Set<String> = ["reviewed", "closed"]
+
+    // The PRs of one search. A search that is missing or unread gets its fault, and a PR with no
+    // valid key is dropped.
+    private static func list<Item>(
+        _ search: PollWire.Search?, _ fault: WireFault, _ faults: inout WireFaults,
+        _ read: (PullRequestWire, inout WireFaults) -> Item?
+    ) -> (items: [Item], dropped: Int) {
+        if search?.unread ?? true { faults.add(fault) }
+        let items = (search?.items ?? []).compactMap { item in
+            item.decoded.flatMap { read($0, &faults) }
         }
-        return (pulls, (search?.items.count ?? 0) - pulls.count)
+        return (items, (search?.items.count ?? 0) - items.count)
     }
 
     // Each message one time, in the order of the answer, with no hidden characters. An error

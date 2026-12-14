@@ -66,6 +66,7 @@ package final class ReviewsPanels: PanelBodiesPart {
         let host = ReviewsHost(rootView: ReviewsPanel(model: model))
         host.sizingOptions = []
         host.rootView.frames.host = host
+        host.rootView.clears.host = host
         self.host = host
         return host
     }
@@ -97,7 +98,8 @@ package final class ReviewsPanels: PanelBodiesPart {
 
 // The host of the Reviews panel. It never takes the first responder, and it is not in the Tab
 // loop of the window. A right-click on a row, or a Control-click, opens the row menu at the click
-// point. A Cmd+click on a row opens its PR on GitHub. The host never gives a system menu.
+// point. A Cmd+click on a row opens its PR on GitHub, except on the x of a Reviewed or Closed
+// row, which only ever clears it. The host never gives a system menu.
 package final class ReviewsHost: PassiveHostingView<ReviewsPanel> {
     override package func rightMouseDown(with event: NSEvent) {
         if !showMenu(event) { super.rightMouseDown(with: event) }
@@ -107,7 +109,11 @@ package final class ReviewsHost: PassiveHostingView<ReviewsPanel> {
         let flags = event.modifierFlags
         if flags.contains(.control), showMenu(event) { return }
         if flags.contains(.command), let pr = row(at: event) {
-            rootView.model.click(pr, command: true)
+            if clear(at: event) == pr {
+                rootView.model.choose(.clear, for: pr)
+            } else {
+                rootView.model.click(pr, command: true)
+            }
             return
         }
         super.mouseDown(with: event)
@@ -117,10 +123,21 @@ package final class ReviewsHost: PassiveHostingView<ReviewsPanel> {
 
     // The PR of the row under the event, or nil.
     package func row(at event: NSEvent) -> PRKey? {
+        let model = rootView.model
+        return rootView.frames.item(at: point(of: event), among: model.rows(model.tab).map(\.id))
+    }
+
+    // The PR whose x is under the event, or nil.
+    package func clear(at event: NSEvent) -> PRKey? {
+        let model = rootView.model
+        return rootView.clears.item(at: point(of: event), among: model.rows(model.tab).map(\.id))
+    }
+
+    // The point of the event in the panel's coordinates, with the origin at the top left.
+    private func point(of event: NSEvent) -> CGPoint {
         var point = convert(event.locationInWindow, from: nil)
         if !isFlipped { point.y = bounds.height - point.y }
-        let model = rootView.model
-        return rootView.frames.item(at: point, among: model.rows(model.tab).map(\.id))
+        return point
     }
 
     // Show the row menu of the row under the event. False when no row is there.

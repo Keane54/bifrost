@@ -180,6 +180,12 @@ package enum GitHubWrite: Sendable, Equatable {
         return node
     }
 
+    // GitHub's time for the review that an approval, a review of a commit or a submit gave, or
+    // nil when the answer has none. A Reviewed mark takes it, as this computer's clock can be off.
+    package func submittedAt(_ answer: Data) -> Date? {
+        answerNode(answer)?["submittedAt"]?.string.flatMap { try? Date($0, strategy: .iso8601) }
+    }
+
     // The REST body of a new pending review. With no "event" key, GitHub keeps the review
     // pending. An empty summary and an empty list of comments are left out.
     private static func pendingReview(_ commit: CommitID, body: String, comments: [DraftComment])
@@ -322,7 +328,7 @@ package enum GitHubWrite: Sendable, Equatable {
                 mutation ApproveCommit($pr: ID!, $commit: GitObjectID!) {
                   addPullRequestReview(input: {
                     pullRequestId: $pr, commitOID: $commit, event: APPROVE
-                  }) { pullRequestReview { id state } }
+                  }) { pullRequestReview { id state submittedAt } }
                 }
                 """,
                 ["pr": .string(pr.text), "commit": .string(commit.hex)]
@@ -370,7 +376,7 @@ package enum GitHubWrite: Sendable, Equatable {
                 mutation SendComment($review: ID!) {
                   submitPullRequestReview(input: {
                     pullRequestReviewId: $review, event: COMMENT
-                  }) { pullRequestReview { id state } }
+                  }) { pullRequestReview { id state submittedAt } }
                 }
                 """,
                 ["review": .string(review.text)]
@@ -381,7 +387,7 @@ package enum GitHubWrite: Sendable, Equatable {
                 mutation SendChanges($review: ID!) {
                   submitPullRequestReview(input: {
                     pullRequestReviewId: $review, event: REQUEST_CHANGES
-                  }) { pullRequestReview { id state } }
+                  }) { pullRequestReview { id state submittedAt } }
                 }
                 """,
                 ["review": .string(review.text)]
@@ -401,7 +407,7 @@ package enum GitHubWrite: Sendable, Equatable {
               addPullRequestReview(input: {
                 pullRequestId: $pr, commitOID: $commit, event: APPROVE, body: $body,
                 threads: $threads
-              }) { pullRequestReview { id state } }
+              }) { pullRequestReview { id state submittedAt } }
             }
             """
         case .comment:
@@ -413,7 +419,7 @@ package enum GitHubWrite: Sendable, Equatable {
               addPullRequestReview(input: {
                 pullRequestId: $pr, commitOID: $commit, event: COMMENT, body: $body,
                 threads: $threads
-              }) { pullRequestReview { id state } }
+              }) { pullRequestReview { id state submittedAt } }
             }
             """
         case .requestChanges:
@@ -425,7 +431,7 @@ package enum GitHubWrite: Sendable, Equatable {
               addPullRequestReview(input: {
                 pullRequestId: $pr, commitOID: $commit, event: REQUEST_CHANGES, body: $body,
                 threads: $threads
-              }) { pullRequestReview { id state } }
+              }) { pullRequestReview { id state submittedAt } }
             }
             """
         }

@@ -225,11 +225,11 @@ package enum FindingsPlan {
     // one only locks a review you'd already given, so erring early is the safe side.
     package static let savedSlack = Duration.seconds(120)
 
-    // The review of yours on the head that GitHub saved at or after the time, as what it did, or
-    // nil. Comments, approvals and requests for changes count, the newest first; a pending or
-    // dismissed review doesn't. The check of an unsure Comment uses it.
+    // The review of yours on the head that GitHub saved at or after the time, as what it did with
+    // GitHub's time for it, or nil. Comments, approvals and requests for changes count, the newest
+    // first; a pending or dismissed review doesn't. The check of an unsure Comment uses it.
     package static func savedReview(_ reviews: [ViewerOpinion], head: String, since: Date)
-        -> ReviewVerdict?
+        -> ConfirmedReview?
     {
         func verdict(_ state: ReviewState) -> ReviewVerdict? {
             switch state {
@@ -245,7 +245,7 @@ package enum FindingsPlan {
             else { return nil }
             return (at, done)
         }
-        return saved.max { $0.0 < $1.0 }?.1
+        return saved.max { $0.0 < $1.0 }.map { ConfirmedReview($0.1, head: head, at: $0.0) }
     }
 
     // The answer of the read of your own reviews on a PR (DraftQueries.ownReviews). An answer

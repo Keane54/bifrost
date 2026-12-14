@@ -93,6 +93,24 @@ private func lists(_ answer: PollAnswer) -> [WireFault] {
     answer.faults.filter(listFaults.contains)
 }
 
+private func reviewed(_ list: [ReviewedPR], _ number: Int) throws -> ReviewedPR {
+    try #require(list.first { $0.key.number == number })
+}
+
+// A commit ID of poll-reviewed: the PR number and the commit's place, repeated to 40 digits.
+private func oid(_ number: Int, _ place: Int) -> String {
+    String(repeating: "\(number)\(place)", count: 10)
+}
+
+// poll-reviewed with one search set to a value, or taken out with nil.
+private func withSearch(_ name: String, _ value: Any?) throws -> Data {
+    try FixtureFiles.edited("poll-reviewed") { root in
+        var data = root["data"] as? [String: Any] ?? [:]
+        data[name] = value
+        root["data"] = data
+    }
+}
+
 @Suite("the poll answer", .testTimeLimit)
 struct PollAnswerTests {
     @Test func theBasicAnswerGivesBothLists() throws {
@@ -438,13 +456,17 @@ struct PollAnswerTests {
             "contexts", "CheckRun", "conclusion", "StatusContext", "headRefName", "headRefOid",
             "baseRefName", "isCrossRepository",
         ]
+        // The reviewed and closed searches add their own names. Their fragment comes before
+        // ToReviewFields, so it's in neither slice above.
         let added: Set<String> = [
             "mergeable", "baseRefOid", "status", "detailsUrl", "checkSuite", "app", "workflowRun",
-            "context", "targetUrl", "mergeStateStatus", "baseRepository",
+            "context", "targetUrl", "reviewed", "closed", "ReviewedFields", "mergedAt", "closedAt",
+            "latestReviews", "recentCommits", "mergeStateStatus", "baseRepository",
             "viewerDefaultMergeMethod", "squashMergeAllowed", "mergeCommitAllowed",
             "rebaseMergeAllowed",
         ]
         #expect(names(text) == earlier.union(added))
+        #expect(!toReview.contains("ReviewedFields on") && !mine.contains("ReviewedFields on"))
     }
 
     @Test func aMinePRReadsMergeableTheBaseCommitAndTheFailedJobs() throws {
@@ -854,5 +876,267 @@ struct PollAnswerTests {
         let checks = try pull(answer.mine, 55).checks
         #expect(checks.failedJobs.isEmpty && checks.others.first?.source == .app(""))
         #expect(answer.faults == [.appSlug])
+    }
+
+    // The PRs you've reviewed, with Fixtures/poll-reviewed.json: 301 to 306 are open and 307 and
+    // 308 closed, and 306 is in To review as well, as its author asked for a second review.
+
+    @Test func thePollAsksForTheReviewedSearches() {
+        let query = PollQuery.query
+        let reviewed = "is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc"
+        let closed = "is:pr is:closed reviewed-by:@me -author:@me archived:false sort:updated-desc"
+        #expect(query.variables["reviewed"] == .string(reviewed))
+        #expect(query.variables["closed"] == .string(closed))
+        #expect(PollQuery.reviewedSearch == reviewed && PollQuery.closedSearch == closed)
+        // Both searches read the same fields, and the closed one reads fewer PRs.
+        for part in [
+            "$reviewed: String!", "$closed: String!",
+            "reviewed: search(query: $reviewed, type: ISSUE, first: 50)",
+            "closed: search(query: $closed, type: ISSUE, first: 30)",
+            "number title updatedAt state mergedAt closedAt headRefOid",
+            "latestOpinionatedReviews(first: 20) { nodes { author { login } state submittedAt",
+            "latestReviews(first: 20) { nodes { author { login } state submittedAt commit { oid",
+            "recentCommits: commits(last: 20) { nodes { commit { oid } } }",
+        ] {
+            #expect(query.text.contains(part), "\(part)")
+        }
+        #expect(query.text.components(separatedBy: "...ReviewedFields").count == 3)
+        #expect(!query.text.contains("reviewed-by"))
+    }
+
+    @Test func theReviewedAnswerGivesTheOpenAndTheClosedPRs() throws {
+        let answer = try decoded(FixtureFiles.data("poll-reviewed"))
+        #expect(answer.viewer == "viewer-a")
+        #expect(answer.reviewed.map(\.key.number) == [301, 306, 304, 303, 305, 302])
+        #expect(answer.closed.map(\.key.number) == [308, 307])
+        #expect(answer.toReview.map(\.key.number) == [306] && answer.mine.isEmpty)
+        #expect(!answer.reviewedCut && !answer.closedCut && !answer.toReviewCut)
+        #expect(answer.faults.isEmpty && answer.dropped == 0 && answer.errors.isEmpty)
+        // GitHub having more marks the list cut, with no fault.
+        let more = try FixtureFiles.edited("poll-reviewed") { root in
+            edit(&root, list: "closed") { $0["pageInfo"] = ["hasNextPage": true] }
+        }
+        let cut = try decoded(more)
+        #expect(cut.closedCut && !cut.reviewedCut && cut.closed.count == 2 && cut.faults.isEmpty)
+    }
+
+    @Test func aReviewedPRCarriesYourVerdictAndTheCommitsSince() throws {
+        let answer = try decoded(FixtureFiles.data("poll-reviewed"))
+        let pr = try reviewed(answer.reviewed, 301)
+        #expect(pr.key.text == "owner-a/repo-d#301")
+        #expect(pr.title == "Add a retry to the upload" && pr.author == "author-b")
+        #expect(try pr.updatedAt == time("2026-12-06T08:00:00Z"))
+        #expect(pr.closure == nil && pr.closedAt == nil)
+        // Another reviewer's newer comment isn't yours.
+        let approval = YourReview(
+            verdict: .approve, at: try time("2026-12-01T10:00:00Z"), commit: oid(301, 2))
+        #expect(pr.yours == approval)
+        #expect(pr.since == .count(2))
+        // A change request, with one commit pushed after it.
+        let asked = try reviewed(answer.reviewed, 306)
+        #expect(asked.yours?.verdict == .requestChanges && asked.since == .count(1))
+    }
+
+    @Test func aCommentAfterAnApprovalKeepsTheApproval() throws {
+        let pr = try reviewed(decoded(FixtureFiles.data("poll-reviewed")).reviewed, 304)
+        // The verdict is the approval, and the time and commit are the comment's, on the head.
+        let review = YourReview(
+            verdict: .approve, at: try time("2026-12-04T15:00:00Z"), commit: oid(304, 2))
+        #expect(pr.yours == review)
+        #expect(pr.since == .none)
+    }
+
+    @Test func aCommentOnlyReviewIsCommented() throws {
+        let pr = try reviewed(decoded(FixtureFiles.data("poll-reviewed")).reviewed, 303)
+        // Another reviewer's approval doesn't make it yours.
+        let review = YourReview(
+            verdict: .comment, at: try time("2026-12-03T11:00:00Z"), commit: oid(303, 1))
+        #expect(pr.yours == review)
+        #expect(pr.since == .none)
+        // A pending review isn't submitted, so with only that there's no review of yours.
+        let pending = try FixtureFiles.edited("poll-reviewed") { root in
+            editPR(&root, list: "reviewed", number: 303) { node in
+                node["latestReviews"] = [
+                    "nodes": [
+                        [
+                            "author": ["login": "viewer-a"], "state": "PENDING",
+                            "submittedAt": NSNull(), "commit": ["oid": oid(303, 1)],
+                        ]
+                    ]
+                ]
+            }
+        }
+        let unsent = try reviewed(decoded(pending).reviewed, 303)
+        #expect(unsent.yours == nil && unsent.since == .none)
+    }
+
+    @Test func aDismissedReviewCountsAsCommented() throws {
+        let pr = try reviewed(decoded(FixtureFiles.data("poll-reviewed")).reviewed, 305)
+        let review = YourReview(
+            verdict: .comment, at: try time("2026-12-02T12:00:00Z"), commit: oid(305, 1))
+        #expect(pr.yours == review)
+        #expect(pr.since == .count(1))
+    }
+
+    @Test func aHeadWithoutYourCommitGivesUnknownCommits() throws {
+        // 302 was rewritten after your change request, so its commits don't hold yours.
+        let pr = try reviewed(decoded(FixtureFiles.data("poll-reviewed")).reviewed, 302)
+        #expect(pr.yours?.verdict == .requestChanges && pr.since == .unknown)
+        // More than 20 commits after yours, or a list Bifrost can't read, are unknown too.
+        let busy = try FixtureFiles.edited("poll-reviewed") { root in
+            editPR(&root, list: "reviewed", number: 301) { node in
+                let newer = (0..<20).map { String(repeating: "e\($0 % 10)", count: 20) }
+                node["recentCommits"] = ["nodes": newer.map { ["commit": ["oid": $0]] }]
+                node["headRefOid"] = newer.last
+            }
+            editPR(&root, list: "reviewed", number: 305) { $0["recentCommits"] = NSNull() }
+        }
+        let answer = try decoded(busy)
+        #expect(try reviewed(answer.reviewed, 301).since == .unknown)
+        #expect(try reviewed(answer.reviewed, 305).since == .unknown)
+        // A review on the head needs no list.
+        let onHead = try FixtureFiles.edited("poll-reviewed") { root in
+            editPR(&root, list: "reviewed", number: 304) { $0["recentCommits"] = NSNull() }
+        }
+        #expect(try reviewed(decoded(onHead).reviewed, 304).since == .none)
+    }
+
+    @Test func aMergedAndAClosedPRReadTheirClosure() throws {
+        let answer = try decoded(FixtureFiles.data("poll-reviewed"))
+        let merged = try reviewed(answer.closed, 307)
+        #expect(try merged.closure == .merged && merged.closedAt == time("2026-12-05T16:00:00Z"))
+        #expect(merged.yours?.verdict == .approve && merged.since == .none)
+        let closed = try reviewed(answer.closed, 308)
+        #expect(try closed.closure == .closed && closed.closedAt == time("2026-12-06T10:00:00Z"))
+        #expect(closed.yours?.verdict == .comment && closed.since == .count(1))
+        // A merge takes its time from mergedAt.
+        let later = try FixtureFiles.edited("poll-reviewed") { root in
+            editPR(&root, list: "closed", number: 307) { $0["closedAt"] = "2026-12-05T17:00:00Z" }
+        }
+        let mergedAt = try time("2026-12-05T16:00:00Z")
+        #expect(try reviewed(decoded(later).closed, 307).closedAt == mergedAt)
+        // An open PR has neither.
+        #expect(answer.reviewed.allSatisfy { $0.closure == nil && $0.closedAt == nil })
+    }
+
+    @Test func aMissingReviewedSearchIsCutAndTheRestStays() throws {
+        var missing = try #require(
+            JSONSerialization.jsonObject(with: withSearch("reviewed", nil)) as? [String: Any])
+        missing["errors"] = [["message": "Something went wrong."]]
+        let answer = try decoded(JSONSerialization.data(withJSONObject: missing))
+        #expect(answer.reviewed.isEmpty && answer.reviewedCut)
+        #expect(answer.faults == [.reviewed])
+        #expect(answer.errors == ["Something went wrong."])
+        #expect(answer.toReview.count == 1 && answer.closed.count == 2)
+        #expect(!answer.toReviewCut && !answer.mineCut && !answer.closedCut)
+        // A closed search of the wrong type reads the same way.
+        let odd = try decoded(withSearch("closed", "none"))
+        #expect(odd.closed.isEmpty && odd.closedCut && odd.faults == [.closed])
+        #expect(odd.reviewed.count == 6 && !odd.reviewedCut)
+        // The rule for To review and My PRs stays: with errors, either one missing fails.
+        var noMine = try #require(
+            JSONSerialization.jsonObject(with: withSearch("mine", nil)) as? [String: Any])
+        noMine["errors"] = [["message": "Something went wrong."]]
+        let refused = PollAnswer.decode(try JSONSerialization.data(withJSONObject: noMine))
+        #expect(refused == .failure(.refused("Something went wrong.")))
+    }
+
+    @Test func anUnreadLatestReviewsListKeepsTheVerdict() throws {
+        let data = try FixtureFiles.edited("poll-reviewed") { root in
+            editPR(&root, list: "reviewed", number: 304) { $0["latestReviews"] = NSNull() }
+            editPR(&root, list: "reviewed", number: 303) { $0["latestReviews"] = ["nodes": 5] }
+        }
+        let answer = try decoded(data)
+        #expect(answer.faults == [.latestReviews])
+        // The approval stays, from the opinions alone, and the commits since count from it.
+        let approved = try reviewed(answer.reviewed, 304)
+        let approval = YourReview(
+            verdict: .approve, at: try time("2026-12-01T08:00:00Z"), commit: oid(304, 1))
+        #expect(approved.yours == approval)
+        #expect(approved.since == .count(1))
+        // A comment-only review is only in that list, so the PR has no review of yours.
+        let commented = try reviewed(answer.reviewed, 303)
+        #expect(commented.yours == nil && commented.since == .none)
+        // An unread opinions list is logged too, and the latest review then gives the verdict.
+        let noOpinions = try FixtureFiles.edited("poll-reviewed") { root in
+            editPR(&root, list: "reviewed", number: 301) { $0["latestOpinionatedReviews"] = nil }
+        }
+        let other = try decoded(noOpinions)
+        #expect(other.faults == [.opinions])
+        #expect(try reviewed(other.reviewed, 301).yours?.verdict == .approve)
+    }
+
+    @Test func aClosedPRThatIsNeitherMergedNorClosedIsLeftOut() throws {
+        let data = try FixtureFiles.edited("poll-reviewed") { root in
+            editPR(&root, list: "closed", number: 308) { $0["state"] = "OPEN" }
+        }
+        let answer = try decoded(data)
+        #expect(answer.closed.map(\.key.number) == [307])
+        #expect(answer.faults == [.state] && answer.dropped == 1)
+        // An open PR has no closure and that's fine in the reviewed search.
+        #expect(answer.reviewed.count == 6)
+    }
+
+    // An error inside a new search goes in reviewedErrors, so the poll still treats To review
+    // and My PRs as whole and drops a request that left them.
+    @Test func anErrorOnTheReviewedSearchLeavesTheOldListsWhole() throws {
+        var root = try #require(
+            JSONSerialization.jsonObject(with: withSearch("reviewed", nil)) as? [String: Any])
+        root["errors"] = [
+            ["message": "The reviewed search timed out.", "path": ["reviewed"]],
+            ["message": "A closed PR failed.", "path": ["closed", "nodes", 1, "commits"]],
+        ]
+        let answer = try decoded(JSONSerialization.data(withJSONObject: root))
+        #expect(answer.errors.isEmpty)
+        #expect(answer.reviewedErrors == ["The reviewed search timed out.", "A closed PR failed."])
+        #expect(answer.reviewed.isEmpty && answer.reviewedCut && answer.faults == [.reviewed])
+
+        var state = ReviewsState()
+        state.turnedOnAt = try time("2026-12-01T00:00:00Z")
+        let gone = try #require(PRKey(text: "owner-a/repo-d#399"))
+        let seen = RequestMark(firstSeen: try time("2026-12-02T00:00:00Z"), baseline: true)
+        state.requests[gone] = seen
+        state.recordPoll(answer, now: try time("2026-12-07T12:00:00Z"))
+        #expect(state.requests[gone] == nil)
+        #expect(state.requests.keys.map(\.number) == [306])
+
+        // An error on an old search, with no path or with a path Bifrost can't read still counts.
+        root["errors"] = [
+            ["message": "A To review PR failed.", "path": ["toReview", "nodes", 0]],
+            ["message": "Something went wrong."],
+            ["message": "An odd path.", "path": "reviewed"],
+            ["message": "A numbered path.", "path": [0, "reviewed"]],
+        ]
+        let old = try decoded(JSONSerialization.data(withJSONObject: root))
+        #expect(
+            old.errors == [
+                "A To review PR failed.", "Something went wrong.", "An odd path.",
+                "A numbered path.",
+            ])
+        #expect(old.reviewedErrors.isEmpty)
+        var kept = ReviewsState()
+        kept.turnedOnAt = try time("2026-12-01T00:00:00Z")
+        kept.requests[gone] = seen
+        kept.recordPoll(old, now: try time("2026-12-07T12:00:00Z"))
+        #expect(kept.requests[gone] != nil)
+        // An answer refused for a missing list still names the first error, wherever it is.
+        var noMine = root
+        var body = noMine["data"] as? [String: Any] ?? [:]
+        body["mine"] = nil
+        noMine["data"] = body
+        noMine["errors"] = [["message": "The reviewed search failed.", "path": ["reviewed"]]]
+        let refused = PollAnswer.decode(try JSONSerialization.data(withJSONObject: noMine))
+        #expect(refused == .failure(.refused("The reviewed search failed.")))
+    }
+
+    @Test func theExistingFixturesGainNoFaults() throws {
+        let new: Set<WireFault> = [.reviewed, .closed, .latestReviews]
+        for name in ["poll-basic", "poll-mine-health", "poll-truncated"] {
+            let answer = try decoded(FixtureFiles.data(name))
+            #expect(answer.reviewed.isEmpty && answer.closed.isEmpty, "\(name)")
+            #expect(!answer.reviewedCut && !answer.closedCut, "\(name)")
+            #expect(!answer.faults.contains(where: new.contains), "\(name)")
+        }
+        #expect(try decoded(FixtureFiles.data("poll-mine-health")).faults.isEmpty)
     }
 }

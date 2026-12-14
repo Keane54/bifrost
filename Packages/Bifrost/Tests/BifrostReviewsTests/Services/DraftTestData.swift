@@ -197,8 +197,9 @@ final class FlowFixture {
     }
 
     // The answer of a write.
-    func answerWrite(_ write: GitHubWrite, state: String? = nil) {
-        github.answers[FakeGitHub.key(write)] = .success(DraftAnswers.written(write, state: state))
+    func answerWrite(_ write: GitHubWrite, state: String? = nil, submittedAt: String? = nil) {
+        github.answers[FakeGitHub.key(write)] = .success(
+            DraftAnswers.written(write, state: state, submittedAt: submittedAt))
     }
 
     var written: [GitHubWrite] {

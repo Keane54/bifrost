@@ -1045,6 +1045,39 @@ a test PR is fine, but a session you start by hand still gets a `bifrost-test-` 
   tab back and right-click a row: the menu should be for that row, and Cmd+click should open that
   PR.
 
+## Reviewed and Closed
+
+These use PRs you already review, so they need no new repository or PR. Each one checks what the
+tests can't: how the tabs look, and what real GitHub does.
+
+- [ ] On GitHub itself, approve one PR, request changes on another and leave a review comment on a
+  third. Within a poll or two each should show in Reviewed under its group, in the order Changes
+  requested, Commented and Approved, with "reviewed" and a short age and your verdict on the right.
+  Do the group headers with their chevrons, and the strip with "Kept until you clear them." and
+  Clear all, look right next to the rows?
+- [ ] Approve a PR from its To review row in Bifrost. Once "Approved" has shown for its 3 seconds
+  the row should go, or say You approved until the next poll if GitHub still lists the request.
+  Once it goes, the PR should already be under Approved in Reviewed.
+- [ ] Have someone ask for your review again on a PR in Reviewed. At the next poll it should leave
+  Reviewed and show in To review, and after your next review it should come back to Reviewed with
+  the new verdict. When its author pushes a commit, the row should say "1 new commit" in amber.
+- [ ] When a PR in Reviewed merges, and another closes without merging, the next poll should move
+  both to Closed, one labelled Merged and the other Closed.
+- [ ] Move the pointer onto a Reviewed row: the × should show at the end of the first line without
+  anything on the line moving, and go again when the pointer leaves. A click on it should clear
+  the row, a Cmd+click on the × of another row should clear that one too without opening GitHub,
+  and Clear in a third row's menu should clear that row.
+- [ ] Fold Approved, then click Clear all on Reviewed. The confirm should count the folded rows
+  too and say "They'll only come back if you review them again.", so cancel it there. On Closed,
+  Clear all should say "They won't come back.", and confirming it should empty the tab.
+- [ ] With Approved still folded, quit Bifrost Dev and start it again, and Approved should still
+  be folded.
+- [ ] In the Fixed layout, look at the Reviews tab bar in the right column at 100% and at 150%
+  Interface scale. As it gets tighter, "Last checked" should drop to just the time, then the time
+  should go and Refresh's tip should say it, and last the tabs should scroll sideways, with Refresh
+  staying put and the open tab scrolled into view when you switch tabs. Nothing should overlap or
+  be cut off.
+
 ## Settings and files
 
 - [ ] Make a Settings row fail to save (for example a key that clashes with another one), and

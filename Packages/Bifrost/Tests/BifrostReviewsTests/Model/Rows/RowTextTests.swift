@@ -82,6 +82,27 @@ struct RowTextTests {
         #expect(text(.teamRequest) == "Team request")
     }
 
+    // A kept reviewed PR says when you reviewed it with the age of To review and shows your
+    // verdict as To review does, and a Closed row's label is Merged in the accent or Closed in
+    // dim, with no tip. A count of zero makes no commits note, the same as none.
+    @Test func theTextsOfTheReviewedAndClosedRows() {
+        #expect(RowText.reviewedAge(R.at(-60 * 48), now: R.now) == "reviewed 2d ago")
+        #expect(RowText.reviewedAge(R.at(-0.5), now: R.now) == "reviewed just now")
+        let verdicts: [(ReviewVerdict, ToReviewState)] = [
+            (.approve, .youApproved), (.requestChanges, .youRequestedChanges),
+            (.comment, .youCommented),
+        ]
+        for (verdict, state) in verdicts {
+            let shown = label(
+                RowText.toReview(state, now: R.now), verdict.tone, RowText.tip(state))
+            #expect(RowText.verdict(verdict, now: R.now) == shown, "\(verdict)")
+        }
+        #expect(RowText.closure(.merged) == label("Merged", .accent))
+        #expect(RowText.closure(.closed) == label("Closed", .dim))
+        #expect(RowText.since(.count(0)) == nil)
+        #expect(RowText.since(.none) == nil)
+    }
+
     @Test func aRowWithNoResultShowsTheAuthorTheSizeAndTheAge() throws {
         let plain = try row(
             R.pull("owner-a/repo-a#1", title: "Fix the cache", requestedAt: R.at(-150)))

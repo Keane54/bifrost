@@ -140,10 +140,16 @@ struct FindingsFlowTests {
     // diff give a review text. A Comment with nothing ticked and no summary sends nothing.
     @Test func commentAndRequestChangesPostTheTickedFindings() async throws {
         let (f, flow) = try await opened()
+        let request = try Rows.pull(f.pr.text)
+        f.writes.requested = { _ in request }
+        var confirmed: [ConfirmedReview] = []
+        f.writes.confirmedReview = { _, review in confirmed.append(review) }
         let comment = try review(f, .comment, flow.post)
-        f.answerWrite(comment, state: "COMMENTED")
+        f.answerWrite(comment, state: "COMMENTED", submittedAt: "2026-12-14T10:00:05Z")
         try await flow.send(.comment, click: UserClick())
         #expect(f.written == [comment])
+        // GitHub's time for the review goes with it to its Reviewed mark.
+        #expect(confirmed.map(\.at) == [Date(timeIntervalSince1970: 1_797_242_405)])
         #expect(flow.ticked == [0, 1, 2] && !flow.post.body.isEmpty)
         #expect(await refusal { () async throws(FindingsRefusal) in
             try await flow.send(.requestChanges, click: UserClick())
@@ -451,21 +457,30 @@ struct FindingsFlowTests {
 
     // A Comment that GitHub saved without telling us is never sent again. No poll can show a
     // comment, so the poll after it checks your own reviews, finds it on the head, and from then
-    // on the row says You commented and the form sends nothing more for that head.
+    // on the row says You commented and the form sends nothing more for that head. The comment's
+    // mark goes out with the To review PR from the start of the send, though that poll has
+    // dropped the request.
     @Test func anUnsureCommentThatGitHubSavedIsNeverSentAgain() async throws {
         let (f, flow) = try await opened()
+        let started = try Rows.pull(f.pr.text)
+        var listed: PullRequest? = started
+        f.writes.requested = { _ in listed }
+        var sent: [PullRequest] = []
+        f.writes.confirmedReview = { pr, _ in sent.append(pr) }
         let comment = try review(f, .comment, flow.post)
         f.github.answers[FakeGitHub.key(comment)] = .failure(.unknownOutcome("HTTP 502"))
         #expect(await refusal { () async throws(FindingsRefusal) in
             try await flow.send(.comment, click: UserClick())
         } == .unknown)
         #expect(flow.waitsForPoll && !flow.commentFound)
+        listed = nil
         f.github.answers[DraftQueries.ownReviewsName] = .success(
             DraftAnswers.ownReviews([
                 DraftAnswers.Opinion(state: "COMMENTED", commit: f.head, at: Rows.now)
             ]))
         await f.pollAnswered()
         #expect(!flow.waitsForPoll && flow.commentFound)
+        #expect(sent == [started])
         #expect(f.reads.filter { $0 == DraftQueries.ownReviewsName }.count == 1)
         f.answerWrite(comment, state: "COMMENTED")
         flow.summary = "Please fix the loop first."

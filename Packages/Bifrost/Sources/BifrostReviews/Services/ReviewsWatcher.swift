@@ -28,6 +28,13 @@
 // - The watcher counts the polls that start and keeps the number of the poll of the last good
 //   answer (polls). A review write that may have gone waits for a good answer of a poll that
 //   started after its result (ReviewWrites.waitsForPoll).
+// - The Reviewed and Closed rows come from the PRs the state keeps until you clear them
+//   (ReviewedMarks.swift), which each good poll brings up to date in the same update as its
+//   requests. A PR with a To review row shows only there, so a re-request moves it back. A review
+//   you give in Bifrost makes its mark as soon as GitHub confirms it, or a check finds an unsure
+//   Comment (noteReview). The mark takes the PR from the start of the write, so it's made even
+//   when a poll has already dropped the request, and the PR lands in Reviewed when its To review
+//   row goes while GitHub's search still lags. Neither tab ever lights the attention dot.
 import BifrostFoundation
 import BifrostSessions
 import Foundation
@@ -68,6 +75,9 @@ package final class ReviewsWatcher {
     package private(set) var answer: PollAnswer?
     package private(set) var toReview: [ReviewRow] = []
     package private(set) var mine: [ReviewRow] = []
+    // The PRs you've reviewed that are still open, and the ones that merged or closed since.
+    package private(set) var reviewed: [ReviewRow] = []
+    package private(set) var closed: [ReviewRow] = []
     // The reason of the last poll, when it failed. This is the gh line of the panel.
     package private(set) var problem: GitHubError?
     // The time of the last good poll.
@@ -97,7 +107,7 @@ package final class ReviewsWatcher {
 
     // True when a row flashes or needs the user: a new request whose CI does not fail
     // (ReviewRow.flash), a draft to check, or a question of Claude or work that waits for the
-    // user on a PR of the user.
+    // user on a PR of the user. Reviewed and Closed stay quiet, so they never count.
     package var attention: Bool {
         toReview.contains { $0.flash || $0.state == .toReview(.draftReady) }
             || mine.contains {
@@ -229,6 +239,8 @@ package final class ReviewsWatcher {
         answer = nil
         toReview = []
         mine = []
+        reviewed = []
+        closed = []
         problem = nil
         lastPoll = nil
         health.record(.stopped(.reviews))
@@ -309,18 +321,22 @@ package final class ReviewsWatcher {
         }
     }
 
-    // A good answer. The marks go into the state first, in one update, and the update runs only
-    // when the state changes. Then the rows are built, so the first poll shows no flash and the
-    // requests that arrived with this poll are known.
+    // A good answer. The marks go into the state first, the requests and the reviewed PRs in one
+    // update, and the update runs only when the state changes. Then the rows are built, so the
+    // first poll shows no flash and the requests that arrived with this poll are known.
     private func accept(_ fresh: PollAnswer) {
         guard let store else { return }
         let time = now()
         // The check runs on a copy, so the store writes only when the poll changes the state.
         var probe = store.state
         probe.recordPoll(fresh, now: time)
+        probe.recordReviewed(fresh, now: time)
         var arrived: Set<PRKey> = []
         if probe != store.state {
-            store.change { arrived = $0.recordPoll(fresh, now: time) }
+            store.change { state in
+                arrived = state.recordPoll(fresh, now: time)
+                state.recordReviewed(fresh, now: time)
+            }
         }
         answer = fresh
         problem = nil
@@ -384,8 +400,9 @@ package final class ReviewsWatcher {
         rebuild()
     }
 
-    // Build both tabs again from the last good answer, the state and the settings, and plan the
-    // wake at the end of the first pause. A held row stays.
+    // Build the tabs again from the last good answer, the state and the settings, and plan the
+    // wake at the end of the first pause. A held row stays. Reviewed and Closed come after To
+    // review, as a PR with a To review row, held or not, shows only there.
     private func rebuild() {
         guard let store, let answer else { return }
         let time = now()
@@ -398,6 +415,11 @@ package final class ReviewsWatcher {
         if rows != toReview { toReview = rows }
         let own = ReviewRows.mine(answer, store.state, config, clones: clones, now: time)
         if own != mine { mine = own }
+        let requested = Set(toReview.map(\.id))
+        let open = ReviewRows.reviewed(store.state, config, excluding: requested, now: time)
+        if open != reviewed { reviewed = open }
+        let ended = ReviewRows.closed(store.state, config, excluding: requested, now: time)
+        if ended != closed { closed = ended }
         planPauseEnd(store.state, now: time)
     }
 
@@ -439,6 +461,30 @@ package final class ReviewsWatcher {
         else { return }
         let time = now()
         edit { $0.hide(request, now: time) }
+    }
+
+    // Clear the Reviewed and Closed rows of these PRs from Bifrost. Nothing changes on GitHub, and
+    // a PR comes back only when you review it again. Only a key with one of those rows now counts,
+    // so a clear never reaches a PR that moved back to To review or that a poll hasn't shown.
+    package func clear(_ keys: [PRKey]) {
+        let shown = Set((reviewed + closed).map(\.id))
+        let cleared = keys.filter(shown.contains)
+        guard !cleared.isEmpty else { return }
+        let time = now()
+        edit { $0.clearReviewed(cleared, now: time) }
+    }
+
+    // A review you gave in Bifrost that GitHub confirmed (ReviewWrites.confirmedReview), with the
+    // To review PR as it was when the write started. The PR gets its mark at once, as GitHub's
+    // reviewed search can take a while to list it, whether or not a poll has dropped the request
+    // since. Only the state changes: a confirmed write keeps its held To review row until the hold
+    // ends or a poll comes, and the check of an unsure Comment builds the rows itself. A build
+    // now would read the answer from before the write, and a head there that differs from the
+    // reviewed one would end that row's You approved.
+    package func noteReview(_ request: PullRequest, _ review: ConfirmedReview) {
+        guard let store else { return }
+        let time = now()
+        store.change { $0.noteReview(request, review, now: time) }
     }
 
     // Change the state at once, then build the rows again. The store saves the change.

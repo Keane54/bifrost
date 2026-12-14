@@ -48,6 +48,10 @@ public struct UIState: Sendable, Equatable {
     // the user's own fold is kept here, not the fold a narrow window makes by itself.
     package var layoutMode: LayoutMode = .panels
     package var fixedRightFolded = false
+    // The groups of the Reviews panel's Reviewed tab that the user folded, by the names that
+    // BifrostReviews gives them ("requestChanges", "comment", "approve"). This file only keeps
+    // the names, and the Reviews part of the app drops one it doesn't know.
+    package var reviewsFolded: Set<String> = []
     // The top-level fields of the file that this app does not know. A save writes them again.
     package var unknown = UnknownFields()
 
@@ -84,7 +88,7 @@ public struct UIState: Sendable, Equatable {
 extension UIState: Codable {
     private enum Key: String, CodingKey {
         case version, current, layouts, overviews, history, performance, layoutMode
-        case fixedRightFolded
+        case fixedRightFolded, reviewsFolded
     }
 
     // The decode refuses a value that is not an object, and the store then uses the empty state.
@@ -97,6 +101,8 @@ extension UIState: Codable {
     //   goes, also in the other form of an accented letter.
     // - An overviews value that is not an object gives no Overview configs. A key that is not
     //   the panel ID of an Overview goes alone. Each config stays as it is, also null.
+    // - A reviewsFolded value that is not a list gives no folded groups, and an item that is not
+    //   a string goes alone.
     // The history and the performance value stay as they are, also null. A missing raw value
     // stays nil. A raw or an unknown value with no JSON form throws NoJSONForm, also in a file
     // of another version, so the store keeps a copy of the file.
@@ -134,6 +140,8 @@ extension UIState: Codable {
         // A missing or bad value gives the default, so a typo in the file only costs the mode.
         layoutMode = (try? container.decode(LayoutMode.self, forKey: .layoutMode)) ?? .panels
         fixedRightFolded = (try? container.decode(Bool.self, forKey: .fixedRightFolded)) == true
+        let folded = try? container.decode([Lenient<String>].self, forKey: .reviewsFolded)
+        reviewsFolded = Set((folded ?? []).compactMap(\.decoded))
     }
 
     // The version 1, the current layout (null for none), the layouts, then the unknown fields. A
@@ -156,6 +164,10 @@ extension UIState: Codable {
         // The defaults have no key, so someone who never tries Fixed keeps the file they had.
         if layoutMode != .panels { try container.encode(layoutMode, forKey: .layoutMode) }
         if fixedRightFolded { try container.encode(true, forKey: .fixedRightFolded) }
+        // Sorted, so the same folds always give the same file, and no key while nothing's folded.
+        if !reviewsFolded.isEmpty {
+            try container.encode(reviewsFolded.sorted(), forKey: .reviewsFolded)
+        }
         try unknown.encode(to: encoder)
     }
 }
