@@ -365,10 +365,10 @@ stops any other code from building its own.</p>
   <tr><th>Never</th><th>What stops it</th></tr>
   <tr><td>Change GitHub from a read</td><td>A read is a <code>GitHubQuery</code>; <code>GHRunner</code> refuses one
   whose text holds the word <code>mutation</code> before <code>gh</code> starts</td></tr>
-  <tr><td>Merge, dismiss, close, reopen or edit a PR, or edit or delete anyone's comment</td><td>No case of the
+  <tr><td>Dismiss, close, reopen or edit a PR, or edit or delete anyone's comment</td><td>No case of the
   closed <code>GitHubWrite</code> enum does any of these; the only edits touch Claude's own pending draft</td></tr>
-  <tr><td>Approve or submit by itself</td><td>Those writes need a <code>UserClick</code>, which only the buttons of
-  the Reviews panels can make</td></tr>
+  <tr><td>Approve, merge or submit by itself</td><td>Those writes need a <code>UserClick</code>, which only the
+  buttons of the Reviews panels can make, and a merge asks in a dialog first</td></tr>
   <tr><td>Force-push, push to a fork, or sign a commit</td><td><code>GitCommand</code> has one push form, with no
   force; the push target is checked with local git first; a signed fix goes only through GitHub's
   <code>createCommitOnBranch</code></td></tr>

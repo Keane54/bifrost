@@ -589,6 +589,38 @@ struct ProposalApplyTests {
         await f.end()
     }
 
+    // The Merge button sends nothing while Bifrost works on the PR (isBusy): an Apply or an own
+    // request that runs, a round or a queued round, and writes that wait in an outbox, an Apply's
+    // or an own request's. A round's job after its round cleared counts too
+    // (applyWaitsWhileARoundRuns).
+    @Test func theMergeButtonWaitsForBifrostsOwnWork() async throws {
+        let f = try await ApplyFixture()
+        let pr = f.pr
+        #expect(!f.rounds.isBusy(pr))
+        f.rounds.ownRuns[pr] = Task {}
+        #expect(f.rounds.isBusy(pr))
+        f.rounds.ownRuns[pr] = nil
+        f.rounds.applies[pr] = Task { [:] }
+        #expect(f.rounds.isBusy(pr))
+        f.rounds.applies[pr] = nil
+        #expect(!f.rounds.isBusy(pr))
+        let head = f.repo.head
+        await f.store.update { state in
+            state.queue = [QueueEntry(pr: pr, kind: .conflict, at: Rows.now)]
+        }
+        #expect(f.rounds.isBusy(pr))
+        await f.store.update { state in
+            state.queue = []
+            state.prs[pr, default: PRState()].outbox = Outbox(
+                headSHA: head, mergeBase: head, startedAt: Rows.at(-10), seen: [:],
+                posts: [Posts.rerequest()], applying: true)
+        }
+        #expect(f.rounds.isBusy(pr))
+        await f.store.update { state in state.prs[pr]?.outbox = nil }
+        #expect(!f.rounds.isBusy(pr))
+        await f.end()
+    }
+
     // A second Apply, or Apply all, while one runs on the PR sends nothing, and no round of the PR
     // can start until the first one ends.
     @Test func aSecondApplyWhileOneRunsSendsNothing() async throws {
@@ -654,7 +686,7 @@ struct ProposalApplyTests {
         rounds.ended = { [weak rounds] in
             window.record([
                 store.state.prs[pr]?.round == nil, rounds?.queue.runningJob(of: pr) != nil,
-                rounds?.mayApply(pr, items: [item]) == true,
+                rounds?.mayApply(pr, items: [item]) == true, rounds?.isBusy(pr) == true,
             ])
         }
         rounds.start()
@@ -664,7 +696,8 @@ struct ProposalApplyTests {
         #expect(f.written.isEmpty)
         gate.openAll()
         await ended(job)
-        #expect(window.values == [[true, true, false]])
+        // The Merge button waits there too.
+        #expect(window.values == [[true, true, false, true]])
         #expect(f.written.first == .replyToThread(thread: other, body: "No change needed."))
         let writes = f.written.count
         #expect(try await f.apply(["PRRT_1"]) == [item: .done(pushed: held.commit)])

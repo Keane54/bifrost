@@ -483,7 +483,8 @@ package enum TestPortMessage {
 
     // The Reviews panel: each row of To review, then of My PRs, with its PR key, its tab, its
     // flash, whether it is paused, the text at the right of line 2 ("" for a new request, which
-    // shows its buttons) and, while a round of the PR runs, the step of the round; the consent of
+    // shows its buttons, and "merge" for a row that shows the Merge button in its place) and,
+    // while a round of the PR runs, the step of the round; the consent of
     // the automatic rounds (null while no store is open); and the problem line (the message of a
     // refused store or of the last failed poll), or null.
     package static func reviews(
@@ -495,7 +496,7 @@ package enum TestPortMessage {
                 "pr": .string(row.id.text),
                 "tab": .string(row.tab == .toReview ? "toReview" : "mine"),
                 "flash": .bool(row.flash), "paused": .bool(paused),
-                "state": .string(row.status.text),
+                "state": .string(Self.state(row)),
             ]
             if let step = round(row.id) { fields["round"] = .string(step.rawValue) }
             return .object(fields)
@@ -508,6 +509,12 @@ package enum TestPortMessage {
             "rows": .array(rows), "autoFixConsent": consent.map(JSONValue.bool) ?? .null,
             "problem": problem.map(JSONValue.string) ?? .null,
         ]
+    }
+
+    // The text at the right of line 2 of a row, or "merge" for the Merge button in its place.
+    private static func state(_ row: ReviewRow) -> String {
+        if case .mine(_, .readyToMerge) = row.state { return "merge" }
+        return row.status.text
     }
 
     // The ID and the name of each row, in the order of the list.

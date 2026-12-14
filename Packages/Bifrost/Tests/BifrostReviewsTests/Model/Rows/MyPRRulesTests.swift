@@ -743,6 +743,107 @@ struct MyPRRulesTests {
             posts: [OutboxPost(id: "rerequest", state: .todo, write: .rerequest(logins: nil))])
         #expect(try !row(pr, state).resolvable)
     }
+
+    // The Merge button takes the place of Waiting only when GitHub says the PR can merge now
+    // (CLEAN) and it isn't a draft. It merges with the viewer's default method and offers every
+    // method the repository allows. Each status short of CLEAN, a draft, and a PR whose status or
+    // merge settings the poll didn't give, stays Waiting.
+    @Test func theMergeButtonShowsOnlyWhenGitHubSaysThePRCanMergeNow() throws {
+        let shown = try row(ready())
+        let offer = MergeOffer(
+            head: try R.commit("a"), base: "main", method: .squash, methods: [.merge, .squash])
+        #expect(shown.mineState?.claude == .readyToMerge(offer))
+        // The button shows in the place of the text, and the row doesn't need the user.
+        #expect(shown.status.text.isEmpty && shown.status.tip == nil)
+        #expect(shown.mineState?.claude.needsTheUser == false)
+        #expect(try claudeState(ready(draft: true)) == .waiting)
+        let short: [MergeStatus] = [
+            .behind, .blocked, .unstable, .dirty, .unknown, .hasHooks, .draft,
+        ]
+        for status in short {
+            #expect(try claudeState(ready(status: status)) == .waiting, "\(status)")
+        }
+        #expect(try claudeState(ready(status: nil)) == .waiting)
+        #expect(try claudeState(ready(settings: nil)) == .waiting)
+        let none = MergeSettings(allowed: [], viewerDefault: .squash)
+        #expect(try claudeState(ready(settings: none)) == .waiting)
+    }
+
+    // Every other Claude state wins over the Merge button, in the order of the rules: a round, the
+    // queue, the questions, the work that waits for the user, the failed round, the re-run, the
+    // fork and the conflicts. Writes of Bifrost's own that run or wait with no round (an outbox,
+    // an Apply's or an own request's) hide it too, as the row is Waiting then. The test removes
+    // the first state that holds, one at a time.
+    @Test func eachOtherStateWinsOverTheMergeButton() throws {
+        let head = try R.commit("a")
+        var state = R.turnedOn()
+        state.ciConsent = true
+        var config = ReviewsConfig()
+        config.fixCI = true
+        var prState = PRState()
+        prState.questions[try R.node("PRRT_1")] = Question(
+            text: "Which name?", place: "src/a.swift line 4", at: R.at(-5), seenUntil: R.at(-5))
+        prState.ci = CIMark(
+            chain: [head], retries: 1, retrying: head,
+            question: CIQuestion(
+                text: "Is it flaky?", head: head, jobs: ["test"], at: R.at(-5), byClaude: true))
+        prState.waiting = WaitsForYou(reason: "Your change is still here.")
+        prState.lastError = "The push failed."
+        prState.round = ActiveRound(
+            phase: .running, startedAt: R.at(-1), at: R.at(-1), kind: .request,
+            items: [try R.node("PRRT_3"): R.at(-9)])
+        state.prs[try key()] = prState
+        state.queue = [QueueEntry(pr: try key(), kind: .request, at: R.at(-1))]
+        var fork = true
+        var mergeable = Mergeable.conflicting
+        func shown() throws -> ClaudeState? {
+            let pr = try ready(ci: .running, fork: fork, mergeable: mergeable)
+            return try row(pr, state, config).mineState?.claude
+        }
+        #expect(try shown() == .fixing(1))
+        state.prs[try key()]?.round = nil
+        #expect(try shown() == .queued)
+        state.queue = []
+        let failed = "The push failed."
+        #expect(try shown() == .proposals(proposals: 0, questions: 2, reason: failed))
+        state.prs[try key()]?.questions = [:]
+        state.prs[try key()]?.ci?.question = nil
+        #expect(try shown() == .waitsForYou("Your change is still here."))
+        state.prs[try key()]?.waiting = nil
+        #expect(try shown() == .error(failed))
+        state.prs[try key()]?.lastError = nil
+        #expect(try shown() == .retryingCI)
+        state.prs[try key()]?.ci?.retrying = nil
+        #expect(try shown() == .fork)
+        fork = false
+        #expect(try shown() == .conflicts(nil))
+        mergeable = .mergeable
+        let outbox = Outbox(
+            headSHA: head, mergeBase: head, startedAt: R.at(-10), seen: [:],
+            posts: [OutboxPost(id: "rerequest", state: .todo, write: .rerequest(logins: nil))])
+        for applying in [false, true] {
+            var kept = outbox
+            kept.applying = applying
+            state.prs[try key()]?.outbox = kept
+            #expect(try shown() == .waiting, "\(applying)")
+        }
+        state.prs[try key()]?.outbox = nil
+        let offer = MergeOffer(
+            head: head, base: "main", method: .squash, methods: [.merge, .squash])
+        #expect(try shown() == .readyToMerge(offer))
+    }
+}
+
+// A PR of the user that GitHub can merge now, in a repository that allows a merge commit and a
+// squash, where the viewer's default is a squash. Each argument takes one of them away.
+private func ready(
+    status: MergeStatus? = .clean,
+    settings: MergeSettings? = MergeSettings(allowed: [.merge, .squash], viewerDefault: .squash),
+    draft: Bool = false, ci: CIState? = nil, fork: Bool = false, mergeable: Mergeable = .mergeable
+) throws -> PullRequest {
+    try R.pull(
+        "owner-a/repo-a#1", ci: ci, fork: fork, mergeable: mergeable, base: R.base, draft: draft,
+        mergeStatus: status, mergeSettings: settings)
 }
 
 private func key() throws -> PRKey {

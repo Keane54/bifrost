@@ -1,1 +1,1 @@
-let merge = "merge\u{50}ullRequest"
+let autoMerge = "enable\u{50}ullRequestAutoMerge"

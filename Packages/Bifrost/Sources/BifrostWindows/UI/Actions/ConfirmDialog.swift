@@ -80,9 +80,12 @@ struct ConfirmDialogView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: style.points(12)) {
             DialogTitle(text: model.text.title, style: style)
-            Text(model.text.body)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            // A question that says it all in the title, such as the Merge button's, has no body.
+            if !model.text.body.isEmpty {
+                Text(model.text.body)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: style.points(8)) {
                 if model.showsOpenFolder {
                     Button("Open worktree") { model.openFolder() }

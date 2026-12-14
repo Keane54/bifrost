@@ -335,7 +335,10 @@ enum MyPRRules {
     // 7. The PR comes from a fork.
     // 8. GitHub says that the PR has conflicts. The row gives the reason of the failed attempt
     //    only when that attempt was on this head and this base.
-    // 9. Else Claude waits.
+    // 9. GitHub says that the PR can merge now and no writes of Bifrost's own wait or run in an
+    //    outbox (a round's, an Apply's or an own request's): the row offers the Merge button
+    //    (MergeRule).
+    // 10. Else Claude waits.
     static func claude(
         _ pr: PullRequest, _ prState: PRState, queue: [QueueEntry],
         clones: CloneStates = CloneStates(), asks: (proposals: Int, questions: Int)
@@ -369,6 +372,7 @@ enum MyPRRules {
         if CIRule.isRetrying(pr, prState.ci) { return .retryingCI }
         if pr.isCrossRepository { return .fork }
         if pr.mergeable == .conflicting { return .conflicts(conflictFailure(pr, prState.conflict)) }
+        if prState.outbox == nil, let offer = MergeRule.offer(pr) { return .readyToMerge(offer) }
         return .waiting
     }
 

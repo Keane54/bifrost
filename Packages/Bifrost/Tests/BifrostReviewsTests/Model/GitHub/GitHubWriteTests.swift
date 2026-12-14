@@ -10,18 +10,21 @@ import Testing
 
 private let head = "f7698d38614ba22b41f996fab73124361d2fe389"
 
-// The 12 mutations that Bifrost may send.
+// The 13 mutations that Bifrost may send. Only the Merge button's write, with the click of the
+// user, merges.
 private let allowed: Set<String> = [
     "addPullRequestReviewThread", "updatePullRequestReview", "addPullRequestReviewThreadReply",
     "resolveReviewThread", "addComment", "requestReviews", "createCommitOnBranch",
     "addPullRequestReview", "submitPullRequestReview", "updatePullRequestReviewComment",
-    "deletePullRequestReviewComment", "deletePullRequestReview",
+    "deletePullRequestReviewComment", "deletePullRequestReview", "mergePullRequest",
 ]
 
-// The mutations that Bifrost never sends: they merge, dismiss, unresolve, close, reopen or edit a
-// PR, a ref or the comment of another person.
+// The mutations that Bifrost never sends: they merge in another way (auto-merge, the merge queue,
+// a branch merge or a revert), dismiss, unresolve, close, reopen or edit a PR, a ref or the
+// comment of another person.
 private let never: Set<String> = [
-    "mergePullRequest", "dismissPullRequestReview", "enablePullRequestAutoMerge",
+    "dismissPullRequestReview", "enablePullRequestAutoMerge", "enqueuePullRequest", "mergeBranch",
+    "revertPullRequest",
     "unresolveReviewThread", "deleteIssueComment", "updateIssueComment", "minimizeComment",
     "closePullRequest", "reopenPullRequest", "updatePullRequest", "updatePullRequestBranch",
     "convertPullRequestToDraft", "markPullRequestReadyForReview", "requestReviewsByLogin",
@@ -83,6 +86,7 @@ private func samples() throws -> [GitHubWrite] {
             pr: try node("PR_1"), commit: try commit(), event: .requestChanges, body: "Summary.",
             threads: [], click: click),
         .rerunFailedJobs(try repo(), try #require(RunID(55)), consent: try consent()),
+        .mergePR(pr: try node("PR_1"), head: try commit(), method: .squash, click: click),
     ]
 }
 
@@ -106,6 +110,7 @@ private func caseName(_ write: GitHubWrite) -> String {
     case .submitDraft: "submitDraft"
     case .reviewCommit: "reviewCommit"
     case .rerunFailedJobs: "rerunFailedJobs"
+    case .mergePR: "mergePR"
     }
 }
 
@@ -133,7 +138,7 @@ private func names(_ text: String) -> [String] {
 struct GitHubWriteTests {
     @Test func eachWriteNamesOnlyItsOwnMutation() throws {
         let writes = try samples()
-        #expect(Set(writes.map(caseName)).count == 16)
+        #expect(Set(writes.map(caseName)).count == 17)
         for write in writes {
             guard let mutation = write.mutation else {
                 #expect(["createPendingReview", "rerunFailedJobs"].contains(caseName(write)))
@@ -167,13 +172,38 @@ struct GitHubWriteTests {
         #expect(write.input == Data("{}".utf8))
     }
 
-    @Test func noWriteMergesDismissesUnresolvesOrCloses() throws {
+    // Only the merge of the Merge button merges, and no write dismisses, unresolves or closes.
+    @Test func onlyTheMergeWriteMergesAndNoneDismissesUnresolvesOrCloses() throws {
         for write in try samples() {
             let text = write.arguments.joined(separator: " ")
                 + String(decoding: write.input, as: UTF8.self)
             let found = Set(names(text)).intersection(never.union(["DISMISS", "merge", "force"]))
             #expect(found.isEmpty, "\(caseName(write)): \(found)")
+            let merges = names(text).contains("mergePullRequest")
+            #expect(merges == (caseName(write) == "mergePR"), "\(caseName(write))")
         }
+    }
+
+    // The merge sends the method the user chose and the head the row showed, which GitHub must
+    // still have, so a PR that moved isn't merged. It leaves the headline and the body to GitHub's
+    // default message, and asks for nothing that deletes the branch.
+    @Test func theMergeExpectsTheHeadAndKeepsGitHubsMessage() throws {
+        for method in MergeMethod.allCases {
+            let write = GitHubWrite.mergePR(
+                pr: try node("PR_1"), head: try commit(), method: method, click: UserClick())
+            #expect(write.mutation == "mergePullRequest")
+            #expect(write.arguments == ["api", "graphql", "--input", "-"])
+            #expect(
+                try variables(write)
+                    == ["pr": "PR_1", "head": .string(head), "method": .string(method.rawValue)])
+            let text = try query(write)
+            #expect(text.contains("pullRequestId: $pr") && text.contains("expectedHeadOid: $head"))
+            #expect(text.contains("mergeMethod: $method"))
+            let words = Set(names(text))
+            #expect(words.isDisjoint(with: ["commitHeadline", "commitBody", "deleteRef"]))
+            #expect(!words.contains(method.rawValue))
+        }
+        #expect(MergeMethod.allCases.map(\.rawValue) == ["MERGE", "SQUASH", "REBASE"])
     }
 
     @Test func thePendingReviewIsCreatedWithPostAndNoEvent() throws {

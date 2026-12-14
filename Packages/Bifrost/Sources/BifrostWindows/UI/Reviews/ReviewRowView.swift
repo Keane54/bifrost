@@ -16,9 +16,10 @@
 //   runs (ReviewRowActions), so nothing to its left moves (user decision, 2026-11-25).
 // - Line 2 of My PRs: the review status with its square, the reviewers in the colours of their
 //   opinions, the notes (later Copilot comments, older comments), then at the right the Claude
-//   state with its tip and the row's buttons (ReviewsMenu.buttons). A row that needs you has the
-//   red box of the Overview before its text, and the Review button of a row where proposals wait
-//   is green, as it's the next step there.
+//   state with its tip and the row's buttons (ReviewsMenu.buttons). A row that GitHub says can
+//   merge now shows the Merge button in place of the Claude state (MergeButton). A row that needs
+//   you has the red box of the Overview before its text, and the Review button of a row where
+//   proposals wait is green, as it's the next step there.
 // - The left part of line 2 shrinks first, so the text at the right always shows.
 // - A new request flashes while the Row flash setting is on: a red layer behind the row whose
 //   opacity goes from 1 to 0.25 and back in 1 s, as the brackets of the red box of the Overview.
@@ -159,7 +160,10 @@ struct ReviewRowView: View {
                     .frame(width: style.points(10), height: style.points(10))
                     .accessibilityHidden(true)
                 }
-                label(row.status)
+                if !row.status.text.isEmpty { label(row.status) }
+                if case .mine(_, .readyToMerge(let offer)) = row.state {
+                    MergeButton(model: model, pr: row.id, offer: offer, style: style)
+                }
                 ForEach(ReviewsMenu.buttons(row), id: \.self) { item in
                     Button(ReviewsMenu.buttonLabel(item, row)) {
                         model.choose(item, for: row.id)
@@ -213,6 +217,41 @@ struct ReviewRowView: View {
         return text
     }
 
+}
+
+// The Merge button of a My PRs row (docs/behaviour/reviews.md, "Merging"): Merge in soft green
+// and, when the repository allows more than one method, a small arrow beside it that opens the
+// menu of the methods below it. Each makes the click of the user in its action, and both are off
+// while a merge of the PR runs or waits for the poll that shows it.
+private struct MergeButton: View {
+    let model: ReviewsPanelModel
+    let pr: PRKey
+    let offer: MergeOffer
+    let style: PanelStyle
+    @State private var anchor = AnchorBox()
+
+    var body: some View {
+        HStack(spacing: style.points(2)) {
+            Button(MergeTexts.button) { model.merge(pr, click: UserClick()) }
+                .buttonStyle(RowButtonStyle(tone: .tinted(.green), style: style))
+                .focusable(false)
+            if offer.hasChoice {
+                Button(action: showMenu) {
+                    ButtonIcon(icon: .chevronDown, size: style.points(10))
+                }
+                .buttonStyle(RowButtonStyle(tone: .tinted(.green), style: style))
+                .focusable(false)
+                .background(ButtonAnchor(box: anchor))
+            }
+        }
+        .disabled(!model.canMerge(pr))
+    }
+
+    private func showMenu() {
+        guard let view = anchor.view, let window = view.window else { return }
+        let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
+        model.showMergeMenu(pr, below: rect, in: window)
+    }
 }
 
 // The place of the state text and the buttons of a To review row (user decision, 2026-11-25). While

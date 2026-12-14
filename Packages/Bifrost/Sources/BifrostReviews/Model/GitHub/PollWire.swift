@@ -257,6 +257,22 @@ struct PullRequestWire: Decodable {
         var name: String?
         var owner: Owner?
     }
+    // The merge settings of the base repository for the Merge button (only a PR of the user reads
+    // them). A field of the wrong type reads as missing.
+    struct MergeSettingsWire: Decodable {
+        var viewerDefaultMergeMethod: String?
+        var squashMergeAllowed: Bool?
+        var mergeCommitAllowed: Bool?
+        var rebaseMergeAllowed: Bool?
+
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: AnyKey.self)
+            viewerDefaultMergeMethod = fields.lenient("viewerDefaultMergeMethod")
+            squashMergeAllowed = fields.lenient("squashMergeAllowed")
+            mergeCommitAllowed = fields.lenient("mergeCommitAllowed")
+            rebaseMergeAllowed = fields.lenient("rebaseMergeAllowed")
+        }
+    }
     struct Commits: Decodable {
         struct Node: Decodable { var commit: HeadCommitWire? }
         var nodes: [Lenient<Node>]?
@@ -285,6 +301,8 @@ struct PullRequestWire: Decodable {
     var baseRefOid: String?
     var isCrossRepository: Bool?
     var mergeable: String?
+    var mergeStateStatus: String?
+    var baseRepository: MergeSettingsWire?
 
     // A field of the wrong type reads as missing, so the PR stays with that field empty.
     init(from decoder: any Decoder) throws {
@@ -313,6 +331,8 @@ struct PullRequestWire: Decodable {
         baseRefOid = fields.lenient("baseRefOid")
         isCrossRepository = fields.lenient("isCrossRepository")
         mergeable = fields.lenient("mergeable")
+        mergeStateStatus = fields.lenient("mergeStateStatus")
+        baseRepository = fields.lenient("baseRepository")
     }
 }
 
@@ -362,15 +382,19 @@ extension PullRequestWire {
         let opinions = latestOpinionatedReviews?.nodes ?? []
         let headSHA = headRefOid ?? ""
         let headChecks = self.headChecks(&faults)
+        // A PR of the user with no draft flag reads as a draft, so it never shows the Merge button.
+        // A To review PR doesn't use the flag.
+        if mine && isDraft == nil { faults.add(.isDraft) }
         if mine {
             if baseRefOid == nil { faults.add(.baseRefOid) }
             if headRefName == nil { faults.add(.headRefName) }
             if baseRefName == nil { faults.add(.baseRefName) }
         }
+        let merge = mine ? mergeButton(&faults) : nil
 
         return PullRequest(
             key: key, title: title ?? "", author: author?.login ?? "ghost",
-            isDraft: isDraft ?? false, additions: additions ?? 0, deletions: deletions ?? 0,
+            isDraft: isDraft ?? mine, additions: additions ?? 0, deletions: deletions ?? 0,
             createdAt: created, updatedAt: Self.date(updatedAt) ?? created,
             reviewDecision: reviewDecision.flatMap(ReviewDecision.init(rawValue:)),
             requestedUsers: users, requestedTeams: teams, isDirectRequest: isDirect,
@@ -392,7 +416,43 @@ extension PullRequestWire {
             approvals: isToReview ? opinions.filter { $0.approves(otherThan: viewer) }.count : 0,
             truncatedThreads: threadCut,
             truncatedReviews: reviews.mayLack(asked: mine) || latestOpinionatedReviews.mayLack(),
-            truncatedComments: comments.mayLack(asked: mine), truncatedChecks: headChecks.cut)
+            truncatedComments: comments.mayLack(asked: mine), truncatedChecks: headChecks.cut,
+            mergeStatus: merge?.status, mergeSettings: merge?.settings)
+    }
+
+    // What the Merge button reads of a PR of the user: GitHub's merge status and the merge
+    // settings of its base repository. Each is nil when GitHub left it out, gave null or gave a
+    // value that Bifrost doesn't know, and faults gets that field, so the button just doesn't
+    // show. The settings need every field.
+    func mergeButton(_ faults: inout WireFaults)
+        -> (status: MergeStatus?, settings: MergeSettings?)
+    {
+        let status = mergeStateStatus.flatMap(MergeStatus.init(rawValue:))
+        if status == nil { faults.add(.mergeStateStatus) }
+        let repository = baseRepository
+        let viewerDefault = repository?.viewerDefaultMergeMethod.flatMap(
+            MergeMethod.init(rawValue:))
+        if viewerDefault == nil { faults.add(.viewerDefaultMergeMethod) }
+        // The flag of each method, in GitHub's order.
+        let flags: [(MergeMethod, Bool?, WireFault)] = [
+            (.merge, repository?.mergeCommitAllowed, .mergeCommitAllowed),
+            (.squash, repository?.squashMergeAllowed, .squashMergeAllowed),
+            (.rebase, repository?.rebaseMergeAllowed, .rebaseMergeAllowed),
+        ]
+        var allowed: [MergeMethod] = []
+        var complete = true
+        for (method, flag, fault) in flags {
+            guard let flag else {
+                faults.add(fault)
+                complete = false
+                continue
+            }
+            if flag { allowed.append(method) }
+        }
+        let settings = viewerDefault.flatMap {
+            complete ? MergeSettings(allowed: allowed, viewerDefault: $0) : nil
+        }
+        return (status, settings)
     }
 
     // The merge state, or nil when GitHub gave none or a value that Bifrost does not know.
@@ -551,6 +611,14 @@ extension CheckWire {
 // fixed word, so the log shows it.
 package enum WireFault: String, Sendable, Comparable, CaseIterable {
     case mergeable, baseRefOid, headRefOid, headRefName, baseRefName
+    // The draft flag of a PR of the user, and what the Merge button reads: GitHub's merge status
+    // and the merge settings of the base repository.
+    case isDraft
+    case mergeStateStatus
+    case viewerDefaultMergeMethod = "baseRepository.viewerDefaultMergeMethod"
+    case squashMergeAllowed = "baseRepository.squashMergeAllowed"
+    case mergeCommitAllowed = "baseRepository.mergeCommitAllowed"
+    case rebaseMergeAllowed = "baseRepository.rebaseMergeAllowed"
     // A search, or a list of a PR, that is missing or whose nodes or page info Bifrost can't read.
     // Bifrost then marks it cut.
     case toReview, mine, reviews, comments

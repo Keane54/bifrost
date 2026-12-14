@@ -311,6 +311,9 @@ package enum RowText {
             RowLabel(text: "Cloning", tone: .dim, tip: "Bifrost is copying this repository.")
         case .waiting:
             RowLabel(text: "Waiting", tone: .dim, tip: nil)
+        // The Merge button shows in place of the text.
+        case .readyToMerge:
+            RowLabel(text: "", tone: .plain, tip: nil)
         case .error(let reason):
             RowLabel(text: "Error", tone: .red, tip: reason)
         case .fork:

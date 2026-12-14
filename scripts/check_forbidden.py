@@ -30,14 +30,15 @@ The rules of Reviews keep each GitHub write and each git command in closed types
 read the text of the string literals (not the code and not the comments) of the sources of
 Packages/Bifrost, the test support module included, with whole-word or whole-literal matches:
 github-write (a GraphQL mutation, or the word "mutation", outside GitHubWrite.swift and
-GitHubQuery.swift), github-never (a mutation that merges, dismisses, unresolves, closes or edits,
-in each file) and git-push (in the Reviews module and the Reviews panels: the literal "push"
-outside GitCommand.swift, and a literal that starts with --force, --mirror or alias., or that is
-send-pack or http-push, in each file). Two rules read the code: user-click (a UserClick made
-outside the Reviews panels, in each file that is not a test) and reviews-process (a Command made
-in the Reviews module outside GHRunner.swift and RepoGit.swift). The trust-run rule reads the code
-too: a call of TrustRuns.check( outside the Reviews module, in each file that is not a test, so
-only Reviews (and the tests) can start claude in a review clone.
+GitHubQuery.swift), github-never (a mutation that merges in another way than the Merge button,
+dismisses, unresolves, closes or edits, in each file) and git-push (in the Reviews module and the
+Reviews panels: the literal "push" outside GitCommand.swift, and a literal that starts with
+--force, --mirror or alias., or that is send-pack or http-push, in each file). Two rules read the
+code: user-click (a UserClick made outside the Reviews panels, in each file that is not a test)
+and reviews-process (a Command made in the Reviews module outside GHRunner.swift and
+RepoGit.swift). The trust-run rule reads the code too: a call of TrustRuns.check( outside the
+Reviews module, in each file that is not a test, so only Reviews (and the tests) can start claude
+in a review clone.
 """
 
 import os
@@ -196,12 +197,13 @@ REVIEWS_UI = os.path.join("Bifrost", "Sources", "BifrostWindows", "UI", "Reviews
 
 # github-write: the GraphQL mutations that Bifrost can send, and the word "mutation", as whole
 # words. Only the file of the closed set of writes and the file of the reads (its check of the
-# word "mutation") can hold them.
+# word "mutation") can hold them. mergePullRequest is the Merge button's write, which needs the
+# click of the user.
 GITHUB_MUTATIONS = (
     "addPullRequestReviewThread", "updatePullRequestReview", "addPullRequestReviewThreadReply",
     "resolveReviewThread", "addComment", "requestReviews", "createCommitOnBranch",
     "addPullRequestReview", "submitPullRequestReview", "updatePullRequestReviewComment",
-    "deletePullRequestReviewComment", "deletePullRequestReview",
+    "deletePullRequestReviewComment", "deletePullRequestReview", "mergePullRequest",
 )
 GITHUB_WRITE = re.compile(r"\b(?:mutation|" + "|".join(GITHUB_MUTATIONS) + r")\b")
 # github-write also refuses a flag of a write through gh api, as a whole literal, in the Reviews
@@ -217,11 +219,13 @@ GITHUB_WRITE_FILES = tuple(
     for name in ("GitHubWrite.swift", "GitHubQuery.swift")
 )
 
-# github-never: the GraphQL mutations that merge, dismiss, unresolve, close, reopen or edit a PR,
-# a ref or the comment of another person, as whole words. No file of the sources holds them, also
-# not the test support module.
+# github-never: the GraphQL mutations that merge in another way (auto-merge, the merge queue, a
+# branch merge or a revert), dismiss, unresolve, close, reopen or edit a PR, a ref or the comment
+# of another person, as whole words. No file of the sources holds them, also not the test support
+# module.
 GITHUB_NEVER = re.compile(
-    r"\b(?:mergePullRequest|dismissPullRequestReview|enablePullRequestAutoMerge"
+    r"\b(?:dismissPullRequestReview|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch"
+    r"|revertPullRequest"
     r"|unresolveReviewThread|deleteIssueComment|updateIssueComment|minimizeComment"
     r"|closePullRequest|reopenPullRequest|updatePullRequest|updatePullRequestBranch"
     r"|convertPullRequestToDraft|markPullRequestReadyForReview|requestReviewsByLogin"

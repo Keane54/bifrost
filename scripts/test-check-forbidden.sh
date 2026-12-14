@@ -348,7 +348,7 @@ tests=Bifrost/Tests/BifrostReviewsTests/Model/GitHub/T.swift
 # writes and the reads. The test support module counts too.
 for file in $reviews/Services/GitHub/GitHubClient.swift $src/BifrostTestSupport/FakeGitHub.swift \
     $src/BifrostSessions/Services/Info/Lookup.swift $panels/ReviewPanel.swift; do
-    expect_lines bad/github-write.swift "$file" github-write 4
+    expect_lines bad/github-write.swift "$file" github-write 5
 done
 for file in $reviews/Model/GitHub/GitHubWrite.swift $reviews/Model/GitHub/GitHubQuery.swift \
     "$tests" App/Bifrost/Fixture.swift; do
@@ -360,7 +360,7 @@ expect_lines good/reviews-query.swift $reviews/Services/GitHub/GitHubClient.swif
 # github-never: no file of the sources, also not the files of the writes and the test support.
 for file in $reviews/Model/GitHub/GitHubWrite.swift $reviews/Model/GitHub/GitHubQuery.swift \
     $src/BifrostTestSupport/FakeGitHub.swift $src/BifrostSessions/Services/Info/Lookup.swift; do
-    expect_lines bad/github-never.swift "$file" github-never 4
+    expect_lines bad/github-never.swift "$file" github-never 7
 done
 expect_pass bad/github-never.swift "$tests"
 expect_pass bad/github-never.swift App/Bifrost/Fixture.swift

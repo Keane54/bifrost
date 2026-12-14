@@ -5,3 +5,4 @@ let block = """
     addComment(input: {})
     """
 let raw = #"{"query": "mutation { x }"}"#
+let merge = "mergePullRequest"

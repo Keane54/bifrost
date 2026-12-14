@@ -90,6 +90,9 @@ package enum ClaudeState: Sendable, Equatable {
     // GitHub says that the PR has conflicts with its base branch. The reason of the failed
     // conflict attempt on this head and base, or nil when no attempt on this pair failed.
     case conflicts(String?)
+    // GitHub says that the PR can merge now and nothing else holds: the row shows the Merge
+    // button in place of its text (MergeRule.offer).
+    case readyToMerge(MergeOffer)
 
     // True when the work waits for the user with a reason (PRState.waitsForYou).
     package var waitsForUser: Bool {
@@ -106,7 +109,7 @@ package enum ClaudeState: Sendable, Equatable {
         case .proposals, .waitsForYou, .unpushedChanges, .unpushedComments, .unpushedCI, .askAgain:
             true
         case .fixing, .resolvingConflicts, .fixingCI, .queued, .trustNeeded, .cloning, .waiting,
-            .error, .retryingCI, .fork, .conflicts:
+            .error, .retryingCI, .fork, .conflicts, .readyToMerge:
             false
         }
     }

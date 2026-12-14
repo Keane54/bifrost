@@ -238,7 +238,7 @@ struct ReviewsSectionTests {
                 + "can see. On your own pull requests, Claude fixes or answers new review "
                 + "comments, and Bifrost pushes the fixes and posts the replies. Bifrost changes, "
                 + "sends or approves a review only when you click a button in the Review panel or "
-                + "Approve, and it never merges.")
+                + "Approve.")
         let autoFix = ReviewsSection.autoFixConfirm
         #expect(autoFix.title == "Handle comments automatically?" && autoFix.confirm == "Turn on")
         #expect(

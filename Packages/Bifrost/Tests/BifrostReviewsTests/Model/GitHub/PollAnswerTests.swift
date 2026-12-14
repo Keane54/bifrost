@@ -401,6 +401,17 @@ struct PollAnswerTests {
         #expect(mine.contains("mergeable baseRefOid"))
         #expect(!toReview.contains("mergeable") && !toReview.contains("baseRefOid"))
         #expect(text.components(separatedBy: "mergeable").count == 2)
+        // The Merge button's fields: only a PR of the user, and only plain fields, so the poll
+        // costs no more. The settings come through baseRepository, which may be null, so an error
+        // in one of them can't take the whole PR with it.
+        let merge = [
+            "mergeStateStatus",
+            "baseRepository { viewerDefaultMergeMethod squashMergeAllowed mergeCommitAllowed "
+                + "rebaseMergeAllowed }",
+        ]
+        for part in merge {
+            #expect(mine.contains(part) && !toReview.contains(part), "\(part)")
+        }
         // My PRs reads 50 checks, To review 20, and both read the same check fields.
         #expect(mine.contains("contexts(first: 50)") && !mine.contains("contexts(first: 20)"))
         #expect(
@@ -429,7 +440,9 @@ struct PollAnswerTests {
         ]
         let added: Set<String> = [
             "mergeable", "baseRefOid", "status", "detailsUrl", "checkSuite", "app", "workflowRun",
-            "context", "targetUrl",
+            "context", "targetUrl", "mergeStateStatus", "baseRepository",
+            "viewerDefaultMergeMethod", "squashMergeAllowed", "mergeCommitAllowed",
+            "rebaseMergeAllowed",
         ]
         #expect(names(text) == earlier.union(added))
     }
@@ -456,6 +469,117 @@ struct PollAnswerTests {
         #expect(checks.checks[2].outcome == .failed("CANCELLED"))
         // The rules of the failed count and of the CI state stay.
         #expect(pr.failedChecks == 4 && pr.ci == .failing)
+    }
+
+    // A PR of the user reads what the Merge button needs: GitHub's merge status and the merge
+    // settings of its base repository for the viewer, with the allowed methods in GitHub's order.
+    // A To review PR reads neither.
+    @Test func aMinePRReadsTheFieldsOfTheMergeButton() throws {
+        let answer = try decoded(FixtureFiles.data("poll-mine-health"))
+        let pr = try pull(answer.mine, 55)
+        #expect(pr.mergeStatus == .dirty && !pr.isDraft)
+        let settings = MergeSettings(allowed: [.merge, .squash], viewerDefault: .squash)
+        #expect(pr.mergeSettings == settings)
+        let toReview = try pull(answer.toReview, 12)
+        #expect(toReview.mergeStatus == nil && toReview.mergeSettings == nil)
+        // A field that's missing or that Bifrost can't read is logged, and the PR stays with no
+        // Merge button.
+        let data = try FixtureFiles.edited("poll-mine-health") { root in
+            editPR(&root, list: "mine", number: 55) { node in
+                node["mergeStateStatus"] = "SOMETIMES"
+                var repository = node["baseRepository"] as? [String: Any] ?? [:]
+                repository["viewerDefaultMergeMethod"] = "FAST_FORWARD"
+                repository["squashMergeAllowed"] = nil
+                repository["rebaseMergeAllowed"] = "no"
+                node["baseRepository"] = repository
+            }
+        }
+        let bad = try decoded(data)
+        let kept = try pull(bad.mine, 55)
+        #expect(kept.title == "Move the parser" && kept.mergeable == .conflicting)
+        #expect(kept.mergeStatus == nil && kept.mergeSettings == nil)
+        #expect(
+            bad.faults == [
+                .rebaseMergeAllowed, .squashMergeAllowed, .viewerDefaultMergeMethod,
+                .mergeStateStatus,
+            ])
+        // Each status GitHub documents reads, so a status short of CLEAN is no fault.
+        let statuses = [
+            "BEHIND", "BLOCKED", "CLEAN", "DIRTY", "DRAFT", "HAS_HOOKS", "UNKNOWN", "UNSTABLE",
+        ]
+        for status in statuses {
+            let data = try FixtureFiles.edited("poll-mine-health") { root in
+                editPR(&root, list: "mine", number: 55) { $0["mergeStateStatus"] = status }
+            }
+            let answer = try decoded(data)
+            #expect(try pull(answer.mine, 55).mergeStatus?.rawValue == status)
+            #expect(answer.faults.isEmpty, "\(status)")
+        }
+    }
+
+    // A null or missing value in any of the Merge button's fields, or a null base repository
+    // (where GitHub puts an error in one of its fields), only hides the button: the PR stays in My
+    // PRs with everything else it had, and the log names the field.
+    @Test func aNullMergeFieldOnlyHidesTheButton() throws {
+        let fields: [(String, [WireFault])] = [
+            ("mergeStateStatus", [.mergeStateStatus]),
+            ("viewerDefaultMergeMethod", [.viewerDefaultMergeMethod]),
+            ("squashMergeAllowed", [.squashMergeAllowed]),
+            ("mergeCommitAllowed", [.mergeCommitAllowed]),
+            ("rebaseMergeAllowed", [.rebaseMergeAllowed]),
+        ]
+        for (field, faults) in fields {
+            for missing in [true, false] {
+                let data = try FixtureFiles.edited("poll-mine-health") { root in
+                    editPR(&root, list: "mine", number: 55) { node in
+                        let value: Any? = missing ? nil : NSNull()
+                        if field == "mergeStateStatus" {
+                            node[field] = value
+                        } else {
+                            var repository = node["baseRepository"] as? [String: Any] ?? [:]
+                            repository[field] = value
+                            node["baseRepository"] = repository
+                        }
+                    }
+                }
+                let answer = try decoded(data)
+                #expect(answer.mine.count == 1 && answer.dropped == 0, "\(field)")
+                let pr = try pull(answer.mine, 55)
+                #expect(pr.mergeStatus == nil || pr.mergeSettings == nil, "\(field)")
+                #expect(pr.title == "Move the parser" && pr.mergeable == .conflicting)
+                #expect(answer.faults == faults, "\(field) \(missing)")
+            }
+        }
+        for value in [nil, NSNull()] as [Any?] {
+            let data = try FixtureFiles.edited("poll-mine-health") { root in
+                editPR(&root, list: "mine", number: 55) { $0["baseRepository"] = value }
+            }
+            let answer = try decoded(data)
+            let pr = try pull(answer.mine, 55)
+            #expect(pr.mergeSettings == nil && pr.mergeStatus == .dirty)
+            #expect(pr.key.repo.name == "repo-a" && answer.dropped == 0)
+            #expect(
+                answer.faults == [
+                    .mergeCommitAllowed, .rebaseMergeAllowed, .squashMergeAllowed,
+                    .viewerDefaultMergeMethod,
+                ])
+        }
+    }
+
+    // A PR of the user that leaves out its draft flag, or gives it in another form, reads as a
+    // draft, so it never shows the Merge button, and the log names the field. A To review PR
+    // doesn't use the flag, so it stays as it was.
+    @Test func aMissingDraftFlagReadsAsADraft() throws {
+        for value in [nil, NSNull(), "yes"] as [Any?] {
+            let data = try FixtureFiles.edited("poll-mine-health") { root in
+                editPR(&root, list: "mine", number: 55) { $0["isDraft"] = value }
+                editPR(&root, list: "toReview", number: 12) { $0["isDraft"] = value }
+            }
+            let answer = try decoded(data)
+            #expect(try pull(answer.mine, 55).isDraft)
+            #expect(try !pull(answer.toReview, 12).isDraft)
+            #expect(answer.faults == [.isDraft])
+        }
     }
 
     @Test func aToReviewPRReadsNoMergeableState() throws {

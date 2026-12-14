@@ -127,7 +127,7 @@ package enum ReviewsMenu {
         let handles: Bool
         switch claude {
         case .waiting, .proposals, .waitsForYou, .unpushedChanges, .unpushedComments, .unpushedCI,
-            .askAgain, .error, .conflicts, .retryingCI:
+            .askAgain, .error, .conflicts, .retryingCI, .readyToMerge:
             handles = true
         case .fixing, .resolvingConflicts, .fixingCI, .queued, .trustNeeded, .cloning, .fork:
             handles = false

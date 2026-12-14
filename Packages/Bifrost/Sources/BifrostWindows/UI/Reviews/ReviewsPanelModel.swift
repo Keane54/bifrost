@@ -12,6 +12,11 @@
 //   another row opens the chat of its PR session while the session works or needs the user, else
 //   it does nothing. Cmd+click opens the PR on GitHub: only its https address on github.com. A
 //   right-click or a Control-click shows the row menu (ReviewsMenu).
+// - Merge on a My PRs row, or a method of its arrow's menu, asks first in Bifrost's own dialog,
+//   then checks that the row of now still offers the same merge, and merges through MergeFlow
+//   with the click of the user, which reads the PR fresh first. The button and its arrow are off
+//   while the merge runs and, after a merge, until a poll that started after it. A refusal shows
+//   in the error line.
 // - Approve (the button, or the item of the menu) approves through ApproveFlow with the click of
 //   the user when Claude found nothing or only nits. When Claude found something above a nit, it
 //   opens the Review panel on Claude's findings, and on Claude's old Approve draft it opens the
@@ -137,6 +142,8 @@ package final class ReviewsPanelLinks {
     package var openFindings: @MainActor (PRKey) -> Void = { _ in }
     // The Approve button (ApproveFlow) while Reviews runs, or nil.
     package var approver: @MainActor () -> ApproveFlow? = { nil }
+    // The Merge button (MergeFlow) while Reviews runs, or nil.
+    package var merger: @MainActor () -> MergeFlow? = { nil }
     // The progress and the result of the review writes of the rows while Reviews runs, or nil.
     package var writes: @MainActor () -> ReviewWrites? = { nil }
     // A new flow of the Review panel, or nil while Reviews doesn't run.
@@ -230,6 +237,11 @@ package final class ReviewsPanelModel {
     // The last Discard these changes, from the read of the files to the command. A test waits
     // for it.
     @ObservationIgnored package private(set) var discarding: Task<Void, Never>?
+    // The PRs whose merge runs, from the click to the end of the write. Their Merge button and its
+    // arrow are off, so nothing asks twice.
+    package private(set) var merging: Set<PRKey> = []
+    // The last merge of a click, from the dialog to the write. A test waits for it.
+    @ObservationIgnored package private(set) var mergeTask: Task<Void, Never>?
 
     // opener opens the PR in the browser. menu gives the Bifrost menu of the window. The clock
     // runs the display clock, and now gives the wall time.
@@ -568,6 +580,72 @@ package final class ReviewsPanelModel {
                 self?.error = error.message
             }
         }
+    }
+
+    // MARK: - Merge
+
+    // The Merge button of the PR's row, or nil when the row doesn't offer one.
+    package func mergeOffer(_ pr: PRKey) -> MergeOffer? {
+        guard case .mine(_, .readyToMerge(let offer))? = row(pr)?.state else { return nil }
+        return offer
+    }
+
+    // True when the Merge button and its arrow act now: the row offers a merge, no merge of the
+    // PR runs, and none waits for the poll that shows it (MergeFlow.waitsForPoll).
+    package func canMerge(_ pr: PRKey) -> Bool {
+        mergeOffer(pr) != nil && !merging.contains(pr) && links.merger()?.waitsForPoll(pr) != true
+    }
+
+    // Merge the PR with the click of the user: the button, with its method, or a method of the
+    // arrow's menu. Bifrost's own dialog asks first, and only its Merge button goes on. A poll can
+    // come in while the dialog is open, so the row of now must still offer the same merge
+    // (MergeOffer.matches), else nothing goes and the error line says why. A refusal of GitHub
+    // shows there too.
+    package func merge(_ pr: PRKey, method: MergeMethod? = nil, click: UserClick) {
+        guard canMerge(pr), let offer = mergeOffer(pr) else { return }
+        let method = method ?? offer.method
+        guard offer.methods.contains(method) else { return }
+        let links = links
+        error = nil
+        merging.insert(pr)
+        mergeTask = Task { [weak self] in
+            let confirmed = await links.confirm(
+                MergeTexts.confirm(method, pr: pr, base: offer.base))
+            guard let self else { return }
+            defer { merging.remove(pr) }
+            guard confirmed else { return }
+            guard mergeOffer(pr)?.matches(offer, method: method) == true,
+                let merger = links.merger()
+            else {
+                error = MergeRefusal.notReady.message
+                return
+            }
+            do throws(MergeRefusal) {
+                try await merger.merge(pr, offer, method: method, click: click)
+            } catch {
+                self.error = error.message
+            }
+        }
+    }
+
+    // The menu of the Merge button's arrow: each method the repository allows, in GitHub's order.
+    nonisolated package static func mergeMenuRows(_ offer: MergeOffer) -> [MenuRow] {
+        offer.methods.map { .item(MenuItemSpec(id: $0.rawValue, label: MergeTexts.label($0))) }
+    }
+
+    // Show the menu of the Merge button's arrow below the arrow (its rect in screen coordinates),
+    // at its right edge. The menu follows the row, and closes when the row stops offering a choice.
+    // A choice merges with its method, through the same dialog as the button.
+    package func showMergeMenu(_ pr: PRKey, below button: NSRect, in window: NSWindow) {
+        guard let menu = menu(), mergeOffer(pr)?.hasChoice == true else { return }
+        FollowingMenu.show(
+            { [weak self] in self?.mergeOffer(pr).flatMap { $0.hasChoice ? $0 : nil } },
+            rows: Self.mergeMenuRows, at: .below(button, rightEdge: true), in: window, menu: menu,
+            onChoose: { [weak self] id, _ in
+                guard let method = MergeMethod(rawValue: id) else { return }
+                // The choice of the user is its click.
+                self?.merge(pr, method: method, click: UserClick())
+            })
     }
 
     // True while a refresh that the user asked for runs: the Refresh icon turns.

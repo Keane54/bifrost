@@ -146,7 +146,7 @@ package struct ReviewsSection: View {
             + "pull request and Bifrost saves a draft review that only you can see. On your own "
             + "pull requests, Claude fixes or answers new review comments, and Bifrost pushes "
             + "the fixes and posts the replies. Bifrost changes, sends or approves a review only "
-            + "when you click a button in the Review panel or Approve, and it never merges.",
+            + "when you click a button in the Review panel or Approve.",
         confirm: "Turn on")
 
     nonisolated package static let autoFixConfirm = ConfirmText(

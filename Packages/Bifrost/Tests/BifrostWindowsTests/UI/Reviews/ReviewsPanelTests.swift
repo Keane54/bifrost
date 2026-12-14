@@ -693,6 +693,102 @@ struct ReviewsPanelTests {
                 == ReviewsMenu.items(unpushed, hasSession: true))
     }
 
+    // The Merge button asks first in Bifrost's own dialog, which names the method, the PR and its
+    // base branch. Cancel sends nothing. Merge reads the PR fresh and sends the merge of the head
+    // the row showed, and the arrow's menu picks another allowed method. After a merge the button
+    // stays off until a poll that started after it. GitHub's refusal shows in the error line, and
+    // a row that moved to a new head or another base while the dialog was open sends nothing and
+    // says so.
+    @Test func theMergeButtonAsksFirst() async throws {
+        let p = Parts()
+        let pr = try key("owner-a/repo-a#1")
+        let head = String(repeating: "a", count: 40)
+        let offer = MergeOffer(
+            head: try #require(CommitID(head)), base: "main", method: .squash,
+            methods: [.merge, .squash])
+        p.feed.snapshot.mine = [try mine(pr.text, .readyToMerge(offer))]
+        let github = FakeGitHub()
+        let fresh = #"{"data":{"repository":{"squashMergeAllowed":true,"mergeCommitAllowed":true,"#
+            + #""rebaseMergeAllowed":false,"pullRequest":{"id":"PR_1","state":"OPEN","#
+            + #""isDraft":false,"headRefOid":"\#(head)","baseRefName":"main","#
+            + #""mergeStateStatus":"CLEAN"}}}}"#
+        github.answers[MergeQueries.freshName] = .success(Data(fresh.utf8))
+        let merged = #"{"data":{"mergePullRequest":{"pullRequest":{"id":"PR_1","merged":true}}}}"#
+        github.answers["mergePullRequest"] = .success(Data(merged.utf8))
+        let polls = Recorder<PollCount>()
+        let flow = MergeFlow(
+            github: GitHubClient(access: github), polls: { polls.values.last ?? PollCount() })
+        p.panels.links.merger = { flow }
+        let asked = Recorder<ConfirmText>()
+        let answers = Recorder<Bool>()
+        p.panels.links.confirm = { text in
+            asked.record(text)
+            return answers.values.last ?? false
+        }
+        let model = try p.model()
+        #expect(model.mergeOffer(pr) == offer && model.canMerge(pr))
+        answers.record(false)
+        model.merge(pr, click: UserClick())
+        #expect(model.merging == [pr] && !model.canMerge(pr))
+        await model.mergeTask?.value
+        #expect(asked.values == [MergeTexts.confirm(.squash, pr: pr, base: "main")])
+        #expect(asked.values.first?.title == "Squash and merge owner-a/repo-a#1 into main?")
+        #expect(github.calls.isEmpty && model.merging.isEmpty)
+        answers.record(true)
+        model.merge(pr, method: .merge, click: UserClick())
+        await model.mergeTask?.value
+        #expect(asked.values.last?.title == "Merge commit owner-a/repo-a#1 into main?")
+        let write = GitHubWrite.mergePR(
+            pr: try #require(NodeID("PR_1")), head: offer.head, method: .merge,
+            click: UserClick())
+        #expect(github.calls == [.read(MergeQueries.freshName), .write(write)])
+        #expect(model.error == nil && model.merging.isEmpty)
+        // Until a poll that started after the merge answers, the button is off and asks nothing.
+        #expect(!model.canMerge(pr))
+        model.merge(pr, click: UserClick())
+        #expect(asked.values.count == 2)
+        polls.record(PollCount(started: 1, answered: 1))
+        #expect(model.canMerge(pr))
+        // A method the repository doesn't allow asks nothing.
+        model.merge(pr, method: .rebase, click: UserClick())
+        #expect(asked.values.count == 2 && model.merging.isEmpty)
+        // GitHub's refusal shows in the error line, with GitHub's reason.
+        let moved = "Head branch was modified. Review and try the merge again."
+        github.answers["mergePullRequest"] = .failure(.refused(moved))
+        model.merge(pr, click: UserClick())
+        await model.mergeTask?.value
+        #expect(model.error == "GitHub refused the request: \(moved)")
+        #expect(github.calls.count == 4)
+        // A poll during the dialog that shows a new head, or the PR retargeted to another base,
+        // stops the merge before anything is read or sent.
+        var newer = offer
+        newer.head = try #require(CommitID(String(repeating: "c", count: 40)))
+        var retargeted = offer
+        retargeted.base = "release/1.0"
+        for changed in [newer, retargeted] {
+            let changedRow = try mine(pr.text, .readyToMerge(changed))
+            p.feed.snapshot.mine = [try mine(pr.text, .readyToMerge(offer))]
+            p.panels.links.confirm = { [feed = p.feed] _ in
+                feed.snapshot.mine = [changedRow]
+                return true
+            }
+            model.closeError()
+            model.merge(pr, click: UserClick())
+            await model.mergeTask?.value
+            #expect(model.error == MergeRefusal.notReady.message)
+        }
+        #expect(github.calls.count == 4)
+        // The arrow's menu: each allowed method, in GitHub's order.
+        #expect(
+            ReviewsPanelModel.mergeMenuRows(offer) == [
+                .item(MenuItemSpec(id: "MERGE", label: "Create a merge commit")),
+                .item(MenuItemSpec(id: "SQUASH", label: "Squash and merge")),
+            ])
+        // A row with no Merge button has no offer.
+        p.feed.snapshot.mine = [try mine(pr.text, .waiting)]
+        #expect(model.mergeOffer(pr) == nil && !model.canMerge(pr))
+    }
+
     // Discard these changes asks first in Bifrost's own dialog, which names the files. Cancel
     // changes nothing. Discard discards with a click. When the copy has no change now, or the
     // discard can't run, or it fails, the error line says why, and nothing is asked.

@@ -3,6 +3,7 @@ import BifrostFoundation
 import BifrostHealth
 import BifrostLayout
 import BifrostLive
+import BifrostReviews
 import BifrostSessions
 import BifrostTestSupport
 import BifrostWindows
@@ -177,6 +178,26 @@ struct TestPortMessageTests {
 
     // A click on a row of the Reviews panel: review or pause, and the key of a pull request. The
     // request keeps the key as its text.
+    // A My PRs row that shows the Merge button has no text at the right of line 2, so the state
+    // says "merge" for it, and a row that waits says "Waiting".
+    @Test func aRowReadyToMergeSaysMerge() throws {
+        let pr = try #require(PRKey(text: "owner-a/repo-a#1"))
+        let other = try #require(PRKey(text: "owner-a/repo-a#2"))
+        let offer = MergeOffer(
+            head: try #require(CommitID(String(repeating: "a", count: 40))), base: "main",
+            method: .squash, methods: [.squash])
+        func row(_ key: PRKey, _ claude: ClaudeState) -> ReviewRow {
+            ReviewRow(
+                id: key, state: .mine(.approved, claude), repo: key.repo.name, title: "A change",
+                status: RowText.claude(claude))
+        }
+        let snapshot = ReviewsSnapshot(
+            phase: .on, mine: [row(pr, .readyToMerge(offer)), row(other, .waiting)])
+        let rows = TestPortMessage.reviews(snapshot, consent: nil, round: { _ in nil })
+            .object?["rows"]?.array?.map { $0.object?["state"] }
+        #expect(rows == [.string("merge"), .string("Waiting")])
+    }
+
     @Test func aReviewsRequestNamesAnActionAndAPullRequest() {
         #expect(
             TestPortMessage.request(#"{"op":"reviews","action":"review","pr":"owner-a/repo-a#7"}"#)

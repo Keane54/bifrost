@@ -18,6 +18,36 @@ package enum Mergeable: String, Sendable {
     case mergeable = "MERGEABLE", conflicting = "CONFLICTING", unknown = "UNKNOWN"
 }
 
+// What GitHub says about merging the PR now (mergeStateStatus). Only clean lets the Merge button
+// show: the PR is approved under the branch rules, its required checks passed and it has no
+// conflicts. GitHub works the others out too: behind (the base moved on), blocked (a review or a
+// check the rules need), dirty (conflicts), draft (deprecated, a draft PR), hasHooks (clean, with
+// pre-receive hooks, on GitHub Enterprise Server), unknown (not worked out yet) and unstable
+// (checks that didn't pass).
+package enum MergeStatus: String, Sendable {
+    case behind = "BEHIND", blocked = "BLOCKED", clean = "CLEAN", dirty = "DIRTY"
+    case draft = "DRAFT", hasHooks = "HAS_HOOKS", unknown = "UNKNOWN", unstable = "UNSTABLE"
+}
+
+// How GitHub merges a PR, in the order of GitHub's own merge menu. The raw value is GitHub's
+// PullRequestMergeMethod.
+package enum MergeMethod: String, Sendable, CaseIterable {
+    case merge = "MERGE", squash = "SQUASH", rebase = "REBASE"
+}
+
+// The merge settings of a repository as the viewer sees them: the methods it allows, in GitHub's
+// order, and the method GitHub's own button picks for the viewer (the last one they used, or the
+// repository's default).
+package struct MergeSettings: Sendable, Equatable {
+    package var allowed: [MergeMethod]
+    package var viewerDefault: MergeMethod
+
+    package init(allowed: [MergeMethod], viewerDefault: MergeMethod) {
+        self.allowed = allowed
+        self.viewerDefault = viewerDefault
+    }
+}
+
 // The combined result of the checks of the latest commit. A PR with no checks has no value.
 package enum CIState: Sendable, Equatable {
     // FAILURE or ERROR, also for an optional check.
@@ -131,6 +161,11 @@ package struct PullRequest: Sendable, Equatable {
     package var truncatedReviews: Bool
     package var truncatedComments: Bool
     package var truncatedChecks: Bool
+    // What the Merge button needs: what GitHub says about merging the PR now, and the merge
+    // settings of its repository. Only a PR of the user reads them, and each is nil when GitHub
+    // didn't give it in a form Bifrost can read.
+    package var mergeStatus: MergeStatus? = nil
+    package var mergeSettings: MergeSettings? = nil
 
     package var url: URL { key.webURL }
 }

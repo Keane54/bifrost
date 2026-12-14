@@ -72,15 +72,16 @@ which runs `gh`, and `FakeGitHub`, which the tests use instead.
 - A job log is one more read, `GET repos/<owner>/<repo>/actions/jobs/<id>/logs`, which the CI
   round uses.
 - A write is one case of `GitHubWrite`, and nothing else can write. The table below lists them
-  all. No case merges, dismisses, unresolves, closes or reopens a PR, edits a PR or a branch, or
-  edits, hides or deletes anyone's comment or review, except Claude's own pending draft in the
-  Review panel.
+  all. Only the Merge button's write merges, and only after your click, a confirm and a fresh read
+  of the PR (see "Merging"). No case turns on auto-merge, queues a merge, merges a branch, reverts,
+  dismisses, unresolves, closes or reopens a PR, edits a PR or a branch, or edits, hides or deletes
+  anyone's comment or review, except Claude's own pending draft in the Review panel.
 - Every value goes in a variable of the JSON body that `gh` reads on stdin, never in the text of a
   mutation and never in the command line. The event of an approval or a submit is fixed in the
   text of its mutation, so no value can turn a comment into an approval.
-- An approval, and every change to Claude's draft, needs a `UserClick`. Only the buttons of the
-  Reviews panels and Approve in the row menu make one, so nothing in the background can approve or
-  submit.
+- An approval, a merge and every change to Claude's draft need a `UserClick`. Only the buttons of
+  the Reviews panels and Approve in the row menu make one, so nothing in the background can approve,
+  merge or submit.
 
 | Write | What it does | On GitHub | Needs a click |
 | --- | --- | --- | --- |
@@ -100,6 +101,7 @@ which runs `gh`, and `FakeGitHub`, which the tests use instead.
 | `removeDraftComment` | Removes one comment from Claude's draft | `deletePullRequestReviewComment` | Yes |
 | `discardDraft` | Deletes Claude's draft | `deletePullRequestReview` | Yes |
 | `submitDraft` | Submits Claude's draft as a comment or as a request for changes | `submitPullRequestReview`, event `COMMENT` or `REQUEST_CHANGES` | Yes |
+| `mergePR` | Merges your PR with the method you picked and GitHub's default commit message, after a fresh read shows it still ready, and only if its head is still the one the row showed | `mergePullRequest` with `mergeMethod` and `expectedHeadOid` | Yes |
 
 `gh` always runs in the Reviews folder, `~/.bifrost/reviews`, and never in a clone or a worktree,
 because a PR's branch can hold a git config and `gh` reads the config of the folder it runs in. It
@@ -449,7 +451,7 @@ code.
 | Rule | Where | Fails on |
 | --- | --- | --- |
 | `github-write` | String text in the package sources, the test support included | A mutation that Bifrost may send, or the word `mutation`, outside `GitHubWrite.swift` and `GitHubQuery.swift`; and in `BifrostReviews` and `BifrostWindows/UI/Reviews/`, a whole literal that's a flag of a write through `gh api` (`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`, `--input`, or `-f` and `-F` with their value, as in `-fbody=x`) outside the same two files |
-| `github-never` | String text in the package sources, the test support included | A mutation that merges, dismisses, unresolves, closes, reopens or edits (for example `mergePullRequest`, `unresolveReviewThread`, `deleteRef`), anywhere |
+| `github-never` | String text in the package sources, the test support included | A mutation that merges in another way than the Merge button (auto-merge, the merge queue, a branch merge or a revert), dismisses, unresolves, closes, reopens or edits (for example `enablePullRequestAutoMerge`, `enqueuePullRequest`, `mergeBranch`, `revertPullRequest`, `unresolveReviewThread`, `deleteRef`), anywhere |
 | `git-push` | Whole string literals in `BifrostReviews` and `BifrostWindows/UI/Reviews/` | The literal `"push"` outside `GitCommand.swift`, and anywhere a literal that starts with `--force`, `--mirror` or `alias.`, or is `send-pack` or `http-push` |
 | `user-click` | Code outside `BifrostWindows/UI/Reviews/` and the tests, also over several lines | Making a `UserClick` (a call, `.init`, `.self.init`, a declaration, an array or a return that makes one with `.init()`, or `click: .init()`), and a parameter of type `UserClick` whose label isn't `click`, so every call shows the label the rule reads |
 | `reviews-process` | Code in `BifrostReviews` | Making a `Command` outside `GHRunner.swift` and `RepoGit.swift` |
@@ -493,7 +495,15 @@ which gives your own last review (for the Approve button) and the count of other
 PRs PR reads the whole conversation, and its latest opinions give the decisions. It also reads its
 merge state (`mergeable`: mergeable, conflicting or unknown while GitHub works it out) and the
 commit its base branch is on (`baseRefOid`), which the conflict rounds need, and it reads up to 50
-checks rather than 20, because the CI rounds only act on a full list.
+checks rather than 20, because the CI rounds only act on a full list. On top of that it reads what
+the Merge button needs (see "Merging"): GitHub's merge state (`mergeStateStatus`) and the merge
+settings of its base repository as you see them (`viewerDefaultMergeMethod`,
+`squashMergeAllowed`, `mergeCommitAllowed` and `rebaseMergeAllowed`). They're plain fields, so they
+don't make the query cost any more. The settings come through `baseRepository`, which GitHub can
+give as null, so an error in one of them only takes that object with it rather than the whole PR.
+When GitHub leaves one of these out, or gives null, the button just doesn't show and the log names
+the field. A PR of yours whose draft flag is missing counts as a draft for the same reason, and the
+log names that too.
 
 Each check carries its name, its outcome and where it comes from (`HeadChecks`). A check run of
 GitHub Actions (the app `github-actions`) also brings its job ID and the ID of its workflow run,
@@ -999,15 +1009,19 @@ comment doesn't change it:
 | Fork | "Fork" | Grey | "This pull request comes from a fork. Bifrost can't push there, so Claude leaves its comments to you." |
 | Has conflicts | "Has conflicts" | Amber | "This branch has conflicts with its base branch. Choose Resolve now to let Claude resolve them." |
 | Has conflicts, after a failed attempt | "Has conflicts" | Red | Why Bifrost's attempt on this head and base failed |
+| Ready to merge | The Merge button, with an arrow beside it when the repository allows more than one method | Soft green | None |
 
 From the state, the Claude state is the first that holds of: a round runs (Fixing for a request
 round, Resolving conflicts for a conflict round, Fixing CI for a CI round), a round of yours waits
 in the queue (Queued), proposals or questions wait for you (the pending texts), your own change
 waits for you (Needs you, for your change), the last round failed (Error), Bifrost re-ran the
 failed jobs of the head and is waiting for the result (Retrying CI), the PR comes from a fork
-(Fork), and GitHub says the PR has conflicts with its base branch (Has conflicts); otherwise it's
-Waiting. A round in the queue shows Cloning while the clone of its repository runs, and Trust
-needed while that clone waits for your trust (see "Clones and trust").
+(Fork), and GitHub says the PR has conflicts with its base branch (Has conflicts). After those, a
+PR that GitHub says can merge right now, and that isn't a draft, gets the Merge button in place of
+the text (Ready to merge, see "Merging") unless writes of Bifrost's own still wait in an outbox,
+and every other PR is Waiting. A round in the queue shows
+Cloning while the clone of its repository runs, and Trust needed while that clone waits for your
+trust (see "Clones and trust").
 
 The pending texts count what you haven't answered yet. A held change, a held CI fix, a ticket
 edit, a held reply and a set of choices each count as a proposal (`Ask.isProposal`, counted by
@@ -2518,8 +2532,10 @@ seen, a team request, or one Claude found nothing to flag on and that has no App
 a failed review, Pause on a new request, and Remove on a row that others approved, which hides it in
 Bifrost and changes nothing on GitHub. A PR with failing CI gets no Review button. On a My PRs row
 where proposals or questions are pending, Review in soft green opens the panel of that PR's
-proposals and questions instead. While a round runs or waits in the queue, the row shows that state
-with no Review button, but Review stays in the menu and a click on the row still opens the panel.
+proposals and questions instead, and a My PRs row that GitHub says can merge now has Merge in soft
+green in place of Waiting (see "Merging"). While a round runs or waits in the queue, the row shows
+that state with no Review button, but Review stays in the menu and a click on the row still opens
+the panel.
 
 - A click on a My PRs row where proposals or questions are pending opens the Proposals panel (see
   "The Proposals panel"). A click on any other row opens the chat of its PR session while that
@@ -2647,6 +2663,64 @@ and `ReviewsPanelModel.approve` follows it. `ApproveFlowTests`, `ApproveGuardTes
 `ToReviewRulesTests`, `ReviewsPanelTests`,
 `ReviewDraftPanelTests.theRowShowsTheProgressOfItsApproval` and
 `ReviewDraftPanelTests.theRowKeepsTheWidthOfItsActionsDuringAWrite` cover them.
+
+### Merging
+
+When nothing's going on with one of your PRs and GitHub says it can be merged right now, its My
+PRs row shows a Merge button in soft green where it would otherwise say Waiting. Right now means
+GitHub's merge state (`mergeStateStatus`) is clean, so the PR is approved under the branch rules,
+its required checks have passed and it has no conflicts, and the PR isn't a draft. Anything short of
+that keeps Waiting: a PR that's behind its base, blocked by a review or a check the rules still
+need, unstable, dirty, not worked out yet, or clean with pre-receive hooks on GitHub Enterprise
+Server. Every other Claude state wins over the button as well, so a row that's fixing, queued,
+waiting for you, failed, retrying CI, from a fork or in conflict shows that state instead.
+
+The button merges the way GitHub's own button would for you, with your last used method or the
+repository's default (`viewerDefaultMergeMethod`), as long as the repository still allows it, and
+otherwise with the first method it does allow. When the repository allows more than one, a small
+arrow next to the button opens a menu of them, in GitHub's order: Create a merge commit, Squash and
+merge and Rebase and merge. Picking one merges with it this time and changes nothing else.
+
+The button also stays away while Bifrost itself has writes on the PR in flight, even with no round
+running: an Apply of your proposals, or an own request from the PR's session, whose push and
+replies wait in an outbox until they've gone. Merging in the middle of those would leave Bifrost
+pushing to a branch that's already merged.
+
+Nothing merges without asking. A click on Merge, or on a method in the menu, opens Bifrost's own
+dialog naming the method, the PR and its base branch, such as "Squash and merge owner/repo#12 into
+main?", and only its Merge button goes ahead; Cancel changes nothing. The base name loses any
+hidden character, so a branch named to look like `main` can't pass for it. A poll can land while
+the dialog is open, so Bifrost then checks the row still offers the same merge: the same head into
+the same base, with the method still allowed.
+
+The poll behind the row can be minutes old, so after the confirm Bifrost reads the PR from GitHub
+once more, as Approve does (`MergeQueries`, the read `mergeCheck`), and only merges when GitHub
+still says it's open, not a draft and clean, on the head and base the dialog named, with the method
+still allowed. That matters most when you can bypass the branch rules, where GitHub would merge a
+PR that a reviewer blocked a minute ago. It also checks that nothing of Bifrost's own has started
+on the PR meanwhile, including a round's last steps after the round itself has cleared. If any of
+that fails, nothing is sent and the error line says "This pull request isn't ready to merge any
+more."
+
+The merge itself is one write, `mergePR` (GitHub's `mergePullRequest`), with the method you chose,
+GitHub's default commit message and the head commit the row showed as the expected head, so GitHub
+refuses it if anyone pushed since. Bifrost never deletes the branch, though GitHub does if the
+repository is set up to. While the merge runs the button and its arrow are greyed out, and
+whatever happens Bifrost polls straight after, so a merged PR leaves the list as any closed PR
+does. After a merge that GitHub took, or might have taken, they stay greyed out until a poll that
+started after it has answered, so a second click can't send a second merge before the row goes. A
+merge that went leaves "Reviews: Merged owner/repo#12 into main." in the Event log. If GitHub
+refuses, the error line gives GitHub's own reason in the usual way, such as "GitHub refused the
+request: Head branch was modified. Review and try the merge again.", and a merge whose outcome
+Bifrost can't tell is never sent again by itself.
+
+`MergeRule` decides when the button shows, which methods it offers and whether the fresh read
+still allows the write, and `MergeTexts` holds its texts. `MyPRRules.claude` gives the row its
+`readyToMerge` state, `ReviewsPanelModel.merge` asks and checks, `MergeFlow` reads and sends, and
+`ReviewRounds.isBusy` says whether Bifrost works on the PR. `MyPRRulesTests`, `MergeRuleTests`,
+`MergeFlowTests`, `GitHubWriteTests`, `PollAnswerTests`,
+`ProposalApplyTests.theMergeButtonWaitsForBifrostsOwnWork` and
+`ReviewsPanelTests.theMergeButtonAsksFirst` cover them.
 
 ### The Review panel
 
@@ -3019,7 +3093,7 @@ any of them off needs no confirm.
 > trust each copy once. When you click Review, Claude reviews the pull request and Bifrost saves a
 > draft review that only you can see. On your own pull requests, Claude fixes or answers new review
 > comments, and Bifrost pushes the fixes and posts the replies. Bifrost changes, sends or approves a
-> review only when you click a button in the Review panel or Approve, and it never merges.
+> review only when you click a button in the Review panel or Approve.
 
 > **Handle comments automatically?** When someone reviews one of your pull requests, Claude fixes
 > or answers each new comment. Bifrost then pushes the fixes to your branch, replies to each comment

@@ -438,6 +438,10 @@ struct RowTextTests {
         for (state, label) in expected {
             #expect(RowText.claude(state) == label)
         }
+        // The Merge button shows in the place of the text, so a row that can merge has none.
+        let offer = MergeOffer(
+            head: try R.commit("a"), base: "main", method: .squash, methods: [.squash])
+        #expect(RowText.claude(.readyToMerge(offer)) == label("", .plain))
 
         let member = R.person("user-e")
         var state = R.turnedOn()

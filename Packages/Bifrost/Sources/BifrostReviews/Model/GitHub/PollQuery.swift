@@ -70,6 +70,16 @@ package enum PollQuery {
     // The merge state and the base commit: only a PR of the user reads them.
     static let mergeState = "mergeable baseRefOid"
 
+    // What the Merge button needs (MergeRule): GitHub's merge status and the merge settings of
+    // the base repository as the viewer sees them. Only a PR of the user reads them, and they're
+    // plain fields, so the query costs no more points. The settings come through baseRepository,
+    // which may be null, so an error in one of them nulls only that object and never the PR.
+    static let mergeButton = """
+        mergeStateStatus
+        baseRepository { viewerDefaultMergeMethod squashMergeAllowed mergeCommitAllowed \
+        rebaseMergeAllowed }
+        """
+
     // The latest opinion of each reviewer. A To review row reads the opinion of the viewer and
     // counts the approvals of the others.
     private static let opinions = """
@@ -115,6 +125,7 @@ package enum PollQuery {
         fragment ToReviewFields on PullRequest { \(head) \(opinions) \(checks(checksLimit)) }
         fragment MineFields on PullRequest {
           \(head) \(opinions) \(conversation) \(checks(mineChecksLimit)) \(mergeState)
+          \(mergeButton)
         }
         """
 }

@@ -1,9 +1,10 @@
 // Every write that Bifrost can make on GitHub (docs/behaviour/reviews.md, "Safety"). This file is
 // the only code that names a GraphQL mutation or builds the argv of a write (the forbidden rule
-// github-write). No case merges, dismisses, unresolves, closes or reopens a PR, edits a PR or a
-// ref, or edits or deletes a comment that is not a part of the pending draft of Claude (the rule
-// github-never). An approve, a review of a commit or a change of the draft needs a UserClick,
-// which only the Reviews panels make (the rule user-click).
+// github-write). Only the Merge button's write merges. No case turns on auto-merge, dismisses,
+// unresolves, closes or reopens a PR, edits a PR or a ref, or edits or deletes a comment that is
+// not a part of the pending draft of Claude (the rule github-never). An approve, a review of a
+// commit, a merge or a change of the draft needs a UserClick, which only the Reviews panels make
+// (the rule user-click).
 //
 // Each value goes in a variable of the JSON on the stdin of gh, never in the text of a mutation
 // and never in the argv. The event of an approve, of a submit and of a review of a commit is a part
@@ -121,6 +122,10 @@ package enum GitHubWrite: Sendable, Equatable {
     // REST POST that runs the failed jobs of one workflow run again. It needs the CIConsent that
     // only a consenting ReviewsState makes. GitHub answers 201 with an empty body.
     case rerunFailedJobs(RepoName, RunID, consent: CIConsent)
+    // mergePullRequest with the method the user chose and GitHub's default commit message. GitHub
+    // refuses it unless the PR's head is still the one the row showed, so a PR that moved since
+    // isn't merged. It never deletes the branch.
+    case mergePR(pr: NodeID, head: CommitID, method: MergeMethod, click: UserClick)
 
     // The GraphQL field of the write, or nil for the two REST writes.
     package var mutation: String? {
@@ -139,6 +144,7 @@ package enum GitHubWrite: Sendable, Equatable {
         case .editDraftComment: "updatePullRequestReviewComment"
         case .removeDraftComment: "deletePullRequestReviewComment"
         case .discardDraft: "deletePullRequestReview"
+        case .mergePR: "mergePullRequest"
         }
     }
 
@@ -210,6 +216,20 @@ package enum GitHubWrite: Sendable, Equatable {
             Self.pendingReview(commit, body: body, comments: comments)
         case .rerunFailedJobs:
             .object([:])
+        case .mergePR(let pr, let head, let method, _):
+            Self.request(
+                """
+                mutation MergePR($pr: ID!, $head: GitObjectID!, $method: PullRequestMergeMethod!) {
+                  mergePullRequest(input: {
+                    pullRequestId: $pr, expectedHeadOid: $head, mergeMethod: $method
+                  }) { pullRequest { id merged } }
+                }
+                """,
+                [
+                    "pr": .string(pr.text), "head": .string(head.hex),
+                    "method": .string(method.rawValue),
+                ]
+            )
         case .addPendingThread(let review, let comment):
             // The first line of a range goes only with a range comment.
             Self.request(

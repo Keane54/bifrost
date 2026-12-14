@@ -66,8 +66,9 @@ enum Rows {
     }
 
     // A PR of the To review tab or of the My PRs tab. A direct request names the viewer, and a
-    // team request names only a team. A PR of the user can have a merge state, a base commit and
-    // the checks of its head.
+    // team request names only a team. A PR of the user can have a merge state, a base commit,
+    // the checks of its head, and what the Merge button reads: GitHub's merge status and the merge
+    // settings of its repository.
     static func pull(
         _ text: String, title: String = "A change", author: String = "user-a",
         direct: Bool = true, requestedAt: Date = Rows.at(-60), updatedAt: Date = Rows.at(-30),
@@ -76,7 +77,8 @@ enum Rows {
         reviews: [PRReview] = [], decisions: [PRReview] = [], threads: [PRThread] = [],
         comments: [PRComment] = [], failedChecks: Int = 0, fork: Bool = false,
         cutThreads: Bool = false, mergeable: Mergeable? = nil, base: String = "",
-        checks: HeadChecks = HeadChecks(), draft: Bool = false
+        checks: HeadChecks = HeadChecks(), draft: Bool = false, mergeStatus: MergeStatus? = nil,
+        mergeSettings: MergeSettings? = nil
     ) throws -> PullRequest {
         PullRequest(
             key: try key(text), title: title, author: author, isDraft: draft, additions: 12,
@@ -89,7 +91,8 @@ enum Rows {
             mergeable: mergeable, isCrossRepository: fork,
             viewerPendingReviewID: try pending.map(node), viewerReviews: viewerReviews,
             approvals: approvals, truncatedThreads: cutThreads, truncatedReviews: false,
-            truncatedComments: false, truncatedChecks: false)
+            truncatedComments: false, truncatedChecks: false, mergeStatus: mergeStatus,
+            mergeSettings: mergeSettings)
     }
 
     // A state after the first turn-on one day ago, with no request seen yet.

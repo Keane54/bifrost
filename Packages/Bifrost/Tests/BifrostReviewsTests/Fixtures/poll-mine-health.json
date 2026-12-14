@@ -9,6 +9,12 @@
           },
           "baseRefName": "main",
           "baseRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "baseRepository": {
+            "mergeCommitAllowed": true,
+            "rebaseMergeAllowed": false,
+            "squashMergeAllowed": true,
+            "viewerDefaultMergeMethod": "SQUASH"
+          },
           "comments": {
             "nodes": [],
             "pageInfo": {
@@ -120,6 +126,7 @@
               "hasNextPage": false
             }
           },
+          "mergeStateStatus": "DIRTY",
           "mergeable": "CONFLICTING",
           "number": 55,
           "pendingReviews": {

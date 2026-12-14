@@ -119,6 +119,8 @@ package final class ReviewsParts {
     package var rounds: ReviewRounds? { open?.rounds }
     // The Approve button, while the store is open.
     package var approver: ApproveFlow? { open?.approver }
+    // The Merge button, while the store is open.
+    package var merger: MergeFlow? { open?.merger }
     // The progress and the result of the review writes of the rows, while the store is open.
     package var writes: ReviewWrites? { open?.writes }
     // The text input of the sessions. The shell owns it and sets it when it makes it. A turn of
@@ -134,6 +136,7 @@ package final class ReviewsParts {
         // nil when the part cannot start sessions.
         let rounds: ReviewRounds?
         let approver: ApproveFlow
+        let merger: MergeFlow
         let writes: ReviewWrites
     }
 
@@ -583,6 +586,15 @@ package final class ReviewsParts {
                 store: store, github: client, writes: writes,
                 viewer: { [weak watcher] in watcher?.answer?.viewer },
                 ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine)
+            // Nothing merges while Bifrost works on the PR: the rounds know what runs, and with no
+            // rounds the state is all there is.
+            let merger = MergeFlow(
+                github: client, polls: { [weak watcher] in watcher?.polls ?? PollCount() },
+                busy: { [weak self, weak store] pr in
+                    guard let store else { return true }
+                    return self?.rounds?.isBusy(pr) ?? MergeRule.ownWorkWaits(pr, in: store.state)
+                },
+                ended: { [weak watcher] in watcher?.refresh() }, eventLine: eventLine)
             watcher.held = { [weak writes] in writes?.held ?? [] }
             watcher.reviewedHere = { [weak writes] in writes?.reviewedHere($0) ?? [:] }
             phase = .on(
@@ -591,7 +603,7 @@ package final class ReviewsParts {
                     rounds: setup.flatMap {
                         makeRounds(store, setup: $0, watcher: watcher, writes: writes)
                     },
-                    approver: approver, writes: writes))
+                    approver: approver, merger: merger, writes: writes))
             // After each good poll, also check any unsure Comment against your own reviews, as
             // no poll can show a comment. This wraps whatever the setup and the rounds hooked up.
             let answered = watcher.answered
@@ -850,6 +862,7 @@ extension Shell {
         links.trusted = { [weak services] in services?.reviews?.setup?.trusted($0) }
         links.trustStepEnded = { [weak services] in services?.reviews?.rounds?.trustStepEnded($0) }
         links.approver = { [weak services] in services?.reviews?.approver }
+        links.merger = { [weak services] in services?.reviews?.merger }
         links.writes = { [weak services] in services?.reviews?.writes }
         links.makeDraftFlow = { [weak services] in services?.reviews?.draftFlow() }
         links.makeFindingsFlow = { [weak services] in services?.reviews?.findingsFlow() }

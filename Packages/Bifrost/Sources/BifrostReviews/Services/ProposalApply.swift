@@ -648,6 +648,18 @@ extension ReviewRounds {
         return covers ? nil : .unsentWrites
     }
 
+    // True while Bifrost works on the PR, so the Merge button sends nothing (MergeFlow): an Apply,
+    // an own request, a drop or a discard that runs, a round's job (also its last steps after the
+    // round cleared), and what the state holds (MergeRule.ownWorkWaits).
+    package func isBusy(_ pr: PRKey) -> Bool {
+        if applies[pr] != nil || ownRuns[pr] != nil || drops[pr] != nil || discards[pr] != nil
+            || queue.runningJob(of: pr) != nil
+        {
+            return true
+        }
+        return MergeRule.ownWorkWaits(pr, in: store.state)
+    }
+
     // Start an Apply of the PR in its task, with the items it covers. Its end leaves applies and
     // wakes the queue, so a job of the PR that waited can start.
     @discardableResult
