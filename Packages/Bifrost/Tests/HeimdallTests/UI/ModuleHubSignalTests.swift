@@ -451,7 +451,9 @@ struct ModuleHubSignalTests {
         hub.setSampleData(true, for: "ideas")
         hub.panelOpened(mainPanel)
 
-        #expect(await waitUntil { rig.answered(4) })
+        // The calls run side by side and each answer goes out as its call ends, so the quick
+        // refusal of the fourth can land before the other three on a busy machine.
+        #expect(await waitUntil { (1...4).allSatisfy { rig.answered($0) } })
         #expect(rig.received(resultLine(1, "[\(channel)]")))
         let page = #"{"fetchedAt":null,"messages":[\#(message)],"pending":false}"#
         #expect(rig.received(resultLine(2, page)))

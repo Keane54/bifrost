@@ -8,7 +8,6 @@
 // provisioning profile too, before they delete the keychain, which a run of the real step, with a
 // security that fails, proves.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -28,6 +27,7 @@ import {
   jobKeys,
   namesSecrets,
   readJobs,
+  runStep,
   step,
   steps,
   under,
@@ -384,14 +384,13 @@ function runCleanup(
   for (const file of files) writeFileSync(join(temp, file), 'secret')
   const log = join(root, 'security.log')
   writeFileSync(log, '')
-  const done = spawnSync('bash', ['-e', '-c', script], {
+  const done = runStep(script, {
     cwd: root,
     env: {
       PATH: [bin, process.env.PATH].join(delimiter),
       RUNNER_TEMP: temp,
       SECURITY_LOG: log,
     },
-    encoding: 'utf8',
   })
   return {
     status: done.status,

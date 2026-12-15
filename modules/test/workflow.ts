@@ -2,8 +2,33 @@
 // jobs two spaces in, their keys four and their steps six, so a few line readers are all the tests
 // need: each job's text, a job's own keys, the lines under a key and each step's fields. Anything
 // a test asks for that isn't there fails the test with what was missing. Both workflow tests also
-// hold every ZIP the workflows unpack to the same checks, which live here (checkedUnpacks).
+// hold every ZIP the workflows unpack to the same checks, which live here (checkedUnpacks), and
+// run a step's script the way GitHub does (runStep).
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import type { SpawnSyncReturns } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+// Runs a step's script as GitHub runs a step with no shell of its own: saved to a file and run
+// with bash -e. bash -c isn't the same, as a -c shell whose stdin is a socket, which Node's pipes
+// are, takes itself for one sshd started and reads ~/.bashrc first. With no HOME that's the
+// user's own, and a macOS runner's calls brew, which fails without HOME, and puts more folders
+// ahead of the test's on the PATH.
+export function runStep(
+  script: string,
+  options: { cwd: string; env: Record<string, string> },
+): SpawnSyncReturns<string> {
+  const folder = mkdtempSync(join(tmpdir(), 'bifrost-step-'))
+  try {
+    const file = join(folder, 'step.sh')
+    writeFileSync(file, script)
+    return spawnSync('bash', ['-e', file], { ...options, encoding: 'utf8' })
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
 
 // The workflow's text above jobs:, such as its triggers and a workflow-level env, which every job
 // gets.

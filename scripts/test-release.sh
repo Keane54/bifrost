@@ -826,9 +826,20 @@ check_zip() {
 # The update ZIP fixture, made with --sequesterRsrc, holds __MACOSX/Bifrost.app/... entries.
 expect_ok "zip: the fixture" check_zip "$zip"
 # A real ditto ZIP of an app with Sparkle's links, as the build job and prepare.sh make them.
+# --sequesterRsrc keeps the extended attributes of a file, a folder or a link as __MACOSX entries.
+# On a Mac in use, files pick up com.apple.provenance as they're written, but a fresh runner's
+# checkout and package cache have no attributes at all, so the test gives one to a file, a folder
+# and a link of Sparkle's, and the ZIP has each kind of entry wherever it runs.
+versions="Contents/Frameworks/Sparkle.framework/Versions"
+xattr -w com.example.note yes "$current/Resources/Info.plist" &&
+    xattr -w com.example.note yes "$current/Resources" &&
+    xattr -s -w com.example.note yes "$app/$versions/Current" ||
+    fail "cannot give Sparkle's files extended attributes"
 make_zip "$app" "$tmp/signed-app.zip"
-zipinfo -1 "$tmp/signed-app.zip" | grep -q '^__MACOSX/Bifrost.app/' ||
-    fail "zip: ditto made no __MACOSX entries"
+for entry in B/Resources/._Info.plist B/._Resources ._Current; do
+    zipinfo -1 "$tmp/signed-app.zip" | grep -q -x -F "__MACOSX/Bifrost.app/$versions/$entry" ||
+        fail "zip: ditto made no __MACOSX entry $versions/$entry"
+done
 expect_ok "zip: an app with Sparkle's links" check_zip "$tmp/signed-app.zip"
 # The host check's ZIP has no --sequesterRsrc, and its app's name has spaces.
 make_app "$tmp/check-app/Bifrost Module Host Check.app" com.example.check

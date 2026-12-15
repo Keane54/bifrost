@@ -8,7 +8,6 @@
 // repository with the real npm, the checksums with the real sha256sum, and the publish and version
 // checks with a fake npm, so nothing reaches the registry.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   copyFileSync,
@@ -30,6 +29,7 @@ import {
   jobKeys,
   namesSecrets,
   readJobs,
+  runStep,
   step,
   steps,
   under,
@@ -165,19 +165,14 @@ function runKeychainStep(t: TestContext, app: { line?: string; exit: number | 'k
   chmodSync(main, 0o755)
   const summary = join(root, 'summary.md')
   writeFileSync(summary, '')
-  const done = spawnSync(
-    'bash',
-    ['-e', '-c', step(job('check-app'), 'Check the keychain round trip').run ?? ''],
-    {
-      cwd: root,
-      env: {
-        PATH: process.env.PATH ?? '',
-        APP: join(root, 'app', 'Bifrost.app'),
-        GITHUB_STEP_SUMMARY: summary,
-      },
-      encoding: 'utf8',
+  const done = runStep(step(job('check-app'), 'Check the keychain round trip').run ?? '', {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH ?? '',
+      APP: join(root, 'app', 'Bifrost.app'),
+      GITHUB_STEP_SUMMARY: summary,
     },
-  )
+  })
   return {
     status: done.status,
     stdout: done.stdout,
@@ -232,6 +227,15 @@ test('theKeychainStepPassesSkipsOrFailsOnWhatTheAppSays', t => {
   }
 })
 
+// Each step runs as GitHub runs it, from a file (runStep), so no startup file of the shell runs
+// first. Under bash -c with Node's pipes, a ~/.bashrc would, and a macOS runner's calls brew.
+test('aStepReadsNoStartupFile', t => {
+  const root = tempFolder(t)
+  writeFileSync(join(root, '.bashrc'), 'echo "read .bashrc" >&2\n')
+  const done = runStep('echo ran', { cwd: root, env: { PATH: process.env.PATH ?? '', HOME: root } })
+  assert.deepEqual([done.status, done.stdout, done.stderr], [0, 'ran\n', ''])
+})
+
 // Runs the sign job's profile step with the secret given, the real base64 and a fake security,
 // which logs what it's asked and decodes only a file that holds the made-up profile.
 function runProfileStep(t: TestContext, secret: string) {
@@ -259,7 +263,7 @@ function runProfileStep(t: TestContext, secret: string) {
   const env = join(root, 'github-env')
   writeFileSync(log, '')
   writeFileSync(env, '')
-  const done = spawnSync('bash', ['-e', '-c', profileStep().run ?? ''], {
+  const done = runStep(profileStep().run ?? '', {
     cwd: root,
     env: {
       PATH: [bin, process.env.PATH].join(delimiter),
@@ -268,7 +272,6 @@ function runProfileStep(t: TestContext, secret: string) {
       SECURITY_LOG: log,
       BIFROST_PROFILE: secret,
     },
-    encoding: 'utf8',
   })
   const written = join(temp, 'bifrost.provisionprofile')
   const plist = join(temp, 'profile.plist')
@@ -472,7 +475,7 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
   // The real npm, with a cache and a user config of its own, so its logs and settings stay in
   // the temp folder.
   writeFileSync(join(root, 'npmrc'), '')
-  const done = spawnSync('bash', ['-e', '-c', script], {
+  const done = runStep(script, {
     cwd: root,
     env: {
       PATH: [dirname(process.execPath), process.env.PATH].join(delimiter),
@@ -483,7 +486,6 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
       npm_config_userconfig: join(root, 'npmrc'),
       npm_config_update_notifier: 'false',
     },
-    encoding: 'utf8',
   })
   assert.equal(done.status, 0, done.stderr)
   for (const name of ['framework', 'create-module']) {
@@ -541,7 +543,7 @@ function runPublishStep(
   const log = join(root, 'npm.log')
   writeFileSync(log, '')
   const script = step(job('npm-publish'), name).run ?? ''
-  const done = spawnSync('bash', ['-e', '-c', script], {
+  const done = runStep(script, {
     cwd: root,
     env: {
       PATH: [bin, process.env.PATH].join(delimiter),
@@ -551,7 +553,6 @@ function runPublishStep(
       FAKE_NPM_VERSION: options.npmVersion ?? '11.6.2',
       LISTED: (options.listed ?? []).join(' '),
     },
-    encoding: 'utf8',
   })
   const calls = readFileSync(log, 'utf8').split('\n').filter(line => line !== '')
   return { status: done.status, stdout: done.stdout, calls, packages }
@@ -635,11 +636,7 @@ function checkTarballs(
     APP_VERSION: '1.4.0',
   }
   const run = (script: string, more: Record<string, string>) =>
-    spawnSync('bash', ['-e', '-c', script], {
-      cwd: root,
-      env: { ...env, ...more },
-      encoding: 'utf8',
-    })
+    runStep(script, { cwd: root, env: { ...env, ...more } })
 
   const packed = run(step(job('npm-pack'), "Record the packages' checksums").run ?? '', {
     GITHUB_OUTPUT: output,
