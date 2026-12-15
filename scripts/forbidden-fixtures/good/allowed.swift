@@ -59,3 +59,8 @@ let fake = FakePTYProcess(pid: 1)
 // import Security and SecItemCopyMatching in a comment
 let tool = "/usr/bin/security find-generic-password and SecItemAdd in a string"
 let securityPath = AccessToken.securityPath
+// SystemKeychain(service: name) and SystemKeychain.init in a comment
+let keychainText = "SystemKeychain(service: name)"
+let keychainStore: any SecretStore = MemorySecretStore()
+let fakeKeychain = FakeSystemKeychain()
+let keychainSuite = SystemKeychainSuite.self

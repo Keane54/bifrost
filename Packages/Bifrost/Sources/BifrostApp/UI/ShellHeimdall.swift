@@ -1,3 +1,4 @@
+import AppKit
 import BifrostFoundation
 import BifrostHealth
 import BifrostLayout
@@ -22,9 +23,17 @@ import Heimdall
 // - serviceStatus is each service as the Service status monitor last saw it.
 // - a Discuss start goes through the action runner, so its chat opens as a New session's does,
 //   and it's refused until the services have found claude.
-// - module jobs run with the services' claude, and Bifrost has no secrets of its own for the
-//   filter to look for yet.
-// - Heimdall's panel opens and closes in the layout.
+// - module jobs run with the services' claude, and the secret filter looks for Slack's tokens
+//   while the account holds them.
+// - Heimdall's panel opens and closes in the layout, and a link opens in the default browser.
+//
+// Slack's account comes with the core, in a build whose identity the start knows. Its keychain
+// item is named after the bundle id, plus the test home's own suffix in a test home
+// (SecretService), so a test copy never touches the real item. The Release app keeps it in the
+// data protection keychain with a logged fallback, and Bifrost Dev, signed ad hoc, in the login
+// keychain. A URL at Bifrost's own scheme goes to the account (openURL), and the Slack group at
+// the top of Settings > Modules shows and changes it through its links (slackLinks). The reader
+// that reads channels for the modules comes with the account (slackParts).
 //
 // Module jobs run in this support folder's own folder in the per-user temporary folder. Its name
 // is the support folder's name and a short hash of its full path, so Bifrost Dev and Bifrost
@@ -38,26 +47,31 @@ final class ShellRef {
 }
 
 // What a build with the module host makes for installed modules and for reloading dev modules:
-// the code host that installs, updates and checks read GitHub through, and the watcher of the
-// dev modules' folders. A test hands in its own, so it never reaches GitHub, and can tell
-// whether a build made either at all.
+// the code host that installs, updates and checks read GitHub through, the watcher of the dev
+// modules' folders, and Slack's keychain item and way to Slack. A test hands in its own, so it
+// never reaches GitHub, and can tell whether a build made either at all. A test that hands in no
+// Slack parts gets no Slack account, so it can't touch the keychain or Slack either.
 package struct ShellModuleParts {
     package var codeHost: @MainActor (AppServices) -> any CodeHost
     package var watcher: @MainActor () -> any FolderWatching
+    package var slack: ShellSlackParts?
 
     package init(
         codeHost: @escaping @MainActor (AppServices) -> any CodeHost,
-        watcher: @escaping @MainActor () -> any FolderWatching
+        watcher: @escaping @MainActor () -> any FolderWatching, slack: ShellSlackParts? = nil
     ) {
         self.codeHost = codeHost
         self.watcher = watcher
+        self.slack = slack
     }
 
     // GitHub over plain HTTPS first, then through the user's gh for a private repo, and an
     // FSEvents watcher. gh is read at each call, as the services only know it once they've found
     // claude, which is after the shell has made the code host (R13). Until then its login reads
-    // as missing, so a private repo's refusal says to sign in.
-    static var system: ShellModuleParts {
+    // as missing, so a private repo's refusal says to sign in. These are the app's own parts, with
+    // Slack's real keychain, so check_forbidden.py's app-parts rule keeps the name out of every
+    // test, and the shell's public init, which hands them in, out of the tests too.
+    static var forTheApp: ShellModuleParts {
         ShellModuleParts(
             codeHost: { services in
                 let limits = InstallLimits.standard
@@ -68,7 +82,37 @@ package struct ShellModuleParts {
                 return GitHubReleases(
                     web: GitHubWeb(get: GuardedGet(), limits: limits), cli: cli,
                     login: { await cli.login() })
-            }, watcher: { FolderWatcher() })
+            }, watcher: { FolderWatcher() }, slack: .forTheApp)
+    }
+}
+
+// Slack's keychain item for a service and a build, and the way to Slack.
+package struct ShellSlackParts {
+    package var store:
+        @MainActor (
+            _ service: String, _ variant: AppVariant, _ log: @escaping @Sendable (String) -> Void
+        ) -> any SecretStore
+    package var web: @MainActor () -> any SlackWeb
+
+    package init(
+        store: @escaping @MainActor (
+            String, AppVariant, @escaping @Sendable (String) -> Void
+        ) -> any SecretStore,
+        web: @escaping @MainActor () -> any SlackWeb
+    ) {
+        self.store = store
+        self.web = web
+    }
+
+    // The real keychain, the data protection one with a logged fallback in the Release app, and
+    // Slack over HTTPS. Only the app's own parts use them (the app-parts rule).
+    static var forTheApp: ShellSlackParts {
+        ShellSlackParts(
+            store: { service, variant, log in
+                SystemKeychain(
+                    service: service, dataProtection: variant == .release,
+                    fallback: variant == .release, log: log)
+            }, web: { SlackHTTP(get: GuardedGet()) })
     }
 }
 
@@ -95,7 +139,8 @@ extension Shell {
     }
 
     static func heimdallLinks(
-        services: AppServices, layout: WindowLayoutModel, shell: ShellRef
+        services: AppServices, layout: WindowLayoutModel, shell: ShellRef,
+        opener: WorkspaceOpener, slack: SlackAccount?
     ) -> HeimdallLinks {
         HeimdallLinks(
             notificationsOn: { [weak services] in
@@ -123,9 +168,130 @@ extension Shell {
                 }
             },
             claude: { [weak services] in services?.claudeRunner },
-            secrets: { [] },
+            secrets: { slack?.secrets() ?? [] },
             openHeimdall: { [weak layout] in layout?.apply(.open(.heimdall)) },
-            closeHeimdall: { [weak layout] in layout?.apply(.close(.heimdall)) })
+            closeHeimdall: { [weak layout] in layout?.apply(.close(.heimdall)) },
+            openInBrowser: { await Self.openInBrowser($0, with: opener) })
+    }
+
+    // Slack's account, in a build with the host whose identity the start knows and whose module
+    // parts can reach Slack.
+    static func slackAccount(
+        start: Start, services: AppServices, parts: ShellSlackParts?, opener: WorkspaceOpener,
+        log: @escaping @Sendable (String) -> Void
+    ) -> SlackAccount? {
+        guard start.moduleHost != nil, let identity = start.identity, let parts else { return nil }
+        let service = SecretService.name(
+            bundleID: identity.bundleID, testHome: start.testHome ? services.home : nil)
+        return SlackAccount(
+            variant: identity.variant, support: services.supportFolder,
+            store: parts.store(service, identity.variant, log), web: parts.web(),
+            openInBrowser: { url in
+                do throws(ActionRefusal) {
+                    try await opener.openInBrowser(url)
+                    return Self.signInOpened(nil)
+                } catch {
+                    return Self.signInOpened(error)
+                }
+            }, clock: services.clock, now: services.now, log: log)
+    }
+
+    // Slack's parts for Heimdall's core: the account, and a reader that reads with its tokens on
+    // a way to Slack of its own. A Disconnect or a sign-out waits for the reader to drop every
+    // message it holds before Settings hears Slack has gone.
+    static func slackParts(
+        _ account: SlackAccount?, parts: ShellSlackParts?, services: AppServices,
+        log: @escaping @Sendable (String) -> Void
+    ) -> SlackParts? {
+        guard let account, let parts else { return nil }
+        let reader = SlackReader(
+            tokens: account, web: parts.web(), clock: services.clock, now: services.now, log: log)
+        account.onDisconnect = { [weak reader] in await reader?.forgetAll() }
+        return SlackParts(account: account, reader: reader)
+    }
+
+    // Whether the sign-in's page went to the browser, from how the open ended. Only an open macOS
+    // turned down ends the sign-in. One that ran past the opener's time limit, as a browser that's
+    // slow to start does, may still bring Slack's page up, so the sign-in keeps waiting its usual
+    // 10 minutes for the callback.
+    static func signInOpened(_ refusal: ActionRefusal?) -> Bool {
+        guard let refusal else { return true }
+        return refusal == .openFailed(WorkspaceOpener.tooSlow)
+    }
+
+    // A URL macOS hands Bifrost at its own scheme, which only Slack's sign-in uses. The account
+    // takes it only when it's the callback of the sign-in that's waiting, and then the window
+    // comes forward so the user sees Slack connect.
+    public func openURL(_ url: URL) -> Bool {
+        guard let slackAccount, slackAccount.handle(url) else { return false }
+        show()
+        return true
+    }
+
+    private static func openInBrowser(_ url: URL, with opener: WorkspaceOpener) async -> Bool {
+        do {
+            try await opener.openInBrowser(url)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // The links of the Slack group in Settings > Modules. The row reads the account's observed
+    // state, so the group follows each sign-in, Cancel, sign-out and Disconnect. Connect waits on
+    // the browser and Disconnect on Slack, so each runs in its own task and the group hears how it
+    // went from the state. The own app's client ID reads the account's observed app, and a change
+    // of app is waited for, as the group keeps its buttons off until it's done. With no account,
+    // which only a test that leaves Slack out has, the buttons do nothing and there's no own app.
+    static func slackLinks(_ account: SlackAccount?) -> SlackLinks {
+        guard let account else { return .none }
+        return SlackLinks(
+            row: { Self.slackRow(account.state, disconnectFailed: account.disconnectFailed) },
+            connect: { Task { await account.connect() } },
+            cancel: { account.cancel() },
+            disconnect: { Task { await account.disconnect() } },
+            ownClientID: { account.app.isOwn ? account.app.clientID : nil },
+            setOwnClientID: { await Self.useApp($0, on: account) },
+            isBifrostsApp: { SlackApp.own($0) == .bifrost }, redirect: account.redirect)
+    }
+
+    // The user's own Slack app with the client ID, or Bifrost's app for nil. An ID that isn't two
+    // numbers with a dot between them changes nothing and says why.
+    static func useApp(_ clientID: String?, on account: SlackAccount) async -> String? {
+        guard let clientID else {
+            await account.useApp(.bifrost)
+            return nil
+        }
+        guard let app = SlackApp.own(clientID) else { return SlackRows.notAClientID }
+        await account.useApp(app)
+        return nil
+    }
+
+    // Where the account stands, as the Slack group shows it. A sign-out, which a refresh Slack
+    // turned down leaves behind, asks the user to connect again, and a Disconnect the keychain
+    // stopped says so under the button, which stays so the user can try again.
+    static func slackRow(_ state: SlackAccount.State, disconnectFailed: Bool = false) -> SlackRow {
+        switch state {
+        case .notConnected(let problem): .notConnected(problem: problem.map(Self.slackProblem))
+        case .waiting: .waiting
+        case .connected(let connection):
+            .connected(
+                workspace: connection.teamName,
+                problem: disconnectFailed ? SlackRows.disconnectFailed : nil)
+        case .needsConnect: .signedOut
+        }
+    }
+
+    // Why the last Connect didn't work, as the group says it under its button.
+    static func slackProblem(_ problem: SignInProblem) -> String {
+        switch problem {
+        case .denied: SlackRows.denied
+        case .timedOut: SlackRows.timedOut
+        case .offline: SlackRows.offline
+        case .unexpectedScopes: SlackRows.tooMuchAccess
+        case .keychain: SlackRows.keychain
+        case .slack(let code): SlackRows.refused(code)
+        }
     }
 
     // The rows as sessions.list reads them. The short id has to come along, or the sessions
@@ -183,18 +349,39 @@ extension Shell {
     // The permissions of a module's row in Settings > Modules, in the order the approval lists
     // them, each switch on only while the grant counts right now. llm-jobs-auto only counts with
     // llm-jobs, so its switch is off and can't be changed while llm-jobs is off, as an Allow
-    // there would still leave it off.
+    // there would still leave it off. slack-read and open-links say what they reach, and
+    // slack-read has Choose channels… while it's on.
     static func permissionRows(_ module: ModuleEntry, core: HeimdallCore?)
         -> [ModulePermissionRow]
     {
         let manifest = module.manifest
-        let grants = core?.record(manifest.id).grants
-        let jobs = grants?.has(.jobs, in: manifest) ?? false
+        // With no core nothing's granted, as an empty record allows nothing.
+        let record = core?.record(manifest.id) ?? ModuleRecord()
+        let jobs = record.grants.has(.jobs, in: manifest)
         return manifest.permissions.map { asked in
-            ModulePermissionRow(
+            let on = record.grants.has(asked.permission, in: manifest)
+            return ModulePermissionRow(
                 id: asked.permission.rawValue, title: asked.permission.title,
-                reason: asked.reason, on: grants?.has(asked.permission, in: manifest) ?? false,
-                enabled: asked.permission != .jobsAuto || jobs)
+                reason: asked.reason, on: on, enabled: asked.permission != .jobsAuto || jobs,
+                detail: permissionDetail(asked, record: record, manifest: manifest, core: core),
+                action: asked.permission == .slackRead && on ? ModulesRows.chooseChannels : nil)
+        }
+    }
+
+    // The line under a permission's reason. slack-read lists its channels by name once the
+    // user has saved them in the picker this run, and by id otherwise, as heimdall.json keeps
+    // only ids and names are never stored. open-links names the hosts whose links open straight
+    // away: those the user allowed while it's on, and those an Allow would give while it's off.
+    private static func permissionDetail(
+        _ asked: PermissionRequest, record: ModuleRecord, manifest: ModuleManifest,
+        core: HeimdallCore?
+    ) -> String? {
+        switch asked.permission {
+        case .slackRead:
+            ModulesRows.channels(record.channels.map { core?.channelName($0) ?? $0 })
+        case .openLinks: PermissionNotes.links(record.allowedHosts(in: manifest) ?? asked.hosts)
+        case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto, .discuss:
+            nil
         }
     }
 
@@ -361,3 +548,122 @@ extension Shell {
         }
     }
 }
+
+#if DEBUG
+// How a test port's install ended, once it has: nil inside means it's in.
+@MainActor
+private final class TestInstallEnd {
+    var refusal: InstallRefusal??
+}
+
+// The test port's ops for the screenshot copy, which only a test home takes
+// (TestPortRequest.needsTestHome). They press what the user would press, so Heimdall's panel
+// still asks and still waits for an item to settle before a press counts.
+extension Shell {
+    // Install from folder… with the folder in place of the picker. The install asks in
+    // Heimdall's panel as usual, so this waits up to 10 s for that and answers nil once the
+    // approval shows, or with why the install ended first. The install itself goes on until the
+    // approval's answered.
+    public func installTestModule(_ path: String) async -> String? {
+        guard let installed, let desk = heimdall?.desk else {
+            return "this build has no module host"
+        }
+        let end = TestInstallEnd()
+        let folder = URL(filePath: path, directoryHint: .isDirectory)
+        Task { end.refusal = .some(await installed.installFromFolder(folder)) }
+        for _ in 0..<100 {
+            if let refusal = end.refusal {
+                return refusal.map { $0.text ?? "the install was called off" }
+            }
+            if case .approval(let request)? = desk.current?.kind, request.kind == .install {
+                return nil
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return "the install didn't ask in Heimdall's panel within 10 s"
+    }
+
+    // Allow, Save or Cancel in Heimdall's panel, through the panel as its buttons go, so a press
+    // before the item has shown for the settle time does nothing and says so, and ticks in the
+    // channel picker by name. nil once it's done, else why not.
+    public func runHeimdallTest(_ action: TestHeimdallAction) -> String? {
+        guard let panels = heimdall else { return "this build has no module host" }
+        guard let item = panels.desk.current else { return "Heimdall's panel shows nothing" }
+        switch (action, item.kind) {
+        case (.allow, .approval): panels.answer(true, item: item.id)
+        case (.save, .channels): panels.savePick(item: item.id)
+        case (.cancel, .channels): panels.cancelPick(item: item.id)
+        case (.cancel, .link), (.cancel, .linkRefused): panels.answerLink(false, item: item.id)
+        case (.cancel, .discuss): panels.cancel(item: item.id)
+        case (.tick(let names), .channels): return tickTestChannels(names, panels: panels)
+        default: return "Heimdall's panel has no such button for what it shows"
+        }
+        guard panels.desk.current?.id != item.id else {
+            return "Heimdall's panel didn't take it, as it hasn't shown long enough or can't yet"
+        }
+        return nil
+    }
+
+    // Ticks the channels with these names in the picker that shows, leaving any already ticked
+    // as they are. A name the list doesn't have ticks nothing.
+    private func tickTestChannels(_ names: [String], panels: HeimdallPanels) -> String? {
+        guard let picker = panels.pickerForTest else { return "the picker's list hasn't loaded" }
+        guard let ids = TestPortMessage.channelIDs(named: names, in: picker.channels) else {
+            return "the picker doesn't list one of those channels"
+        }
+        for id in ids where !picker.ticked.contains(id) { panels.toggle(id, item: picker.item) }
+        let ticked = panels.pickerForTest?.ticked ?? []
+        return ids.allSatisfy(ticked.contains) ? nil : "the picker can't tick that many channels"
+    }
+
+    // Connect Slack or Disconnect, as the buttons in Settings > Modules do. Each waits on the
+    // browser or Slack, so it runs in its own task and the state shows how it went.
+    public func runSlackTest(_ action: TestSlackAction) -> String? {
+        guard slackAccount != nil else { return "this build has no Slack account" }
+        let links = Self.slackLinks(slackAccount)
+        switch action {
+        case .connect: links.connect()
+        case .disconnect: links.disconnect()
+        }
+        return nil
+    }
+
+    // The fields a test home's state adds (TestPortMessage.testHomeFields), and none without a
+    // test home.
+    public func testHomeState(testHome: URL?) async -> [String: JSONValue] {
+        guard testHome != nil else { return TestPortMessage.testHomeFields(nil) }
+        var parts = TestHomeParts(
+            windowNumber: window.window.windowNumber, hasHeimdall: heimdall != nil,
+            shows: heimdall?.desk.current.map { Self.testPanelItem($0.kind) },
+            channelsLoaded: heimdall?.channelsLoaded ?? false)
+        if let slackAccount {
+            parts.slack = Self.testSlackStatus(slackAccount.state)
+            if let core = modules.core, let reader = core.slack?.reader {
+                let channels = Set(modules.modules.flatMap { core.channels(of: $0.id) })
+                for channel in channels {
+                    parts.cached[channel] = await reader.cachedCount(channel)
+                }
+            }
+        }
+        return TestPortMessage.testHomeFields(parts)
+    }
+
+    private static func testPanelItem(_ kind: DeskItem.Kind) -> TestPanelItem {
+        switch kind {
+        case .approval: .approval
+        case .channels: .channels
+        case .link, .linkRefused: .link
+        case .discuss: .discuss
+        }
+    }
+
+    private static func testSlackStatus(_ state: SlackAccount.State) -> TestSlackStatus {
+        switch state {
+        case .notConnected: .notConnected
+        case .waiting: .waiting
+        case .connected: .connected
+        case .needsConnect: .signedOut
+        }
+    }
+}
+#endif

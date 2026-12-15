@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "calls": {
+    "slack.channels": [
+      { "id": "C0123ABCD", "name": "team-chat" },
+      { "id": "C0456EFGH", "name": "releases" }
+    ],
+    "slack.history": {
+      "C0123ABCD": [
+        {
+          "edited": false,
+          "replies": 2,
+          "text": "The release build is green, so I'll tag it after lunch.",
+          "threadTs": "1765101900.000100",
+          "ts": "1765101900.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": true,
+          "replies": 1,
+          "text": "Notes are in <https://example.com/notes|the doc> and <#C0456EFGH|releases>.",
+          "threadTs": "1765101800.000100",
+          "ts": "1765101800.000100",
+          "user": "U0456EFGH"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Standup moves to 10:30 on Thursday &amp; Friday.",
+          "threadTs": null,
+          "ts": "1765101700.000100",
+          "user": "U0789IJKL"
+        }
+      ],
+      "C0456EFGH": [
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Version 1.4.0 is out.",
+          "threadTs": null,
+          "ts": "1765101600.000100",
+          "user": "U0123ABCD"
+        }
+      ]
+    },
+    "slack.user": {
+      "U0123ABCD": "user-a",
+      "U0456EFGH": "user-b",
+      "U0789IJKL": "user-c"
+    }
+  }
+}

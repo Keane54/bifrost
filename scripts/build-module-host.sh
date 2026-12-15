@@ -5,10 +5,11 @@
 #
 # The module host runs a module's JavaScript in its own sandboxed process. Bifrost Dev finds it at
 # .build/module-host/bifrost-module-host, through the BifrostModuleHost key of
-# Config/Debug-Info.plist, and with no host there Settings > Modules keeps its later text. The
+# Config/Debug-Info.plist, and with no host there Settings > Modules says to run this script. The
 # script builds the host in debug with SwiftPM, copies it there and signs it ad hoc with the
 # hardened runtime and no entitlements, as <id>.native-dev.module-host, where <id> is
-# BIFROST_RELEASE_BUNDLE_ID in Config/Base.xcconfig. The Release app has no host yet.
+# BIFROST_RELEASE_BUNDLE_ID in Config/Base.xcconfig. The Release app carries its own host, which
+# scripts/release/build-app.sh builds.
 #
 # The script only builds and signs the host. It never runs it.
 #

@@ -11,6 +11,12 @@ name: Module host check
 # before it merges. A new push to a pull request stops that PR's old contract run, but a run on
 # main always completes. Its report stays as an artifact for seven days.
 #
+# It also runs on any change to ci.yml or release.yml, as they pin the same Xcode as this workflow
+# (modules/test/host-check-workflow.test.ts holds the pins together), so a new Xcode always gets a
+# contract run. That's the "after each Xcode pin change" half of T4a, and the Release workflow's
+# check-app job is the other half. A path filter can't look inside a file, so any other change to
+# those two workflows starts a contract run too.
+#
 # The signed run proves the host works when it's built like a release: signed with the Developer
 # ID and the hardened runtime, notarised and stapled. It only runs by hand on main, from Actions >
 # Module host check > Run workflow or with "gh workflow run module-host-check.yml", and each macOS
@@ -20,8 +26,10 @@ name: Module host check
 # The signed run has three jobs for the same reason as the Release workflow: no third-party code
 # ever runs next to the signing keys (user decision, 2026-11-19, docs/release.md). The build job
 # runs SwiftPM, pnpm and esbuild with no secrets, the sign job holds the secrets but only signs and
-# notarises the app it's handed, and the check job runs the stapled app with no secrets at all. The
-# build and sign jobs check out the commit the run started on, so both use the same scripts.
+# notarises the app it's handed, and the check job runs the stapled app with no secrets at all. All
+# three check out the commit the run started on, so they use the same scripts, and the sign and
+# check jobs run scripts/release/check-zip.sh on each ZIP before ditto unpacks it, so an entry
+# can't land outside the app, and scripts/release/check-unpack.sh after, so nothing else came out.
 #
 # Each action is pinned by the SHA of its commit, as in ci.yml, because a tag can move. The comment
 # gives the tag of that commit.
@@ -47,6 +55,8 @@ on:
       - scripts/module-host-check/**
       - scripts/release/lib.sh
       - .github/workflows/module-host-check.yml
+      - .github/workflows/ci.yml
+      - .github/workflows/release.yml
   push:
     branches: [main]
     paths:
@@ -65,6 +75,8 @@ on:
       - scripts/module-host-check/**
       - scripts/release/lib.sh
       - .github/workflows/module-host-check.yml
+      - .github/workflows/ci.yml
+      - .github/workflows/release.yml
 
 permissions:
   contents: read
@@ -165,11 +177,15 @@ jobs:
           name: module-host-check-unsigned
           path: ${{ runner.temp }}/unsigned
 
-      # The artifact is only data: no step runs a file of it, and build.sh --sign-only refuses an
-      # app with a symbolic link in it before it signs.
+      # The artifact is only data: no step runs a file of it, check-zip.sh refuses an entry outside
+      # the app before ditto unpacks it, check-unpack.sh refuses anything else that came out, and
+      # build.sh --sign-only refuses an app with a symbolic link in it before it signs.
       - name: Unpack the unsigned app
         run: |
-          ditto -x -k "$RUNNER_TEMP/unsigned/module-host-check.zip" "$RUNNER_TEMP/app"
+          zip="$RUNNER_TEMP/unsigned/module-host-check.zip"
+          scripts/release/check-zip.sh "$zip" "Bifrost Module Host Check.app"
+          ditto -x -k "$zip" "$RUNNER_TEMP/app"
+          scripts/release/check-unpack.sh "$RUNNER_TEMP/app" "Bifrost Module Host Check.app"
           echo "APP=$RUNNER_TEMP/app/Bifrost Module Host Check.app" >> "$GITHUB_ENV"
 
       # notarytool reads the App Store Connect key from a file. A later step deletes it.
@@ -272,6 +288,12 @@ jobs:
     runs-on: ${{ matrix.image }}
 
     steps:
+      # Only for check-zip.sh and check-unpack.sh: nothing else from the repo runs here.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       # The stapled app and the report both go in out/, which the last step uploads.
       - name: Download the stapled app
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -282,7 +304,10 @@ jobs:
       - name: Unpack the stapled app
         id: unpack
         run: |
-          ditto -x -k "$RUNNER_TEMP/out/module-host-check.zip" "$RUNNER_TEMP/app"
+          zip="$RUNNER_TEMP/out/module-host-check.zip"
+          scripts/release/check-zip.sh "$zip" "Bifrost Module Host Check.app"
+          ditto -x -k "$zip" "$RUNNER_TEMP/app"
+          scripts/release/check-unpack.sh "$RUNNER_TEMP/app" "Bifrost Module Host Check.app"
           echo "APP=$RUNNER_TEMP/app/Bifrost Module Host Check.app" >> "$GITHUB_ENV"
 
       - name: Check the signature

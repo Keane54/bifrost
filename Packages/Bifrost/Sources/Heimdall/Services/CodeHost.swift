@@ -12,6 +12,9 @@ package protocol CodeHost: Sendable {
     func download(
         _ asset: ReleaseAsset, in repo: GitHubRepo, limit: Int
     ) async -> Result<Data, ReleaseRefusal>
+    // The repo's numeric id, which stays with it through a rename or a move, so an installed
+    // module can tell its own repo from another that takes the name later.
+    func repoID(_ repo: GitHubRepo) async -> Result<Int, ReleaseRefusal>
 }
 
 // A path of GitHub's API, such as repos/owner/name/releases/latest, with no leading slash. Each
@@ -127,6 +130,14 @@ struct ReleaseFlow: Sendable {
             }
         }
         return .failure(.badAnswer)
+    }
+
+    // The id from GitHub's answer for the repo itself, read under the release cap.
+    func repoID(_ repo: GitHubRepo) async -> Result<Int, ReleaseRefusal> {
+        let read = await transport.read(.repo(repo), as: .json, limit: limits.releaseBytes)
+        guard case .body(let data) = read else { return .failure(refusal(read, kind: .json)) }
+        guard let id = RepoAnswer.id(data, limits: limits) else { return .failure(.badAnswer) }
+        return .success(id)
     }
 
     // The file's bytes. The cap is on the bytes that came, never on the size GitHub listed, and

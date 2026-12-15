@@ -10,8 +10,13 @@ package enum ReleaseRefusal: Error, Sendable, Equatable {
     // chose it.
     case tagNotAVersion(String)
     case tooLarge, rateLimited, offline, badAnswer
+    // GitHub now gives the repo another numeric id than the one the module was installed from, so
+    // it's another repo under the same name, such as one made after the first was deleted,
+    // renamed or moved away. Only an update or its check meets it.
+    case repoChanged
 
-    // The texts the user approved with the mockup on 2026-12-07.
+    // The texts the user approved with the mockup on 2026-12-07, and repoChanged's with 1D's
+    // plan on 2026-12-09.
     package var text: String {
         switch self {
         case .notARepo:
@@ -40,6 +45,9 @@ package enum ReleaseRefusal: Error, Sendable, Equatable {
             "Bifrost couldn't reach GitHub. Check your connection and try again."
         case .badAnswer:
             "GitHub sent an answer Bifrost couldn't read, so try again later."
+        case .repoChanged:
+            "This repo isn't the one you installed from, as GitHub now gives it a different id, "
+                + "so Bifrost won't update from it."
         }
     }
 }

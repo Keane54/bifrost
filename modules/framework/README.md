@@ -34,9 +34,10 @@ block takes. Leave the DOM and Node out of the module's `tsconfig`, as the scaff
 ## What's in it
 
 - `@bifrost-modules/module-framework` has the building blocks (`Stack`, `Row`, `Card`, `Text`,
-  `Button`, `TextField`, `List` and the rest), `render` and `Panels`, the hooks (`useStorage`,
-  `useModuleJob`, `useRefresh`, `useDiscuss`, `useNotify`, `usePanels` and `useFocus`), `bifrost`
-  for the calls themselves and `onSignal` for Bifrost's signals.
+  `Button`, `TextField`, `List`, `SourceLink` and the rest), `render` and `Panels`, the hooks
+  (`useStorage`, `useModuleJob`, `useRefresh`, `useDiscuss`, `useNotify`, `usePanels`, `useFocus`,
+  and `useSlack`, `useSlackChannels` and `useSlackUser` for Slack), `slackText` for Slack's markup,
+  `bifrost` for the calls themselves and `onSignal` for Bifrost's signals.
 - `@bifrost-modules/module-framework/testing` has `runModule`, which runs a bundled module in a
   `node:vm` context with only the globals Bifrost's host gives it, checks every batch it sends the
   way Heimdall does and lets a test press buttons, type into fields and send signals. `node:vm`

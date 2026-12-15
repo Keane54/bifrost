@@ -13,13 +13,13 @@ labels (`SettingsRows.swift`), the search (`SettingsSearch`), the save tracker a
 (`SettingsEffects`). The panel that uses them is in `BifrostSettings/UI`, where `SettingsModel`
 holds the current tab, the search and the saves, `SettingsPanel` draws the panel with the shared
 rows of `SettingsRowViews.swift`, `GeneralSection`, `SlashSection`, `KeysSection`, `LiveSection`,
-`SkillsSection` and `ModulesSection` draw their sections, `LiveModel` holds the state of Live
-details and the skills, and `SettingsPanels` gives the canvas its body. The shell makes the
-panel's model once the settings store opens, and hands it its links to the window and the
-services at that point (`SettingsLinks`, built by `Shell.settingsLinks`). The login item behind
-Start at login is in `BifrostSettings/Services` (`LoginItem.swift`). The rules of
-the key editor belong with the other key rules, in `BifrostKeyboard/Model` (`KeyEditor.swift`
-and `KeyRecording.swift`).
+`SkillsSection` and `ModulesSection` draw their sections, with `SlackGroup` at the top of Modules,
+`LiveModel` holds the state of Live details and the skills, and `SettingsPanels` gives the canvas
+its body. The shell makes the panel's model once the settings store opens, and hands it its links to
+the window and the services at that point (`SettingsLinks`, built by `Shell.settingsLinks`). The
+login item behind Start at login is in `BifrostSettings/Services` (`LoginItem.swift`). The rules of
+the key editor belong with the other key rules, in `BifrostKeyboard/Model` (`KeyEditor.swift` and
+`KeyRecording.swift`).
 
 ## The panel
 
@@ -56,20 +56,19 @@ Settings has nine sections, shown as tabs in this order:
 | Daily update | The daily update reminder and the drafts Claude writes for each channel |
 | Live details | The Claude Code plugin that sends Bifrost its live session details |
 | Skills | The Bifrost skills plugin |
-| Modules | Installing and updating modules, and Developer mode, which loads one from a folder while you build it (Bifrost Dev only) |
+| Modules | Connecting Slack, installing and updating modules, and Developer mode, which loads one from a folder while you build it |
 | Updates | Automatic updates of Bifrost |
 
-Modules only has something to show in Bifrost Dev once its module host has been built. A Bifrost
-Dev without the host says how to build it, and any other build keeps the tab and shows "This
-section comes in a later build of Bifrost Dev." instead, so
-every section is already where you'd expect it to be. This page covers General, Slash commands,
-Keys and Modules in full, and the other sections have their own pages: Reviews in
-`docs/behaviour/reviews.md` ("Settings > Reviews"), the Daily update in
+Modules only has something to show in a build with a module host, which Bifrost Dev has once it's
+been built and the Release app carries inside it. A Bifrost Dev without the host says how to build
+it, and a Release app whose host has gone missing says to download Bifrost again. This page covers
+General, Slash commands, Keys and Modules in full, and the other sections have their own pages:
+Reviews in `docs/behaviour/reviews.md` ("Settings > Reviews"), the Daily update in
 `docs/behaviour/daily-update.md` ("Settings > Daily update"), Live details and Skills in
 `docs/behaviour/live.md` and `docs/behaviour/skills.md` ("Settings > Live details" and "Settings >
-Skills"), and Updates in `docs/behaviour/updates.md` ("Settings > Updates"). While Live
-details or Claude Code needs your attention, the Live details tab shows a small white square after
-its title, the same dot as the Settings gear of the side bar ("The warning dot" in `live.md`).
+Skills"), and Updates in `docs/behaviour/updates.md` ("Settings > Updates"). While Live details or
+Claude Code needs your attention, the Live details tab shows a small white square after its title,
+the same dot as the Settings gear of the side bar ("The warning dot" in `live.md`).
 
 The General section has these rows, in this order. The label is the one thing that names a row:
 it's what the row shows and what the search looks for, and `GeneralRow` holds each one exactly as
@@ -140,9 +139,9 @@ Each section offers the search a set of rows, and each row has a text:
 - A Keys row is found by the name of its action, such as "Take control", or by its key.
 - Live details and Skills are each one row made of their words: the title, the state line, the
   button labels and, for Skills, the name of each skill. So "hand-over" finds the Skills section.
-- Modules has two rows, Installed modules and Developer mode, each found by its label, and only in
-  a build with the module host. The buttons and the lists of modules under them aren't searched,
-  but they come with their row, the dev modules only while Developer mode is on.
+- Modules has three rows, Slack, Installed modules and Developer mode, each found by its label, and
+  only in a build with the module host. The buttons and the lists of modules under them aren't
+  searched, but they come with their row, the dev modules only while Developer mode is on.
 
 A section with no rows isn't searched at all. That's how a section that still shows the later-build
 text stays out of the results, even when you type its title, and it's also true of Live details
@@ -372,23 +371,71 @@ Save never keeps Settings open with no error in sight. The full rules, with each
 ## Settings > Modules
 
 A module is an add-on panel that someone writes in JavaScript, and Bifrost runs each one in its own
-sandboxed process, the module host, while one of its panels is open. The section has two parts:
-the modules you've installed from a GitHub release or a folder, which run whenever there's a host,
-and Developer mode, which loads a module from a folder on your own Mac while you build it and is off
-by default. Both only work in Bifrost Dev for now.
+sandboxed process, the module host, while one of its panels is open. The section has three parts:
+Slack, which the modules you allow can read once you connect it, the modules you've installed from
+a GitHub release or a folder, which run whenever there's a host, and Developer mode, which loads a
+module from a folder on your own Mac while you build it and is off by default.
 
-The section only shows in a build that has the module host. `scripts/build-module-host.sh` builds
-it into `.build/module-host/bifrost-module-host` and signs it ad hoc, and Bifrost Dev finds it
-through the `BifrostModuleHost` key of `Config/Debug-Info.plist`, as long as that's an absolute
-path to a file it can run, not a link (`ModuleHostPath`). The Release app has no such key, so the
-tab shows the later text. A Bifrost Dev whose host hasn't been built yet shows "This build has no
-module host. Run scripts/build-module-host.sh, then open Bifrost Dev again." instead. In both the
-search leaves the section out, and Bifrost never opens or creates the files described below.
+The section only shows in a build that has the module host (`ModuleHostPath`, and "Where a module
+can run" in `docs/behaviour/modules.md`). Bifrost Dev finds the one `scripts/build-module-host.sh`
+builds through the `BifrostModuleHost` key of `Config/Debug-Info.plist`, and the Release app runs
+the one in its own `Contents/Helpers`. A Bifrost Dev whose host hasn't been built yet shows "This
+build has no module host. Run scripts/build-module-host.sh, then open Bifrost Dev again." instead,
+and a Release app whose host has gone missing "This copy of Bifrost is missing its module host, so
+download Bifrost again to use modules." Either way the search leaves the section out, and Bifrost
+never opens or creates the files described below.
+
+### Slack
+
+The Slack group comes first, with the heading Slack, a line that says where Slack stands and one
+button that moves it on (`SlackGroup`, with its texts in `SlackRows`). Bifrost connects to one
+Slack workspace at a time, and only the modules you allow `slack-read` read it, each only in the
+public channels you choose for it (`docs/behaviour/modules.md`, "Slack").
+
+- With no connection the line is "Connect Slack so the modules you allow can read the public
+  channels you choose. Bifrost never reads direct messages." and the button is Connect Slack, which
+  opens Slack's page in your browser.
+- While that sign-in waits, the line says "Allow Bifrost in your browser to finish connecting."
+  and the button is Cancel.
+- Once connected, the line says "Connected to \<workspace\>." and the button is Disconnect, which
+  cancels both of Bifrost's tokens at Slack and deletes them from your Mac. The workspace's name
+  comes from Slack, so it loses any character that could change how the line reads, stays on one
+  line, is cut at 64 characters, and reads "Connected to Slack." if nothing's left.
+- After Slack has signed Bifrost out, the line says "Slack has signed Bifrost out, so connect again
+  to keep reading channels." in the warning colour, and Connect Slack comes back.
+
+Why the last Connect didn't work shows under the button in the error line's look: "Slack didn't
+connect, as Allow wasn't pressed.", "Slack didn't connect in time, so try again.", "Bifrost couldn't
+reach Slack, so check your connection and try again.", "Slack gave Bifrost more access than it
+asked for, so Bifrost disconnected straight away.", "Bifrost couldn't save the Slack sign-in in
+your keychain, so it didn't connect." or, with Slack's own error code, "Slack didn't connect
+(\<code\>)." A Disconnect the keychain stopped says "Couldn't disconnect, the keychain didn't open.
+Try again." and leaves Disconnect there, as Slack is still connected.
+
+At the foot of the group, "Use your own Slack app" opens with an arrow. It's for a Slack app you've
+made for your own workspace, which reads at Slack's usual limits rather than the ones Slack gives
+Bifrost's own app until it's on the Marketplace. The hint reads "For a Slack app you've made for
+your workspace, with PKCE and token rotation on and \<redirect\> as a redirect URL. Bifrost then
+reads at your app's own limits.", with `bifrost://slack-auth` or `bifrost-dev://slack-auth`, as
+each build has its own.
+Under it come the Client ID field, Use this app and, while your app is the one in use, Use
+Bifrost's app, and "Using your own Slack app." shows under the group's line meanwhile. While Slack's
+connected, "Changing the app disconnects Slack, so you'll connect again afterwards." says what a
+change does, and the field and buttons are off while a change waits on Slack.
+
+- A client ID is two numbers of 1 to 20 digits with a dot between them, trimmed as every field is,
+  and anything else says "That isn't a Slack client ID, which is two numbers with a dot between
+  them." under the buttons until the field changes. Bifrost's own client ID goes as Use Bifrost's
+  app does.
+- A change that doesn't go through, as when the keychain stops the Disconnect, keeps what you typed,
+  so you can try again. Once the app is in use the field shows its ID.
+- The client ID goes into `slack.json`, whether or not Slack's connected, and there's no client
+  secret anywhere, as the sign-in is PKCE.
 
 ### Installed modules
 
-With the host there, the installed modules come first, whether Developer mode is on or off (user
-decision, 2026-12-07):
+With the host there, the installed modules come after Slack, whether Developer mode is on or off
+(user decision, 2026-12-07):
 
 - **Installed modules** is the heading, in the strong label's look, with the hint "Each module runs
   in its own sandbox and only gets what you allow." Under it sit Install from GitHub…, Install from
@@ -477,7 +524,14 @@ Developer mode comes after the installed modules:
   While it's on, the row's problem, such as "This module's folder has no sample-data.json.", shows
   under the switch in an open row and under the folder in a closed one.
 - An open row has a Permissions group with one switch for each permission the module asks for,
-  each with Bifrost's title for it and the author's reason under it. A switch reads On only while
+  each with Bifrost's title for it and the author's reason under it, and Bifrost's own line under
+  two of them. Under `slack-read` it's the channels the module reads, "Channels: #team-chat,
+  #releases" or "No channels chosen yet.", by name once Bifrost has read the names this run and by
+  id until then, as names are never stored, with "Choose channels…" under it while the switch is
+  on, which opens Heimdall's channel picker. Under `open-links` it's which links open straight
+  away, as the approval says it ("Permissions and the approval" in `docs/behaviour/modules.md`): the
+  hosts you allowed that the manifest still names while it's on, and the manifest's own while it's
+  off, as an Allow would give those. A switch reads On only while
   the grant counts. Turning one off works at once, and the module's next call to it is refused with
   `not-allowed`, a waiting job that needs it ends, and a Discuss request waiting on `discuss` goes.
   Turning one back on shows its approval in Heimdall's panel (`docs/behaviour/modules.md`,
@@ -505,7 +559,10 @@ Settings knows nothing about how modules run. The shell makes Heimdall's module 
 and hands the section its links (`ModulesLinks`, built by `Shell.moduleLinks`): whether there's a
 host, the installed rows with their update states and the dev rows, each with their permissions and
 job settings, the folder pickers, the install dialog, Install, Load, Open, Update, Go back, Reload
-and Remove, Check for updates, the sample data and permission switches, and the folder check. The
+and Remove, Check for updates, the sample data and permission switches, Choose channels…, and the
+folder check. Slack has links of its own (`SlackLinks`, built by `Shell.slackLinks`), and the shell
+maps the account's state to the group's line, with the text of why the last Connect didn't work
+already filled in, so Settings never sees Heimdall's account. The
 shell also gives the hub Developer mode each time the settings change, and until the first time it
 does, a dev module's panel restored at launch shows no notice, so it never says "isn't installed or
 loaded" for a moment while the settings open. If Bifrost stops first, the hub counts Developer mode

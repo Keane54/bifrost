@@ -10,7 +10,8 @@ PRODUCT_NAME = Bifrost
 CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO
 // Xcode adds an INFOPLIST_KEY_ setting to the Info.plist only for a key that macOS defines. Thus
 // the key of the releases address is in Config/Release-Info.plist, and Xcode adds the generated
-// keys to it.
+// keys to it. That file also registers the bifrost URL scheme, which Slack's sign-in comes back to
+// as bifrost://slack-auth.
 INFOPLIST_FILE = Config/Release-Info.plist
 EXCLUDED_SOURCE_FILE_NAMES = AppIconDev.icns
 

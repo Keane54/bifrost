@@ -643,6 +643,106 @@ struct ShadowTreeTests {
         #expect(tree.apply(holding) == .failure(.badChild(parent: 10, child: 11)))
     }
 
+    // MARK: The SourceLink
+
+    // A SourceLink needs exactly one target: an href the link rule takes or a slack ref. Both or
+    // neither is refused when it's made, and so is an update that takes its one target away or
+    // adds the other, while an update that swaps one for the other in one go passes.
+    @Test func aSourceLinkNeedsExactlyOneTarget() throws {
+        let href = WireValue.string("https://example.com/a?b=c")
+        let slack = WireValue.object([
+            "channel": .string("C0123ABCD"), "ts": .string("1733740000.000100"),
+            "thread": .null,
+        ])
+        let label = WireValue.string("Open")
+        var tree = try baseTree()
+        let web = create(10, "SourceLink", ["label": label, "href": href, "disabled": .bool(true)])
+        let checked = try tree.apply([web, append(2, 10)]).get()
+        let kept: [String: WireValue] = ["label": label, "href": href, "disabled": .bool(true)]
+        #expect(checked.ops.first == .create(10, .sourceLink, kept))
+        let message = create(11, "SourceLink", ["label": label, "slack": slack])
+        #expect((try? tree.apply([message, append(2, 11)]).get()) != nil)
+
+        for props: [String: WireValue] in [
+            ["label": label], ["label": label, "href": href, "slack": slack],
+            ["label": label, "href": .null, "slack": .null],
+        ] {
+            var fresh = try baseTree()
+            #expect(
+                fresh.apply([create(12, "SourceLink", props), append(2, 12)])
+                    == .failure(.badProp(12, "href")), "\(props)")
+        }
+        func update(_ id: Int, _ changes: [String: WireValue]) -> WireValue {
+            .array([.string("update"), number(id), .object(changes)])
+        }
+        #expect(tree.apply([update(10, ["href": .null])]) == .failure(.badProp(10, "href")))
+        #expect(tree.apply([update(10, ["slack": slack])]) == .failure(.badProp(10, "href")))
+        #expect((try? tree.apply([update(10, ["href": .null, "slack": slack])]).get()) != nil)
+        // A label is needed, with something in it and on one line.
+        let labels: [(WireValue, BatchRefusal)] = [
+            (.null, .badProp(12, "label")), (.string(""), .badProp(12, "label")),
+            (.string("a\nb"), .hiddenCharacter(12)),
+        ]
+        for (bad, refusal) in labels {
+            var fresh = try baseTree()
+            let link = create(12, "SourceLink", ["label": bad, "href": href])
+            #expect(fresh.apply([link, append(2, 12)]) == .failure(refusal), "\(bad)")
+        }
+    }
+
+    // An href the link rule refuses is a bad prop, and a hidden character in one refuses the
+    // node, as it does in any other prop. A slack ref with a key it doesn't take, without its ts,
+    // or with an id that isn't Slack's is a bad prop too, and so is a handler.
+    @Test func aSlackRefWithAnExtraKeyIsRefused() throws {
+        let ref: [String: WireValue] = [
+            "channel": .string("C0123ABCD"), "ts": .string("1733740000.000100"),
+        ]
+        let rows: [(String, [String: WireValue], BatchRefusal)] = [
+            ("http", ["href": .string("http://example.com/")], .badProp(10, "href")),
+            ("a port", ["href": .string("https://example.com:8443/")], .badProp(10, "href")),
+            ("U+202E", ["href": .string("https://example.com/\u{202E}")], .hiddenCharacter(10)),
+            ("a number", ["href": .number(1)], .badProp(10, "href")),
+            (
+                "an extra key",
+                ["slack": .object(ref.merging(["team": .string("T0123ABCD")]) { $1 })],
+                .badProp(10, "slack")
+            ),
+            ("no ts", ["slack": .object(["channel": .string("C0123ABCD")])], .badProp(10, "slack")),
+            (
+                "a direct message",
+                ["slack": .object(ref.merging(["channel": .string("D0123ABCD")]) { $1 })],
+                .badProp(10, "slack")
+            ),
+            (
+                "U+200B in the ts",
+                [
+                    "slack": .object(
+                        ref.merging(["ts": .string("1733740000.0001\u{200B}00")]) { $1 })
+                ],
+                .hiddenCharacter(10)
+            ),
+            ("a string", ["slack": .string("C0123ABCD")], .badProp(10, "slack")),
+            (
+                "a handler", ["href": .string("https://example.com/"), "onPress": handler(1)],
+                .badProp(10, "onPress")
+            ),
+        ]
+        for (name, props, refusal) in rows {
+            var tree = try baseTree()
+            let all = ["label": WireValue.string("Open")].merging(props) { $1 }
+            #expect(
+                tree.apply([create(10, "SourceLink", all), append(2, 10)]) == .failure(refusal),
+                "\(name)")
+        }
+        // It holds nothing, not even text.
+        var tree = try baseTree()
+        let holding = [
+            create(10, "SourceLink", ["label": .string("Open"), "slack": .object(ref)]),
+            text(11, "x"), append(10, 11), append(2, 10),
+        ]
+        #expect(tree.apply(holding) == .failure(.badChild(parent: 10, child: 11)))
+    }
+
     // R4: the title, the label and each card's label and text all count towards the text
     // budget, so cards can't take a tree past it. The budget is lowered to 104 here, as the
     // Panel's id "main" takes 4 units.

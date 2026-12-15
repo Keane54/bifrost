@@ -18,6 +18,7 @@ import type {
   RowProps,
   SegmentedProps,
   SelectProps,
+  SourceLinkProps,
   StackProps,
   StatProps,
   TextFieldProps,
@@ -47,3 +48,4 @@ export const Loading = block<LoadingProps>('Loading')
 export const EmptyState = block<EmptyStateProps>('EmptyState')
 export const ErrorLine = block<ErrorLineProps>('ErrorLine')
 export const DiscussButton = block<DiscussButtonProps>('DiscussButton')
+export const SourceLink = block<SourceLinkProps>('SourceLink')

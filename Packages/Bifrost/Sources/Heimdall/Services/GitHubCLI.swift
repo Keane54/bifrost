@@ -48,6 +48,10 @@ package struct GitHubCLI: CodeHost {
     ) async -> Result<Data, ReleaseRefusal> {
         await flow.download(asset, in: repo, limit: limit)
     }
+
+    package func repoID(_ repo: GitHubRepo) async -> Result<Int, ReleaseRefusal> {
+        await flow.repoID(repo)
+    }
 }
 
 // One gh api call, with stdout kept as bytes and capped at the read's limit. gh's stderr can hold

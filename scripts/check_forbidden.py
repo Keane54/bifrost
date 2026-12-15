@@ -23,8 +23,15 @@ not a test. It has two forms, and each form has one file that can use it (PTY_SP
 root whose last component is Packages): a call of spawn(program:) in the PTY manager, and an init
 of PTYProcess in the file of the system spawner. The test support module can use both forms
 (PTY_SPAWN_FOLDER). The rule finds a call that spans lines. The keychain rule applies to each
-file, also a test, except the files of KEYCHAIN_FILES below a root whose last component is
-Packages (none now).
+file, also a test, except Heimdall's SystemKeychain.swift (KEYCHAIN_FILES below a root whose last
+component is Packages), and the keychain-store rule does the same for naming SystemKeychain at
+all, which only the shell's Heimdall links and the keychain check may do (KEYCHAIN_STORE_FILES),
+so no test ever reaches the real keychain. SystemKeychain.swift itself declares the type, so
+there the rule only refuses making one. The app-parts rule keeps the app's own module parts,
+which make that keychain, out of reach the same way: their name (forTheApp) only in the shell's
+Heimdall links and the shell (APP_PARTS_FILES below a root whose last component is Packages),
+and in a test or the test support module, no call of the shell's init without its own
+moduleParts:, as the public init builds the app's parts.
 
 The rules of Reviews keep each GitHub write and each git command in closed types. Three rules
 read the text of the string literals (not the code and not the comments) of the sources of
@@ -174,8 +181,8 @@ PTY_SPAWN_FOLDER = os.path.join("Bifrost", "Sources", TEST_SUPPORT)
 # An import of the Security framework (also with an attribute or a kind) and a call of its
 # Keychain API. The app reads the access token of the Claude Code login only with the Keychain
 # tool /usr/bin/security (AccessToken), which the test sandbox refuses. A read through the
-# framework would pass the sandbox, so no file uses it. A file that must use it goes in
-# KEYCHAIN_FILES after a review.
+# framework would pass the sandbox, so only the reviewed files of KEYCHAIN_FILES use it: Slack's
+# sign-in store, which the keychain-store rule keeps out of the tests.
 KEYCHAIN_RULES = [
     (
         "keychain",
@@ -185,7 +192,54 @@ KEYCHAIN_RULES = [
         ),
     ),
 ]
-KEYCHAIN_FILES = ()
+KEYCHAIN_FILES = (
+    os.path.join("Bifrost", "Sources", "Heimdall", "Services", "Slack", "SystemKeychain.swift"),
+)
+
+# SystemKeychain, the store on the real keychain, named anywhere in the code (comments and strings
+# don't count). Only the shell's Heimdall links make the one for Slack's sign-in and only the
+# keychain check of a signed app makes its own, so a test, the test support module or any other
+# file has to take a SecretStore, and the tests hand in MemorySecretStore. Refusing the name
+# itself, rather than the ways to call an init, also catches a typealias, an extension with a
+# maker, SystemKeychain.self and its .init, and a name split from its call across lines.
+KEYCHAIN_STORE_RULES = [("keychain-store", re.compile(r"\bSystemKeychain\b"))]
+# SystemKeychain.swift declares the type, so there only making one counts: a call
+# (SystemKeychain(...) or SystemKeychain.init(...)), a reference to the init, or an init through
+# the type of a declaration (x: SystemKeychain = .init(...)). The store's own file is reviewed and
+# declares no maker, so it's trusted for the other forms: a typealias, .self.init, a name split
+# from its call across lines, and an init through the type of an argument or a return
+# (f(.init(service:))). The last one also passes when the function is declared in one of the
+# KEYCHAIN_STORE_FILES, which are reviewed too.
+KEYCHAIN_STORE_MAKE_RULES = [
+    (
+        "keychain-store",
+        re.compile(r"\bSystemKeychain\s*(?:\(|\.\s*init\b|\??\s*=\s*\.\s*init\b)"),
+    ),
+]
+KEYCHAIN_STORE_FILES = (
+    os.path.join("Bifrost", "Sources", "BifrostApp", "UI", "ShellHeimdall.swift"),
+    os.path.join("Bifrost", "Sources", "BifrostApp", "Services", "KeychainCheck.swift"),
+)
+
+# The app's own module parts (ShellModuleParts.forTheApp and ShellSlackParts.forTheApp) make the
+# real keychain for Slack's sign-in, so a test that reached them through @testable could too. The
+# name is unusual on purpose, so refusing the word itself catches a member, an implicit member,
+# a typealias and a split line alike, everywhere but the file that declares them and the shell
+# that hands them to its public init.
+APP_PARTS_RULES = [("app-parts", re.compile(r"\bforTheApp\b"))]
+APP_PARTS_FILES = (
+    os.path.join("Bifrost", "Sources", "BifrostApp", "UI", "ShellHeimdall.swift"),
+    os.path.join("Bifrost", "Sources", "BifrostApp", "UI", "Shell.swift"),
+)
+# The shell's public init, the one the app target calls, builds those parts itself. So a test or
+# the test support module has to name its own parts: a call of Shell( or Shell.init( there must
+# have a moduleParts: argument. The call is read over lines, up to its closing bracket.
+# Limits of the rule: an init through the type (let s: Shell = .init(...)) isn't found, and the
+# label counts wherever it is inside the call's brackets, so one that belongs to a nested call or
+# a closure among the arguments passes too. Either needs a deliberate bypass, which review catches.
+SHELL_INIT = re.compile(r"\bShell\s*(?:\.\s*init\s*)?\(")
+SHELL_PARTS_LABEL = re.compile(r"\bmoduleParts\s*:")
+TEST_SUPPORT_FOLDER = os.path.join("Bifrost", "Sources", TEST_SUPPORT) + os.sep
 
 # The GitHub and git rules of Reviews. The words of GitHub and git live in string literals, so
 # three rules read the text of each string literal (string_literals), not the code and not the
@@ -538,6 +592,29 @@ def check_spanning(text, rule):
         yield number, name, lines[number - 1].strip()
 
 
+def shell_inits_without_parts(text):
+    """Yield (line number, rule, source line) for each call of the shell's init with no
+    moduleParts: argument, read over lines (SHELL_INIT). The arguments run to the bracket that
+    closes the call's own, on the code with no comments and no string text (split_line)."""
+    state = {"block": False, "stack": []}
+    lines = text.splitlines()
+    code = "\n".join(split_line(raw, state) for raw in lines)
+    for match in SHELL_INIT.finditer(code):
+        depth = 0
+        end = len(code)
+        for index in range(match.end() - 1, len(code)):
+            if code[index] == "(":
+                depth += 1
+            elif code[index] == ")":
+                depth -= 1
+                if depth == 0:
+                    end = index
+                    break
+        if not SHELL_PARTS_LABEL.search(code, match.end(), end):
+            number = code.count("\n", 0, match.start()) + 1
+            yield number, "app-parts", lines[number - 1].strip()
+
+
 def string_literals(text):
     """Return (line number, text) for each string literal of a file, in their order.
 
@@ -656,6 +733,11 @@ def file_rules(relative, package, test):
         rules += SHARED_STATE_RULES
     if not (package and relative in KEYCHAIN_FILES):
         rules += KEYCHAIN_RULES
+    if not (package and relative in KEYCHAIN_STORE_FILES):
+        own = package and relative in KEYCHAIN_FILES
+        rules += KEYCHAIN_STORE_MAKE_RULES if own else KEYCHAIN_STORE_RULES
+    if not (package and relative in APP_PARTS_FILES):
+        rules += APP_PARTS_RULES
     if (
         not test
         and package
@@ -682,6 +764,8 @@ def main(roots):
             relative = os.path.relpath(path, root)
             rules = file_rules(relative, package, test)
             findings = list(check_text(text, rules, all_rules=not test))
+            if test or (package and relative.startswith(TEST_SUPPORT_FOLDER)):
+                findings += shell_inits_without_parts(text)
             if not test:
                 for pattern, owner in PTY_SPAWN_FORMS:
                     if not spawn_allowed(relative, package, owner):

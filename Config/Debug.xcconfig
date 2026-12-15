@@ -17,7 +17,8 @@ PRODUCT_NAME = Bifrost Dev
 // That file also gives the debug test port the path of the fake claude of this repo
 // (BifrostFakeClaude, from SRCROOT). The bench runs only with that claude. It also names the module
 // host that scripts/build-module-host.sh builds (BifrostModuleHost), which Settings > Modules needs
-// to load a module from a folder. The Release app has neither key.
+// to load a module from a folder. The Release app has neither key. It also claims the bifrost-dev
+// URL scheme, where Slack's sign-in comes back to Bifrost Dev.
 INFOPLIST_FILE = Config/Debug-Info.plist
 BIFROST_APP_ICON = AppIconDev
 EXCLUDED_SOURCE_FILE_NAMES = AppIcon.icns

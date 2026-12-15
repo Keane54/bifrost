@@ -15,16 +15,18 @@ final class FakeCodeHost: CodeHost {
         case latestRelease(GitHubRepo)
         case commit(tag: String, repo: GitHubRepo)
         case download(assetID: Int, repo: GitHubRepo, limit: Int)
+        case repoID(GitHubRepo)
     }
 
     enum Kind: Sendable, Hashable {
-        case latestRelease, commit, download
+        case latestRelease, commit, download, repoID
     }
 
     private struct State {
         var release: Result<ReleaseInfo, ReleaseRefusal> = .failure(.badAnswer)
         var commits: [String: Result<String, ReleaseRefusal>] = [:]
         var downloads: [Int: Result<Data, ReleaseRefusal>] = [:]
+        var repoID: Result<Int, ReleaseRefusal> = .failure(.badAnswer)
         var calls: [Call] = []
         var gates: [Kind: TestGate] = [:]
     }
@@ -48,6 +50,11 @@ final class FakeCodeHost: CodeHost {
     // The answer to a download of the asset with this id.
     func answer(download: Result<Data, ReleaseRefusal>, for assetID: Int) {
         state.withLock { $0.downloads[assetID] = download }
+    }
+
+    // The answer to every repoID, whichever repo it names.
+    func answer(repoID: Result<Int, ReleaseRefusal>) {
+        state.withLock { $0.repoID = repoID }
     }
 
     // Holds every later call of the kind at the gate this gives back. The test opens it, and
@@ -76,6 +83,12 @@ final class FakeCodeHost: CodeHost {
         let gate = arrive(.download(assetID: asset.id, repo: repo, limit: limit), kind: .download)
         await gate?.pass()
         return state.withLock { $0.downloads[asset.id] ?? .failure(.badAnswer) }
+    }
+
+    func repoID(_ repo: GitHubRepo) async -> Result<Int, ReleaseRefusal> {
+        let gate = arrive(.repoID(repo), kind: .repoID)
+        await gate?.pass()
+        return state.withLock { $0.repoID }
     }
 
     private func arrive(_ call: Call, kind: Kind) -> TestGate? {

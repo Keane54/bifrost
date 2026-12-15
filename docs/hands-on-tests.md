@@ -1714,6 +1714,29 @@ The first four need nothing published.
   hello", "the code line didn't go in", "no batch within 10 s", "the first line after the code
   wasn't a batch" or "the 1,000 pings took longer than 60 s" (or clicks).
 
+These checks try Slack and links where the tests can't: Slack's own pages, your keychain and your
+browser. They need a Slack workspace you can add an app to, with a public channel such as
+`#team-chat`, and `pnpm --dir modules/host-check build`, which also builds the Slack demo,
+Channel digest, into `modules/host-check/dist-slack`.
+
+- [ ] In Settings > Modules, click Connect Slack, then Allow and Open in your browser. Settings
+  should say "Connected to \<workspace\>." Quit Bifrost Dev and open it again: it should still be
+  connected. After a rebuild the login keychain may ask once, and Always Allow is fine.
+- [ ] Install from folder… `modules/host-check/dist-slack`. The approval should show the
+  Permissive badge and both Permissive permissions with their notes, "You'll choose the channels
+  next." under the Slack one and "Every link asks you first." under the links one. Click Install:
+  the channel picker should open in Heimdall's panel.
+- [ ] Tick `#team-chat` and Save, then open Channel digest: the channel's messages should show with
+  their authors' names. Post a new message and edit an old one in Slack, wait a minute and press
+  Refresh: both should show as they are in Slack.
+- [ ] Click "Open in Slack" on a message: Slack should open on that message without asking. Click
+  "About this demo": Heimdall's panel should ask "Open this link?" with the whole URL.
+- [ ] Click Disconnect. Channel digest should say it couldn't list the channels, with
+  `slack-not-connected`, and Bifrost should be gone from the workspace's authorised apps in Slack.
+- [ ] Once a release with Slack is out, try the released Bifrost: Connect Slack should come back
+  through `bifrost://`, the Event log should have no line about the login keychain, and Install from
+  folder… in Settings > Modules should install a module.
+
 ## Fixed layout
 
 - [ ] In Settings > General, set Layout to Fixed. Three square columns should show, with the same

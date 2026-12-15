@@ -15,7 +15,11 @@
 # 2. Autoupdate, then Updater.app, then Sparkle.framework.
 # 3. Each other framework and each dynamic library in Contents/Frameworks.
 # 4. Each other Mach-O file in Contents/MacOS.
-# 5. The app, with the entitlements file. The app gets no debugger entitlement.
+# 5. The module host in Contents/Helpers, with the identifier <bundle id>.module-host and no
+#    entitlements, since the host runs third-party JavaScript and needs nothing beyond the
+#    hardened runtime's defaults. Helpers holds only the host (add-host.sh), and the script
+#    checks that before it signs anything, so nothing else gets the app's signature this way.
+# 6. The app, with the entitlements file. The app gets no debugger entitlement.
 # The app has no App Sandbox, so Sparkle does not use its XPC services. The script signs them
 # because they are in the framework, and the notary service refuses unsigned code.
 #
@@ -75,6 +79,26 @@ if [ ! -d "$current" ]; then
     fail "Sparkle.framework has no Versions/B. Check the order of this script against the" \
         "documentation of the new version of Sparkle."
 fi
+
+# The host is checked before anything is signed, so a refusal leaves the app as it was. Its
+# identifier takes the app's bundle ID as a prefix, as the host check's build does.
+info="$app/Contents/Info.plist"
+bundle=$(plutil -extract CFBundleIdentifier raw -o - "$info" 2>/dev/null) || bundle=""
+printf '%s\n' "$bundle" | grep -E -q -x '[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+' ||
+    fail "The Info.plist of $app has no CFBundleIdentifier such as com.example.app."
+helpers="$app/Contents/Helpers"
+host="$helpers/bifrost-module-host"
+[ ! -L "$helpers" ] && [ -d "$helpers" ] ||
+    fail "$app has no Contents/Helpers folder, so it has no module host to sign."
+# find lists every other entry, so a name with a newline in it can't pass for the host's name, as
+# it could when ls output was read line by line.
+others=$(find "$helpers" -mindepth 1 -maxdepth 1 ! -name bifrost-module-host) ||
+    fail "find couldn't read $helpers."
+[ -z "$others" ] || fail "Contents/Helpers holds more than the module host:" \
+    "$(printf '%s\n' "$others" | sed 's|^.*/||' | tr '\n' ' ')"
+[ ! -L "$host" ] && [ -f "$host" ] ||
+    fail "Contents/Helpers/bifrost-module-host of $app isn't a file."
+
 for xpc in "$current"/XPCServices/*.xpc; do
     [ -e "$xpc" ] || continue
     case ${xpc##*/} in
@@ -102,7 +126,7 @@ for item in "$frameworks"/*; do
     esac
 done
 
-main=$(plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist" 2>/dev/null) ||
+main=$(plutil -extract CFBundleExecutable raw -o - "$info" 2>/dev/null) ||
     fail "The Info.plist of $app has no CFBundleExecutable."
 for item in "$app"/Contents/MacOS/*; do
     [ -f "$item" ] || continue
@@ -112,5 +136,6 @@ for item in "$app"/Contents/MacOS/*; do
     fi
 done
 
+sign "$host" --identifier "$bundle.module-host"
 sign "$app" --entitlements "$entitlements"
 codesign --verify --deep --strict --verbose=2 "$app" || fail "The signature of $app is not valid."

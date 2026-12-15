@@ -1,0 +1,1070 @@
+import BifrostFoundation
+import Foundation
+
+// Reads Slack for the modules that ask, within Slack's limits, and holds what it read in memory
+// only. It holds no file and no store, so message text, names and the channel list go when
+// Bifrost quits, at Disconnect or sign-out (forgetAll), when the modules that asked have stopped,
+// and 30 minutes after the last ask.
+//
+// Each method has its own queue with the time it's next free on the clock, from the budget
+// (SlackBudget), and one fetch runs at a time from each. A 429 moves that time on by Retry-After,
+// from 1 s to 15 minutes, and its fetch goes back to the front of the queue. A channel read from
+// memory in the last minute (10 s for the user's own app) is answered at once. Otherwise the ask
+// queues one fetch for it, or joins the one already queued, and waits up to 10 s for it when the
+// queue can start it now, or answers at once from memory with pending set. The update handler
+// names the channel once the fetch has changed anything, and also once it has landed or Slack
+// has failed it, when a module was answered pending for it, so no page stays pending for good.
+// A newest page that failed is the answer until the channel is due again, as a fresh read is, so
+// a module that asks again on every update can't make Bifrost read a failing Slack any faster
+// than a working one.
+//
+// A fetch reads the newest page and merges it (ChannelCache). When that page's oldest message is
+// newer than the newest held, up to three older pages fill the gap. A thread is read from its
+// parent on in the same way, and only for a parent the reader holds in that channel, and a user
+// is looked up only when a message the asking module has read names them, so a module can't make
+// Bifrost read whatever it names or spend the workspace's shared budget on it. Each module can
+// have at most 20 fetches waiting in a queue, the reader holds at most 50 threads and 500 users,
+// and each ask can only add to what a module's chosen channels already hold.
+//
+// Every ask names the module it's for. When a module stops (moduleStopped), its waiting fetches
+// go unless another module asked for them too, a fetch it was the last asker of keeps nothing it
+// reads, and a channel or thread no running module has asked about goes a minute later, as the
+// reader only reads while a module that uses it is open. A module that loses a channel
+// (moduleLeft) lets go of it the same way, so it can't look up the people who wrote there. An
+// ask that was waiting for the budget when its module stopped or left the channel keeps nothing
+// and fetches nothing, and says which of the two dropped it.
+//
+// forgetAll drops everything and starts a new generation, so a fetch still on its way to Slack
+// brings nothing back and tells nobody. The log names a method and Slack's error code at most,
+// and never a token or anything Slack wrote.
+package actor SlackReader {
+    // The caps of "Slack's budget and the reader's caps" in the plan.
+    static let coldWait = Duration.seconds(10)
+    static let olderPages = 3
+    static let namesWait = Duration.seconds(30)
+    static let nameAge = Duration.seconds(3_600)
+    static let userAge = Duration.seconds(3_600)
+    static let listAge = Duration.seconds(600)
+    static let listPages = 10
+    static let listPageSize = 200
+    static let shortestWait = Duration.seconds(1)
+    static let longestWait = Duration.seconds(900)
+    static let rateLimitedWait = Duration.seconds(60)
+    static let idle = Duration.seconds(1_800)
+    static let sweepEvery = Duration.seconds(300)
+    static let afterLastAsker = Duration.seconds(60)
+    static let queuedPerModule = 20
+    static let threadsKept = 50
+    static let usersKept = 500
+    static let failedLineEvery = Duration.seconds(60)
+    static let listWait = Duration.seconds(30)
+
+    static func failedLine(_ method: SlackMethod, _ problem: SlackProblem) -> String {
+        "Slack: \(method.rawValue) failed (\(problem.code))."
+    }
+
+    static func waitingLine(_ method: SlackMethod, _ wait: Duration) -> String {
+        let (seconds, rest) = wait.components
+        let whole = seconds + (rest > 0 ? 1 : 0)
+        return
+            "Slack: \(method.rawValue) is waiting \(whole) s, as Slack asked Bifrost to slow down."
+    }
+
+    // What a fetch is for, which a second ask for the same thing joins.
+    private enum Key: Hashable, Sendable {
+        case channel(String)
+        case thread(String, String)
+        case info(String)
+        case user(String)
+        case list
+    }
+
+    // Which page a fetch reads.
+    private enum Step: Sendable {
+        case newest
+        case older(cursor: String, left: Int)
+        case replies(cursor: String?, left: Int)
+        case single
+        case list
+    }
+
+    private struct Fetch: Sendable {
+        let id: Int
+        let method: SlackMethod
+        let key: Key
+        let step: Step
+        let generation: Int
+        // The modules waiting for it. Only the channel list, which Heimdall's own picker asks
+        // for, has none, and no module's stop drops it.
+        var askers: Set<String>
+        let forHeimdall: Bool
+
+        var isWanted: Bool { forHeimdall || !askers.isEmpty }
+    }
+
+    // How a fetch ended, for whoever waits for it.
+    private enum Landing: Sendable {
+        case landed, failed(SlackProblem), dropped, timedOut
+    }
+
+    // What the reader holds for a channel or a thread, and who asked about it when.
+    private struct Entry {
+        var cache = ChannelCache()
+        var fetchedAt: Date?
+        var readAt: Duration?
+        var askedAt: Duration
+        var askers: Set<String>
+        var orphanedAt: Duration?
+        // The modules answered pending, which hear the update when the fetch ends.
+        var waiting: Set<String> = []
+        // The newest read's failure, which an ask gets until the read is due again.
+        var failure: Known<SlackProblem>?
+
+        mutating func asked(by module: String, at time: Duration) {
+            askedAt = time
+            askers.insert(module)
+            orphanedAt = nil
+        }
+
+        // The module has stopped, and when it was the last that asked, the clock starts on the
+        // minute before what's held goes.
+        mutating func left(_ module: String, at time: Duration) {
+            waiting.remove(module)
+            guard askers.remove(module) != nil, askers.isEmpty else { return }
+            orphanedAt = time
+        }
+    }
+
+    private struct Known<Value> {
+        let value: Value
+        let at: Duration
+    }
+
+    // A module and a channel it has left.
+    private struct Leave: Hashable {
+        let module: String
+        let channel: String
+    }
+
+    private let tokens: any SlackTokenSource
+    private let web: any SlackWeb
+    private let now: @Sendable () -> Date
+    private let log: @Sendable (String) -> Void
+    // How far the clock has come since the reader was made, and a sleep until the clock gets
+    // that far. Every wait is to a time worked out once, so a clock that moves on between working
+    // it out and starting the sleep can't push it later.
+    private let elapsed: @Sendable () -> Duration
+    private let sleepUntil: @Sendable (Duration) async throws -> Void
+    private var onUpdate: (@Sendable ([String]) -> Void)?
+
+    // Goes up at every forgetAll, so nothing that started before one lands.
+    private var generation = 0
+    private var stopped = false
+    private var channels: [String: Entry] = [:]
+    private var threads: [Key: Entry] = [:]
+    // A user's name, nil for a user Slack has no name for or doesn't have.
+    private var users: [String: Known<String?>] = [:]
+    // A channel's name, nil for one that isn't a public channel any more.
+    private var names: [String: Known<SlackChannel?>] = [:]
+    private var list: Known<[SlackChannel]>?
+    // Every user a message held for each module names, worked out again after a change.
+    private var seenUsers: [String: Set<String>] = [:]
+    // How many times each module has stopped, and left each channel, so an ask that was waiting
+    // meanwhile can tell.
+    private var stops: [String: Int] = [:]
+    private var leaves: [Leave: Int] = [:]
+
+    private var queued: [SlackMethod: [Fetch]] = [:]
+    private var running: [SlackMethod: Fetch] = [:]
+    private var nextFree: [SlackMethod: Duration] = [:]
+    private var workers: [SlackMethod: Task<Void, Never>] = [:]
+    private var nextID = 0
+    private var waiters: [Int: [Int: CheckedContinuation<Landing, Never>]] = [:]
+    private var timers: [Int: Task<Void, Never>] = [:]
+    private var sweeper: Task<Void, Never>?
+    private var sweeperID = 0
+    private var lastFailed: [String: Duration] = [:]
+    private var lastWaiting: [SlackMethod: Duration] = [:]
+    // The most threads and users the reader holds, which a test can lower.
+    private let threadsKept: Int
+    private let usersKept: Int
+
+    // tokens is Slack's account, web the way to Slack, the clock times the queues, the waits and
+    // the sweep, and now dates each read for the module.
+    package init(
+        tokens: any SlackTokenSource, web: any SlackWeb, clock: any Clock<Duration>,
+        now: @escaping @Sendable () -> Date, log: @escaping @Sendable (String) -> Void,
+        threadsKept: Int = SlackReader.threadsKept, usersKept: Int = SlackReader.usersKept
+    ) {
+        self.tokens = tokens
+        self.web = web
+        self.now = now
+        self.log = log
+        self.threadsKept = threadsKept
+        self.usersKept = usersKept
+        let timing = Self.timing(clock)
+        elapsed = timing.elapsed
+        sleepUntil = timing.sleepUntil
+    }
+
+    // Called with the channels whose messages, or whose threads' messages, have changed, or
+    // whose read a module was answered pending for has ended.
+    package func setOnUpdate(_ handler: @escaping @Sendable ([String]) -> Void) {
+        onUpdate = handler
+    }
+
+    // MARK: Asks
+
+    // The channel's newest limit messages, newest first, for a module. A channel id that isn't a
+    // C id never reaches Slack.
+    package func history(_ channel: String, limit: Int, for module: String) async
+        -> Result<SlackPage, SlackProblem>
+    {
+        guard SlackIDs.isChannel(channel) else { return .failure(.slack("bad_channel")) }
+        guard !stopped else { return .failure(.notConnected) }
+        sweep()
+        let started = generation
+        let mark = self.mark(module, channel)
+        let budget = await tokens.budget()
+        guard started == generation, !stopped else { return .failure(.notConnected) }
+        if let why = dropped(since: mark, module, channel) { return .failure(why) }
+        let at = elapsed()
+        channels[channel, default: Entry(askedAt: at, askers: [])].asked(by: module, at: at)
+        seenUsers[module] = nil
+        if let read = channels[channel]?.readAt, at - read < budget.fresh {
+            return .success(page(channel, limit))
+        }
+        if let failure = channels[channel]?.failure, at - failure.at < budget.fresh {
+            return .failure(failure.value)
+        }
+        let key = Key.channel(channel)
+        guard let fetch = queue(key, .conversationsHistory, .newest, for: module) else {
+            return .success(told(module, key, page(channel, limit, pending: true)))
+        }
+        if let problem = await waitIfItCanStart(fetch, started) { return .failure(problem) }
+        return .success(told(module, key, page(channel, limit)))
+    }
+
+    // A thread's parent and then its replies, oldest first, for a module. Only a thread whose
+    // parent the reader holds in that channel, with replies, can be read.
+    package func thread(_ channel: String, ts: String, for module: String) async
+        -> Result<SlackPage, SlackProblem>
+    {
+        guard SlackIDs.isChannel(channel) else { return .failure(.slack("bad_channel")) }
+        guard !stopped else { return .failure(.notConnected) }
+        sweep()
+        let isParent = channels[channel]?.cache.messages.contains { $0.ts == ts && $0.replies > 0 }
+        guard SlackIDs.isTimestamp(ts), isParent == true else { return .failure(.notSeen) }
+        let started = generation
+        let mark = self.mark(module, channel)
+        let budget = await tokens.budget()
+        guard started == generation, !stopped else { return .failure(.notConnected) }
+        if let why = dropped(since: mark, module, channel) { return .failure(why) }
+        let key = Key.thread(channel, ts)
+        let at = elapsed()
+        if threads[key] == nil { makeRoomForAThread() }
+        threads[key, default: Entry(askedAt: at, askers: [])].asked(by: module, at: at)
+        seenUsers[module] = nil
+        if let read = threads[key]?.readAt, at - read < budget.fresh {
+            return .success(threadPage(key))
+        }
+        if let failure = threads[key]?.failure, at - failure.at < budget.fresh {
+            return .failure(failure.value)
+        }
+        let step = Step.replies(cursor: nil, left: Self.olderPages)
+        guard let fetch = queue(key, .conversationsReplies, step, for: module) else {
+            return .success(told(module, key, threadPage(key, pending: true)))
+        }
+        if let problem = await waitIfItCanStart(fetch, started) { return .failure(problem) }
+        // A thread that made room for another while this waited has nothing to give yet, so the
+        // module hears to ask again rather than that it has no replies.
+        return .success(told(module, key, threadPage(key, pending: threads[key] == nil)))
+    }
+
+    // The user's name, or nil for a user that no message the module has read names, one Slack
+    // has no name for, or one whose lookup didn't land in 10 s. A name is looked up once an hour.
+    package func user(_ id: String, for module: String) async -> Result<String?, SlackProblem> {
+        guard !stopped else { return .failure(.notConnected) }
+        sweep()
+        guard SlackIDs.isUser(id), seen(by: module).contains(id) else { return .success(nil) }
+        if let known = users[id], elapsed() - known.at < Self.userAge {
+            return .success(known.value)
+        }
+        let started = generation
+        guard let fetch = queue(.user(id), .usersInfo, .single, for: module) else {
+            return .success(users[id]?.value)
+        }
+        if case .failed(let problem) = await wait(for: fetch, upTo: Self.coldWait) {
+            return .failure(problem)
+        }
+        guard started == generation else { return .failure(.notConnected) }
+        return .success(users[id]?.value)
+    }
+
+    // The channels' names, in the order given, leaving out any that isn't a public channel any
+    // more. A name is looked up once an hour, or taken from the channel list, and every name the
+    // answer needs has to land within 30 s, or the ask fails as rate limited and the lookups go
+    // on, so the next ask has them.
+    package func names(_ ids: [String], for module: String) async
+        -> Result<[SlackChannel], SlackProblem>
+    {
+        guard ids.allSatisfy(SlackIDs.isChannel) else { return .failure(.slack("bad_channel")) }
+        guard !stopped else { return .failure(.notConnected) }
+        sweep()
+        let started = generation
+        let wanted = ids.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        var fetches: [Int] = []
+        for id in wanted where knownName(id) == nil {
+            guard let fetch = queue(.info(id), .conversationsInfo, .single, for: module) else {
+                return .failure(.rateLimited(Self.namesWait))
+            }
+            fetches.append(fetch)
+        }
+        let deadline = elapsed() + Self.namesWait
+        for fetch in fetches where isWaiting(fetch) {
+            switch await wait(for: fetch, upTo: max(.zero, deadline - elapsed())) {
+            case .failed(let problem): return .failure(problem)
+            case .timedOut: return .failure(.rateLimited(Self.namesWait))
+            case .landed, .dropped: break
+            }
+            guard started == generation else { return .failure(.notConnected) }
+        }
+        guard started == generation else { return .failure(.notConnected) }
+        var found: [SlackChannel] = []
+        for id in wanted {
+            guard let known = knownName(id) else { return .failure(.notConnected) }
+            if let channel = known { found.append(channel) }
+        }
+        return .success(found)
+    }
+
+    // Every public channel that isn't archived, for Heimdall's channel picker, read 200 at a
+    // time up to 10 pages and kept 10 minutes. A list that hasn't come within 30 s, as Slack
+    // keeps asking Bifrost to slow down, fails as rate limited, so the picker can say to try
+    // again, and the fetch stops at Slack's next ask to slow down once nobody waits for it.
+    package func publicChannels() async -> Result<[SlackChannel], SlackProblem> {
+        guard !stopped else { return .failure(.notConnected) }
+        sweep()
+        if let list, elapsed() - list.at < Self.listAge { return .success(list.value) }
+        let started = generation
+        guard let fetch = queue(.list, .conversationsList, .list, for: nil) else {
+            return .failure(.notConnected)
+        }
+        switch await wait(for: fetch, upTo: Self.listWait) {
+        case .failed(let problem): return .failure(problem)
+        case .timedOut: return .failure(.rateLimited(Self.listWait))
+        case .landed, .dropped: break
+        }
+        guard started == generation, let list else { return .failure(.notConnected) }
+        return .success(list.value)
+    }
+
+    // A module's run has ended: its waiting fetches go unless another module asked for them, and
+    // what only it asked about goes a minute later.
+    package func moduleStopped(_ module: String) {
+        stops[module, default: 0] += 1
+        letGo(module) { _ in true }
+    }
+
+    // The module has lost these channels: its waiting fetches for them and their threads go
+    // unless another module asked for them, what only it asked about there goes a minute later,
+    // and it can no longer look up the people who wrote there. A waiting name lookup for one of
+    // them stays, as it holds no message text, the core leaves a channel the module has lost out
+    // of its answer, and dropping it would fail the module's whole channel list for the
+    // channels it still has. A user lookup isn't tied to a channel, and once seenUsers goes the
+    // module can't ask for that user again anyway.
+    package func moduleLeft(_ module: String, channels left: [String]) {
+        guard !left.isEmpty else { return }
+        for channel in left { leaves[Leave(module: module, channel: channel), default: 0] += 1 }
+        let gone = Set(left)
+        letGo(module) { key in
+            switch key {
+            case .channel(let channel), .thread(let channel, _): gone.contains(channel)
+            case .info, .user, .list: false
+            }
+        }
+    }
+
+    // Takes the module off every fetch and entry whose key the test takes.
+    private func letGo(_ module: String, from isGone: (Key) -> Bool) {
+        let at = elapsed()
+        for method in queued.keys {
+            var kept: [Fetch] = []
+            for var fetch in queued[method] ?? [] {
+                if isGone(fetch.key) { fetch.askers.remove(module) }
+                if fetch.isWanted { kept.append(fetch) } else { land(fetch.id, .dropped) }
+            }
+            queued[method] = kept
+        }
+        for method in running.keys where running[method].map({ isGone($0.key) }) == true {
+            running[method]?.askers.remove(module)
+        }
+        for key in channels.keys where isGone(.channel(key)) {
+            channels[key]?.left(module, at: at)
+        }
+        for key in threads.keys where isGone(key) { threads[key]?.left(module, at: at) }
+        seenUsers[module] = nil
+        startSweeper(restart: true)
+    }
+
+    // How many times the module has stopped and left the channel. Both counts only go up, so an
+    // ask that took a mark before it waited can tell when either moved meanwhile.
+    private struct Mark: Equatable {
+        let stops: Int
+        let leaves: Int
+    }
+
+    private func mark(_ module: String, _ channel: String) -> Mark {
+        Mark(
+            stops: stops[module, default: 0],
+            leaves: leaves[Leave(module: module, channel: channel), default: 0])
+    }
+
+    // Why an ask that took the mark was dropped while it waited, or nil when it wasn't. A leave
+    // drops it even when the user ticked the channel again meanwhile, as the reader has let go
+    // of what the module asked for there, and the module hears about the channel and asks again.
+    private func dropped(since mark: Mark, _ module: String, _ channel: String) -> SlackProblem? {
+        let now = self.mark(module, channel)
+        if now.stops != mark.stops { return .moduleStopped }
+        if now.leaves != mark.leaves { return .channelLeft }
+        return nil
+    }
+
+    // Disconnect or sign-out: everything held goes, every waiting fetch with it, and a fetch on
+    // its way to Slack keeps nothing it brings back.
+    package func forgetAll() {
+        generation += 1
+        channels = [:]
+        threads = [:]
+        users = [:]
+        names = [:]
+        list = nil
+        seenUsers = [:]
+        queued = [:]
+        for id in Array(waiters.keys) { land(id, .dropped) }
+        stopSweeper()
+    }
+
+    // The app is quitting: the reader forgets everything, its timers end and it reads nothing more.
+    package func stop() {
+        stopped = true
+        forgetAll()
+        for worker in workers.values { worker.cancel() }
+        workers = [:]
+    }
+
+    // True once no queue has a worker and no fetch is running, so a test can tell that
+    // everything the reader was going to do has been done.
+    var isIdle: Bool { workers.isEmpty && running.isEmpty }
+
+    #if DEBUG
+    // How many messages the reader holds for a channel, for the test port.
+    package func cachedCount(_ channel: String) -> Int {
+        channels[channel]?.cache.messages.count ?? 0
+    }
+    #endif
+
+    // MARK: Answers
+
+    // Waits up to 10 s for a fetch when its queue can start it now, so the ask can answer from
+    // memory once it has landed. A fetch that failed gives its problem, and a forgetAll while it
+    // waited gives not connected.
+    private func waitIfItCanStart(_ fetch: Int, _ started: Int) async -> SlackProblem? {
+        if canStartNow(fetch),
+            case .failed(let problem) = await wait(for: fetch, upTo: Self.coldWait)
+        {
+            return problem
+        }
+        return started == generation ? nil : .notConnected
+    }
+
+    private func page(_ channel: String, _ limit: Int, pending: Bool = false) -> SlackPage {
+        let entry = channels[channel]
+        return SlackPage(
+            messages: entry?.cache.newest(limit) ?? [],
+            fetchedAt: entry?.fetchedAt.map { Int($0.milliseconds) },
+            pending: pending || isPending(.channel(channel)))
+    }
+
+    private func threadPage(_ key: Key, pending: Bool = false) -> SlackPage {
+        let entry = threads[key]
+        return SlackPage(
+            messages: (entry?.cache.messages ?? []).reversed(),
+            fetchedAt: entry?.fetchedAt.map { Int($0.milliseconds) },
+            pending: pending || isPending(key))
+    }
+
+    // A module answered pending hears the update once the fetch ends, however it ends. A thread
+    // that made room for another while its ask waited has no entry left to note the module in,
+    // but that ask has already answered pending, which tells the module to ask again.
+    private func told(_ module: String, _ key: Key, _ page: SlackPage) -> SlackPage {
+        guard page.pending else { return page }
+        switch key {
+        case .channel(let channel): channels[channel]?.waiting.insert(module)
+        case .thread: threads[key]?.waiting.insert(module)
+        case .info, .user, .list: break
+        }
+        return page
+    }
+
+    // A channel's name while it's fresh: from its own lookup, or the channel list. The outer nil
+    // is a name the reader doesn't have, the inner one a channel that isn't public any more.
+    private func knownName(_ id: String) -> SlackChannel?? {
+        let at = elapsed()
+        if let known = names[id], at - known.at < Self.nameAge { return .some(known.value) }
+        if let list, at - list.at < Self.listAge, let channel = list.value.first(where: {
+            $0.id == id
+        }) {
+            return .some(channel)
+        }
+        return nil
+    }
+
+    // The users the messages held for the module's own asks name, so a module can only look up
+    // someone in a channel or a thread it has read itself.
+    private func seen(by module: String) -> Set<String> {
+        if let known = seenUsers[module] { return known }
+        let read = (Array(channels.values) + Array(threads.values))
+            .filter { $0.askers.contains(module) }
+        let found = Set(read.flatMap(\.cache.messages).flatMap(\.users))
+        seenUsers[module] = found
+        return found
+    }
+
+    // MARK: Queues
+
+    // Queues a fetch for the key, or joins the one already waiting or running, and gives its id.
+    // nil when the module already has its 20 fetches waiting in this queue.
+    private func queue(_ key: Key, _ method: SlackMethod, _ step: Step, for module: String?)
+        -> Int?
+    {
+        if var fetch = running[method], fetch.key == key, fetch.generation == generation {
+            if let module { fetch.askers.insert(module) }
+            running[method] = fetch
+            return fetch.id
+        }
+        if let index = queued[method]?.firstIndex(where: { $0.key == key }) {
+            if let module { queued[method]?[index].askers.insert(module) }
+            return queued[method]?[index].id
+        }
+        if let module {
+            let mine = (queued[method] ?? []).filter { $0.askers.contains(module) }.count
+            guard mine < Self.queuedPerModule else { return nil }
+        }
+        return add(key, method, step, askers: module.map { [$0] } ?? [], forHeimdall: module == nil)
+    }
+
+    private func add(
+        _ key: Key, _ method: SlackMethod, _ step: Step, askers: Set<String>, forHeimdall: Bool
+    ) -> Int {
+        nextID += 1
+        queued[method, default: []].append(
+            Fetch(
+                id: nextID, method: method, key: key, step: step, generation: generation,
+                askers: askers, forHeimdall: forHeimdall))
+        if workers[method] == nil, !stopped {
+            workers[method] = Task { [weak self] in await self?.work(method) }
+        }
+        return nextID
+    }
+
+    // True while a fetch for the key waits or runs, leaving out the one with the id besides,
+    // which is a fetch that's ending.
+    private func isPending(_ key: Key, besides id: Int? = nil) -> Bool {
+        queued.values.contains { $0.contains { $0.key == key && $0.id != id } }
+            || running.values.contains {
+                $0.key == key && $0.id != id && $0.generation == generation
+            }
+    }
+
+    private func isWaiting(_ id: Int) -> Bool {
+        queued.values.contains { $0.contains { $0.id == id } }
+            || running.values.contains { $0.id == id && $0.generation == generation }
+    }
+
+    // True when the fetch is running, or is next in its queue and the queue is free now.
+    private func canStartNow(_ id: Int) -> Bool {
+        if running.values.contains(where: { $0.id == id }) { return true }
+        for (method, fetches) in queued where fetches.first?.id == id {
+            return running[method] == nil && (nextFree[method] ?? .zero) <= elapsed()
+        }
+        return false
+    }
+
+    // One queue's worker: it runs each fetch in turn, each once the method is free, and ends
+    // when the queue is empty.
+    private func work(_ method: SlackMethod) async {
+        while !stopped, let next = queued[method]?.first {
+            let free = nextFree[method] ?? .zero
+            if free > elapsed() {
+                do { try await sleepUntil(free) } catch { break }
+                continue
+            }
+            queued[method]?.removeFirst()
+            running[method] = next
+            await run(next)
+            running[method] = nil
+        }
+        workers[method] = nil
+    }
+
+    // MARK: Fetches
+
+    private func run(_ fetch: Fetch) async {
+        let budget = await tokens.budget()
+        guard isCurrent(fetch) else { return land(fetch.id, .dropped) }
+        if case .list = fetch.step { return await readList(fetch, budget) }
+        let result = await call(fetch.method, arguments(fetch, budget), budget: budget)
+        guard isCurrent(fetch) else { return land(fetch.id, .dropped) }
+        switch result {
+        case .failure(let problem):
+            if let wait = Self.retryWait(problem) {
+                // The fetch goes back to the front of its queue, with whoever waits for it.
+                slowDown(fetch.method, wait)
+                var again = fetch
+                again.askers = running[fetch.method]?.askers ?? fetch.askers
+                queued[fetch.method, default: []].insert(again, at: 0)
+            } else {
+                failed(fetch, problem)
+            }
+        case .success(let data):
+            took(fetch, data)
+        }
+    }
+
+    // Merges what a fetch brought back and tells whoever waited.
+    private func took(_ fetch: Fetch, _ data: Data) {
+        let askers = running[fetch.method]?.askers ?? fetch.askers
+        switch (fetch.key, fetch.step) {
+        case (.channel(let channel), .newest):
+            readHistory(channel, data, fetch, askers, older: nil)
+        case (.channel(let channel), .older(_, let left)):
+            readHistory(channel, data, fetch, askers, older: left)
+        case (.thread, .replies(let cursor, let left)):
+            readReplies(data, fetch, askers, first: cursor == nil, left: left)
+        case (.info(let id), _):
+            switch SlackReads.channel(data) {
+            case .success(let channel):
+                names[id] = Known(value: channel?.id == id ? channel : nil, at: elapsed())
+                land(fetch.id, .landed)
+            case .failure(let problem):
+                failed(fetch, problem)
+            }
+        case (.user(let id), _):
+            switch SlackReads.userName(data) {
+            case .success(let name): keepUser(id, name, fetch)
+            case .failure(let problem): failed(fetch, problem)
+            }
+        default:
+            land(fetch.id, .dropped)
+        }
+        startSweeper(restart: false)
+    }
+
+    // A fetch Slack turned down. A channel Slack doesn't have has no name, and a user it doesn't
+    // have none either, which is an answer in itself. Anything else gets its line and goes to
+    // whoever waited.
+    private func failed(_ fetch: Fetch, _ problem: SlackProblem) {
+        switch (problem, fetch.key) {
+        case (.slack("channel_not_found"), .info(let id)):
+            names[id] = Known(value: nil, at: elapsed())
+            land(fetch.id, .landed)
+        case (.slack("user_not_found"), .user(let id)):
+            keepUser(id, nil, fetch)
+        default:
+            noteFailure(fetch.method, problem)
+            if Self.isSlacks(problem) {
+                hold(problem, after: fetch)
+                ended(fetch, changed: false, read: false)
+            }
+            land(fetch.id, .failed(problem))
+        }
+    }
+
+    // Slack not being connected isn't Slack's failure: Disconnect and sign-out tell every module
+    // that reads Slack themselves, and connecting again works at once.
+    private static func isSlacks(_ problem: SlackProblem) -> Bool {
+        switch problem {
+        case .notConnected, .needsConnect: false
+        default: true
+        }
+    }
+
+    // A channel's newest page or a thread's first failed, so an ask gets the failure until the
+    // read is due again, as it would get a fresh read, rather than queueing a fetch of its own.
+    private func hold(_ problem: SlackProblem, after fetch: Fetch) {
+        let failure = Known(value: problem, at: elapsed())
+        switch (fetch.key, fetch.step) {
+        case (.channel(let channel), .newest): channels[channel]?.failure = failure
+        case (.thread, .replies(cursor: .none, left: _)): threads[fetch.key]?.failure = failure
+        default: break
+        }
+    }
+
+    private func readHistory(
+        _ channel: String, _ data: Data, _ fetch: Fetch, _ askers: Set<String>, older: Int?
+    ) {
+        guard var entry = channels[channel] else { return land(fetch.id, .dropped) }
+        let page: SlackReads.Page
+        switch SlackReads.page(data) {
+        case .success(let read): page = read
+        case .failure(let problem): return failed(fetch, problem)
+        }
+        let (changed, needsOlder): (Bool, Bool)
+        if older == nil {
+            (changed, needsOlder) = entry.cache.merge(
+                page.messages, stamps: page.stamps, hasMore: page.hasMore)
+            entry.fetchedAt = now()
+            entry.readAt = elapsed()
+            entry.failure = nil
+        } else {
+            (changed, needsOlder) = entry.cache.mergeOlder(
+                page.messages, stamps: page.stamps, hasMore: page.hasMore)
+        }
+        channels[channel] = entry
+        let left = older.map { $0 - 1 } ?? Self.olderPages
+        if needsOlder, left > 0, let cursor = page.cursor {
+            _ = add(
+                .channel(channel), .conversationsHistory, .older(cursor: cursor, left: left),
+                askers: askers, forHeimdall: false)
+        }
+        landed(fetch, changed: changed)
+    }
+
+    private func readReplies(
+        _ data: Data, _ fetch: Fetch, _ askers: Set<String>, first: Bool, left: Int
+    ) {
+        guard var entry = threads[fetch.key] else { return land(fetch.id, .dropped) }
+        let page: SlackReads.Page
+        switch SlackReads.page(data) {
+        case .success(let read): page = read
+        case .failure(let problem): return failed(fetch, problem)
+        }
+        let (changed, needsNext) = entry.cache.mergeReplies(
+            page.messages, stamps: page.stamps, hasMore: page.hasMore, first: first)
+        if first {
+            entry.fetchedAt = now()
+            entry.readAt = elapsed()
+            entry.failure = nil
+        }
+        threads[fetch.key] = entry
+        if needsNext, left > 0, let cursor = page.cursor {
+            _ = add(
+                fetch.key, .conversationsReplies, .replies(cursor: cursor, left: left - 1),
+                askers: askers, forHeimdall: false)
+        }
+        landed(fetch, changed: changed)
+    }
+
+    // A user's name, which makes room first when the reader already holds 500.
+    private func keepUser(_ id: String, _ name: String?, _ fetch: Fetch) {
+        if users[id] == nil, users.count >= usersKept,
+            let oldest = users.min(by: { $0.value.at < $1.value.at })?.key
+        {
+            users[oldest] = nil
+        }
+        users[id] = Known(value: name, at: elapsed())
+        land(fetch.id, .landed)
+    }
+
+    private func landed(_ fetch: Fetch, changed: Bool) {
+        if changed { seenUsers = [:] }
+        ended(fetch, changed: changed, read: true)
+        land(fetch.id, .landed)
+    }
+
+    // A channel's or a thread's fetch has landed (read is true), or Slack has failed it. Its
+    // channel's update goes out when it changed something, and also, once nothing more is coming
+    // for it, when a module was answered pending for it, so a read that brought nothing new or
+    // failed can't leave that module's page pending for good. A read of several pages counts as
+    // read from when its last page lands, as on Bifrost's app the later pages come a minute
+    // apart, so the module's next ask gets the page or the failure from memory, and the update
+    // can't start another fetch before the read is due again.
+    private func ended(_ fetch: Fetch, changed: Bool, read: Bool) {
+        let channel: String
+        switch fetch.key {
+        case .channel(let id), .thread(let id, _): channel = id
+        case .info, .user, .list: return
+        }
+        var waited = false
+        if !isPending(fetch.key, besides: fetch.id) {
+            let at = elapsed()
+            if case .channel = fetch.key {
+                waited = channels[channel]?.waiting.isEmpty == false
+                channels[channel]?.waiting = []
+                if read { channels[channel]?.readAt = at }
+            } else {
+                waited = threads[fetch.key]?.waiting.isEmpty == false
+                threads[fetch.key]?.waiting = []
+                if read { threads[fetch.key]?.readAt = at }
+            }
+        }
+        if changed || waited { onUpdate?([channel]) }
+    }
+
+    // The channel list, a page at a time on the list's own budget, all of it or nothing.
+    private func readList(_ fetch: Fetch, _ budget: SlackBudget) async {
+        var found: [SlackChannel] = []
+        var ids = Set<String>()
+        var cursor: String?
+        var pages = 0
+        while pages < Self.listPages {
+            let free = nextFree[fetch.method] ?? .zero
+            if free > elapsed() { try? await sleepUntil(free) }
+            guard isCurrent(fetch) else { return land(fetch.id, .dropped) }
+            var args = [
+                ("types", "public_channel"), ("exclude_archived", "true"),
+                ("limit", "\(Self.listPageSize)"),
+            ]
+            if let cursor { args.append(("cursor", cursor)) }
+            let result = await call(fetch.method, args, budget: budget)
+                .flatMap(SlackReads.channels)
+            guard isCurrent(fetch) else { return land(fetch.id, .dropped) }
+            switch result {
+            case .failure(let problem):
+                if let wait = Self.retryWait(problem) {
+                    slowDown(fetch.method, wait)
+                    // Nobody's waiting for the list any more, so it stops, and the picker's next
+                    // load asks again.
+                    guard waiters[fetch.id] != nil else { return land(fetch.id, .dropped) }
+                    continue
+                }
+                noteFailure(fetch.method, problem)
+                return land(fetch.id, .failed(problem))
+            case .success(let read):
+                pages += 1
+                let new = read.channels.filter { ids.insert($0.id).inserted }
+                found += new
+                cursor = read.cursor
+            }
+            if cursor == nil { break }
+        }
+        let at = elapsed()
+        list = Known(value: found, at: at)
+        for channel in found { names[channel.id] = Known(value: channel, at: at) }
+        land(fetch.id, .landed)
+        startSweeper(restart: false)
+    }
+
+    // One call with the account's token, giving Slack's error code for an answer that says
+    // ok: false. An answer that says the token has gone gets one refresh and one more try with
+    // the new token.
+    private func call(_ method: SlackMethod, _ args: [(String, String)], budget: SlackBudget)
+        async -> Result<Data, SlackProblem>
+    {
+        let started = generation
+        let token: String
+        switch await tokens.token() {
+        case .success(let current): token = current
+        case .failure(let problem): return .failure(problem)
+        }
+        guard started == generation else { return .failure(.notConnected) }
+        nextFree[method] = elapsed() + (budget.spacing[method] ?? .zero)
+        let first = Self.body(await web.call(method, args, token: token))
+        guard case .failure(.slack(let code)) = first, SlackCodes.refreshAfter.contains(code)
+        else { return first }
+        await tokens.tokenFailed(token)
+        let fresh: String
+        switch await tokens.token() {
+        case .success(let newer) where newer != token: fresh = newer
+        case .success: return .failure(.slack(code))
+        case .failure(let problem): return .failure(problem)
+        }
+        guard started == generation else { return .failure(.notConnected) }
+        return Self.body(await web.call(method, args, token: fresh))
+    }
+
+    private func arguments(_ fetch: Fetch, _ budget: SlackBudget) -> [(String, String)] {
+        let limit = ("limit", "\(budget.historyLimit)")
+        switch (fetch.key, fetch.step) {
+        case (.channel(let channel), .older(let cursor, _)):
+            return [("channel", channel), limit, ("cursor", cursor)]
+        case (.channel(let channel), _):
+            return [("channel", channel), limit]
+        case (.thread(let channel, let ts), .replies(let cursor, _)):
+            let next = cursor.map { [("cursor", $0)] } ?? []
+            return [("channel", channel), ("ts", ts), limit] + next
+        case (.thread(let channel, let ts), _):
+            return [("channel", channel), ("ts", ts), limit]
+        case (.info(let channel), _):
+            return [("channel", channel)]
+        case (.user(let id), _):
+            return [("user", id)]
+        case (.list, _):
+            return []
+        }
+    }
+
+    // True while the fetch is from this generation and someone still wants it.
+    private func isCurrent(_ fetch: Fetch) -> Bool {
+        guard fetch.generation == generation, !stopped else { return false }
+        return (running[fetch.method] ?? fetch).isWanted
+    }
+
+    // Slack asked Bifrost to wait: the method's queue waits that long, from 1 s to 15 minutes.
+    // The line goes out at most once a minute for each method, so short waits in a row don't
+    // flood the Event log.
+    private func slowDown(_ method: SlackMethod, _ asked: Duration) {
+        let wait = min(max(asked, Self.shortestWait), Self.longestWait)
+        let at = elapsed()
+        nextFree[method] = max(nextFree[method] ?? .zero, at + wait)
+        if let last = lastWaiting[method], at - last < Self.failedLineEvery { return }
+        lastWaiting[method] = at
+        log(Self.waitingLine(method, wait))
+    }
+
+    // A failure's line, at most once a minute for each method and code, and none for Slack not
+    // being connected, which isn't Slack's failure.
+    private func noteFailure(_ method: SlackMethod, _ problem: SlackProblem) {
+        guard Self.isSlacks(problem) else { return }
+        let key = "\(method.rawValue) \(problem.code)"
+        let at = elapsed()
+        if let last = lastFailed[key], at - last < Self.failedLineEvery { return }
+        lastFailed[key] = at
+        log(Self.failedLine(method, problem))
+    }
+
+    // How long to wait before trying a fetch again, for an answer that said to slow down.
+    private static func retryWait(_ problem: SlackProblem) -> Duration? {
+        switch problem {
+        case .rateLimited(let wait): wait
+        case .slack("ratelimited"): rateLimitedWait
+        default: nil
+        }
+    }
+
+    private static func body(_ reply: SlackReply) -> Result<Data, SlackProblem> {
+        switch reply {
+        case .body(let data): SlackReads.code(data).map { .failure(.slack($0)) } ?? .success(data)
+        case .rateLimited(let wait): .failure(.rateLimited(wait))
+        case .offline: .failure(.offline)
+        case .tooLarge: .failure(.badAnswer)
+        case .failed(let status): .failure(.slack("http_\(status)"))
+        }
+    }
+
+    // MARK: Waiting
+
+    // Waits until the fetch lands, fails or is dropped, or until the limit on the clock.
+    private func wait(for fetch: Int, upTo limit: Duration?) async -> Landing {
+        nextID += 1
+        let waiter = nextID
+        return await withCheckedContinuation { continuation in
+            waiters[fetch, default: [:]][waiter] = continuation
+            guard let limit else { return }
+            let (deadline, wake) = (elapsed() + limit, sleepUntil)
+            timers[waiter] = Task { [weak self] in
+                do { try await wake(deadline) } catch { return }
+                await self?.timeUp(fetch, waiter: waiter)
+            }
+        }
+    }
+
+    private func timeUp(_ fetch: Int, waiter: Int) {
+        timers[waiter] = nil
+        guard let continuation = waiters[fetch]?.removeValue(forKey: waiter) else { return }
+        if waiters[fetch]?.isEmpty == true { waiters[fetch] = nil }
+        continuation.resume(returning: .timedOut)
+    }
+
+    private func land(_ fetch: Int, _ landing: Landing) {
+        guard let waiting = waiters.removeValue(forKey: fetch) else { return }
+        for (waiter, continuation) in waiting {
+            timers.removeValue(forKey: waiter)?.cancel()
+            continuation.resume(returning: landing)
+        }
+    }
+
+    // MARK: Sweeping
+
+    // Drops what's been idle for 30 minutes, what no running module has asked about for a
+    // minute, and names, users and the list once they're stale, with any fetch still waiting for
+    // what goes.
+    private func sweep() {
+        let at = elapsed()
+        func isDone(_ entry: Entry) -> Bool {
+            at - entry.askedAt >= Self.idle
+                || entry.orphanedAt.map { at - $0 >= Self.afterLastAsker } == true
+        }
+        var gone: [Key] = []
+        for (channel, entry) in channels where isDone(entry) {
+            channels[channel] = nil
+            gone.append(.channel(channel))
+        }
+        for (key, entry) in threads {
+            guard case .thread(let channel, _) = key else { continue }
+            if isDone(entry) || channels[channel] == nil {
+                threads[key] = nil
+                gone.append(key)
+            }
+        }
+        if !gone.isEmpty {
+            seenUsers = [:]
+            drop(Set(gone))
+        }
+        users = users.filter { at - $0.value.at < Self.userAge }
+        names = names.filter { at - $0.value.at < Self.nameAge }
+        if let current = list, at - current.at >= Self.listAge { list = nil }
+    }
+
+    private func drop(_ keys: Set<Key>) {
+        for method in queued.keys {
+            for fetch in queued[method] ?? [] where keys.contains(fetch.key) {
+                land(fetch.id, .dropped)
+            }
+            queued[method]?.removeAll { keys.contains($0.key) }
+        }
+    }
+
+    // Before a 51st thread, the one asked about longest ago goes.
+    private func makeRoomForAThread() {
+        guard threads.count >= threadsKept,
+            let oldest = threads.min(by: { $0.value.askedAt < $1.value.askedAt })?.key
+        else { return }
+        threads[oldest] = nil
+        seenUsers = [:]
+        drop([oldest])
+    }
+
+    private var holdsAnything: Bool {
+        !channels.isEmpty || !threads.isEmpty || !users.isEmpty || !names.isEmpty || list != nil
+    }
+
+    // The sweep runs every 5 minutes while the reader holds anything, and sooner when something
+    // no running module has asked about is due to go.
+    private func startSweeper(restart: Bool) {
+        guard !stopped, holdsAnything, restart || sweeper == nil else { return }
+        stopSweeper()
+        sweeperID += 1
+        let id = sweeperID
+        sweeper = Task { [weak self] in await self?.sweepLoop(id) }
+    }
+
+    private func stopSweeper() {
+        sweeper?.cancel()
+        sweeper = nil
+    }
+
+    private func sweepLoop(_ id: Int) async {
+        while !stopped, holdsAnything, sweeperID == id {
+            let at = elapsed()
+            let orphans = (Array(channels.values) + Array(threads.values))
+                .compactMap { $0.orphanedAt.map { $0 + Self.afterLastAsker - at } }
+            let wait = min(Self.sweepEvery, max(.zero, orphans.min() ?? Self.sweepEvery))
+            do { try await sleepUntil(at + wait) } catch { return }
+            guard sweeperID == id else { return }
+            sweep()
+        }
+        if sweeperID == id { sweeper = nil }
+    }
+
+    private nonisolated static func timing<C: Clock<Duration>>(_ clock: C) -> (
+        elapsed: @Sendable () -> Duration, sleepUntil: @Sendable (Duration) async throws -> Void
+    ) {
+        let origin = clock.now
+        return (
+            { origin.duration(to: clock.now) },
+            { try await clock.sleep(until: origin.advanced(by: $0), tolerance: nil) }
+        )
+    }
+}

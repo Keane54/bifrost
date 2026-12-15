@@ -9,9 +9,10 @@ purpose are listed in `docs/ports/stores/DELIBERATE-DIFFERENCES.md`.
 The shared file code is in `BifrostFoundation/Services` (`JSONFile`, `FileSaver` and `StoreLog`),
 and each store lives with its module: `SettingsStore` and `Settings` in `BifrostSettings`,
 `UIStateStore` and `UIState` in `BifrostLayout`, `WindowStateStore` and `WindowState` in
-`BifrostWindows`, and `DevModuleStore`, `InstalledModuleStore`, `HeimdallStore` and `ModuleStorage`
-in `Heimdall`. The registry's own file, `registry.json`, has its rules in
-`docs/behaviour/registry.md`.
+`BifrostWindows`, and `DevModuleStore`, `InstalledModuleStore`, `HeimdallStore`, `ModuleStorage` and
+Slack's `SlackConnectionFile` in `Heimdall`. Slack's tokens are the one thing kept outside the
+support folder, in a keychain item (`SystemKeychain`). The registry's own file, `registry.json`, has
+its rules in `docs/behaviour/registry.md`.
 
 ## The safe write
 
@@ -196,8 +197,8 @@ normal window, which means the window when it isn't full screen or borderless.
 ## Modules/dev-modules.json
 
 This file remembers the modules loaded from a folder in Developer mode, so they come back after a
-restart and when Developer mode is turned on again (`DevModuleStore` in Heimdall). Only Bifrost Dev
-with its module host ever opens it, and `docs/behaviour/modules.md` says what a module is and how
+restart and when Developer mode is turned on again (`DevModuleStore` in Heimdall). Only a build with
+the module host ever opens it, and `docs/behaviour/modules.md` says what a module is and how
 one loads.
 
 - It holds `version` 1 and `modules`, the list in the order the modules were loaded. Each entry has
@@ -220,25 +221,29 @@ one loads.
 This file is the record of every installed module, and every start of one trusts it to name the
 folder that holds the module's files and the SHA-256 of both of them (`InstalledModuleStore` in
 Heimdall). Saving it is what moves a module onto a new version, as the safe write swaps the whole
-file at once, so a module is always on exactly the version the file names. Only Bifrost Dev with its
+file at once, so a module is always on exactly the version the file names. Only a build with the
 module host opens it, and it follows the rules of `dev-modules.json` above.
 
 - It holds `version` 1 and `modules`, the list in the order the modules were installed. Each entry
   has the module's `id`, the `manifest` of its current version, its `source`
   (`{"kind": "github", "repo": "owner/name"}` or `{"kind": "folder", "path": "/abs/path"}`),
-  `current` and `previous`, and `tags`, which maps each release tag you approved to the commit it
-  pointed at then, the newest 100 by the versions they name.
+  `repoID`, `current` and `previous`, and `tags`, which maps each release tag you approved to the
+  commit it pointed at then, the newest 100 by the versions they name.
+- `repoID` is the GitHub repo's numeric id, which stays with the repo through a rename or a move, so
+  a check can tell the repo the module came from apart from another that takes its name later. It's
+  a whole number above 0 for a GitHub install and `null` for a folder install. A module installed
+  before Bifrost kept it has none until its next check that passes (user decision, 2026-12-09).
 - `current` and `previous` (or `null`) each give the `version`, its `tag` and `commit` (both `null`
   for a folder install), `manifestSha256` and `codeSha256`, the `folder`, and `installedAt` in
   whole milliseconds since 1970.
 - Each entry is read on its own and checked as one Bifrost could have written, so one that doesn't
   decode, has an id that isn't its manifest's or one Load wouldn't take, has a manifest Load would
   refuse now, gives hashes or a folder name of the wrong shape, has a tag that doesn't name its
-  version or a commit that isn't 40 lower-case hex, or repeats an id goes alone, and the log names
-  it as `modules[<index>]`. A `previous` that fails the same checks only costs the module its way
-  back, and the log names it as `modules[<index>].previous`. The repo goes through the install
-  dialog's checks as it's read, and a folder path has to be absolute, so a hand-edited file can't
-  point an update anywhere else.
+  version or a commit that isn't 40 lower-case hex, has a `repoID` that doesn't fit its source, or
+  repeats an id goes alone, and the log names it as `modules[<index>]`. A `previous` that fails the
+  same checks only costs the module its way back, and the log names it as
+  `modules[<index>].previous`. The repo goes through the install dialog's checks as it's read, and a
+  folder path has to be absolute, so a hand-edited file can't point an update anywhere else.
 - A file of another version, or with no version, opens with no modules and is never saved over,
   and so is a version 1 file whose `modules` isn't a list. An install then says "Bifrost couldn't
   save this module's files." before it asks anything, and the file and every folder under
@@ -282,9 +287,9 @@ drops it has saved.
 
 This file is Heimdall's own record of each module, apart from the list of folders. It holds what you
 allowed each module, the job suggestion you allowed with its module jobs, the model and daily cap
-you picked for its jobs and how many jobs it's started today, and the sessions Discuss started. Only
-Bifrost Dev with its module host opens it (`HeimdallStore`), and it follows the rules of
-`dev-modules.json` above.
+you picked for its jobs and how many jobs it's started today, the Slack channels you chose for it
+and the hosts you allowed it to open, and the sessions Discuss started. Only a build with the module
+host opens it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
 
 - It holds `version` 1, `modules`, a record for each module id, and `discussSessions`, the ids of
   the sessions Discuss started, oldest first, which the module's session list leaves out. Each
@@ -292,13 +297,19 @@ Bifrost Dev with its module host opens it (`HeimdallStore`), and it follows the 
   (`null`, or the manifest's `model` and `dailyCap` as you last allowed them with `llm-jobs`, either
   left out when the manifest left it out), `model` (`""` for the default, or `opus`, `sonnet` or
   `haiku`, and `null` when you haven't picked), `dailyCap` (`null` or 1 to 500), `jobDay` (a
-  `yyyy-MM-dd` date in the Mac's time zone, or `null`) and `jobsToday`.
+  `yyyy-MM-dd` date in the Mac's time zone, or `null`), `jobsToday`, `channels` and `hosts`.
+- `channels` holds the ids of the Slack channels you chose for `slack-read`, up to 20, and never a
+  channel's name. `hosts` is `null` until you allow `open-links`, and then the hosts you allowed
+  with it, up to 10, or `[]` for one whose every link asks. A host only counts while the manifest
+  still names it.
 - Each record and each session id is read on its own, so one that doesn't decode, or a record under
   an id Load wouldn't take, goes alone and the log names it as `modules.<id>` or
   `discussSessions[<index>]`. A permission id this version doesn't know is dropped from a grant
   rather than losing the module's others, so at worst the module asks for it again. One that a
   hand-edited file puts in both lists counts as removed. A model this version doesn't know reads as
-  not picked, or in `suggests` as the default model, so at worst the next Reload asks again.
+  not picked, or in `suggests` as the default model, so at worst the next Reload asks again. A
+  channel that isn't a `C` id, a host Heimdall wouldn't take from a manifest, a repeat and anything
+  past the caps are dropped, so a hand-edited file can't widen what a module reaches.
 - The count starts again from 0 on a new day, and the list of Discuss sessions keeps the newest
   1,000 ids, which is 500 starts, as each start records its short id and its row id. A file of
   another version opens empty, one of a later version is copied to `heimdall.v<version>.backup.json`
@@ -332,6 +343,47 @@ support folder's path, so Bifrost Dev, Bifrost and a test home never share one a
 other's. Bifrost empties the whole folder when it starts and a module's own when the module is
 removed. These folders, `Modules/`, each dev module's own folder and each folder a module was
 installed from are the places Discuss won't start a session in (`docs/behaviour/modules.md`).
+
+## slack.json
+
+This file says which Slack workspace Bifrost is connected to, and which Slack app it signs in
+through (`SlackConnectionFile` in Heimdall). It never holds a token, which only the keychain item
+below does, or anything a module read. Only a build with the module host has one, and a Bifrost
+with no connection in it never reads the keychain.
+
+- It holds `version` 1, `connection` and `ownClientID`, every key written, an empty one as `null`.
+  `connection` is `null`, or the workspace as it was when you connected: `teamID`, `teamName`,
+  `teamURL` (its `https://….slack.com/` address), `userID` (your own Slack user id), `clientID` (the
+  app the connection was made with, `null` for Bifrost's own) and `connectedAt` in whole
+  milliseconds since 1970. `ownClientID` is `null`, or the client ID of your own Slack app, which
+  stays whether or not Slack's connected.
+- A file that's missing or doesn't parse, or a connection whose team or user id isn't of Slack's
+  form, reads as no connection. A `teamURL` that isn't `https://<name>.slack.com/` reads as empty,
+  which only stops links to Slack messages, and a client ID Bifrost wouldn't take from the field,
+  or Bifrost's own, reads as none, so a hand-edited file can't widen anything. Settings cleans the
+  workspace's name before it shows it.
+- It's written whole with the mode 0600, off the main actor: at a connect once the tokens are in
+  the keychain, at a Disconnect or a sign-out once they've gone, and when you change the app.
+
+## Slack's keychain item
+
+Slack's two tokens live in one generic password item with the account `tokens`, as compact JSON of
+the access token, its expiry (`expiresAt`, in whole milliseconds), the refresh token and the
+workspace's `teamID` (`SystemKeychain`). Its service is the app's bundle id and `.slack`, so
+Bifrost and Bifrost Dev each have their own, and an app with a test home adds `.test-` and the
+first 12 hex characters of the SHA-256 of the test home's path, so a test copy never touches the
+real item (`SecretService`).
+
+- The Release app keeps it in the data protection keychain, readable only while the Mac is
+  unlocked, never synchronised and never moved to another Mac, under the first access group of its
+  `keychain-access-groups` entitlement. When the keychain refuses that, it falls back to the login
+  keychain with one Event log line a launch, "Slack: the keychain wouldn't keep Bifrost's sign-in
+  in its own item, so it's in your login keychain instead.", reads look in both, and a Disconnect
+  clears both.
+- Bifrost Dev, which is signed ad hoc and can't have that entitlement, only uses the login keychain.
+- Only `SystemKeychain.swift` may import Security, and only the shell's Slack parts and the Release
+  workflow's keychain check may make a `SystemKeychain`, which `scripts/check_forbidden.py` holds,
+  so no test can reach a real item. Tests keep tokens in memory instead.
 
 A few Electron pieces had no place in a single native process and weren't carried over: the store
 of the main process, the IPC reads of the page, the IPC patch type (`Partial<Settings>`) and the

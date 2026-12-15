@@ -2,8 +2,8 @@ import BifrostSessions
 import Foundation
 
 // What Heimdall's core needs from the rest of the app. The shell fills it in, and `none` is a
-// Bifrost with nothing behind it, for tests and previews: no notifications, no data, no sessions
-// and no CLI, so a job fails and a Discuss start is refused.
+// Bifrost with nothing behind it, for tests and previews: no notifications, no data, no sessions,
+// no CLI and no browser, so a job fails, a Discuss start is refused and nothing opens.
 package struct HeimdallLinks: Sendable {
     // Whether Settings has Notifications on, and a notification from a module, given the module's
     // id and a title that already starts with the module's name.
@@ -27,6 +27,8 @@ package struct HeimdallLinks: Sendable {
     // Shows and hides Heimdall's panel.
     package var openHeimdall: @MainActor @Sendable () -> Void
     package var closeHeimdall: @MainActor @Sendable () -> Void
+    // Opens an https link in the default browser and says whether it did.
+    package var openInBrowser: @MainActor @Sendable (URL) async -> Bool
 
     package init(
         notificationsOn: @escaping @MainActor @Sendable () -> Bool,
@@ -40,7 +42,8 @@ package struct HeimdallLinks: Sendable {
         claude: @escaping @MainActor @Sendable () -> ClaudeRunner?,
         secrets: @escaping @Sendable () -> [String],
         openHeimdall: @escaping @MainActor @Sendable () -> Void,
-        closeHeimdall: @escaping @MainActor @Sendable () -> Void
+        closeHeimdall: @escaping @MainActor @Sendable () -> Void,
+        openInBrowser: @escaping @MainActor @Sendable (URL) async -> Bool = { _ in false }
     ) {
         self.notificationsOn = notificationsOn
         self.notify = notify
@@ -52,6 +55,7 @@ package struct HeimdallLinks: Sendable {
         self.secrets = secrets
         self.openHeimdall = openHeimdall
         self.closeHeimdall = closeHeimdall
+        self.openInBrowser = openInBrowser
     }
 
     package static let none = HeimdallLinks(

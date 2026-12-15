@@ -38,9 +38,15 @@ function environment(): Environment {
   }
 }
 
-// A block's rule as plain data, with the required props sorted as the reader gives them.
+// A block's rule as plain data, with the required props and the ones it needs exactly one of
+// sorted as the reader gives them.
 function plain(rule: BlockRule) {
-  return { props: { ...rule.props }, required: [...rule.required].sort(), children: rule.children }
+  return {
+    props: { ...rule.props },
+    required: [...rule.required].sort(),
+    exactlyOne: [...(rule.exactlyOne ?? [])].sort(),
+    children: rule.children,
+  }
 }
 
 test('theBlocksMatchHeimdall', () => {
@@ -108,6 +114,9 @@ test('theReaderNamesTheFileAndLineItCouldntRead', () => {
   const style = changed(blocksSwift, '.choice(["primary", "plain"])', '.choice(buttonStyles)')
   const read = () => readBlockSchemas(style.file, environment())
   assert.throws(read, where(blocksSwift.name, style.line))
+  const one = changed(blocksSwift, 'exactlyOne: ["href", "slack"]', 'exactlyOne: targets')
+  const targets = () => readBlockSchemas(one.file, environment())
+  assert.throws(targets, where(blocksSwift.name, one.line))
   const kind = changed(blocksSwift, 'case stack = "Stack"', 'case stack = Stack')
   assert.throws(() => readCases(kind.file, 'BlockKind'), where(blocksSwift.name, kind.line))
   const hidden = changed(rulesSwift, '0x180E,', '0x180E as UInt32,')

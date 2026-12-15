@@ -4,7 +4,7 @@
 // on one line, and a text block's text, a detail or a field's value can hold lines.
 import type { ReactNode } from 'react'
 
-import type { DiscussCard } from '../client/calls.ts'
+import type { DiscussCard, SlackRef } from '../client/calls.ts'
 import type { IconName } from './schema.ts'
 
 // What a block that holds only text can have inside it. A number or a string becomes a text node,
@@ -144,3 +144,15 @@ export interface DiscussButtonProps {
   cards?: readonly DiscussCard[]
   disabled?: boolean
 }
+
+// A link the user can press, to a web page by its href or to a Slack message by its slack ref, and
+// never both. A press goes to Bifrost rather than the module, so there's no handler. Bifrost
+// builds a Slack message's link itself and opens it while the module has slack-read and the
+// channel is chosen. A web link needs open-links, or it draws as off, and it opens straight away
+// when its host is one open-links names, asks the user first otherwise, and never opens when it
+// looks like it holds a token or key. The href has to be an https URL of up to 2,048 UTF-16 units
+// with no user or password, no port but 443 and a public host, or Bifrost refuses the batch.
+export type SourceLinkProps = { label: string; disabled?: boolean } & (
+  | { href: string; slack?: never }
+  | { slack: SlackRef; href?: never }
+)

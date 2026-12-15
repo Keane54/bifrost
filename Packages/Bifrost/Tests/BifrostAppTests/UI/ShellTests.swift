@@ -49,18 +49,17 @@ private final class ShellScope {
     // environment: the env of the start, for example the key that asks for the Setup dialog.
     // noClaude: the PATH of the services has no claude. clock: the clock of the services.
     // livePlugin: the plugin list of claude has Live details on (LivePluginRunner). moduleHost:
-    // the module host of the start, which no test runs, and moduleHostMissing says the build
-    // names a host it hasn't built. notifier: the notifier of the services, else the recorder.
-    // poller: the account usage poller of the services, else none. The module job folders go in
-    // the fake's folder, never the real temporary folder, and leftJob leaves a job's folder in
-    // this home's job root before the shell starts, as a quit in the middle of a job would.
-    // layoutMode: the layout saved in ui-state.json before the shell is made. headless false
-    // gives a test home's normal window, whose show is a no-op here, so it shows without ever
-    // becoming key.
+    // the module host of the start, which no test runs, and moduleHostProblem says why the build
+    // has none. notifier: the notifier of the services, else the recorder. poller: the account
+    // usage poller of the services, else none. The module job folders go in the fake's folder,
+    // never the real temporary folder, and leftJob leaves a job's folder in this home's job root
+    // before the shell starts, as a quit in the middle of a job would. layoutMode: the layout
+    // saved in ui-state.json before the shell is made. headless false gives a test home's normal
+    // window, whose show is a no-op here, so it shows without ever becoming key.
     init(
         environment: [String: String] = [:], noClaude: Bool = false,
         clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
-        moduleHost: String? = nil, moduleHostMissing: Bool = false,
+        moduleHost: String? = nil, moduleHostProblem: HostProblem? = nil,
         notifier: (any Notifier)? = nil, poller: AccountPoller? = nil, leftJob: Bool = false,
         layoutMode: LayoutMode = .panels, headless: Bool = true
     ) async throws {
@@ -103,7 +102,7 @@ private final class ShellScope {
             start: Shell.Start(
                 title: "Bifrost Dev", testHome: true, headless: headless, debugBuild: false,
                 environment: environment, moduleHost: moduleHost,
-                moduleHostMissing: moduleHostMissing,
+                moduleHostProblem: moduleHostProblem,
                 temporaryFolder: temporary),
             services: services, uiStore: uiStore, windowStore: windowStore,
             keys: KeyMap.defaults, moduleParts: parts.moduleParts, menu: { _ in })
@@ -195,7 +194,7 @@ private final class ShellScope {
 }
 
 // The code host the shell's installs, updates and checks read GitHub through. It serves one
-// scripted latest release for any repo and counts every call.
+// scripted latest release for any repo, gives every repo the same id and counts every call.
 private final class ScriptedHost: CodeHost {
     private struct State {
         var release: Result<ReleaseInfo, ReleaseRefusal> = .failure(.notFoundSignIn)
@@ -203,8 +202,9 @@ private final class ScriptedHost: CodeHost {
         var calls = 0
     }
 
-    // The commit every tag points at.
+    // The commit every tag points at, and every repo's id.
     static let commit = String(repeating: "ab", count: 20)
+    static let repoID = 1_296_269
 
     private let state = Mutex(State())
 
@@ -246,6 +246,11 @@ private final class ScriptedHost: CodeHost {
             state.calls += 1
             return state.files[asset.id].map { .success($0) } ?? .failure(.badAnswer)
         }
+    }
+
+    func repoID(_ repo: GitHubRepo) async -> Result<Int, ReleaseRefusal> {
+        state.withLock { $0.calls += 1 }
+        return .success(Self.repoID)
     }
 }
 
@@ -374,13 +379,14 @@ private struct AccountAnswer: UsageFetcher {
 private func withShell(
     environment: [String: String] = [:], noClaude: Bool = false,
     clock: any Clock<Duration> = ContinuousClock(), livePlugin: Bool = false,
-    moduleHost: String? = nil, moduleHostMissing: Bool = false, notifier: (any Notifier)? = nil,
-    poller: AccountPoller? = nil, leftJob: Bool = false, layoutMode: LayoutMode = .panels,
-    headless: Bool = true, _ body: (ShellScope) async throws -> Void
+    moduleHost: String? = nil, moduleHostProblem: HostProblem? = nil,
+    notifier: (any Notifier)? = nil, poller: AccountPoller? = nil, leftJob: Bool = false,
+    layoutMode: LayoutMode = .panels, headless: Bool = true,
+    _ body: (ShellScope) async throws -> Void
 ) async throws {
     let scope = try await ShellScope(
         environment: environment, noClaude: noClaude, clock: clock, livePlugin: livePlugin,
-        moduleHost: moduleHost, moduleHostMissing: moduleHostMissing, notifier: notifier,
+        moduleHost: moduleHost, moduleHostProblem: moduleHostProblem, notifier: notifier,
         poller: poller, leftJob: leftJob, layoutMode: layoutMode, headless: headless)
     do {
         try await body(scope)
@@ -1389,6 +1395,49 @@ struct ShellTests {
     // The module host of the Heimdall tests, a path that names no file, so nothing ever runs.
     private static let noHost = "/nonexistent/bifrost-module-host"
 
+    // Choose channels… on a module's row in Settings puts that module's picker on the core's
+    // desk, and the picker in Heimdall's panel reads Slack through the core, which with no Slack
+    // account isn't connected, and its Open Settings opens Settings.
+    @Test func theChannelPickerReachesTheCoreAndSettings() async throws {
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            let core = try #require(shell.modules.core)
+            var settings = BifrostSettings.Settings()
+            settings.developerMode = true
+            shell.apply(settings)
+            let folder = scope.fake.home.appending(path: "code/ideas", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let manifest = #"{"framework":1,"id":"ideas","name":"Ideas","version":"1.0.0","#
+                + #""panels":[{"id":"main","title":"Ideas"}],"#
+                + #""permissions":[{"id":"slack-read","reason":"To try it."}]}"#
+            try Data(manifest.utf8).write(to: folder.appending(path: "bifrost-module.json"))
+            try Data("void 0;\n".utf8).write(to: folder.appending(path: "module.js"))
+            let load = Task { await shell.modules.load(folder: folder) }
+            #expect(await waitUntil { core.desk.current != nil })
+            core.desk.answer(true, item: try #require(core.desk.current?.id))
+            #expect(await ended(load) == nil)
+            // The Allow put the picker up, which Cancel takes down, and its task has to end
+            // before the next Choose channels… can put up a picker of its own.
+            let allowed = core.chooseChannels(for: "ideas")
+            core.desk.answerPick(nil, item: try #require(core.desk.current?.id))
+            await ended(allowed)
+            #expect(core.desk.current == nil)
+
+            shell.settingsLinks().modules.chooseChannels("ideas")
+            guard case .channels(let pick)? = core.desk.current?.kind else {
+                Issue.record("Choose channels… put no picker up.")
+                return
+            }
+            #expect(pick.module == "ideas")
+            let heimdall = try #require(shell.heimdall)
+            #expect(!heimdall.picker.connected())
+            #expect(await heimdall.picker.channels() == .failure(.notConnected))
+            #expect(shell.layout.layout.frame(of: .settings) == nil)
+            heimdall.picker.openSettings()
+            #expect(shell.layout.layout.frame(of: .settings) != nil)
+        }
+    }
+
     // A build with the module host has Heimdall's panel, whose body comes from its own part on
     // the core's desk. A build with no host has neither the core nor the panel.
     @Test func heimdallsPanelHasItsBody() async throws {
@@ -1403,6 +1452,29 @@ struct ShellTests {
             shell.layout.apply(.open(.heimdall))
             #expect(shell.layout.layout.frame(of: .heimdall) != nil)
             #expect(shell.bodies.body(for: .heimdall) === heimdall.body(for: .heimdall))
+        }
+    }
+
+    // The test port's Heimdall and Slack fields come only from a test home: with none the shell
+    // gives nothing at all, and with one it gives the window's number, Heimdall's panel in a
+    // build with the host (null in one without) and Slack, which these builds have no account
+    // for.
+    @Test func theTestHomeFieldsNeedATestHome() async throws {
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let shell = scope.shell
+            #expect(await shell.testHomeState(testHome: nil) == [:])
+            let state = await shell.testHomeState(testHome: scope.fake.home)
+            let fields: [String: JSONValue] = [
+                "windowNumber": .int(shell.window.window.windowNumber),
+                "heimdall": ["current": .null, "channelsLoaded": .bool(false)], "slack": .null,
+            ]
+            #expect(state == fields)
+        }
+        try await withShell { scope in
+            #expect(await scope.shell.testHomeState(testHome: nil) == [:])
+            let state = await scope.shell.testHomeState(testHome: scope.fake.home)
+            #expect(state["heimdall"] == .null)
+            #expect(state["windowNumber"] == .int(scope.shell.window.window.windowNumber))
         }
     }
 
@@ -1515,7 +1587,7 @@ struct ShellTests {
             let shell = scope.shell
             let core = try #require(shell.modules.core)
             let links = shell.settingsLinks().modules
-            #expect(!links.hostMissing())
+            #expect(links.hostProblem() == nil)
             _ = try await scope.loadModule(
                 "ideas",
                 asks: [
@@ -1566,9 +1638,11 @@ struct ShellTests {
             links.setPermission("ideas", "llm-jobs", false)
             #expect(links.rows().first?.permissions == permissions(true, jobs: false))
         }
-        try await withShell(moduleHostMissing: true) { scope in
-            #expect(scope.shell.settingsLinks().modules.hostMissing())
-            #expect(scope.shell.modules.core == nil)
+        for problem in [HostProblem.notBuilt, .notBundled] {
+            try await withShell(moduleHostProblem: problem) { scope in
+                #expect(scope.shell.settingsLinks().modules.hostProblem() == problem.text)
+                #expect(scope.shell.modules.core == nil)
+            }
         }
     }
 
@@ -2008,7 +2082,8 @@ struct ShellTests {
     // A Discuss session that launches but whose start then fails never shows to a module, as
     // its short id is kept the moment it launches, and the error line says why it didn't start,
     // as Heimdall's panel has closed the request. The start's wait for its row runs out on the
-    // services' clock.
+    // services' clock, and the late row comes from an active poll the test asks for, so the clock
+    // only moves to end that wait.
     @Test func aDiscussSessionThatFailsAfterItsLaunchStaysHidden() async throws {
         let clock = ManualClock()
         try await withShell(clock: clock, moduleHost: Self.noHost) { scope in
@@ -2034,6 +2109,11 @@ struct ShellTests {
                 await core.desk.startDiscuss(prompt: "Look into it", folder: folder, item: item.id)
             }
             let end = TaskEnd(start)
+            // The folder probe's read has a time limit on this same clock, so moving it before
+            // the read is back would make the folder read as missing. The fake claude only gets
+            // the start once the probe has read the folder, so the clock waits for that, and from
+            // then on all a move can end is the start's wait for its row.
+            await waitUntil { scope.fake.runs().contains { $0.hasPrefix("--bg ") } }
             await waitUntil {
                 if !end.ended { clock.advance(by: SessionActions.startTimeout) }
                 return end.ended
@@ -2050,10 +2130,10 @@ struct ShellTests {
             late.sessionId = "5a0e0009-0000-4000-8000-000000000009"
             late.id = "5a0e0009"
             try scope.fake.setAgents([FakeClaude.alpha, FakeClaude.beta, late])
+            let registry = try #require(scope.services.registry)
+            #expect(await registry.checkActive() == .applied)
             await waitUntil {
-                let shown = scope.services.sessions.rows.contains { $0.shortId?.text == "5a0e0009" }
-                if !shown { clock.advance(by: .seconds(60)) }
-                return shown
+                scope.services.sessions.rows.contains { $0.shortId?.text == "5a0e0009" }
             }
             #expect(shell.heimdallLinks.sessions().contains { $0.shortId == "5a0e0009" })
             #expect(!core.listedSessions().contains { $0.shortId == "5a0e0009" })

@@ -138,6 +138,35 @@ struct GitHubWebTests {
         #expect(seen.headers["Cookie"] == nil)
     }
 
+    // M4: the repo's numeric id comes from the repo's own answer, read as JSON with no token, and
+    // an answer that doesn't give one is a bad answer. A 404 says signing in to gh might help, as
+    // for a release, and a renamed repo's redirect isn't followed.
+    @Test func repoIDReadsTheNumericID() async throws {
+        let repo = try #require(demoRepo)
+        let answer = json(#"{"id":1296269,"name":"demo-module","owner":{"id":42}}"#)
+        #expect(await web([api: answer]).repoID(repo) == .success(1_296_269))
+        let seen = try #require(StubProtocol.seen.first)
+        #expect(StubProtocol.seen.map(\.url) == [api])
+        #expect(seen.headers["Accept"] == "application/vnd.github+json")
+        #expect(seen.headers["X-GitHub-Api-Version"] == "2022-11-28")
+        #expect(seen.headers["Authorization"] == nil && seen.headers["Cookie"] == nil)
+
+        let renamed = "https://api.github.com/repositories/1296269"
+        let rows: [(String, StubAnswer, ReleaseRefusal)] = [
+            ("no id", json(#"{"name":"demo-module"}"#), .badAnswer),
+            ("an id in words", json(#"{"id":"1296269"}"#), .badAnswer),
+            ("a 404", json("{}", status: 404), .notFoundSignIn),
+            ("a rate limit", json("{}", status: 403), .rateLimited),
+            ("no answer", .failure, .offline),
+            ("a redirect", .redirect(to: renamed), .badAnswer),
+        ]
+        for (label, stub, refusal) in rows {
+            let host = web([api: stub, renamed: answer])
+            #expect(await host.repoID(repo) == .failure(refusal), "\(label)")
+            #expect(StubProtocol.seen.map(\.url) == [api], "\(label)")
+        }
+    }
+
     // A 404 for the release, but the repo's there: it just hasn't released anything.
     @Test func a404WithARepoIsNoRelease() async throws {
         let repo = try #require(demoRepo)

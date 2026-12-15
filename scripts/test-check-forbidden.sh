@@ -18,7 +18,12 @@
 # folder. The pty-spawn rule applies to each file that is not a test. A call of spawn(program:) is
 # allowed only in Packages/Bifrost/Sources/BifrostSessions/Services/PTYManager.swift, an init of
 # PTYProcess only in PTYProcess.swift of the same folder, and both in the test support module.
-# The keychain rule applies to each file, also a test folder of a package. The rules of Reviews
+# The keychain rule applies to each file, also a test folder of a package, except Heimdall's
+# SystemKeychain.swift, and the keychain-store rule lets only the shell's ShellHeimdall.swift and
+# the keychain check's KeychainCheck.swift name SystemKeychain at all, and SystemKeychain.swift
+# only declare it, not make one. The app-parts rule lets only ShellHeimdall.swift and Shell.swift
+# name the app's own module parts (forTheApp), and in a test or the test support module refuses
+# a call of the shell's init with no moduleParts:. The rules of Reviews
 # apply to the sources of Packages/Bifrost: github-write, github-never and git-push read the text
 # of the string literals, each with its own folders and files, and user-click and reviews-process
 # read the code, as trust-run does (a check of a trust run outside the Reviews module and the
@@ -43,11 +48,12 @@ check() {
 for file in "$fix"/bad/*.swift; do
     name=$(basename "$file" .swift)
     case "$name" in
-        home-lookup | ui-import* | model-io* | test-temp-folder) continue ;;
+        home-lookup | ui-import* | model-io* | test-temp-folder | app-parts-init) continue ;;
         github-* | git-push* | user-click* | reviews-process | trust-run) continue ;;
         private-api*) rule=private-api ;;
         shared-state*) rule=shared-state ;;
         pty-spawn*) rule=pty-spawn ;;
+        system-keychain-*) rule=keychain-store ;;
         keychain*) rule=keychain ;;
         force-cast | iuo | interpolation | force-unwrap-*) rule=force-unwrap ;;
         js-enum | js-type-*) rule=js-mechanics ;;
@@ -442,6 +448,69 @@ done
 for file in $reviews/Services/Git/Pusher.swift $panels/ReviewPanel.swift \
     $reviews/Model/Git/GitCommand.swift; do
     expect_pass good/reviews-code.swift "$file"
+done
+
+# Only SystemKeychain.swift may use the keychain through the framework. The same name in a test
+# folder or in another package, another file of the same folder and a file of the app can't.
+slack=$src/Heimdall/Services/Slack
+for fixture in "$fix"/bad/keychain*.swift; do
+    fixture=bad/$(basename "$fixture")
+    expect_pass "$fixture" $slack/SystemKeychain.swift
+    for file in $slack/SecretStore.swift \
+        Bifrost/Tests/HeimdallTests/Services/Slack/SystemKeychain.swift \
+        Other/Sources/Heimdall/Services/Slack/SystemKeychain.swift \
+        App/Bifrost/SystemKeychain.swift; do
+        expect_lines "$fixture" "$file" keychain 1
+    done
+done
+
+# Only the shell's Heimdall links and the keychain check make a SystemKeychain, or name it at all.
+# A test, the test support module, Heimdall's core, the same names in another folder or package
+# and the app can't, so a test only ever gets a MemorySecretStore. The store's own file declares
+# the type, so there only the three ways of making one count.
+nowhere="Bifrost/Tests/HeimdallTests/Services/Slack/SecretServiceTests.swift
+Bifrost/Tests/BifrostAppTests/UI/ShellHeimdall.swift
+$src/BifrostTestSupport/FakeKeychain.swift
+$src/Heimdall/Services/HeimdallCore.swift
+$src/BifrostApp/Services/ShellHeimdall.swift
+Other/Sources/BifrostApp/UI/ShellHeimdall.swift
+App/Bifrost/AppDelegate.swift"
+# Each fixture with the lines it names SystemKeychain on: three calls, a typealias, an extension
+# with a maker, and SystemKeychain.self with its .init beside a name split from its .init across
+# two lines.
+for fixture in use:3 alias:1 extension:1 self-init:2; do
+    name=bad/system-keychain-${fixture%%:*}.swift
+    count=${fixture##*:}
+    for file in $src/BifrostApp/UI/ShellHeimdall.swift \
+        $src/BifrostApp/Services/KeychainCheck.swift; do
+        expect_pass "$name" "$file"
+    done
+    for file in $nowhere; do
+        expect_lines "$name" "$file" keychain-store "$count"
+    done
+done
+expect_lines bad/system-keychain-use.swift $slack/SystemKeychain.swift keychain-store 3
+
+# The app's own module parts make that keychain too, so only the file that declares them and the
+# shell, whose public init hands them in, may name them: as a member, an implicit member, through
+# a typealias or split across lines. A test or the test support module can't call that init
+# either, only the one that takes its own parts, and a call is read to its closing bracket, so a
+# label in a string doesn't count. The app may call the public init.
+for file in $src/BifrostApp/UI/ShellHeimdall.swift $src/BifrostApp/UI/Shell.swift; do
+    expect_pass bad/app-parts.swift "$file"
+done
+for file in Bifrost/Tests/BifrostAppTests/UI/ShellHeimdallTests.swift \
+    $src/BifrostTestSupport/FakeParts.swift $src/BifrostApp/Services/AppServices.swift \
+    Other/Sources/BifrostApp/UI/ShellHeimdall.swift App/Bifrost/AppDelegate.swift; do
+    expect_lines bad/app-parts.swift "$file" app-parts 4
+done
+for file in Bifrost/Tests/BifrostAppTests/UI/ShellTests.swift \
+    $src/BifrostTestSupport/FakeShell.swift; do
+    expect_lines bad/app-parts-init.swift "$file" app-parts 3
+    expect_pass good/app-parts.swift "$file"
+done
+for file in $src/BifrostApp/UI/Shell.swift App/Bifrost/AppDelegate.swift; do
+    expect_pass bad/app-parts-init.swift "$file"
 done
 
 check "$fix/good"

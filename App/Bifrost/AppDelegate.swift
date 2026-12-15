@@ -53,6 +53,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// The app has no main nib, so this function makes the delegate and starts the event loop.
     static func main() {
+        // The Release workflow's check-app job starts the signed app with just --check-keychain,
+        // which runs the keychain round trip, prints its result and exits before anything of
+        // AppKit starts. No other build or start of the app gets here (KeychainCheck.asked).
+        if KeychainCheck.asked(
+            arguments: ProcessInfo.processInfo.arguments, debugBuild: isDebugBuild,
+            cutover: isCutoverBuild)
+        {
+            exit(KeychainCheck.run(bundleID: Bundle.main.bundleIdentifier ?? ""))
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -165,16 +174,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
 
         let headless = WindowShow.headless(testHome: isTestHome, environment: environment)
-        // Only Bifrost Dev's Info.plist names a module host, and only a host that's been built
-        // and can run counts, so the Release app never gets one (ModuleHostPath). One that's
-        // named but not built yet gets Settings > Modules to say how to build it. Module jobs
-        // run in the per-user temporary folder.
-        let hostKey = Bundle.main.object(forInfoDictionaryKey: ModuleHostPath.infoKey) as? String
+        // Bifrost Dev's Info.plist names its module host, and the Release app runs the one in its
+        // own Contents/Helpers and never reads the key, so nothing outside the signed app can
+        // point it at another host (ModuleHostPath.key). Only a host that's there and can run
+        // counts, and a build without one gets Settings > Modules to say why. Module jobs run in
+        // the per-user temporary folder.
+        let hostKey = ModuleHostPath.key(
+            info: Bundle.main.object(forInfoDictionaryKey: ModuleHostPath.infoKey),
+            debugBuild: Self.isDebugBuild)
+        let app = Bundle.main.bundleURL
         let start = Shell.Start(
             title: name, testHome: isTestHome, headless: headless, debugBuild: Self.isDebugBuild,
-            environment: environment, moduleHost: ModuleHostPath.usable(hostKey),
-            moduleHostMissing: ModuleHostPath.missing(hostKey),
-            temporaryFolder: FileManager.default.temporaryDirectory)
+            environment: environment, moduleHost: ModuleHostPath.host(key: hostKey, app: app),
+            moduleHostProblem: ModuleHostPath.problem(key: hostKey, app: app),
+            temporaryFolder: FileManager.default.temporaryDirectory, identity: identity)
         // The one-time import of the Electron data runs first, then the two UI stores open. Both
         // run off the main actor (openUIStores). Then the window shows. Then the services start.
         Task {
@@ -239,6 +252,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         Task { _ = await server.start() }
     }
     #endif
+
+    /// A link at one of the app's own URL schemes, which only Slack's sign-in uses. One that
+    /// comes before the shell exists is dropped, as no sign-in can be waiting for it then.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let shell else { return }
+        for url in urls { _ = shell.openURL(url) }
+    }
 
     func applicationShouldHandleReopen(
         _ sender: NSApplication,

@@ -30,6 +30,9 @@ final class ModuleSession {
     // hub's clock.
     @ObservationIgnored var lastResume: Duration?
     @ObservationIgnored var lastOverflow: Duration?
+    // The channels the latest run's sample file lists, which a sample mode SourceLink to a Slack
+    // message needs, as its calls do. A real run has none.
+    var sampleChannels: Set<String> = []
 
     init(id: String) {
         self.id = id
@@ -113,6 +116,7 @@ extension ModuleHub {
             session, ticket: ticket, module: module, code: read, sample: data, hostPath: hostPath)
         let end = await runtime.run()
         guard session.ticket == ticket else { return }
+        core?.moduleStopped(session.id)
         session.run = nil
         session.notice = notice(after: end, of: session)
     }
@@ -161,6 +165,7 @@ extension ModuleHub {
         runtime.setPanels(openPanelIDs(of: session, in: module.manifest))
         if let name = focusedName(of: session, in: module.manifest) { _ = runtime.focus(name) }
         session.runtime = runtime
+        session.sampleChannels = Set(sample?.slackChannels?.map(\.id) ?? [])
         session.attached = false
         session.notice = nil
         session.lastOverflow = nil
@@ -196,10 +201,13 @@ extension ModuleHub {
     }
 
     // Stops the session, ends its module jobs, running or waiting (user decision, 2026-12-01),
-    // and lets go of its screen and notice, as if no panel had opened yet.
+    // tells the core its run has ended, so the Slack reader stops working for it, and lets go of
+    // its screen and notice, as if no panel had opened yet. A run that ends by itself tells the
+    // core as it ends (launch).
     func end(_ session: ModuleSession) {
         halt(session)
         core?.jobs.cancel(session.id)
+        core?.moduleStopped(session.id)
         session.runtime = nil
         session.attached = false
         session.notice = nil

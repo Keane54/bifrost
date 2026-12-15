@@ -113,15 +113,17 @@ import Heimdall
 //
 // Modules: the shell makes Heimdall's module hub with the window, so a saved layout's module panel
 // gets its body at the start. The hub runs modules only in a build with the module host
-// (Start.moduleHost, which only Bifrost Dev has): installed modules whatever Developer mode is,
-// and a module loaded from a folder only while Developer mode is on, which apply(_:) hands it on
-// each change of the settings, and which it hears is off if the services stop before the settings
-// open. A build with the host also gets Heimdall's core, which answers the modules' calls through
+// (Start.moduleHost: Bifrost Dev's built one, or the Release app's bundled one): installed modules
+// whatever Developer mode is, and a module loaded from a folder only while Developer mode is on,
+// which apply(_:) hands it on each change of the settings, and which it hears is off if the
+// services stop before the settings open.
+// A build with the host also gets Heimdall's core, which answers the modules' calls through
 // the shell's links (ShellHeimdall.swift), Heimdall's own panel, where the user allows what a
 // module asks for and starts the sessions it suggests, the installed modules with their installer
-// and its code host, and a watcher that reloads a dev module when its files change
-// (ShellModuleParts). A build with no host makes none of these and never makes the Modules folder.
-// The installed modules start checking for updates once the window shows.
+// and its code host, a watcher that reloads a dev module when its files change
+// (ShellModuleParts), and Slack's account, which takes the sign-in links macOS hands the app
+// (openURL). A build with no host makes none of these and never makes the Modules folder. The
+// installed modules start checking for updates once the window shows.
 //
 // Settings > Modules reaches the hub through its links (moduleLinks()). Load from folder… and
 // Install from folder… ask for the folder with the system's picker on the window, Install from
@@ -177,20 +179,25 @@ public final class Shell {
         // The env of the app. With a test home, it can ask for the Setup dialog at the start
         // (SetupDialog.opensAtStart).
         let environment: [String: String]
-        // The module host that runs a module loaded from a folder, or nil in a build that has
-        // none (ModuleHostPath), where Settings > Modules keeps its later text.
+        // The module host that runs the modules, or nil in a build with none it can run
+        // (ModuleHostPath).
         let moduleHost: String?
-        // True in a Bifrost Dev build whose host hasn't been built, where Settings > Modules says
-        // how to build it.
-        let moduleHostMissing: Bool
+        // Why there's no host, which Settings > Modules shows in place of the section: a Bifrost
+        // Dev build whose host hasn't been built, or a Release app missing its bundled one. Nil
+        // keeps the section's later text.
+        let moduleHostProblem: HostProblem?
         // The per-user temporary folder, which holds the module job folders, so they're outside
         // any git work tree and their path has no user name in it.
         let temporaryFolder: URL
+        // The app's identity, which names Slack's keychain item and redirect, or nil in a test
+        // that doesn't give one, which then gets no Slack account.
+        let identity: AppIdentity?
 
         public init(
             title: String, testHome: Bool, headless: Bool, debugBuild: Bool,
             environment: [String: String] = [:], moduleHost: String? = nil,
-            moduleHostMissing: Bool = false, temporaryFolder: URL
+            moduleHostProblem: HostProblem? = nil, temporaryFolder: URL,
+            identity: AppIdentity? = nil
         ) {
             self.title = title
             self.testHome = testHome
@@ -198,8 +205,9 @@ public final class Shell {
             self.debugBuild = debugBuild
             self.environment = environment
             self.moduleHost = moduleHost
-            self.moduleHostMissing = moduleHostMissing
+            self.moduleHostProblem = moduleHostProblem
             self.temporaryFolder = temporaryFolder
+            self.identity = identity
         }
     }
 
@@ -251,7 +259,9 @@ public final class Shell {
     // build with the module host has the panel.
     let heimdall: HeimdallPanels?
     let heimdallLinks: HeimdallLinks
-    private let moduleHostMissing: Bool
+    // Slack's account, only in a build with the module host (ShellHeimdall.swift).
+    let slackAccount: SlackAccount?
+    private let moduleHostProblem: HostProblem?
     // The body of the Settings panel. It gets its model when the settings store opens.
     let settingsPanels = SettingsPanels()
     // The dialogs of the window, in their layer over the canvas, or over the Fixed layout's
@@ -314,7 +324,9 @@ public final class Shell {
     private var benchMotion: Bool?
     #endif
 
-    // menu runs an action of the menu (the key of toggle-fullscreen).
+    // menu runs an action of the menu (the key of toggle-fullscreen). This is the app's own init,
+    // with the app's own module parts, so a test has to use the one below with its own parts
+    // (check_forbidden.py's app-parts rule).
     public convenience init(
         start: Start, services: AppServices, uiStore: UIStateStore,
         windowStore: WindowStateStore, keys: KeyMap, updater: UpdaterHooks = .none,
@@ -322,7 +334,7 @@ public final class Shell {
     ) {
         self.init(
             start: start, services: services, uiStore: uiStore, windowStore: windowStore,
-            keys: keys, updater: updater, moduleParts: .system, menu: menu)
+            keys: keys, updater: updater, moduleParts: .forTheApp, menu: menu)
     }
 
     // The same, with what a build with the module host makes for installed and dev modules.
@@ -449,15 +461,25 @@ public final class Shell {
         // Heimdall's core and its stores exist only in a build with the host. Its log lines,
         // module jobs' included, go to the Event log with the hosts' lines.
         let shellRef = ShellRef()
-        let heimdallLinks = Self.heimdallLinks(services: services, layout: layout, shell: shellRef)
+        let slackAccount = Self.slackAccount(
+            start: start, services: services, parts: moduleParts.slack, opener: opener,
+            log: { moduleLog.yield($0) })
+        self.slackAccount = slackAccount
+        let heimdallLinks = Self.heimdallLinks(
+            services: services, layout: layout, shell: shellRef, opener: opener,
+            slack: slackAccount)
         self.heimdallLinks = heimdallLinks
-        moduleHostMissing = start.moduleHostMissing
+        moduleHostProblem = start.moduleHostProblem
+        let slackParts = Self.slackParts(
+            slackAccount, parts: moduleParts.slack, services: services,
+            log: { moduleLog.yield($0) })
         let core = start.moduleHost.map { _ in
             HeimdallCore(
                 supportFolder: services.supportFolder,
                 jobsRoot: Self.jobsRoot(
                     support: services.supportFolder, temporary: start.temporaryFolder),
-                links: heimdallLinks, clock: services.clock, log: { moduleLog.yield($0) })
+                links: heimdallLinks, slack: slackParts, clock: services.clock,
+                log: { moduleLog.yield($0) })
         }
         // The installed modules, with their installer and its code host, and the watcher of the
         // dev modules' folders come with the core, so a build with no host makes none of them.
@@ -486,8 +508,11 @@ public final class Shell {
             PanelStyle(metrics: metrics(), transparency: look.panelTransparency)
         }
         let modulePanels = ModulePanels(hub: modules, style: style)
-        // A Discuss request's folder comes from the same picker as the New session dialog's.
+        // A Discuss request's folder comes from the same picker as the New session dialog's. The
+        // channel picker reads Slack through the core, and its Open Settings shows Settings >
+        // Modules, where Slack connects.
         let home = services.home.path(percentEncoded: false)
+        let pickerLayout = layout
         let heimdall = core.map { core in
             HeimdallPanels(
                 desk: core.desk, style: style,
@@ -495,7 +520,19 @@ public final class Shell {
                     await DialogHost.chooseFolder(shellWindow, nil).map {
                         URL(filePath: $0, directoryHint: .isDirectory)
                     }
-                }, home: home)
+                }, home: home,
+                channels: ChannelPickerLinks(
+                    connected: { [weak core] in core?.isSlackConnected ?? false },
+                    channels: { [weak core] in
+                        await core?.publicChannels() ?? .failure(.notConnected)
+                    },
+                    openSettings: {
+                        if let model = settingsPanels.model {
+                            model.open(.modules)
+                        } else {
+                            pickerLayout.apply(.open(.settings))
+                        }
+                    }))
         }
         self.heimdall = heimdall
         var parts: [any PanelBodiesPart] = [
@@ -1250,17 +1287,18 @@ public final class Shell {
     // load, install, check, update, going back and removal and each grant, model, cap and job.
     // Each folder loses any character that could change how the row reads, then shows the home
     // as "~". A switch turned off takes the permission away at once, and one turned on asks in
-    // Heimdall's panel first, so it only shows On once the user has allowed it there. Open and
-    // Remove go through the hub for either kind of module. With no host there are no installed
-    // modules, and the installed links do nothing.
+    // Heimdall's panel first, so it only shows On once the user has allowed it there. Choose
+    // channels… puts the module's channel picker up in Heimdall's panel. Open and Remove go
+    // through the hub for either kind of module. With no host there are no installed modules,
+    // and the installed links do nothing.
     private func moduleLinks() -> ModulesLinks {
         let modules = modules
         let installed = installed
         let core = modules.core
         let home = services.home.path(percentEncoded: false)
-        let hostMissing = moduleHostMissing
+        let hostProblem = moduleHostProblem?.text
         return ModulesLinks(
-            available: { modules.isAvailable }, hostMissing: { hostMissing },
+            available: { modules.isAvailable }, hostProblem: { hostProblem },
             rows: {
                 modules.modules.filter(\.isDev).map { module in
                     let id = module.id
@@ -1304,7 +1342,9 @@ public final class Shell {
             update: { await installed?.update($0)?.text },
             goBack: { await installed?.goBack($0)?.text },
             checkForUpdates: { await installed?.checkForUpdates() },
-            setSampleData: { modules.setSampleData($1, for: $0) })
+            setSampleData: { modules.setSampleData($1, for: $0) },
+            chooseChannels: { _ = core?.chooseChannels(for: $0) },
+            slack: Self.slackLinks(slackAccount))
     }
 
     // The folder picker for Load from folder… and Install from folder…, with the message and
@@ -1620,6 +1660,52 @@ public final class Shell {
     public func sendTestText(_ session: SessionID, _ text: String) async -> String? {
         guard let runner else { return "the session actions need claude" }
         return await TestActionDriver.send(text, to: session, on: runner)
+    }
+
+    // Opens Settings at the section with this ID, as a click on its tab does, for the
+    // screenshot copy. nil once it shows, else why not.
+    public func openTestSection(_ id: String) -> String? {
+        guard let section = SettingsSection(rawValue: id) else { return "there's no such section" }
+        guard let model = settingsPanels.model else { return "the settings haven't opened yet" }
+        model.open(section)
+        guard model.section == section, layout.layout.frame(of: .settings) != nil else {
+            return "Settings didn't open, as a save is under way"
+        }
+        return nil
+    }
+
+    // Makes the window width by height points with its top left corner where it was, moved in
+    // as far as it takes to stay on its screen (TestPortMessage.windowFrame), for the
+    // screenshot copy. nil once it's that size, else why not.
+    public func sizeTestWindow(width: Int, height: Int) -> String? {
+        let shown = window.window
+        guard let screen = shown.screen ?? NSScreen.main else {
+            return "the window isn't on a screen"
+        }
+        let bounds = { (rect: NSRect) in
+            WindowBounds(
+                x: Double(rect.minX), y: Double(rect.minY), width: Double(rect.width),
+                height: Double(rect.height))
+        }
+        guard
+            let frame = TestPortMessage.windowFrame(
+                width: width, height: height, current: bounds(shown.frame),
+                visible: bounds(screen.visibleFrame))
+        else { return "the window can't be \(width) by \(height) points on its screen" }
+        shown.setFrame(
+            NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
+            display: true)
+        return nil
+    }
+
+    // Moves and sizes the frame that holds the panel, as a drag would, for the screenshot copy.
+    // The layout keeps the frame inside the canvas, so a rect bigger than it fills it. nil once
+    // it's done, else why not.
+    public func setTestFrame(_ panel: PanelID, _ rect: LayoutRect) -> String? {
+        guard let frame = layout.layout.frame(of: panel) else { return "the panel isn't open" }
+        guard !frame.locked, !frame.minimised else { return "the panel's frame can't move" }
+        layout.apply(.setRect(frame.id, rect))
+        return nil
     }
     #endif
 }

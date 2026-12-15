@@ -62,6 +62,16 @@
 //   does (Shell.runReviewsTest). The answer comes at once, and the state shows the result. A PR
 //   with no row, or a row that does not offer the item now, gives an error.
 // - quit: quit the app after the answer went to the client, as the Quit item does.
+//
+// The screenshot copy's ops and state only work with a test home (TestPortRequest.needsTestHome),
+// and the shell runs each one as the user's own press would:
+// - settings-section, window-size and frame open Settings at a section, size the window and move
+//   a panel's frame (Shell.openTestSection, sizeTestWindow and setTestFrame).
+// - module-install installs from a folder with no picker and answers once Heimdall's panel asks
+//   (Shell.installTestModule).
+// - heimdall presses Allow, Save or Cancel in Heimdall's panel or ticks channels in its picker
+//   (Shell.runHeimdallTest), and slack connects or disconnects Slack (Shell.runSlackTest).
+// - state also gives windowNumber, heimdall and slack (TestPortMessage.testHomeFields).
 #if DEBUG
 import AppKit
 import BifrostApp
@@ -94,9 +104,10 @@ final class TestPortHandler {
     }
 
     func handle(_ request: TestPortRequest) async -> JSONValue {
+        if request.needsTestHome && testHome == nil { return ["error": "it needs a test home"] }
         switch request {
         case .state:
-            return state()
+            return await state()
         case .open(let panel):
             shell.layout.apply(.open(panel))
             return ["ok": true]
@@ -136,6 +147,18 @@ final class TestPortHandler {
             return answer(shell.runDailyTest(action))
         case .reviews(let action, let pr):
             return answer(shell.runReviewsTest(action, pr: pr))
+        case .settingsSection(let section):
+            return answer(shell.openTestSection(section))
+        case .windowSize(let width, let height):
+            return answer(shell.sizeTestWindow(width: width, height: height))
+        case .frame(let panel, let rect):
+            return answer(shell.setTestFrame(panel, rect))
+        case .moduleInstall(let folder):
+            return answer(await shell.installTestModule(folder))
+        case .heimdall(let action):
+            return answer(shell.runHeimdallTest(action))
+        case .slack(let action):
+            return answer(shell.runSlackTest(action))
         case .quit:
             return ["ok": true]
         }
@@ -159,7 +182,7 @@ final class TestPortHandler {
 
     // MARK: - The state
 
-    private func state() -> JSONValue {
+    private func state() async -> JSONValue {
         let frames = shell.layout.layout.frames.map { frame -> JSONValue in
             [
                 "id": .string(frame.id.text),
@@ -195,7 +218,10 @@ final class TestPortHandler {
             "sessions": shell.sessionsState, "releaseNotes": shell.releaseNotesState,
             "dailyUpdate": shell.dailyUpdateState, "performance": shell.performanceState,
         ]
-        return .object(fields.merging(shell.actionsState) { first, _ in first })
+        let extra = shell.actionsState.merging(await shell.testHomeState(testHome: testHome)) {
+            first, _ in first
+        }
+        return .object(fields.merging(extra) { first, _ in first })
     }
 
     // The key of each item of the menu of the app, by its title: the modifiers in the order of

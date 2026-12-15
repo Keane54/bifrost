@@ -22,6 +22,8 @@ export const permissionIds = [
   'llm-jobs',
   'llm-jobs-auto',
   'discuss',
+  'slack-read',
+  'open-links',
 ] as const
 
 export type PermissionId = (typeof permissionIds)[number]
@@ -36,7 +38,8 @@ export interface Manifest {
   version: string
   framework: number
   panels: { id: string; title: string; icon?: IconName }[]
-  permissions?: { id: PermissionId; reason: string }[]
+  // hosts goes only on open-links, as the sites whose links open without asking.
+  permissions?: { id: PermissionId; reason: string; hosts?: string[] }[]
   suggests?: { model?: (typeof models)[number]; dailyCap?: number }
   codeSha256?: string
 }
@@ -51,6 +54,8 @@ export const manifestRules = Object.freeze({
   panelIDLength: { min: 1, max: 30 },
   reasonLength: { min: 1, max: 200 },
   dailyCaps: { min: 1, max: 500 },
+  // The most hosts open-links can name (LinkHost.most).
+  hostCount: { min: 1, max: 10 },
   hashLength: 64,
   // The longest an unknown key's path gets in a refusal, and an unknown permission id.
   pathLength: 60,
@@ -66,24 +71,61 @@ export const manifestRules = Object.freeze({
     'suggests',
   ],
   panelKeys: ['id', 'title', 'icon'],
-  permissionKeys: ['id', 'reason'],
+  permissionKeys: ['id', 'reason', 'hosts'],
   suggestsKeys: ['model', 'dailyCap'],
   // The names Bifrost's own parts go by, which no module can take as its id or name.
   reserved: ['bifrost', 'heimdall'],
+  // The side bar's own names (BuiltInNames.sideBar), which no module can take as its name, so
+  // its panel button can't have a built-in button's tooltip. The last two are New session and
+  // Resume all with the Space labels on.
+  builtInNames: [
+    'Overview',
+    'New Overview',
+    'Selected Item',
+    'Watchlist',
+    'Event log',
+    'Usage HUD',
+    'Service status',
+    'Reviews',
+    'Daily update',
+    'Performance',
+    'New session',
+    'Resume all',
+    'Layouts',
+    'Settings',
+    'Launch',
+    'Reactivate all',
+  ],
   // The quote marks a reason can't hold, as Bifrost shows it in quotes.
   quotes: ['\u{22}', '\u{AB}', '\u{BB}', '\u{201C}', '\u{201D}'],
   // Letters that draw as an empty space: the blank braille pattern and the Hangul fillers.
   blankLetters: ['\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{FFA0}'],
+  // The hyphen the side bar puts between a button's name and what its dot says, as in "Daily
+  // update - Not sent yet", and the dashes and minus signs that look like it.
+  dashes: [
+    '\u{2D}',
+    '\u{2010}',
+    '\u{2011}',
+    '\u{2012}',
+    '\u{2013}',
+    '\u{2014}',
+    '\u{2015}',
+    '\u{2212}',
+    '\u{FE58}',
+    '\u{FE63}',
+    '\u{FF0D}',
+  ],
 })
 
 // Bifrost's refusal texts (ManifestRefusal.text), with {id} or {path} where it puts the author's
-// id or key.
+// id or key, and {name} where it puts the side bar name a module's name reads as.
 export const manifestRefusals = Object.freeze({
   notJSON: "bifrost-module.json isn't valid JSON.",
   badID:
     'bifrost-module.json needs an id of 2 to 40 lower-case letters, digits and hyphens, ' +
     'starting with a letter.',
   badName: 'bifrost-module.json needs a name of 1 to 40 characters, with no hidden characters.',
+  reservedName: "bifrost-module.json can't use the name of one of Bifrost's own panels: {name}",
   badPanels:
     'bifrost-module.json needs one to eight panels, each with its own id of 1 to 30 ' +
     'lower-case letters, digits and hyphens, and a title of 1 to 40 characters.',
@@ -100,6 +142,9 @@ export const manifestRefusals = Object.freeze({
   badVersion: 'bifrost-module.json needs a version like 1.2.0.',
   badIcon: "bifrost-module.json gives a panel an icon Bifrost doesn't have.",
   badCodeHash: 'bifrost-module.json needs codeSha256 to be 64 lower-case hex characters.',
+  badHosts:
+    'bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names ' +
+    'such as example.com or *.example.com.',
   unknownKey: "bifrost-module.json has a key Bifrost doesn't know: {path}",
 })
 
@@ -139,6 +184,8 @@ export function checkManifest(value: unknown): Manifest {
   if (typeof id !== 'string' || !isValidID(id) || isReserved(id)) throw new ManifestError('badID')
   const name = field(value, 'name')
   if (!isLabel(name) || isReserved(name)) throw new ManifestError('badName')
+  const builtIn = builtInName(name)
+  if (builtIn !== undefined) throw new ManifestError('reservedName', builtIn)
   checkPanels(field(value, 'panels'))
   checkPermissions(value)
   checkSuggests(value)
@@ -246,11 +293,48 @@ function isBlank(text: string): boolean {
   return Array.from(text).every(drawsNothing)
 }
 
+// The text as it reads, with everything that draws as nothing taken out and in lower case.
+function shown(text: string): string {
+  return Array.from(text)
+    .filter(character => !drawsNothing(character))
+    .join('')
+    .toLowerCase()
+}
+
 // True for Bifrost or Heimdall in any case once everything that draws as nothing is taken out,
 // wherever it sits, so a space or a joiner can't make a name that reads as one of them pass.
 function isReserved(text: string): boolean {
-  const shown = Array.from(text).filter(character => !drawsNothing(character)).join('')
-  return manifestRules.reserved.includes(shown.toLowerCase())
+  return manifestRules.reserved.includes(shown(text))
+}
+
+// The side bar name the text reads as, matched as isReserved matches, as Bifrost writes it. A
+// text that goes on from a side bar name with a space and then a dash reads as that button's dot
+// tooltip, such as "Daily update - Not sent yet", so it counts as the name too, while
+// "Settings-sync" has no space before its dash and is fine.
+function builtInName(text: string): string | undefined {
+  const name = shown(text)
+  const characters = Array.from(text)
+  const tooltipDashes = characters.flatMap((character, index) =>
+    manifestRules.dashes.includes(character) && hasSpaceBefore(index, characters) ? [index] : [],
+  )
+  const before = (index: number) => shown(characters.slice(0, index).join(''))
+  return manifestRules.builtInNames.find(each => {
+    const start = shown(each)
+    return name === start || tooltipDashes.some(index => before(index) === start)
+  })
+}
+
+const whiteSpace = /^\p{White_Space}$/u
+
+// True when what draws as nothing just before index holds something that draws as a space, a
+// white space or a blank letter, so "Settings \u{200C}- sync" has one and "Settings\u{200C}-sync"
+// doesn't.
+function hasSpaceBefore(index: number, characters: readonly string[]): boolean {
+  for (const character of characters.slice(0, index).reverse()) {
+    if (!drawsNothing(character)) return false
+    if (whiteSpace.test(character) || manifestRules.blankLetters.includes(character)) return true
+  }
+  return false
 }
 
 function checkPanels(value: unknown) {
@@ -279,7 +363,7 @@ function checkPanels(value: unknown) {
 
 // A missing list asks for nothing. The list holds each permission once at most, so a longer one
 // is refused before any entry is read. An unknown id is named, made printable, and llm-jobs-auto
-// can't come without llm-jobs.
+// can't come without llm-jobs. Only open-links can name hosts.
 function checkPermissions(fields: Fields) {
   if (!Object.hasOwn(fields, 'permissions')) return
   const value = fields.permissions
@@ -303,11 +387,73 @@ function checkPermissions(fields: Fields) {
     ) {
       throw new ManifestError('badPermissions')
     }
+    if (Object.hasOwn(entry, 'hosts')) checkHosts(entry.hosts, id)
     found.push(id)
   }
   if (found.includes('llm-jobs-auto') && !found.includes('llm-jobs')) {
     throw new ManifestError('badPermissions')
   }
+}
+
+// Given, hosts is 1 to 10 patterns that parseHost takes as written, each once, so the approval
+// shows exactly what the module named.
+function checkHosts(value: unknown, permission: string) {
+  if (
+    permission !== 'open-links' ||
+    !Array.isArray(value) ||
+    !within(value.length, manifestRules.hostCount)
+  ) {
+    throw new ManifestError('badHosts')
+  }
+  const found: string[] = []
+  for (const host of value as unknown[]) {
+    if (typeof host !== 'string' || parseHost(host) === null || found.includes(host)) {
+      throw new ManifestError('badHosts')
+    }
+    found.push(host)
+  }
+}
+
+// The hosts a module's links can go to (LinkHost.swift). A name is lower-case ASCII, as IDNA
+// writes any other letter as an xn-- label, of 253 characters at most, with two labels or more of
+// 1 to 63 letters, digits and hyphens that don't start or end with a hyphen. Its last label is
+// letters only, so an IP address can't pass for one, and localhost and anything under .local,
+// .localhost, .internal or .arpa are refused, as those reach the Mac or its network rather than
+// the web. A shared suffix such as *.co.uk still passes, as the approval shows the pattern exactly
+// as the module wrote it.
+export const hostRules = Object.freeze({
+  longest: 253,
+  longestLabel: 63,
+  wildcard: '*.',
+  local: ['local', 'localhost', 'internal', 'arpa'],
+})
+
+// The pattern as open-links names it, a name or *. and a name, exactly as it's written, or null.
+// A wildcard needs two labels or more after it, so *.com can't cover a whole top-level domain.
+export function parseHost(text: string): string | null {
+  if (text.length < 1 || text.length > hostRules.longest) return null
+  const name = text.startsWith(hostRules.wildcard) ? text.slice(hostRules.wildcard.length) : text
+  return isHostName(name) ? text : null
+}
+
+// The same rule with no wildcard, for the host of a link a module draws. Anything but ASCII fails
+// the label check, so the length in UTF-16 units is its length in bytes.
+export function isHostName(host: string): boolean {
+  if (host.length < 1 || host.length > hostRules.longest) return false
+  const labels = host.split('.')
+  const last = labels.at(-1) ?? ''
+  if (labels.length < 2 || !labels.every(isHostLabel) || !/^[a-z]+$/.test(last)) return false
+  return !hostRules.local.includes(last)
+}
+
+function isHostLabel(label: string): boolean {
+  return (
+    label.length >= 1 &&
+    label.length <= hostRules.longestLabel &&
+    /^[a-z0-9-]+$/.test(label) &&
+    !label.startsWith('-') &&
+    !label.endsWith('-')
+  )
 }
 
 // Either key can be left out. The model has to be one --model takes, and the cap a whole number

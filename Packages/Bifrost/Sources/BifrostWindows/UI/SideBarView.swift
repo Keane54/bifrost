@@ -13,7 +13,8 @@
 // The Daily update button has the same dot on a due day after the draft time while an area is not
 // sent. The Performance button, the last panel button, has a dot in the colour of the level while
 // Bifrost's health is Warning or Problem. A module panel's button and its minimised button show
-// the icon from the module's manifest.
+// the icon from the module's manifest. The built-in buttons' labels come from BuiltInNames, which
+// no module can take as its name.
 import AppKit
 import BifrostKeyboard
 import BifrostLayout
@@ -42,7 +43,8 @@ public struct SideBarView: View {
     // The Overview button opens the top Overview, else overview:1.
     var overviewButton: SideBarButton {
         SideBarButton(
-            id: "overview", icon: PanelKind.overview.icon, label: "Overview", tip: "Overview"
+            id: "overview", icon: PanelKind.overview.icon, label: BuiltInNames.overview,
+            tip: BuiltInNames.overview
         ) { [model] in model.openOverview() }
     }
 
@@ -50,16 +52,16 @@ public struct SideBarView: View {
     // 99 Overviews has a frame.
     var newOverviewButton: SideBarButton {
         SideBarButton(
-            id: "new-overview", icon: .listPlus, label: "New Overview", tip: "New Overview",
-            disabled: model.freeOverview == nil
+            id: "new-overview", icon: .listPlus, label: BuiltInNames.newOverview,
+            tip: BuiltInNames.newOverview, disabled: model.freeOverview == nil
         ) { [model] in model.openNewOverview() }
     }
 
     // The Selected Item button opens the Selected Item panel, or brings it to the front.
     var selectedItemButton: SideBarButton {
         SideBarButton(
-            id: "selected-item", icon: PanelKind.selectedItem.icon, label: "Selected Item",
-            tip: "Selected Item"
+            id: "selected-item", icon: PanelKind.selectedItem.icon,
+            label: BuiltInNames.selectedItem, tip: BuiltInNames.selectedItem
         ) { [model] in model.open(.selectedItem) }
     }
 
@@ -71,9 +73,10 @@ public struct SideBarView: View {
     // (SideBarModel.dot).
     var panelButtons: [SideBarButton] {
         let panels: [(PanelID, String)] = [
-            (.watchlist, "Watchlist"), (.eventLog, "Event log"), (.usageHud, "Usage HUD"),
-            (.serviceStatus, "Service status"), (.reviews, "Reviews"),
-            (.dailyUpdate, "Daily update"), (.performance, "Performance"),
+            (.watchlist, BuiltInNames.watchlist), (.eventLog, BuiltInNames.eventLog),
+            (.usageHud, BuiltInNames.usageHUD), (.serviceStatus, BuiltInNames.serviceStatus),
+            (.reviews, BuiltInNames.reviews), (.dailyUpdate, BuiltInNames.dailyUpdate),
+            (.performance, BuiltInNames.performance),
         ]
         return panels.map { panel, label in
             let dot = model.dot(panel)
@@ -141,9 +144,10 @@ public struct SideBarView: View {
 
     // The Layouts button opens and closes the Layouts popover.
     var layoutsButton: SideBarButton {
-        SideBarButton(id: "layouts", icon: .layoutGrid, label: "Layouts", tip: "Layouts") {
-            [model] in model.popoverOpen.toggle()
-        }
+        SideBarButton(
+            id: "layouts", icon: .layoutGrid, label: BuiltInNames.layouts,
+            tip: BuiltInNames.layouts
+        ) { [model] in model.popoverOpen.toggle() }
     }
 
     // The text of the dot of the Settings button.
@@ -153,8 +157,8 @@ public struct SideBarView: View {
     var settingsButton: SideBarButton {
         let dot = model.dot(.settings)
         return SideBarButton(
-            id: "settings", icon: PanelKind.settings.icon, label: "Settings",
-            tip: dot?.text ?? "Settings", dot: dot?.text, dotColour: dot?.colour
+            id: "settings", icon: PanelKind.settings.icon, label: BuiltInNames.settings,
+            tip: dot?.text ?? BuiltInNames.settings, dot: dot?.text, dotColour: dot?.colour
         ) { [model] in model.openSettings() }
     }
 

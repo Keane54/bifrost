@@ -34,7 +34,73 @@ private let splitNotes = #"""
     }
     """#
 
+private let notesPanel = PanelID.module(id: "notes", panel: "main")
+private let general = SlackFixtures.channel
+private let random = SlackFixtures.otherChannel
+
+private func updateLine(_ channels: [String]) -> String {
+    let list = channels.map { "\"\($0)\"" }.joined(separator: ",")
+    return #"{"name":"update","type":"signal","value":{"slack":[\#(list)]}}"#
+}
+
+// The update for a change of connection, which says so.
+private func connectionLine(_ channels: [String]) -> String {
+    let list = channels.map { "\"\($0)\"" }.joined(separator: ",")
+    return #"{"name":"update","type":"signal","value":{"connection":true,"slack":[\#(list)]}}"#
+}
+
+// The update for a change of the module's channels or slack-read, which says the user chose.
+private func chosenLine(_ channels: [String]) -> String {
+    let list = channels.map { "\"\($0)\"" }.joined(separator: ",")
+    return #"{"name":"update","type":"signal","value":{"chosen":true,"slack":[\#(list)]}}"#
+}
+
+// A module's call line, as the host sends it, and the result lines its answer and a refusal
+// reach the host in.
+private func callLine(_ id: Int, _ name: String, _ args: String) -> String {
+    #"{"args":\#(args),"id":\#(id),"name":"\#(name)","type":"call"}"#
+}
+
+private func resultLine(_ id: Int, _ value: String) -> String {
+    #"{"id":\#(id),"type":"result","value":\#(value)}"#
+}
+
+private func refusedLine(_ id: Int, _ refusal: CallRefusal) -> String {
+    #"{"error":{"code":"\#(refusal.code)","message":"\#(refusal.message)"},"#
+        + #""id":\#(id),"type":"result"}"#
+}
+
 extension HubRig {
+    // The update lines in the file, in the order they came.
+    fileprivate func updates(_ file: String = "received.jsonl") -> [String] {
+        lines(file).filter { $0.hasPrefix(#"{"name":"update""#) }
+    }
+
+    // True once the host has had the answer to its call, a value or a refusal.
+    fileprivate func answered(_ id: Int) -> Bool {
+        lines().contains { $0.contains(#""id":\#(id),"type":"result""#) }
+    }
+
+    // Takes off the desk the picker that an Allow of slack-read put up, and waits for its task,
+    // so the next Load's approval can show and Choose channels… would start afresh.
+    fileprivate func cancelPicker(_ id: String) async throws {
+        let core = try core
+        guard case .channels? = core.desk.current?.kind, let item = core.desk.current?.id else {
+            return
+        }
+        let picking = core.chooseChannels(for: id)
+        core.desk.answerPick(nil, item: item)
+        await ended(picking)
+    }
+
+    // Loads a module that asks for slack-read from a folder of the name, pressing Allow and
+    // cancelling the picker that follows.
+    fileprivate func loadReading(_ name: String, id: String, code: String) async throws {
+        let folder = try moduleFolder(name, id: id, asks: [.slackRead], code: code)
+        #expect(try await loadAllowing(folder) == nil)
+        try await cancelPicker(id)
+    }
+
     // Every whole line in the file of the test's folder: received.jsonl holds what the ideas
     // module's host read, and notes.jsonl what the notes module's did (splitNotes).
     fileprivate func lines(_ file: String = "received.jsonl") -> [String] {
@@ -284,6 +350,176 @@ struct ModuleHubSignalTests {
                 panelsLine(["main", "side"]), focusLine("main"), focusLine("side"),
                 focusLine("side"),
             ])
+    }
+
+    // MARK: Slack's update
+
+    // An update goes to each running module that holds slack-read with the channels it reads
+    // among those that changed, and to none that reads none of them. A change of a module's
+    // channels tells it, the new set first, then what it lost, and so does slack-read turned
+    // off, after which it hears nothing more. Those two say the user chose, so the module asks
+    // again even after a read that failed, and a read's own update doesn't.
+    @Test func anUpdateReachesOnlyModulesThatReadTheChannel() async throws {
+        let rig = try HubRig(afterCode: splitNotes)
+        defer { rig.remove() }
+        let (hub, core) = (rig.hub, try rig.core)
+        try await rig.loadReading("ideas", id: "ideas", code: "ideas()")
+        try await rig.loadReading("notes", id: "notes", code: "notes()")
+        core.setChannels([general], module: "ideas")
+        core.setChannels([random], module: "notes")
+        hub.panelOpened(mainPanel)
+        hub.panelOpened(notesPanel)
+        #expect(await waitUntil { rig.received(panelsLine(["main"])) })
+        #expect(await waitUntil { rig.lines("notes.jsonl").contains(panelsLine(["main"])) })
+
+        hub.slackUpdated([general])
+        #expect(await waitUntil { rig.updates() == [updateLine([general])] })
+        #expect(await rig.barrier("notes", file: "notes.jsonl"))
+        #expect(rig.updates("notes.jsonl").isEmpty)
+
+        hub.slackUpdated([random, general])
+        #expect(await waitUntil { rig.updates("notes.jsonl") == [updateLine([random])] })
+        #expect(await waitUntil { rig.updates() == [updateLine([general]), updateLine([general])] })
+
+        core.setChannels([random], module: "ideas")
+        #expect(await waitUntil { rig.updates().last == chosenLine([random, general]) })
+
+        core.setPermission(.slackRead, on: false, module: "notes")
+        #expect(await waitUntil { rig.updates("notes.jsonl").count == 2 })
+        hub.slackUpdated([random])
+        #expect(await waitUntil { rig.updates().count == 4 })
+        #expect(rig.updates().last == updateLine([random]))
+        #expect(await rig.barrier("notes", file: "notes.jsonl"))
+        #expect(rig.updates("notes.jsonl") == [updateLine([random]), chosenLine([random])])
+    }
+
+    // Right after Slack connects, and as a Disconnect or a sign-out drops what the reader held,
+    // each running module that holds slack-read hears all its channels in an update that says
+    // the connection changed, so it asks again even after a read that failed, and one that has
+    // chosen none hears nothing. A read's own update doesn't say so.
+    @Test func connectingTellsEverySlackModule() async throws {
+        let rig = try HubRig(afterCode: splitNotes, slack: true)
+        defer { rig.remove() }
+        let (hub, core) = (rig.hub, try rig.core)
+        let account = try #require(rig.slackAccount)
+        await account.waitForOpen()
+        try await rig.loadReading("ideas", id: "ideas", code: "ideas()")
+        try await rig.loadReading("notes", id: "notes", code: "notes()")
+        core.setChannels([general, random], module: "ideas")
+        hub.panelOpened(mainPanel)
+        hub.panelOpened(notesPanel)
+        #expect(await waitUntil { rig.received(panelsLine(["main"])) })
+        #expect(await waitUntil { rig.lines("notes.jsonl").contains(panelsLine(["main"])) })
+
+        account.onConnect()
+        #expect(await waitUntil { rig.updates() == [connectionLine([general, random])] })
+        await account.onDisconnect()
+        let twice = [connectionLine([general, random]), connectionLine([general, random])]
+        #expect(await waitUntil { rig.updates() == twice })
+        hub.slackUpdated([general])
+        #expect(await waitUntil { rig.updates() == twice + [updateLine([general])] })
+        #expect(await rig.barrier("notes", file: "notes.jsonl"))
+        #expect(rig.updates("notes.jsonl").isEmpty)
+    }
+
+    // A module in sample mode answers its Slack calls from its file, with the file's channels
+    // as the chosen ones, never reaches the reader, and hears no update, whatever channels the
+    // user chose for it for real.
+    @Test func aSampleModeModuleNeverReachesTheReader() async throws {
+        let calls = [
+            callLine(1, "slack.channels", "{}"),
+            callLine(2, "slack.history", #"{"channel":"\#(general)"}"#),
+            callLine(3, "slack.user", #"{"id":"\#(SlackFixtures.author)"}"#),
+            callLine(4, "slack.history", #"{"channel":"\#(random)"}"#),
+        ]
+        let rig = try HubRig(afterCode: FakeModuleHost.lines(calls), slack: true)
+        defer { rig.remove() }
+        let (hub, core) = (rig.hub, try rig.core)
+        let account = try #require(rig.slackAccount)
+        await account.waitForOpen()
+        let folder = try rig.moduleFolder("ideas", asks: [.slackRead], code: "draw()")
+        let message = #"{"edited":false,"replies":0,"text":"Hi","threadTs":null,"#
+            + #""ts":"1800000001.000100","user":"\#(SlackFixtures.author)"}"#
+        let channel = #"{"id":"\#(general)","name":"general"}"#
+        let sample = #"{"version":1,"calls":{"slack.channels":[\#(channel)],"#
+            + #""slack.history":{"\#(general)":[\#(message)]},"#
+            + #""slack.user":{"\#(SlackFixtures.author)":"user-a"}}}"#
+        try Data(sample.utf8).write(to: folder.appending(path: SampleData.fileName))
+        #expect(try await rig.loadAllowing(folder) == nil)
+        try await rig.cancelPicker("ideas")
+        core.setChannels([general, random], module: "ideas")
+        hub.setSampleData(true, for: "ideas")
+        hub.panelOpened(mainPanel)
+
+        #expect(await waitUntil { rig.answered(4) })
+        #expect(rig.received(resultLine(1, "[\(channel)]")))
+        let page = #"{"fetchedAt":null,"messages":[\#(message)],"pending":false}"#
+        #expect(rig.received(resultLine(2, page)))
+        let userA = #"{"id":"\#(SlackFixtures.author)","name":"user-a"}"#
+        #expect(rig.received(resultLine(3, userA)))
+        #expect(rig.received(refusedLine(4, .channelNotChosen)))
+        hub.slackUpdated([general, random])
+        account.onConnect()
+        #expect(await rig.barrier())
+        #expect(rig.updates().isEmpty)
+        #expect(try #require(rig.slackWeb).calls.isEmpty)
+        #expect(!rig.log.values.contains { $0.contains("read Slack channel") })
+    }
+
+    // R8: a module whose last panel closes stops the reader working for it, so its read that
+    // waits for Slack's budget never reaches Slack.
+    @Test func aClosedModuleStopsItsReads() async throws {
+        let calls = [
+            callLine(1, "slack.history", #"{"channel":"\#(general)"}"#),
+            callLine(2, "slack.history", #"{"channel":"\#(random)"}"#),
+        ]
+        let rig = try HubRig(afterCode: FakeModuleHost.lines(calls), slack: true)
+        defer { rig.remove() }
+        let (hub, core) = (rig.hub, try rig.core)
+        let (account, web) = (try #require(rig.slackAccount), try #require(rig.slackWeb))
+        let reader = try #require(core.slack?.reader)
+        await account.waitForOpen()
+        web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
+        try await rig.loadReading("ideas", id: "ideas", code: "draw()")
+        core.setChannels([general, random], module: "ideas")
+        hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.answered(1) && rig.answered(2) })
+        #expect(web.calls(.conversationsHistory).count == 1)
+
+        hub.panelClosed(mainPanel)
+        await core.waitForReader()
+        rig.clock.advance(by: .seconds(61))
+        #expect(await readerSettles(reader))
+        #expect(web.calls(.conversationsHistory).count == 1)
+    }
+
+    // R8: a run that ends by itself, as a host that exits does, stops the reader working for the
+    // module just as a closed panel does, so its read that waits for Slack's budget never
+    // reaches Slack.
+    @Test func aRunThatEndsByItselfStopsItsReads() async throws {
+        let afterCode =
+            FakeModuleHost.lines([callLine(1, "slack.history", #"{"channel":"\#(general)"}"#)])
+            + FakeModuleHost.waitForLine(#""id":1,"type":"result""#)
+            + FakeModuleHost.lines([callLine(2, "slack.history", #"{"channel":"\#(random)"}"#)])
+            + FakeModuleHost.waitForLine(#""id":2,"type":"result""#) + FakeModuleHost.exit(0)
+        let rig = try HubRig(afterCode: afterCode, slack: true)
+        defer { rig.remove() }
+        let (hub, core) = (rig.hub, try rig.core)
+        let (account, web) = (try #require(rig.slackAccount), try #require(rig.slackWeb))
+        let reader = try #require(core.slack?.reader)
+        await account.waitForOpen()
+        web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
+        try await rig.loadReading("ideas", id: "ideas", code: "draw()")
+        core.setChannels([general, random], module: "ideas")
+        hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.answered(2) })
+        #expect(await waitUntil { hub.sessions["ideas"]?.run == nil })
+        #expect(web.calls(.conversationsHistory).count == 1)
+
+        await core.waitForReader()
+        rig.clock.advance(by: .seconds(61))
+        #expect(await readerSettles(reader))
+        #expect(web.calls(.conversationsHistory).count == 1)
     }
 
     // Sample mode only changes where the calls go, so the signals reach the module as ever.

@@ -25,10 +25,11 @@ package enum GeneralRow: String, Sendable, CaseIterable {
     case introduction = "Introduction"
 }
 
-// The rows of Settings > Modules: the installed modules, with their buttons and list under the
-// hint, then Developer mode, with Load from folder… and the modules loaded from a folder under its
-// own. The raw value is the label of the row.
+// The rows of Settings > Modules: the Slack group, then the installed modules, with their buttons
+// and list under the hint, then Developer mode, with Load from folder… and the modules loaded from
+// a folder under its own. The raw value is the label of the row.
 package enum ModulesRow: String, Sendable, CaseIterable {
+    case slack = "Slack"
     case installed = "Installed modules"
     case developerMode = "Developer mode"
 }

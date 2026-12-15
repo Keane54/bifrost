@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AppIDName</key>
+	<string>Example App</string>
+	<key>ApplicationIdentifierPrefix</key>
+	<array>
+		<string>ABCDE12345</string>
+	</array>
+	<key>CreationDate</key>
+	<date>2026-01-15T10:00:00Z</date>
+	<key>Entitlements</key>
+	<dict>
+		<key>com.apple.application-identifier</key>
+		<string>ABCDE12345.com.example.bifrost</string>
+		<key>com.apple.developer.team-identifier</key>
+		<string>ABCDE12345</string>
+		<key>keychain-access-groups</key>
+		<array>
+			<string>ABCDE12345.*</string>
+		</array>
+	</dict>
+	<key>ExpirationDate</key>
+	<date>2045-06-01T00:00:00Z</date>
+	<key>IsXcodeManaged</key>
+	<false/>
+	<key>Name</key>
+	<string>Example Developer ID profile</string>
+	<key>Platform</key>
+	<array>
+		<string>OSX</string>
+	</array>
+	<key>ProvisionsAllDevices</key>
+	<true/>
+	<key>TeamIdentifier</key>
+	<array>
+		<string>ABCDE12345</string>
+	</array>
+	<key>TeamName</key>
+	<string>Example Team</string>
+	<key>TimeToLive</key>
+	<integer>6711</integer>
+	<key>UUID</key>
+	<string>00000000-0000-4000-8000-000000000001</string>
+	<key>Version</key>
+	<integer>1</integer>
+</dict>
+</plist>

@@ -46,6 +46,39 @@ export const nameRules = Object.freeze({
   nameLength: { min: 1, max: 40 },
   // The names Bifrost's own parts go by, which no module can take as its id or name.
   reserved: ['bifrost', 'heimdall'],
+  // The side bar's own names, which no module can take as its name.
+  builtInNames: [
+    'Overview',
+    'New Overview',
+    'Selected Item',
+    'Watchlist',
+    'Event log',
+    'Usage HUD',
+    'Service status',
+    'Reviews',
+    'Daily update',
+    'Performance',
+    'New session',
+    'Resume all',
+    'Layouts',
+    'Settings',
+    'Launch',
+    'Reactivate all',
+  ],
+  // The dashes that make a name read as a side bar button's dot tooltip.
+  dashes: [
+    '\u{2D}',
+    '\u{2010}',
+    '\u{2011}',
+    '\u{2012}',
+    '\u{2013}',
+    '\u{2014}',
+    '\u{2015}',
+    '\u{2212}',
+    '\u{FE58}',
+    '\u{FE63}',
+    '\u{FF0D}',
+  ],
   // The characters Bifrost refuses in a name (isUnsafeInText), each range from and to a code
   // point, both included.
   hiddenRanges: [
@@ -81,6 +114,11 @@ export const nameRules = Object.freeze({
 export const badNameText =
   'bifrost-module.json needs a name of 1 to 40 characters, with no hidden characters.'
 
+// Bifrost's own text for a name that reads as one of its side bar's (ManifestRefusal.reservedName),
+// which names the side bar's own spelling.
+export const reservedNameText = (name: string) =>
+  `bifrost-module.json can't use the name of one of Bifrost's own panels: ${name}`
+
 const isHidden = (code: number) =>
   nameRules.hiddenRanges.some(([from, to]) => code >= from && code <= to)
 
@@ -90,11 +128,44 @@ const drawsNothingPattern = /^[\p{White_Space}\p{Cf}\p{Default_Ignorable_Code_Po
 const drawsNothing = (character: string) =>
   drawsNothingPattern.test(character) || nameRules.blankLetters.includes(character)
 
+// The text as it reads, with everything that draws as nothing taken out and in lower case.
+const shown = (text: string) =>
+  Array.from(text)
+    .filter(character => !drawsNothing(character))
+    .join('')
+    .toLowerCase()
+
 // Bifrost or Heimdall in any case once everything that draws as nothing is taken out, so a space
 // or a joiner can't sneak one of them past.
 function isReserved(text: string): boolean {
-  const shown = Array.from(text).filter(character => !drawsNothing(character)).join('')
-  return nameRules.reserved.includes(shown.toLowerCase())
+  return nameRules.reserved.includes(shown(text))
+}
+
+// The side bar name the text reads as, matched as isReserved matches, as Bifrost writes it, and
+// a side bar name with a space and then a dash after it, as that reads as the button's dot
+// tooltip. A dash straight after the name, as in "Settings-sync", is fine.
+function builtInName(text: string): string | undefined {
+  const name = shown(text)
+  const characters = Array.from(text)
+  const tooltipDashes = characters.flatMap((character, index) =>
+    nameRules.dashes.includes(character) && hasSpaceBefore(index, characters) ? [index] : [],
+  )
+  const before = (index: number) => shown(characters.slice(0, index).join(''))
+  return nameRules.builtInNames.find(each => {
+    const start = shown(each)
+    return name === start || tooltipDashes.some(index => before(index) === start)
+  })
+}
+
+const whiteSpace = /^\p{White_Space}$/u
+
+// True when what draws as nothing just before index holds a white space or a blank letter.
+function hasSpaceBefore(index: number, characters: readonly string[]): boolean {
+  for (const character of characters.slice(0, index).reverse()) {
+    if (!drawsNothing(character)) return false
+    if (whiteSpace.test(character) || nameRules.blankLetters.includes(character)) return true
+  }
+  return false
 }
 
 const marks = /[\p{Mn}\p{Me}]/gu
@@ -303,6 +374,8 @@ function check(options: ScaffoldOptions, folder: string): { id: string; name: st
   if (!isModuleID(id)) throw new ScaffoldError(badIDText(id, options.id === undefined))
   const name = options.name ?? nameFromID(id)
   if (!isModuleName(name)) throw new ScaffoldError(badNameText)
+  const builtIn = builtInName(name)
+  if (builtIn !== undefined) throw new ScaffoldError(reservedNameText(builtIn))
   return { id, name }
 }
 

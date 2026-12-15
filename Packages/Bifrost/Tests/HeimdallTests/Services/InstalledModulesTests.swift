@@ -145,10 +145,12 @@ final class InstallRig {
     }
 }
 
-// A module's two files, checked, as an install from a GitHub release or a folder has them.
+// A module's two files, checked, as an install from a GitHub release or a folder has them. A
+// GitHub install has the scripted repo's id unless a test gives none, as a module installed
+// before Bifrost kept the id has.
 func prepared(
     _ version: String = "1.2.0", id: String = "demo", asks: [ModulePermission] = [],
-    source: InstallSource? = nil
+    source: InstallSource? = nil, repoID: Int? = releaseRepoID
 ) throws -> PreparedInstall {
     let bytes = moduleBytes(version, id: id, asks: asks)
     let files = try ModuleFolder.check(
@@ -158,7 +160,8 @@ func prepared(
     let fromGitHub = if case .github = source { true } else { false }
     return PreparedInstall(
         files: files, source: source, tag: fromGitHub ? "v\(version)" : nil,
-        commit: fromGitHub ? releaseCommit : nil, notes: fromGitHub ? "Fixes the due date." : "")
+        commit: fromGitHub ? releaseCommit : nil, repoID: fromGitHub ? repoID : nil,
+        notes: fromGitHub ? "Fixes the due date." : "")
 }
 
 @MainActor
@@ -251,7 +254,10 @@ struct InstalledModulesTests {
         defer { rig.remove() }
         let demo = try prepared(asks: [.notify])
         await rig.core.waitForOpen()
-        rig.core.allow(demo.files.manifest)
+        rig.core.allow(
+            ModuleEntry(
+                manifest: demo.files.manifest, folder: "", codeSha256: demo.files.codeSha256,
+                manifestSha256: nil, origin: .dev))
         rig.installed.isDevListed = { $0 == "demo" }
         #expect(await rig.installed.install(demo) == .load(.duplicate("demo")))
         #expect(rig.core.desk.current == nil)
@@ -283,10 +289,10 @@ struct InstalledModulesTests {
         defer { rig.remove() }
         let demo = try prepared(asks: [.notify])
         await rig.core.waitForOpen()
-        rig.core.allow(demo.files.manifest)
         let leftover = ModuleEntry(
             manifest: demo.files.manifest, folder: "", codeSha256: demo.files.codeSha256,
             manifestSha256: nil, origin: .installed(demo.source))
+        rig.core.allow(leftover)
         let router = rig.core.router(for: leftover, isOn: { true })
         let set = await router.answer(
             name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))
@@ -462,6 +468,37 @@ struct InstalledModulesTests {
         #expect(again.map(\.tag) == .failure(.alreadyInstalled("demo")))
         // The installed repo is caught before GitHub hears anything.
         #expect(rig.host.calls == asked)
+    }
+
+    // M4: an install from a release reads the repo's numeric id after the release and before
+    // anything's downloaded, and the record keeps it, on disk too. An id GitHub doesn't give
+    // refuses the install there, with nothing downloaded or asked.
+    @Test func anInstallRecordsTheRepoID() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        let repo = try releaseRepo()
+        try scriptRelease(rig.host, files: moduleBytes())
+        rig.host.answer(repoID: .failure(.offline))
+        let offline = await rig.installed.prepareFromRelease("example-owner/demo-module")
+        #expect(offline.map(\.tag) == .failure(.release(.offline)))
+        #expect(rig.host.calls == [.latestRelease(repo), .repoID(repo)])
+
+        rig.host.answer(repoID: .success(releaseRepoID))
+        let ready = try await rig.installed.prepareFromRelease("example-owner/demo-module").get()
+        #expect(ready.repoID == releaseRepoID)
+        let limits = InstallLimits.standard
+        #expect(
+            Array(rig.host.calls.dropFirst(2)) == [
+                .latestRelease(repo), .repoID(repo),
+                .download(assetID: 1, repo: repo, limit: limits.manifestBytes),
+                .download(assetID: 2, repo: repo, limit: limits.codeBytes),
+                .commit(tag: "v1.2.0", repo: repo),
+            ])
+        #expect(await rig.install(ready) == nil)
+        #expect(rig.installed.modules.map(\.repoID) == [releaseRepoID])
+        await rig.installed.waitForWrites()
+        let saved = await InstalledModuleStore.open(folder: rig.support).modules
+        #expect(saved.map(\.repoID) == [releaseRepoID])
     }
 
     // A Remove while an install's record is still saving does nothing, as the file doesn't name

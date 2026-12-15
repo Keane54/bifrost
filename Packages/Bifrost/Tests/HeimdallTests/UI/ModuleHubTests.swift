@@ -28,7 +28,10 @@ final class HubCalls {
 // core, as a build without one has. A sleeping CLI holds every job until it's killed. installs
 // gives the hub installed modules on its core, with a code host that only answers what a test
 // scripts (ModuleHubInstalledTests), and watcher gives it a folder watcher, which the tests of
-// the reload after a change pass a fake for (ModuleHubWatchTests).
+// the reload after a change pass a fake for (ModuleHubWatchTests). slack gives the core Slack's
+// parts: an account connected to the example workspace from a slack.json with no token, once it
+// has read that file, and a reader with fake tokens on a fake Slack (slackWeb), as the shell
+// wires them, so nothing reaches Slack or a keychain (ModuleHubSignalTests).
 @MainActor
 struct HubRig {
     let folder: TemporaryFolder
@@ -40,12 +43,14 @@ struct HubRig {
     let claude: FakeJobClaude
     let log: Recorder<String>
     let installed: InstalledModules?
+    let slackAccount: SlackAccount?
+    let slackWeb: FakeSlackWeb?
     let hub: ModuleHub
 
     init(
         afterCode: String = "", developerMode: Bool = true, told: Bool = true, host: Bool = true,
         limits: ModuleLimits = .standard, sleepingCLI: Bool = false, installs: Bool = false,
-        watcher: (any FolderWatching)? = nil
+        watcher: (any FolderWatching)? = nil, slack: Bool = false
     ) throws {
         let folder = try TemporaryFolder()
         let fake = try FakeModuleHost(in: folder, afterCode: afterCode)
@@ -57,7 +62,14 @@ struct HubRig {
         links.claude = claude.runner
         let log = Recorder<String>()
         calls.developerMode = developerMode
-        let core = host ? Self.makeCore(folder: folder, clock: clock, links: links, log: log) : nil
+        let parts = try slack ? Self.makeSlack(folder: folder, clock: clock) : nil
+        slackAccount = parts?.parts.account
+        slackWeb = parts?.web
+        let core =
+            host
+            ? Self.makeCore(
+                folder: folder, clock: clock, links: links, log: log, slack: parts?.parts)
+            : nil
         let installed =
             installs
             ? core.map { Self.makeInstalled(folder: folder, core: $0, clock: clock, log: log) }
@@ -78,11 +90,36 @@ struct HubRig {
     }
 
     private static func makeCore(
-        folder: TemporaryFolder, clock: ManualClock, links: LinkCalls, log: Recorder<String>
+        folder: TemporaryFolder, clock: ManualClock, links: LinkCalls, log: Recorder<String>,
+        slack: SlackParts? = nil
     ) -> HeimdallCore {
         HeimdallCore(
             supportFolder: support(of: folder), jobsRoot: jobsRoot(of: folder),
-            links: links.links, clock: clock, log: { log.record($0) })
+            links: links.links, slack: slack, clock: clock, log: { log.record($0) })
+    }
+
+    private static func makeSlack(folder: TemporaryFolder, clock: ManualClock) throws
+        -> (parts: SlackParts, web: FakeSlackWeb)
+    {
+        let slackFolder = folder.url.appending(path: "slack", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: slackFolder, withIntermediateDirectories: true)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let connection = SlackConnection(
+            teamID: SlackFixtures.teamID, teamName: SlackFixtures.teamName,
+            teamURL: SlackFixtures.teamURL, userID: SlackFixtures.userID, clientID: nil,
+            connectedAt: now)
+        try JSONFile.write(
+            JSONFile.encode(SlackConnectionFile(connection: connection)),
+            to: SlackConnectionFile.url(in: slackFolder))
+        let account = SlackAccount(
+            variant: .development, support: slackFolder, store: MemorySecretStore(),
+            web: FakeSlackWeb(), openInBrowser: { _ in false }, clock: clock, now: { now },
+            log: { _ in })
+        let web = FakeSlackWeb(clock: clock)
+        let reader = SlackReader(
+            tokens: FakeTokens(), web: web, clock: clock, now: { now }, log: { _ in })
+        account.onDisconnect = { [weak reader] in await reader?.forgetAll() }
+        return (SlackParts(account: account, reader: reader), web)
     }
 
     private static func makeInstalled(
@@ -1242,7 +1279,7 @@ struct ModuleHubTests {
                 panels: [ModulePanel(id: "main", title: "Ideas")],
                 permissions: [PermissionRequest(permission: .notify, reason: "To try it.")]),
             folder: rig.folder.appending("gone"), sha256: "")
-        core.allow(left.manifest)
+        core.allow(left.entry)
         let seed = core.router(for: left.entry, isOn: { true })
         let set = await seed.answer(
             name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))
@@ -1397,7 +1434,7 @@ struct ModuleHubTests {
                 panels: [ModulePanel(id: "main", title: "Notes")],
                 permissions: [PermissionRequest(permission: .notify, reason: "To try it.")]),
             folder: rig.folder.appending("gone"), sha256: "")
-        core.allow(left.manifest)
+        core.allow(left.entry)
         let seed = core.router(for: left.entry, isOn: { true })
         let set = await seed.answer(
             name: "storage.set", args: .object(["key": .string("k"), "value": .number(1)]))

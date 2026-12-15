@@ -6,11 +6,37 @@ import type { ReactNode } from 'react'
 
 import type * as Components from '../src/blocks/blocks.ts'
 import type { blocks } from '../src/blocks/schema.ts'
-import { Badge, Button, Card, Panels, Stack, Stat, Text, useStorage } from '../src/index.ts'
-import type { BlockType, DiscussCard, IconName, Json, Option, TextChild } from '../src/index.ts'
+import {
+  Badge,
+  Button,
+  Card,
+  Panels,
+  SourceLink,
+  Stack,
+  Stat,
+  Text,
+  useStorage,
+} from '../src/index.ts'
+import type {
+  BlockType,
+  DiscussCard,
+  IconName,
+  Json,
+  Option,
+  SlackRef,
+  TextChild,
+} from '../src/index.ts'
+
+const ref: SlackRef = { channel: 'C0123ABCD', ts: '1765101600.000100' }
 
 export function refused(): unknown[] {
   return [
+    // @ts-expect-error A SourceLink needs an href or a slack ref.
+    <SourceLink label="a" />,
+    // @ts-expect-error And never both.
+    <SourceLink label="a" href="x" slack={ref} />,
+    // @ts-expect-error It needs its label.
+    <SourceLink href="https://example.com" />,
     // @ts-expect-error A gap is a number, never a string.
     <Stack gap="8" />,
     // @ts-expect-error A Stat needs its value as well as its label.
@@ -38,6 +64,8 @@ export function taken(): ReactNode {
         <Card title="A" />
       </Stack>
       <Panels panels={{ main: () => <Text>Main</Text> }} />
+      <SourceLink label="About" href="https://example.com/" />
+      <SourceLink label="Open in Slack" slack={{ ...ref, thread: null }} disabled />
     </>
   )
 }
@@ -111,7 +139,11 @@ type TypeOf<Rule> = Rule extends { kind: 'text' | 'line' }
             ? readonly Option[]
             : Rule extends { kind: 'cards' }
               ? readonly DiscussCard[]
-              : never
+              : Rule extends { kind: 'link' }
+                ? string
+                : Rule extends { kind: 'slackRef' }
+                  ? SlackRef
+                  : never
 
 type ChildrenOf<Rule> = Rule extends 'text'
   ? TextChild | readonly TextChild[]
@@ -126,6 +158,13 @@ type KeysOf<B extends BlockType> =
 type RequiredOf<Props> = {
   [K in keyof Props]-?: {} extends Pick<Props, K> ? never : K
 }[keyof Props]
+
+// The props a block needs exactly one of. Each is required in one branch of a union of props, which
+// RequiredOf can count as required, so they're left out of that check, and the lines marked in
+// refused hold a SourceLink to one of them.
+type ExactlyOneOf<B extends BlockType> = Rules[B] extends { exactlyOne: readonly (infer K)[] }
+  ? K
+  : never
 
 type PropProblems<B extends BlockType> = {
   [K in keyof Rules[B]['props'] & keyof PropsOf<B>]: Rules[B]['props'][K] extends {
@@ -150,7 +189,10 @@ type Problems =
   | {
       [B in BlockType]:
         | (Equal<keyof PropsOf<B>, KeysOf<B>> extends true ? never : `${B} keys`)
-        | (Equal<RequiredOf<PropsOf<B>>, Rules[B]['required'][number]> extends true
+        | (Equal<
+            Exclude<RequiredOf<PropsOf<B>>, ExactlyOneOf<B>>,
+            Rules[B]['required'][number]
+          > extends true
             ? never
             : `${B} required`)
         | ChildrenProblem<B>

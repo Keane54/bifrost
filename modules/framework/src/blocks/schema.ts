@@ -15,12 +15,17 @@ export type PropRule =
   | { kind: 'options'; min: number; max: number }
   | { kind: 'handler' }
   | { kind: 'cards' }
+  // A web link Heimdall's link rule takes, and a Slack message as {channel, ts, thread}.
+  | { kind: 'link' }
+  | { kind: 'slackRef' }
 
 // The props a block takes, the ones it can't do without, and what it can hold: nothing, only text,
-// or any block but a Panel.
+// or any block but a Panel. exactlyOne names the props a block needs one of and never two, which
+// only a SourceLink has, so the other blocks leave it out, as Swift's is empty by default.
 export interface BlockRule {
   readonly props: Readonly<Record<string, PropRule>>
   readonly required: readonly string[]
+  readonly exactlyOne?: readonly string[]
   readonly children: 'none' | 'text' | 'blocks'
 }
 
@@ -169,6 +174,18 @@ export const blocks = {
       disabled: { kind: 'bool' },
     },
     required: ['title'],
+    children: 'none',
+  },
+  // No handler either, as a press goes to Heimdall, which opens the link or asks first.
+  SourceLink: {
+    props: {
+      label: { kind: 'line', min: 1, max: moduleLimits.shortText },
+      href: { kind: 'link' },
+      slack: { kind: 'slackRef' },
+      disabled: { kind: 'bool' },
+    },
+    required: ['label'],
+    exactlyOne: ['href', 'slack'],
     children: 'none',
   },
 } as const satisfies Record<string, BlockRule>

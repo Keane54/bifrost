@@ -1,4 +1,5 @@
 import BifrostFoundation
+import BifrostLayout
 import BifrostModuleHostCore
 import BifrostSessions
 import Foundation
@@ -52,7 +53,7 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         "id", "name", "version", "framework", "codeSha256", "panels", "permissions", "suggests",
     ]
     private static let panelKeys: Set<String> = ["id", "title", "icon"]
-    private static let permissionKeys: Set<String> = ["id", "reason"]
+    private static let permissionKeys: Set<String> = ["id", "reason", "hosts"]
     private static let suggestsKeys: Set<String> = ["model", "dailyCap"]
     // The names Bifrost's own parts go by, which no module can take as its id or name, so a
     // notification or a heading can't pass for one of Bifrost's.
@@ -65,6 +66,12 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // Letters that draw as an empty space: the blank braille pattern and the Hangul fillers.
     private static let blankLetters: Set<Unicode.Scalar> = [
         "\u{115F}", "\u{1160}", "\u{2800}", "\u{3164}", "\u{FFA0}",
+    ]
+    // The hyphen the side bar puts between a button's name and what its dot says, as in "Daily
+    // update - Not sent yet", and the dashes and minus signs that look like it.
+    private static let dashes: Set<Unicode.Scalar> = [
+        "\u{2D}", "\u{2010}", "\u{2011}", "\u{2012}", "\u{2013}", "\u{2014}", "\u{2015}",
+        "\u{2212}", "\u{FE58}", "\u{FE63}", "\u{FF0D}",
     ]
 
     // The encode writes these, leaving out a nil suggests and code hash, so what it writes is a
@@ -115,7 +122,14 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // checked them, with the version and the code hash last, so a manifest those checks refused
     // still gets the same answer. The nesting is checked before the decode, as the decoder
     // recurses once for each level.
-    package static func parse(_ data: Data) -> Result<ModuleManifest, ManifestRefusal> {
+    //
+    // A stored manifest is one Bifrost already keeps, in a store's entry or the installed copy a
+    // start reads again. It gets every check but the side bar names, so a module that took one
+    // before that rule came in keeps running until its next update or Reload brings a new
+    // manifest, which refuses it (user decision, 2026-12-09).
+    package static func parse(
+        _ data: Data, stored: Bool = false
+    ) -> Result<ModuleManifest, ManifestRefusal> {
         guard JSONNesting.isWithin(data, depth: HostLimits.nesting),
             let value = try? JSONDecoder().decode(WireValue.self, from: data),
             case .object(let fields) = value
@@ -126,6 +140,9 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
             let id = try Self.moduleID(fields["id"])
             let name = try Self.label(fields["name"], refusal: .badName)
             if isReserved(name) { throw ManifestRefusal.badName }
+            if !stored, let builtIn = builtInName(name) {
+                throw ManifestRefusal.reservedName(builtIn)
+            }
             let panels = try Self.panels(fields["panels"])
             let permissions = try Self.permissions(fields["permissions"])
             let suggests = try Self.suggests(fields["suggests"])
@@ -194,8 +211,40 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // taken out, wherever it sits, so a space, a joiner or a blank braille pattern can't make a
     // name that reads as one of them pass.
     private static func isReserved(_ text: String) -> Bool {
-        let shown = String(text.unicodeScalars.filter { !drawsNothing($0) })
-        return reserved.contains(shown.lowercased())
+        reserved.contains(shown(text))
+    }
+
+    // The side bar name (BuiltInNames.sideBar) the text reads as, matched as isReserved matches,
+    // so "event LOG" is Event log. A text that goes on from a side bar name with a space and then
+    // a dash reads as that button's dot tooltip, such as "Daily update - Not sent yet", so it
+    // counts as the name too, while "Settings-sync" has no space before its dash and is fine. It
+    // comes back as Bifrost writes it, so the refusal never repeats the author's own text.
+    private static func builtInName(_ text: String) -> String? {
+        let name = shown(text)
+        let scalars = Array(text.unicodeScalars)
+        let tooltipDashes = scalars.indices.filter {
+            dashes.contains(scalars[$0]) && hasSpace(before: $0, in: scalars)
+        }
+        return BuiltInNames.sideBar.first { builtIn in
+            let start = shown(builtIn)
+            return name == start || tooltipDashes.contains { index in
+                shown(String(String.UnicodeScalarView(scalars[..<index]))) == start
+            }
+        }
+    }
+
+    // True when what draws as nothing just before index holds something that draws as a space,
+    // a white space or a blank letter, so "Settings \u{200C}- sync" has one and
+    // "Settings\u{200C}-sync" doesn't.
+    private static func hasSpace(before index: Int, in scalars: [Unicode.Scalar]) -> Bool {
+        scalars[..<index].reversed().prefix(while: drawsNothing).contains {
+            $0.properties.isWhitespace || blankLetters.contains($0)
+        }
+    }
+
+    // The text as it reads, with everything that draws as nothing taken out and in lower case.
+    private static func shown(_ text: String) -> String {
+        String(text.unicodeScalars.filter { !drawsNothing($0) }).lowercased()
     }
 
     // True for an id Load would take: 2 to 40 lower-case ASCII letters, digits and hyphens,
@@ -245,6 +294,7 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // A missing list asks for nothing. The list holds each permission once at most, so a longer
     // one is refused before any entry is read. An unknown id is named, cleaned, so the author
     // hears which one this version can't give, and llm-jobs-auto can't come without llm-jobs.
+    // Only open-links can name hosts.
     private static func permissions(_ value: WireValue?) throws(ManifestRefusal)
         -> [PermissionRequest]
     {
@@ -266,10 +316,30 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
                 !isBlank(reason), !hasStackedMarks(reason),
                 !reason.unicodeScalars.contains(where: quotes.contains)
             else { throw .badPermissions }
-            found.append(PermissionRequest(permission: permission, reason: reason))
+            let hosts = try Self.hosts(fields["hosts"], on: permission)
+            found.append(PermissionRequest(permission: permission, reason: reason, hosts: hosts))
         }
         let asked = Set(found.map(\.permission))
         if asked.contains(.jobsAuto), !asked.contains(.jobs) { throw .badPermissions }
+        return found
+    }
+
+    // Left out, open-links names no host and every link asks. Given, it's 1 to 10 patterns that
+    // LinkHost takes as written, each once, so the approval shows exactly what the module named.
+    private static func hosts(_ value: WireValue?, on permission: ModulePermission)
+        throws(ManifestRefusal) -> [String]
+    {
+        guard let value else { return [] }
+        guard permission == .openLinks, case .array(let items) = value,
+            (1...LinkHost.most).contains(items.count)
+        else { throw .badHosts }
+        var found: [String] = []
+        for item in items {
+            guard case .string(let text) = item, let host = LinkHost.parse(text),
+                !found.contains(host)
+            else { throw .badHosts }
+            found.append(host)
+        }
         return found
     }
 
@@ -382,15 +452,19 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
 // counts as not JSON.
 package enum ManifestRefusal: Error, Equatable, Sendable {
     case notJSON, badID, badName, badPanels, newerFramework, olderFramework
-    case badPermissions, badSuggests, badVersion, badIcon, badCodeHash
+    case badPermissions, badSuggests, badVersion, badIcon, badCodeHash, badHosts
+    // A name that reads as one of Bifrost's own side bar names, with that name as Bifrost
+    // writes it (BuiltInNames.sideBar).
+    case reservedName(String)
     // A permission id this version doesn't know, already cleaned (printableID) for the text.
     case unknownPermission(String)
     // The path of a key Bifrost doesn't know, such as panels[1].width, already made printable.
     case unknownKey(String)
 
-    // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07. The
-    // approved texts set the file and permission names in code style, which a plain error line
-    // can't show, so they're written here without the backticks.
+    // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07, and
+    // badHosts and reservedName with the plan on 2026-12-09. The approved texts set the file and
+    // permission names in code style, which a plain error line can't show, so they're written
+    // here without the backticks.
     package var text: String {
         switch self {
         case .notJSON:
@@ -400,6 +474,8 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
                 + "starting with a letter."
         case .badName:
             "bifrost-module.json needs a name of 1 to 40 characters, with no hidden characters."
+        case .reservedName(let name):
+            "bifrost-module.json can't use the name of one of Bifrost's own panels: \(name)"
         case .badPanels:
             "bifrost-module.json needs one to eight panels, each with its own id of 1 to 30 "
                 + "lower-case letters, digits and hyphens, and a title of 1 to 40 characters."
@@ -421,6 +497,9 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
             "bifrost-module.json gives a panel an icon Bifrost doesn't have."
         case .badCodeHash:
             "bifrost-module.json needs codeSha256 to be 64 lower-case hex characters."
+        case .badHosts:
+            "bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names "
+                + "such as example.com or *.example.com."
         case .unknownKey(let path):
             "bifrost-module.json has a key Bifrost doesn't know: \(path)"
         }

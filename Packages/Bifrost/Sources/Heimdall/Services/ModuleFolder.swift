@@ -36,8 +36,11 @@ package enum ModuleFolder {
     }
 
     // Reads and checks both files of a folder that's already open, which is how an install reads
-    // back the copy it has just written.
-    static func read(in folder: Int32, limits: ModuleLimits) -> Result<ModuleFiles, LoadRefusal> {
+    // back the copy it has just written. A start's read of an installed copy is stored, as its
+    // manifest is the one Bifrost already keeps (ModuleManifest.parse).
+    static func read(
+        in folder: Int32, limits: ModuleLimits, stored: Bool = false
+    ) -> Result<ModuleFiles, LoadRefusal> {
         do throws(LoadRefusal) {
             // Over the cap, the manifest counts as not JSON, as no manifest is ever that big.
             let manifest = try readFile(
@@ -46,7 +49,7 @@ package enum ModuleFolder {
             let code = try readFile(
                 codeName, in: folder, limit: limits.codeBytes, missing: .noCode,
                 tooLarge: .codeTooLarge)
-            return check(manifest: manifest, code: code, limits: limits)
+            return check(manifest: manifest, code: code, limits: limits, stored: stored)
         } catch {
             return .failure(error)
         }
@@ -56,11 +59,11 @@ package enum ModuleFolder {
     // download, so the two can't come to different answers. When the manifest gives codeSha256,
     // module.js has to hash to it.
     package static func check(
-        manifest: Data, code: Data, limits: ModuleLimits
+        manifest: Data, code: Data, limits: ModuleLimits, stored: Bool = false
     ) -> Result<ModuleFiles, LoadRefusal> {
         if manifest.count > manifestBytes { return .failure(.manifest(.notJSON)) }
         let parsed: ModuleManifest
-        switch ModuleManifest.parse(manifest) {
+        switch ModuleManifest.parse(manifest, stored: stored) {
         case .success(let value): parsed = value
         case .failure(let refusal): return .failure(.manifest(refusal))
         }
@@ -97,7 +100,7 @@ package enum ModuleFolder {
         do throws(LoadRefusal) {
             let folder = try openFolder(entry.folder)
             defer { close(folder) }
-            files = read(in: folder, limits: limits)
+            files = read(in: folder, limits: limits, stored: true)
         } catch {
             files = .failure(error)
         }

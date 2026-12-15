@@ -32,7 +32,11 @@ package struct GitHubReleases: CodeHost {
         await answer { await $0.download(asset, in: repo, limit: limit) }
     }
 
-    // The same order for all three calls, so a private repo's tag and files come through gh just
+    package func repoID(_ repo: GitHubRepo) async -> Result<Int, ReleaseRefusal> {
+        await answer { await $0.repoID(repo) }
+    }
+
+    // The same order for every call, so a private repo's id, tag and files come through gh just
     // as its release did.
     private func answer<Value>(
         _ call: (any CodeHost) async -> Result<Value, ReleaseRefusal>

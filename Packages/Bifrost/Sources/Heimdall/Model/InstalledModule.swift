@@ -46,38 +46,44 @@ package struct InstalledVersion: Codable, Sendable, Equatable {
 
 // An installed module as installed.json keeps it: the current version's manifest, where it came
 // from, the version it runs and the one before it, which Go back returns to, and the tags the
-// user has approved with the commit each pointed at, so a tag that moves later is caught.
+// user has approved with the commit each pointed at, so a tag that moves later is caught. A
+// GitHub install also keeps the repo's numeric id, which stays with the repo through a rename or
+// a move, so another repo that takes its name later is caught too. A module installed before
+// Bifrost kept the id has none until its next check reads it.
 package struct InstalledModule: Codable, Sendable, Equatable {
     package var id: String
     package var manifest: ModuleManifest
     package var source: InstallSource
+    package var repoID: Int?
     package var current: InstalledVersion
     package var previous: InstalledVersion?
     package var tags: [String: String]
 
     private enum CodingKeys: String, CodingKey {
-        case id, manifest, source, current, previous, tags
+        case id, manifest, source, repoID, current, previous, tags
     }
 
     package init(
-        id: String, manifest: ModuleManifest, source: InstallSource, current: InstalledVersion,
-        previous: InstalledVersion?, tags: [String: String]
+        id: String, manifest: ModuleManifest, source: InstallSource, repoID: Int?,
+        current: InstalledVersion, previous: InstalledVersion?, tags: [String: String]
     ) {
         self.id = id
         self.manifest = manifest
         self.source = source
+        self.repoID = repoID
         self.current = current
         self.previous = previous
         self.tags = tags
     }
 
     // A previous version that doesn't decode reads as none, as it only costs the module its way
-    // back, and the store logs it.
+    // back, and the store logs it. A record from before the repo id has no repoID key at all.
     package init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(String.self, forKey: .id)
         manifest = try container.decode(ModuleManifest.self, forKey: .manifest)
         source = try container.decode(InstallSource.self, forKey: .source)
+        repoID = try container.decodeIfPresent(Int.self, forKey: .repoID)
         current = try container.decode(InstalledVersion.self, forKey: .current)
         previous =
             try container.decodeIfPresent(Lenient<InstalledVersion>.self, forKey: .previous)?
@@ -90,6 +96,7 @@ package struct InstalledModule: Codable, Sendable, Equatable {
         try container.encode(id, forKey: .id)
         try container.encode(manifest, forKey: .manifest)
         try container.encode(source, forKey: .source)
+        try container.encode(repoID, forKey: .repoID)
         try container.encode(current, forKey: .current)
         try container.encode(previous, forKey: .previous)
         try container.encode(tags, forKey: .tags)

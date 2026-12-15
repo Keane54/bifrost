@@ -3,18 +3,23 @@
 #
 # Usage: scripts/release/verify-app.sh <app> <team ID> <version>
 #
-# The checks: the signature of the app and of all nested code is valid; the app and each part of
-# Sparkle have the Developer ID signature of the team and the hardened runtime; the app has only
-# the audio-input entitlement (no debugger entitlement); the Info.plist has the version, the
-# minimum macOS version 26.0 and the microphone usage text; the notarisation ticket is stapled;
-# and Gatekeeper accepts the app as notarised. When Gatekeeper is off on the Mac, spctl accepts
-# each app, so the script skips that check. The stapled ticket then covers the notarisation.
-# Each check prints PASS or FAIL. All commands only read the app.
+# The checks: the signature of the app and of all nested code is valid; the app, each part of
+# Sparkle and the module host have the Developer ID signature of the team and the hardened
+# runtime; the app has exactly the four entitlements entitlements.sh gives it (no debugger
+# entitlement); the embedded provisioning profile, decoded with "security cms -D", passes
+# profile-check.sh for the team and the app's bundle ID; the module host signs as
+# <bundle id>.module-host with no entitlements at all, since it runs third-party JavaScript, and
+# it's the only thing in Contents/Helpers (T4e of the module host check's review); the Info.plist
+# has the version, the minimum macOS version 26.0 and the microphone usage text; the notarisation
+# ticket is stapled; and Gatekeeper accepts the app as notarised. When Gatekeeper is off on the
+# Mac, spctl accepts each app, so the script skips that check. The stapled ticket then covers the
+# notarisation. Each check prints PASS or FAIL. All commands only read the app.
 #
 # Exit 0: all checks passed. Exit 1: one or more checks failed.
 set -u
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 . "$here/lib.sh"
+root=$(cd "$here/../.." && pwd) || exit 1
 
 [ $# -eq 3 ] || fail "usage: scripts/release/verify-app.sh <app> <team ID> <version>"
 app=$1
@@ -24,8 +29,10 @@ version=$3
 printf '%s\n' "$team" | grep -E -q -x '[A-Z0-9]{10}' ||
     fail "The team ID must be 10 upper-case letters and digits."
 plist="$app/Contents/Info.plist"
-audio=com.apple.security.device.audio-input
+host="$app/Contents/Helpers/bifrost-module-host"
 failed=0
+temp=$(temp_folder) || fail "Couldn't make a temporary folder."
+trap 'rm -rf "$temp"' EXIT
 
 # Records the result of one check. The arguments: the name of the check, the text to show for a
 # failure, and the command of the check.
@@ -61,16 +68,57 @@ check "the signature of the app and of its nested code is valid" "$text" test "$
 sparkle="$app/Contents/Frameworks/Sparkle.framework"
 current="$sparkle/Versions/B"
 for item in "$app" "$sparkle" "$current/Autoupdate" "$current/Updater.app" \
-    "$current"/XPCServices/*.xpc; do
+    "$current"/XPCServices/*.xpc "$host"; do
     [ -e "$item" ] || continue
     check "${item#"$app"} has the Developer ID of the team and the hardened runtime" \
         "$(codesign --display --verbose=4 "$item" 2>&1)" team_signed "$item"
 done
 
-entitlements=$(codesign --display --entitlements - --xml "$app" 2>/dev/null)
-keys=$(printf '%s\n' "$entitlements" | grep -o '<key>[^<]*</key>' |
-    sed -e 's/<key>//' -e 's/<\/key>//')
-check "the app has only the audio-input entitlement" "$entitlements" test "$keys" = "$audio"
+# The entitlements as plutil writes them, with the keys in order, so two lists of the same keys
+# and values compare equal as text.
+codesign --display --entitlements - --xml "$app" >"$temp/signed.plist" 2>/dev/null
+signed=$(plutil -convert xml1 -o - "$temp/signed.plist" 2>/dev/null)
+bundle=$(value CFBundleIdentifier)
+if "$here/entitlements.sh" "$root/App/Bifrost/Bifrost.entitlements" "$team" "$bundle" \
+    >"$temp/wanted.plist" 2>&1; then
+    wanted=$(plutil -convert xml1 -o - "$temp/wanted.plist" 2>&1)
+else
+    wanted="nothing, as $(cat "$temp/wanted.plist")"
+fi
+entitled() {
+    [ -n "$signed" ] && [ "$signed" = "$wanted" ]
+}
+check "the app has exactly the four Release entitlements" \
+    "It has: $(cat "$temp/signed.plist") It should have: $wanted" entitled
+
+profile="$app/Contents/embedded.provisionprofile"
+if [ ! -L "$profile" ] && [ -f "$profile" ]; then
+    if security cms -D -i "$profile" >"$temp/profile.plist" 2>"$temp/cms.txt"; then
+        text=$("$here/profile-check.sh" "$temp/profile.plist" "$team" "$bundle" 2>&1)
+        code=$?
+    else
+        text="security cms couldn't decode it: $(cat "$temp/cms.txt")"
+        code=1
+    fi
+else
+    text="There is no Contents/embedded.provisionprofile file."
+    code=1
+fi
+check "the embedded profile allows the app's entitlements" "$text" test "$code" -eq 0
+
+details=$(codesign --display --verbose=2 "$host" 2>&1)
+check "the module host signs as $bundle.module-host" "$details" \
+    test "$(printf '%s\n' "$details" | sed -n 's/^Identifier=//p')" = "$bundle.module-host"
+# codesign prints the entitlements on stdout, so an empty stdout means none.
+text=$(codesign --display --entitlements - --xml "$host" 2>&1 >"$temp/host.plist")
+code=$?
+unentitled() {
+    [ "$code" -eq 0 ] && [ ! -s "$temp/host.plist" ]
+}
+check "the module host has no entitlements" "$(cat "$temp/host.plist") $text" unentitled
+others=$(ls -A "$app/Contents/Helpers" 2>&1)
+check "Contents/Helpers holds only the module host" "It holds: $others" \
+    test "$others" = bifrost-module-host
 
 short=$(value CFBundleShortVersionString)
 build=$(value CFBundleVersion)

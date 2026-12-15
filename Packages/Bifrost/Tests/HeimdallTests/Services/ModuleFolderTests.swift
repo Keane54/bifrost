@@ -200,4 +200,27 @@ struct ModuleFolderTests {
         try FileManager.default.removeItem(at: gone)
         #expect(await start(installed(gone)) == .failure(.filesChanged))
     }
+
+    // An installed copy named like a side bar button before that rule came in still starts, as
+    // a start reads the manifest Bifrost already keeps, while a Load or an update reading the
+    // same files refuses it (user decision, 2026-12-09).
+    @Test func anInstalledModuleWithASideBarNameStillStarts() async throws {
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let manifest =
+            #"{"codeSha256":"\#(codeHash)","framework":1,"id":"ideas","name":"Settings","#
+            + #""panels":[{"id":"main","title":"Settings"}],"version":"1.0.0"}"#
+        let folder = try moduleFolder("settings", in: parent, manifest: manifest)
+        #expect(await read(folder) == .failure(.manifest(.reservedName("Settings"))))
+        let entry = ModuleEntry(
+            manifest: ModuleManifest(
+                id: "ideas", name: "Settings", framework: 1,
+                panels: [ModulePanel(id: "main", title: "Settings")],
+                version: ModuleVersion.parse("1.0.0") ?? .zero, codeSha256: codeHash),
+            folder: ModuleFolder.path(of: folder), codeSha256: codeHash,
+            manifestSha256: ModuleCode.sha256(of: Data(manifest.utf8)),
+            origin: .installed(.folder(path: "/Users/test/ideas")))
+        let code = try await ModuleFolder.code(of: entry, limits: .standard).get()
+        #expect(code.bytes == goodCode && code.sha256 == codeHash)
+    }
 }

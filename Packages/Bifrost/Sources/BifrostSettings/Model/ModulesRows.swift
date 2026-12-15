@@ -25,6 +25,10 @@ package enum ModulesRows {
     package static let noHostHint =
         "This build has no module host. Run scripts/build-module-host.sh, then open Bifrost Dev "
         + "again."
+    // What a Release app whose bundled host has gone missing says instead, from the 1D plan's
+    // texts the user approved on 2026-12-09.
+    package static let notBundledHint =
+        "This copy of Bifrost is missing its module host, so download Bifrost again to use modules."
 
     // The installed modules, which show with the module host whether Developer mode is on or
     // off. The folder picker of Install from folder… is the system's own panel, so only its
@@ -67,6 +71,15 @@ package enum ModulesRows {
     package static func needsAllow(version: String, count: Int, current: String) -> String {
         let more = count == 1 ? "1 more permission" : "\(count) more permissions"
         return "\(version) asks for \(more). \(current) will remain active until you approve."
+    }
+
+    // Under slack-read: the channels the user chose for the module, and the button that opens
+    // Heimdall's channel picker. The texts the user approved with the plan on 2026-12-09.
+    package static let noChannels = "No channels chosen yet."
+    package static let chooseChannels = "Choose channels…"
+
+    package static func channels(_ names: [String]) -> String {
+        names.isEmpty ? noChannels : "Channels: " + names.map { "#\($0)" }.joined(separator: ", ")
     }
 
     // The daily caps the field takes, the same range a manifest can suggest.

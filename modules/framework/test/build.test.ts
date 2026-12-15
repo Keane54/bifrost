@@ -229,11 +229,25 @@ function installLimits() {
 test('theSampleDataRulesMatchHeimdall', () => {
   const sorted = (list: readonly string[]) => [...list].sort()
   assert.deepEqual(sorted(sampleRules.topKeys), sorted(readStrings(sampleSwift, 'topKeys')))
-  const names = ['sessionsList', 'usageGet', 'serviceStatusGet', 'llmJob']
+  const names = [
+    'sessionsList',
+    'usageGet',
+    'serviceStatusGet',
+    'llmJob',
+    'slackChannelsKey',
+    'slackHistoryKey',
+    'slackThreadKey',
+    'slackUserKey',
+  ]
   const environment = Object.fromEntries(names.map(name => [name, findLet(sampleSwift, name)]))
   const callKeys = readStrings(sampleSwift, 'callKeys', environment)
   assert.deepEqual(sorted(sampleRules.callKeys), sorted(callKeys))
   assert.equal(sampleRules.pathLength, findLet(sampleSwift, 'pathLength'))
+  const record = readSwift('Heimdall/Model/ModuleRecord.swift')
+  assert.equal(sampleRules.mostChannels, findLet(record, 'mostChannels'))
+  const slack = readSwift('Heimdall/Model/Slack/SlackMessage.swift')
+  assert.equal(sampleRules.nameUnits, findLet(slack, 'nameUnits'))
+  assert.equal(sampleRules.textUnits, findLet(slack, 'textUnits'))
 
   const install = installLimits()
   assert.equal(sampleRules.maxBytes, install.fields.get('sampleDataBytes'))

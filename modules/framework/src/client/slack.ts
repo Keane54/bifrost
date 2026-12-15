@@ -1,0 +1,350 @@
+// React hooks over the Slack calls, and slackText, which turns Slack's markup into the text a
+// panel shows. Bifrost reads Slack on demand within a budget every Bifrost in a workspace shares,
+// so a page often comes back pending first, and Bifrost sends an update signal once the read lands
+// or fails. An update can be lost when the module's queue to the host is full, so useSlack also
+// asks again by itself every 10 seconds while its page is pending, six times at most, and
+// useSlackChannels does the same while Bifrost answers too-fast as it waits for Slack's names. A
+// read that Bifrost answers with call-failed has ended, so a hook keeps what it holds with the
+// error and waits for Refresh: asking again on every update would keep a failing Slack busy for as
+// long as the panel stays open. The updates Bifrost sends when Slack connects or goes, and when
+// the user changes the module's channels or slack-read, say so, and those wake every hook, as what
+// the module can read has changed.
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import { bifrost } from './calls.ts'
+import type { BifrostCallError, Json, SlackChannel, SlackPage } from './calls.ts'
+import type { CallState } from './hooks.ts'
+import { onSignal } from './signals.ts'
+
+// How long useSlack waits before it asks again for a pending page, and useSlackChannels after a
+// refusal that never reached the reader, and how many times they do before they leave the rest to
+// Bifrost's update or the user's Refresh.
+const retryWait = 10_000
+const retries = 6
+
+// Every call rejects with a BifrostCallError, whatever went wrong.
+const refusalOf = (error: unknown) => error as BifrostCallError
+
+// The refusals that mean the module can't read the channel any more: slack-read taken away, the
+// module turned off, the channel unticked or Slack disconnected. These clear what the hooks hold.
+// Any other, such as too-fast or a read Slack failed, passes, so the last page stays.
+const accessRefusals: readonly string[] = [
+  'not-allowed',
+  'module-off',
+  'channel-not-chosen',
+  'slack-not-connected',
+]
+const losesAccess = (error: BifrostCallError) => accessRefusals.includes(error.code)
+
+// The refusals of an ask that never reached Bifrost's reader, as the host or the call cap turned
+// it down, so whatever was waiting for Slack still is and asking again goes on.
+const unaskedRefusals: readonly string[] = ['too-fast', 'too-many-calls']
+
+// A refusal that ends the read until the user asks again: call-failed when Slack failed it, or
+// one asking again wouldn't change. Bifrost has already said the read ended, so a hook stops
+// asking by itself and an update doesn't start it again, while Refresh still does.
+const endsTheRead = (error: BifrostCallError) =>
+  !losesAccess(error) && !unaskedRefusals.includes(error.code)
+
+const idle = { page: null, loading: false, error: null }
+
+// The channels an update signal names, which Bifrost sends as {slack: [ids]}.
+function updatedChannels(value: Json): readonly Json[] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return []
+  const channels = value.slack
+  return Array.isArray(channels) ? channels : []
+}
+
+// Whether the update says what the module can read has changed, which a hook acts on even after
+// a read that ended: {slack: [ids], connection: true} when Slack connects or goes, and {slack:
+// [ids], chosen: true} when the user changes the module's channels or turns slack-read off or on.
+// After a Disconnect, an untick or slack-read off the next ask gets an access refusal, which
+// clears what the hook holds, and after a connect or a new channel it reads again.
+function accessChanged(value: Json): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  return value.connection === true || value.chosen === true
+}
+
+// What useSlack holds, with the channel it's for, so a new channel never shows the last one's page,
+// even in the render before its load starts.
+type PageState = { channel: string | null; page: SlackPage | null } & CallState
+
+// A channel's newest messages, which load when the channel is set and again when Bifrost's update
+// names it, when the user presses Refresh and when reload is called, and while the page is
+// pending as above. The last page stays while it reloads and through a passing refusal, and an
+// access refusal clears it, as the module can't read the channel any more. A refusal that ends
+// the read, such as call-failed, stops the asking again and the updates until Refresh, reload,
+// another channel, or an update that says what the module can read has changed, while too-fast
+// and too-many-calls never reached the reader, so the asking again goes on. A null channel reads
+// nothing. Only the newest ask's answer counts.
+export function useSlack(
+  channel: string | null,
+  options: { limit?: number } = {},
+): CallState & { page: SlackPage | null; reload(): void } {
+  const { limit } = options
+  const [state, setState] = useState<PageState>({
+    channel,
+    page: null,
+    loading: channel !== null,
+    error: null,
+  })
+  const ask = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    if (channel === null) {
+      ask.current = null
+      setState(now => (now.channel === null ? now : { ...idle, channel }))
+      return
+    }
+    let live = true
+    let latest = 0
+    let left = retries
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // Whether the last page Bifrost gave was pending, so asking again goes on after a refusal that
+    // never reached the reader.
+    let pending = false
+    // Whether the last read ended in a refusal that ends it, so an update doesn't ask again.
+    let stopped = false
+    const again = () => {
+      if (!pending || left <= 0) return
+      left -= 1
+      timer = setTimeout(() => load(true), retryWait)
+    }
+    const load = (retry: boolean) => {
+      clearTimeout(timer)
+      timer = undefined
+      if (!retry) left = retries
+      stopped = false
+      const mine = ++latest
+      setState(now => {
+        if (now.channel !== channel) return { ...idle, channel, loading: true }
+        return now.loading ? now : { ...now, loading: true }
+      })
+      bifrost.slack.history(channel, { limit }).then(
+        page => {
+          if (!live || mine !== latest) return
+          setState({ channel, page, loading: false, error: null })
+          pending = page.pending
+          again()
+        },
+        error => {
+          if (!live || mine !== latest) return
+          const refused = refusalOf(error)
+          if (losesAccess(refused)) {
+            pending = false
+            setState({ channel, page: null, loading: false, error: refused })
+            return
+          }
+          setState(now => ({
+            channel,
+            page: now.channel === channel ? now.page : null,
+            loading: false,
+            error: refused,
+          }))
+          if (endsTheRead(refused)) {
+            pending = false
+            stopped = true
+          } else {
+            again()
+          }
+        },
+      )
+    }
+    ask.current = () => load(false)
+    load(false)
+    const offRefresh = onSignal('refresh', () => load(false))
+    const offUpdate = onSignal('update', value => {
+      if (stopped && !accessChanged(value)) return
+      if (updatedChannels(value).includes(channel)) load(false)
+    })
+    return () => {
+      live = false
+      clearTimeout(timer)
+      offRefresh()
+      offUpdate()
+    }
+  }, [channel, limit])
+
+  const reload = useCallback(() => ask.current?.(), [])
+  const current = state.channel === channel
+  return {
+    page: current ? state.page : null,
+    loading: current ? state.loading : channel !== null,
+    error: current ? state.error : null,
+    reload,
+  }
+}
+
+// The channels the user chose for the module, which load at first and again on every update, as
+// Bifrost sends one when the user changes the channels, and when the user presses Refresh. An
+// access refusal clears them and a passing one keeps them. too-fast and too-many-calls never
+// reached the reader, and Bifrost answers too-fast while it waits its turn for the channels'
+// names, which sends no update, so the list asks again by itself after 10 seconds, six times at
+// most. One that ends the read, such as call-failed, keeps them with the error and stops the
+// updates asking again until Refresh or an update that says what the module can read has
+// changed, as for useSlack. Only the newest ask's answer counts.
+export function useSlackChannels(): CallState & { channels: readonly SlackChannel[] } {
+  const [state, setState] = useState<{ channels: readonly SlackChannel[] } & CallState>({
+    channels: [],
+    loading: true,
+    error: null,
+  })
+
+  useEffect(() => {
+    let live = true
+    let latest = 0
+    let left = retries
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stopped = false
+    const load = (retry: boolean) => {
+      clearTimeout(timer)
+      timer = undefined
+      if (!retry) left = retries
+      stopped = false
+      const mine = ++latest
+      setState(now => (now.loading ? now : { ...now, loading: true }))
+      bifrost.slack.channels().then(
+        channels => {
+          if (live && mine === latest) setState({ channels, loading: false, error: null })
+        },
+        error => {
+          if (!live || mine !== latest) return
+          const refused = refusalOf(error)
+          stopped = endsTheRead(refused)
+          setState(now => ({
+            channels: losesAccess(refused) ? [] : now.channels,
+            loading: false,
+            error: refused,
+          }))
+          if (unaskedRefusals.includes(refused.code) && left > 0) {
+            left -= 1
+            timer = setTimeout(() => load(true), retryWait)
+          }
+        },
+      )
+    }
+    load(false)
+    const offRefresh = onSignal('refresh', () => load(false))
+    const offUpdate = onSignal('update', value => {
+      if (!stopped || accessChanged(value)) load(false)
+    })
+    return () => {
+      live = false
+      clearTimeout(timer)
+      offRefresh()
+      offUpdate()
+    }
+  }, [])
+
+  return state
+}
+
+// A lookup's answer: the name, or null when Bifrost has none for now, and whether the lookup was
+// refused in a way that ends it, so a hook waits for Refresh before it asks again.
+type Lookup = { name: string | null; ended: boolean }
+
+// Names already looked up and the lookups on their way, shared by every useSlackUser in the
+// module, so a page of 30 messages from three people makes three calls rather than 30. A name
+// that isn't found isn't kept, so a later lookup asks again.
+const knownNames = new Map<string, string>()
+const lookups = new Map<string, Promise<Lookup>>()
+
+// A lookup can wait several seconds while Bifrost reads Slack, and the host lets a module have 32
+// calls waiting at once, so no more than four lookups go at a time, leaving room for the rest.
+const mostLookups = 4
+let lookingUp = 0
+const waitingLookups: (() => void)[] = []
+
+async function nameOf(id: string): Promise<Lookup> {
+  const known = knownNames.get(id)
+  if (known !== undefined) return { name: known, ended: false }
+  let lookup = lookups.get(id)
+  if (lookup === undefined) {
+    lookup = lookUp(id).finally(() => lookups.delete(id))
+    lookups.set(id, lookup)
+  }
+  return lookup
+}
+
+async function lookUp(id: string): Promise<Lookup> {
+  if (lookingUp < mostLookups) lookingUp += 1
+  else await new Promise<void>(resolve => waitingLookups.push(resolve))
+  try {
+    const user = await bifrost.slack.user(id)
+    if (user !== null) knownNames.set(id, user.name)
+    return { name: user?.name ?? null, ended: false }
+  } catch (error) {
+    return { name: null, ended: endsTheRead(refusalOf(error)) }
+  } finally {
+    // The slot goes straight to the next lookup that's waiting, so none can slip in between.
+    const next = waitingLookups.shift()
+    if (next === undefined) lookingUp -= 1
+    else next()
+  }
+}
+
+// The name of the user with this id, such as a message's author, or null while it loads, when
+// Bifrost doesn't know it or the lookup is refused. Bifrost only names someone who wrote or was
+// mentioned in one of the module's channels. A name that hasn't come is asked for again on
+// Refresh and on Bifrost's update, as a lookup can give null while Bifrost waits its turn to read
+// Slack, but after a refusal that ends it, such as call-failed, only on Refresh or an update that
+// says what the module can read has changed.
+export function useSlackUser(id: string | null): string | null {
+  const [found, setFound] = useState<{ id: string; name: string | null } | null>(null)
+
+  useEffect(() => {
+    if (id === null || knownNames.has(id)) return
+    let live = true
+    let stopped = false
+    const look = () => {
+      stopped = false
+      if (knownNames.has(id)) return
+      void nameOf(id).then(({ name, ended }) => {
+        if (!live) return
+        stopped = ended
+        setFound({ id, name })
+      })
+    }
+    look()
+    const offRefresh = onSignal('refresh', look)
+    const offUpdate = onSignal('update', value => {
+      if (!stopped || accessChanged(value)) look()
+    })
+    return () => {
+      live = false
+      offRefresh()
+      offUpdate()
+    }
+  }, [id])
+
+  if (id === null) return null
+  return knownNames.get(id) ?? (found?.id === id ? found.name : null)
+}
+
+// Slack's markup as plain text: <@U…> as @ and the person's name from names, or @someone when
+// names hasn't got it, <#C…|name> as #name, <!here> as @here, <url|label> as its label and <url>
+// as the url, with &amp;, &lt; and &gt; turned back into &, < and >. names maps user and channel
+// ids to names, such as the ones useSlackUser and useSlackChannels give.
+export function slackText(text: string, names: Readonly<Record<string, string>> = {}): string {
+  const named = (id: string) => (Object.hasOwn(names, id) ? names[id] : undefined)
+  return text.replace(/<([^<>]*)>|&(amp|lt|gt);/g, (_, inside?: string, escape = '') => {
+    if (inside === undefined) return escapes[escape] ?? ''
+    const bar = inside.indexOf('|')
+    const target = bar < 0 ? inside : inside.slice(0, bar)
+    const label = bar < 0 ? '' : unescape(inside.slice(bar + 1))
+    if (target.startsWith('@')) return `@${named(target.slice(1)) ?? (label || 'someone')}`
+    if (target.startsWith('#')) {
+      const id = target.slice(1)
+      return `#${named(id) ?? (label || id)}`
+    }
+    if (target.startsWith('!')) return label || `@${target.slice(1).split('^')[0]}`
+    return label || unescape(target)
+  })
+}
+
+const escapes: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>' }
+
+// Turns Slack's three escapes back into their characters in one pass, so &amp;lt; becomes &lt;.
+function unescape(text: string): string {
+  return text.replace(/&(amp|lt|gt);/g, (_, escape: string) => escapes[escape] ?? '')
+}

@@ -10,13 +10,14 @@ import Testing
 @testable import BifrostSettings
 
 // Settings > Modules (docs/behaviour/settings.md, "Settings > Modules"): the later text in a build
-// with no module host and the hint in a Bifrost Dev build made without it, the installed modules
-// with their installs, updates and Go back, the Developer mode check box, Load from folder… with
-// its refusal, the list of loaded modules with their tiers, sample data switches, permissions and
-// module jobs, and the search. The module system is a fake set of links, so no test opens a
-// folder picker or the install dialog, reads a folder, reaches GitHub or starts a host. The
-// section shows in a window that's never ordered front, and the tests read it through its
-// accessibility elements, which SwiftUI only builds while accessibility is on in the environment.
+// with no module host, and what a Bifrost Dev build made without it or a Release app missing its
+// bundled one says instead, the installed modules with their installs, updates and Go back, the
+// Developer mode check box, Load from folder… with its refusal, the list of loaded modules with
+// their tiers, sample data switches, permissions and module jobs, and the search. The module
+// system is a fake set of links, so no test opens a folder picker or the install dialog, reads a
+// folder, reaches GitHub or starts a host. The section shows in a window that's never ordered
+// front, and the tests read it through its accessibility elements, which SwiftUI only builds while
+// accessibility is on in the environment.
 
 // A change the section asked the module system for: the module's id and the value it set.
 private struct Change<Value: Equatable>: Equatable {
@@ -36,7 +37,7 @@ private struct Switched: Equatable {
 @Observable
 private final class FakeModules {
     var available = true
-    var hostMissing = false
+    var hostProblem: String?
     var rows: [DevModuleRow] = []
     // How the next Load from folder… ends.
     var loadAnswer = ModuleLoad.loaded
@@ -60,13 +61,15 @@ private final class FakeModules {
     var goBackAnswer: String?
     var checks = 0
     var samples: [Change<Bool>] = []
+    // The modules whose Choose channels… was pressed.
+    var chosen: [String] = []
     // Holds an update or the check for updates until the test opens it.
     var updateGate: TestGate?
     var checkGate: TestGate?
 
     var links: ModulesLinks {
         ModulesLinks(
-            available: { self.available }, hostMissing: { self.hostMissing },
+            available: { self.available }, hostProblem: { self.hostProblem },
             rows: { self.rows },
             load: {
                 self.loads += 1
@@ -101,7 +104,8 @@ private final class FakeModules {
                 self.checks += 1
                 await self.checkGate?.pass()
             },
-            setSampleData: { self.samples.append(Change(module: $0, value: $1)) })
+            setSampleData: { self.samples.append(Change(module: $0, value: $1)) },
+            chooseChannels: { self.chosen.append($0) })
     }
 }
 
@@ -292,7 +296,7 @@ struct ModulesSectionTests {
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
         #expect(section.moduleRows.isEmpty)
-        #expect(await shownLabels(section) == ["Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.developerModeHint) }
@@ -316,7 +320,7 @@ struct ModulesSectionTests {
         p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
-        #expect(await shownLabels(section) == ["Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.emptyList) }
@@ -410,7 +414,7 @@ struct ModulesSectionTests {
         p.model.links = SettingsLinks(modules: fake.links)
         #expect(
             p.model.index.first { $0.id == .modules }?.rows.map(\.id)
-                == ["Installed modules", "Developer mode"])
+                == ["Slack", "Installed modules", "Developer mode"])
         let hit = SearchHit(id: .modules, title: "Modules", whole: false, rows: ["Developer mode"])
         #expect(p.model.hits?.first { $0.id == .modules } == hit)
         #expect(await shownLabels(ModulesSection(model: p.model)) == ["Developer mode"])
@@ -509,6 +513,47 @@ struct ModulesSectionTests {
                 && shown.checkBox(sessionsPermission.title)?.number == 1
         }
         #expect(fake.switched.count == 2)
+    }
+
+    // slack-read's row lists its channels under the reason with Choose channels…, which asks the
+    // module system to open Heimdall's picker for that module, and open-links' row says which
+    // links open straight away, with no button.
+    @Test func aSlackRowShowsItsChannelsAndChooseChannels() async throws {
+        #expect(ModulesRows.channels([]) == "No channels chosen yet.")
+        #expect(ModulesRows.channels(["general", "team-chat"]) == "Channels: #general, #team-chat")
+        #expect(ModulesRows.chooseChannels == "Choose channels\u{2026}")
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        let slack = ModulePermissionRow(
+            id: "slack-read", title: "Read messages in the public Slack channels you choose",
+            reason: "Shows the newest messages.", on: true,
+            detail: ModulesRows.channels(["C0123ABCD"]), action: ModulesRows.chooseChannels)
+        let links = ModulePermissionRow(
+            id: "open-links", title: "Open links in your browser",
+            reason: "Opens the pages a message links to.", on: true,
+            detail: "Every link asks you first.")
+        fake.rows = [
+            DevModuleRow(
+                id: "finder", name: "Finder", folder: "~/code/finder", tier: "Permissive",
+                permissions: [slack, links])
+        ]
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        try await p.store.edit { $0.developerMode = true }
+        ModulesSection(model: p.model).toggle("finder")
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.shows("Channels: #C0123ABCD") }
+        #expect(shown.shows("Every link asks you first."))
+        #expect(shown.shows("Permissive"))
+        let choose = shown.elements.filter {
+            $0.role == .button && $0.label == ModulesRows.chooseChannels
+        }
+        #expect(choose.count == 1)
+        #expect(shown.button(ModulesRows.chooseChannels)?.press() == true)
+        await shown.wait { fake.chosen == ["finder"] }
+        #expect(fake.chosen == ["finder"])
+        #expect(fake.switched.isEmpty)
     }
 
     // A switch that can't change, as llm-jobs-auto can't while llm-jobs is off, shows disabled
@@ -644,15 +689,16 @@ struct ModulesSectionTests {
         await shown.wait { shown.field(ModulesRows.dailyCapLabel)?.stringValue == "80" }
     }
 
-    // A Bifrost Dev build made without the module host says how to build it in place of the
-    // later text, and the search still doesn't look at the section. Any other build with no host
-    // keeps the later text.
-    @Test func withNoHostInDevTheHintShows() async throws {
-        #expect(!ModulesLinks.none.hostMissing())
+    // A build with no host it can run shows why in place of the later text: a Bifrost Dev build
+    // made without the host says how to build it, and a Release app missing its bundled one says
+    // to download Bifrost again. The search still doesn't look at the section, and links that
+    // give no reason keep the later text.
+    @Test func withNoHostTheProblemShows() async throws {
+        #expect(ModulesLinks.none.hostProblem() == nil)
         let p = try await SettingsParts()
         let fake = FakeModules()
         fake.available = false
-        fake.hostMissing = true
+        fake.hostProblem = ModulesRows.noHostHint
         p.model.links = SettingsLinks(modules: fake.links)
         try await p.store.edit { $0.developerMode = true }
         let shown = ShownModules(p.model)
@@ -665,9 +711,19 @@ struct ModulesSectionTests {
         #expect(p.model.content == .noMatch("No settings match \"modules\"."))
         p.model.query = ""
 
-        fake.hostMissing = false
-        await shown.wait { shown.shows(LaterSection.text) }
+        fake.hostProblem = ModulesRows.notBundledHint
+        await shown.wait { shown.shows(ModulesRows.notBundledHint) }
+        #expect(
+            ModulesRows.notBundledHint
+                == "This copy of Bifrost is missing its module host, so download Bifrost again "
+                + "to use modules.")
         #expect(!shown.shows(ModulesRows.noHostHint))
+        #expect(!shown.shows(LaterSection.text))
+        #expect(!shown.shows("Developer mode"))
+
+        fake.hostProblem = nil
+        await shown.wait { shown.shows(LaterSection.text) }
+        #expect(!shown.shows(ModulesRows.notBundledHint))
     }
 
     // Combining marks hang below their letter, so a reason, name, id or folder made of them would
@@ -751,7 +807,7 @@ struct ModulesSectionTests {
         p.model.showTab(.modules)
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
-        #expect(await shownLabels(section) == ["Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.installedEmpty) }
@@ -770,7 +826,7 @@ struct ModulesSectionTests {
         try await p.store.edit { $0.developerMode = true }
         await shown.wait { shown.shows(ModulesRows.loadButton) }
         #expect(shown.shows("Notes") && shown.shows(ModulesRows.emptyList))
-        #expect(await shownLabels(section) == ["Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
     }
 
     // A build with no module host keeps the later text alone: no installed modules, no buttons,

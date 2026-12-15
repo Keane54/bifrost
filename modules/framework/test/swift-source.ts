@@ -511,17 +511,18 @@ export type SwiftPropRule =
   | { kind: 'text'; max: number; lines: boolean }
   | { kind: 'line' | 'int' | 'options'; min: number; max: number }
   | { kind: 'choice'; values: string[] }
-  | { kind: 'icon' | 'bool' | 'handler' | 'cards' }
+  | { kind: 'icon' | 'bool' | 'handler' | 'cards' | 'link' | 'slackRef' }
 
 export interface SwiftBlockRule {
   readonly props: Record<string, SwiftPropRule>
-  // Sorted, as the Swift keeps them in a Set.
+  // Both sorted, as the Swift keeps them in a Set, and exactlyOne empty when it's left out.
   readonly required: string[]
+  readonly exactlyOne: string[]
   readonly children: string
 }
 
 const RANGED = ['line', 'int', 'options'] as const
-const PLAIN = ['icon', 'bool', 'handler', 'cards'] as const
+const PLAIN = ['icon', 'bool', 'handler', 'cards', 'link', 'slackRef'] as const
 
 function propRule(file: SwiftFile, value: SwiftValue, line: number): SwiftPropRule {
   if (!(value instanceof SwiftCase)) return fail(file, line, "a prop type that isn't a case")
@@ -555,10 +556,13 @@ function blockRule(file: SwiftFile, value: SwiftValue, line: number): SwiftBlock
   const rules: Record<string, SwiftPropRule> = {}
   for (const [key, type] of props.value.entries) rules[key] = propRule(file, type, value.line)
   let required: string[] = []
+  let exactlyOne: string[] = []
   let children: string | null = null
   for (const { label, value: field } of rest) {
     if (label === 'required' && Array.isArray(field)) {
       required = field.map(item => String(item)).sort()
+    } else if (label === 'exactlyOne' && Array.isArray(field)) {
+      exactlyOne = field.map(item => String(item)).sort()
     } else if (label === 'children' && field instanceof SwiftCase && field.args === null) {
       children = field.name
     } else {
@@ -566,7 +570,7 @@ function blockRule(file: SwiftFile, value: SwiftValue, line: number): SwiftBlock
     }
   }
   if (children === null) return fail(file, value.line, 'a BlockSchema with no children rule')
-  return { props: rules, required, children }
+  return { props: rules, required, exactlyOne, children }
 }
 
 // What BlockSchema.of gives for each BlockKind case, by the case's name. It reads the lets at the

@@ -39,12 +39,13 @@ private final class Login: Sendable {
     }
 }
 
-// A code host whose HTTPS side refuses all three calls the same way.
+// A code host whose HTTPS side refuses every call the same way.
 private func refusingWeb(_ refusal: ReleaseRefusal) -> FakeCodeHost {
     let web = FakeCodeHost()
     web.release = .failure(refusal)
     web.answer(commit: .failure(refusal), for: "v1.2.0")
     web.answer(download: .failure(refusal), for: codeAsset.id)
+    web.answer(repoID: .failure(refusal))
     return web
 }
 
@@ -64,10 +65,12 @@ struct GitHubReleasesTests {
         web.release = .success(info)
         web.answer(commit: .success(commitSha), for: "v1.2.0")
         web.answer(download: .success(codeBytes), for: codeAsset.id)
+        web.answer(repoID: .success(1_296_269))
         let cli = FakeCodeHost()
         let login = Login(.signedIn)
         let host = releases(web: web, cli: cli, login: login)
         #expect(await host.latestRelease(repo) == .success(info))
+        #expect(await host.repoID(repo) == .success(1_296_269))
         #expect(await host.commit(of: "v1.2.0", in: repo) == .success(commitSha))
         #expect(await host.download(codeAsset, in: repo, limit: 100) == .success(codeBytes))
         for refusal in [ReleaseRefusal.noRelease, .offline, .badAnswer, .checksumMismatch] {
@@ -78,7 +81,8 @@ struct GitHubReleasesTests {
         #expect(login.asked == 0)
     }
 
-    // R14: all three calls go to gh in the same order once HTTPS can't see the repo.
+    // R14: every call goes to gh in the same order once HTTPS can't see the repo, the repo's id
+    // among them.
     @Test func aPrivateRepoGoesThroughGh() async throws {
         let repo = try #require(demoRepo)
         let info = try release()
@@ -87,12 +91,14 @@ struct GitHubReleasesTests {
         cli.release = .success(info)
         cli.answer(commit: .success(commitSha), for: "v1.2.0")
         cli.answer(download: .success(codeBytes), for: codeAsset.id)
+        cli.answer(repoID: .success(1_296_269))
         let host = releases(web: web, cli: cli, login: Login(.signedIn))
         #expect(await host.latestRelease(repo) == .success(info))
+        #expect(await host.repoID(repo) == .success(1_296_269))
         #expect(await host.commit(of: "v1.2.0", in: repo) == .success(commitSha))
         #expect(await host.download(codeAsset, in: repo, limit: 100) == .success(codeBytes))
         let calls: [FakeCodeHost.Call] = [
-            .latestRelease(repo), .commit(tag: "v1.2.0", repo: repo),
+            .latestRelease(repo), .repoID(repo), .commit(tag: "v1.2.0", repo: repo),
             .download(assetID: codeAsset.id, repo: repo, limit: 100),
         ]
         #expect(web.calls == calls)

@@ -1,0 +1,17 @@
+{
+  "framework": 1,
+  "id": "slack-demo",
+  "name": "Channel digest",
+  "panels": [{ "id": "main", "title": "Channel digest", "icon": "message-square" }],
+  "permissions": [
+    {
+      "id": "slack-read",
+      "reason": "Shows the newest messages in the channels you choose."
+    },
+    {
+      "id": "open-links",
+      "reason": "Opens the page about this demo."
+    }
+  ],
+  "version": "0.1.0"
+}

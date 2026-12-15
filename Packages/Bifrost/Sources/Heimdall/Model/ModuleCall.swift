@@ -15,6 +15,13 @@ package enum ModuleCall: Sendable, Equatable {
     case serviceStatusGet
     case job(JobRequest)
     case discuss(DiscussRequest)
+    // The Slack calls, each for the channels the user chose for the module. Every id is checked
+    // against Slack's own form here, so a direct message's id is bad-input and never gets as far
+    // as the check that the channel was chosen.
+    case slackChannels
+    case slackHistory(channel: String, limit: Int)
+    case slackThread(channel: String, ts: String)
+    case slackUser(id: String)
 
     // The wire names. A name matches byte for byte rather than with String's ==, which treats
     // canonically equivalent text as equal, so only the exact name is a call.
@@ -27,6 +34,10 @@ package enum ModuleCall: Sendable, Equatable {
         case serviceStatusGet = "serviceStatus.get"
         case job = "llm.job"
         case discuss = "discuss.request"
+        case slackChannels = "slack.channels"
+        case slackHistory = "slack.history"
+        case slackThread = "slack.thread"
+        case slackUser = "slack.user"
 
         init?(exactly name: String) {
             guard let match = Self.allCases.first(where: { isExactly($0.rawValue, name) })
@@ -44,7 +55,17 @@ package enum ModuleCall: Sendable, Equatable {
             case .serviceStatusGet: .readServiceStatus
             case .job: .jobs
             case .discuss: .discuss
+            case .slackChannels, .slackHistory, .slackThread, .slackUser: .slackRead
             }
+        }
+    }
+
+    // The Slack channel the call reads, which the router checks the user chose for the module
+    // before anything else happens to the call.
+    package var channel: String? {
+        switch self {
+        case .slackHistory(let channel, _), .slackThread(let channel, _): channel
+        default: nil
         }
     }
 
@@ -99,7 +120,37 @@ package enum ModuleCall: Sendable, Equatable {
             return DiscussRequest.parse(
                 title: fields["title"], cards: fields["cards"], limits: limits
             ).map(ModuleCall.discuss)
+        case .slackChannels:
+            return objectFields(args, only: []).map { _ in ModuleCall.slackChannels }
+        case .slackHistory:
+            guard let fields = objectFields(args, only: ["channel", "limit"]),
+                let channel = slackID(fields["channel"], SlackIDs.isChannel)
+            else { return nil }
+            var limit = limits.slackHistoryDefault
+            if let value = fields["limit"] {
+                guard case .number(let number) = value, isWhole(number, in: limits.slackHistory)
+                else { return nil }
+                limit = Int(number)
+            }
+            return .slackHistory(channel: channel, limit: limit)
+        case .slackThread:
+            guard let fields = objectFields(args, only: ["channel", "ts"]),
+                let channel = slackID(fields["channel"], SlackIDs.isChannel),
+                let ts = slackID(fields["ts"], SlackIDs.isTimestamp)
+            else { return nil }
+            return .slackThread(channel: channel, ts: ts)
+        case .slackUser:
+            guard let fields = objectFields(args, only: ["id"]),
+                let id = slackID(fields["id"], SlackIDs.isUser)
+            else { return nil }
+            return .slackUser(id: id)
         }
+    }
+
+    // The string when it's an id of the form the check takes.
+    private static func slackID(_ value: WireValue?, _ isValid: (String) -> Bool) -> String? {
+        guard case .string(let id)? = value, isValid(id) else { return nil }
+        return id
     }
 
     // True for a key storage.set would take, which a sample file's storage has to keep to.

@@ -92,8 +92,8 @@ private let movedCommit = String(repeating: "cd", count: 20)
 struct InstalledUpdatesTests {
     // MARK: Checks
 
-    // A newer tag is on offer from the release alone, so finding it downloads nothing, and no
-    // commit is asked for, as Bifrost never approved that tag.
+    // A newer tag is on offer from the release and the repo's id alone, so finding it downloads
+    // nothing, and no commit is asked for, as Bifrost never approved that tag.
     @Test func aNewerTagIsAvailable() async throws {
         let rig = try InstallRig()
         defer { rig.remove() }
@@ -101,8 +101,168 @@ struct InstalledUpdatesTests {
         try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
         await rig.installed.checkForUpdates()
         #expect(rig.installed.updates == ["demo": .available(version: "1.3.0")])
-        #expect(rig.host.calls == [.latestRelease(try releaseRepo())])
+        let repo = try releaseRepo()
+        #expect(rig.host.calls == [.latestRelease(repo), .repoID(repo)])
         #expect(rig.log.values.count == 1)
+    }
+
+    // M4: GitHub gives the repo another id than the one the module was installed from, so it's
+    // another repo under the same name. The check and an update refuse it before any tag is
+    // read, whether it's a new tag or one Bifrost approved, so nothing's downloaded and the old
+    // version runs on. Once the repo has its old id again, the version is on offer again.
+    @Test func aRepoWithANewIDIsRefused() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0")) == nil)
+        let (installed, folders) = (rig.installed.modules, rig.installedFolders)
+        let changed = InstallRefusal.release(.repoChanged)
+        #expect(
+            changed.text
+                == "This repo isn't the one you installed from, as GitHub now gives it a "
+                + "different id, so Bifrost won't update from it.")
+        for tag in ["v1.3.0", "v1.2.0"] {
+            let version = String(tag.dropFirst())
+            try scriptRelease(rig.host, tag: tag, files: moduleBytes(version))
+            rig.host.answer(repoID: .success(releaseRepoID + 1))
+            await rig.installed.checkForUpdates()
+            #expect(rig.installed.updates["demo"] == .refused(changed), "\(tag)")
+            #expect(await rig.unasked(rig.updating()) == changed, "\(tag)")
+            #expect(rig.installed.updates["demo"] == .refused(changed), "\(tag)")
+        }
+        #expect(rig.downloads == 0 && rig.commitReads.isEmpty)
+        #expect(rig.installed.modules == installed && rig.installedFolders == folders)
+        #expect(rig.changes == [.added("demo")] && rig.log.values.count == 1)
+        #expect(rig.core.desk.current == nil)
+
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
+    }
+
+    // Decision 8: a module installed before Bifrost kept the repo's id gets the one its next
+    // check reads, which trusts the repo as it is then, and installed.json keeps it, so a later
+    // check that finds another id refuses it. A check that refuses the release, such as one
+    // whose tag moved, or can't read the id records nothing, and recording it isn't a change the
+    // hub hears of. An update of such a module takes the id it read as well.
+    @Test func anOlderRecordGetsItsIDAtTheNextCheck() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0", repoID: nil)) == nil)
+        #expect(rig.demo?.repoID == nil)
+        try scriptRelease(rig.host, tag: "v1.2.0", files: moduleBytes("1.2.0"))
+        rig.host.answer(commit: .success(movedCommit), for: "v1.2.0")
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .refused(.tagMoved("v1.2.0")))
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
+        rig.host.answer(repoID: .failure(.offline))
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .failed(.release(.offline)))
+        #expect(rig.demo?.repoID == nil)
+
+        rig.host.answer(repoID: .success(releaseRepoID))
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
+        #expect(rig.demo?.repoID == releaseRepoID)
+        await rig.installed.waitForWrites()
+        let saved = await InstalledModuleStore.open(folder: rig.support).modules
+        #expect(saved.map(\.repoID) == [releaseRepoID])
+        #expect(rig.changes == [.added("demo")])
+
+        rig.host.answer(repoID: .success(releaseRepoID + 1))
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .refused(.release(.repoChanged)))
+        #expect(rig.demo?.repoID == releaseRepoID && rig.downloads == 0)
+
+        let other = try InstallRig()
+        defer { other.remove() }
+        #expect(await other.install(try prepared("1.2.0", repoID: nil)) == nil)
+        try scriptRelease(other.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
+        #expect(await other.answering(other.updating()) == nil)
+        #expect(other.demo?.current.version.text == "1.3.0")
+        #expect(other.demo?.repoID == releaseRepoID)
+    }
+
+    // Pinning an older record's id holds the module's slot while the record saves, so an Update
+    // or a Go back pressed in that moment is refused as busy, with nothing asked or downloaded,
+    // rather than starting from the record the pin is replacing. The id still goes in, and the
+    // update works once the save is done.
+    @Test func anUpdateWhileThePinSavesIsBusy() async throws {
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let rig = try InstallRig(steps: gate.steps)
+        defer { rig.remove() }
+        // The install's own save goes straight through.
+        gate.open()
+        #expect(await rig.install(try prepared("1.2.0", repoID: nil)) == nil)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
+        let installed = rig.installed
+        let check = Task { await installed.checkForUpdates() }
+        #expect(await gate.waitUntilWriting())
+        #expect(await rig.unasked(rig.updating()) == .busy)
+        #expect(await rig.unasked(rig.goingBack()) == .busy)
+        #expect(rig.downloads == 0 && rig.demo?.repoID == nil)
+        gate.openAll()
+        await ended(check)
+        #expect(rig.demo?.repoID == releaseRepoID)
+        await rig.installed.waitForWrites()
+        let saved = await InstalledModuleStore.open(folder: rig.support).modules
+        #expect(saved.map(\.repoID) == [releaseRepoID])
+        #expect(await rig.answering(rig.updating()) == nil)
+        #expect(rig.demo?.current.version.text == "1.3.0" && rig.demo?.repoID == releaseRepoID)
+    }
+
+    // A check that would pin an older record's id while an update holds the module's slot,
+    // waiting for the user's answer, leaves the record alone rather than saving over the one the
+    // update started from, so the id waits for the next check once the slot is free.
+    @Test func aPinWaitsWhileAnUpdateRuns() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0", repoID: nil)) == nil)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
+        let update = rig.updating()
+        _ = try #require(await rig.approval())
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
+        #expect(rig.demo?.repoID == nil)
+        await rig.installed.waitForWrites()
+        let unpinned = await InstalledModuleStore.open(folder: rig.support).modules
+        #expect(unpinned.map(\.repoID) == [nil])
+        #expect(rig.answer(false))
+        #expect(await ended(update) == .cancelled)
+        #expect(rig.demo?.repoID == nil)
+        await rig.installed.checkForUpdates()
+        #expect(rig.demo?.repoID == releaseRepoID)
+    }
+
+    // A repo id GitHub couldn't give for a passing reason says nothing against the repo, so the
+    // check keeps the version on offer beside the reason, as the other passing failures do, and
+    // the Event log says why. An update ends the same way, with nothing downloaded. A repo that's
+    // gone takes the offer away.
+    @Test func aFailedIDReadIsAPassingFailure() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0")) == nil)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
+        await rig.installed.checkForUpdates()
+        let offer = UpdateState.available(version: "1.3.0")
+        #expect(rig.installed.updates["demo"] == offer)
+
+        for refusal in [ReleaseRefusal.offline, .rateLimited, .badAnswer] {
+            rig.host.answer(repoID: .failure(refusal))
+            await rig.installed.checkForUpdates()
+            let state = rig.installed.updates["demo"]
+            #expect(state == .retry(.release(refusal), offer: offer), "\(refusal)")
+            #expect(rig.log.values.last == "Couldn't check for updates: \(refusal.text)")
+        }
+        rig.host.answer(repoID: .failure(.offline))
+        #expect(await rig.unasked(rig.updating()) == .release(.offline))
+        #expect(rig.installed.updates["demo"] == .retry(.release(.offline), offer: offer))
+        #expect(rig.downloads == 0 && rig.commitReads.isEmpty)
+
+        rig.host.answer(repoID: .failure(.notFoundSignIn))
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .failed(.release(.notFoundSignIn)))
+        #expect(rig.demo?.repoID == releaseRepoID)
     }
 
     // The installed tag with the same files, or an older one, is up to date. The installed tag
@@ -378,6 +538,34 @@ struct InstalledUpdatesTests {
         await rig.installed.checkForUpdates()
         #expect(rig.installed.updates["ideas"] == .refused(.differentID("notes")))
         #expect(await rig.unasked(rig.updating("ideas")) == .differentID("notes"))
+        #expect(rig.changes == [.added("demo"), .added("ideas")])
+    }
+
+    // M8: a new version named after a side bar button, or after one's dot tooltip, is refused
+    // as a Load is, from a release or from a folder install's folder, and the installed version
+    // stays. Only a start of the copy Bifrost already keeps lets an older name through.
+    @Test func aVersionWithASideBarNameIsRefused() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0")) == nil)
+        let settings = InstallRefusal.load(.manifest(.reservedName("Settings")))
+        try scriptRelease(
+            rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", name: "Settings"))
+        #expect(await rig.unasked(rig.updating()) == settings)
+        #expect(rig.installed.updates["demo"] == .failed(settings))
+        #expect(rig.demo?.current.version.text == "1.2.0")
+
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let folder = try installFolder(
+            "ideas-module", in: parent, bytes: moduleBytes("1.2.0", id: "ideas"))
+        #expect(await rig.install(try await preparedFromFolder(folder, host: rig.host)) == nil)
+        try rewrite(folder, with: moduleBytes("1.3.0", id: "ideas", name: "Daily update - Done"))
+        let daily = InstallRefusal.load(.manifest(.reservedName("Daily update")))
+        #expect(await rig.unasked(rig.updating("ideas")) == daily)
+        #expect(rig.installed.updates["ideas"] == .failed(daily))
+        #expect(
+            rig.installed.modules.first { $0.id == "ideas" }?.current.version.text == "1.2.0")
         #expect(rig.changes == [.added("demo"), .added("ideas")])
     }
 

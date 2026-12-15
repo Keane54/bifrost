@@ -32,6 +32,7 @@ private struct SeenRequest: Sendable {
     var headers: [String: String]
     var timeout: TimeInterval
     var handlesCookies: Bool
+    var body: Data
 }
 
 // The stub of the URL loading system. Its state is shared, so the suite runs its tests one at a
@@ -64,7 +65,8 @@ private final class StubProtocol: URLProtocol {
         let seen = SeenRequest(
             url: url.absoluteString, method: request.httpMethod,
             headers: request.allHTTPHeaderFields ?? [:], timeout: request.timeoutInterval,
-            handlesCookies: request.httpShouldHandleCookies)
+            handlesCookies: request.httpShouldHandleCookies,
+            body: request.httpBody ?? Self.read(request.httpBodyStream))
         let (answer, onStart, hop) = Self.state.withLock { s in
             s.seen.append(seen)
             return (s.answer, s.onStart, s.hops[url.absoluteString])
@@ -107,6 +109,21 @@ private final class StubProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+
+    // The loading system hands a stub a POST's body as a stream.
+    private static func read(_ stream: InputStream?) -> Data {
+        guard let stream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+        return data
+    }
 
     // A 302 to the target. When the session refuses it, the 302 is the answer.
     private func redirect(from url: URL, to target: String, client: any URLProtocolClient) {
@@ -370,6 +387,50 @@ struct GuardedGetTests {
         let answer = await GuardedGet(configuration: stubbed).head(pageURL, timeout: .seconds(5))
         #expect(answer == .status(302))
         #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString])
+    }
+
+    // A form POST: the form is the body, percent-encoded down to the unreserved characters, with
+    // its content type, the headers given and Bifrost's user agent, and the answer as a GET's.
+    @Test func aPostSendsItsFormAsTheBody() async throws {
+        StubProtocol.reset(.answer(status: 200, headers: [:], body: Data("{}".utf8)))
+        let form = [("a", "b c+d"), ("redirect_uri", "bifrost-dev://slack-auth"), ("e", "")]
+        let answer = await GuardedGet(configuration: stubbed).post(
+            pageURL, form: form, headers: ["Authorization": "Bearer test"],
+            timeout: .seconds(5), maxBytes: cap)
+        #expect(answer == GuardedGet.Answer(status: 200, body: Data("{}".utf8), tooLarge: false))
+        let seen = try #require(StubProtocol.seen.first)
+        #expect(seen.method == "POST")
+        #expect(seen.headers["Content-Type"] == "application/x-www-form-urlencoded")
+        #expect(seen.headers["Authorization"] == "Bearer test")
+        #expect(seen.headers["User-Agent"] == "Bifrost")
+        #expect(seen.headers["Cookie"] == nil)
+        #expect(
+            String(decoding: seen.body, as: UTF8.self)
+                == "a=b%20c%2Bd&redirect_uri=bifrost-dev%3A%2F%2Fslack-auth&e=")
+        #expect(seen.url == pageURL.absoluteString)
+    }
+
+    @Test func aPostRefusesARedirect() async {
+        StubProtocol.reset(.redirect(to: otherURL))
+        let answer = await GuardedGet(configuration: stubbed).post(
+            pageURL, form: [("a", "b")], headers: [:], timeout: .seconds(5), maxBytes: cap)
+        #expect(answer?.status == 302)
+        #expect(StubProtocol.seen.map(\.url) == [pageURL.absoluteString])
+    }
+
+    // A Retry-After of whole seconds from 0 to 86,400 comes back with the answer, and the date
+    // form, a number over a day or none gives nil.
+    @Test func retryAfterIsReadFromTheAnswer() async {
+        let cases: [(String?, Duration?)] = [
+            ("120", .seconds(120)), ("0", .zero), ("86400", .seconds(86_400)), ("86401", nil),
+            ("Wed, 21 Oct 2026 07:28:00 GMT", nil), ("-5", nil), ("1.5", nil), (nil, nil),
+        ]
+        for (header, wait) in cases {
+            let headers = header.map { ["Retry-After": $0] } ?? [:]
+            let answer = await get(.answer(status: 429, headers: headers, body: Data()))
+            #expect(answer?.status == 429)
+            #expect(answer?.retryAfter == wait, "\(header ?? "none")")
+        }
     }
 
     @Test func aHeadRequestTellsATimeoutFromAFailure() async {

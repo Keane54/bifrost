@@ -143,12 +143,21 @@ private struct StoredEntry: Decodable {
 extension InstalledModule {
     // True for an entry Bifrost could have written, which every start can then trust: its id is
     // one Load takes and is its manifest's, the manifest passes Load's checks and gives the
-    // current version's code hash and version, and the current version passes its own checks.
+    // current version's code hash and version, and the current version passes its own checks. A
+    // GitHub install's repo id is a whole number above 0, or not there yet for a module installed
+    // before Bifrost kept it, and a folder install has none.
     fileprivate var isTrusted: Bool {
         ModuleManifest.isValidID(id) && id == manifest.id
             && ModuleStoreFiles.passesLoad(manifest) && manifest.codeSha256 != nil
             && manifest.codeSha256 == current.codeSha256 && manifest.version == current.version
-            && fits(current)
+            && fits(current) && repoIDFits
+    }
+
+    private var repoIDFits: Bool {
+        switch source {
+        case .github: (repoID ?? 1) > 0
+        case .folder: repoID == nil
+        }
     }
 
     // A version's own checks, which a previous version has to pass too: both hashes are SHA-256

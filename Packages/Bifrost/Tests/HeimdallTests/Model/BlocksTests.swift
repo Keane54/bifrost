@@ -10,7 +10,7 @@ struct BlocksTests {
         let names: Set<String> = [
             "Panel", "Stack", "Row", "Card", "Toolbar", "Text", "Heading", "Badge", "Stat",
             "Button", "Segmented", "Select", "TextField", "List", "Loading", "EmptyState",
-            "ErrorLine", "DiscussButton",
+            "ErrorLine", "DiscussButton", "SourceLink",
         ]
         #expect(Set(BlockKind.allCases.map(\.rawValue)) == names)
         for kind in BlockKind.allCases {
@@ -37,6 +37,20 @@ struct BlocksTests {
         #expect(discuss.props["cards"] == .cards)
         #expect(discuss.children == ChildRule.none)
         #expect(!discuss.props.values.contains(.handler))
+        // A SourceLink takes no handler either, and needs its label and exactly one of href and
+        // slack, which no other block has.
+        let link = BlockSchema.of(.sourceLink, limits: .standard)
+        #expect(link.required == ["label"])
+        #expect(link.exactlyOne == ["href", "slack"])
+        #expect(link.props["label"] == .line(1...ModuleLimits.standard.shortText))
+        #expect(link.props["href"] == .link)
+        #expect(link.props["slack"] == .slackRef)
+        #expect(link.props["disabled"] == .bool)
+        #expect(link.children == ChildRule.none)
+        #expect(!link.props.values.contains(.handler))
+        for kind in BlockKind.allCases where kind != .sourceLink {
+            #expect(BlockSchema.of(kind, limits: .standard).exactlyOne.isEmpty, "\(kind)")
+        }
     }
 
     // A field's value goes back to the host in an event line, where every UTF-16 unit can take

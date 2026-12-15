@@ -56,6 +56,7 @@ package struct ModulePanelView: View {
             .disabled(!live)
             .environment(\.moduleEvents, sink)
             .environment(\.moduleDiscuss, Self.discussSink(hub: hub, module: module))
+            .environment(\.moduleLinks, Self.linkSink(hub: hub, module: module))
     }
 
     // A DiscussButton's press goes to the hub and on to Heimdall, never to the module. The sink
@@ -65,6 +66,15 @@ package struct ModulePanelView: View {
         ModuleDiscussSink(allowed: hub.canDiscuss(module)) { request in
             hub.discuss(request, from: module)
         }
+    }
+
+    // A SourceLink's press goes the same way, to the hub and on to Heimdall. The block asks
+    // allowed as it draws, so it turns off and on with the notice, the grants, the channels and
+    // Slack's connection, and the hub checks again when a press arrives.
+    static func linkSink(hub: ModuleHub, module: String) -> ModuleLinkSink {
+        ModuleLinkSink(
+            allowed: { hub.canOpenLink($0, from: module) },
+            open: { hub.openLink($0, from: module) })
     }
 }
 

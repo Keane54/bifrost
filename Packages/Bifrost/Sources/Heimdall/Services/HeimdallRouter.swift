@@ -12,9 +12,12 @@ import Synchronization
 // that promise.
 //
 // The three reads can refuse, which only sample data does, when its file has no answer for one.
+// hasChannel says whether the user chose the Slack channel for the module, and each Slack call
+// gives its answer in the shape the module gets it, or its refusal.
 package protocol ModuleServices: Sendable {
     @MainActor func isOn() -> Bool
     func has(_ permission: ModulePermission) async -> Bool
+    func hasChannel(_ id: String) async -> Bool
     @MainActor func storageGet(_ key: String) async -> WireValue
     @MainActor func storageSet(_ key: String, _ value: WireValue) async
         -> Result<Void, CallRefusal>
@@ -24,14 +27,21 @@ package protocol ModuleServices: Sendable {
     @MainActor func serviceStatus() async -> Result<[ServiceSummary], CallRefusal>
     @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal>
     @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal>
+    @MainActor func slackChannels() async -> Result<WireValue, CallRefusal>
+    @MainActor func slackHistory(_ channel: String, limit: Int) async
+        -> Result<WireValue, CallRefusal>
+    @MainActor func slackThread(_ channel: String, ts: String) async
+        -> Result<WireValue, CallRefusal>
+    @MainActor func slackUser(_ id: String) async -> Result<WireValue, CallRefusal>
     func secrets() async -> [String]
 }
 
 // Answers every call one module makes, checking in the spec's order: the call cap first, so a
 // flood of anything costs one cheap check, then that the module is on, that Bifrost knows the
-// call, that the user allowed its permission, the args and their caps, and the set or
-// notification cap. Only then does the service run, and its answer goes through the secret
-// filter on the way out. A call over a cap is refused with too-fast at once rather than queued.
+// call, that the user allowed its permission, the args and their caps, that the user chose the
+// Slack channel the call reads, and the set or notification cap. Only then does the service run,
+// and its answer goes through the secret filter on the way out. A call over a cap is refused with
+// too-fast at once rather than queued.
 //
 // It's a class rather than a struct as the buckets sit in a Mutex, which can't be copied.
 package final class HeimdallRouter: CallRouter {
@@ -79,6 +89,9 @@ package final class HeimdallRouter: CallRouter {
         case .success(let parsed): call = parsed
         case .failure(let refusal): return .failure(refusal)
         }
+        if let channel = call.channel, !(await services.hasChannel(channel)) {
+            return .failure(.channelNotChosen)
+        }
         if let bucket = Self.bucket(for: call), !take(bucket) { return .failure(.tooFast) }
         let answer = await Self.serve(call, with: services)
         guard case .success(let value) = answer else { return answer }
@@ -118,6 +131,14 @@ package final class HeimdallRouter: CallRouter {
             return await services.job(request)
         case .discuss(let request):
             return await services.discuss(request).map { WireValue.null }
+        case .slackChannels:
+            return await services.slackChannels()
+        case .slackHistory(let channel, let limit):
+            return await services.slackHistory(channel, limit: limit)
+        case .slackThread(let channel, let ts):
+            return await services.slackThread(channel, ts: ts)
+        case .slackUser(let id):
+            return await services.slackUser(id)
         }
     }
 
@@ -128,12 +149,15 @@ package final class HeimdallRouter: CallRouter {
         SessionSummary.list(sessions)
     }
 
-    // Storage sets and notifications each have a cap of their own on top of the call cap.
+    // Storage sets and notifications each have a cap of their own on top of the call cap. Slack's
+    // reads don't need one, as the reader holds each module to its own queue on Slack's budget.
     private static func bucket(for call: ModuleCall) -> WritableKeyPath<Buckets, RateBucket>? {
         switch call {
         case .storageSet: \.sets
         case .notify: \.notifications
-        case .storageGet, .sessionsList, .usageGet, .serviceStatusGet, .job, .discuss: nil
+        case .storageGet, .sessionsList, .usageGet, .serviceStatusGet, .job, .discuss,
+            .slackChannels, .slackHistory, .slackThread, .slackUser:
+            nil
         }
     }
 

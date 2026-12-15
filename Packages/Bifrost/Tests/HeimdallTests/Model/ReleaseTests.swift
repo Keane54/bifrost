@@ -221,6 +221,38 @@ struct ReleaseTests {
         }
     }
 
+    // M4: only the id at the top of the repo's answer counts, never its owner's or a fork's
+    // parent's, and it has to be a whole number above 0 within the release's caps.
+    @Test func aRepoAnswerGivesItsID() {
+        let limits = InstallLimits.standard
+        let fork = #"""
+            {"id":1296269,"full_name":"example-owner/demo-module","owner":{"id":42},
+            "fork":true,"parent":{"id":7,"owner":{"id":8}},"id_like":"x"}
+            """#
+        #expect(RepoAnswer.id(Data(fork.utf8), limits: limits) == 1_296_269)
+        #expect(RepoAnswer.id(Data(#"{"id":5.0}"#.utf8), limits: limits) == 5)
+        var small = limits
+        small.releaseBytes = fork.utf8.count - 1
+        let deep = #"{"id":1,"x":"# + String(repeating: "[", count: 16)
+            + String(repeating: "]", count: 16) + "}"
+        let refused: [(String, Data, InstallLimits)] = [
+            ("no id", Data(#"{"owner":{"id":42}}"#.utf8), limits),
+            ("a null id", Data(#"{"id":null}"#.utf8), limits),
+            ("an id in words", Data(#"{"id":"1296269"}"#.utf8), limits),
+            ("a fraction", Data(#"{"id":1.5}"#.utf8), limits),
+            ("zero", Data(#"{"id":0}"#.utf8), limits),
+            ("below zero", Data(#"{"id":-3}"#.utf8), limits),
+            ("past Int", Data(#"{"id":1e300}"#.utf8), limits),
+            ("a list", Data(#"[{"id":1}]"#.utf8), limits),
+            ("over the cap", Data(fork.utf8), small),
+            ("nesting of 17", Data(deep.utf8), limits),
+            ("not JSON", Data("{".utf8), limits),
+        ]
+        for (label, data, caps) in refused {
+            #expect(RepoAnswer.id(data, limits: caps) == nil, "\(label)")
+        }
+    }
+
     @Test func eachRefusalHasItsText() {
         let rows: [(ReleaseRefusal, String)] = [
             (.notARepo, "That isn't a GitHub repository. Use owner/name or a github.com link."),
@@ -255,6 +287,11 @@ struct ReleaseTests {
             (.rateLimited, "GitHub is limiting requests from this Mac, so try again later."),
             (.offline, "Bifrost couldn't reach GitHub. Check your connection and try again."),
             (.badAnswer, "GitHub sent an answer Bifrost couldn't read, so try again later."),
+            (
+                .repoChanged,
+                "This repo isn't the one you installed from, as GitHub now gives it a different "
+                    + "id, so Bifrost won't update from it."
+            ),
         ]
         for (refusal, text) in rows {
             #expect(refusal.text == text, "\(refusal)")

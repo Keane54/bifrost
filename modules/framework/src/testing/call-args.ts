@@ -22,6 +22,27 @@ export type ParsedCall =
       readonly json: boolean
     }
   | { readonly name: 'discuss.request'; readonly title: string; readonly cards: DiscussCard[] }
+  | { readonly name: 'slack.channels' }
+  | { readonly name: 'slack.history'; readonly channel: string; readonly limit: number }
+  | { readonly name: 'slack.thread'; readonly channel: string; readonly ts: string }
+  | { readonly name: 'slack.user'; readonly id: string }
+
+// The shapes of Slack's ids (SlackIDs.swift). A channel is C and 8 to 12 capital letters or
+// digits, which leaves out direct messages (D) and group messages (G), a user is U or W and the
+// same, and a message's ts is 10 digits, a dot and 6 digits.
+export const slackIDs = Object.freeze({
+  isChannel: (id: unknown): id is string =>
+    typeof id === 'string' && /^C[A-Z0-9]{8,12}$/.test(id),
+  isUser: (id: unknown): id is string => typeof id === 'string' && /^[UW][A-Z0-9]{8,12}$/.test(id),
+  isTimestamp: (ts: unknown): ts is string =>
+    typeof ts === 'string' && /^[0-9]{10}\.[0-9]{6}$/.test(ts),
+})
+
+// The channel a Slack call reads, which Bifrost checks the user chose for the module before
+// anything answers it, or null for a call that names none.
+export function channelOf(call: ParsedCall): string | null {
+  return call.name === 'slack.history' || call.name === 'slack.thread' ? call.channel : null
+}
 
 export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call' | 'bad-input' {
   switch (name) {
@@ -53,6 +74,30 @@ export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call'
       const title = callText(fields?.title, 1, limits.discussTitle)
       const cards = fields === null ? null : discussCards(fields.cards)
       return title === null || cards === null ? 'bad-input' : { name, title, cards }
+    }
+    case 'slack.channels':
+      return objectFields(args, []) === null ? 'bad-input' : { name }
+    // limit is a whole number from 1 to slackHistory, and slackHistoryDefault when it's left out.
+    // A null limit isn't left out, so it's bad-input, as in Bifrost.
+    case 'slack.history': {
+      const fields = objectFields(args, ['channel', 'limit'])
+      if (fields === null) return 'bad-input'
+      const channel = fields.channel
+      const limit = Object.hasOwn(fields, 'limit') ? fields.limit : limits.slackHistoryDefault
+      if (!slackIDs.isChannel(channel) || typeof limit !== 'number') return 'bad-input'
+      if (!Number.isInteger(limit) || limit < 1 || limit > limits.slackHistory) return 'bad-input'
+      return { name, channel, limit }
+    }
+    case 'slack.thread': {
+      const fields = objectFields(args, ['channel', 'ts'])
+      const channel = fields?.channel
+      const ts = fields?.ts
+      if (!slackIDs.isChannel(channel) || !slackIDs.isTimestamp(ts)) return 'bad-input'
+      return { name, channel, ts }
+    }
+    case 'slack.user': {
+      const id = objectFields(args, ['id'])?.id
+      return slackIDs.isUser(id) ? { name, id } : 'bad-input'
     }
     default:
       return 'unknown-call'

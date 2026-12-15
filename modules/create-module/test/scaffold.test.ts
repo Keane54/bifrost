@@ -32,6 +32,7 @@ import {
   badNameText,
   moduleManifest,
   nameRules,
+  reservedNameText,
   scaffold,
   ScaffoldError,
 } from '../src/scaffold.ts'
@@ -302,11 +303,42 @@ test('aNameBifrostWouldRefuseIsRefusedFirst', async t => {
   assert.equal(badNameText, manifestRefusals.badName)
 })
 
+// A name Bifrost's side bar uses is refused with Bifrost's text naming the side bar's spelling,
+// whether it's passed with --name or made from the id, and nothing's written.
+test('aBuiltInPanelNameIsRefused', async t => {
+  const root = tempFolder(t)
+  const folder = join(root, 'hello-module')
+  const texts = { Settings: 'Settings', 'event LOG': 'Event log', Reviews: 'Reviews' }
+  for (const [name, builtIn] of Object.entries(texts)) {
+    await assert.rejects(
+      scaffold({ folder, name, framework: '1.4.0' }),
+      refusal(reservedNameText(builtIn)),
+    )
+    assert.equal(existsSync(folder), false)
+  }
+  const fromID = join(root, 'event-log')
+  await assert.rejects(
+    scaffold({ folder: fromID, framework: '1.4.0' }),
+    refusal(reservedNameText('Event log')),
+  )
+  assert.equal(existsSync(fromID), false)
+  assert.equal(reservedNameText('Settings'), new ManifestError('reservedName', 'Settings').message)
+
+  const done = runMain(['hello-module', '--name', 'Settings', '--framework', 'x'], root)
+  assert.deepEqual(
+    [done.status, done.stderr],
+    [1, "bifrost-module.json can't use the name of one of Bifrost's own panels: Settings\n"],
+  )
+  assert.deepEqual(readdirSync(root), [])
+})
+
 test('theScaffoldsRulesAgreeWithTheFramework', async t => {
   // The copied values first, so a change on either side shows here by name.
   assert.deepEqual(nameRules.hiddenRanges, hiddenRanges)
   assert.deepEqual(nameRules.blankLetters, manifestRules.blankLetters)
   assert.deepEqual(nameRules.reserved, manifestRules.reserved)
+  assert.deepEqual(nameRules.builtInNames, manifestRules.builtInNames)
+  assert.deepEqual(nameRules.dashes, manifestRules.dashes)
   assert.deepEqual(nameRules.idLength, manifestRules.idLength)
   assert.deepEqual(nameRules.nameLength, manifestRules.nameLength)
   assert.equal(nameRules.maxMarksPerCharacter, maxMarksPerCharacter)
@@ -347,6 +379,10 @@ test('theScaffoldsRulesAgreeWithTheFramework', async t => {
     'Bifrost tools', 'Notes\u{200B}', 'Notes\n', 'Notes\t', 'Note\u{202E}s', 'A\u{AD}B',
     'Caf\u{E9}', `e${mark}`, `e${mark.repeat(4)}`, `e${mark.repeat(5)}`, '\u{65E5}\u{672C}',
     `${memo} Notes`, memo.repeat(20), memo.repeat(21), 'Notes\u{FE0F}', '\u{200D}',
+    'Settings', 'event LOG', 'Re\u{200C}views', 'New\u{2800}session', 'Settings sync',
+    'Daily update - Not sent yet', 'Reviews \u{2013} mine', 'Launch\u{2212}pad', 'Reviews 2 - mine',
+    'Settings-sync', 'Launch -pad', 'Reviews \u{200C}- mine', 'Settings\u{2800}- sync',
+    'Settings\u{200C}-sync', 'PERFORMANCE\u{2014}Warning',
   ]
   const cases = [
     ...ids.map(id => [id, 'Demo module'] as const),
@@ -363,6 +399,8 @@ test('theScaffoldsRulesAgreeWithTheFramework', async t => {
   // Some of each, so the two can't agree by both taking everything or nothing.
   assert.ok(taken.includes(true) && taken.includes(false))
   assert.equal(await scaffoldTakes('demo-module', 'Heimdall'), false)
+  assert.equal(await scaffoldTakes('demo-module', 'Daily update - Not sent yet'), false)
+  assert.equal(await scaffoldTakes('demo-module', 'Settings-sync'), true)
   assert.equal(await scaffoldTakes('hello-module', 'Hello module'), true)
 })
 

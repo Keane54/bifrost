@@ -165,6 +165,22 @@ struct GitHubCLITests {
         #expect(gh.dirs == Array(repeating: folder.realPath + "/work", count: 5))
     }
 
+    // M4: through gh the repo's id comes from gh api on the repo's own path, pinned to
+    // github.com, and gh's 404 says the user's login can't see the repo either.
+    @Test func repoIDReadsTheNumericID() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let gh = try FakeGH(in: folder)
+        let repo = try #require(demoRepo)
+        try gh.json(api, #"{"id":1296269,"private":true,"owner":{"id":42}}"#)
+        #expect(await cli(gh).repoID(repo) == .success(1_296_269))
+        #expect(gh.calls == [pinned + [api]])
+        try gh.json(api, #"{"private":true}"#)
+        #expect(await cli(gh).repoID(repo) == .failure(.badAnswer))
+        try gh.notFound(pinned + [api])
+        #expect(await cli(gh).repoID(repo) == .failure(.notFoundWithGh))
+    }
+
     // A download comes back exactly as gh wrote it, even where it isn't valid UTF-8.
     @Test func aDownloadKeepsItsBytes() async throws {
         let folder = try TemporaryFolder()

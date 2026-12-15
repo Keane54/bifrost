@@ -8,10 +8,13 @@ import { test } from 'node:test'
 import { icons } from '../src/blocks/schema.ts'
 import {
   checkManifest,
+  hostRules,
+  isHostName,
   ManifestError,
   manifestRefusals,
   manifestRules,
   models,
+  parseHost,
   permissionIds,
 } from '../src/build/manifest.ts'
 import type { ManifestRefusal } from '../src/build/manifest.ts'
@@ -31,6 +34,8 @@ import type { Environment } from './swift-source.ts'
 import { manifest } from './temp-module.ts'
 
 const manifestSwift = readSwift('Heimdall/Model/ModuleManifest.swift')
+const linkHostSwift = readSwift('Heimdall/Model/LinkHost.swift')
+const builtInNamesSwift = readSwift('BifrostLayout/Model/BuiltInNames.swift')
 
 // A range the Swift gives as a let, such as idLength.
 function range(name: string, environment: Environment = {}) {
@@ -44,7 +49,7 @@ test('theManifestRulesMatchHeimdall', () => {
   for (const name of ['topKeys', 'panelKeys', 'permissionKeys', 'suggestsKeys'] as const) {
     assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }
-  for (const name of ['reserved', 'quotes', 'blankLetters'] as const) {
+  for (const name of ['quotes', 'blankLetters', 'dashes'] as const) {
     assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }
   const permissions = readCases(readSwift('Heimdall/Model/Permissions.swift'), 'ModulePermission')
@@ -82,10 +87,100 @@ test('theManifestRulesMatchHeimdall', () => {
     'how much of an id printableID shows',
   )
   assert.equal(manifestRules.idShown, Number(shown?.[1]))
+  const [hosts] = matchesBetween(
+    manifestSwift,
+    'private static func hosts',
+    '\n    }',
+    /\((\d+)\.\.\.LinkHost\.most\)/g,
+    'how many hosts open-links can name',
+  )
+  const most = findLet(linkHostSwift, 'most')
+  assert.deepEqual(manifestRules.hostCount, { min: Number(hosts?.[1]), max: most })
 
   const version = readSwift('Heimdall/Model/ModuleVersion.swift')
   assert.equal(versionRules.maxLength, findLet(version, 'maxLength'))
   assert.equal(versionRules.maxPartDigits, findLet(version, 'maxPartDigits'))
+})
+
+// The cases of eachBadHostIsRefused and aURLsHostTakesNoWildcard in LinkHostTests.swift, copied
+// in, as the Swift builds some of them, so parseHost and isHostName agree with LinkHost on each.
+test('theHostRulesMatchHeimdall', () => {
+  for (const name of ['longest', 'longestLabel', 'wildcard'] as const) {
+    assert.equal(hostRules[name], findLet(linkHostSwift, name), name)
+  }
+  assert.deepEqual([...hostRules.local].sort(), readStrings(linkHostSwift, 'local').sort())
+
+  const long = 'a'.repeat(64)
+  const labels = Array.from({ length: 25 }, () => 'abcdefghi').join('.')
+  const tooLong = `${labels}.abcd`
+  assert.equal(tooLong.length, 254)
+  const refused = [
+    '*',
+    '*.com',
+    'com',
+    'localhost',
+    'printer.local',
+    'a.internal',
+    'a.localhost',
+    '*.localhost',
+    '127.0.0.1',
+    '[::1]',
+    'Example.com',
+    'exa mple.com',
+    '-a.com',
+    'a-.com',
+    'a..com',
+    'example.c0m',
+    tooLong,
+    `${long}.com`,
+    '',
+    '.example.com',
+    'example.com.',
+    '*.*.example.com',
+    'a.*.example.com',
+    'https://example.com',
+    'example.com/a',
+    'example.com:443',
+    'user@example.com',
+    'ex\u{0301}ample.com',
+    'ex\u{E4}mple.com',
+    '*example.com',
+    ' example.com',
+    'home.arpa',
+    'router.home.arpa',
+    '*.home.arpa',
+    '1.0.0.127.in-addr.arpa',
+  ]
+  for (const text of refused) assert.equal(parseHost(text), null, text)
+  const longest = `${labels}.abc`
+  assert.equal(longest.length, 253)
+  const taken = [
+    'example.com',
+    '*.example.org',
+    'xn--bcher-kva.example',
+    'a-b.example.com',
+    '123.example.com',
+    `${long.slice(1)}.com`,
+    longest,
+    '*.co.uk',
+    '*.github.io',
+    'arpa.example.com',
+  ]
+  for (const text of taken) assert.equal(parseHost(text), text, text)
+
+  // A link's host has no wildcard, but otherwise follows the same rule.
+  assert.ok(isHostName('example.com'))
+  assert.ok(isHostName('a.b.slack.com'))
+  for (const host of [
+    '*.example.com',
+    'EXAMPLE.com',
+    'localhost',
+    'router.home.arpa',
+    '10.0.0.1',
+    'example.com.',
+  ]) {
+    assert.equal(isHostName(host), false, host)
+  }
 })
 
 test('theRefusalTextsAreBifrosts', () => {
@@ -199,6 +294,56 @@ test('aNameBifrostWouldRefuseIsRefused', () => {
   withField('name', `Z${'\u{301}'.repeat(4)}oo`, null)
 })
 
+// BuiltInNames.sideBar, which is made of the lets above it in the same file, so each of those is
+// read first for the list to use.
+function sideBarNames(): string[] {
+  const lets = [...builtInNamesSwift.text.matchAll(/static let (\w+) = "/g)]
+  const environment = Object.fromEntries(
+    lets.map(([, name = '']) => [name, findLet(builtInNamesSwift, name)]),
+  )
+  return readStrings(builtInNamesSwift, 'sideBar', environment)
+}
+
+// M8: Bifrost and Heimdall are Bifrost's, and so is every name on its side bar, matched in any
+// case with what draws as nothing taken out. Bifrost and Heimdall keep the bad name text, a side
+// bar name gets its own naming the side bar's spelling, and a hidden character is a bad name
+// first. A panel title can still be a side bar name, as the side bar shows the module's name
+// before it.
+test('theReservedNamesMatchHeimdall', () => {
+  const sorted = (list: readonly string[]) => [...list].sort()
+  assert.deepEqual(sorted(manifestRules.reserved), sorted(readStrings(manifestSwift, 'reserved')))
+  assert.deepEqual(manifestRules.builtInNames, sideBarNames())
+  assert.equal(manifestRules.builtInNames.length, 16)
+
+  for (const name of manifestRules.builtInNames) withField('name', name, 'reservedName', name)
+  withField('name', 'Settings', 'reservedName', 'Settings')
+  withField('name', 'event LOG', 'reservedName', 'Event log')
+  withField('name', 'Re\u{200B}views', 'badName')
+  withField('name', 'Re\u{200C}views', 'reservedName', 'Reviews')
+  withField('name', ' usage\u{2800}hud ', 'reservedName', 'Usage HUD')
+  withField('name', 'NewSession', 'reservedName', 'New session')
+  withField('name', 'reactivate ALL', 'reservedName', 'Reactivate all')
+  // A side bar name with a space and then a dash after it reads as that button's dot tooltip, and
+  // a blank letter counts as the space, but a dash straight after the name doesn't.
+  withField('name', 'Daily update - Not sent yet', 'reservedName', 'Daily update')
+  withField('name', 'reviews \u{2013} a pull request waits', 'reservedName', 'Reviews')
+  withField('name', 'PERFORMANCE \u{2014}Warning', 'reservedName', 'Performance')
+  withField('name', 'Settings\u{200C} \u{2212} sync', 'reservedName', 'Settings')
+  withField('name', 'Reviews \u{200C}- mine', 'reservedName', 'Reviews')
+  withField('name', 'Settings\u{2800}- sync', 'reservedName', 'Settings')
+  withField('name', 'Launch - pad', 'reservedName', 'Launch')
+  withField('name', 'Event log \u{FF0D} x', 'reservedName', 'Event log')
+  const fine = [
+    'Overviews - mine', 'Reviews 2 - mine', 'Settings: sync', 'Settings-sync', 'Launch-pad',
+    'PERFORMANCE\u{2014}Warning', 'Settings\u{200C}-sync', 'Daily update\u{2013} notes',
+  ]
+  for (const name of fine) withField('name', name, null)
+  withField('name', 'Heimdall', 'badName')
+  withField('name', 'Settings sync', null)
+  const notes = manifest({ name: 'Notes', panels: [panel({ title: 'Settings' })] })
+  assert.equal(checkManifest(notes), notes)
+})
+
 test('aNinePanelManifestIsRefused', () => {
   const panels = (count: number) =>
     Array.from({ length: count }, (_, index) => panel({ id: `panel-${index}` }))
@@ -235,8 +380,8 @@ test('anUnknownPermissionIsRefused', () => {
   const long = [permission('x'.repeat(50))]
   withField('permissions', long, 'unknownPermission', 'x'.repeat(40))
   // A list longer than every permission is refused before any entry is read.
-  const nine = [permission('read-files'), ...permissionIds.map(id => permission(id))]
-  withField('permissions', nine, 'badPermissions')
+  const tooMany = [permission('read-files'), ...permissionIds.map(id => permission(id))]
+  withField('permissions', tooMany, 'badPermissions')
   for (const entry of [{ reason: 'Shows it.' }, { id: 7, reason: 'Shows it.' }, 'notify', null]) {
     withField('permissions', [entry], 'badPermissions')
   }
@@ -271,6 +416,36 @@ test('jobsAutoNeedsJobs', () => {
   withField('permissions', [permission('llm-jobs-auto')], 'badPermissions')
   withField('permissions', [permission('llm-jobs-auto'), permission('llm-jobs')], null)
   withField('permissions', [permission('llm-jobs')], null)
+})
+
+// open-links can name 1 to 10 hosts, each once and as LinkHost takes it, and no other permission
+// can name any. Left out, every link asks.
+test('onlyOpenLinksNamesHosts', () => {
+  const links = (hosts: unknown) => [{ ...permission('open-links'), hosts }]
+  const ten = Array.from({ length: 10 }, (_, index) => `site-${index}.example.com`)
+  for (const hosts of [['example.com', '*.example.org'], ten]) {
+    withField('permissions', links(hosts), null)
+  }
+  withField('permissions', [permission('open-links'), permission('slack-read')], null)
+  for (const hosts of [
+    [],
+    [...ten, 'one-more.example.com'],
+    ['example.com', 'example.com'],
+    ['Example.com'],
+    ['*.com'],
+    ['localhost'],
+    ['https://example.com'],
+    [7],
+    'example.com',
+    null,
+  ]) {
+    withField('permissions', links(hosts), 'badHosts')
+  }
+  const onSlack = [{ ...permission('slack-read'), hosts: ['example.com'] }]
+  withField('permissions', onSlack, 'badHosts')
+  // The permission's own checks come first, so a bad reason is named before its hosts.
+  const badReason = [{ ...permission('open-links', ''), hosts: [] }]
+  withField('permissions', badReason, 'badPermissions')
 })
 
 test('suggestsTakesOnlyWhatSettingsWould', () => {

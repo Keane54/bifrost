@@ -56,11 +56,13 @@ package final class SampleStorage {
 
 // What a dev module's calls reach while Use sample data is on: the answers in its sample file
 // and a storage in memory, and nothing else. It holds no link to Bifrost's sessions, usage,
-// services, jobs, notifications or Discuss, so nothing it answers can come from a real service,
-// and a notification or a Discuss request only goes to the Event log. A call gets what the
-// manifest asks for, whatever the user allowed, as there's no real data here to guard, so an
+// services, jobs, notifications, Discuss or Slack, so nothing it answers can come from a real
+// service, and a notification or a Discuss request only goes to the Event log. A call gets what
+// the manifest asks for, whatever the user allowed, as there's no real data here to guard, so an
 // author can try every permission without being asked. One the manifest doesn't ask for is still
-// refused, as the real router would.
+// refused, as the real router would. The channels the file's slack.channels lists are the ones
+// the module counts as having chosen, its Slack reads write no Event log line, and a page was
+// never read from Slack, so its fetchedAt is null.
 package struct SampleServices: ModuleServices {
     private let manifest: ModuleManifest
     private let data: SampleData
@@ -134,12 +136,47 @@ package struct SampleServices: ModuleServices {
         return .success(())
     }
 
+    package func hasChannel(_ id: String) async -> Bool {
+        data.slackChannels?.contains { $0.id == id } ?? false
+    }
+
+    @MainActor package func slackChannels() async -> Result<WireValue, CallRefusal> {
+        Self.answer(data.slackChannels).map { .array($0.map(\.wire)) }
+    }
+
+    @MainActor package func slackHistory(_ channel: String, limit: Int) async
+        -> Result<WireValue, CallRefusal>
+    {
+        guard let messages = data.slackHistory?[channel] else { return .failure(.noSampleData) }
+        return .success(await Self.page(Array(messages.prefix(limit)), thread: false))
+    }
+
+    @MainActor package func slackThread(_ channel: String, ts: String) async
+        -> Result<WireValue, CallRefusal>
+    {
+        let key = SampleData.threadKey(channel: channel, ts: ts)
+        guard let messages = data.slackThreads?[key] else { return .failure(.noSampleData) }
+        return .success(await Self.page(messages, thread: true))
+    }
+
+    @MainActor package func slackUser(_ id: String) async -> Result<WireValue, CallRefusal> {
+        Self.answer(data.slackUsers).map { users in
+            users[id].map { .object(["id": .string(id), "name": .string($0)]) } ?? .null
+        }
+    }
+
     // None of Bifrost's secrets ever reach a sample run, so there's nothing to mask.
     package func secrets() async -> [String] { [] }
 
     private static func answer<T>(_ answer: T?) -> Result<T, CallRefusal> {
         guard let answer else { return .failure(.noSampleData) }
         return .success(answer)
+    }
+
+    // A page fitted to the host's line, measured off the main actor.
+    @concurrent
+    private static func page(_ messages: [SlackMessage], thread: Bool) async -> WireValue {
+        SlackPage(messages: messages, fetchedAt: nil, pending: false).fitted(thread: thread)
     }
 }
 

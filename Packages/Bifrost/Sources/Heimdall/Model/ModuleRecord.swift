@@ -2,19 +2,29 @@ import BifrostSessions
 
 // What Heimdall keeps for one module in heimdall.json: what the user allowed, the suggestion for
 // its jobs that the user last allowed with llm-jobs, the model and daily cap they picked for its
-// jobs in Settings (nil follows that suggestion, then the standard), and how many jobs it started
-// on jobDay, a yyyy-MM-dd date.
+// jobs in Settings (nil follows that suggestion, then the standard), how many jobs it started on
+// jobDay, a yyyy-MM-dd date, the Slack channels they chose for slack-read and the hosts they
+// last allowed with open-links.
 package struct ModuleRecord: Codable, Sendable, Equatable {
+    // The most channels a module can read.
+    package static let mostChannels = 20
+
     package var grants: ModuleGrants
     package var suggests: JobSuggestion?
     package var model: ModelChoice?
     package var dailyCap: Int?
     package var jobDay: String?
     package var jobsToday: Int
+    // Channel ids only, so no channel's name is ever on disk.
+    package var channels: [String]
+    // nil until the user allows open-links, and [] once they've allowed one that names no host,
+    // so every link asks. A host here counts only while the manifest still names it.
+    package var hosts: [String]?
 
     package init(
         grants: ModuleGrants = ModuleGrants(), suggests: JobSuggestion? = nil,
-        model: ModelChoice? = nil, dailyCap: Int? = nil, jobDay: String? = nil, jobsToday: Int = 0
+        model: ModelChoice? = nil, dailyCap: Int? = nil, jobDay: String? = nil, jobsToday: Int = 0,
+        channels: [String] = [], hosts: [String]? = nil
     ) {
         self.grants = grants
         self.suggests = suggests
@@ -22,6 +32,8 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
         self.dailyCap = dailyCap
         self.jobDay = jobDay
         self.jobsToday = jobsToday
+        self.channels = channels
+        self.hosts = hosts
     }
 
     // The jobs it started on that day, so the count starts again from nothing on a new day.
@@ -30,24 +42,57 @@ package struct ModuleRecord: Codable, Sendable, Equatable {
     }
 
     // What the manifest asks for that the user hasn't answered yet, in the order the approval
-    // lists them: the permissions they haven't allowed or removed, and llm-jobs again while they
+    // lists them: the permissions they haven't allowed or removed, llm-jobs again while they
     // allow it and the manifest now suggests a higher daily cap or another model than the ones
-    // they allowed, as the same grant would then spend more.
+    // they allowed, as the same grant would then spend more, and open-links again while they
+    // allow it and the manifest names a host they haven't allowed, as the same grant would then
+    // open more without asking.
     package func unapproved(in manifest: ModuleManifest, standardCap: Int) -> [ModulePermission] {
         var asks = grants.unapproved(in: manifest)
         let asked = JobTerms(manifest.suggests, standardCap: standardCap)
         if grants.has(.jobs, in: manifest),
             asked.raises(JobTerms(suggests, standardCap: standardCap))
         {
-            asks = (asks + [.jobs]).sorted()
+            asks.append(.jobs)
         }
-        return asks
+        let allowed = Set(hosts ?? [])
+        if grants.has(.openLinks, in: manifest),
+            (manifest.linkHosts ?? []).contains(where: { !allowed.contains($0) })
+        {
+            asks.append(.openLinks)
+        }
+        return asks.sorted()
+    }
+
+    // The hosts whose links open straight away, or nil while open-links isn't granted: the ones
+    // the manifest names now that the user has allowed, in the manifest's order. A host the
+    // manifest dropped since doesn't count, and nor does one it added that's waiting for an
+    // Allow.
+    package func allowedHosts(in manifest: ModuleManifest) -> [String]? {
+        guard grants.has(.openLinks, in: manifest) else { return nil }
+        let allowed = Set(hosts ?? [])
+        return (manifest.linkHosts ?? []).filter(allowed.contains)
+    }
+
+    // The channels the user chose, as Heimdall keeps them: channel ids only, so never a direct or
+    // a group message, each once, and the first 20 in the order given.
+    package static func chosen(_ ids: [String]) -> [String] {
+        var seen: Set<String> = []
+        let valid = ids.filter { SlackIDs.isChannel($0) && seen.insert($0).inserted }
+        return Array(valid.prefix(mostChannels))
+    }
+
+    // The hosts a record can hold: the patterns a manifest could name, each once, 10 at most.
+    static func kept(_ hosts: [String]) -> [String] {
+        var seen: Set<String> = []
+        let valid = hosts.filter { LinkHost.parse($0) != nil && seen.insert($0).inserted }
+        return Array(valid.prefix(LinkHost.most))
     }
 }
 
 extension ModuleRecord {
     private enum CodingKeys: String, CodingKey {
-        case grants, suggests, model, dailyCap, jobDay, jobsToday
+        case grants, suggests, model, dailyCap, jobDay, jobsToday, channels, hosts
     }
 
     private enum SuggestionKeys: String, CodingKey {
@@ -56,8 +101,10 @@ extension ModuleRecord {
 
     // A missing key gets its default. A model this version doesn't know, from a later Bifrost,
     // reads as nil rather than losing the module's grants, as an unknown permission does, so at
-    // worst a Reload asks again. Any other value of the wrong type, a cap Settings wouldn't take
-    // or a count below 0 throws, so the store drops the entry on its own.
+    // worst a Reload asks again. A channel or a host that Heimdall itself would never keep is
+    // dropped, and so is any past the caps, so a hand-edited file can't widen what a module
+    // reaches. Any other value of the wrong type, a cap Settings wouldn't take or a count below 0
+    // throws, so the store drops the entry on its own.
     package init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         grants = try container.decodeIfPresent(ModuleGrants.self, forKey: .grants) ?? ModuleGrants()
@@ -67,6 +114,9 @@ extension ModuleRecord {
         dailyCap = try container.decodeIfPresent(Int.self, forKey: .dailyCap)
         jobDay = try container.decodeIfPresent(String.self, forKey: .jobDay)
         jobsToday = try container.decodeIfPresent(Int.self, forKey: .jobsToday) ?? 0
+        channels = Self.chosen(
+            try container.decodeIfPresent([String].self, forKey: .channels) ?? [])
+        hosts = try container.decodeIfPresent([String].self, forKey: .hosts).map(Self.kept)
         if let dailyCap, !CallLimits.standard.dailyCapRange.contains(dailyCap) {
             throw DecodingError.dataCorruptedError(
                 forKey: .dailyCap, in: container, debugDescription: "The cap is out of range.")
@@ -86,6 +136,8 @@ extension ModuleRecord {
         try container.encode(dailyCap, forKey: .dailyCap)
         try container.encode(jobDay, forKey: .jobDay)
         try container.encode(jobsToday, forKey: .jobsToday)
+        try container.encode(channels, forKey: .channels)
+        try container.encode(hosts, forKey: .hosts)
     }
 
     private static func suggestion(in container: KeyedDecodingContainer<CodingKeys>) throws

@@ -53,6 +53,9 @@ package struct CallLimits: Sendable, Equatable {
     package var discussCooldown: Duration
     package var discussCooldownMost: Duration
     package var discussSessions: Int
+    // How many messages slack.history can ask for, and how many it gets when it leaves limit out.
+    package var slackHistory: ClosedRange<Int>
+    package var slackHistoryDefault: Int
 
     package static let standard = CallLimits(
         callBurst: 100, callsPerSecond: 100, setBurst: 10, setsPerSecond: 10, notifyBurst: 10,
@@ -62,5 +65,6 @@ package struct CallLimits: Sendable, Equatable {
         jobInput: 24_000, dailyCap: 50, dailyCapRange: 1...500, jobsPerModule: 1, jobsInAll: 2,
         jobWait: .seconds(600), jobRun: .seconds(120), jobOutputBytes: 1_048_576,
         discussTitle: 80, discussCards: 8, discussLabel: 40, discussText: 4_000,
-        discussCooldown: .seconds(5), discussCooldownMost: .seconds(300), discussSessions: 1_000)
+        discussCooldown: .seconds(5), discussCooldownMost: .seconds(300), discussSessions: 1_000,
+        slackHistory: 1...50, slackHistoryDefault: 30)
 }

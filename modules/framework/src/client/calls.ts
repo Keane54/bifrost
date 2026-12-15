@@ -8,28 +8,35 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 
 // The codes a call can be refused with, which stay the same so a module can branch on them. The
 // first four come from the host, the rest from Bifrost (CallRefusal). no-sample-data only comes
-// while Use sample data is on and sample-data.json has no answer for the call.
-export type RefusalCode =
-  | 'too-many-calls'
-  | 'call-too-large'
-  | 'bad-call'
-  | 'bad-answer'
-  | 'module-off'
-  | 'not-allowed'
-  | 'unknown-call'
-  | 'bad-input'
-  | 'too-fast'
-  | 'storage-full'
-  | 'call-failed'
-  | 'job-cap-reached'
-  | 'job-cancelled'
-  | 'job-timed-out'
-  | 'job-failed'
-  | 'job-not-json'
-  | 'discuss-open'
-  | 'discuss-too-soon'
-  | 'not-available-yet'
-  | 'no-sample-data'
+// while Use sample data is on and sample-data.json has no answer for the call. slack-not-connected
+// comes while Slack isn't connected, and channel-not-chosen for a channel the user hasn't chosen
+// for the module.
+export const refusalCodes = [
+  'too-many-calls',
+  'call-too-large',
+  'bad-call',
+  'bad-answer',
+  'module-off',
+  'not-allowed',
+  'unknown-call',
+  'bad-input',
+  'too-fast',
+  'storage-full',
+  'call-failed',
+  'job-cap-reached',
+  'job-cancelled',
+  'job-timed-out',
+  'job-failed',
+  'job-not-json',
+  'discuss-open',
+  'discuss-too-soon',
+  'not-available-yet',
+  'no-sample-data',
+  'slack-not-connected',
+  'channel-not-chosen',
+] as const
+
+export type RefusalCode = (typeof refusalCodes)[number]
 
 // A refused call. The message is for the author reading the console, not for the panel's user.
 export class BifrostCallError extends Error {
@@ -64,6 +71,10 @@ export const limits = Object.freeze({
   discussCards: 8,
   discussLabel: 40,
   discussText: 4_000,
+  // slack.history asks for 1 to slackHistory messages, and gets slackHistoryDefault when it leaves
+  // limit out.
+  slackHistory: 50,
+  slackHistoryDefault: 30,
 })
 
 // One row of the session list, newest activity first, up to 200 of them.
@@ -120,6 +131,44 @@ export type JobAnswer = { readonly text: string } | { readonly json: Json }
 export interface DiscussCard {
   readonly label: string
   readonly text: string
+}
+
+// A public Slack channel the user chose for the module, by its id and its name without the #.
+export interface SlackChannel {
+  readonly id: string
+  readonly name: string
+}
+
+// One message. ts is its id in the channel, such as 1765101600.000100, user is its author's id or
+// null for a message with no user, and threadTs is the ts of the thread it's in, which a thread's
+// parent has too, or null outside a thread. text is in Slack's own markup, which slackText reads,
+// with hidden characters taken out and cut at 4,000 UTF-16 units.
+export interface SlackMessage {
+  readonly ts: string
+  readonly user: string | null
+  readonly text: string
+  readonly threadTs: string | null
+  readonly replies: number
+  readonly edited: boolean
+}
+
+// What slack.history and slack.thread give: the messages, fetchedAt for when Bifrost last read them
+// from Slack (null before the first read and in sample mode), and pending while a read for them
+// waits or runs. A page can hold fewer messages than were asked for, as Bifrost keeps each answer
+// under the host's size cap, and pending can last a minute or more, as every Bifrost in a
+// workspace shares Slack's budget.
+export interface SlackPage {
+  readonly messages: SlackMessage[]
+  readonly fetchedAt: number | null
+  readonly pending: boolean
+}
+
+// A Slack message for a SourceLink to open: its channel, its ts and, for a reply, the ts of the
+// thread it's in. A null thread counts as none, so a message's threadTs can go in as it is.
+export interface SlackRef {
+  readonly channel: string
+  readonly ts: string
+  readonly thread?: string | null
 }
 
 type Call = (name: string, args: Record<string, Json>) => Promise<unknown>
@@ -182,4 +231,21 @@ export const bifrost = Object.freeze({
   // Needs discuss. It resolves as soon as Bifrost has the request, before the user answers.
   discuss: (title: string, cards?: DiscussCard[]): Promise<void> =>
     call('discuss.request', { title, cards: cards as Json | undefined }).then(done),
+  // Each needs slack-read and reads only the channels the user chose for the module, so any other
+  // channel is refused with channel-not-chosen.
+  slack: Object.freeze({
+    // The chosen channels Slack still has, in the order the user chose them.
+    channels: (): Promise<SlackChannel[]> => call('slack.channels'),
+    // The channel's newest messages, newest first, up to limit of them.
+    history: (channel: string, options?: { limit?: number }): Promise<SlackPage> =>
+      call('slack.history', { channel, limit: options?.limit }),
+    // A thread by its parent's ts: the parent, then its replies oldest first. Bifrost only reads a
+    // thread whose parent it has seen in the channel's history, and refuses any other with
+    // bad-input.
+    thread: (channel: string, ts: string): Promise<SlackPage> =>
+      call('slack.thread', { channel, ts }),
+    // The name of someone who wrote or was mentioned in a chosen channel, or null.
+    user: (id: string): Promise<{ readonly id: string; readonly name: string } | null> =>
+      call('slack.user', { id }),
+  }),
 })

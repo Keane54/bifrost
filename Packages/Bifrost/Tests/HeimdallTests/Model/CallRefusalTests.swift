@@ -43,6 +43,14 @@ struct CallRefusalTests {
                 "This call isn't available in this version of Bifrost."
             ),
             (.noSampleData, "no-sample-data", "sample-data.json has no answer for this call."),
+            (
+                .slackNotConnected, "slack-not-connected",
+                "Slack isn't connected, so ask the user to connect it in Settings > Modules."
+            ),
+            (
+                .channelNotChosen, "channel-not-chosen",
+                "The user hasn't chosen this channel for this module."
+            ),
         ]
         #expect(CallRefusal.allCases == rows.map { $0.0 })
         for (refusal, code, message) in rows {

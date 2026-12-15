@@ -11,5 +11,16 @@
 	<string>$(SPARKLE_FEED_URL)</string>
 	<key>SUPublicEDKey</key>
 	<string>$(SPARKLE_PUBLIC_KEY)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).slack-auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>bifrost</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

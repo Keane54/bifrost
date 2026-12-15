@@ -73,11 +73,13 @@ enum ModuleStoreFiles {
     }
 
     // True when a stored manifest still passes Load's checks, so a file edited by hand, or one
-    // saved before the checks moved on, can't bring in a module Load would refuse. The dev
-    // modules store and the installed modules store both check each entry with it.
+    // saved before the checks moved on, can't bring in a module Load would refuse. The one
+    // exception is a side bar name, which waits for the module's next update or Reload
+    // (ModuleManifest.parse). The dev modules store and the installed modules store both check
+    // each entry with it.
     static func passesLoad(_ manifest: ModuleManifest) -> Bool {
         guard let data = try? JSONEncoder().encode(manifest) else { return false }
-        return ModuleManifest.parse(data) == .success(manifest)
+        return ModuleManifest.parse(data, stored: true) == .success(manifest)
     }
 
     // The version is shown without ".0" when it's a whole number, as settings.json's copy is.

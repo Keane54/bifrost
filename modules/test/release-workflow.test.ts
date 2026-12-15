@@ -1,18 +1,23 @@
-// The Release workflow's two npm jobs, read job by job from release.yml. npm-pack runs the
+// The Release workflow's check-app job, its two npm jobs and the sign job's profile step, read job
+// by job from release.yml. The profile step takes the secret as base64 only and never prints it.
+// check-app starts the signed app with no secret, and the release waits for it. npm-pack runs the
 // workspace's code, so it holds no secret, and npm-publish holds npm's publish token, so it runs
 // just GitHub's own actions and npm on the tarballs it's handed, once each matches the SHA-256
-// npm-pack gave for it. The steps that matter run here too: the one that writes each package's
-// version and repository with the real npm, the checksums with the real sha256sum, and the publish
-// and version checks with a fake npm, so nothing reaches the registry.
+// npm-pack gave for it. The steps that matter run here too: the profile step with a fake security,
+// check-app's keychain step with fake apps, the one that writes each package's version and
+// repository with the real npm, the checksums with the real sha256sum, and the publish and version
+// checks with a fake npm, so nothing reaches the registry.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,6 +25,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import {
+  checkedUnpacks,
   job as jobOf,
   jobKeys,
   namesSecrets,
@@ -51,11 +57,299 @@ test('theHeaderListsEveryJob', () => {
     'check',
     'build',
     'sign',
+    'check-app',
     'publish',
     'npm-pack',
     'npm-publish',
   ])
   for (const name of jobs.keys()) assert.match(header, new RegExp(`\\b${name}\\b`), name)
+})
+
+// check-app starts the signed app, so it holds no secret and can only read. It runs in both modes,
+// and publish needs it, so nothing goes out, on GitHub or on npm, before it passes.
+test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
+  const checkApp = job('check-app')
+  const keys = jobKeys(checkApp)
+  assert.equal(keys.get('needs'), '[check, sign]')
+  // No if, so a dry run checks the app too.
+  assert.equal(keys.has('if'), false)
+  assert.equal(keys.get('runs-on'), 'macos-26')
+  assert.equal(keys.get('timeout-minutes'), '20')
+  assert.equal(keys.has('environment'), false)
+  assert.deepEqual(under(checkApp, 'permissions', 4), ['contents: read'])
+  assert.equal(namesSecrets(checkApp), false)
+  assert.doesNotMatch(checkApp, /id-token/)
+  assert.deepEqual(under(checkApp, 'env', 4), [
+    'APP_VERSION: ${{ needs.check.outputs.app_version }}',
+  ])
+  assert.equal(jobKeys(job('publish')).get('needs'), '[check, sign, check-app]')
+
+  // Only GitHub's own actions, and the repo's scripts from the commit the app was built from.
+  const found = steps(checkApp)
+  assert.deepEqual(found.flatMap(each => (each.uses ? [each.uses.split('@')[0]] : [])), [
+    'actions/checkout',
+    'actions/download-artifact',
+  ])
+  assert.deepEqual(step(checkApp, 'Checkout code').with, [
+    'ref: ${{ needs.check.outputs.sha }}',
+    'persist-credentials: false',
+  ])
+  assert.deepEqual(step(checkApp, 'Download the release files').with, [
+    'name: bifrost-files',
+    'path: ${{ runner.temp }}/files',
+  ])
+  assert.deepEqual(found.map(each => each.name), [
+    'Checkout code',
+    'Download the release files',
+    'Unpack the update ZIP',
+    'Check the signature and the stapled ticket',
+    'Check the module host',
+    'Check the keychain round trip',
+  ])
+  // check-zip.sh before ditto unpacks anything, and check-unpack.sh right after it.
+  const unpack = (step(checkApp, 'Unpack the update ZIP').run ?? '').split('\n')
+  const zipCheck = unpack.indexOf('scripts/release/check-zip.sh "$zip" Bifrost.app')
+  const ditto = unpack.indexOf('ditto -x -k "$zip" "$RUNNER_TEMP/app"')
+  const unpackCheck = unpack.indexOf(
+    'scripts/release/check-unpack.sh "$RUNNER_TEMP/app" Bifrost.app',
+  )
+  assert.ok(zipCheck >= 0 && zipCheck < ditto && unpackCheck === ditto + 1)
+  // Nor can a shell, a set or a continue-on-error let either job carry on past a failed check
+  // (checkedUnpacks, which the host check's test also runs on this workflow).
+  const unpacks = checkedUnpacks(workflow)
+  assert.deepEqual(unpacks.problems, [])
+  assert.deepEqual(unpacks.unpacked, ['sign', 'check-app'])
+  assert.deepEqual(
+    (step(checkApp, 'Check the signature and the stapled ticket').run ?? '').split('\n'),
+    ['codesign --verify --deep --strict --verbose=2 "$APP"', 'xcrun stapler validate "$APP"'],
+  )
+  assert.equal(
+    step(checkApp, 'Check the module host').run,
+    'scripts/release/host-check.sh "$APP/Contents/Helpers/bifrost-module-host"',
+  )
+  // An app that hangs can't hold the runner for the whole job.
+  assert.equal(step(checkApp, 'Check the keychain round trip').timeoutMinutes, '5')
+})
+
+// Runs check-app's keychain step on a fake app, whose main executable logs its arguments, prints
+// the line given (from a file, so no quoting gets in the way) and exits with the code given, or
+// kills itself as macOS kills an app whose profile doesn't allow its entitlements.
+function runKeychainStep(t: TestContext, app: { line?: string; exit: number | 'killed' }) {
+  const root = tempFolder(t)
+  const contents = join(root, 'app', 'Bifrost.app', 'Contents')
+  mkdirSync(join(contents, 'MacOS'), { recursive: true })
+  writeFileSync(
+    join(contents, 'Info.plist'),
+    [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<plist version="1.0">',
+      '<dict><key>CFBundleExecutable</key><string>Bifrost</string></dict>',
+      '</plist>',
+      '',
+    ].join('\n'),
+  )
+  const log = join(root, 'arguments.log')
+  const text = join(root, 'line.txt')
+  if (app.line !== undefined) writeFileSync(text, `${app.line}\n`)
+  const main = join(contents, 'MacOS', 'Bifrost')
+  writeFileSync(
+    main,
+    [
+      '#!/bin/sh',
+      `printf '%s\\n' "$#" "$@" > '${log}'`,
+      ...(app.line === undefined ? [] : [`cat '${text}'`]),
+      app.exit === 'killed' ? 'kill -KILL $$' : `exit ${app.exit}`,
+      '',
+    ].join('\n'),
+  )
+  chmodSync(main, 0o755)
+  const summary = join(root, 'summary.md')
+  writeFileSync(summary, '')
+  const done = spawnSync(
+    'bash',
+    ['-e', '-c', step(job('check-app'), 'Check the keychain round trip').run ?? ''],
+    {
+      cwd: root,
+      env: {
+        PATH: process.env.PATH ?? '',
+        APP: join(root, 'app', 'Bifrost.app'),
+        GITHUB_STEP_SUMMARY: summary,
+      },
+      encoding: 'utf8',
+    },
+  )
+  return {
+    status: done.status,
+    stdout: done.stdout,
+    summary: readFileSync(summary, 'utf8'),
+    arguments: readFileSync(log, 'utf8'),
+  }
+}
+
+test('theKeychainStepPassesSkipsOrFailsOnWhatTheAppSays', t => {
+  const pass = 'PASS: the keychain kept the value, gave it back and deleted it.'
+  const passed = runKeychainStep(t, { line: pass, exit: 0 })
+  assert.equal(passed.status, 0)
+  // The app gets exactly the one argument.
+  assert.equal(passed.arguments, '1\n--check-keychain\n')
+  assert.equal(passed.stdout, `${pass}\n`)
+  assert.equal(passed.summary, `Keychain round trip: ${pass}\n`)
+
+  // A runner's keychain that won't take part is a SKIP in the summary and a warning, not a
+  // failure, as the hands-on covers it.
+  const skip = 'SKIP: write: the keychain is locked or wants a person, so the hands-on checks this.'
+  const skipped = runKeychainStep(t, { line: skip, exit: 3 })
+  assert.equal(skipped.status, 0)
+  assert.equal(skipped.stdout, `${skip}\n::warning::${skip}\n`)
+  assert.equal(skipped.summary, `Keychain round trip: ${skip}\n`)
+
+  const fail = "FAIL: read: the value that came back isn't the one it wrote."
+  const failed = runKeychainStep(t, { line: fail, exit: 1 })
+  assert.equal(failed.status, 1)
+  assert.equal(failed.stdout, `${fail}\n::error::${fail}\n`)
+  assert.equal(failed.summary, `Keychain round trip: ${fail}\n`)
+
+  // An app that macOS stops before it prints anything fails with what that usually means.
+  const killed = runKeychainStep(t, { exit: 'killed' })
+  assert.equal(killed.status, 1)
+  assert.match(killed.summary, /^Keychain round trip: FAIL: the app exited 137 and printed nothing/)
+  assert.match(killed.stdout, /::error::FAIL: the app exited 137 and printed nothing/)
+
+  // A line only counts with its own code, so a PASS with any other code fails, and the summary
+  // never shows it as a pass.
+  for (const [line, exit] of [
+    [pass, 3],
+    [skip, 0],
+    [pass, 1],
+    [fail, 3],
+    ['Bifrost started normally.', 0],
+  ] as const) {
+    const odd = runKeychainStep(t, { line, exit })
+    const said = `FAIL: the app exited ${exit} and printed: ${line}`
+    assert.equal(odd.status, 1, `${exit} ${line}`)
+    assert.equal(odd.summary, `Keychain round trip: ${said}\n`)
+    assert.ok(odd.stdout.endsWith(`::error::${said}\n`), odd.stdout)
+  }
+})
+
+// Runs the sign job's profile step with the secret given, the real base64 and a fake security,
+// which logs what it's asked and decodes only a file that holds the made-up profile.
+function runProfileStep(t: TestContext, secret: string) {
+  const root = tempFolder(t)
+  const bin = join(root, 'bin')
+  const temp = join(root, 'temp')
+  mkdirSync(bin)
+  mkdirSync(temp)
+  const profile = join(root, 'made-up.provisionprofile')
+  writeFileSync(profile, 'made-up profile - not base64\nsecond line\n')
+  const security = join(bin, 'security')
+  writeFileSync(
+    security,
+    [
+      '#!/bin/sh',
+      'echo "$*" >> "$SECURITY_LOG"',
+      '[ "$1 $2 $3 $5" = "cms -D -i -o" ] && [ $# -eq 6 ] || exit 64',
+      `cmp -s "$4" '${profile}' || { echo "security: can't decode it" >&2; exit 1; }`,
+      'printf "<plist/>\\n" > "$6"',
+      '',
+    ].join('\n'),
+  )
+  chmodSync(security, 0o755)
+  const log = join(root, 'security.log')
+  const env = join(root, 'github-env')
+  writeFileSync(log, '')
+  writeFileSync(env, '')
+  const done = spawnSync('bash', ['-e', '-c', profileStep().run ?? ''], {
+    cwd: root,
+    env: {
+      PATH: [bin, process.env.PATH].join(delimiter),
+      RUNNER_TEMP: temp,
+      GITHUB_ENV: env,
+      SECURITY_LOG: log,
+      BIFROST_PROFILE: secret,
+    },
+    encoding: 'utf8',
+  })
+  const written = join(temp, 'bifrost.provisionprofile')
+  const plist = join(temp, 'profile.plist')
+  return {
+    status: done.status,
+    output: done.stdout + done.stderr,
+    calls: readFileSync(log, 'utf8').split('\n').filter(line => line !== ''),
+    env: readFileSync(env, 'utf8'),
+    profile: readFileSync(profile),
+    written: existsSync(written) ? readFileSync(written) : undefined,
+    writtenMode: existsSync(written) ? statSync(written).mode & 0o777 : undefined,
+    plist: existsSync(plist) ? readFileSync(plist, 'utf8') : undefined,
+    plistMode: existsSync(plist) ? statSync(plist).mode & 0o777 : undefined,
+    paths: { written, plist },
+  }
+}
+
+function profileStep() {
+  return step(job('sign'), 'Write the provisioning profile')
+}
+
+test('theProfileStepTakesBase64AndNeverPrintsIt', t => {
+  const made = 'made-up profile - not base64\nsecond line\n'
+  const base64 = Buffer.from(made).toString('base64')
+  const setUp = (paths: { written: string; plist: string }) =>
+    `BIFROST_PROFILE_PATH=${paths.written}\nBIFROST_PROFILE_PLIST=${paths.plist}\n`
+
+  // base64, as the docs say to store it.
+  const decoded = runProfileStep(t, base64)
+  assert.equal(decoded.status, 0, decoded.output)
+  assert.deepEqual(decoded.written, decoded.profile)
+  assert.equal(decoded.plist, '<plist/>\n')
+  assert.deepEqual([decoded.writtenMode, decoded.plistMode], [0o600, 0o600])
+  assert.equal(decoded.env, setUp(decoded.paths))
+  assert.equal(decoded.calls.length, 1)
+
+  // The file itself, as a secret set straight from it would hold it, or anything else, stops the
+  // step with what to do and leaves no file behind. A real profile holds NUL bytes, which a
+  // secret can't carry, so only base64 can work.
+  const stored = "::error::The BIFROST_PROFILE secret isn't a provisioning profile in base64. " +
+    'Download the profile again from Apple and store it with: base64 -i <file> | gh secret set ' +
+    'BIFROST_PROFILE --env release -R <owner>/<repo>\n'
+  const raw = runProfileStep(t, made)
+  const other = runProfileStep(t, 'something else entirely')
+  for (const run of [raw, other]) {
+    assert.equal(run.status, 1)
+    assert.equal(run.output, stored)
+    assert.deepEqual([run.written, run.plist, run.env], [undefined, undefined, ''])
+  }
+  const empty = runProfileStep(t, '')
+  assert.equal(empty.status, 1)
+  assert.equal(empty.output, '::error::The BIFROST_PROFILE secret is empty (docs/release.md).\n')
+  assert.deepEqual(empty.calls, [])
+
+  // Nothing the step prints holds the secret or the profile, in any of those cases.
+  for (const run of [decoded, raw, other, empty]) {
+    for (const text of [base64, made, 'made-up profile', 'something else']) {
+      assert.equal(run.output.includes(text), false, text)
+    }
+  }
+})
+
+// The step reads just the one secret, writes under umask 077 and only ever sends the secret into
+// base64 or the profile file, never to the log.
+test('theProfileStepIsPinned', () => {
+  const profile = profileStep()
+  assert.deepEqual(profile.env, ['BIFROST_PROFILE: ${{ secrets.BIFROST_PROFILE }}'])
+  const lines = (profile.run ?? '').split('\n').map(line => line.trim())
+  const umask = lines.indexOf('umask 077')
+  const firstWrite = lines.findIndex(line => line.includes('> "$profile"'))
+  assert.ok(umask >= 0 && umask < firstWrite)
+  const uses = lines.filter(line => /\$\{?BIFROST_PROFILE\b/.test(line))
+  assert.deepEqual(uses, [
+    'if [ -z "$BIFROST_PROFILE" ]; then',
+    `if ! { printf '%s' "$BIFROST_PROFILE" | base64 --decode > "$profile" 2> /dev/null &&`,
+  ])
+  assert.deepEqual(
+    lines.filter(line => line.startsWith('security ')),
+    ['security cms -D -i "$profile" -o "$plist" > /dev/null 2>&1; }; then'],
+  )
+  assert.doesNotMatch(profile.run ?? '', /set -x|cat "\$(profile|plist)"/)
 })
 
 test('theReleaseJobsKeepTheirRoles', () => {

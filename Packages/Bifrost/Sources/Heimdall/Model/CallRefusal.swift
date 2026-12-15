@@ -21,12 +21,17 @@ package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
     case notAvailableYet = "not-available-yet"
     // A dev module in sample mode made a call its sample-data.json has no answer for.
     case noSampleData = "no-sample-data"
+    // A Slack call while Slack isn't connected, or once Slack has signed Bifrost out.
+    case slackNotConnected = "slack-not-connected"
+    // A Slack call for a channel the user hasn't chosen for this module.
+    case channelNotChosen = "channel-not-chosen"
 
     package var code: String { rawValue }
 
     // The texts the user approved with the mockup on 2026-12-01, apart from not-available-yet,
     // which keeps the one approved in 1A, discuss-too-soon, approved on 2026-12-03 once the wait
-    // could double up to five minutes, and no-sample-data, approved on 2026-12-07.
+    // could double up to five minutes, no-sample-data, approved on 2026-12-07, and the two Slack
+    // ones, approved with the plan on 2026-12-09.
     package var message: String {
         switch self {
         case .moduleOff: "This module has been turned off or removed."
@@ -45,6 +50,9 @@ package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
         case .discussTooSoon: "Wait a moment before you ask again."
         case .notAvailableYet: UnavailableCalls.message
         case .noSampleData: "sample-data.json has no answer for this call."
+        case .slackNotConnected:
+            "Slack isn't connected, so ask the user to connect it in Settings > Modules."
+        case .channelNotChosen: "The user hasn't chosen this channel for this module."
         }
     }
 

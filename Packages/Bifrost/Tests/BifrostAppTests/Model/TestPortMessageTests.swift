@@ -456,6 +456,220 @@ struct TestPortMessageTests {
         }
     }
 
+    // The screenshot copy's ops take exactly their own keys, as the others do, so one key more
+    // or one missing isn't a request, and nor is a value the op doesn't know. A null where a
+    // value goes is a bad value too.
+    @Test func eachNewOpTakesOnlyItsKeys() throws {
+        let module = try #require(PanelID("module:slack-demo:main"))
+        let rect = LayoutRect(x: 0, y: 16, w: 900, h: 600.5)
+        let good: [(String, TestPortRequest)] = [
+            (#"{"op":"settings-section","section":"modules"}"#, .settingsSection("modules")),
+            (
+                #"{"op":"settings-section","section":"daily-update"}"#,
+                .settingsSection("daily-update")
+            ),
+            (#"{"op":"window-size","w":1440,"h":900}"#, .windowSize(width: 1440, height: 900)),
+            (
+                #"{"op":"frame","panel":"module:slack-demo:main","x":0,"y":16,"w":900,"h":600.5}"#,
+                .frame(module, rect)
+            ),
+            (
+                #"{"op":"module-install","folder":"/tmp/a b/dist-slack"}"#,
+                .moduleInstall("/tmp/a b/dist-slack")
+            ),
+            (#"{"op":"heimdall","action":"allow"}"#, .heimdall(.allow)),
+            (#"{"op":"heimdall","action":"save"}"#, .heimdall(.save)),
+            (#"{"op":"heimdall","action":"cancel"}"#, .heimdall(.cancel)),
+            (
+                #"{"op":"heimdall","action":"tick","names":["team-chat","general"]}"#,
+                .heimdall(.tick(["team-chat", "general"]))
+            ),
+            (#"{"op":"slack","action":"connect"}"#, .slack(.connect)),
+            (#"{"op":"slack","action":"disconnect"}"#, .slack(.disconnect)),
+        ]
+        for (line, request) in good {
+            #expect(TestPortMessage.request(line) == request, "\(line)")
+            let extra = String(line.dropLast()) + #","text":"a"}"#
+            #expect(TestPortMessage.request(extra) == nil, "\(extra)")
+        }
+        let missing = [
+            #"{"op":"settings-section"}"#, #"{"op":"window-size","w":1440}"#,
+            #"{"op":"window-size","h":900}"#,
+            #"{"op":"frame","panel":"module:slack-demo:main","x":0,"y":0,"w":10}"#,
+            #"{"op":"frame","x":0,"y":0,"w":10,"h":10}"#, #"{"op":"module-install"}"#,
+            #"{"op":"heimdall"}"#, #"{"op":"heimdall","names":["team-chat"]}"#,
+            #"{"op":"heimdall","action":"tick"}"#, #"{"op":"slack"}"#,
+        ]
+        let names = (1...21).map { #""c\#($0)""# }.joined(separator: ",")
+        let long = String(repeating: "c", count: 81)
+        let bad = [
+            #"{"op":"settings-section","section":"Modules"}"#,
+            #"{"op":"settings-section","section":"heimdall"}"#,
+            #"{"op":"settings-section","section":null}"#,
+            #"{"op":"frame","panel":"nope","x":0,"y":0,"w":10,"h":10}"#,
+            #"{"op":"frame","panel":"settings","x":-1,"y":0,"w":10,"h":10}"#,
+            #"{"op":"frame","panel":"settings","x":0,"y":0,"w":0,"h":10}"#,
+            #"{"op":"frame","panel":"settings","x":0,"y":0,"w":10,"h":100001}"#,
+            #"{"op":"frame","panel":"settings","x":"0","y":0,"w":10,"h":10}"#,
+            #"{"op":"heimdall","action":"allow","names":["team-chat"]}"#,
+            #"{"op":"heimdall","action":"allow","names":null}"#,
+            #"{"op":"heimdall","action":"Allow"}"#, #"{"op":"heimdall","action":"open"}"#,
+            #"{"op":"heimdall","action":"tick","names":[]}"#,
+            #"{"op":"heimdall","action":"tick","names":null}"#,
+            #"{"op":"heimdall","action":"tick","names":"team-chat"}"#,
+            #"{"op":"heimdall","action":"tick","names":["team-chat","team-chat"]}"#,
+            #"{"op":"heimdall","action":"tick","names":[""]}"#,
+            #"{"op":"heimdall","action":"tick","names":["\#(long)"]}"#,
+            #"{"op":"heimdall","action":"tick","names":[\#(names)]}"#,
+            #"{"op":"slack","action":"revoke"}"#, #"{"op":"slack","action":"Connect"}"#,
+            #"{"op":"window_size","w":1440,"h":900}"#,
+        ]
+        for line in missing + bad {
+            #expect(TestPortMessage.request(line) == nil, "\(line)")
+        }
+        // Twenty names are as many as a module can read, and 80 units is Slack's longest name.
+        let twenty = (1...20).map { #""c\#($0)""# }.joined(separator: ",")
+        let tick = #"{"op":"heimdall","action":"tick","names":[\#(twenty)]}"#
+        #expect(TestPortMessage.request(tick) == .heimdall(.tick((1...20).map { "c\($0)" })))
+        let longest = String(repeating: "c", count: 80)
+        let one = #"{"op":"heimdall","action":"tick","names":["\#(longest)"]}"#
+        #expect(TestPortMessage.request(one) == .heimdall(.tick([longest])))
+    }
+
+    // A window size is whole points from the window's own minimum, and the frame it gets keeps
+    // its top left corner where it was, moved in only as far as it has to be to stay inside the
+    // screen's visible area. A size bigger than that area is refused.
+    @Test func aWindowSizeOutsideTheScreenIsRefused() {
+        let bad = [
+            #"{"op":"window-size","w":799,"h":900}"#, #"{"op":"window-size","w":1440,"h":499}"#,
+            #"{"op":"window-size","w":8193,"h":900}"#, #"{"op":"window-size","w":1440.5,"h":900}"#,
+            #"{"op":"window-size","w":"1440","h":900}"#, #"{"op":"window-size","w":-1440,"h":900}"#,
+            #"{"op":"window-size","w":null,"h":900}"#,
+        ]
+        for line in bad {
+            #expect(TestPortMessage.request(line) == nil, "\(line)")
+        }
+        #expect(
+            TestPortMessage.request(#"{"op":"window-size","w":800,"h":500}"#)
+                == .windowSize(width: 800, height: 500))
+        let laptop = WindowBounds(x: 0, y: 0, width: 1512, height: 944)
+        let current = WindowBounds(x: 100, y: 50, width: 1000, height: 700)
+        #expect(
+            TestPortMessage.windowFrame(width: 1440, height: 900, current: current, visible: laptop)
+                == WindowBounds(x: 72, y: 0, width: 1440, height: 900))
+        // A window that already fits keeps its top left corner.
+        let placed = WindowBounds(x: 20, y: 30, width: 1000, height: 800)
+        #expect(
+            TestPortMessage.windowFrame(width: 1440, height: 800, current: placed, visible: laptop)
+                == WindowBounds(x: 20, y: 30, width: 1440, height: 800))
+        // On a second screen beside and below the first.
+        let second = WindowBounds(x: 1512, y: -200, width: 1920, height: 1055)
+        let there = WindowBounds(x: 1600, y: 300, width: 1000, height: 600)
+        #expect(
+            TestPortMessage.windowFrame(width: 1440, height: 900, current: there, visible: second)
+                == WindowBounds(x: 1600, y: -45, width: 1440, height: 900))
+        let small = WindowBounds(x: 0, y: 0, width: 1280, height: 775)
+        #expect(
+            TestPortMessage.windowFrame(width: 1440, height: 900, current: current, visible: small)
+                == nil)
+        #expect(
+            TestPortMessage.windowFrame(width: 1440, height: 945, current: current, visible: laptop)
+                == nil)
+        #expect(
+            TestPortMessage.windowFrame(width: 1513, height: 900, current: current, visible: laptop)
+                == nil)
+    }
+
+    // The folder of an install is an absolute path with nothing in it that could make it read as
+    // another folder, so the request never names a path relative to wherever the app runs.
+    @Test func aModuleInstallNeedsAnAbsoluteFolder() {
+        let good = [
+            "/Users/user-a/bifrost/modules/host-check/dist-slack", "/tmp/a b/dist-slack",
+            "/tmp/dist-slack/", "/tmp/caf\u{E9}",
+        ]
+        for folder in good {
+            let line = #"{"op":"module-install","folder":"\#(jsonEscaped(folder))"}"#
+            #expect(TestPortMessage.request(line) == .moduleInstall(folder), "\(folder)")
+        }
+        let bad = [
+            "", "dist-slack", "./dist-slack", "modules/host-check/dist-slack", "~/dist-slack",
+            "/tmp/../etc", "/tmp/./dist-slack", "/tmp/dist-slack/..", "..", "/tmp/a\nb",
+            "/tmp/a\u{0}b", "/tmp/a\u{7F}b", "/" + String(repeating: "a", count: 1_024),
+        ]
+        for folder in bad {
+            #expect(!TestPortMessage.isAbsoluteFolder(folder), "\(folder)")
+        }
+        #expect(TestPortMessage.isAbsoluteFolder("/" + String(repeating: "a", count: 1_023)))
+        let lines = [
+            #"{"op":"module-install","folder":"dist-slack"}"#,
+            #"{"op":"module-install","folder":"/tmp/../dist-slack"}"#,
+            #"{"op":"module-install","folder":"/tmp/a\nb"}"#,
+            #"{"op":"module-install","folder":"/tmp/a\u0000b"}"#,
+            #"{"op":"module-install","folder":7}"#, #"{"op":"module-install","folder":null}"#,
+        ]
+        for line in lines {
+            #expect(TestPortMessage.request(line) == nil, "\(line)")
+        }
+    }
+
+    // A tick names channels as Slack's list does, exactly, and only when the list has every one
+    // of them does it give their ids, in the order named, so a near miss ticks nothing.
+    @Test func aTickOfANameThatIsntListedIsRefused() {
+        let list = [
+            (id: "C0123456789", name: "team-chat"), (id: "C0000000002", name: "general"),
+            (id: "C0000000003", name: "Team-chat"),
+        ]
+        #expect(TestPortMessage.channelIDs(named: ["team-chat"], in: list) == ["C0123456789"])
+        #expect(
+            TestPortMessage.channelIDs(named: ["general", "team-chat"], in: list)
+                == ["C0000000002", "C0123456789"])
+        #expect(TestPortMessage.channelIDs(named: ["Team-chat"], in: list) == ["C0000000003"])
+        for names in [["#team-chat"], ["TEAM-CHAT"], ["team-chat", "random"], ["team chat"]] {
+            #expect(TestPortMessage.channelIDs(named: names, in: list) == nil, "\(names)")
+        }
+        #expect(TestPortMessage.channelIDs(named: ["team-chat"], in: []) == nil)
+    }
+
+    // windowNumber, heimdall and slack come only from a test home, and only the screenshot
+    // copy's ops need one, so the rest of the port works as it did. With no host there's no
+    // Heimdall, and with no account no Slack.
+    @Test func theNewStateComesOnlyFromATestHome() throws {
+        #expect(TestPortMessage.testHomeFields(nil).isEmpty)
+        let parts = TestHomeParts(
+            windowNumber: 4242, hasHeimdall: true, shows: .channels, channelsLoaded: true,
+            slack: .connected, cached: ["C0123456789": 15])
+        #expect(
+            TestPortMessage.answer(.object(TestPortMessage.testHomeFields(parts)))
+                == #"{"heimdall":{"channelsLoaded":true,"current":"channels"},"#
+                + #""slack":{"cached":{"C0123456789":15},"state":"connected"},"#
+                + #""windowNumber":4242}"# + "\n")
+        let bare = TestHomeParts(windowNumber: 7, hasHeimdall: false)
+        #expect(
+            TestPortMessage.answer(.object(TestPortMessage.testHomeFields(bare)))
+                == #"{"heimdall":null,"slack":null,"windowNumber":7}"# + "\n")
+        let waiting = TestHomeParts(windowNumber: 7, hasHeimdall: true, slack: .signedOut)
+        #expect(
+            TestPortMessage.answer(.object(TestPortMessage.testHomeFields(waiting)))
+                == #"{"heimdall":{"channelsLoaded":false,"current":null},"#
+                + #""slack":{"cached":{},"state":"signedOut"},"windowNumber":7}"# + "\n")
+        let module = try #require(PanelID("module:slack-demo:main"))
+        let screenshots: [TestPortRequest] = [
+            .settingsSection("modules"), .windowSize(width: 1440, height: 900),
+            .frame(module, LayoutRect(x: 0, y: 0, w: 10, h: 10)), .moduleInstall("/tmp/x"),
+            .heimdall(.allow), .heimdall(.tick(["team-chat"])), .slack(.connect),
+            .slack(.disconnect),
+        ]
+        for request in screenshots {
+            #expect(request.needsTestHome, "\(request)")
+        }
+        let others: [TestPortRequest] = [
+            .state, .quit, .releaseNotes, .open(module), .type("a"), .daily(.refresh),
+        ]
+        for request in others {
+            #expect(!request.needsTestHome, "\(request)")
+        }
+    }
+
     // A line that is not one JSON object, an unknown op, no op and a field that the form does not
     // have are no request.
     @Test func aBadLineIsNoRequest() {

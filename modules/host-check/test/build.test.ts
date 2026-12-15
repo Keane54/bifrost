@@ -16,6 +16,7 @@ const ICONS: readonly string[] = icons
 const MODULES = [
   { folder: 'dist', source: 'bifrost-module.json' },
   { folder: 'dist-demo', source: 'demo-module.json' },
+  { folder: 'dist-slack', source: 'slack-demo-module.json' },
 ]
 
 // Apart from the hash, each built manifest is the one it was made from.

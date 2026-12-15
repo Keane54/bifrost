@@ -25,9 +25,26 @@ nonisolated package struct ModuleDiscussSink: Sendable {
     }
 }
 
+// Where a SourceLink's press goes. The panel wires it straight to Heimdall, never through the
+// module, and allowed says whether a press of the target can do anything now, so a dead link is
+// drawn off. The default allows nothing, so a SourceLink outside a running module's panel is off.
+nonisolated package struct ModuleLinkSink: Sendable {
+    package var allowed: @MainActor (SourceLinkTarget) -> Bool
+    package var open: @MainActor (SourceLinkTarget) -> Void
+
+    package init(
+        allowed: @escaping @MainActor (SourceLinkTarget) -> Bool,
+        open: @escaping @MainActor (SourceLinkTarget) -> Void
+    ) {
+        self.allowed = allowed
+        self.open = open
+    }
+}
+
 extension EnvironmentValues {
     @Entry package var moduleEvents = ModuleEventSink(send: { _ in })
     @Entry package var moduleDiscuss = ModuleDiscussSink(allowed: false, discuss: { _ in })
+    @Entry package var moduleLinks = ModuleLinkSink(allowed: { _ in false }, open: { _ in })
 }
 
 // A module's panel: the Panel node's blocks in one vertical scroll view, in Bifrost's font and
@@ -108,6 +125,7 @@ package struct BlockView: View {
             case .loading: LoadingBlock(node: node)
             case .emptyState: EmptyStateBlock(node: node)
             case .discussButton: DiscussBlock(node: node)
+            case .sourceLink: SourceLinkBlock(node: node)
             }
         }
     }

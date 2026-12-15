@@ -170,11 +170,19 @@ package struct ShadowTree: Sendable {
         guard nodeCount < limits.nodes else { throw .tooManyNodes }
     }
 
+    // Every required prop is there, and of the props a block needs exactly one of, one is, so
+    // a SourceLink with neither target or both is refused, at its create and at an update that
+    // takes one away or adds the other.
     private func checkRequired(_ props: [String: WireValue], of kind: BlockKind, node: NodeID)
         throws(BatchRefusal)
     {
-        for key in schema(kind).required.sorted() where props[key] == nil {
+        let rules = schema(kind)
+        for key in rules.required.sorted() where props[key] == nil {
             throw .badProp(node, key)
+        }
+        let one = rules.exactlyOne.sorted()
+        if let first = one.first, one.filter({ props[$0] != nil }).count != 1 {
+            throw .badProp(node, first)
         }
     }
 

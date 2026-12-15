@@ -1,3 +1,4 @@
+import BifrostLayout
 import BifrostSessions
 import Foundation
 import Testing
@@ -148,8 +149,8 @@ struct ManifestTests {
         #expect(plain?.suggests == nil)
     }
 
-    // Eight entries end in an unknown id, so only the count check, which comes first, gives
-    // badPermissions for that row.
+    // A list longer than the permissions there are ends in an unknown id, so only the count
+    // check, which comes first, gives badPermissions for that row.
     @Test func eachBadPermissionsListIsRefused() {
         let emoji = String(repeating: "\u{1F600}", count: 100)
         let all = ModulePermission.allCases.map(\.rawValue)
@@ -168,7 +169,7 @@ struct ManifestTests {
             ("a reason of spaces", asks(["notify"], reason: "   ")),
             ("a reason of U+3000", asks(["notify"], reason: #"\u3000"#)),
             ("a reason of U+2800", asks(["notify"], reason: #" \u2800 "#)),
-            ("eight entries", asks(all + ["slack-read"])),
+            ("ten entries", asks(all + ["calendar-read"])),
             ("llm-jobs-auto without llm-jobs", asks(["notify", "llm-jobs-auto"])),
         ]
         for (label, list) in rows {
@@ -198,6 +199,76 @@ struct ManifestTests {
         }
         let near = manifest(["id": quoted("bifrost-notes"), "name": quoted("Bifrost notes")])
         #expect((try? parse(near).get())?.name == "Bifrost notes")
+    }
+
+    // M8: a module's name can't be one of the side bar's own names, matched as Bifrost and
+    // Heimdall are, in any case and with what draws as nothing taken out, so a module's panel
+    // button can't have exactly a built-in button's tooltip. The refusal names the side bar's
+    // own spelling, and the global buttons' Space labels count as well. A name that goes on from
+    // a side bar name with a space and then a dash reads as that button's dot tooltip, so it's
+    // refused too, with the dashes that look like a hyphen and a blank letter for the space, but
+    // a dash straight after the name, as in "Settings-sync", is fine. A hidden character is a bad
+    // name first, as it is with Bifrost and Heimdall, which keep the bad name text, and a name
+    // that only starts with a side bar name is fine.
+    @Test func aBuiltInPanelNameIsRefused() {
+        let rows: [(String, ManifestRefusal)] = [
+            ("Settings", .reservedName("Settings")),
+            ("event LOG", .reservedName("Event log")),
+            ("Re\u{200B}views", .badName),
+            ("Re\u{200C}views", .reservedName("Reviews")),
+            (" usage\u{2800}hud ", .reservedName("Usage HUD")),
+            ("NewSession", .reservedName("New session")),
+            ("reactivate ALL", .reservedName("Reactivate all")),
+            ("Heimdall", .badName),
+            ("Daily update - Not sent yet", .reservedName("Daily update")),
+            ("reviews \u{2013} a pull request waits", .reservedName("Reviews")),
+            ("PERFORMANCE \u{2014}Warning", .reservedName("Performance")),
+            ("Settings\u{200C} \u{2212} sync", .reservedName("Settings")),
+            ("Reviews \u{200C}- mine", .reservedName("Reviews")),
+            ("Settings\u{2800}- sync", .reservedName("Settings")),
+            ("Launch - pad", .reservedName("Launch")),
+            ("Event log \u{FF0D} x", .reservedName("Event log")),
+        ]
+        for (name, refusal) in rows {
+            #expect(parse(manifest(["name": quoted(name)])) == .failure(refusal), "\(name)")
+        }
+        #expect(BuiltInNames.sideBar.count == 16)
+        for name in BuiltInNames.sideBar {
+            let json = manifest(["name": quoted(name)])
+            #expect(parse(json) == .failure(.reservedName(name)), "\(name)")
+        }
+        let fine = [
+            "Settings sync", "Overviews - mine", "Reviews 2 - mine", "Settings: sync",
+            "Settings-sync", "Launch-pad", "PERFORMANCE\u{2014}Warning", "Settings\u{200C}-sync",
+            "Daily update\u{2013} notes",
+        ]
+        for name in fine {
+            #expect((try? parse(manifest(["name": quoted(name)])).get())?.name == name, "\(name)")
+        }
+    }
+
+    // A panel title under another module's name reads "Notes: Settings" on the side bar, so a
+    // title can be a side bar name.
+    @Test func aPanelTitleThatMatchesIsStillFine() throws {
+        let json = manifest([
+            "name": quoted("Notes"), "panels": #"[{"id":"main","title":"Settings"}]"#,
+        ])
+        let parsed = try parse(json).get()
+        #expect(parsed.name == "Notes")
+        #expect(parsed.panels == [ModulePanel(id: "main", title: "Settings")])
+    }
+
+    // A module that took a side bar name before the rule came in keeps running until its next
+    // update or Reload: a stored manifest gets every check but this one, so the stores keep its
+    // entry, while a new manifest with the name is refused.
+    @Test func aStoredManifestKeepsItsSideBarName() throws {
+        let json = Data(manifest(["name": quoted("Settings")]).utf8)
+        #expect(ModuleManifest.parse(json) == .failure(.reservedName("Settings")))
+        let stored = try ModuleManifest.parse(json, stored: true).get()
+        #expect(stored.name == "Settings")
+        #expect(ModuleStoreFiles.passesLoad(stored))
+        let bifrost = Data(manifest(["name": quoted("Bifrost")]).utf8)
+        #expect(ModuleManifest.parse(bifrost, stored: true) == .failure(.badName))
     }
 
     // R4: the reserved and blank checks take out every character that draws as nothing first,
@@ -287,9 +358,9 @@ struct ManifestTests {
             parse(manifest(["permissions": asks([id])]))
                 == .failure(.unknownPermission(cleaned)))
         #expect(
-            ManifestRefusal.unknownPermission("slack-read").text
+            ManifestRefusal.unknownPermission("calendar-read").text
                 == "This module asks for a permission this version of Bifrost doesn't support: "
-                + "slack-read")
+                + "calendar-read")
     }
 
     @Test func eachBadSuggestsIsRefused() {
@@ -347,6 +418,68 @@ struct ManifestTests {
         #expect(
             ManifestRefusal.unknownKey("panels[1].width").text
                 == "bifrost-module.json has a key Bifrost doesn't know: panels[1].width")
+        #expect(
+            ManifestRefusal.badHosts.text
+                == "bifrost-module.json can only list hosts on open-links, with 1 to 10 domain "
+                + "names such as example.com or *.example.com.")
+        #expect(
+            ManifestRefusal.reservedName("Event log").text
+                == "bifrost-module.json can't use the name of one of Bifrost's own panels: "
+                + "Event log")
+    }
+
+    // open-links can name 1 to 10 hosts, each once and each one LinkHost takes as written, and no
+    // other permission can name any. What it names comes back from the stores' round trip as it
+    // was, so a dev or installed module keeps its hosts across a restart.
+    @Test func hostsOnlyGoOnOpenLinks() throws {
+        func links(_ hosts: String, id: String = "open-links") -> String {
+            #"[{"id":"\#(id)","reason":"To open pages.","hosts":\#(hosts)}]"#
+        }
+        let eleven = "[" + (0..<11).map { #""h\#($0).example""# }.joined(separator: ",") + "]"
+        let ten = "[" + (0..<10).map { #""h\#($0).example""# }.joined(separator: ",") + "]"
+        let rows: [(String, String)] = [
+            ("on notify", links(#"["example.com"]"#, id: "notify")),
+            ("on slack-read", links(#"["example.com"]"#, id: "slack-read")),
+            ("an empty list", links("[]")),
+            ("eleven", links(eleven)),
+            ("not a list", links(#""example.com""#)),
+            ("null", links("null")),
+            ("a number", links("[1]")),
+            ("a repeat", links(#"["example.com","example.com"]"#)),
+            ("upper case", links(#"["Example.com"]"#)),
+            ("an IP address", links(#"["127.0.0.1"]"#)),
+            ("a local name", links(#"["printer.local"]"#)),
+            ("a wide wildcard", links(#"["*.com"]"#)),
+            ("a URL", links(#"["https://example.com"]"#)),
+            ("U+202E", links(#"["exa\u202Emple.com"]"#)),
+        ]
+        for (label, list) in rows {
+            #expect(parse(manifest(["permissions": list])) == .failure(.badHosts), "\(label)")
+        }
+        let named = try parse(manifest(["permissions": links(#"["example.com","*.example.org"]"#)]))
+            .get()
+        #expect(named.permissions.first?.hosts == ["example.com", "*.example.org"])
+        #expect(named.linkHosts == ["example.com", "*.example.org"])
+        #expect(named.tier == .permissive)
+        let most = try parse(manifest(["permissions": links(ten)])).get()
+        #expect(most.linkHosts?.count == 10)
+        for kept in [named, most] {
+            #expect(ModuleManifest.parse(try JSONEncoder().encode(kept)) == .success(kept))
+        }
+    }
+
+    // An open-links with no hosts parses with none, and every one of its links asks. slack-read
+    // names no target in the manifest, as the user picks its channels.
+    @Test func anOpenLinksWithNoHostsAsksForEveryLink() throws {
+        let list = #"[{"id":"open-links","reason":"To open pages."},"#
+            + #"{"id":"slack-read","reason":"To show messages."}]"#
+        let parsed = try parse(manifest(["permissions": list])).get()
+        #expect(parsed.permissions.map(\.hosts) == [[], []])
+        #expect(parsed.linkHosts == [])
+        #expect(PermissionNotes.links(parsed.linkHosts ?? []) == "Every link asks you first.")
+        #expect(ModuleManifest.parse(try JSONEncoder().encode(parsed)) == .success(parsed))
+        let text = String(decoding: try JSONEncoder().encode(parsed), as: UTF8.self)
+        #expect(!text.contains("hosts"))
     }
 
     // A key Bifrost doesn't know, at any level, is named by its path. Bifrost writes the path

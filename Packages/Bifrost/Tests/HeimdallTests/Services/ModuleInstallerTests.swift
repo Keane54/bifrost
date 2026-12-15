@@ -13,13 +13,14 @@ enum CodeHashField {
     case matching, missing, wrong
 }
 
-// The commit every scripted tag points at.
+// The commit every scripted tag points at, and the scripted repo's numeric id.
 let releaseCommit = String(repeating: "ab", count: 20)
+let releaseRepoID = 1_296_269
 
 // A module's two files as bytes. The code names the version, so each version has its own hashes.
 func moduleBytes(
-    _ version: String = "1.2.0", id: String = "demo", asks: [ModulePermission] = [],
-    hash: CodeHashField = .matching
+    _ version: String = "1.2.0", id: String = "demo", name: String = "Demo",
+    asks: [ModulePermission] = [], hash: CodeHashField = .matching
 ) -> (manifest: Data, code: Data) {
     let code = Data("globalThis.version = \"\(version)\";\n".utf8)
     let hashField =
@@ -31,7 +32,7 @@ func moduleBytes(
     let permissions = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
         .joined(separator: ",")
     let manifest =
-        "{" + hashField + #""framework":1,"id":"\#(id)","name":"Demo","#
+        "{" + hashField + #""framework":1,"id":"\#(id)","name":"\#(name)","#
         + #""panels":[{"id":"main","title":"Demo"}],"permissions":[\#(permissions)],"#
         + #""version":"\#(version)"}"#
     return (Data(manifest.utf8), code)
@@ -42,7 +43,8 @@ func releaseRepo() throws -> GitHubRepo {
 }
 
 // Scripts the host's latest release with the two files listed under their own digests, the
-// downloads giving served (the same bytes unless a test says otherwise) and the tag's commit.
+// downloads giving served (the same bytes unless a test says otherwise), the tag's commit and the
+// repo's id.
 func scriptRelease(
     _ host: FakeCodeHost, tag: String = "v1.2.0", files: (manifest: Data, code: Data),
     served: (manifest: Data, code: Data)? = nil, notes: String = "Fixes the due date."
@@ -61,6 +63,7 @@ func scriptRelease(
     host.answer(download: .success(served.manifest), for: 1)
     host.answer(download: .success(served.code), for: 2)
     host.answer(commit: .success(releaseCommit), for: tag)
+    host.answer(repoID: .success(releaseRepoID))
 }
 
 // Makes a module folder called name in the parent with the two files.
@@ -92,7 +95,7 @@ private func askedForACommit(_ host: FakeCodeHost) -> Bool {
 @Suite("Module installer", .testTimeLimit)
 struct ModuleInstallerTests {
     // The prepared install holds the release's exact bytes, its tag, the commit the tag points
-    // at and its notes, and the dialog hears each step as it starts.
+    // at, the repo's id and its notes, and the dialog hears each step as it starts.
     @Test func aReleaseInstallsItsTwoFiles() async throws {
         let host = FakeCodeHost()
         let bytes = moduleBytes(asks: [.notify])
@@ -107,7 +110,7 @@ struct ModuleInstallerTests {
         #expect(prepared.files.manifest.permissions.map(\.permission) == [.notify])
         #expect(prepared.source == .github(try releaseRepo()))
         #expect(prepared.tag == "v1.2.0")
-        #expect(prepared.commit == releaseCommit)
+        #expect(prepared.commit == releaseCommit && prepared.repoID == releaseRepoID)
         #expect(prepared.notes == "Fixes the due date.")
         #expect(steps.values == [.lookingForRelease, .downloading])
     }
@@ -187,7 +190,7 @@ struct ModuleInstallerTests {
         let limits = InstallLimits.standard
         #expect(
             host.calls == [
-                .latestRelease(repo),
+                .latestRelease(repo), .repoID(repo),
                 .download(assetID: 1, repo: repo, limit: limits.manifestBytes),
                 .download(assetID: 2, repo: repo, limit: limits.codeBytes),
                 .commit(tag: "v1.2.0", repo: repo),
@@ -198,7 +201,7 @@ struct ModuleInstallerTests {
     }
 
     // A folder install reads the folder itself, keeps its path as the source, and has no tag,
-    // commit or notes. Nothing reaches the code host.
+    // commit, repo id or notes. Nothing reaches the code host.
     @Test func aFolderInstallReadsTheFolder() async throws {
         let parent = try TemporaryFolder()
         defer { parent.remove() }
@@ -211,7 +214,7 @@ struct ModuleInstallerTests {
         #expect(prepared.files.manifest.id == "tasks")
         #expect(prepared.source == .folder(path: parent.appending("tasks-module")))
         #expect(prepared.tag == nil && prepared.commit == nil && prepared.notes == "")
-        #expect(host.calls == [])
+        #expect(prepared.repoID == nil && host.calls == [])
     }
 
     // Either file as a link is refused, wherever the link points.

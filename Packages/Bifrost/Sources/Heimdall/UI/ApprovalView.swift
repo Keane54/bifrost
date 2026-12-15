@@ -3,13 +3,13 @@ import BifrostSessions
 import SwiftUI
 
 // One permission as the approval lists it: Bifrost's title for it, the author's reason in quotes,
-// as that part is the module's own words, whether it's marked New, and for llm-jobs the cap and
-// model its jobs run with.
+// as that part is the module's own words, whether it's marked New, and Bifrost's own note under
+// it, if it has one (ApprovalView.note).
 struct ApprovalRow: Equatable {
     let title: String
     let reason: String
     let new: Bool
-    var terms: String? = nil
+    var note: String? = nil
 }
 
 // An approval in Heimdall's panel: the heading with the module's tier, its id and folder, an intro
@@ -99,8 +99,7 @@ struct ApprovalView: View {
 
     // Every permission the manifest asks for, in its order. A Reload, an update and a switch
     // turned back on mark the ones the user hasn't answered and put them first, while a Load and
-    // an install mark nothing, as it's all new. llm-jobs carries the cap and model the module's
-    // jobs would run with.
+    // an install mark nothing, as it's all new.
     static func rows(_ approval: ApprovalRequest) -> [ApprovalRow] {
         let marks =
             switch approval.kind {
@@ -111,9 +110,21 @@ struct ApprovalView: View {
             ApprovalRow(
                 title: asked.permission.title, reason: "\"\(asked.reason)\"",
                 new: marks && approval.new.contains(asked.permission),
-                terms: asked.permission == .jobs ? approval.jobs.map(jobTerms) : nil)
+                note: note(asked, in: approval))
         }
         return rows.filter(\.new) + rows.filter { !$0.new }
+    }
+
+    // Bifrost's own line under a permission's reason: the cap and model llm-jobs' jobs would run
+    // with, what comes after an Allow of slack-read, and which links open-links opens without
+    // asking.
+    static func note(_ asked: PermissionRequest, in approval: ApprovalRequest) -> String? {
+        switch asked.permission {
+        case .jobs: approval.jobs.map(jobTerms)
+        case .slackRead: approval.slackConnected.map(PermissionNotes.slack(connected:))
+        case .openLinks: PermissionNotes.links(asked.hosts)
+        case .notify, .readSessions, .readUsage, .readServiceStatus, .jobsAuto, .discuss: nil
+        }
     }
 
     // The permissions the panel lists, with the never list under them: all of them, except that
@@ -283,9 +294,9 @@ struct ReleaseNotesFrame: ViewModifier {
 }
 
 // A permission: its title in the strong colour, with the New mark at the right when it has one,
-// and the author's reason under it, dim, with an edge line above, then for llm-jobs the cap and
-// model in the normal colour, as that line is Bifrost's own. The reason is the module's own text,
-// so it's clipped to its frame and can't paint over the next permission.
+// and the author's reason under it, dim, with an edge line above, then Bifrost's note in the
+// normal colour, as that line is Bifrost's own. The reason is the module's own text, so it's
+// clipped to its frame and can't paint over the next permission.
 struct PermissionLine: View {
     let row: ApprovalRow
     let style: PanelStyle
@@ -303,8 +314,8 @@ struct PermissionLine: View {
                 .foregroundStyle(style.dim)
                 .fixedSize(horizontal: false, vertical: true)
                 .clipped()
-            if let terms = row.terms {
-                Text(verbatim: terms).fixedSize(horizontal: false, vertical: true)
+            if let note = row.note {
+                Text(verbatim: note).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, style.points(6))

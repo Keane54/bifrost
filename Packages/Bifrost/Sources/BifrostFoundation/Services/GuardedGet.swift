@@ -10,22 +10,25 @@ package enum RedirectRule: Sendable, Equatable {
     case within(hosts: Set<String>, hops: Int)
 }
 
-// One GET or HEAD request with the rules that every network read of Bifrost follows. Each request
-// has its own ephemeral URLSession with no cookies, no cache and no stored credentials, a time
-// limit for the whole request, and a delegate that refuses each redirect unless the caller lists
-// where one may go, so a header never goes to an address nobody chose. The read of the body stops
-// one byte over the cap, so a large answer never fills the memory. The helper logs nothing and
-// keeps no error text, because an error text can hold request data. The app uses the ephemeral
-// configuration. A test adds its stub protocol.
+// One GET, HEAD or form POST with the rules that every network call of Bifrost follows. Each
+// request has its own ephemeral URLSession with no cookies, no cache and no stored credentials, a
+// time limit for the whole request, and a delegate that refuses each redirect unless the caller
+// lists where one may go, so a header never goes to an address nobody chose. The read of the body
+// stops one byte over the cap, so a large answer never fills the memory. The helper logs nothing
+// and keeps no error text, because an error text can hold request data. The app uses the
+// ephemeral configuration. A test adds its stub protocol.
 package struct GuardedGet: Sendable {
     // The answer: the status, and the body of at most maxBytes + 1 bytes. body is nil when the
     // read of the body failed after the response came, so the status stays for the caller.
     // tooLarge is true when the answer has more than maxBytes bytes, by its declared length or by
-    // the read. A declared length over the cap gives an empty body.
+    // the read. A declared length over the cap gives an empty body. retryAfter is the answer's
+    // Retry-After, when it's a whole number of seconds from 0 to 86,400, which is how a server
+    // that's rate limiting says how long to wait.
     package struct Answer: Sendable, Equatable {
         package var status: Int
         package var body: Data?
         package var tooLarge: Bool
+        package var retryAfter: Duration? = nil
 
         package var isSuccess: Bool { (200..<300).contains(status) }
     }
@@ -70,6 +73,37 @@ package struct GuardedGet: Sendable {
 }
 
 extension GuardedGet {
+    // One POST of a form, as application/x-www-form-urlencoded with every value percent-encoded
+    // (FormText), under the same rules as a GET. A redirect is always refused, as a redirected
+    // POST could take the form, and whatever secret is in it, somewhere nobody chose.
+    package func post(
+        _ url: URL, form: [(String, String)], headers: [String: String], timeout: Duration,
+        maxBytes: Int
+    ) async -> Answer? {
+        let reader = BodyReader(maxBytes: maxBytes, redirects: .refuse)
+        let session = makeSession(timeout: timeout, delegate: reader)
+        defer { session.invalidateAndCancel() }
+        var request = Self.request(url, method: "POST", headers: headers, timeout: timeout)
+        request.setValue(
+            "application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(FormText.encode(form).utf8)
+        let task = session.dataTask(with: request)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { reader.start(task, answer: $0) }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    // A Retry-After of whole seconds from 0 to 86,400. The date form, and anything else, gives
+    // nil.
+    static func retryAfter(_ value: String?) -> Duration? {
+        guard let value, value.wholeMatch(of: /[0-9]{1,5}/) != nil, let seconds = Int(value),
+            seconds <= 86_400
+        else { return nil }
+        return .seconds(seconds)
+    }
+
     // One HEAD request with no extra header. The answer comes with the headers of the response,
     // and the body is never read. A redirect is refused, so its status is the answer.
     package func head(_ url: URL, timeout: Duration) async -> HeadAnswer {
@@ -142,6 +176,7 @@ private final class RedirectRefusal: NSObject, URLSessionTaskDelegate, Sendable 
 private final class BodyReader: NSObject, URLSessionDataDelegate, Sendable {
     private struct State {
         var status: Int?
+        var retryAfter: Duration?
         var body = Data()
         var caller: CheckedContinuation<GuardedGet.Answer?, Never>?
         // Set once the task has ended, so a caller that comes after the end still gets it.
@@ -179,11 +214,17 @@ private final class BodyReader: NSObject, URLSessionDataDelegate, Sendable {
             finish(nil)
             return completionHandler(.cancel)
         }
+        let retryAfter = GuardedGet.retryAfter(http.value(forHTTPHeaderField: "Retry-After"))
         if http.expectedContentLength > maxBytes {
-            finish(GuardedGet.Answer(status: http.statusCode, body: Data(), tooLarge: true))
+            finish(
+                GuardedGet.Answer(
+                    status: http.statusCode, body: Data(), tooLarge: true, retryAfter: retryAfter))
             return completionHandler(.cancel)
         }
-        state.withLock { $0.status = http.statusCode }
+        state.withLock { s in
+            s.status = http.statusCode
+            s.retryAfter = retryAfter
+        }
         completionHandler(.allow)
     }
 
@@ -192,7 +233,8 @@ private final class BodyReader: NSObject, URLSessionDataDelegate, Sendable {
         let full = state.withLock { s -> GuardedGet.Answer? in
             s.body.append(data.prefix(maxBytes + 1 - s.body.count))
             guard s.body.count > maxBytes, let status = s.status else { return nil }
-            return GuardedGet.Answer(status: status, body: s.body, tooLarge: true)
+            return GuardedGet.Answer(
+                status: status, body: s.body, tooLarge: true, retryAfter: s.retryAfter)
         }
         guard let full else { return }
         finish(full)
@@ -206,7 +248,9 @@ private final class BodyReader: NSObject, URLSessionDataDelegate, Sendable {
     ) {
         let answer = state.withLock { s in
             s.status.map {
-                GuardedGet.Answer(status: $0, body: error == nil ? s.body : nil, tooLarge: false)
+                GuardedGet.Answer(
+                    status: $0, body: error == nil ? s.body : nil, tooLarge: false,
+                    retryAfter: s.retryAfter)
             }
         }
         finish(answer)

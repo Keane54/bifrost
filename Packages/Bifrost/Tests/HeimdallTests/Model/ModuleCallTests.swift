@@ -57,10 +57,80 @@ struct ModuleCallTests {
                 #"{"title":"Look","cards":[{"label":"Finding","text":"Line one\n\tLine two"}]}"#,
                 .discuss(DiscussRequest(title: "Look", cards: [card]))
             ),
+            ("slack.channels", "{}", .slackChannels),
+            (
+                "slack.history", #"{"channel":"C0123ABCD"}"#,
+                .slackHistory(channel: "C0123ABCD", limit: 30)
+            ),
+            (
+                "slack.history", #"{"channel":"C0123ABCDEFG","limit":50}"#,
+                .slackHistory(channel: "C0123ABCDEFG", limit: 50)
+            ),
+            (
+                "slack.history", #"{"channel":"C0123ABCD","limit":1}"#,
+                .slackHistory(channel: "C0123ABCD", limit: 1)
+            ),
+            (
+                "slack.thread", #"{"channel":"C0123ABCD","ts":"1733740000.000100"}"#,
+                .slackThread(channel: "C0123ABCD", ts: "1733740000.000100")
+            ),
+            ("slack.user", #"{"id":"U0123ABCD"}"#, .slackUser(id: "U0123ABCD")),
+            ("slack.user", #"{"id":"W0123ABCD"}"#, .slackUser(id: "W0123ABCD")),
         ]
         for (name, json, call) in rows {
             #expect(try parse(name, json) == .success(call), "\(name) \(json)")
         }
+    }
+
+    // The Slack calls take only their own keys, and every id has to be of Slack's own form, so a
+    // direct message (D), a group message (G) or a made-up ts is bad-input before any check that
+    // the channel was chosen.
+    @Test func slackCallsParseOnlyTheirKeys() throws {
+        let rows: [(String, String)] = [
+            ("slack.channels", #"{"channel":"C0123ABCD"}"#),
+            ("slack.channels", "[]"),
+            ("slack.history", #"{"channel":"C0123ABCD","module":"b"}"#),
+            ("slack.history", #"{"channel":"C0123ABCD","limit":0}"#),
+            ("slack.history", #"{"channel":"C0123ABCD","limit":51}"#),
+            ("slack.history", #"{"channel":"C0123ABCD","limit":2.5}"#),
+            ("slack.history", #"{"channel":"C0123ABCD","limit":"10"}"#),
+            ("slack.history", #"{"channel":"C0123ABCD","limit":null}"#),
+            ("slack.history", #"{"channel":"D0123ABCD"}"#),
+            ("slack.history", #"{"channel":"G0123ABCD"}"#),
+            ("slack.history", #"{"channel":"c0123abcd"}"#),
+            ("slack.history", #"{"channel":"C0123"}"#),
+            ("slack.history", #"{"channel":"C0123ABCDEFGHI"}"#),
+            ("slack.history", #"{"channel":"C0123ABCD\u200b"}"#),
+            ("slack.history", #"{"channel":5}"#),
+            ("slack.history", "{}"),
+            ("slack.thread", #"{"channel":"C0123ABCD"}"#),
+            ("slack.thread", #"{"channel":"C0123ABCD","ts":"1733740000.0001"}"#),
+            ("slack.thread", #"{"channel":"C0123ABCD","ts":"1733740000"}"#),
+            ("slack.thread", #"{"channel":"C0123ABCD","ts":1733740000.000100}"#),
+            ("slack.thread", #"{"channel":"D0123ABCD","ts":"1733740000.000100"}"#),
+            ("slack.thread", #"{"channel":"C0123ABCD","ts":"1733740000.000100","x":1}"#),
+            ("slack.user", #"{"id":"C0123ABCD"}"#),
+            ("slack.user", #"{"id":"U0123"}"#),
+            ("slack.user", #"{"id":"U0123ABCD","name":"user-a"}"#),
+            ("slack.user", "{}"),
+        ]
+        for (name, json) in rows {
+            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json)")
+        }
+    }
+
+    // Every Slack call needs slack-read, and only the two that read a channel name one.
+    @Test func slackCallsNeedSlackRead() throws {
+        for name in ["slack.channels", "slack.history", "slack.thread", "slack.user"] {
+            #expect(ModuleCall.permission(forName: name) == .some(.slackRead), "\(name)")
+        }
+        let channel = "C0123ABCD"
+        let ts = "1733740000.000100"
+        #expect(ModuleCall.slackHistory(channel: channel, limit: 30).channel == channel)
+        #expect(ModuleCall.slackThread(channel: channel, ts: ts).channel == channel)
+        #expect(ModuleCall.slackChannels.channel == nil)
+        #expect(ModuleCall.slackUser(id: "U0123ABCD").channel == nil)
+        #expect(ModuleCall.sessionsList.channel == nil)
     }
 
     // A key Bifrost doesn't know is refused rather than skipped, and so are args that aren't an
@@ -209,7 +279,9 @@ struct ModuleCallTests {
             ("storage.get", nil), ("storage.set", nil), ("notify", .notify),
             ("sessions.list", .readSessions), ("usage.get", .readUsage),
             ("serviceStatus.get", .readServiceStatus), ("llm.job", .jobs),
-            ("discuss.request", .discuss),
+            ("discuss.request", .discuss), ("slack.channels", .slackRead),
+            ("slack.history", .slackRead), ("slack.thread", .slackRead),
+            ("slack.user", .slackRead),
         ]
         #expect(ModuleCall.Name.allCases.map(\.rawValue) == rows.map { $0.0 })
         for (name, permission) in rows {

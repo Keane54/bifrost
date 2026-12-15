@@ -10,10 +10,11 @@
 // was.
 import { blocks, icons, maxWireID, moduleLimits } from '../blocks/schema.ts'
 import type { BlockRule, BlockType, PropRule } from '../blocks/schema.ts'
+import { isHostName } from '../build/manifest.ts'
 import type { Json } from '../client/calls.ts'
 import { limits } from '../client/calls.ts'
 import { isHidden } from '../text.ts'
-import { discussCards } from './call-args.ts'
+import { discussCards, slackIDs } from './call-args.ts'
 import { isWellFormed } from './host.ts'
 
 type Props = Record<string, Json>
@@ -412,9 +413,17 @@ function checkKnown(type: BlockType, key: string, where: string): PropRule {
   return fail(`${where} has a prop Heimdall doesn't know, ${shown(key)}, as ${takes}`)
 }
 
+// Every required prop is there, and of the props a block needs exactly one of, one is, so a
+// SourceLink with neither target or both is refused, at its create and at an update that takes one
+// away or adds the other.
 function checkRequired(type: BlockType, props: Props, where: string) {
-  for (const key of [...rules[type]!.required].sort()) {
+  const rule = rules[type]!
+  for (const key of [...rule.required].sort()) {
     if (!Object.hasOwn(props, key)) fail(`${where}: ${key} is required`)
+  }
+  const one = [...(rule.exactlyOne ?? [])].sort()
+  if (one.length > 0 && one.filter(key => Object.hasOwn(props, key)).length !== 1) {
+    fail(`${where} needs ${one.join(' or ')}, not both.`)
   }
 }
 
@@ -466,6 +475,66 @@ function checkProp(type: BlockType, key: string, value: Json, where: string) {
     case 'cards':
       checkCards(value, key, where)
       return
+    case 'link':
+      if (typeof value !== 'string') fail(`${prop} ${shown(value)} isn't text`)
+      checkLength(value, 0, linkUnits, prop)
+      checkCharacters(value, false, prop)
+      if (webLink(value) === null) {
+        fail(
+          `${prop} ${shown(value)} must be an https URL to a public host, with no login ` +
+            'details or custom port.',
+        )
+      }
+      return
+    case 'slackRef':
+      checkSlackRef(value, prop)
+      return
+  }
+}
+
+// The longest a web link can be, in UTF-16 units (LinkRule.maxUnits).
+export const linkUnits = 2_048
+
+const scheme = 'https://'
+// ASCII letters and digits, - . _ ~, the delimiters : / ? # @ ! $ & ' ( ) * + , ; = and the % of
+// an escape. Square brackets only belong round an IP address, which a link can't have.
+const urlCharacters = /^[A-Za-z0-9\-._~:/?#@!$&'()*+,;=%]+$/
+
+// The text when it's a web link Heimdall can open (LinkRule.web), or null: an https URL of up to
+// linkUnits, written only in the characters a URL can hold as it is, so nothing hidden, no space
+// and no backslash, which browsers read as a slash. It has no user or password, no port but a
+// literal 443, and a host isHostName takes. Every % starts an escape of two hex digits and a
+// fragment holds no second #, as Foundation's parse refuses anything else, and Heimdall needs its
+// parse to agree with the text.
+export function webLink(text: string): string | null {
+  if (text.length > linkUnits || !urlCharacters.test(text) || !text.startsWith(scheme)) return null
+  const authority = /^[^/?#]*/.exec(text.slice(scheme.length))?.[0] ?? ''
+  if (authority.includes('@')) return null
+  const colon = authority.indexOf(':')
+  if (colon >= 0 && authority.slice(colon + 1) !== '443') return null
+  if (!isHostName(colon >= 0 ? authority.slice(0, colon) : authority)) return null
+  if (/%(?![0-9A-Fa-f]{2})/.test(text)) return null
+  const hash = text.indexOf('#')
+  return hash >= 0 && text.includes('#', hash + 1) ? null : text
+}
+
+// A Slack message: an object of exactly channel and ts, and thread for a reply, each one of
+// Slack's ids, where a null thread counts as none (SourceLinkTarget.slackRef). A hidden character
+// in any of its strings refuses the node first, as it would in any other prop.
+function checkSlackRef(value: Json, prop: string) {
+  if (isObject(value)) {
+    for (const [field, text] of Object.entries(value)) {
+      if (typeof text === 'string') checkCharacters(text, false, `${prop}.${field}`)
+    }
+  }
+  const fields: Props = isObject(value) ? value : {}
+  const { channel, ts, thread = null } = fields
+  const known = Object.keys(fields).every(key => ['channel', 'ts', 'thread'].includes(key))
+  const ids = slackIDs.isChannel(channel) && slackIDs.isTimestamp(ts)
+  if (!isObject(value) || !known || !ids || !(thread === null || slackIDs.isTimestamp(thread))) {
+    fail(
+      `${prop} ${shown(value)} must be {channel, ts} with Slack ids, plus thread for a reply.`,
+    )
   }
 }
 

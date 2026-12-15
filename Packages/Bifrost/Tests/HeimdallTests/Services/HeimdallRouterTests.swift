@@ -35,6 +35,9 @@ private final class FakeServices: ModuleServices {
         var jobAnswer: Result<WireValue, CallRefusal> = .success(done)
         var discussAnswer: Result<Void, CallRefusal> = .success(())
         var secrets: [String] = []
+        // The Slack channels the user chose, and what every Slack call answers.
+        var chosen: Set<String> = []
+        var slackAnswer: Result<WireValue, CallRefusal> = .success(.array([]))
     }
 
     private let state = Mutex(State())
@@ -99,6 +102,30 @@ private final class FakeServices: ModuleServices {
         record("discuss \(request.title)") { $0.discussAnswer }
     }
 
+    func hasChannel(_ id: String) async -> Bool {
+        record("hasChannel \(id)") { $0.chosen.contains(id) }
+    }
+
+    @MainActor func slackChannels() async -> Result<WireValue, CallRefusal> {
+        record("slackChannels") { $0.slackAnswer }
+    }
+
+    @MainActor func slackHistory(_ channel: String, limit: Int) async
+        -> Result<WireValue, CallRefusal>
+    {
+        record("slackHistory \(channel) \(limit)") { $0.slackAnswer }
+    }
+
+    @MainActor func slackThread(_ channel: String, ts: String) async
+        -> Result<WireValue, CallRefusal>
+    {
+        record("slackThread \(channel) \(ts)") { $0.slackAnswer }
+    }
+
+    @MainActor func slackUser(_ id: String) async -> Result<WireValue, CallRefusal> {
+        record("slackUser \(id)") { $0.slackAnswer }
+    }
+
     func secrets() async -> [String] { record("secrets") { $0.secrets } }
 }
 
@@ -130,6 +157,9 @@ private let getArgs: [String: WireValue] = ["key": .string("k")]
 private let notifyArgs: [String: WireValue] = ["title": .string("Hello")]
 private let jobArgs: [String: WireValue] = ["prompt": .string("Sum up")]
 private let discussArgs: [String: WireValue] = ["title": .string("Look")]
+private let channelID = "C0123ABCD"
+private let otherID = "C0123WXYZ"
+private let stamp = "1733740000.000100"
 
 @Suite("Heimdall router")
 struct HeimdallRouterTests {
@@ -337,6 +367,106 @@ struct HeimdallRouterTests {
             let checks = after == "isOn" ? ["isOn"] : ["isOn", after]
             #expect(rig.services.events == checks, "\(name) cancelled")
         }
+    }
+
+    // MARK: Slack
+
+    // A channel the user didn't choose is refused straight after the parse, before the reader
+    // is asked anything, and a direct message's id never gets as far as the check. A module
+    // without slack-read isn't asked about its channels at all.
+    @Test func aChannelThatWasntChosenIsRefused() async {
+        let rig = Rig()
+        rig.services.change { $0.chosen = [channelID] }
+        let history: [String: WireValue] = ["channel": .string(otherID)]
+        let thread: [String: WireValue] = ["channel": .string(otherID), "ts": .string(stamp)]
+        #expect(await rig.call("slack.history", history) == refused(.channelNotChosen))
+        #expect(await rig.call("slack.thread", thread) == refused(.channelNotChosen))
+        #expect(
+            rig.services.events == [
+                "isOn", "has slack-read", "hasChannel \(otherID)", "isOn", "has slack-read",
+                "hasChannel \(otherID)",
+            ])
+
+        let direct = Rig()
+        #expect(
+            await direct.call("slack.history", ["channel": .string("D0123ABCD")])
+                == refused(.badInput))
+        #expect(direct.services.events == ["isOn", "has slack-read"])
+
+        let quiet = Rig()
+        quiet.services.change { $0.allowed.remove(.slackRead) }
+        #expect(
+            await quiet.call("slack.history", ["channel": .string(channelID)])
+                == refused(.notAllowed))
+        #expect(quiet.services.events == ["isOn", "has slack-read"])
+    }
+
+    // Each Slack call with good args reaches its own service, and only the two that read a
+    // channel ask whether it was chosen.
+    @Test func eachSlackCallReachesItsService() async {
+        let rig = Rig()
+        let answer = WireValue.object(["id": .string("U0123ABCD"), "name": .string("user-a")])
+        rig.services.change {
+            $0.chosen = [channelID]
+            $0.slackAnswer = .success(answer)
+        }
+        let calls: [(String, [String: WireValue], [String])] = [
+            ("slack.channels", [:], ["slackChannels"]),
+            (
+                "slack.history", ["channel": .string(channelID)],
+                ["hasChannel \(channelID)", "slackHistory \(channelID) 30"]
+            ),
+            (
+                "slack.history", ["channel": .string(channelID), "limit": .number(5)],
+                ["hasChannel \(channelID)", "slackHistory \(channelID) 5"]
+            ),
+            (
+                "slack.thread", ["channel": .string(channelID), "ts": .string(stamp)],
+                ["hasChannel \(channelID)", "slackThread \(channelID) \(stamp)"]
+            ),
+            ("slack.user", ["id": .string("U0123ABCD")], ["slackUser U0123ABCD"]),
+        ]
+        for (name, args, events) in calls {
+            rig.services.change { $0.events = [] }
+            #expect(await rig.call(name, args) == .value(answer), "\(name)")
+            let between = rig.services.events.filter { $0 != "isOn" && !$0.hasPrefix("has ") }
+            #expect(between == events + ["secrets"], "\(name)")
+        }
+        rig.services.change { $0.slackAnswer = .failure(.slackNotConnected) }
+        #expect(await rig.call("slack.channels") == refused(.slackNotConnected))
+    }
+
+    // Slack's text is untrusted, so a page goes through the secret filter like Bifrost's own
+    // data: a token of a known form and the account's own access token both reach the module
+    // masked.
+    @Test func slackTextPassesTheFilter() async {
+        let rig = Rig()
+        let access = SlackFixtures.access[0]
+        let messages = [
+            SlackMessage(
+                ts: "1733740060.000100", user: "U0123ABCD", text: "use \(token) for it",
+                threadTs: nil, replies: 0, edited: false),
+            SlackMessage(
+                ts: "1733740000.000100", user: "U0123ABCD", text: "mine is \(access), shh",
+                threadTs: nil, replies: 0, edited: false),
+        ]
+        let page = SlackPage(messages: messages, fetchedAt: 1_733_740_100_000, pending: false)
+        rig.services.change {
+            $0.chosen = [channelID]
+            $0.secrets = [access]
+            $0.slackAnswer = .success(page.wire)
+        }
+        let masked = SlackPage(
+            messages: [
+                SlackMessage(
+                    ts: "1733740060.000100", user: "U0123ABCD", text: "use *** for it",
+                    threadTs: nil, replies: 0, edited: false),
+                SlackMessage(
+                    ts: "1733740000.000100", user: "U0123ABCD", text: "mine is ***, shh",
+                    threadTs: nil, replies: 0, edited: false),
+            ], fetchedAt: 1_733_740_100_000, pending: false)
+        let answer = await rig.call("slack.history", ["channel": .string(channelID)])
+        #expect(answer == .value(masked.wire))
     }
 
     // 200 rows with long names, folders and branches would be far over the host's line cap, so

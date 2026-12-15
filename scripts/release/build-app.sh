@@ -23,7 +23,11 @@
 # A runner cannot answer, so in CI (GitHub sets CI=true) the build skips that check, as
 # scripts/check.sh does.
 #
-# The app goes to .build/xcode/Build/Products/Release/Bifrost.app, as in scripts/check.sh.
+# The app goes to .build/xcode/Build/Products/Release/Bifrost.app, as in scripts/check.sh. Then the
+# script builds the module host, which runs a module's JavaScript in its own sandboxed process, and
+# add-host.sh puts it into the app's Contents/Helpers, where the app looks for it (ModuleHostPath).
+# The host gets the same release build as the module host check does
+# (scripts/module-host-check/build.sh), and the sign job signs it with the rest of the app.
 set -u
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 . "$here/lib.sh"
@@ -60,4 +64,12 @@ for key in CFBundleShortVersionString CFBundleVersion; do
     value=$(plutil -extract "$key" raw -o - "$plist" 2>/dev/null) || value=""
     [ "$value" = "$version" ] || fail "$key of the app is \"$value\", not $version."
 done
-echo "Built $app with version $version."
+
+echo "build the module host"
+swift build -c release --product bifrost-module-host --package-path Packages/Bifrost \
+    --scratch-path .build/pkg-release -Xswiftc -warnings-as-errors ||
+    fail "The module host build failed."
+bin=$(swift build -c release --package-path Packages/Bifrost --scratch-path .build/pkg-release \
+    --show-bin-path) || fail "SwiftPM gave no build folder for the module host."
+"$here/add-host.sh" "$app" "$bin/bifrost-module-host" || exit 1
+echo "Built $app with version $version and its module host."

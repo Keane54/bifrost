@@ -13,12 +13,13 @@ dist/
 .release-version
 .release-notes.md
 
-# What the module workspace builds: each published package's lib/ from pnpm build, and the demo
-# module's folder from the host check's build.ts. The lines above already cover the workspace's
-# node_modules/ and the test module's dist/.
+# What the module workspace builds: each published package's lib/ from pnpm build, and the two
+# demo modules' folders from the host check's build.ts. The lines above already cover the
+# workspace's node_modules/ and the test module's dist/.
 modules/framework/lib/
 modules/create-module/lib/
 modules/host-check/dist-demo/
+modules/host-check/dist-slack/
 *.tsbuildinfo
 
 # The design, the plans and the phase records stay on the machine that writes them.

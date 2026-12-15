@@ -18,7 +18,7 @@ import type { BlockType } from '../blocks/schema.ts'
 import type { Json } from '../client/calls.ts'
 import type { SignalName } from '../client/signals.ts'
 import type { Op } from '../renderer/tree.ts'
-import { parseCall } from './call-args.ts'
+import { channelOf, parseCall } from './call-args.ts'
 import { BatchChecker } from './check-batch.ts'
 import { checkCall, isWellFormed, prelude } from './host.ts'
 import { replay } from './replay.ts'
@@ -47,6 +47,12 @@ export interface RunOptions {
   // What __bifrostEnvironment holds, en-GB and UTC when left out.
   locale?: string
   timeZone?: string
+  // The Slack channels the user chose for the module, by their ids. A Slack call for any other is
+  // turned down with channel-not-chosen before the answer hears it, as Bifrost does, and the
+  // sample answers list only these. Left out, the sample answers take the channels their
+  // sample's slack.channels lists, as Bifrost's sample mode does, and an answer of the test's own
+  // hears every channel.
+  slackChannels?: readonly string[]
 }
 
 export interface ModuleRun {
@@ -117,7 +123,8 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     logs.push(text)
     activity += 1
   }
-  const context: AnswerContext = { log }
+  const chosen = options.slackChannels === undefined ? undefined : [...options.slackChannels]
+  const context: AnswerContext = chosen === undefined ? { log } : { log, slackChannels: chosen }
 
   // Whatever the module throws back into the host is logged, as the host's exception handler does.
   const deliver = (run: () => void) => {
@@ -168,14 +175,15 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   // A result never comes back before the call has returned, as it has two processes to cross in
   // Bifrost. A call Bifrost's router would turn down is turned down before the answer sees it, in
   // the router's order: a name it doesn't know, then a permission the manifest doesn't ask for,
-  // then args in the wrong shape. An answer that throws without a code turns the call down as
-  // call-failed, with what it threw as the message, and one that can't be sent as JSON is
-  // bad-answer.
+  // then args in the wrong shape, then a Slack channel the run doesn't name as chosen. An answer
+  // that throws without a code turns the call down as call-failed, with what it threw as the
+  // message, and one that can't be sent as JSON is bad-answer.
   const answerCall = async (id: number, name: string, args: Json) => {
     await new Promise(resolve => setImmediate(resolve))
     let outcome: object
     const parsed = parseCall(name, args)
     const needs = permissionFor(name)
+    const channel = typeof parsed === 'string' ? null : channelOf(parsed)
     const refused =
       parsed === 'unknown-call'
         ? 'unknown-call'
@@ -183,7 +191,9 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
           ? 'not-allowed'
           : parsed === 'bad-input'
             ? 'bad-input'
-            : null
+            : channel !== null && chosen !== undefined && !chosen.includes(channel)
+              ? 'channel-not-chosen'
+              : null
     if (refused !== null) {
       outcome = { error: { code: refused, message: refusalTexts[refused] } }
     } else {

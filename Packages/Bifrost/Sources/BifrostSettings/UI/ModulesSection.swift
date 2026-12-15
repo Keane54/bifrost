@@ -1,21 +1,23 @@
-// Settings > Modules (docs/behaviour/settings.md, "Settings > Modules"): the installed modules
-// (InstalledModulesSection), which show whether Developer mode is on or off, then the Developer
-// mode check box, and while it's on, Load from folder… and the list of modules loaded from a
-// folder, each with its tier, Open, Reload and Remove. Each dev row has an arrow that opens it,
-// with its Use sample data switch and, for a module that asks for them, a switch for each
-// permission and the model, daily cap and day's count of its module jobs. Only a build with the
-// module host has any of this, so a Bifrost Dev build made without the host shows how to build
-// it, any other build keeps the later text, and the search doesn't look at the section. The
-// module system lives in Heimdall, and the shell maps its hub to the links below, so Settings
-// knows nothing of it.
+// Settings > Modules (docs/behaviour/settings.md, "Settings > Modules"): the Slack group
+// (SlackGroup), then the installed modules (InstalledModulesSection), which both show whatever
+// the Developer mode setting is, then the Developer mode check box, and while it's on, Load from
+// folder… and the list of modules loaded from a folder, each with its tier, Open, Reload and
+// Remove. Each dev row has an arrow that opens it, with its Use sample data switch and, for a
+// module that asks for them, a switch for each permission and the model, daily cap and day's
+// count of its module jobs. Only a build with the module host has any of this, so a Bifrost Dev
+// build made without the host shows how to build it, a Release app whose bundled host is missing
+// says so, links that give no reason keep the later text, and the search doesn't look at the
+// section. The module system and Slack's account live in Heimdall, and the shell maps them to the
+// links below, so Settings knows nothing of either.
 import BifrostFoundation
 import BifrostLook
 import BifrostSessions
 import SwiftUI
 
 // A permission the module asks for, as its open row shows it: Bifrost's title for it, the
-// author's reason as the manifest gives it, whether it's granted now, and whether its switch can
-// change, which it can't while the permission it needs is off.
+// author's reason as the manifest gives it, whether it's granted now, whether its switch can
+// change, which it can't while the permission it needs is off, and what it reaches, with a
+// button to change that.
 package struct ModulePermissionRow: Equatable, Sendable {
     // The permission's id in the manifest, which setPermission gets back.
     package var id: String
@@ -23,13 +25,23 @@ package struct ModulePermissionRow: Equatable, Sendable {
     package var reason: String
     package var on: Bool
     package var enabled: Bool
+    // Bifrost's own line under the reason, such as the channels slack-read reads, or nil.
+    package var detail: String?
+    // The label of the button under it, whose press calls chooseChannels, as Choose channels… is
+    // the only one so far, or nil for no button.
+    package var action: String?
 
-    package init(id: String, title: String, reason: String, on: Bool, enabled: Bool = true) {
+    package init(
+        id: String, title: String, reason: String, on: Bool, enabled: Bool = true,
+        detail: String? = nil, action: String? = nil
+    ) {
         self.id = id
         self.title = title
         self.reason = reason
         self.on = on
         self.enabled = enabled
+        self.detail = detail
+        self.action = action
     }
 }
 
@@ -89,14 +101,15 @@ package enum ModuleLoad: Equatable, Sendable {
 }
 
 // What the section needs from the module system. The shell gives them (SettingsLinks.modules),
-// and none, the default, is a build with no module host.
+// and none, the default, is a build with no module host that doesn't say why.
 @MainActor
 package struct ModulesLinks {
     // True when the build has the module host.
     package var available: @MainActor () -> Bool
-    // True in a Bifrost Dev build that was made without the module host, so the section says how
-    // to build it rather than that modules come later.
-    package var hostMissing: @MainActor () -> Bool
+    // What the section says in place of its rows when the build has no host it can run: how to
+    // build it in a Bifrost Dev build made without it, or that a Release app's bundled host is
+    // missing. Nil keeps the later text.
+    package var hostProblem: @MainActor () -> String?
     // The loaded modules, in the order they were loaded. It reads observed values.
     package var rows: @MainActor () -> [DevModuleRow]
     // Asks for a folder and loads the module in it.
@@ -137,10 +150,15 @@ package struct ModulesLinks {
     package var checkForUpdates: @MainActor () async -> Void
     // Turns a dev module's sample data on or off.
     package var setSampleData: @MainActor (String, Bool) -> Void
+    // Opens Heimdall's channel picker for the module, from Choose channels… on its slack-read
+    // row.
+    package var chooseChannels: @MainActor (String) -> Void
+    // Slack's connection, for the group at the top of the section.
+    package var slack: SlackLinks
 
     package init(
         available: @escaping @MainActor () -> Bool = { false },
-        hostMissing: @escaping @MainActor () -> Bool = { false },
+        hostProblem: @escaping @MainActor () -> String? = { nil },
         rows: @escaping @MainActor () -> [DevModuleRow] = { [] },
         load: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
         open: @escaping @MainActor (String) -> Void = { _ in },
@@ -156,10 +174,12 @@ package struct ModulesLinks {
         update: @escaping @MainActor (String) async -> String? = { _ in nil },
         goBack: @escaping @MainActor (String) async -> String? = { _ in nil },
         checkForUpdates: @escaping @MainActor () async -> Void = {},
-        setSampleData: @escaping @MainActor (String, Bool) -> Void = { _, _ in }
+        setSampleData: @escaping @MainActor (String, Bool) -> Void = { _, _ in },
+        chooseChannels: @escaping @MainActor (String) -> Void = { _ in },
+        slack: SlackLinks = .none
     ) {
         self.available = available
-        self.hostMissing = hostMissing
+        self.hostProblem = hostProblem
         self.rows = rows
         self.load = load
         self.open = open
@@ -176,6 +196,8 @@ package struct ModulesLinks {
         self.goBack = goBack
         self.checkForUpdates = checkForUpdates
         self.setSampleData = setSampleData
+        self.chooseChannels = chooseChannels
+        self.slack = slack
     }
 
     package static let none = ModulesLinks()
@@ -210,6 +232,14 @@ package final class ModulesSectionState {
     // The update problem each installed row's close button hid, by id. It stays hidden until the
     // row's update state changes, as the next check does.
     package var closed: [String: UpdateRow] = [:]
+    // True while the Slack group's Use your own Slack app is open.
+    package var ownAppOpen = false
+    // The client ID the user typed, or nil while the field shows the one in use.
+    package var ownClientIDDraft: String?
+    // Why the last Use this app was refused, until the field changes or an app is in use.
+    package var ownAppRefusal: String?
+    // True from a press of Use this app or Use Bifrost's app until the change has ended.
+    package var changingApp = false
 
     package init() {}
 }
@@ -282,6 +312,33 @@ package struct ModulesSection: View {
         state.closed[id] = nil
     }
 
+    // Use this app: the user's own Slack app with the client ID in the field, trimmed as every
+    // Settings field is. A refusal stays under the field until it changes, and once the app is
+    // in use the field shows its ID again. A change that didn't go through, as when the keychain
+    // stopped the Disconnect, keeps what the user typed, so they can try again. Bifrost's own
+    // client ID is Bifrost's app, so it goes as Use Bifrost's app does. One change at a time, as
+    // each can wait on Slack.
+    package func useOwnApp() async {
+        guard !state.changingApp else { return }
+        let text = (state.ownClientIDDraft ?? links.slack.ownClientID() ?? "").trimmed()
+        if links.slack.isBifrostsApp(text) { return await useBifrostsApp() }
+        state.changingApp = true
+        defer { state.changingApp = false }
+        let refusal = await links.slack.setOwnClientID(text)
+        state.ownAppRefusal = refusal
+        if refusal == nil, links.slack.ownClientID() == text { state.ownClientIDDraft = nil }
+    }
+
+    // Use Bifrost's app: back to Bifrost's shared app, which empties the field once it's in use.
+    package func useBifrostsApp() async {
+        guard !state.changingApp else { return }
+        state.changingApp = true
+        defer { state.changingApp = false }
+        _ = await links.slack.setOwnClientID(nil)
+        state.ownAppRefusal = nil
+        if links.slack.ownClientID() == nil { state.ownClientIDDraft = nil }
+    }
+
     // The arrow opens a module's row, or closes it again.
     package func toggle(_ id: String) {
         if !state.openRows.insert(id).inserted { state.openRows.remove(id) }
@@ -304,10 +361,15 @@ package struct ModulesSection: View {
         links.setSampleData(module, on)
     }
 
+    package func chooseChannels(_ module: String) {
+        links.chooseChannels(module)
+    }
+
     // MARK: - The view
 
     package var body: some View {
         if available {
+            SlackGroup(section: self, style: PanelStyle(model))
             InstalledModulesSection(section: self, style: PanelStyle(model))
             CheckRow(
                 model: model, row: .modules(.developerMode),
@@ -317,9 +379,9 @@ package struct ModulesSection: View {
                 if developerMode { detail(PanelStyle(model)) }
             }
             .task { await links.checkFolders() }
-        } else if links.hostMissing() {
+        } else if let problem = links.hostProblem() {
             let style = PanelStyle(model)
-            Text(ModulesRows.noHostHint)
+            Text(problem)
                 .foregroundStyle(style.dim)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, style.points(12))
@@ -538,9 +600,9 @@ struct ModuleInfo: View {
 }
 
 // What an open row shows: whatever the row puts first, which is a dev module's Use sample data
-// switch, then the Permissions group with a switch for each, then the Module jobs group with the
-// day's count on its heading, the model and the daily cap, which only shows for a module that
-// asks for module jobs.
+// switch, then the Permissions group with a switch for each, with what it reaches and Choose
+// channels… where it has them, then the Module jobs group with the day's count on its heading,
+// the model and the daily cap, which only shows for a module that asks for module jobs.
 struct ModuleDetails<Top: View>: View {
     let section: ModulesSection
     let id: String
@@ -556,9 +618,10 @@ struct ModuleDetails<Top: View>: View {
             if !permissions.isEmpty {
                 GroupHeading(text: ModulesRows.permissionsHeading, style: style)
                 ForEach(permissions, id: \.id) { permission in
-                    PermissionSwitch(permission: permission, style: style) { on in
-                        section.setPermission(id, permission.id, on)
-                    }
+                    PermissionSwitch(
+                        permission: permission, style: style,
+                        set: { on in section.setPermission(id, permission.id, on) },
+                        act: { section.chooseChannels(id) })
                 }
             }
             if let jobs {
@@ -675,13 +738,15 @@ private struct DetailLine<Control: View>: View {
 }
 
 // A permission's switch, with the author's reason under it in quotes, dim, as that part is the
-// module's own words. The box shows what's granted now and a change saves at once, like every
-// other check box in Settings, unless the row says it can't change. The reason is clipped to its
-// frame, so combining marks can't paint over the next permission.
+// module's own words, then the row's detail and its button. The box shows what's granted now and
+// a change saves at once, like every other check box in Settings, unless the row says it can't
+// change. The reason and the detail are clipped to their frames, so combining marks can't paint
+// over the next permission.
 struct PermissionSwitch: View {
     let permission: ModulePermissionRow
     let style: PanelStyle
     let set: @MainActor (Bool) -> Void
+    var act: @MainActor () -> Void = {}
 
     var body: some View {
         let (on, enabled) = (permission.on, permission.enabled)
@@ -703,6 +768,19 @@ struct PermissionSwitch: View {
                 .clipped()
                 .padding(.horizontal, style.points(12))
                 .padding(.bottom, style.points(4))
+            if let detail = permission.detail {
+                Text(verbatim: detail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .clipped()
+                    .padding(.horizontal, style.points(12))
+                    .padding(.bottom, style.points(4))
+            }
+            if let action = permission.action {
+                Button(action) { act() }
+                    .buttonStyle(DialogButtonStyle(style: style))
+                    .padding(.horizontal, style.points(12))
+                    .padding(.bottom, style.points(6))
+            }
         }
     }
 }

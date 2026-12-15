@@ -349,6 +349,54 @@ struct HeimdallPanelTests {
         #expect(await ended(asked) == false)
     }
 
+    // slack-read says what comes after the Allow, which depends on whether Slack's connected,
+    // and open-links which links open straight away, each in Bifrost's own line under the
+    // author's reason. A module that asks for either is Permissive.
+    @Test func theSlackAndLinkNotesShowUnderTheirPermissions() async throws {
+        func reader(connected: Bool, hosts: [String]) -> ApprovalRequest {
+            ApprovalRequest(
+                module: "finder", name: "Finder", source: "/Users/test/code/finder",
+                tier: .permissive,
+                permissions: [
+                    PermissionRequest(
+                        permission: .slackRead, reason: "Shows the newest messages."),
+                    PermissionRequest(
+                        permission: .openLinks, reason: "Opens the pages a message links to.",
+                        hosts: hosts),
+                ], new: [.slackRead, .openLinks], kind: .load, slackConnected: connected)
+        }
+        let connected = reader(connected: true, hosts: ["example.com", "*.example.org"])
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(
+            ApprovalDetails(approval: connected, source: "~/code/finder", style: panelStyle()))
+        await shown.render { shown.element("Allow Finder?") != nil }
+        #expect(shown.element("Permissive") != nil)
+        #expect(shown.element(ModulePermission.slackRead.title) != nil)
+        #expect(shown.element("\"Shows the newest messages.\"") != nil)
+        #expect(shown.element("You'll choose the channels next.") != nil)
+        #expect(
+            shown.element(
+                "Links to example.com and *.example.org open straight away, and any other link "
+                    + "asks you first. *.example.org includes any subdomain of example.org. "
+                    + PermissionNotes.bestEffort)
+                != nil)
+        #expect(shown.element(PermissionNotes.connectFirst) == nil)
+
+        let notConnected = reader(connected: false, hosts: [])
+        let other = ShownBlocks([])
+        defer { other.close() }
+        other.show(
+            ApprovalDetails(approval: notConnected, source: "~/code/finder", style: panelStyle()))
+        await other.render { other.element("Allow Finder?") != nil }
+        #expect(
+            other.element("Connect Slack in Settings > Modules, then choose the channels.") != nil)
+        #expect(other.element("Every link asks you first.") != nil)
+        #expect(other.element(PermissionNotes.chooseNext) == nil)
+        // The Standard ones carry none, apart from llm-jobs when the approval has its terms.
+        #expect(ApprovalView.rows(ideas()).allSatisfy { $0.note == nil })
+    }
+
     // An install asking for no permissions still goes on the desk, so the user sees the name,
     // version and source before anything of it runs, and says it asks for none, with no
     // permission list and no never list.
@@ -965,5 +1013,108 @@ struct HeimdallPanelTests {
         gate.open()
         await ended(start)
         #expect(rig.specs.map(\.cwd) == ["/Users/test/work"])
+    }
+
+    // MARK: Links
+
+    // The confirm shows the module's name, the whole URL as one text that wraps rather than
+    // being cut, however long, and the host it goes to under it, with the module's id and where
+    // it came from under the heading.
+    @Test func theConfirmShowsTheWholeURL() async throws {
+        let rig = PanelRig()
+        defer { rig.end() }
+        let path = (0..<60).map { "part\($0)" }.joined(separator: "/")
+        let long = try #require(LinkRule.web("https://docs.example.org/\(path)?q=1#top"))
+        let ask = LinkAsk(
+            module: "ideas", moduleName: "Ideas", source: "/Users/test/code/ideas-module/dist",
+            url: long)
+        #expect(rig.desk.confirmLink(ask) { _ in })
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(
+            LinkConfirmDetails(
+                ask: ask, source: rig.panels.shown(folder: ask.source), style: panelStyle()))
+        await shown.render { shown.element("Open this link?") != nil }
+        #expect(shown.element("ideas \u{00B7} ~/code/ideas-module/dist") != nil)
+        #expect(shown.element("Ideas wants to open this link in your browser.") != nil)
+        #expect(shown.element(long.absoluteString) != nil)
+        #expect(shown.element("It goes to docs.example.org.") != nil)
+
+        // At the panel's width the long link takes many lines, where a short one takes one.
+        func height(_ url: URL) -> Double {
+            let details = LinkConfirmDetails(
+                ask: LinkAsk(module: "ideas", moduleName: "Ideas", source: "~", url: url),
+                source: "~", style: panelStyle())
+            return NSHostingView(rootView: details.frame(width: 300)).fittingSize.height
+        }
+        let short = try #require(LinkRule.web("https://docs.example.org/"))
+        #expect(height(long) > height(short) + 100)
+    }
+
+    // A refused link's notice says why, under the module's name, and OK closes it once it has
+    // shown long enough for a click to count.
+    @Test func aRefusedLinkSaysWhy() async throws {
+        let rig = PanelRig()
+        defer { rig.end() }
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(HeimdallPanelView(panels: rig.panels, style: { panelStyle() }))
+        #expect(rig.desk.refuseLink(moduleName: "Ideas"))
+        let item = try #require(rig.desk.current?.id)
+        await shown.render {
+            shown.element(LinkRefusedView.ok) != nil && rig.panels.seenItem == item
+        }
+        let details = ShownBlocks([])
+        defer { details.close() }
+        details.show(LinkRefusedDetails(moduleName: "Ideas", style: panelStyle()))
+        await details.render { details.element("Bifrost didn't open this link") != nil }
+        #expect(
+            details.element(
+                "It holds something that looks like a token or key, so it stays on your "
+                    + "Mac.") != nil)
+        #expect(details.element("Ideas") != nil)
+        #expect(try #require(shown.element(LinkRefusedView.ok)).press())
+        #expect(rig.desk.current?.id == item)
+        rig.clock.advance(by: HeimdallPanels.settle)
+        #expect(try #require(shown.element(LinkRefusedView.ok)).press())
+        #expect(rig.desk.current == nil)
+    }
+
+    // Cancel opens nothing and Open link opens the link, each once the confirm has shown long
+    // enough for a click to count, so the second click of a double-click opens nothing. Open
+    // link isn't the default button, so Return opens nothing either.
+    @Test func openLinkAndCancelAnswerTheDesk() async throws {
+        let rig = PanelRig()
+        defer { rig.end() }
+        let opened = Recorder<URL>()
+        let link = try #require(LinkRule.web("https://example.com/a"))
+        let ask = LinkAsk(module: "ideas", moduleName: "Ideas", source: "/tmp/ideas", url: link)
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(HeimdallPanelView(panels: rig.panels, style: { panelStyle() }))
+        #expect(rig.desk.confirmLink(ask) { opened.record($0.url) })
+        let first = try #require(rig.desk.current?.id)
+        await shown.render {
+            shown.element(LinkConfirmView.cancel) != nil && rig.panels.seenItem == first
+        }
+        #expect(try #require(shown.element(LinkConfirmView.open)).press())
+        #expect(rig.desk.current?.id == first)
+        rig.clock.advance(by: HeimdallPanels.settle)
+        _ = shown.window.performKeyEquivalent(with: try returnKey(in: shown.window))
+        await shown.render { true }
+        #expect(rig.desk.current?.id == first)
+        #expect(try #require(shown.element(LinkConfirmView.cancel)).press())
+        #expect(rig.desk.current == nil)
+        #expect(opened.values.isEmpty)
+
+        #expect(rig.desk.confirmLink(ask) { opened.record($0.url) })
+        let second = try #require(rig.desk.current?.id)
+        await shown.render {
+            shown.element(LinkConfirmView.open) != nil && rig.panels.seenItem == second
+        }
+        rig.clock.advance(by: HeimdallPanels.settle)
+        #expect(try #require(shown.element(LinkConfirmView.open)).press())
+        #expect(opened.values == [link])
+        #expect(rig.desk.current == nil)
     }
 }

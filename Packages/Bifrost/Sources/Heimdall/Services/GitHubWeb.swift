@@ -34,6 +34,10 @@ package struct GitHubWeb: CodeHost {
     ) async -> Result<Data, ReleaseRefusal> {
         await flow.download(asset, in: repo, limit: limit)
     }
+
+    package func repoID(_ repo: GitHubRepo) async -> Result<Int, ReleaseRefusal> {
+        await flow.repoID(repo)
+    }
 }
 
 // One GET of api.github.com through GuardedGet. Only a file download follows redirects, and only

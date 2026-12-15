@@ -21,6 +21,7 @@ package enum BlockKind: String, Sendable, CaseIterable {
     case emptyState = "EmptyState"
     case errorLine = "ErrorLine"
     case discussButton = "DiscussButton"
+    case sourceLink = "SourceLink"
 }
 
 // What a prop can hold.
@@ -44,6 +45,11 @@ package enum PropType: Sendable, Equatable {
     // A Discuss request's cards, as DiscussRequest.cards takes them under the standard call
     // caps, so a DiscussButton holds only cards a press can open.
     case cards
+    // A web link that Heimdall's link rule takes (LinkRule.web).
+    case link
+    // A Slack message: an object of exactly channel, ts and an optional thread, each a Slack id
+    // (SourceLinkTarget.slackRef).
+    case slackRef
 }
 
 // What a block can hold: nothing, only text nodes, or any block but Panel.
@@ -51,15 +57,22 @@ package enum ChildRule: Sendable, Equatable {
     case none, text, blocks
 }
 
-// The props a block takes, the ones it can't do without, and what it can hold.
+// The props a block takes, the ones it can't do without, the ones it needs exactly one of, and
+// what it can hold. exactlyOne is empty for every block but a SourceLink, which needs an href or
+// a slack ref and never both.
 package struct BlockSchema: Sendable, Equatable {
     package let props: [String: PropType]
     package let required: Set<String>
+    package let exactlyOne: Set<String>
     package let children: ChildRule
 
-    private init(_ props: [String: PropType], required: Set<String> = [], children: ChildRule) {
+    private init(
+        _ props: [String: PropType], required: Set<String> = [], exactlyOne: Set<String> = [],
+        children: ChildRule
+    ) {
         self.props = props
         self.required = required
+        self.exactlyOne = exactlyOne
         self.children = children
     }
 
@@ -137,6 +150,14 @@ package struct BlockSchema: Sendable, Equatable {
                     "cards": .cards, "disabled": .bool,
                 ],
                 required: ["title"], children: .none)
+        case .sourceLink:
+            // No handler either, as a press goes to Heimdall, which opens the link or asks.
+            BlockSchema(
+                [
+                    "label": .line(1...limits.shortText), "href": .link, "slack": .slackRef,
+                    "disabled": .bool,
+                ],
+                required: ["label"], exactlyOne: ["href", "slack"], children: .none)
         }
     }
 }
@@ -200,6 +221,16 @@ extension PropType {
                 }
             }
             throw refused
+        case (.link, .string(let text)):
+            try checkText(text, max: LinkRule.maxUnits, lines: false, node: node, tooLong: refused)
+            guard LinkRule.web(text) != nil else { throw refused }
+        case (.slackRef, .object(let fields)):
+            // A hidden character refuses the node here too, before the ids are looked at.
+            for case .string(let text) in fields.values {
+                try checkText(
+                    text, max: text.utf16.count, lines: false, node: node, tooLong: refused)
+            }
+            guard SourceLinkTarget.slackRef(value) != nil else { throw refused }
         default:
             throw refused
         }

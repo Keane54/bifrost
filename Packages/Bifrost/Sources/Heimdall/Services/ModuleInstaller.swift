@@ -1,13 +1,14 @@
 import Foundation
 
 // A module's two files, checked and ready to install, with where they came from. A GitHub
-// install has the release's tag, the commit it pointed at and the release's notes, cleaned and
-// cut, and a folder install has no tag or commit and empty notes.
+// install has the release's tag, the commit it pointed at, the repo's numeric id and the
+// release's notes, cleaned and cut, and a folder install has no tag, commit or id and empty notes.
 package struct PreparedInstall: Sendable, Equatable {
     package let files: ModuleFiles
     package let source: InstallSource
     package let tag: String?
     package let commit: String?
+    package let repoID: Int?
     package let notes: String
 }
 
@@ -45,21 +46,28 @@ package struct ModuleInstaller: Sendable {
             return .success(
                 PreparedInstall(
                     files: files, source: .folder(path: ModuleFolder.path(of: folder)), tag: nil,
-                    commit: nil, notes: ""))
+                    commit: nil, repoID: nil, notes: ""))
         }
     }
 
-    // Reads the repo's latest release, downloads the manifest and then the code, each held to its
-    // cap and its digest, checks the pair as Load does, and only then asks GitHub for the commit
-    // the tag points at, which the record keeps so a tag that moves later is caught. progress
-    // hears each step as it starts.
+    // Reads the repo's latest release and then the repo's numeric id, which the record keeps so
+    // another repo that takes the name later is caught, downloads the manifest and then the code,
+    // each held to its cap and its digest, checks the pair as Load does, and only then asks
+    // GitHub for the commit the tag points at, which the record keeps so a tag that moves later is
+    // caught. progress hears each step as it starts.
     @concurrent package func fromRelease(
         _ repo: GitHubRepo, progress: @escaping @Sendable (ReleaseStep) -> Void = { _ in }
     ) async -> Result<PreparedInstall, InstallRefusal> {
         progress(.lookingForRelease)
+        let release: ReleaseInfo
         switch await latestRelease(repo) {
         case .failure(let refusal): return .failure(refusal)
-        case .success(let release): return await prepare(release, from: repo, progress: progress)
+        case .success(let latest): release = latest
+        }
+        switch await repoID(repo) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let id):
+            return await prepare(release, from: repo, repoID: id, progress: progress)
         }
     }
 
@@ -71,6 +79,11 @@ package struct ModuleInstaller: Sendable {
         await host.latestRelease(repo).mapError(InstallRefusal.release)
     }
 
+    // The repo's numeric id now, which an update check holds to the one the record keeps.
+    @concurrent package func repoID(_ repo: GitHubRepo) async -> Result<Int, InstallRefusal> {
+        await host.repoID(repo).mapError(InstallRefusal.release)
+    }
+
     // The commit the tag points at now, which an update compares with the one the user approved.
     @concurrent package func commit(of tag: String, in repo: GitHubRepo) async
         -> Result<String, InstallRefusal>
@@ -78,10 +91,10 @@ package struct ModuleInstaller: Sendable {
         await host.commit(of: tag, in: repo).mapError(InstallRefusal.release)
     }
 
-    // The rest of a release install once the release has been read: the two downloads, their
-    // checks and the tag's commit, as fromRelease does them.
+    // The rest of a release install once the release and the repo's id have been read: the two
+    // downloads, their checks and the tag's commit, as fromRelease does them.
     @concurrent package func prepare(
-        _ release: ReleaseInfo, from repo: GitHubRepo,
+        _ release: ReleaseInfo, from repo: GitHubRepo, repoID: Int,
         progress: @escaping @Sendable (ReleaseStep) -> Void = { _ in }
     ) async -> Result<PreparedInstall, InstallRefusal> {
         do throws(InstallRefusal) {
@@ -100,7 +113,7 @@ package struct ModuleInstaller: Sendable {
             return .success(
                 PreparedInstall(
                     files: files, source: .github(repo), tag: release.tag, commit: commit,
-                    notes: release.notes))
+                    repoID: repoID, notes: release.notes))
         } catch {
             return .failure(error)
         }

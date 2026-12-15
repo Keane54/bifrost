@@ -13,11 +13,16 @@ export type {
   ServiceStatus,
   Session,
   SessionState,
+  SlackChannel,
+  SlackMessage,
+  SlackPage,
+  SlackRef,
   Usage,
   UsageWindow,
 } from './calls.ts'
 export { useDiscuss, useModuleJob, useNotify, useRefresh, useStorage } from './hooks.ts'
 export type { CallState } from './hooks.ts'
+export { slackText, useSlack, useSlackChannels, useSlackUser } from './slack.ts'
 export { useFocus, usePanels } from './panels.ts'
 export { onSignal } from './signals.ts'
 export type { SignalListener, SignalName } from './signals.ts'

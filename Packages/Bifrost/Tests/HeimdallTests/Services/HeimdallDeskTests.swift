@@ -65,9 +65,24 @@ private final class Rig {
         return task
     }
 
+    // Puts a channel picker up in a task of its own, as the core does, and comes back once it's
+    // on the desk.
+    func pick(_ pick: ChannelPick) async -> Task<[String]?, Never> {
+        let desk = desk!
+        let held = desk.held
+        let task = Task { await desk.pick(pick) }
+        await waitUntil { desk.held == held + 1 }
+        return task
+    }
+
     // Clicks Allow or Don't allow on the approval that shows.
     func answer(_ allow: Bool) {
         if let id = desk.current?.id { desk.answer(allow, item: id) }
+    }
+
+    // Saves, or with nil cancels, the picker that shows.
+    func save(_ channels: [String]?) {
+        if let id = desk.current?.id { desk.answerPick(channels, item: id) }
     }
 
     // Clicks Cancel on the request that shows.
@@ -96,6 +111,18 @@ private func approval(
         module: module, name: module.capitalized, source: "/Users/test/\(module)", tier: .standard,
         permissions: [PermissionRequest(permission: .notify, reason: "To say when it's done.")],
         new: new, kind: kind)
+}
+
+private func channels(_ module: String, chosen: [String] = []) -> ChannelPick {
+    ChannelPick(
+        module: module, moduleName: module.capitalized, source: "/Users/test/\(module)",
+        chosen: chosen, ownApp: false)
+}
+
+private func linkAsk(_ module: String = "finder") throws -> LinkAsk {
+    LinkAsk(
+        module: module, moduleName: module.capitalized, source: "/Users/test/\(module)",
+        url: try #require(LinkRule.web("https://example.com/a")))
 }
 
 private func discussAsk(
@@ -630,5 +657,127 @@ struct HeimdallDeskTests {
         _ = await ended(beta)
         #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
         #expect(rig.events == ["open", "close", "open"])
+    }
+
+    // A channel picker queues behind the approval that shows, as approvals do, and keeps a
+    // Discuss request out while it waits. Save gives its asker the channels and Cancel nil, an
+    // approval's answer never lands on it, and a click for a picker that's gone does nothing.
+    @Test func aPickerQueuesAndAnswersItsAsker() async throws {
+        let rig = Rig()
+        let alpha = await rig.ask(approval("alpha"))
+        let finder = await rig.pick(channels("finder", chosen: ["C0TEST0001"]))
+        #expect(rig.desk.held == 2)
+        #expect(refusal(rig.desk.discuss(try discussAsk("notes"))) == .discussOpen)
+        rig.answer(true)
+        #expect(await ended(alpha))
+        #expect(rig.shows == .channels(channels("finder", chosen: ["C0TEST0001"])))
+        let item = try #require(rig.desk.current?.id)
+        rig.answer(true)
+        rig.desk.answerPick(["C0TEST0002"], item: item + 1)
+        #expect(rig.desk.current?.id == item)
+        rig.save(["C0TEST0002"])
+        #expect(await ended(finder) == ["C0TEST0002"])
+        rig.desk.answerPick([], item: item)
+        #expect(rig.desk.current == nil)
+
+        let cancelled = await rig.pick(channels("finder"))
+        rig.save(nil)
+        #expect(await ended(cancelled) == nil)
+        #expect(rig.events == ["open", "close", "open", "close"])
+    }
+
+    // A picker goes with its module or the panel, and its asker gets nil each time: a drop for
+    // its own module (all of the module's items, or only its pickers, but not only its Discuss
+    // request), clear for a dev module as Developer mode goes off, closing the panel, and a
+    // cancel of the task that asked. Another module's picker stays.
+    @Test func aPickerGoesWithItsModuleOrThePanel() async throws {
+        let rig = Rig()
+        let finder = await rig.pick(channels("finder"))
+        rig.desk.drop(module: "notes")
+        rig.desk.drop(module: "finder", only: .discuss)
+        #expect(rig.shows == .channels(channels("finder")))
+        rig.desk.drop(module: "finder", only: .channels)
+        #expect(await ended(finder) == nil)
+
+        let dropped = await rig.pick(channels("finder"))
+        rig.desk.drop(module: "finder")
+        #expect(await ended(dropped) == nil)
+
+        let cleared = await rig.pick(channels("finder"))
+        let kept = await rig.pick(channels("notes"))
+        rig.desk.clear(modules: ["finder"])
+        #expect(await ended(cleared) == nil)
+        #expect(rig.shows == .channels(channels("notes")))
+        rig.desk.panelClosed()
+        #expect(await ended(kept) == nil)
+        #expect(rig.desk.current == nil)
+
+        let asking = await rig.pick(channels("finder"))
+        asking.cancel()
+        #expect(await ended(asking) == nil)
+        #expect(await waitUntil { rig.desk.current == nil })
+        // Neither is the user's cancel, so a Discuss request can come straight after.
+        #expect(refusal(rig.desk.discuss(try discussAsk())) == nil)
+    }
+
+    // A link confirm only comes up on a free desk, as a Discuss request does, and Open link
+    // hands the ask to its opener while Cancel opens nothing. It goes with its module, with
+    // open-links (R11), with Developer mode for a dev module, and with the panel, and none of
+    // those opens it. A refused link's notice only comes up on a free desk too, and goes with
+    // OK or the panel.
+    @Test func aLinkConfirmGoesLikeTheOtherAsks() async throws {
+        let rig = Rig()
+        let opened = Recorder<LinkAsk>()
+        let opener: @MainActor (LinkAsk) -> Void = { opened.record($0) }
+        let ask = try linkAsk()
+        #expect(rig.desk.confirmLink(ask, open: opener))
+        #expect(rig.shows == .link(ask))
+        #expect(!rig.desk.confirmLink(try linkAsk("notes"), open: opener))
+        #expect(!rig.desk.refuseLink(moduleName: "Notes"))
+        #expect(refusal(rig.desk.discuss(try discussAsk())) == .discussOpen)
+        let waiting = await rig.ask(approval("notes"))
+        #expect(rig.desk.held == 2)
+        rig.desk.answerLink(false, item: try #require(rig.desk.current?.id))
+        #expect(opened.values.isEmpty)
+        rig.answer(false)
+        #expect(await ended(waiting) == false)
+
+        #expect(rig.desk.confirmLink(ask, open: opener))
+        let item = try #require(rig.desk.current?.id)
+        rig.desk.answer(true, item: item)
+        rig.desk.answerPick(["C0123ABCD"], item: item)
+        #expect(rig.shows == .link(ask))
+        rig.desk.answerLink(true, item: item)
+        rig.desk.answerLink(true, item: item)
+        #expect(opened.values == [ask])
+        #expect(rig.desk.current == nil)
+
+        for drop in [
+            { rig.desk.drop(module: "finder", only: .link) }, { rig.desk.drop(module: "finder") },
+            { rig.desk.clear(modules: ["finder"]) }, { rig.desk.panelClosed() },
+        ] as [@MainActor () -> Void] {
+            #expect(rig.desk.confirmLink(ask, open: opener))
+            rig.desk.drop(module: "notes")
+            rig.desk.drop(module: "finder", only: .discuss)
+            rig.desk.clear(modules: ["notes"])
+            #expect(rig.shows == .link(ask))
+            let gone = try #require(rig.desk.current?.id)
+            drop()
+            #expect(rig.desk.current == nil)
+            rig.desk.answerLink(true, item: gone)
+        }
+        #expect(opened.values == [ask])
+
+        #expect(rig.desk.refuseLink(moduleName: "Finder"))
+        #expect(rig.shows == .linkRefused(moduleName: "Finder"))
+        rig.desk.drop(module: "finder")
+        rig.desk.clear(modules: ["finder"])
+        #expect(rig.shows == .linkRefused(moduleName: "Finder"))
+        rig.desk.answerLink(false, item: try #require(rig.desk.current?.id))
+        #expect(rig.desk.current == nil)
+        #expect(rig.desk.refuseLink(moduleName: "Finder"))
+        rig.desk.panelClosed()
+        #expect(rig.desk.current == nil)
+        #expect(opened.values == [ask])
     }
 }

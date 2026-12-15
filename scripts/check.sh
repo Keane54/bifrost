@@ -122,8 +122,10 @@ lsregister=$ls_frameworks/LaunchServices.framework/Support/lsregister
 # frame counter. So a new type of such a file is in the check at once. This list adds the
 # Debug-only members of other files: the key focus of a test home and of the tests, the parts of
 # the shell that only the test port reads or calls, the form of the Service status panel that its
-# tests read, and the local remotes of the review clones of a test home (RepoGit). Each name must
-# match only symbols of the Debug-only code. One name on each line.
+# tests read, the local remotes of the review clones of a test home (RepoGit), and the count of
+# a channel's messages Slack's reader holds and whether Heimdall's channel picker has its list,
+# which the test port reads, and the shell's ops for the screenshot copy with the picker's ticks
+# behind them. Each name must match only symbols of the Debug-only code. One name on each line.
 debug_only_members='actAsKeyForTestHome
 actsAsKey
 overviewsState
@@ -155,7 +157,21 @@ actionsState
 runTestAction
 sendTestText
 localRemotesForTestHome
-localRemotesConfig'
+localRemotesConfig
+cachedCount
+channelsLoaded
+pickerForTest
+openTestSection
+sizeTestWindow
+setTestFrame
+installTestModule
+TestInstallEnd
+runHeimdallTest
+tickTestChannels
+runSlackTest
+testHomeState
+testPanelItem
+testSlackStatus'
 
 # The floor of the Debug-only types: the main type of each Debug-only file. debug_only_names.py
 # fails when one of these names is not in its list. So a change that removes the #if DEBUG of

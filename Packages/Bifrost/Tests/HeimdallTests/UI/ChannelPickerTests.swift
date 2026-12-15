@@ -1,0 +1,309 @@
+import AppKit
+import BifrostLayout
+import BifrostLook
+import BifrostSessions
+import BifrostTestSupport
+import Foundation
+import Observation
+import SwiftUI
+import Testing
+
+@testable import Heimdall
+
+// Heimdall's channel picker on a real desk, with a fake Slack that hands back whatever list or
+// problem the test sets and counts its asks. Nothing here reaches Slack. The views are drawn
+// through the blocks' fixture, which can't see inside a ScrollView, so the tests draw the part
+// above the buttons on its own when they read it, and the whole picker when they press Save.
+
+@MainActor
+private func pickerStyle() -> PanelStyle {
+    PanelStyle(
+        metrics: CanvasMetrics(interfaceScale: 100), transparency: ThemeTokens.defaultTransparency)
+}
+
+// Whether Slack's connected, which the picker reads as it draws, so a change redraws it.
+@MainActor
+@Observable
+private final class FakeSlack {
+    var connected = true
+    var answer: Result<[SlackChannel], SlackProblem> = .success([])
+    @ObservationIgnored private(set) var asks = 0
+    @ObservationIgnored private(set) var settingsOpened = 0
+
+    var links: ChannelPickerLinks {
+        ChannelPickerLinks(
+            connected: { self.connected },
+            channels: {
+                self.asks += 1
+                return self.answer
+            },
+            openSettings: { self.settingsOpened += 1 })
+    }
+}
+
+@MainActor
+private final class PickerRig {
+    let clock = ManualClock()
+    let slack = FakeSlack()
+    private(set) var desk: HeimdallDesk!
+    private(set) var panels: HeimdallPanels!
+
+    init() {
+        desk = HeimdallDesk(
+            limits: .standard, clock: clock, roots: { [] },
+            startSession: { _, _ in .failure(.startGaveNoId) }, recordSession: { _ in },
+            open: {},
+            // Closing Heimdall's panel releases its body, as the canvas does.
+            close: { [unowned self] in self.panels.releaseBody(for: .heimdall) },
+            refusesFolder: { _, _ in false })
+        panels = HeimdallPanels(
+            desk: desk, style: { pickerStyle() }, chooseFolder: { nil }, home: "/Users/test",
+            channels: slack.links, clock: clock)
+    }
+
+    // Puts the module's picker up, as the core does, and gives the task waiting on it and the
+    // item that shows it.
+    func pick(
+        chosen: [String] = [], ownApp: Bool = false
+    ) async throws -> (Task<[String]?, Never>, DeskItem.ID) {
+        let desk = desk!
+        let task = Task {
+            await desk.pick(
+                ChannelPick(
+                    module: "finder", moduleName: "Finder",
+                    source: "/Users/test/code/finder-module/dist", chosen: chosen, ownApp: ownApp))
+        }
+        await waitUntil { desk.current != nil }
+        return (task, try #require(desk.current?.id))
+    }
+
+    // The picker has shown for long enough that its buttons count, as the panel would have drawn
+    // it by then.
+    func settle() {
+        _ = panels.shownItem
+        clock.advance(by: HeimdallPanels.settle)
+    }
+
+    func labels(_ item: DeskItem.ID) -> [String] { panels.channelRows(item: item).map(\.label) }
+
+    // The picker the desk shows, as the module asked for it.
+    var shownPick: ChannelPick? {
+        guard case .channels(let pick)? = desk.current?.kind else { return nil }
+        return pick
+    }
+}
+
+private func channel(_ number: Int, _ name: String) -> SlackChannel {
+    SlackChannel(id: String(format: "C0TEST%04d", number), name: name)
+}
+
+private extension ShownBlocks {
+    // Whether the element with the label is on, if it's there.
+    func active(_ label: String) -> Bool? {
+        guard let element = element(label) else { return nil }
+        return element.object.isAccessibilityEnabled?()
+    }
+}
+
+@MainActor
+@Suite("Heimdall's channel picker", .serialized, .testTimeLimit, .tags(.window))
+struct ChannelPickerTests {
+    // The picker ticks the channels the module reads, lists Slack's sorted by name, and keeps a
+    // chosen one Slack's list doesn't have at the top under its id. Save hands back only what's
+    // ticked, in the order it was ticked, and only once the picker has shown for settle.
+    @Test func saveKeepsOnlyTickedIDs() async throws {
+        let rig = PickerRig()
+        rig.slack.answer = .success([
+            channel(2, "random"), channel(1, "general"), channel(3, "eng-alerts"),
+        ])
+        let (task, item) = try await rig.pick(chosen: ["C0GONE0001", "C0TEST0001"])
+        #expect(rig.panels.channelForm(for: item).list == .loading)
+        #expect(!rig.panels.canSave(item: item))
+        await rig.panels.loadChannels(item: item)
+        #expect(rig.panels.channelsLoaded)
+        #expect(rig.labels(item) == ["#C0GONE0001", "#eng-alerts", "#general", "#random"])
+        #expect(rig.panels.channelRows(item: item).map(\.ticked) == [true, false, true, false])
+
+        rig.panels.toggle("C0TEST0001", item: item)
+        rig.panels.toggle("C0TEST0002", item: item)
+        rig.panels.toggle("C0TEST0009", item: item)
+        #expect(rig.panels.channelForm(for: item).ticked == ["C0GONE0001", "C0TEST0002"])
+        rig.panels.savePick(item: item)
+        #expect(rig.desk.current?.id == item)
+
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        shown.show(HeimdallPanelView(panels: rig.panels, style: { pickerStyle() }))
+        await shown.render {
+            shown.element(ChannelPickerView.save) != nil && rig.panels.seenItem == item
+                && rig.slack.asks == 2 && rig.panels.canSave(item: item)
+        }
+        rig.clock.advance(by: HeimdallPanels.settle)
+        #expect(try #require(shown.element(ChannelPickerView.save)).press())
+        #expect(await ended(task) == ["C0GONE0001", "C0TEST0002"])
+        #expect(rig.desk.current == nil)
+    }
+
+    // Once 20 are ticked, no other channel can be, and its line is off, while a ticked one can
+    // still be unticked, which makes room again.
+    @Test func theTwentyFirstChannelCantBeTicked() async throws {
+        let rig = PickerRig()
+        rig.slack.answer = .success((1...25).map { channel($0, String(format: "c%02d", $0)) })
+        let (task, item) = try await rig.pick()
+        await rig.panels.loadChannels(item: item)
+        for number in 1...21 { rig.panels.toggle(String(format: "C0TEST%04d", number), item: item) }
+        #expect(rig.panels.channelForm(for: item).ticked.count == 20)
+        #expect(!rig.panels.channelForm(for: item).ticked.contains("C0TEST0021"))
+        #expect(!rig.panels.canTickMore(item: item))
+
+        let shown = ShownBlocks([], height: 1_200)
+        defer { shown.close() }
+        let pick = try #require(rig.shownPick)
+        shown.show(
+            ChannelPickerDetails(panels: rig.panels, item: item, pick: pick, style: pickerStyle()))
+        await shown.render { shown.element("#c21") != nil }
+        #expect(shown.element(ChannelPickerView.count(20)) != nil)
+        #expect(shown.active("#c21") == false)
+        #expect(shown.active("#c01") == true)
+
+        rig.panels.toggle("C0TEST0001", item: item)
+        rig.panels.toggle("C0TEST0021", item: item)
+        #expect(rig.panels.channelForm(for: item).ticked.last == "C0TEST0021")
+        await shown.render { shown.active("#c21") == true }
+        rig.settle()
+        rig.panels.cancelPick(item: item)
+        #expect(await ended(task) == nil)
+    }
+
+    // The search keeps the channels whose names hold it, whatever the case, with a # in front or
+    // spaces round it, and a gone channel by its id. A name shows cleaned and on one line.
+    @Test func searchFiltersByName() async throws {
+        let rig = PickerRig()
+        rig.slack.answer = .success([
+            channel(1, "general"), channel(2, "Engineering"), channel(3, "dev-eng"),
+            channel(4, "news\nroom\u{202E}"), channel(5, "random"),
+        ])
+        let (task, item) = try await rig.pick(chosen: ["C0GONE0001"])
+        await rig.panels.loadChannels(item: item)
+        #expect(
+            rig.labels(item) == [
+                "#C0GONE0001", "#dev-eng", "#Engineering", "#general", "#newsroom", "#random",
+            ])
+        rig.panels.setSearch("ENG", item: item)
+        #expect(rig.labels(item) == ["#dev-eng", "#Engineering"])
+        rig.panels.setSearch(" #gin\n", item: item)
+        #expect(rig.panels.channelForm(for: item).search == " #gin")
+        #expect(rig.labels(item) == ["#Engineering"])
+        rig.panels.setSearch("gone", item: item)
+        #expect(rig.labels(item) == ["#C0GONE0001"])
+        rig.panels.setSearch("nothing like it", item: item)
+        #expect(rig.labels(item).isEmpty)
+
+        rig.panels.setSearch("room", item: item)
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        let pick = try #require(rig.shownPick)
+        shown.show(
+            ChannelPickerDetails(panels: rig.panels, item: item, pick: pick, style: pickerStyle()))
+        await shown.render { shown.element("#newsroom") != nil }
+        #expect(shown.element("#general") == nil)
+        // The search field shows the search it filters by.
+        #expect(shown.elements.contains { $0.value == "room" })
+        #expect(shown.element(ChannelPickerView.count(1)) != nil)
+        rig.settle()
+        rig.panels.cancelPick(item: item)
+        #expect(await ended(task) == nil)
+    }
+
+    // With Slack not connected the picker asks Slack nothing and offers Settings, and Save is
+    // off. Slack answering that it isn't connected, or has signed Bifrost out, does the same.
+    // Once Slack connects, the picker loads its list by itself.
+    @Test func aPickerWithSlackDisconnectedOffersSettings() async throws {
+        let rig = PickerRig()
+        rig.slack.connected = false
+        rig.slack.answer = .success([channel(1, "general")])
+        let (task, item) = try await rig.pick()
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        let pick = try #require(rig.shownPick)
+        shown.show(
+            ChannelPickerDetails(panels: rig.panels, item: item, pick: pick, style: pickerStyle()))
+        await shown.render { shown.element(ChannelPickerView.notConnected) != nil }
+        #expect(rig.slack.asks == 0)
+        #expect(!rig.panels.canSave(item: item))
+        #expect(try #require(shown.element(ChannelPickerView.openSettings)).press())
+        #expect(rig.slack.settingsOpened == 1)
+        #expect(rig.desk.current?.id == item)
+
+        rig.slack.connected = true
+        await shown.render { shown.element("#general") != nil }
+        #expect(rig.slack.asks == 1)
+        #expect(rig.panels.canSave(item: item))
+
+        for problem in [SlackProblem.notConnected, .needsConnect] {
+            rig.slack.answer = .failure(problem)
+            await rig.panels.loadChannels(item: item)
+            #expect(rig.panels.channelForm(for: item).list == .notConnected)
+        }
+        rig.settle()
+        rig.panels.cancelPick(item: item)
+        #expect(await ended(task) == nil)
+    }
+
+    // A list Slack didn't hand over says so and offers Try again, which loads it again.
+    @Test func aFailedListOffersTryAgain() async throws {
+        let rig = PickerRig()
+        rig.slack.answer = .failure(.offline)
+        let (task, item) = try await rig.pick()
+        let shown = ShownBlocks([])
+        defer { shown.close() }
+        let pick = try #require(rig.shownPick)
+        shown.show(
+            ChannelPickerDetails(panels: rig.panels, item: item, pick: pick, style: pickerStyle()))
+        await shown.render { shown.element(ChannelPickerView.failed) != nil }
+        #expect(!rig.panels.canSave(item: item))
+        for problem in [SlackProblem.rateLimited(.seconds(30)), .slack("internal_error")] {
+            rig.slack.answer = .failure(problem)
+            await rig.panels.loadChannels(item: item)
+            #expect(rig.panels.channelForm(for: item).list == .failed)
+        }
+        rig.slack.answer = .success([channel(1, "general")])
+        await shown.render { shown.element(ChannelPickerView.tryAgain) != nil }
+        #expect(try #require(shown.element(ChannelPickerView.tryAgain)).press())
+        await shown.render { shown.element("#general") != nil }
+        #expect(rig.slack.asks == 4)
+        rig.settle()
+        rig.panels.cancelPick(item: item)
+        #expect(await ended(task) == nil)
+    }
+
+    // The heading names the module with its id and source under it, and says what it can read.
+    // The hint about how slowly Slack lets Bifrost's own app read shows only for that app, not
+    // for the user's own.
+    @Test func theBudgetHintShowsOnlyForBifrostsApp() async throws {
+        for ownApp in [false, true] {
+            let rig = PickerRig()
+            let (task, item) = try await rig.pick(ownApp: ownApp)
+            let shown = ShownBlocks([])
+            defer { shown.close() }
+            let pick = try #require(rig.shownPick)
+            shown.show(
+                ChannelPickerDetails(
+                    panels: rig.panels, item: item, pick: pick, style: pickerStyle()))
+            await shown.render { shown.element("Choose channels for Finder") != nil }
+            #expect(shown.element("finder \u{00B7} ~/code/finder-module/dist") != nil)
+            #expect(
+                shown.element(
+                    "Finder can read messages in the public channels you tick, and nothing else "
+                        + "in Slack.") != nil)
+            let hint =
+                "Until Bifrost is on the Slack Marketplace, Slack lets it read one channel a "
+                + "minute, so a few channels work best."
+            #expect(ChannelPickerView.ownAppHint == hint)
+            #expect((shown.element(hint) != nil) == !ownApp)
+            rig.settle()
+            rig.panels.cancelPick(item: item)
+            #expect(await ended(task) == nil)
+        }
+    }
+}

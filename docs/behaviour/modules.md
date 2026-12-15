@@ -11,42 +11,51 @@ module sends before any of it reaches the screen, and passes your clicks and typ
 A module gets onto Bifrost in one of two ways. You can install it from a GitHub release or a
 folder, and Bifrost keeps its own checked copy of the two files and offers each update as it comes.
 Or, while you're writing one, you can load it from its folder in Developer mode, and Bifrost runs it
-straight from there, reloads it whenever you rebuild and can feed it sample data. Both only work in
-Bifrost Dev for now. This page covers where a module can run, the manifest, installing, updating
-and going back, Developer mode and the author's tools, how a module's panels run and what they say
-when something goes wrong, what a module can ask Bifrost for and the permissions that guard it,
-and the caps Heimdall keeps. The explainer page `docs/explainers/heimdall.html` shows how the pieces
+straight from there, reloads it whenever you rebuild and can feed it sample data. Both work in
+Bifrost Dev once its module host is built, and in the Release app, which carries its own. This page
+covers where a module can run, the manifest, installing, updating and going back, Developer mode and
+the author's tools, how a module's panels run and what they say when something goes wrong, what a
+module can ask Bifrost for and the permissions that guard it, reading Slack, opening links, and the
+caps Heimdall keeps. The explainer page `docs/explainers/heimdall.html` shows how the pieces
 fit together, Settings > Modules has its own section in `docs/behaviour/settings.md`, and the files
 Bifrost keeps for modules are in `docs/behaviour/stores.md`. For writing a module, from the
 scaffold to a release, see `docs/writing-modules.md`.
 
 The code is in `Heimdall`. `Model` holds the rules: the manifest and its version, the permissions,
 the calls, the shadow tree, the block schemas, the caps, the notices, GitHub repos and releases,
-and sample data. `Services` holds the runtime, the call router, the core that keeps each module's
+sample data, the link rule (`LinkRule` and `LinkHost`) and, in `Model/Slack`, Slack's ids, messages,
+sign-in and budget. `Services` holds the runtime, the call router, the core that keeps each module's
 grants, storage and jobs, the stores and the folder reads, the code host that reads GitHub
 (`GitHubReleases`), the installer and `InstalledModules`, which installs, checks, updates and goes
-back. `UI` holds the hub, Heimdall's panel, the mirror tree, the frame clock and the building block
-views. The host itself is the `bifrost-module-host` product (`BifrostModuleHost`), and the
-protocol, the sandbox profile, the self-test and the exit codes it shares with Heimdall are in
-`BifrostModuleHostCore`. `CleanSpawn` and `ProcessChannel` in `BifrostFoundation` start the host
-and talk to it (`docs/behaviour/process.md`), and `FolderWatcher` there watches a dev module's
-folder. The check app in `tools/module-host-check` runs the real host the way Heimdall does, since
-the test sandbox can't run one. Its test modules, in `modules/host-check`, are the ones the
-hands-on tests use, and they're built with the module framework in `modules/framework`, as an
-author's module is.
+back, and in `Services/Slack` the Slack connection (`SlackAccount`), the keychain item that holds
+its tokens (`SystemKeychain`) and the reader that reads channels for the modules (`SlackReader`).
+`UI` holds the hub, Heimdall's panel, the mirror tree, the frame clock and the building block views.
+The host itself is the `bifrost-module-host` product (`BifrostModuleHost`), and the protocol, the
+sandbox profile, the self-test and the exit codes it shares with Heimdall are in
+`BifrostModuleHostCore`. `CleanSpawn` and `ProcessChannel` in `BifrostFoundation` start the host and
+talk to it (`docs/behaviour/process.md`), and `FolderWatcher` there watches a dev module's folder.
+The check app in `tools/module-host-check` runs the real host the way Heimdall does, since the test
+sandbox can't run one. Its test modules, in `modules/host-check`, are the ones the hands-on tests
+use, and they're built with the module framework in `modules/framework`, as an author's module is.
 
 ## Where a module can run
 
 A module only runs in a build that has a module host, and every start checks that again.
 
-- Only Bifrost Dev can have a host. `scripts/build-module-host.sh` builds it into
-  `.build/module-host/bifrost-module-host` and signs it ad hoc with the hardened runtime, and
-  Bifrost Dev finds it through the `BifrostModuleHost` key of `Config/Debug-Info.plist`, as long as
-  that's an absolute path to a file it can run and not a link (`ModuleHostPath`). It looks once, as
-  it starts, so a host built while Bifrost Dev runs needs a restart.
-- The Release app has no host and no module UI. Settings > Modules shows its later-build text
-  there, and Bifrost never opens or creates `Modules/`, never checks for updates and never talks
-  to GitHub for a module.
+- Bifrost Dev finds its host through the `BifrostModuleHost` key of `Config/Debug-Info.plist`,
+  which names `.build/module-host/bifrost-module-host`. `scripts/build-module-host.sh` builds it
+  there and signs it ad hoc with the hardened runtime, and it only counts while that's an absolute
+  path to a file Bifrost Dev can run and not a link (`ModuleHostPath`). Bifrost Dev looks once, as
+  it starts, so a host built while it runs needs a restart, and until then Settings > Modules says
+  "This build has no module host. Run scripts/build-module-host.sh, then open Bifrost Dev again."
+- The Release app carries its own host in `Contents/Helpers/bifrost-module-host`, which the release
+  build puts there and the sign job signs with the rest of the app (`docs/release.md`). It never
+  reads the key, so nothing outside the signed app can point it at another host, and `Contents` and
+  `Helpers` have to be real folders rather than links. A Release app whose host has gone missing
+  says "This copy of Bifrost is missing its module host, so download Bifrost again to use modules."
+  in Settings > Modules.
+- A build with no host it can run never opens or creates `Modules/`, never checks for updates and
+  never talks to GitHub or Slack for a module.
 - An installed module runs whenever there's a host, with Developer mode on or off (user decision,
   2026-12-07).
 - A module loaded from a folder, a dev module, also needs Developer mode, which is a check box in
@@ -75,7 +84,14 @@ The manifest holds these keys and no others:
   Heimdall in any case, so a notification or a heading can't pass for one of Bifrost's own. Both
   checks first take out every character that draws as nothing (white space, line breaks, format
   characters such as joiners, the blank braille pattern and the Hangul fillers), so "Bifrost" with
-  one of them added is still refused, and a name, title or reason made only of them is blank.
+  one of them added is still refused, and a name, title or reason made only of them is blank. A
+  name also can't read as one of the side bar's own buttons (`BuiltInNames`, such as Overview,
+  Event log, Daily update or Settings, and New session and Resume all with their Space labels),
+  checked the same way, as a module's panel button would then have a tooltip that's exactly the
+  built-in one. Nor can one that goes on from such a name with a space and then a dash, as "Daily
+  update - Not sent yet" would read as that button's dot tooltip, while "Settings-sync" is fine. A
+  module that took one of these names before the rule came in keeps running until an update or a
+  Reload brings a new manifest, which refuses it (user decision, 2026-12-09).
 - `version`: `MAJOR.MINOR.PATCH`, each part a whole number up to 999999 with no leading zero, then
   optionally a `-` and dot-separated identifiers of letters, digits and hyphens, 40 characters in
   all and no `+` build part. An identifier can't be empty, and one made only of digits can't start
@@ -97,7 +113,9 @@ Three more keys are optional:
   known id (see "Permissions"), the author's reason in 1 to 200 characters on one line with no
   hidden characters, not only spaces and no quote mark (`"`, `“`, `”`, `«` or `»`), as the approval
   shows it in quotes, and each id at most once. Leaving the list out asks for nothing.
-  `llm-jobs-auto` needs `llm-jobs` in the same list.
+  `llm-jobs-auto` needs `llm-jobs` in the same list. `open-links` alone can add `hosts`, a list of
+  1 to 10 host patterns, each once, that "Links" describes, and leaving it out means every link
+  asks.
 - `suggests`: what the module would like for its module jobs, `{"model": …, "dailyCap": …}`, with
   either key left out. The model is `opus`, `sonnet` or `haiku`, and the cap a whole number from 1
   to 500. The approval shows both on `llm-jobs`, and Settings > Modules can override them.
@@ -134,12 +152,14 @@ under Load from folder… or Install from folder…, and the install dialog show
 | Manifest isn't JSON, too deep or too big | bifrost-module.json isn't valid JSON. |
 | Bad id, or `bifrost` or `heimdall` | bifrost-module.json needs an id of 2 to 40 lower-case letters, digits and hyphens, starting with a letter. |
 | Bad, blank or reserved name | bifrost-module.json needs a name of 1 to 40 characters, with no hidden characters. |
+| A name that reads as one of the side bar's buttons | bifrost-module.json can't use the name of one of Bifrost's own panels: \<name\> |
 | Bad panels | bifrost-module.json needs one to eight panels, each with its own id of 1 to 30 lower-case letters, digits and hyphens, and a title of 1 to 40 characters. |
 | A panel icon Bifrost doesn't have | bifrost-module.json gives a panel an icon Bifrost doesn't have. |
 | No version, or a bad one | bifrost-module.json needs a version like 1.2.0. |
 | Bad permissions or a repeated one, or a reason with a quote mark | bifrost-module.json needs each permission declared, with a known id, and a reason of 1-200 characters. llm-jobs-auto needs llm-jobs too. |
 | A permission this version doesn't know | This module asks for a permission this version of Bifrost doesn't support: \<id\> |
 | Bad suggestion | bifrost-module.json suggests only supports opus, sonnet or haiku models, with a daily cap from 1-500. |
+| `hosts` on anything but `open-links`, or a list that isn't 1 to 10 good patterns, each once | bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names such as example.com or *.example.com. |
 | A code hash that isn't 64 lower-case hex | bifrost-module.json needs codeSha256 to be 64 lower-case hex characters. |
 | A key Bifrost doesn't know | bifrost-module.json has a key Bifrost doesn't know: \<path\> |
 | Newer framework | This module needs a newer version of Bifrost. |
@@ -153,7 +173,7 @@ under Load from folder… or Install from folder…, and the install dialog show
 
 ## Installing a module
 
-Settings > Modules has Install from GitHub… and Install from folder… in any Bifrost Dev with a host.
+Settings > Modules has Install from GitHub… and Install from folder… in any build with a host.
 An install always asks in Heimdall's panel, even for a module that asks for no permissions, so you
 see its name, version and source before anything of it runs (user decision, 2026-12-07), and
 nothing is written until you say Install.
@@ -192,9 +212,12 @@ A release has to follow three rules (user decision, 2026-12-07), and the release
   Any other file on the release is ignored.
 - The manifest gives `codeSha256`.
 
-Bifrost also records the commit the tag points at, peeling an annotated tag through at most two
-levels, so it can tell later if the tag has been moved. The release's notes, cleaned of hidden
-characters and cut to 4,000 units at a whole character, are what an update's approval shows.
+Before it downloads anything, Install also reads the repo's numeric id, which GitHub keeps with the
+repo through a rename or a move to another owner, so a repo made later under the same name has
+another one. Bifrost records the id, and the commit the tag points at, peeling an annotated tag
+through at most two levels, so it can tell later if the repo has been swapped or the tag moved. The
+release's notes, cleaned of hidden characters and cut to 4,000 units at a whole character, are what
+an update's approval shows.
 
 Bifrost reads GitHub through its API (`GitHubReleases`, `GitHubWeb` and `GitHubCLI`):
 
@@ -275,7 +298,7 @@ start." with Reload, as that can pass. Bifrost never watches an installed module
 
 ## Updates
 
-Bifrost checks every installed module for an update a minute after Bifrost Dev's window first
+Bifrost checks every installed module for an update a minute after Bifrost's window first
 shows, once `installed.json` has opened, then every 24 hours while it runs, and whenever you press
 Check for updates in Settings > Modules (user decision, 2026-12-07). Nothing about the checks is
 saved, so a module has no update state at all until the first check after a start. Check for
@@ -283,38 +306,47 @@ updates pressed while a round of checks runs gets one more round once that one e
 running round may have started before a module you've just installed, and it's off until that
 round has ended too.
 
-A check downloads nothing. For a GitHub module it reads the latest release and, when its tag is one
-you approved before, the commit the tag points at now. A folder install's check reads both files
-from its source folder again, and if that folder has gone, can't be read or no longer holds both
-files, the check finds nothing on offer and says nothing, on the row or in the Event log, as Bifrost
-runs its own copy and the folder picker said so. Any offer goes, and Update pressed then ends
-without asking. A manifest that's there but wrong still says why. The row reads "Checking for
-updates…" while a check runs and "Up to date." once one finds nothing newer, and a newer version
-puts "Update to 1.3.0…" on the row and Update in the module's title bar, before Refresh. A source
-the check couldn't read says why on the row, and the Event log gets "Couldn't check for updates:
-\<reason\>" with no module id in front, as it goes once for each reason in a round of checks however
-many modules met it. If the reason only means the check didn't get through, because GitHub couldn't
-be reached, was limiting requests or sent an answer Bifrost couldn't read, a version already on
-offer stays beside it, with Update to… or Review… on the row and Update in the title bar. Any other
-reason, such as a repo that's gone or a release with no checksums, takes the offer away until a
-check finds it again.
+A check downloads nothing. For a GitHub module it reads the latest release, the repo's numeric id
+and, when the tag is one you approved before, the commit the tag points at now. A folder install's
+check reads both files from its source folder again, and if that folder has gone, can't be read or
+no longer holds both files, the check finds nothing on offer and says nothing, on the row or in the
+Event log, as Bifrost runs its own copy and the folder picker said so. Any offer goes, and Update
+pressed then ends without asking. A manifest that's there but wrong still says why. The row reads
+"Checking for updates…" while a check runs and "Up to date." once one finds nothing newer, and a
+newer version puts "Update to 1.3.0…" on the row and Update in the module's title bar, before
+Refresh. A source the check couldn't read says why on the row, and the Event log gets "Couldn't
+check for updates: \<reason\>" with no module id in front, as it goes once for each reason in a
+round of checks however many modules met it. If the reason only means the check didn't get through,
+because GitHub couldn't be reached, was limiting requests or sent an answer Bifrost couldn't read, a
+version already on offer stays beside it, with Update to… or Review… on the row and Update in the
+title bar. Any other reason, such as a repo that's gone or a release with no checksums, takes the
+offer away until a check finds it again.
 
-Two changes to a release are refused outright, and the module stays on its version:
+Three changes to a release are refused outright, and the module stays on its version:
 
+- A repo whose id isn't the one the module was installed from, such as one made again under the
+  same name after the first was deleted, renamed or moved away: "This repo isn't the one you
+  installed from, as GitHub now gives it a different id, so Bifrost won't update from it." The id
+  is read after the release and before the tag, so nothing else of that repo is read.
 - A tag you approved that now points at another commit: "The tag \<tag\> now points to a different
   commit, so Bifrost won't use it." Nothing is downloaded or staged.
 - The release of the installed version, or of the one before it, with files whose checksums aren't
   the ones Bifrost keeps: "The files of \<tag\> have changed since you installed it, so Bifrost
   won't use them."
 
-Update to… on the row, or Update in the title bar, reads the release again and holds it to the
-record as a check does, downloads both files and checks them as an install does, and then asks in
-Heimdall's panel every time (user decision, 2026-12-07). The approval reads "Update \<name\> to
-1.3.0?" and "You're on 1.2.0. Here's what the release says is new:", then the notes as plain text in
-a small box that scrolls and clips, so a markdown link shows as its own characters, or "This
-release has no notes." for none, as a folder install always has. Under the notes it says "It asks
-for nothing new.", or "\<name\> now asks for more. The new permissions are marked." with the new
-ones first, marked New, and the list of what a module can never do. The buttons are Not now and
+A module installed before Bifrost kept the repo's id has none in its record, and gets the one its
+next check reads once the release passes every check, which trusts the repo as it is then, as the
+install did (user decision, 2026-12-09). An id that couldn't be read only means the check didn't get
+through, so an offer stays, as below.
+
+Update to… on the row, or Update in the title bar, reads the release and the repo's id again and
+holds them to the record as a check does, downloads both files and checks them as an install does,
+and then asks in Heimdall's panel every time (user decision, 2026-12-07). The approval reads "Update
+\<name\> to 1.3.0?" and "You're on 1.2.0. Here's what the release says is new:", then the notes as
+plain text in a small box that scrolls and clips, so a markdown link shows as its own characters, or
+"This release has no notes." for none, as a folder install always has. Under the notes it says "It
+asks for nothing new.", or "\<name\> now asks for more. The new permissions are marked." with the
+new ones first, marked New, and the list of what a module can never do. The buttons are Not now and
 Update.
 
 After Update the tag has to point where it did before the question, so a tag moved in the meantime
@@ -340,6 +372,7 @@ gone.
 | Refused | Text |
 | --- | --- |
 | The version on offer isn't newer | \<new\> isn't newer than \<installed\>, so there's nothing to update. |
+| GitHub gives the repo another id than the one the module was installed from | This repo isn't the one you installed from, as GitHub now gives it a different id, so Bifrost won't update from it. |
 | An approved tag moved | The tag \<tag\> now points to a different commit, so Bifrost won't use it. |
 | A kept version's release has new files | The files of \<tag\> have changed since you installed it, so Bifrost won't use them. |
 | The repo or folder now holds a module with another id | This version has a different id, \<id\>, so it can't update this module. |
@@ -535,7 +568,7 @@ Fixed layout a module's panel opens as a tab in the middle.
 
 ### Signals
 
-A module hears three signals on protocol 2's signal line, each as `{"name": …, "type": "signal",
+A module hears four signals on protocol 2's signal line, each as `{"name": …, "type": "signal",
 "value": …}`, which the host hands to `__bifrostOnSignal`:
 
 - `refresh`, with no value, when you press Refresh.
@@ -549,6 +582,9 @@ A module hears three signals on protocol 2's signal line, each as `{"name": …,
   of its panels is focused already. The same panel twice sends once, a module that shows a notice
   hears nothing, and while the window isn't key a change waits until it is, so a module in the
   background never thinks it has your attention.
+- `update`, `{"slack": ["C…"]}`, to a module that holds `slack-read`, with the channels it reads
+  whose messages have changed or whose pending read has ended, and with `"chosen": true` or
+  `"connection": true` when what it can read has changed (see "The update signal").
 
 ### Events and text fields
 
@@ -634,9 +670,10 @@ no code to add, so they show only their notice, and a crash's stderr goes to the
 
 Installs and updates write their own lines, with the module's id in front like the rest: "Installed
 \<version\> from \<source\>.", "Updated from \<old\> to \<new\>." and "Went back to \<version\>." A
-dev module adds "Reloaded after its files changed." and, in sample mode, its two "Sample data:"
-lines. The one line with no id is "Couldn't check for updates: \<reason\>", as a round of checks
-writes it once for every module that met the reason.
+dev module adds "Reloaded after its files changed." and, in sample mode, its "Sample data:" lines. A
+module's Slack reads and links write lines of their own, at most one a minute for each kind and
+target ("Slack" and "Links"). The one line with no id is "Couldn't check for updates: \<reason\>",
+as a round of checks writes it once for every module that met the reason.
 
 Bifrost kills every module host as it quits, once its last saves are done (2 s at most), so no
 module process outlives it, and the update checks stop with it.
@@ -644,9 +681,12 @@ module process outlives it, and the update checks stop with it.
 ## Permissions and the approval
 
 Storage and a module's own panels need no permission. Everything else a module can ask Bifrost for
-sits behind one, which the manifest asks for with a reason and you allow or don't. All of them are
-Standard for now, and the title bar, the approval and Settings show a module's tier as a badge
-(the highest tier it asks for, or Standard when it asks for nothing).
+sits behind one, which the manifest asks for with a reason and you allow or don't. Most are
+Standard, while the two that reach past Bifrost, reading Slack and opening links in your browser,
+are Permissive, and each of those has a target you pick or see: the channels you choose for
+`slack-read`, and the hosts `open-links` names. The title bar, the approval and Settings show a
+module's tier as a badge, "Standard" or "Permissive", which is the highest tier it asks for, or
+Standard when it asks for nothing.
 
 | Permission | What it lets the module do |
 | --- | --- |
@@ -657,11 +697,16 @@ Standard for now, and the title bar, the approval and Settings show a module's t
 | `llm-jobs` | Send text to an AI model for short jobs. It can't use the web, files or tools. |
 | `llm-jobs-auto` | Run module jobs without waiting for you to press Refresh |
 | `discuss` | Suggest sessions for you to start |
+| `slack-read` | Read messages in the public Slack channels you choose (Permissive) |
+| `open-links` | Open links in your browser (Permissive) |
 
 A grant only counts while the manifest asks for it, you allowed it and you haven't turned it off,
 and `llm-jobs-auto` also needs `llm-jobs`. Allow gives everything the manifest asks for apart from
 what you turned off, and a permission you turned off stays off through Reloads and updates. A grant
-the manifest drops goes, so a later version that wants it back asks again.
+the manifest drops goes, so a later version that wants it back asks again. The hosts you allowed
+with `open-links` are kept with the grant, so a manifest that later names a host you haven't allowed
+asks for `open-links` again, as a raised job cap asks for `llm-jobs` again, and a host the manifest
+drops stops counting.
 
 The approval is the first thing in Heimdall's panel, which opens by itself (`HeimdallPanels` and
 `ApprovalView`). For a Load it reads "Allow \<name\>?" with the module's id and source under it,
@@ -682,6 +727,17 @@ line depends on why it shows:
 | Update | You're on \<current\>. Here's what the release says is new: (then the notes, and "It asks for nothing new." or the line above) | The new ones, listed first |
 | You turn a permission back on in Settings | You turned the marked permission back on in Settings, so it needs your Allow again. | That permission |
 
+Two permissions get a line of Bifrost's own under the author's reason (user decisions, 2026-12-09
+and 2026-12-10). Under `slack-read`, when an Allow would give it to a module with no channels chosen
+yet, the line says what comes after: "You'll choose the channels next." while Slack's connected, or
+"Connect Slack in Settings > Modules, then choose the channels." Under `open-links` it says which
+links open straight away, such as "Links to example.com and *.example.org open straight away, and
+any other link asks you first.", then a line for each wildcard, such as "*.example.org includes any
+subdomain of example.org.", then "Links that look like they hold a token or key won't open, but
+the check can miss some, so only allow sites you trust.", or only "Every link asks you first." when
+the manifest names no host. An Allow that gives `slack-read` to a module with no channels chosen
+puts the channel picker up straight after it (see "The channel picker").
+
 One approval shows at a time and the rest queue in order. Closing Heimdall's panel answers every
 one of them No and cancels a Discuss request. Turning a permission off in Settings > Modules works
 at once, and turning it back on shows an approval, so the switch only reads On once you've allowed
@@ -694,8 +750,9 @@ A module makes a call with `__bifrostCall(name, args)`, which the client library
 `code`. A module can't say who it is: Heimdall takes the module from the run that received the
 call, never from the args. Heimdall checks every call in this order and refuses at the first
 failure (`HeimdallRouter`): the call cap, that the module is still on, that Bifrost knows the call,
-that you allowed its permission, the args and their caps, and the set or notification cap. The
-host checks the line size and how many calls wait before any of that.
+that you allowed its permission, the args and their caps, that you chose the Slack channel the call
+reads, and the set or notification cap. The host checks the line size and how many calls wait
+before any of that.
 
 | Call | Needs | Args (only these keys) | Answer |
 | --- | --- | --- | --- |
@@ -707,6 +764,10 @@ host checks the line size and how many calls wait before any of that.
 | `serviceStatus.get` | `read-service-status` | none | A row for each service, with its incidents |
 | `llm.job` | `llm-jobs` | `prompt`, optional `input`, optional `json` | `{text}`, or `{json}` for a JSON job |
 | `discuss.request` | `discuss` | `title`, optional `cards` | `null` at once |
+| `slack.channels` | `slack-read` | none | `[{id, name}]`, the chosen channels Slack still has, in the order you chose them |
+| `slack.history` | `slack-read`, the channel chosen | `channel`, optional `limit` | `{messages, fetchedAt, pending}`, newest first |
+| `slack.thread` | `slack-read`, the channel chosen | `channel`, `ts` | `{messages, fetchedAt, pending}`, the parent then its replies |
+| `slack.user` | `slack-read` | `id` | `{id, name}`, or `null` |
 
 - The session list has at most 200 rows, newest activity first, and never a session Discuss
   started. `state` is `working`, `needs-you`, `error`, `idle` or `parked`, and `branch` can be
@@ -719,12 +780,17 @@ host checks the line size and how many calls wait before any of that.
   whole milliseconds since 1970.
 - A notification shows as "\<module name\>: \<title\>", and a click on it opens the module's
   first panel. With Notifications off in Settings nothing shows, but the call still answers `null`.
+- The Slack calls are in "Slack" below. Every id in their args has to be in Slack's own form, or
+  the call is `bad-input`: a channel is `C` and 8 to 12 of `A-Z0-9`, a user `U` or `W` and 8 to 12,
+  and a `ts` 10 digits, a dot and 6 digits. So a direct message's id never gets as far as the
+  reader. `limit` is a whole number from 1 to 50, and 30 when it's left out.
 - The answer to every call but `storage.get` goes through the secret filter on the way out, so a
   token in a session name, a job's answer or anywhere else reaches the module as `***`. Every text
   and key in it is cleaned of hidden characters first, all but tab and LF, so a module that shows
   a session's name, a folder, a branch or a job's answer never pauses on one. Text you type into
   a module's own field isn't filtered, as a field exists to hand its text to the module (user
-  decision, 2026-12-01).
+  decision, 2026-12-01). That was checked again once modules could open links, and the links are
+  checked on the way out instead (user decision, 2026-12-09, and "Links").
 - A title, a label, a card's text or a notification's body with a character that carries more
   than four combining marks is refused with `bad-input`, as the manifest's texts are.
 
@@ -747,10 +813,13 @@ A call Heimdall turns down gets one of these codes (`CallRefusal`), which an aut
 | `discuss-open` | Bifrost is already showing a request, so wait until it's closed. |
 | `discuss-too-soon` | Wait a moment before you ask again. |
 | `no-sample-data` | sample-data.json has no answer for this call. |
-| `not-available-yet` | Only a build with no call services gives this one, which no Bifrost Dev with a host does. |
+| `slack-not-connected` | Slack isn't connected, so ask the user to connect it in Settings > Modules. |
+| `channel-not-chosen` | The user hasn't chosen this channel for this module. |
+| `not-available-yet` | Only a build with no call services gives this one, which no build with a host does. |
 
-The host's own refusals, `too-many-calls`, `call-too-large`, `bad-call` and `bad-answer`, stay as
-they were, and Heimdall never hears of them.
+Slack's own failures reach the module as `call-failed`, with the method and Slack's error code in
+the Event log only. The host's own refusals, `too-many-calls`, `call-too-large`, `bad-call` and
+`bad-answer`, stay as they were, and Heimdall never hears of them.
 
 ### Storage
 
@@ -842,15 +911,307 @@ and while the module sets `disabled`.
 
 ### Heimdall's panel
 
-Heimdall's panel (`heimdall` in the layout) holds one item at a time, an approval or a Discuss
-request, and says "Nothing's waiting for you here." when you open it with nothing queued. It opens
+Heimdall's panel (`heimdall` in the layout) holds one item at a time, an approval, a channel picker,
+a Discuss request, a link's confirm or the notice of a link it didn't open, and says "Nothing's
+waiting for you here." when you open it with nothing queued. It opens
 by itself when something needs you and closes again once the last item has been answered. Everything
 a module wrote in it is clipped to its own frame, so combining marks can't paint over the lines
 around it, and the module's id and source, as "\<id\> · \<source\>", sit under each heading, so a
 module can't pass itself off as another or as Bifrost. The source is a dev module's folder, a
 folder install's folder or `github.com/owner/name`, with your home folder as `~`. Its frame has a
 purple top line and a purple border whenever it's the active tab, and a purple glow instead of the
-cyan one only while it's on top (`docs/behaviour/windows.md`).
+cyan one only while it's on top (`docs/behaviour/windows.md`). An approval's, a picker's and a link
+confirm's buttons only count once the item has shown for half a second, so the second click of a
+double-click on Allow can't answer what comes up under it, and closing the panel answers every
+approval No and cancels its pickers, link confirms and a Discuss request.
+
+## Slack
+
+A module that holds `slack-read` can read the public Slack channels you chose for it, and nothing
+else in Slack. Bifrost does the reading itself, through one Slack connection that belongs to
+Heimdall, so a module never holds a token, never names a channel you didn't choose and gets
+Slack's text through the secret filter like any other answer. Slack is only there in a build with
+the module host.
+
+### Connecting
+
+Slack connects from the Slack group at the top of Settings > Modules (`docs/behaviour/settings.md`).
+Connect Slack starts a sign-in with PKCE and no client secret (`SlackAccount` and `SlackSignIn`):
+Bifrost opens Slack's authorize page in your browser, asking for three user scopes and nothing
+else, `channels:history`, `channels:read` and `users:read`, then waits up to 10 minutes for Slack to
+send the browser back to its own URL scheme, `bifrost://slack-auth` for the Release app or
+`bifrost-dev://slack-auth` for Bifrost Dev, as each build's Info.plist claims its own. A state
+value ties the callback to the sign-in that asked for it, so a link some web page opens, a second
+callback or one after the wait is ignored, and the Event log says "Slack: a sign-in link Bifrost
+didn't start was ignored." at most once a minute. Bifrost swaps the code for tokens with the
+verifier only it knows. A grant with any scope beyond those three, or with a bot token, has every
+token revoked straight away and nothing kept. Then `auth.test` gives the workspace's address, the
+tokens go into the keychain, and only then does `slack.json` name the workspace
+(`docs/behaviour/stores.md`). The window comes forward and the Event log says "Slack: connected to
+\<workspace\>."
+
+Bifrost never reads or sends a direct message. Its scopes don't cover them, every channel id has to
+be a `C` id before any request goes out, and the reader asks `conversations.list` for public
+channels only and drops any channel Slack marks as private, a direct message or a group, though
+the scopes are the real barrier. Bifrost never holds a client secret either.
+
+The sign-in goes through Bifrost's own Slack app, which anyone can connect with one Allow, or
+through an app you've made for your workspace, once you've given its client ID under "Use your own
+Slack app". Your own app reads at Slack's usual limits rather than the ones Slack gives an app
+that isn't on its Marketplace yet. A connection belongs to the app that made it, which refreshes it
+and sets how fast the reader may ask, so changing the app disconnects Slack first.
+
+### Tokens and signing out
+
+Nothing reads the keychain until a token is needed, so a Bifrost that's connected with no Slack
+module running never touches it. The first read keeps the pair in memory. When the access token
+has 5 minutes or less left, one refresh runs however many reads ask at once, and its new pair is
+saved to the keychain before a token goes out. While the pair is in memory the secret filter masks
+both tokens, so neither can reach a module in any answer.
+
+Slack can sign Bifrost out. A refresh Slack refuses for good, as it does a revoked or expired
+refresh token, forgets the sign-in, writes "Slack: the sign-in has expired, so Slack needs
+connecting again." to the Event log, and Settings says "Slack has signed Bifrost out, so connect
+again to keep reading channels." in the warning colour. A refresh whose new pair the keychain won't
+save signs Slack out at once in the same way, with both pairs revoked first, as a pair kept only in
+memory would be out of reach after a quit and still live at Slack. Its line is "Slack: the keychain
+wouldn't save the new sign-in, so Slack needs connecting again." A keychain item for another
+workspace, or one that won't read, has its tokens revoked and signs out too.
+
+Disconnect has the reader drop every message it holds, then revokes the refresh token and then the
+access token at Slack, so neither can be used or renewed, deletes both from the keychain and
+forgets the workspace, whatever Slack answered, and the Event log says "Slack: disconnected." When
+the pair isn't in memory and the keychain won't hand it over, Disconnect stops and Slack stays
+connected, as forgetting the workspace would leave a live refresh token nothing could reach.
+Settings then says "Couldn't disconnect, the keychain didn't open. Try again." under the button,
+and the Event log "Slack: couldn't disconnect, the keychain didn't open."
+
+From the moment a Disconnect or a sign-out starts, every Slack call gets `slack-not-connected`,
+and once the reader has dropped what it held, every running module that reads Slack hears an update
+(see "The update signal").
+
+### The channel picker
+
+The channel picker lives in Heimdall's panel, as choosing a target is part of allowing a permission
+(user decision, 2026-12-09). It opens by itself after an Allow that gives `slack-read` to a module
+with no channels chosen yet, and from "Choose channels…" on the module's `slack-read` row in
+Settings > Modules while that's on. A module can never open it.
+
+It reads "Choose channels for \<name\>", with the module's id and source under it, then "\<name\>
+can read messages in the public channels you tick, and nothing else in Slack." With Bifrost's own
+app it adds "Until Bifrost is on the Slack Marketplace, Slack lets it read one channel a minute, so
+a few channels work best." Under that come a Search channels field, "\<n\> of 20 chosen" and
+Slack's public channels that aren't archived, each on one line with `#` in front, with the
+module's own channels ticked, then Cancel and Save.
+
+- The list loads as the picker shows, with "Loading your channels…", 200 channels at a time and up
+  to 10 pages, and it's kept for 10 minutes. One that hasn't come within 30 s, or that Slack
+  failed, says "Bifrost couldn't load your channels from Slack, so try again in a minute." with
+  Try again.
+- With Slack not connected it says "Connect Slack in Settings > Modules first." with Open Settings,
+  and the list loads by itself once Slack connects.
+- A channel the module reads that Slack's list doesn't have any more stays at the top under its id,
+  so a Save never drops it without you seeing. Nothing past the twentieth can be ticked.
+- Save needs the list, so you've seen what you're saving. Cancel, or closing the panel, keeps the
+  channels as they were.
+
+Heimdall keeps only the ids of the channels you chose, in `heimdall.json`, and the names Settings
+shows stay in memory. A Save that changes them tells the module, and a channel it loses is let go
+of in the reader, so the module can't look up the people who wrote there any more.
+
+### Reading
+
+The reader (`SlackReader`) reads Slack when a running module asks, within Slack's limits, and holds
+what it read in memory only. Slack's limits are per method, per workspace and per app, so every
+Bifrost connected through Bifrost's own app in a workspace shares one budget, and Slack's
+`Retry-After` is what really governs it. The budget only keeps Bifrost from asking early
+(`SlackBudget`):
+
+| Method | Bifrost's app | Your own app |
+| --- | --- | --- |
+| `conversations.history` and `conversations.replies` | 1 a minute each, 15 messages a call | 1 every 1.2 s, 100 messages a call |
+| `conversations.list` | 1 every 3 s | 1 every 3 s |
+| `conversations.info` | 1 every 1.2 s | 1 every 1.2 s |
+| `users.info` | 1 every 0.6 s | 1 every 0.6 s |
+
+Each method has its own queue, and one fetch runs from each at a time. A 429 holds that method back
+for Slack's `Retry-After`, from 1 s to 15 minutes, or a minute when it gives none, the fetch goes
+back to the front of its queue, and the Event log says "Slack: \<method\> is waiting \<n\> s, as
+Slack asked Bifrost to slow down." at most once a minute for each method.
+
+- A channel read in the last minute, or the last 10 s with your own app, is answered from memory
+  with no call. Otherwise the ask queues one fetch for it, or joins the one already queued, and
+  waits up to 10 s for it when the queue can start it now. When it can't, the answer comes at once
+  from memory with `pending: true`, and an update follows when the fetch ends.
+- A fetch reads the newest page and merges it with what's held. When that page's oldest message is
+  newer than the newest one held, up to three older pages fill the gap, and a read of several
+  pages counts as fresh from its last page.
+- A channel keeps its newest 200 messages. A message is its `ts`, its author's id (or `null`), its
+  text in Slack's own markup, cleaned of hidden characters and cut to 4,000 units with "…", its
+  `threadTs` (or `null` outside a thread), how many replies it has and whether it was edited.
+  Joins, leaves and changes of topic, purpose, name or pins aren't anyone's messages, so they're
+  left out.
+- `slack.history` gives up to `limit` of the channel's newest messages, newest first. A page can
+  hold fewer than asked, as the answer is cut to fit the host's line, keeping the newest.
+- A thread is read only for a parent the reader holds in that channel with at least one reply, and
+  any other `ts` is `bad-input`. It's read from the parent on the same way, and the page is the
+  parent, then the replies oldest first, cut to fit as a channel's is. The reader holds at most 50
+  threads.
+- A user is looked up only when a message the asking module has read names them, as its author or
+  in a mention, so a module can't make Bifrost spend the workspace's budget on whoever it names.
+  A name is the display name, else the real name, else the user name, kept for an hour, for 500
+  users at most. A lookup that doesn't land within 10 s, or one for someone the module hasn't seen,
+  answers `null`.
+- `slack.channels` names the chosen channels from the picker's list or `conversations.info`, each
+  kept for an hour, and leaves out any that isn't a public channel any more. When the names haven't
+  all come within 30 s it answers `too-fast`, as that's Bifrost waiting its turn rather than Slack
+  failing, and the lookups go on, so the next ask has them.
+- A fetch Slack fails is the answer to every ask until the channel is due again, as a fresh read
+  is, so a module that asks again on every update can't make Bifrost read a failing Slack any
+  faster than a working one. The module gets `call-failed`, and the Event log says "Slack:
+  \<method\> failed (\<code\>)." at most once a minute for each method and code.
+- A module can have at most 20 fetches waiting.
+
+What the reader holds goes when Bifrost quits, at a Disconnect or a sign-out, 30 minutes after the
+last ask for it, and a minute after the last running module that asked about it has stopped. A
+module that stops, as when its last panel closes, takes its waiting fetches with it unless another
+module asked for them too, and a fetch it was the last asker of keeps nothing it reads, so Bifrost
+only reads a channel while a module that uses it is open. A module that loses a channel lets go of
+it the same way.
+
+### The update signal
+
+Bifrost tells each running module that holds `slack-read` when what it can read has changed, with
+an `update` signal that names the channels it reads among those that changed, such as
+`{"slack": ["C0123ABCD"]}`. It comes:
+
+- when the reader has seen the messages of a channel, or of one of its threads, change;
+- when a read the module was answered `pending` for has ended, whether it changed anything or
+  failed, so no page stays pending for good;
+- with `"chosen": true`, when you change the module's channels in the picker, naming the new set
+  and then what it lost, and when you turn `slack-read` off or back on, naming all of them;
+- with `"connection": true` and every channel the module reads, right after Slack connects and once
+  a Disconnect or a sign-out has dropped what the reader held.
+
+The flags are there because the framework's hooks stop asking after `call-failed` until you press
+Refresh, and only an update that says what the module can read has changed wakes them before that
+(`docs/writing-modules.md`). A module in sample mode never hears an update, and one that a full
+outbox turns away isn't sent again, which is why the framework asks again by itself while a page
+is pending.
+
+### The Event log
+
+Each Slack read a module makes writes a line with the module's id in front, at most one a minute
+for each module, part and target, so a module that reads a channel every few seconds can't flood
+the log (user decision, 2026-12-09). A line names what was read and never holds any of it:
+"\<id\>: read Slack channel \<channel\>.", "\<id\>: listed its Slack channels.", "\<id\>: read a
+Slack thread in \<channel\>." and "\<id\>: looked up Slack users." A thread's `ts` and a user's id
+are whatever the module asks for, so those two get one line a minute for each module whatever they
+name, and a thread's line names the channel of the first one in that minute (user decision,
+2026-12-10).
+
+Slack's connection writes these, and none of them, or of the reader's, holds a token, a code, a
+verifier, a state or anything Slack wrote:
+
+| When | Line |
+| --- | --- |
+| Slack connects | Slack: connected to \<workspace\>. |
+| Disconnect | Slack: disconnected. |
+| Slack refused a refresh | Slack: the sign-in has expired, so Slack needs connecting again. |
+| The keychain wouldn't save a refresh | Slack: the keychain wouldn't save the new sign-in, so Slack needs connecting again. |
+| The keychain stopped a Disconnect | Slack: couldn't disconnect, the keychain didn't open. |
+| A callback Bifrost didn't start, once a minute at most | Slack: a sign-in link Bifrost didn't start was ignored. |
+| Slack failed a call, once a minute for each method and code | Slack: \<method\> failed (\<code\>). |
+| Slack asked Bifrost to wait, once a minute for each method | Slack: \<method\> is waiting \<n\> s, as Slack asked Bifrost to slow down. |
+| The Release app's sign-in went to the login keychain, once a launch | Slack: the keychain wouldn't keep Bifrost's sign-in in its own item, so it's in your login keychain instead. |
+
+### Sample data
+
+In sample mode the Slack calls answer from `sample-data.json`, and Slack doesn't need to be
+connected: `slack.channels` from its list of up to 20 channels, which count as the ones chosen,
+`slack.history` from each channel's messages keyed by its id, `slack.thread` from each thread's
+parent and replies keyed `C…/ts`, and `slack.user` from names keyed by user id, with `null` for a
+user the file doesn't name. Each message has exactly the keys a real one has, `fetchedAt` is
+`null`, and no Event log line is written.
+
+## Links
+
+A module shows a link as a `SourceLink` block, and only Heimdall opens one, on your own click. The
+block takes a `label` (required, one line), `disabled`, and exactly one of two targets:
+
+- `slack`, `{channel, ts, thread?}`, a Slack message, which needs only `slack-read`, as Heimdall
+  builds the link itself from the workspace's address, so a module can't add anything to it:
+  `<workspace>archives/<channel>/p<ts without its dot>`, with `?thread_ts=<thread>&cid=<channel>`
+  after it for a reply. It opens straight away, with no confirm, while the module holds
+  `slack-read`, you chose the channel for it, Slack's connected and the workspace's address is
+  `https` under `.slack.com`. A `thread` of `null` counts as none, so a message's `threadTs` can go
+  in as it is.
+- `href`, a web link, which needs `open-links` and goes through Heimdall's link rule.
+
+A press goes straight to Heimdall and never to the module, so a module can't open anything without
+your click and can't fake one. The link draws in Bifrost's own link look, with the dim text colour
+that lightens under the pointer, and its tooltip is the whole URL, or "Open in Slack". It draws off,
+at the opacity of Bifrost's other dead controls, while a press would do nothing: under a notice,
+without the permission it needs, for a Slack message whose channel isn't chosen or while Slack
+isn't connected, and while the module sets `disabled`.
+
+### open-links and its hosts
+
+`open-links` names up to 10 hosts in the manifest, and links to those open straight away while any
+other link asks you first. With no `hosts` every link asks (user decision, 2026-12-09).
+
+```json
+{"id": "open-links", "reason": "Opens the pages a message links to.",
+ "hosts": ["example.com", "*.example.org"]}
+```
+
+A host (`LinkHost`) is a domain name in lower-case ASCII, with any other letter written as an
+`xn--` label, of 253 characters at most and two labels or more, each 1 to 63 letters, digits and
+hyphens that don't start or end with a hyphen. The last label is letters only, so an IP address
+can't pass for one, and `localhost` and anything under `.local`, `.localhost`, `.internal` or
+`.arpa` are refused, as those reach your Mac or its network rather than the web. `*.` in front
+covers every name under a domain of two labels or more but never the domain itself, so
+`*.example.org` matches `www.example.org` and `a.b.example.org` and not `example.org`, while
+`*.com` is refused. A shared suffix such as `*.co.uk` or `*.github.io` still passes, as the user
+decided the rule stops there, so a wildcard trusts everything under it, which for a shared suffix is
+everyone's sites. The approval shows each pattern exactly as the module wrote it, with a line for
+what each wildcard covers.
+
+### The link rule
+
+A web link (`LinkRule`) is an `https` URL of 2,048 units at most, with no user or password, no port
+but 443, a host that passes the rules above, and only the characters a URL can hold as they are,
+so nothing hidden, no space and no backslash. A `SourceLink` whose `href` isn't one is refused like
+any other bad prop, which pauses the module. A press then goes through these in order (user
+decisions, 2026-12-09):
+
+1. A link holding a token of a known form, or any secret Bifrost holds, Slack's tokens among them,
+   in the URL or in its percent-decoded forms up to three rounds deep, isn't opened, approved host
+   or not. Heimdall's panel says "Bifrost didn't open this link" and "It holds something that looks
+   like a token or key, so it stays on your Mac." with OK.
+2. A link to a host the module may open straight away opens in your default browser.
+3. Any other link asks in Heimdall's panel: "Open this link?", "\<name\> wants to open this link in
+   your browser.", the whole URL, wrapped, selectable and never cut, and "It goes to \<host\>.",
+   with Open link and Cancel. Open link isn't the default button, so Return opens nothing, and the
+   press reads everything again, the module's grant and Bifrost's secrets included, so a link that
+   would now be refused gets the notice instead.
+
+A confirm or a notice only goes up while Heimdall's panel is free, so a press while something else
+waits there asks nothing.
+
+The secret check is a best effort. It finds tokens of the forms it knows and the secrets Bifrost
+holds, but a module that has a secret, such as one you typed or pasted into its field, can still
+reverse it, write it in hex or split it over two query values, and an approved host then gets it
+with no ask. So a host you allow is trusted with anything in its URL, and a wildcard with
+everything under it, which is why the approval says to only allow sites you trust.
+
+Each open, ask and refusal writes a line, at most one a minute for each module, kind and host:
+"\<id\>: opened a link to \<host\>.", "\<id\>: asked to open a link to \<host\>.", "\<id\>: a link
+to \<host\> wasn't opened, as it held what looks like a secret." and "\<id\>: opened a Slack message
+in \<channel\>.", and an open writes its line once the browser has the link. In sample mode nothing
+opens, and a press only writes "\<id\>: Sample data: a link to \<host\>.", with `slack.com` for a
+Slack message. A link there follows the manifest, as nothing is granted: a web link needs
+`open-links`, and a Slack message `slack-read` and a channel the sample file lists.
 
 ## Caps
 
@@ -915,6 +1276,31 @@ Installs, updates and the author's tools have caps of their own (`InstallLimits.
 | A dev reload after a change | 300 ms after the last change (`ModuleLimits.reloadDebounce`) |
 | `sample-data.json` | 1 MiB, nesting 16, no link |
 
+Slack and links have caps of their own (`SlackReader`, `SlackBudget`, `ChannelCache`, `CallLimits`,
+`LinkRule` and `LinkHost`), and Slack's own limits are in "Reading":
+
+| Cap | Value |
+| --- | --- |
+| Channels a module can read | 20 |
+| Hosts on `open-links` | 10 |
+| A web link | 2,048 units |
+| `slack.history`'s `limit` | 1 to 50, and 30 when it's left out |
+| A message's text | 4,000 units, cut with "…" |
+| A channel's messages in memory | The newest 200 |
+| Threads and users in memory | 50 and 500 |
+| A channel or thread counts as fresh | 60 s, or 10 s with your own Slack app |
+| A cold channel's ask waits for its fetch | Up to 10 s, when its queue can start it now |
+| Older pages that fill a gap | 3 at most |
+| Channel names, users and the channel list | Kept for 1 hour, 1 hour and 10 minutes |
+| The names `slack.channels` waits for | 30 s, then `too-fast` |
+| The picker's channel list | 200 a page, 10 pages, 30 s to come |
+| Fetches waiting for one module | 20 |
+| Slack's `Retry-After` | Taken from 1 s to 15 minutes, and 60 s when Slack gives none |
+| What the reader holds | Until 30 minutes after the last ask, or a minute after the last running module that asked has stopped |
+| A sign-in's wait for its callback | 10 minutes |
+| An access token's refresh | When it has 5 minutes or less left |
+| A Slack read's or a link's Event log line | One a minute for each module, part and target |
+
 A module that goes over a tree or batch cap is paused, as is one that sends a line over 1 MiB, one
 nested too deeply or one that isn't JSON. A line the host won't take ends the host instead, which
 shows as a crash, though Heimdall checks its own lines against the host's caps first so that only a
@@ -952,6 +1338,29 @@ These are known and left as they are for now.
   `installed` and each module's folders and files, is opened without following links. Only a
   program already running as you could put a link there, and that program could change the files
   anyway.
+- Every Bifrost that connects a workspace through Bifrost's own Slack app shares Slack's one
+  history call a minute there, so a busy workspace, or a module with several channels, reads
+  slowly until Bifrost is on the Slack Marketplace. A module shows what's held, with `pending`,
+  in the meantime, and your own Slack app is the way round it for one workspace.
+- A message that gets its first reply after it has left the newest page can't open its thread, as
+  only the newest page is read again, so the reader's copy of it still has no replies.
+- An edit to an older message the reader holds only shows once the reader has let the channel go,
+  30 minutes after the last ask or a minute after the modules that read it have stopped, for the
+  same reason.
+- A module that draws a `SourceLink` from a URL it found in a message pauses itself when that URL
+  isn't a link Heimdall opens, as the `href` is refused like any other bad prop. The framework's
+  harness refuses it the same way, so a test with such a message finds it
+  (`docs/writing-modules.md`).
+- macOS gives `bifrost-dev://` to one Bifrost Dev, and every work tree's Debug build registers
+  itself, so a sign-in in one copy can come back to another, which ignores a callback it didn't
+  start, and the sign-in waiting in the first copy times out.
+- A workspace that restricts which apps its members can add shows Slack's request page and never
+  calls back, so the sign-in times out with "Slack didn't connect in time, so try again." until an
+  admin approves the app.
+- Bifrost Dev keeps Slack's sign-in in the login keychain, where an item is tied to the signature of
+  the build that wrote it, so macOS may ask once after a rebuild, and Always Allow is fine. The
+  Release app's item is in the data protection keychain, which doesn't ask, unless the keychain sent
+  it to the login keychain instead, which the Event log says.
 - A module panel that's a tab in Fixed and is also held by a frame of the hidden panel layout keeps
   its ended session counted as open after the hub closes it, until you leave Fixed. Turning
   Developer mode back on in Fixed then starts that dev module with no panel showing until you

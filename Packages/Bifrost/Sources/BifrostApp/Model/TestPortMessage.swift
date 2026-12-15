@@ -59,6 +59,24 @@
 //   row of the PR in the Reviews panel, as the button or the menu item of the row does. The PR
 //   key is "Owner/Repo#n" (PRKey.text). The answer comes at once, and the state shows the result.
 // - {"op":"quit"}: quit the app after the answer.
+//
+// These drive the Marketplace screenshot copy, and only a test home takes them (needsTestHome):
+// - {"op":"settings-section","section":"<section ID>"}: open Settings at that section
+//   (SettingsSection), as a click on its tab does.
+// - {"op":"window-size","w":<n>,"h":<n>}: make the window n by n points, as long as that fits
+//   on its screen. Each is a whole number, at least the window's own minimum.
+// - {"op":"frame","panel":"<panel ID>","x":<n>,"y":<n>,"w":<n>,"h":<n>}: move and size the
+//   frame that holds the panel, in canvas points, as a drag would. The layout keeps it inside
+//   the canvas, so a big rect fills it.
+// - {"op":"module-install","folder":"<absolute path>"}: Install from folder… with that folder in
+//   place of the picker. Heimdall's panel still asks, and the answer comes once it does, or with
+//   the reason the install was refused before it got that far.
+// - {"op":"heimdall","action":"allow" | "save" | "cancel"}: press Allow, Save or Cancel in
+//   Heimdall's panel, as its buttons do, so a press before the item has shown for long enough
+//   does nothing and gets an error. {"op":"heimdall","action":"tick","names":["<name>",...]}
+//   ticks the public channels with those names in the channel picker that shows.
+// - {"op":"slack","action":"connect" | "disconnect"}: Connect Slack or Disconnect, as the
+//   buttons in Settings > Modules do. The answer comes at once, and the state shows the rest.
 #if DEBUG
 import BifrostFoundation
 import BifrostHealth
@@ -66,8 +84,10 @@ import BifrostLayout
 import BifrostLive
 import BifrostReviews
 import BifrostSessions
+import BifrostSettings
 import BifrostWindows
 import Foundation
+import Heimdall
 
 public enum TestPortRequest: Sendable, Equatable {
     case state, open(PanelID), type(String), key(TestKey), hold(ms: Int), bench(TestBench), quit
@@ -85,6 +105,39 @@ public enum TestPortRequest: Sendable, Equatable {
     case daily(TestDailyAction)
     // A click on the row of a PR in the Reviews panel. The PR is the text of a PR key.
     case reviews(TestReviewsAction, pr: String)
+    // Settings at the section with this ID (SettingsSection).
+    case settingsSection(String)
+    // The window's new size in points.
+    case windowSize(width: Int, height: Int)
+    // The new rect of the frame that holds the panel.
+    case frame(PanelID, LayoutRect)
+    // Install from folder… with this absolute path.
+    case moduleInstall(String)
+    case heimdall(TestHeimdallAction)
+    case slack(TestSlackAction)
+
+    // The requests that drive Slack, Heimdall's panel and the window for the screenshot copy,
+    // which only a test home takes, as they reach the real Slack and change what the user sees.
+    public var needsTestHome: Bool {
+        switch self {
+        case .settingsSection, .windowSize, .frame, .moduleInstall, .heimdall, .slack: true
+        default: false
+        }
+    }
+}
+
+// A press in Heimdall's panel for the test port: Allow on an approval, Save or Cancel in a
+// channel picker (Cancel in a link confirm or a Discuss request too), or ticks in the picker of
+// the public channels with these names.
+public enum TestHeimdallAction: Sendable, Equatable {
+    case allow, save, cancel
+    case tick([String])
+}
+
+// Connect Slack or Disconnect, as the buttons in Settings > Modules do. The raw value is the
+// action in the request.
+public enum TestSlackAction: String, Sendable, Equatable {
+    case connect, disconnect
 }
 
 // An action of the Daily update panel for the test port.
@@ -105,6 +158,7 @@ private enum Field: String, CodingKey {
     case op, panel, text, key, ms, plan, chats, name, sort, patch, action, session
     case blur, background, list, minimised, streaming, metal, scrollback
     case id, confirm, folder, area, pr
+    case section, w, h, x, y, names
 }
 
 // The run of an action of the test port: a session action on a session, or a global action, with
@@ -146,7 +200,9 @@ extension TestPortRequest: Decodable {
     // The forms, by the value of "op".
     private enum Op: String, Decodable {
         case state, open, overview, type, key, hold, bench, quit, setting, live, skills, resume
-        case action, send, releaseNotes, daily, reviews
+        case action, send, releaseNotes, daily, reviews, frame, heimdall, slack
+        case settingsSection = "settings-section", windowSize = "window-size"
+        case moduleInstall = "module-install"
 
         // The fields that the form must have, and the fields that it can have.
         var fields: (required: Set<Field>, optional: Set<Field>) {
@@ -161,6 +217,12 @@ extension TestPortRequest: Decodable {
             case .send: ([.op, .session, .text], [])
             case .daily: ([.op, .action], [.area])
             case .reviews: ([.op, .action, .pr], [])
+            case .settingsSection: ([.op, .section], [])
+            case .windowSize: ([.op, .w, .h], [])
+            case .frame: ([.op, .panel, .x, .y, .w, .h], [])
+            case .moduleInstall: ([.op, .folder], [])
+            case .heimdall: ([.op, .action], [.names])
+            case .slack: ([.op, .action], [])
             case .type: ([.op, .text], [])
             case .key: ([.op, .key], [])
             case .hold: ([.op, .key, .ms], [])
@@ -256,6 +318,60 @@ extension TestPortRequest: Decodable {
                 let pr = PRKey(text: try fields.decode(String.self, forKey: .pr))
             else { throw Self.bad(fields, "review or pause, and the key of a pull request") }
             self = .reviews(action, pr: pr.text)
+        case .settingsSection:
+            let id = try fields.decode(String.self, forKey: .section)
+            guard SettingsSection(rawValue: id) != nil else { throw Self.bad(fields, "a section") }
+            self = .settingsSection(id)
+        case .windowSize:
+            let width = try fields.decode(Int.self, forKey: .w)
+            let height = try fields.decode(Int.self, forKey: .h)
+            guard TestPortMessage.windowWidths.contains(width),
+                TestPortMessage.windowHeights.contains(height)
+            else { throw Self.bad(fields, "a window size") }
+            self = .windowSize(width: width, height: height)
+        case .frame:
+            guard let panel = PanelID(try fields.decode(String.self, forKey: .panel)) else {
+                throw Self.bad(fields, "a panel ID")
+            }
+            self = .frame(panel, try Self.rect(fields))
+        case .moduleInstall:
+            let folder = try fields.decode(String.self, forKey: .folder)
+            guard TestPortMessage.isAbsoluteFolder(folder) else {
+                throw Self.bad(fields, "an absolute folder")
+            }
+            self = .moduleInstall(folder)
+        case .heimdall: self = .heimdall(try Self.heimdallAction(fields))
+        case .slack:
+            let action = try fields.decode(String.self, forKey: .action)
+            guard let action = TestSlackAction(rawValue: action) else {
+                throw Self.bad(fields, "connect or disconnect")
+            }
+            self = .slack(action)
+        }
+    }
+
+    // A frame's rect: x and y from 0, w and h from 1, each up to 100,000 points.
+    private static func rect(_ fields: KeyedDecodingContainer<Field>) throws -> LayoutRect {
+        let values = try [Field.x, .y, .w, .h].map { try fields.decode(Double.self, forKey: $0) }
+        guard values[0] >= 0, values[1] >= 0, values[2] >= 1, values[3] >= 1,
+            values.allSatisfy({ $0 <= TestPortMessage.mostFramePoints })
+        else { throw bad(fields, "a rect in canvas points") }
+        return LayoutRect(x: values[0], y: values[1], w: values[2], h: values[3])
+    }
+
+    // Allow, Save and Cancel have no names, and a tick needs 1 to 20 different channel names,
+    // each one that Slack could give. A null is a bad value.
+    private static func heimdallAction(_ fields: KeyedDecodingContainer<Field>) throws
+        -> TestHeimdallAction
+    {
+        let names =
+            fields.contains(.names) ? try fields.decode([String].self, forKey: .names) : nil
+        switch (try fields.decode(String.self, forKey: .action), names) {
+        case ("allow", nil): return .allow
+        case ("save", nil): return .save
+        case ("cancel", nil): return .cancel
+        case ("tick", let names?) where TestPortMessage.areChannelNames(names): return .tick(names)
+        default: throw bad(fields, "allow, save, cancel, or tick with channel names")
         }
     }
 
@@ -412,9 +528,52 @@ extension TestBench {
     }
 }
 
+// What Heimdall's panel shows, as the state names it. A refused link's notice counts as a link.
+package enum TestPanelItem: String, Sendable, Equatable {
+    case approval, channels, link, discuss
+}
+
+// Where Slack's account stands, as the state names it. signedOut is a sign-in Slack turned down
+// a refresh for, which needs connecting again.
+package enum TestSlackStatus: String, Sendable, Equatable {
+    case notConnected, waiting, connected, signedOut
+}
+
+// What a test home's state adds for the screenshot copy: the window's number, whether the build
+// has Heimdall's panel, what it shows and whether a channel picker's list has loaded, and where
+// Slack stands, if the build has an account, with how many messages the reader holds for each
+// channel a module reads.
+package struct TestHomeParts: Sendable, Equatable {
+    package var windowNumber: Int
+    package var hasHeimdall: Bool
+    package var shows: TestPanelItem?
+    package var channelsLoaded: Bool
+    package var slack: TestSlackStatus?
+    package var cached: [String: Int]
+
+    package init(
+        windowNumber: Int, hasHeimdall: Bool, shows: TestPanelItem? = nil,
+        channelsLoaded: Bool = false, slack: TestSlackStatus? = nil, cached: [String: Int] = [:]
+    ) {
+        self.windowNumber = windowNumber
+        self.hasHeimdall = hasHeimdall
+        self.shows = shows
+        self.channelsLoaded = channelsLoaded
+        self.slack = slack
+        self.cached = cached
+    }
+}
+
 package enum TestPortMessage {
     // The times of a hold, in milliseconds.
     package static let holdTimes = 1...10_000
+    // A window-size request's width and height, from the window's own minimum.
+    package static let windowWidths = Int(WindowPlacement.minWidth)...8_192
+    package static let windowHeights = Int(WindowPlacement.minHeight)...8_192
+    // The most points a frame request's x, y, w or h can be.
+    static let mostFramePoints = 100_000.0
+    // The longest folder a module-install request can name, in bytes, which is macOS's own cap.
+    static let folderBytes = 1_024
     // The chats of a bench run, the longest name of its results file and the scrollback lines.
     package static let benchChats = 1...8
     static let benchNameLength = 40
@@ -436,6 +595,73 @@ package enum TestPortMessage {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-".unicodeScalars)
         return (1...benchNameLength).contains(name.unicodeScalars.count)
             && name.unicodeScalars.allSatisfy(allowed.contains)
+    }
+
+    // An absolute path with nothing in it that could make it read as another folder: it starts
+    // with "/", has no "." or ".." part and no control character, and fits macOS's cap.
+    package static func isAbsoluteFolder(_ path: String) -> Bool {
+        guard path.hasPrefix("/"), path.utf8.count <= folderBytes,
+            !path.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+        else { return false }
+        return !path.split(separator: "/").contains { $0 == "." || $0 == ".." }
+    }
+
+    // 1 to 20 different names, as many as a module can read, each as long as Slack lets a
+    // channel's name be.
+    package static func areChannelNames(_ names: [String]) -> Bool {
+        (1...ModuleRecord.mostChannels).contains(names.count) && Set(names).count == names.count
+            && names.allSatisfy { (1...SlackChannel.nameUnits).contains($0.utf16.count) }
+    }
+
+    // The ids of the channels with these names in the picker's list, in the order they're
+    // named, or nil when the list doesn't have one of them, so a tick never picks something
+    // else instead.
+    package static func channelIDs(
+        named names: [String], in channels: [(id: String, name: String)]
+    ) -> [String]? {
+        var ids: [String] = []
+        for name in names {
+            guard let channel = channels.first(where: { $0.name == name }) else { return nil }
+            ids.append(channel.id)
+        }
+        return ids
+    }
+
+    // The window's frame for a window-size request, in AppKit's coordinates: width by height
+    // points with its top left corner where it was, moved in only as far as it takes to sit
+    // inside the screen's visible area, or nil when it's too big to fit there at all.
+    package static func windowFrame(
+        width: Int, height: Int, current: WindowBounds, visible: WindowBounds
+    ) -> WindowBounds? {
+        let width = Double(width)
+        let height = Double(height)
+        guard width <= visible.width, height <= visible.height else { return nil }
+        let top = current.y + current.height
+        let x = min(max(current.x, visible.x), visible.x + visible.width - width)
+        let y = min(max(top - height, visible.y), visible.y + visible.height - height)
+        return WindowBounds(x: x, y: y, width: width, height: height)
+    }
+
+    // The fields only a test home's state has, and none without one: windowNumber, which
+    // screencapture -l takes, heimdall ({current, channelsLoaded}, or null in a build with no
+    // host) and slack ({state, cached}, or null with no account), where cached maps each channel
+    // a module reads to the number of its messages the reader holds.
+    package static func testHomeFields(_ parts: TestHomeParts?) -> [String: JSONValue] {
+        guard let parts else { return [:] }
+        let heimdall: JSONValue =
+            parts.hasHeimdall
+            ? [
+                "current": parts.shows.map { .string($0.rawValue) } ?? .null,
+                "channelsLoaded": .bool(parts.channelsLoaded),
+            ] : .null
+        let slack: JSONValue =
+            parts.slack.map { status in
+                [
+                    "state": .string(status.rawValue),
+                    "cached": .object(parts.cached.mapValues(JSONValue.int)),
+                ]
+            } ?? .null
+        return ["windowNumber": .int(parts.windowNumber), "heimdall": heimdall, "slack": slack]
     }
 
     // One line: the compact JSON of the value with the keys in order, then a line break.

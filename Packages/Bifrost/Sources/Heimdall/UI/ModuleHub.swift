@@ -1,5 +1,6 @@
 import BifrostFoundation
 import BifrostLayout
+import BifrostModuleHostCore
 import Foundation
 import Observation
 
@@ -157,6 +158,10 @@ package final class ModuleHub {
             guard let self else { return false }
             return origin != .dev || self.developerOn == true
         }
+        core?.onSlackUpdate = { [weak self] in self?.slackUpdated($0, connection: $1) }
+        core?.onChannelsChanged = { [weak self] id, channels in
+            self?.tellSlack(id, channels, chosen: true)
+        }
         Task { [weak self] in
             let store = await opening.value
             self?.opened(store)
@@ -257,7 +262,7 @@ package final class ModuleHub {
             let outcome = await core.ask(module.entry, kind: .load)
             guard !isTaken(id, in: store) else { return .duplicate(id) }
             switch outcome {
-            case .allowed: core.allow(module.manifest)
+            case .allowed: core.allow(module.entry)
             case .denied: return .notAllowed
             case .cancelled: return .cancelled
             }
@@ -310,7 +315,7 @@ package final class ModuleHub {
             if let refusal = takenElsewhere(newID, replacing: id, in: store) { return refusal }
             switch outcome {
             case .allowed:
-                core.allow(module.manifest)
+                core.allow(module.entry)
             case .denied:
                 setProblem(id, .moreNotAllowed)
                 return .moreNotAllowed
@@ -439,6 +444,41 @@ package final class ModuleHub {
         core?.jobs.refresh(id)
     }
 
+    // Slack's messages in these channels have changed, a read a module was answered pending for
+    // has ended, or Slack has connected or gone, which is a change of connection. Each running
+    // module that holds slack-read hears an update with the channels it reads among them, and
+    // one that reads none of them hears nothing. A module in sample mode reads only its file, so
+    // it never hears one.
+    package func slackUpdated(_ channels: [String], connection: Bool = false) {
+        guard let core else { return }
+        for session in sessions.values.sorted(by: { $0.id < $1.id }) {
+            guard let module = entry(session.id), !module.sampleData,
+                core.record(session.id).grants.has(.slackRead, in: module.manifest)
+            else { continue }
+            tellSlack(
+                session.id, core.channels(of: session.id).filter { channels.contains($0) },
+                connection: connection)
+        }
+    }
+
+    // Sends the module an update naming the channels, {"slack": [ids]}, while it runs with no
+    // notice and isn't in sample mode, with "connection": true when Slack has connected or gone
+    // and "chosen": true when the user has changed its channels or slack-read, as either changes
+    // what it can read, so the framework's hooks ask again even after a read that failed. One
+    // that a full outbox turns away isn't sent again, so the framework asks again by itself while
+    // a page is pending.
+    private func tellSlack(
+        _ id: String, _ channels: [String], connection: Bool = false, chosen: Bool = false
+    ) {
+        guard !channels.isEmpty, let session = sessions[id], session.notice == nil,
+            let runtime = session.runtime, entry(id)?.sampleData == false
+        else { return }
+        var value: [String: WireValue] = ["slack": .array(channels.map(WireValue.string))]
+        if connection { value["connection"] = .bool(true) }
+        if chosen { value["chosen"] = .bool(true) }
+        _ = runtime.signal("update", value: .object(value))
+    }
+
     // The module's jobs that wait for Refresh, which the title bar shows.
     package func waiting(_ id: String) -> Int {
         core?.jobs.waiting(id) ?? 0
@@ -486,6 +526,48 @@ package final class ModuleHub {
         guard canDiscuss(id), let module = entry(id) else { return }
         core?.discussFromButton(request, module: module)
     }
+
+    // True while a press of the module's SourceLink to the target can do anything: the module is
+    // listed and runs with no notice, and the core would open the target or ask about it now.
+    // The panel draws the link off otherwise, and redraws it when any of these change. Sample
+    // mode has no grants, so a link there follows the manifest as the sample's calls do: a web
+    // link needs open-links, and a Slack message slack-read and a channel the sample file lists,
+    // so an author sees each link on or off as a real run would draw it.
+    package func canOpenLink(_ target: SourceLinkTarget, from id: String) -> Bool {
+        guard let core, let module = entry(id), canStart(module), let session = sessions[id],
+            session.notice == nil, session.runtime != nil
+        else { return false }
+        guard module.sampleData else { return core.canOpenLink(target, module: module) }
+        let asks = { (permission: ModulePermission) in
+            module.manifest.permissions.contains { $0.permission == permission }
+        }
+        switch target {
+        case .web: return asks(.openLinks)
+        case .slack(let channel, _, _):
+            return asks(.slackRead) && session.sampleChannels.contains(channel)
+        }
+    }
+
+    // A press of the module's SourceLink. It goes straight to Heimdall and never through the
+    // module, as a DiscussButton's does, and the core reads the grants again in the same turn as
+    // it opens the link, asks or refuses it. In sample mode nothing real opens, so the press only
+    // writes its line in the Event log, with slack.com for a Slack message.
+    package func openLink(_ target: SourceLinkTarget, from id: String) {
+        guard canOpenLink(target, from: id), let module = entry(id) else { return }
+        guard module.sampleData else {
+            core?.openLink(target, module: module)
+            return
+        }
+        let host: String? =
+            switch target {
+            case .web(let url): LinkRule.host(of: url)
+            case .slack: Self.slackHost
+            }
+        if let host { log("\(id): Sample data: a link to \(host).") }
+    }
+
+    // The host a sample mode press of a Slack message names, as it has no workspace.
+    static let slackHost = "slack.com"
 
     // MARK: The panels
 

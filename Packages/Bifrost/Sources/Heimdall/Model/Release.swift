@@ -162,6 +162,24 @@ package enum TagTarget: Sendable, Equatable {
     }
 }
 
+// GitHub's answer for a repo, of which Bifrost reads only the numeric id at its top level. The id
+// stays with the repo through a rename or a move to another owner, so a repo made later under the
+// same name has another one.
+package enum RepoAnswer {
+    // The repo's id, a whole number above 0, or nil for anything else. The size and nesting are
+    // checked on the raw bytes first, as for a release and under the same cap, as a fork's answer
+    // carries the whole answers of its parent and its source inside it.
+    package static func id(_ data: Data, limits: InstallLimits) -> Int? {
+        guard data.count <= limits.releaseBytes,
+            JSONNesting.isWithin(data, depth: limits.nesting),
+            let value = try? JSONDecoder().decode(WireValue.self, from: data),
+            case .object(let fields) = value, case .number(let number)? = fields["id"],
+            let id = Int(exactly: number), id > 0
+        else { return nil }
+        return id
+    }
+}
+
 // Exactly count hex characters of either case, in lower case, or nil. Each byte is checked first,
 // so the text is plain ASCII by the time it's lowered.
 private func lowerHex(_ bytes: Substring.UTF8View, count: Int) -> String? {

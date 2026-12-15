@@ -69,7 +69,7 @@ most 600 characters, and no line can start with `#`, because the release notes u
 headings. It goes at the top of the release notes, where the app's What's new dialog and Sparkle's
 update window both show it (`scripts/release/summary.sh` checks it).
 
-The workflow has six jobs, and they're split for one reason: no third-party code ever runs next
+The workflow has seven jobs, and they're split for one reason: no third-party code ever runs next
 to the signing keys or the npm token. Building the app runs code from its Swift packages, including
 SwiftTerm's build plug-in, publishing runs semantic-release and its plugins from npm, and packing
 the npm packages runs the module workspace's own build. On a GitHub runner any step of a job can
@@ -85,31 +85,52 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    job because semantic-release checks that it could push a tag even in a dry run, and the build
    job's token can only read.
 2. **Build** runs on a `macos-26` runner with no environment, no secrets and a read-only token. It
-   checks that `main` hasn't moved, builds the Release app with the version from the check job,
-   checks its Sparkle settings, and uploads the unsigned app and its version as a workflow
-   artifact. The app goes into a `ditto` ZIP first, because an artifact doesn't keep the symbolic
-   links and file modes inside `Sparkle.framework`. CI keeps its builds between runs to save
-   time, but this job only restores the package checkouts and always builds the app from scratch.
+   checks that `main` hasn't moved, builds the Release app with its module host and the version
+   from the check job, checks its Sparkle settings, and uploads the unsigned app and its version as
+   a workflow artifact. The app goes into a `ditto` ZIP first, because an artifact doesn't keep the
+   symbolic links and file modes inside `Sparkle.framework`. CI keeps its builds between runs to
+   save time, but this job only restores the package checkouts and always builds the app from
+   scratch.
 3. **Sign** runs on a fresh `macos-26` runner in the `release` environment, which holds the signing
    secrets and only allows `main`. Its token can only read, and it runs nothing but GitHub's own
    actions, Apple's tools and the repo's scripts. It checks that `main` hasn't moved, downloads the
-   artifact and checks its version, and treats the app as data: nothing inside it ever runs. The
-   release notes come straight from the check job rather than through the artifact, so the build
-   can't change the text in Sparkle's update window. The job fetches Sparkle's tools (see below),
-   downloads the app of the last Electron release for the bridge check, builds a temporary keychain
-   from the Developer ID certificate, and runs `scripts/release/prepare.sh` to sign the app and
-   make the release files. Then it removes the key files before it deletes the keychain, so a
-   failed delete can't leave them behind, and uploads the files as the `bifrost-files` artifact,
-   which stays on the run for seven days in both modes.
-4. **Publish** only runs in release mode, on a Linux runner with no environment and no secrets,
+   artifact and checks its version, and treats the app as data: nothing inside it ever runs, and
+   `scripts/release/check-zip.sh` checks every entry of the ZIP stays inside `Bifrost.app`, that
+   each link's target, read as bytes so a NUL can't hide in it, only goes down inside the app, and
+   that no entry's mode could hide a folder from the next check, as well as that the ZIP holds
+   nothing its central directory doesn't list and that each local header agrees with its listing,
+   before `ditto` unpacks it. `scripts/release/check-unpack.sh` then checks that nothing but
+   `Bifrost.app` came out and that no link inside it leads out, refusing any folder or link it
+   can't read rather than skipping it, so a trick the first check missed still leaves nothing
+   behind. The release notes come straight from the check job rather than through the artifact,
+   so the build can't change the text in Sparkle's update window. The job fetches Sparkle's tools
+   (see below), downloads the app of the last Electron release for the bridge check, writes out the
+   provisioning profile and the plist inside it, builds a temporary keychain from the Developer ID
+   certificate, and runs `scripts/release/prepare.sh` to sign the app and make the release files.
+   Then it removes the key files and the profile before it deletes the keychain, so a failed delete
+   can't leave them behind, and uploads the files as the `bifrost-files` artifact, which stays on
+   the run for seven days in both modes.
+4. **Check-app** runs in both modes on another `macos-26` runner, with no environment, no secrets
+   and a read-only token, and the publish job waits for it. It checks out the commit the check job
+   read, only for the repo's scripts, downloads `bifrost-files`, runs `check-zip.sh` on the update
+   ZIP, unpacks it and runs `check-unpack.sh`, and checks the signature and the stapled ticket. Then
+   it starts the signed app's pieces: `scripts/release/host-check.sh` runs the bundled module host,
+   which has to turn its sandbox on, pass its self-test and say hello, and the app itself runs with
+   just `--check-keychain`, which writes, reads and deletes an item of its own in the data
+   protection keychain and prints PASS, FAIL or SKIP. macOS won't start an app whose profile doesn't
+   allow its entitlements, so this catches a wrong profile too. A runner's keychain can refuse the
+   app's group or want a person, which is a SKIP in the job summary rather than a failure, and the
+   hands-on covers that on a real Mac. The host's hello comes before its JavaScript engine starts,
+   so JavaScriptCore under a release signature stays with the signed run of the module host check.
+5. **Publish** only runs in release mode, on a Linux runner with no environment and no secrets,
    and with a token that can push. It checks that `main` hasn't moved, downloads the files from the
    sign job and runs semantic-release, which only publishes (see below).
-5. **npm-pack** runs beside the build, on a Linux runner with no environment, no secrets and a
+6. **npm-pack** runs beside the build, on a Linux runner with no environment, no secrets and a
    read-only token. It checks out the commit the check job read, installs the module workspace
    from its lockfile, writes the release's version into both packages, and builds and packs them
    with `modules/scripts/pack.ts`. The two tarballs go up as the `npm-packages` artifact, which
    stays on the run for seven days, and each one's SHA-256 goes out as a job output.
-6. **npm-publish** only runs in release mode, once the publish job has found the new tag on
+7. **npm-publish** only runs in release mode, once the publish job has found the new tag on
    GitHub, in the `npm` environment, which only allows `main`. It holds no secret: npm's trusted
    publishing swaps the job's GitHub OIDC token for a short-lived publish token. It checks out
    nothing and installs nothing, checks that the runner's npm can use trusted publishing, downloads
@@ -122,7 +143,11 @@ while a Release build from the build configuration alone still refuses to, and t
 keeps the condition out of the build configuration stays valid. Xcode asks a person once to trust
 each build plug-in of a Swift package, which a runner can't answer, so in CI (where GitHub sets
 `CI=true`) both `build-app.sh` and `scripts/check.sh` pass `-skipPackagePluginValidation`. On a Mac
-the prompt stays.
+the prompt stays. Once the app is built, the script builds the module host with SwiftPM in release
+mode, as the module host check does, and `scripts/release/add-host.sh` puts it in the app's
+`Contents/Helpers`, the one place the Release app looks for it. It only takes a 64-bit arm64
+executable that isn't a link, and refuses anything else in that folder, so nothing else can get into
+the app that way.
 
 The split protects the signing keys, not what the app contains. A bad package or build plug-in
 could still put its code into the app, and the sign job would sign and notarise it. What guards the
@@ -133,25 +158,38 @@ package update.
 
 1. `check-sparkle.sh` checks the Sparkle settings in the app: the feed address and the full public
    key.
-2. `sign-app.sh` signs the app from the inside out with the hardened runtime: Sparkle's XPC
-   services, its `Autoupdate` tool and `Updater.app`, the Sparkle framework, any other code, and
-   last the app with its one entitlement, audio input. `codesign --deep` would sign every nested
-   item the same way, so the script never uses it. `Downloader.xpc` keeps the entitlements Sparkle
-   gives it, so the script first checks that the build didn't add any: Sparkle 2.10.1 gives it none.
-3. `notarise.sh` sends the app to Apple's notary service with `notarytool` and staples the ticket,
-   and `verify-app.sh` then checks the signatures, the team, the hardened runtime, the
+2. The profile goes into the app as `Contents/embedded.provisionprofile`, and `entitlements.sh`
+   writes the app's entitlements: audio input from `App/Bifrost/Bifrost.entitlements`, plus
+   `keychain-access-groups` with `<team>.<bundle id>` for Slack's sign-in in the data protection
+   keychain, and the `com.apple.application-identifier` and `com.apple.developer.team-identifier`
+   a restricted entitlement like that needs.
+3. `sign-app.sh` signs the app from the inside out with the hardened runtime: Sparkle's XPC
+   services, its `Autoupdate` tool and `Updater.app`, the Sparkle framework, any other code, the
+   module host in `Contents/Helpers` as `<bundle id>.module-host` with no entitlements, and last
+   the app with those entitlements. `codesign --deep` would sign every nested item the same way,
+   so the script never uses it. `Downloader.xpc` keeps the entitlements Sparkle gives it, so the
+   script first checks that the build didn't add any: Sparkle 2.10.1 gives it none. It also
+   refuses anything in `Contents/Helpers` but the host.
+4. `notarise.sh` sends the app to Apple's notary service with `notarytool` and staples the ticket,
+   and `verify-app.sh` then checks the signatures, the team, the hardened runtime, exactly those
+   four entitlements, the embedded profile, the host's signature, identifier and lack of
    entitlements, the version, the ticket and Gatekeeper.
-4. `ditto -c -k --sequesterRsrc --keepParent` makes the update ZIP, and `bridge-check.sh` runs the
+5. `ditto -c -k --sequesterRsrc --keepParent` makes the update ZIP, and `bridge-check.sh` runs the
    bridge check on it (see below).
-5. `make-dmg.sh` makes the DMG and signs it, and `notarise.sh` notarises and staples it too.
-6. `latest-mac.sh` writes `latest-mac.yml`. `sparkle-sign.sh` signs the ZIP with the Sparkle
+6. `make-dmg.sh` makes the DMG and signs it, and `notarise.sh` notarises and staples it too.
+7. `latest-mac.sh` writes `latest-mac.yml`. `sparkle-sign.sh` signs the ZIP with the Sparkle
    private key and checks that signature against the public key inside the app, and `appcast.sh`
    writes `appcast.xml` with the release notes as the item's description.
 
 Before any of that, `prepare.sh` checks that the app's version is the version it was given, so it
-never signs the wrong build. It also refuses an app that is itself a symbolic link, or that holds a
-link pointing outside the app, because `codesign` follows links and would otherwise sign files
-elsewhere on the runner.
+never signs the wrong build, and `profile-check.sh` checks the profile is a Developer ID one for
+this team and App ID, with a keychain group that covers the app, that it names the signing
+certificate, and that it hasn't expired: macOS won't start an app whose restricted entitlements
+its profile doesn't allow, or one signed with a certificate the profile doesn't name, as happens
+once the certificate's renewed and the profile isn't. A profile with less than 30 days left still
+passes, with a warning to make a new one. `prepare.sh` also refuses an app that is itself a symbolic
+link, or that holds a link pointing outside the app, because `codesign` follows links and would
+otherwise sign files elsewhere on the runner.
 
 semantic-release then runs for real in the publish job. It works out the version and the notes
 again, and its exec plugin runs `check-dist.sh` as the prepare step, which checks that `dist/`
@@ -297,10 +335,27 @@ The sign job reads these secrets from the `release` environment of the Bifrost r
 | `APPLE_API_KEY_ID` | The key ID of that API key. |
 | `APPLE_API_ISSUER` | The issuer ID of that API key. |
 | `SPARKLE_PRIVATE_KEY` | The private key of the Sparkle key pair. |
+| `BIFROST_PROFILE` | The Developer ID provisioning profile (`.provisionprofile`) in base64, for the App ID with a keychain group of `<team>.*`. |
 
 The first five already exist from the Electron releases and don't change. The workflow reads the
 signing identity and the team ID from the certificate itself (`signing-identity.sh`), so no secret
 holds a signing name.
+
+`BIFROST_PROFILE` is a binary file, so the secret holds it as base64. Download the profile from
+Apple's portal and store it with:
+
+```sh
+base64 -i <file> | gh secret set BIFROST_PROFILE --env release -R <owner>/<repo>
+```
+
+The sign job writes it out with `base64 --decode`, as it does `CSC_LINK`, then decodes the plist
+inside it with `security cms -D` for `profile-check.sh`. The secret has to be base64: a profile
+holds NUL bytes, which a secret can't carry, so one stored straight from the file arrives cut
+short, and the step stops and says to store it again with that command. The secret is never
+printed. The profile isn't a key, as every released app carries a copy, but both files stay in the
+runner's temp folder only until the cleanup step removes them with the key files. When Apple's
+portal says the profile is close to expiring, or the release warns that it is, make a new one for
+the same App ID and replace the secret the same way.
 
 Keep these secrets in the `release` environment and nowhere else. Environment secrets only reach a
 job that names the environment, which keeps them away from the build and publish jobs, and a copy
@@ -335,9 +390,12 @@ environment next to the other signing secrets, and the last deletes the file.
 
 ### The pinned Xcode
 
-Both workflows pin Xcode 26.6 with `DEVELOPER_DIR`. If the `macos-26` runner image doesn't have
-that version, the step "Check the Xcode version" fails and lists the versions it does have. Change
-`DEVELOPER_DIR` in `ci.yml` and in both macOS jobs of `release.yml` together.
+CI, the Release workflow and the module host check all pin Xcode 26.6 with `DEVELOPER_DIR`. If
+the `macos-26` runner image doesn't have that version, the step "Check the Xcode version" fails and
+lists the versions it does have. Change `DEVELOPER_DIR` in `ci.yml`, in the build and sign jobs of
+`release.yml` and in the three jobs of `module-host-check.yml` that pin it, all together, as
+`modules/test/host-check-workflow.test.ts` fails when they differ. A change to `ci.yml` or
+`release.yml` also starts the module host check's contract run, so a new Xcode always gets one.
 
 ### npm and trusted publishing
 
@@ -396,18 +454,24 @@ These tests cover everything that doesn't need a secret:
   release files before publishing, the Sparkle settings (with the real resolved values of
   `Config/Release.xcconfig`), the Sparkle signature with a new test key, the checks of the Sparkle
   pin, the bridge check with ad hoc signed test apps, the signing order and the `Downloader.xpc`
-  entitlements with a copy of Sparkle.framework, and the checks `prepare.sh` runs before it signs
-  anything, including the symbolic links. It never reads the Keychain, builds no Release app and
-  uses no network.
+  entitlements with a copy of Sparkle.framework, the module host's signature, the Release
+  entitlements, the profile check with a made-up decoded profile (and made-up certificates), the ZIP
+  check with ZIPs that try to write outside the app or hide an entry from their central directory,
+  the unpack check on what `ditto` really unpacks, `verify-app.sh`'s entitlement, profile and host
+  checks on an ad hoc app, `host-check.sh` with fake hosts (and its hello against the host
+  protocol's own test), and the checks `prepare.sh` runs before it signs anything, including the
+  symbolic links and the profile. It never reads the Keychain, builds no Release app and uses no
+  network.
 - `scripts/test-release-config.sh` runs semantic-release with a copy of `.releaserc.json` in
   temporary repos, with no network. Besides the version rules, it checks that a dry run saves the
   full notes, that a run with the files of the right version pushes the tag, and that files of
   another version stop it first. It needs `pnpm install --frozen-lockfile` first, and CI runs it on
   every push.
 - `modules/test/release-workflow.test.ts` and `modules/test/packages.test.ts` run in `check.sh`'s
-  `modules` step. The first reads the two npm jobs from `release.yml` and checks their guards,
-  permissions and pins, and runs the steps that write the version and publish, with a fake npm
-  for the publish, so nothing reaches the registry. The second packs both packages as npm would
+  `modules` step. The first reads the check-app job and the two npm jobs from `release.yml` and
+  checks their guards, permissions and pins, runs check-app's keychain step on fake apps, and runs
+  the steps that write the version and publish, with a fake npm for the publish, so nothing
+  reaches the registry. The second packs both packages as npm would
   take them and checks each tarball's files and `package.json`.
 
 Never run `build-app.sh` on a Mac: it builds the Release app, which has the Electron app's bundle

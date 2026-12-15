@@ -21,6 +21,10 @@ gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'Bifrost-*-arm6
     --dir "$folder" >&2 || fail "Cannot download the update ZIP of $tag."
 set -- "$folder"/Bifrost-*-arm64-mac.zip
 [ $# -eq 1 ] && [ -f "$1" ] || fail "The release $tag must have exactly one update ZIP."
+# This unpack has no check-zip.sh in front of it. electron-builder made this ZIP, not ditto, and
+# no test shows its entries pass the check yet, so adding it could stop every release. Only someone
+# who can write to the repo can change a release's files, and this runs before the sign job writes
+# any secret.
 ditto -x -k "$1" "$folder/app" || fail "ditto cannot unpack $1."
 app="$folder/app/Bifrost.app"
 [ -d "$app/Contents/Frameworks/Electron Framework.framework" ] ||

@@ -7,12 +7,14 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { limits } from '../src/client/calls.ts'
+import { limits, refusalCodes } from '../src/client/calls.ts'
 import { maxMarksPerCharacter } from '../src/testing/call-args.ts'
+import { linkUnits, webLink } from '../src/testing/check-batch.ts'
 import { hostLimits, prelude } from '../src/testing/host.ts'
 import { BatchChecker, replay, runModule, sampleAnswers } from '../src/testing/index.ts'
 import type { Json, ModuleRun, Op } from '../src/testing/index.ts'
 import {
+  answerBytes,
   callPermissions,
   discussWait,
   permissionFor,
@@ -348,6 +350,133 @@ test('theOpAndTextCapsHold', () => {
   ])
 })
 
+// Slack's ids for the tests below: two channels, a user and three messages' ts, oldest first.
+const channel = 'C0123ABCD'
+const otherChannel = 'C0456EFGH'
+const user = 'U0123ABCD'
+const [older, old, newest] = ['1765101600.000100', '1765101700.000100', '1765101800.000100']
+const slackRef = { channel, ts: newest }
+
+// A SourceLink under the Panel at node 1.
+const sourceLink = (props: Record<string, Json>): Op[] => [
+  ['create', 2, 'SourceLink', props],
+  ['append', 1, 2],
+]
+const docs = 'https://example.com/docs'
+
+test('aSourceLinkNeedsExactlyOneTarget', () => {
+  assert.deepEqual(check(sourceLink({ label: 'Docs', href: docs })), [])
+  assert.deepEqual(check(sourceLink({ label: 'Open', slack: slackRef, disabled: true })), [])
+  // A thread of null is no thread, as a message outside one has a null threadTs.
+  const reply = { ...slackRef, thread: older }
+  assert.deepEqual(check(sourceLink({ label: 'Open', slack: { ...slackRef, thread: null } })), [])
+  assert.deepEqual(check(sourceLink({ label: 'Open', slack: reply })), [])
+
+  const needs = 'SourceLink node 2 needs href or slack, not both.'
+  assert.deepEqual(check(sourceLink({ label: 'None' })), [needs])
+  assert.deepEqual(check(sourceLink({ label: 'Both', href: docs, slack: slackRef })), [needs])
+  // An update that takes the target away or adds the other is refused too, and a swap goes.
+  const made = sourceLink({ label: 'Docs', href: docs })
+  assert.deepEqual(check([...made, ['update', 2, { href: null }]]), [needs])
+  assert.deepEqual(check([...made, ['update', 2, { slack: slackRef }]]), [needs])
+  assert.deepEqual(check([...made, ['update', 2, { href: null, slack: slackRef }]]), [])
+  // The label is required, on one line and never empty, and a press has no handler to call.
+  assert.deepEqual(check(sourceLink({ href: docs })), ['SourceLink node 2: label is required'])
+  assert.deepEqual(check(sourceLink({ label: '', href: docs })), [
+    'SourceLink node 2: label is 0 UTF-16 units long, and it needs at least 1',
+  ])
+  assert.deepEqual(check(sourceLink({ label: 'Docs', href: docs, onPress: { $fn: 1 } })), [
+    `SourceLink node 2 has a prop Heimdall doesn't know, "onPress", as it only takes label, ` +
+      'href, slack and disabled',
+  ])
+})
+
+test('aSourceLinkWithABadHrefIsRefused', () => {
+  const refused = (href: Json) => check(sourceLink({ label: 'Docs', href }))
+  const rule =
+    'must be an https URL to a public host, with no login details or custom port.'
+  for (const href of ['http://example.com/', 'https://a.com@evil.test/', 'https://localhost/']) {
+    assert.deepEqual(refused(href), [`SourceLink node 2: href ${JSON.stringify(href)} ${rule}`])
+  }
+  assert.deepEqual(refused(`https://example.com/a\u{202E}b`), [
+    'SourceLink node 2: href holds the hidden character U+202E, which Heimdall refuses in any text',
+  ])
+  assert.deepEqual(refused(`https://example.com/${'a'.repeat(2_029)}`), [
+    'SourceLink node 2: href is 2,049 UTF-16 units long, over its cap of 2,048',
+  ])
+  assert.deepEqual(refused(7), ["SourceLink node 2: href 7 isn't text"])
+
+  // A slack ref is exactly channel and ts, and thread for a reply, each one of Slack's ids, so a
+  // direct message's id, an extra key or a thread that isn't a ts is refused.
+  const message =
+    'must be {channel, ts} with Slack ids, plus thread for a reply.'
+  for (const slack of [
+    { ...slackRef, channel: 'D0123ABCD' },
+    { ...slackRef, ts: '1765101800' },
+    { ...slackRef, thread: 'yes' },
+    { ...slackRef, team: 'T0123ABCD' },
+    { channel },
+    'C0123ABCD/1765101800.000100',
+  ]) {
+    const json = JSON.stringify(slack)
+    const shown = json.length > 40 ? `${json.slice(0, 40)}...` : json
+    const lines = check(sourceLink({ label: 'Open', slack }))
+    assert.deepEqual(lines, [`SourceLink node 2: slack ${shown} ${message}`], json)
+  }
+  const hidden = { ...slackRef, ts: '\u{200B}' }
+  assert.deepEqual(check(sourceLink({ label: 'Open', slack: hidden })), [
+    'SourceLink node 2: slack.ts holds the hidden character U+200B, which Heimdall refuses in ' +
+      'any text',
+  ])
+})
+
+// The cases of eachBadLinkIsRefused in LinkRuleTests.swift, copied in, so webLink agrees with
+// LinkRule.web on each: every way a link could leave by the back door or hide what it is.
+test('theLinkRulesMatchHeimdall', () => {
+  assert.equal(linkUnits, findLet(readSwift('Heimdall/Model/LinkRule.swift'), 'maxUnits'))
+  const long = `https://example.com/${'a'.repeat(2_029)}`
+  assert.equal(long.length, 2_049)
+  const refused = [
+    'http://example.com/',
+    'https://user:pw@example.com/',
+    'https://example.com@evil.test/',
+    'https://127.0.0.1/',
+    'https://[::1]/',
+    'https://localhost/',
+    'https://printer.local/',
+    'https://example.com:8443/',
+    'javascript:alert(1)',
+    'file:///etc/hosts',
+    'https:///path',
+    long,
+    'https://example.com/a\u{202E}b',
+    'https://example.com\\@evil.test/',
+    'https://example.com/a\tb',
+    'https://example.com/a\nb',
+    'https://EXAMPLE.com/',
+    'https://example.com./',
+    'https://example.com:/',
+    'https://example.com:0443/',
+    'https://exa mple.com/',
+    'HTTPS://example.com/',
+    'https://example.com/\u{200B}',
+    '',
+    'https://xn--bcher-kva.example:443:443/',
+    'https://example.com/a[b]',
+    'https://example.com/a%zz',
+    'https://example.com/a%2',
+    'https://a.com/#b#',
+  ]
+  for (const text of refused) assert.equal(webLink(text), null, text)
+  const taken = [
+    'https://example.com:443/a?b=c#d',
+    long.slice(0, -1),
+    'https://example.com/a%2Fb?q=%E2%9C%93#top',
+  ]
+  for (const text of taken) assert.equal(webLink(text), text, text)
+  assert.equal(webLink('https://xn--bcher-kva.example/'), 'https://xn--bcher-kva.example/')
+})
+
 const refusal = (code: string) => ({
   code,
   message: refusalTexts[code as keyof typeof refusalTexts],
@@ -544,8 +673,9 @@ test('badArgsAreTurnedDownBeforeAnAnswerHearsThem', async () => {
   assert.deepEqual(answered, [])
 })
 
-// Each call needs the permission ModuleCall.Name.permission gives it, by its wire name.
-test('theCallPermissionsAreBifrosts', () => {
+// Every call Bifrost knows, by its wire name, needs the permission ModuleCall.Name.permission
+// gives it.
+test('theCallsMatchHeimdall', () => {
   const moduleCall = readSwift('Heimdall/Model/ModuleCall.swift')
   const wire = new Map(readCases(moduleCall, 'Name').map(({ name, value }) => [name, value]))
   const permissionSwift = readSwift('Heimdall/Model/Permissions.swift')
@@ -591,6 +721,243 @@ test('aSampleBifrostWouldRefuseIsRefused', () => {
   const unknown = "sample-data.json has a key Bifrost doesn't know: calls.storage.get"
   const extra = { version: 1, calls: { 'storage.get': 'x' } }
   assert.throws(() => sampleAnswers(extra), { name: 'SampleDataError', message: unknown })
+
+  // Slack's answers have to be the shape the real calls give, as SampleData.parse reads them.
+  const fine = message(newest)
+  const twentyOne = Array.from({ length: 21 }, (_, index) => ({
+    id: `C${String(index).padStart(8, '0')}`,
+    name: `channel-${index}`,
+  }))
+  const slack: [string, unknown][] = [
+    ['slack.channels', twentyOne],
+    ['slack.channels', [{ id: channel, name: 'a' }, { id: channel, name: 'b' }]],
+    ['slack.channels', [{ id: 'D0123ABCD', name: 'direct' }]],
+    ['slack.channels', [{ id: channel, name: ' \u{200B} ' }]],
+    ['slack.channels', [{ id: channel }]],
+    ['slack.history', { D0123ABCD: [fine] }],
+    ['slack.history', { [channel]: [{ ...fine, ts: '1765101800' }] }],
+    ['slack.history', { [channel]: [{ ...fine, extra: 1 }] }],
+    ['slack.history', { [channel]: [{ ...fine, replies: 1.5 }] }],
+    ['slack.history', { [channel]: [{ ...fine, user: 'B0123ABCD' }] }],
+    ['slack.history', { [channel]: fine }],
+    ['slack.thread', { [channel]: [fine] }],
+    ['slack.thread', { [`${channel}/${newest}/x`]: [fine] }],
+    ['slack.user', { [user]: '' }],
+    ['slack.user', { [user]: null }],
+    ['slack.user', { [channel]: 'user-a' }],
+  ]
+  for (const [key, value] of slack) {
+    const what = `${key} ${JSON.stringify(value)}`
+    assert.throws(() => sampleAnswers({ version: 1, calls: { [key]: value } }), shape(key), what)
+  }
+  sampleAnswers({ version: 1, calls: { 'slack.channels': twentyOne.slice(1) } })
+})
+
+// A message in the shape slack.history gives one.
+function message(ts: string, fields: Record<string, Json> = {}): Record<string, Json> {
+  return { ts, user, text: 'Hello', threadTs: null, replies: 0, edited: false, ...fields }
+}
+
+// Sample mode answers Slack's calls from the file, with names and text cleaned as Slack's are, a
+// page that Bifrost never read from Slack, and only the messages a call asks for.
+test('slackSampleAnswers', async () => {
+  const parent = message(old, { threadTs: old, replies: 1 })
+  const reply = message(newest, { threadTs: old, text: 'Sounds good' })
+  const answer = sampleAnswers({
+    version: 1,
+    calls: {
+      'slack.channels': [
+        { id: channel, name: ' team-chat\u{200B} ' },
+        { id: otherChannel, name: 'releases' },
+      ],
+      'slack.history': {
+        [channel]: [message(newest, { text: 'Two\nlines\u{202E}', edited: true }), parent],
+      },
+      'slack.thread': { [`${channel}/${old}`]: [parent, reply] },
+      'slack.user': { [user]: 'user-a' },
+    },
+  })
+  assert.deepEqual(await answer('slack.channels', {}), [
+    { id: channel, name: 'team-chat' },
+    { id: otherChannel, name: 'releases' },
+  ])
+  const newestFirst = [message(newest, { text: 'Two\nlines', edited: true }), parent]
+  const page = (messages: Json[]) => ({ fetchedAt: null, messages, pending: false })
+  assert.deepEqual(await answer('slack.history', { channel }), page(newestFirst))
+  const one = await answer('slack.history', { channel, limit: 1 })
+  assert.deepEqual(one, page(newestFirst.slice(0, 1)))
+  assert.deepEqual(await answer('slack.thread', { channel, ts: old }), page([parent, reply]))
+  assert.deepEqual(await answer('slack.user', { id: user }), { id: user, name: 'user-a' })
+  assert.equal(await answer('slack.user', { id: 'U0999ZZZZ' }), null)
+
+  // A chosen channel or a thread the file has nothing for, and a call it has no answer for at all,
+  // get no-sample-data.
+  await assert.rejects(
+    async () => answer('slack.history', { channel: otherChannel }),
+    refusal('no-sample-data'),
+  )
+  await assert.rejects(
+    async () => answer('slack.thread', { channel, ts: newest }),
+    refusal('no-sample-data'),
+  )
+  const empty = sampleAnswers({ version: 1 })
+  for (const [name, args] of [
+    ['slack.channels', {}],
+    ['slack.user', { id: user }],
+  ] as const) {
+    await assert.rejects(async () => empty(name, args), refusal('no-sample-data'), name)
+  }
+
+  // Bifrost reads every Slack call's args before the sample answers it.
+  const turnedDown: [string, Json][] = [
+    ['slack.channels', { all: true }],
+    ['slack.history', { channel: 'D0123ABCD' }],
+    ['slack.history', { channel, limit: 0 }],
+    ['slack.history', { channel, limit: 51 }],
+    ['slack.history', { channel, limit: 2.5 }],
+    ['slack.history', { channel, limit: null }],
+    ['slack.history', { channel, before: old }],
+    ['slack.thread', { channel, ts: '1765101600' }],
+    ['slack.thread', { channel }],
+    ['slack.user', { id: 'B0123ABCD' }],
+  ]
+  for (const [name, args] of turnedDown) {
+    const what = `${name} ${JSON.stringify(args)}`
+    await assert.rejects(async () => answer(name, args), refusal('bad-input'), what)
+  }
+})
+
+// The channels the sample's slack.channels lists are the ones the module counts as chosen, so a
+// channel the file has messages for but doesn't list is refused, as is any channel when the file
+// lists none. A run that names its own channels has those chosen instead, and slack.channels then
+// lists the ones the file knows, in the run's order.
+test('aChannelNotInTheSampleIsNotChosen', async () => {
+  const calls = {
+    'slack.history': { [channel]: [message(newest)], [otherChannel]: [message(old)] },
+    'slack.thread': { [`${otherChannel}/${old}`]: [message(old)] },
+  }
+  const listed = { ...calls, 'slack.channels': [{ id: channel, name: 'team-chat' }] }
+  const answer = sampleAnswers({ version: 1, calls: listed })
+  await answer('slack.history', { channel })
+  for (const [name, args] of [
+    ['slack.history', { channel: otherChannel }],
+    ['slack.thread', { channel: otherChannel, ts: old }],
+  ] as const) {
+    await assert.rejects(async () => answer(name, args), refusal('channel-not-chosen'), name)
+  }
+  const none = sampleAnswers({ version: 1, calls })
+  await assert.rejects(
+    async () => none('slack.history', { channel }),
+    refusal('channel-not-chosen'),
+  )
+
+  const both = [
+    { id: channel, name: 'team-chat' },
+    { id: otherChannel, name: 'releases' },
+  ]
+  const named = sampleAnswers({ version: 1, calls: { ...calls, 'slack.channels': both } })
+  const context = { log: () => {}, slackChannels: [otherChannel, 'C0999ZZZZ'] }
+  assert.deepEqual(await named('slack.channels', {}, context), [both[1]])
+  await named('slack.history', { channel: otherChannel }, context)
+  await assert.rejects(
+    async () => named('slack.history', { channel }, context),
+    refusal('channel-not-chosen'),
+  )
+})
+
+// Bifrost keeps a Slack page within the host's line, as 50 messages of 4,000 units are far over
+// it: a channel's page keeps the newest that fit, and a thread's its parent and the newest replies,
+// oldest first.
+test('aSlackPageFitsTheHostsLine', async () => {
+  const stamps = Array.from({ length: 50 }, (_, index) => `${1765101600 + index}.000100`)
+  const long = stamps.map(ts => message(ts, { text: '\u{E9}'.repeat(4_000) })).reverse()
+  const threadKey = `${channel}/${stamps[0]}`
+  const answer = sampleAnswers({
+    version: 1,
+    calls: {
+      'slack.channels': [{ id: channel, name: 'team-chat' }],
+      'slack.history': { [channel]: long },
+      'slack.thread': { [threadKey]: [long.at(-1)!, ...long.slice(0, -1).reverse()] },
+    },
+  })
+  const fitted = async (name: string, args: Json) => {
+    const page = (await answer(name, { channel, ...(args as object) })) as {
+      messages: { ts: string }[]
+    }
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) <= answerBytes, name)
+    assert.ok(page.messages.length > 1 && page.messages.length < 50, name)
+    return page.messages.map(each => each.ts)
+  }
+  const history = await fitted('slack.history', { limit: 50 })
+  assert.deepEqual(history, [...stamps].reverse().slice(0, history.length))
+  const thread = await fitted('slack.thread', { ts: stamps[0] })
+  assert.deepEqual(thread, [stamps[0], ...stamps.slice(50 - (thread.length - 1))])
+})
+
+// Each Slack call needs slack-read, and with it a run answers from the sample.
+test('slackCallsNeedSlackRead', async () => {
+  const code = `
+    for (const [name, args] of [
+      ['slack.channels', {}],
+      ['slack.history', { channel: '${channel}' }],
+      ['slack.thread', { channel: '${channel}', ts: '${old}' }],
+      ['slack.user', { id: '${user}' }],
+    ]) {
+      __bifrostCall(name, args).then(
+        value => console.log(name, 'answered', JSON.stringify(value).length > 0),
+        error => console.log(name, error.code),
+      )
+    }`
+  const answer = sampleAnswers({
+    version: 1,
+    calls: {
+      'slack.channels': [{ id: channel, name: 'team-chat' }],
+      'slack.history': { [channel]: [message(old, { threadTs: old, replies: 1 })] },
+      'slack.thread': { [`${channel}/${old}`]: [message(old, { threadTs: old, replies: 1 })] },
+      'slack.user': { [user]: 'user-a' },
+    },
+  })
+  const without = runModule(code, { manifest, answer })
+  await without.settle()
+  const names = ['slack.channels', 'slack.history', 'slack.thread', 'slack.user']
+  assert.deepEqual([...without.logs].sort(), names.map(name => `${name} not-allowed`))
+
+  const permissions = [{ id: 'slack-read', reason: 'Shows the newest messages.' }]
+  const asking = runModule(code, { manifest: { ...manifest, permissions }, answer })
+  await asking.settle()
+  assert.deepEqual([...asking.logs].sort(), names.map(name => `${name} answered true`))
+})
+
+// A run's slackChannels are the channels the user chose, so a call for any other is turned down
+// before an answer of the test's own hears it, after the permission and the args, as Bifrost's
+// router does.
+test('aRunsSlackChannelsAreTheChosenOnes', async () => {
+  const code = `
+    for (const channel of ['${channel}', '${otherChannel}', 'x']) {
+      const args = { channel }
+      __bifrostCall('slack.history', args).then(
+        () => console.log(args.channel, 'answered'),
+        error => console.log(args.channel, error.code, error.message),
+      )
+    }`
+  const heard: Json[] = []
+  const answer = (name: string, args: Json) => {
+    heard.push(args)
+    return { fetchedAt: null, messages: [], pending: true }
+  }
+  const permissions = [{ id: 'slack-read', reason: 'Shows the newest messages.' }]
+  const run = runModule(code, {
+    manifest: { ...manifest, permissions },
+    answer,
+    slackChannels: [channel],
+  })
+  await run.settle()
+  assert.deepEqual([...run.logs].sort(), [
+    `${channel} answered`,
+    `${otherChannel} channel-not-chosen ${refusalTexts['channel-not-chosen']}`,
+    `x bad-input ${refusalTexts['bad-input']}`,
+  ])
+  assert.deepEqual(heard, [{ channel }])
 })
 
 // The module runs in a context of its own with only JavaScript's built-ins and the host's few
@@ -688,6 +1055,11 @@ test('theSampleAnswersKeepBifrostsCapsAndTexts', () => {
   const storageKey = callLimits.get('storageKey')
   assert.ok(storageKey instanceof SwiftRange)
   assert.equal(limits.storageKey, storageKey.upperBound)
+  // The call check takes 1 as the fewest messages a history can ask for.
+  const slackHistory = callLimits.get('slackHistory')
+  assert.ok(slackHistory instanceof SwiftRange)
+  assert.deepEqual([1, limits.slackHistory], [slackHistory.lowerBound, slackHistory.upperBound])
+  assert.equal(limits.slackHistoryDefault, callLimits.get('slackHistoryDefault'))
   for (const key of [
     'storageBytes',
     'notifyTitle',
@@ -706,7 +1078,8 @@ test('theSampleAnswersKeepBifrostsCapsAndTexts', () => {
 
   const refusals = readSwift('Heimdall/Model/CallRefusal.swift')
   const codes = new Map(readCases(refusals, 'CallRefusal').map(({ name, value }) => [value, name]))
-  const pattern = /case \.(\w+): "([^"\\]*)"/g
+  // A message can sit on the line after its case, when the two together would be too long.
+  const pattern = /case \.(\w+):\s*"([^"\\]*)"/g
   const texts = new Map(
     matchesBetween(refusals, 'var message', 'var outcome', pattern, 'the messages').map(found => [
       found[1],
@@ -716,4 +1089,22 @@ test('theSampleAnswersKeepBifrostsCapsAndTexts', () => {
   for (const [code, text] of Object.entries(refusalTexts)) {
     assert.equal(text, texts.get(codes.get(code) ?? ''), code)
   }
+
+  // A Slack page keeps within the host's line, less a KiB for the rest of the result line.
+  const [left] = matchesBetween(
+    readSwift('Heimdall/Model/Slack/SlackMessage.swift'),
+    'static let answerBytes',
+    '\n',
+    /HostLimits\.lineBytes - ([\d_]+)/g,
+    'what a Slack page leaves for the rest of the line',
+  )
+  const lineBytes = findLet(hostSwift, 'lineBytes')
+  assert.equal(answerBytes, Number(lineBytes) - Number(left?.[1]?.replaceAll('_', '')))
+})
+
+// RefusalCode names the host's own four codes and every code of CallRefusal, and nothing else.
+test('theRefusalCodesMatchHeimdall', () => {
+  const swift = readCases(readSwift('Heimdall/Model/CallRefusal.swift'), 'CallRefusal')
+  const host = ['too-many-calls', 'call-too-large', 'bad-call', 'bad-answer']
+  assert.deepEqual([...refusalCodes].sort(), [...host, ...swift.map(each => each.value)].sort())
 })

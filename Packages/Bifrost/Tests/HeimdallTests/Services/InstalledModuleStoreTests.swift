@@ -35,6 +35,7 @@ func installedVersion(_ files: ModuleFiles, source: InstallSource) -> InstalledV
         installedAt: 1_765_100_000_000)
 }
 
+// A GitHub install has the scripted repo's id.
 func installedModule(
     _ current: ModuleFiles, previous: ModuleFiles? = nil, source: InstallSource
 ) -> InstalledModule {
@@ -44,9 +45,11 @@ func installedModule(
     for version in tagged {
         if let tag = version.tag, let commit = version.commit { tags[tag] = commit }
     }
+    let fromGitHub = if case .github = source { true } else { false }
     return InstalledModule(
         id: current.manifest.id, manifest: current.manifest, source: source,
-        current: tagged[0], previous: tagged.count > 1 ? tagged[1] : nil, tags: tags)
+        repoID: fromGitHub ? releaseRepoID : nil, current: tagged[0],
+        previous: tagged.count > 1 ? tagged[1] : nil, tags: tags)
 }
 
 @MainActor
@@ -102,8 +105,9 @@ private func changing(_ object: [String: Any], _ path: [String], to value: Any?)
 @MainActor
 @Suite("Installed module store", .testTimeLimit)
 struct InstalledModuleStoreTests {
-    // A folder install writes its previous, tag and commit as null rather than leaving them out,
-    // and the entry runs from the current version's folder under Modules/installed/<id>/.
+    // A folder install writes its previous, tag, commit and repo id as null rather than leaving
+    // them out, and the entry runs from the current version's folder under
+    // Modules/installed/<id>/.
     @Test func theStoreRoundTrips() async throws {
         let support = try TemporaryFolder()
         defer { support.remove() }
@@ -127,7 +131,8 @@ struct InstalledModuleStoreTests {
         #expect(saved.count == 2)
         #expect((saved[0]["source"] as? [String: String])?["repo"] == "example-owner/demo-module")
         #expect((saved[0]["current"] as? [String: Any])?["tag"] as? String == "v1.2.0")
-        #expect(saved[1]["previous"] is NSNull)
+        #expect(saved[0]["repoID"] as? Int == releaseRepoID)
+        #expect(saved[1]["previous"] is NSNull && saved[1]["repoID"] is NSNull)
         let folderCurrent = try #require(saved[1]["current"] as? [String: Any])
         #expect(folderCurrent["tag"] is NSNull && folderCurrent["commit"] is NSNull)
         #expect(await openInstalledStore(support).modules == [demo, notes])
@@ -142,7 +147,9 @@ struct InstalledModuleStoreTests {
     // A hand-edited record can't point a start at a folder outside Modules/installed/<id>/, or
     // at files whose hashes or version don't match the manifest it holds. Each entry that isn't
     // one Bifrost could have written goes on its own, a previous version that fails its checks
-    // costs only the way back, and the log names each one.
+    // costs only the way back, and the log names each one. A repo id has to be a whole number
+    // above 0 on a GitHub install and missing on a folder one, and an entry from before Bifrost
+    // kept the id still reads, with none.
     @Test func aBadEntryGoesAlone() async throws {
         let support = try TemporaryFolder()
         defer { support.remove() }
@@ -182,11 +189,18 @@ struct InstalledModuleStoreTests {
             changing(try github("partial"), ["current"], to: nil),
             changing(try object(notes), ["previous", "commit"], to: commit),
             changing(try object(maps), ["previous"], to: ["folder": 1]),
+            changing(try github("older"), ["repoID"], to: nil),
+            changing(try github("zero"), ["repoID"], to: 0),
+            changing(try github("negative"), ["repoID"], to: -5),
+            changing(try github("worded"), ["repoID"], to: "1296269"),
+            changing(try folder("numbered"), ["repoID"], to: 7),
         ]
         let data = try JSONSerialization.data(withJSONObject: ["modules": entries, "version": 1])
         let file = try writeStore(support, data)
         let log = Recorder<StoreEvent>()
-        var kept = [demo, notes, maps]
+        var older = installedModule(try installFiles("1.0.0", id: "older"), source: source)
+        older.repoID = nil
+        var kept = [demo, notes, maps, older]
         kept[1].previous = nil
         kept[2].previous = nil
         #expect(await openInstalledStore(support, log: log).modules == kept)
@@ -196,6 +210,8 @@ struct InstalledModuleStoreTests {
             "modules[8] (mismatch)", "modules[9] (version)", "modules[10] (untagged)",
             "modules[11] (retagged)", "modules[12] (tagged)", "modules[13] (renamed)",
             "modules[14]", "modules[15].previous (notes)", "modules[16].previous (maps)",
+            "modules[18] (zero)", "modules[19] (negative)", "modules[20]",
+            "modules[21] (numbered)",
         ]
         #expect(log.values == [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
     }

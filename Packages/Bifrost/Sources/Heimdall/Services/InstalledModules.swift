@@ -13,7 +13,8 @@ package enum InstalledChange: Sendable, Equatable {
 // in Heimdall's panel every time, then copies the two files into a version folder of their own
 // and saves the record, and only once the record's on disk does the module count as installed and
 // get what the user allowed. An update does the same with the version before kept for Go back,
-// and the checks that find one read only the latest release, so they download nothing. Only a
+// and the checks that find one read only the latest release and the repo's id, so they download
+// nothing, and a module installed before Bifrost kept the id gets it from its next check. Only a
 // build with the host makes one, and installed.json opens in the background as soon as it's made.
 //
 // An id belongs to one module at a time: an installed module and a dev module can't share one,
@@ -201,7 +202,7 @@ package final class InstalledModules {
             return refusal
         }
         let module = InstalledModule(
-            id: id, manifest: manifest, source: prepared.source,
+            id: id, manifest: manifest, source: prepared.source, repoID: prepared.repoID,
             current: InstalledVersion(
                 version: manifest.version, tag: prepared.tag, commit: prepared.commit,
                 manifestSha256: prepared.files.manifestSha256,
@@ -218,7 +219,7 @@ package final class InstalledModules {
             return .couldntSave
         }
         modules = store.modules
-        core.allow(manifest)
+        core.allow(entry)
         log("\(id): Installed \(manifest.version.text) from \(prepared.source.shown).")
         changed(.added(id))
         return nil
@@ -274,13 +275,13 @@ package final class InstalledModules {
     // MARK: Updates
 
     // Checks every installed module for an update, one after another, and puts what each found
-    // in updates. A GitHub module's check reads the latest release and, when its tag is one the
-    // user approved before, the commit it points at, and a folder module's check reads its
-    // folder again, so nothing's downloaded. A check that couldn't read its source says why in
-    // the Event log, once for each reason however many modules hit it, and a folder install's
-    // folder that has gone says nothing. A call while a round runs asks for one more round once
-    // it ends, as the running one read the list before a module installed since, and waits for
-    // that, however many calls asked for it.
+    // in updates. A GitHub module's check reads the latest release, the repo's numeric id and,
+    // when the tag is one the user approved before, the commit it points at, and a folder
+    // module's check reads its folder again, so nothing's downloaded. A check that couldn't read
+    // its source says why in the Event log, once for each reason however many modules hit it,
+    // and a folder install's folder that has gone says nothing. A call while a round runs asks
+    // for one more round once it ends, as the running one read the list before a module
+    // installed since, and waits for that, however many calls asked for it.
     package func checkForUpdates() async {
         guard !stopped else { return }
         if let checking {
@@ -303,7 +304,8 @@ package final class InstalledModules {
     }
 
     // Updates the module to what its source offers now, once the user says Update, and nil means
-    // it's on the new version. The release is read and held to the record as a check does, then
+    // it's on the new version. The release and the repo's id are read and held to the record as a
+    // check does, so a repo that's now another one is refused before anything's downloaded, then
     // downloaded and checked as an install does, and the approval shows both versions and the
     // release's notes. After the answer the tag has to point where it did before, and only then
     // do the files go in and the record save the new version as current and the old one as
@@ -346,8 +348,8 @@ package final class InstalledModules {
         switch offer {
         case .folder(let read):
             prepared = read
-        case .release(let release, let repo):
-            switch await installer.prepare(release, from: repo) {
+        case .release(let release, let repo, let repoID):
+            switch await installer.prepare(release, from: repo, repoID: repoID) {
             case .failure(let refusal): return failed(refusal, module)
             case .success(let downloaded): prepared = downloaded
             }
@@ -404,8 +406,10 @@ package final class InstalledModules {
         }
         var tags = module.tags
         if let tag = prepared.tag, let commit = prepared.commit { tags[tag] = commit }
+        // A module installed before Bifrost kept the repo's id takes the one this update read.
         let updated = InstalledModule(
             id: id, manifest: manifest, source: module.source,
+            repoID: prepared.repoID ?? module.repoID,
             current: InstalledVersion(
                 version: manifest.version, tag: prepared.tag, commit: prepared.commit,
                 manifestSha256: prepared.files.manifestSha256,
@@ -414,7 +418,7 @@ package final class InstalledModules {
         guard await swapRecord(module, for: updated, in: store) else {
             return failed(.couldntSave, module)
         }
-        core.allow(manifest)
+        core.allow(entry)
         updates[id] = .upToDate
         log("\(id): Updated from \(old.text) to \(manifest.version.text).")
         changed(.replaced(id))
@@ -458,10 +462,10 @@ package final class InstalledModules {
             return .cancelled
         }
         let back = InstalledModule(
-            id: id, manifest: files.manifest, source: module.source, current: previous,
-            previous: module.current, tags: module.tags)
+            id: id, manifest: files.manifest, source: module.source, repoID: module.repoID,
+            current: previous, previous: module.current, tags: module.tags)
         guard await swapRecord(module, for: back, in: store) else { return .couldntSave }
-        core.allow(files.manifest)
+        core.allow(entry)
         updates[id] = offered(after: back, left: module.current.version)
         log("\(id): Went back to \(previous.version.text).")
         changed(.replaced(id))
@@ -497,9 +501,10 @@ package final class InstalledModules {
     // MARK: Private
 
     // What a module's source offers, as a check reads it: a GitHub release with nothing
-    // downloaded yet, or the two files read again from a folder install's folder.
+    // downloaded yet and the repo's id as GitHub gives it now, or the two files read again from a
+    // folder install's folder.
     private enum Offer {
-        case release(ReleaseInfo, GitHubRepo)
+        case release(ReleaseInfo, GitHubRepo, repoID: Int)
         case folder(PreparedInstall)
     }
 
@@ -525,7 +530,9 @@ package final class InstalledModules {
     // user said Not now to keeps its count of new permissions while it's still the one on offer,
     // even after an update of it failed. A module whose source offers nothing at all, such as a
     // folder install whose folder has gone, goes back to no state, which drops any offer. The
-    // Event log line has no id, as it goes once for each reason however many modules met it.
+    // Event log line has no id, as it goes once for each reason however many modules met it. A
+    // module installed before Bifrost kept the repo's id gets the one the check read, once the
+    // release has passed every check (pin).
     private func checkEach() async {
         _ = await openedStore()
         let before = updates
@@ -535,7 +542,8 @@ package final class InstalledModules {
         for id in listed {
             guard !Task.isCancelled else { return }
             guard let module = installed(id), case .checking? = updates[id] else { continue }
-            var state = await check(module)
+            let (checked, repoID) = await check(module)
+            var state = checked
             guard installed(id) == module, case .checking(let offer)? = updates[id] else {
                 continue
             }
@@ -551,24 +559,48 @@ package final class InstalledModules {
                 }
             }
             updates[id] = state
+            if let repoID, module.repoID == nil { await pin(module, to: repoID) }
         }
     }
 
-    // What the check of one module puts on its row, or nil for nothing at all.
-    private func check(_ module: InstalledModule) async -> UpdateState? {
+    // What the check of one module puts on its row, or nil for nothing at all, and the repo's id
+    // when the check read one and the release passed every check.
+    private func check(_ module: InstalledModule) async -> (state: UpdateState?, repoID: Int?) {
         switch await look(at: module) {
-        case .failed(let refusal): .failed(refusal)
-        case .refused(let refusal): .refused(refusal)
-        case .nothing: nil
-        case .offers(_, let version):
-            version > module.current.version ? .available(version: version.text) : .upToDate
+        case .failed(let refusal): return (.failed(refusal), nil)
+        case .refused(let refusal): return (.refused(refusal), nil)
+        case .nothing: return (nil, nil)
+        case .offers(let offer, let version):
+            let state: UpdateState =
+                version > module.current.version ? .available(version: version.text) : .upToDate
+            guard case .release(_, _, let repoID) = offer else { return (state, nil) }
+            return (state, repoID)
         }
     }
 
-    // Reads what the module's source offers now and holds it to the record. A tag the user
-    // approved has to point at the commit it did then, and the release of a version the record
-    // keeps has to have that version's files, as GitHub's digests are each file's SHA-256. A
-    // folder that now holds another module offers nothing this one can update to. A folder
+    // Records the repo id a check read for a module installed before Bifrost kept one, which
+    // trusts the repo as it is now, as the install did (user decision, 2026-12-09). A check that
+    // refused the release, such as one whose tag moved, never gets here, as that's a sign the repo
+    // isn't what was installed. It only goes ahead while nothing else is changing the module, and
+    // holds the module's slot while the record saves, so an update or a going back can't start
+    // from the record it replaces. A save that fails leaves the record as it was, for the next
+    // check to try again.
+    private func pin(_ module: InstalledModule, to repoID: Int) async {
+        let id = module.id
+        guard let store, installed(id) == module, busy.insert(id).inserted else { return }
+        defer { busy.remove(id) }
+        var pinned = module
+        pinned.repoID = repoID
+        _ = await swapRecord(module, for: pinned, in: store)
+    }
+
+    // Reads what the module's source offers now and holds it to the record. The repo's numeric id
+    // is read after the release and before the tag, and has to be the one the record keeps, so a
+    // repo that's now another one under the same name is refused before its tag or files are
+    // read, while a record from before Bifrost kept the id takes the repo as it is now. A tag the
+    // user approved has to point at the commit it did then, and the release of a version the
+    // record keeps has to have that version's files, as GitHub's digests are each file's SHA-256.
+    // A folder that now holds another module offers nothing this one can update to. A folder
     // install's folder that has gone, can't be read or no longer holds both files offers
     // nothing either and says nothing, as Bifrost runs its own copy, which the folder picker
     // tells the user, and deleting the folder afterwards is natural. A manifest that's there
@@ -593,6 +625,12 @@ package final class InstalledModules {
             case .failure(let refusal): return .failed(refusal)
             case .success(let latest): release = latest
             }
+            let repoID: Int
+            switch await installer.repoID(repo) {
+            case .failure(let refusal): return .failed(refusal)
+            case .success(let found): repoID = found
+            }
+            if let kept = module.repoID, kept != repoID { return .refused(.release(.repoChanged)) }
             if let approved = module.tags[release.tag] {
                 switch await installer.commit(of: release.tag, in: repo) {
                 case .failure(let refusal): return .failed(refusal)
@@ -608,7 +646,7 @@ package final class InstalledModules {
             {
                 return .refused(.filesChanged(release.tag))
             }
-            return .offers(.release(release, repo), release.version)
+            return .offers(.release(release, repo, repoID: repoID), release.version)
         }
     }
 

@@ -104,7 +104,8 @@ programs, and it draws the module's panels itself with its own building blocks, 
 any other panel. Heimdall is the part of Bifrost that sits in between: it starts and watches the host, checks
 everything the module asks for before it reaches the screen, and hands your clicks and typing back. A module is
 installed from a GitHub release or a folder, or loaded from its folder in Developer mode while someone writes
-it.</p>
+it. With your say-so it can also read the Slack channels you pick and show links, which only open on your
+click.</p>
 
 <nav class="toc" aria-label="Contents">On this page
   <ol>
@@ -118,6 +119,7 @@ it.</p>
     <li><a href="#jobs">Module jobs</a></li>
     <li><a href="#desk">Heimdall's panel</a></li>
     <li><a href="#secrets">The secret filter</a></li>
+    <li><a href="#slack">Slack and links</a></li>
     <li><a href="#install">Installing and updating</a></li>
     <li><a href="#developer">Developer mode and the author's tools</a></li>
     <li><a href="#code-map">Where the code lives</a></li>
@@ -146,7 +148,7 @@ and nothing else. Each part below has one job, and the parts only talk through l
 
 <div class="layers">
   <div class="box app">
-    <h3>Bifrost Dev</h3>
+    <h3>Bifrost</h3>
     <div class="where">the window, on the main actor</div>
     <div class="inner"><div class="t">Settings &gt; Modules</div>Install from GitHub&hellip; and from
     folder&hellip;, updates and Go back, then Developer mode and Load from folder&hellip;</div>
@@ -180,10 +182,12 @@ and nothing else. Each part below has one job, and the parts only talk through l
     <div class="wall">No files, no network, no processes, an empty environment</div>
   </div>
 </div>
-<p class="cap">Only Bifrost Dev with its host built can run a module. An
+<p class="cap">A module runs in Bifrost Dev once its host is built, and in the Release app, which carries its
+own host in <code>Contents/Helpers</code>, signed with the app, and never looks anywhere else for one. An
 <a class="g" href="#g-installed">installed module</a> runs whenever there's a host, and a
 <a class="g" href="#g-dev">dev module</a> only while <a class="g" href="#g-devmode">Developer mode</a> is on as
-well. The Release app has no host and no module UI, and never talks to GitHub for a module.</p>
+well. A build with no host it can run only says why in Settings &gt; Modules, and never talks to GitHub or Slack
+for a module.</p>
 
 <h2 id="host">Starting a host</h2>
 <p class="lead">Every start of a module is a fresh host. Heimdall reads <code>module.js</code> again and checks it
@@ -457,29 +461,34 @@ has every cap.</p>
 to that module. Storage and the module's own panels need no permission. Everything else needs one the manifest
 asked for, with a reason, and you allowed.</p>
 
-<div class="fig"><svg viewBox="0 0 960 120" role="img" aria-label="The router checks each call in seven steps">
+<div class="fig"><svg viewBox="0 0 1106 120" role="img" aria-label="The router checks each call in eight steps">
   <rect class="node" x="14" y="30" width="118" height="58" rx="4"/><text x="28" y="54" class="h">1 Call cap</text><text x="28" y="74" class="d">100 a second</text>
   <rect class="node" x="144" y="30" width="118" height="58" rx="4"/><text x="158" y="54" class="h">2 Module on</text><text x="158" y="74" class="d">listed, this run</text>
   <rect class="node" x="274" y="30" width="118" height="58" rx="4"/><text x="288" y="54" class="h">3 Known call</text><text x="288" y="74" class="d">unknown-call</text>
   <rect class="node" x="404" y="30" width="118" height="58" rx="4"/><text x="418" y="54" class="h">4 Allowed</text><text x="418" y="74" class="d">not-allowed</text>
-  <rect class="node" x="534" y="30" width="118" height="58" rx="4"/><text x="548" y="54" class="h">5 Args</text><text x="548" y="74" class="d">bad-input</text>
-  <rect class="node" x="664" y="30" width="118" height="58" rx="4"/><text x="678" y="54" class="h">6 Set cap</text><text x="678" y="74" class="d">too-fast</text>
-  <rect class="node" x="794" y="30" width="150" height="58" rx="4"/><text x="808" y="54" class="h">7 Service, filter</text><text x="808" y="74" class="d">answer masked</text>
+  <rect class="node" x="534" y="30" width="104" height="58" rx="4"/><text x="548" y="54" class="h">5 Args</text><text x="548" y="74" class="d">bad-input</text>
+  <rect class="node" x="650" y="30" width="150" height="58" rx="4"/><text x="664" y="54" class="h">6 Channel</text><text x="664" y="74" class="d">channel-not-chosen</text>
+  <rect class="node" x="812" y="30" width="118" height="58" rx="4"/><text x="826" y="54" class="h">7 Set cap</text><text x="826" y="74" class="d">too-fast</text>
+  <rect class="node" x="942" y="30" width="150" height="58" rx="4"/><text x="956" y="54" class="h">8 Service, filter</text><text x="956" y="74" class="d">answer masked</text>
   <line class="ln" x1="132" y1="59" x2="144" y2="59"/><line class="ln" x1="262" y1="59" x2="274" y2="59"/>
   <line class="ln" x1="392" y1="59" x2="404" y2="59"/><line class="ln" x1="522" y1="59" x2="534" y2="59"/>
-  <line class="ln" x1="652" y1="59" x2="664" y2="59"/><line class="ln" x1="782" y1="59" x2="794" y2="59"/>
+  <line class="ln" x1="638" y1="59" x2="650" y2="59"/><line class="ln" x1="800" y1="59" x2="812" y2="59"/>
+  <line class="ln" x1="930" y1="59" x2="942" y2="59"/>
 </svg></div>
 <p class="cap">The order is cheapest first, so a flood of anything costs one check. The first step to fail ends the
-call with its code, and nothing past it runs. A call's module comes from the run that received it, never from
-the args.</p>
+call with its code, and nothing past it runs. Step 6 only applies to a Slack call that reads a channel, which
+has to be one you chose for the module. A call's module comes from the run that received it, never from the
+args.</p>
 
 <div class="grid2">
   <div class="card go"><h3>The calls</h3><p><code>storage.get</code> and <code>storage.set</code> need nothing.
   <code>notify</code>, <code>sessions.list</code>, <code>usage.get</code>, <code>serviceStatus.get</code>,
-  <code>llm.job</code> and <code>discuss.request</code> each need the permission of the same kind. Each has its own
-  args, and one key more than it takes is <code>bad-input</code>. Everything Bifrost gives a module is data it
-  already shows you, never a handle to anything.</p></div>
-  <div class="card go"><h3>Permissions and grants</h3><p>A <a class="g" href="#g-grant">grant</a> counts only
+  <code>llm.job</code> and <code>discuss.request</code> each need the permission of the same kind, and the four
+  Slack calls need <code>slack-read</code>. Each has its own args, and one key more than it takes is
+  <code>bad-input</code>. Everything Bifrost gives a module is data, never a handle to anything.</p></div>
+  <div class="card go"><h3>Permissions and grants</h3><p>Most permissions are Standard, and the two that reach past
+  Bifrost, <code>slack-read</code> and <code>open-links</code>, are <a class="g" href="#g-permissive">Permissive</a>,
+  each with a target you pick or see. A <a class="g" href="#g-grant">grant</a> counts only
   while the manifest still asks for the permission, you allowed it and you haven't turned it off, and
   <code>llm-jobs-auto</code> also needs <code>llm-jobs</code>. A permission you turned off stays off through
   Reloads. Heimdall reads the grant again in the same step as each side effect, so a switch turned off while a call
@@ -496,14 +505,16 @@ the args.</p>
 </div>
 
 <h3 style="margin-top:22px">Signals</h3>
-<p>Besides events, three kinds of signal line go the other way, and the host hands each to
+<p>Besides events, four kinds of signal line go the other way, and the host hands each to
 <code>__bifrostOnSignal</code>. The title bar's Refresh sends <code>{"name":"refresh","type":"signal","value":null}</code>,
 so a module reads its data again, and it also lets the module's waiting jobs start. <code>panels</code> carries the
 ids of the module's open panels, such as <code>["main","detail"]</code>, straight after the code line and whenever the
 set changes, counting minimised panels and back tabs, so a module can skip work nobody would see.
 <code>focus</code> carries the id of its panel that has the keyboard focus, such as <code>"main"</code>, when a frame
-or a tab of it comes to the front while the window is key. A host that still speaks protocol 1 fails to start and
-says <code>protocol 1</code> in the log, as it would otherwise exit on the new line.</p>
+or a tab of it comes to the front while the window is key. <code>update</code> names the Slack channels a module
+reads whose messages have changed, or whose pending read has ended, with <code>chosen</code> or
+<code>connection</code> set when what it can read has changed. A host that still speaks protocol 1 fails to start
+and says <code>protocol 1</code> in the log, as it would otherwise exit on the new line.</p>
 
 <h2 id="jobs">Module jobs</h2>
 <p class="lead">A <a class="g" href="#g-job">module job</a> sends a short text to the Claude Code CLI that Bifrost
@@ -533,9 +544,10 @@ built so that the text is all it can use.</p>
 <p class="lead">Heimdall has one panel of its own, where everything that needs you is asked, and a module can't
 draw in it. A <a class="g" href="#g-desk">desk</a> behind it keeps the queue.</p>
 <div class="grid2">
-  <div class="card go"><h3>One item at a time</h3><p>An approval or a Discuss request shows, and the rest wait in
-  order. The panel opens when the first item comes and closes when the last has been answered. Closing it yourself
-  answers every approval No and cancels a request.</p></div>
+  <div class="card go"><h3>One item at a time</h3><p>An approval, a channel picker, a Discuss request, a link's
+  confirm or the notice of a link it didn't open shows, and the rest wait in order. The panel opens when the first
+  item comes and closes when the last has been answered. Closing it yourself answers every approval No and cancels
+  the rest.</p></div>
   <div class="card win"><h3>Discuss</h3><p>A module can suggest a session with a title and up to eight cards. You see
   them in a dashed box marked as the module's, and none of it goes to the session. Only the prompt you write does,
   in a folder you choose, and a folder that holds module data, a dev module's own files or the folder a module was
@@ -560,7 +572,44 @@ the way out, and so does everything that leaves through a job.</p>
   a token can't split it.</p></div>
   <div class="card win"><h3>What it doesn't</h3><p>Text you type into a module's own field. A field exists to hand its
   text to the module, a filter there would break modules that need it, and it wouldn't stop a module that simply
-  asks for a token. Check this again when a module gets a new way out, such as the network.</p></div>
+  asks for a token. Links are a module's way out, so every link is checked as it leaves instead
+  (<a href="#slack">Slack and links</a>).</p></div>
+</div>
+
+<h2 id="slack">Slack and links</h2>
+<p class="lead">Two permissions reach past Bifrost: <code>slack-read</code> into the Slack channels you pick, and
+<code>open-links</code> to the web through your browser. Both are <a class="g" href="#g-permissive">Permissive</a>,
+and in both Heimdall does the reaching itself, so a module never holds a token and never opens anything without
+your click.</p>
+<div class="grid2">
+  <div class="card go"><h3>Connecting Slack</h3><p>Settings &gt; Modules connects one workspace with a PKCE sign-in
+  and no client secret, through Bifrost's own Slack app or one you made. It asks for three user scopes, public
+  channels' messages and names and people's names, so no direct message is ever in reach, and a grant with
+  anything more is revoked at once. The tokens live in one keychain item, refreshed by one task at a time and saved
+  before they're used, and <code>slack.json</code> names the workspace but never holds a token. Disconnect
+  revokes both tokens at Slack and deletes them.</p></div>
+  <div class="card go"><h3>The channel picker</h3><p>Choosing channels is part of allowing <code>slack-read</code>,
+  so the picker lives in Heimdall's panel and only Heimdall opens it, after the Allow or from Choose
+  channels&hellip; in Settings. A module gets up to 20 public channels, kept as ids, and a call for any other is
+  refused before the <a class="g" href="#g-reader">reader</a> hears of it.</p></div>
+  <div class="card win"><h3>Reading within Slack's limits</h3><p>The reader asks Slack only when a running module
+  asks, queues one fetch for a channel however many modules want it, and waits out every
+  <code>Retry-After</code>. Slack gives an app that isn't on its Marketplace one history call a minute in a
+  workspace, shared by every Bifrost there, so a page often comes back <a class="g" href="#g-pending">pending</a>
+  first, and an <code>update</code> signal tells the module when the read lands or fails.</p></div>
+  <div class="card hit"><h3>What stays off the disk</h3><p>Message text, names and the channel list live in memory
+  only, and go when Bifrost quits, at a Disconnect, a minute after the modules that asked have stopped, or 30
+  minutes after the last ask. No log line holds a token or anything Slack wrote, and a module's reads write at
+  most one Event log line a minute for each channel it reads.</p></div>
+  <div class="card go"><h3>SourceLink</h3><p>The only way a module opens anything. A press goes straight to
+  Heimdall, never to the module. A link to a Slack message is built by Heimdall from the workspace's own address,
+  so the module can't add to it, and opens at once. A web link needs <code>open-links</code>, whose manifest
+  entry names up to 10 hosts.</p></div>
+  <div class="card win"><h3>The link rule</h3><p>A web link is <code>https</code>, 2,048 units at most, with no
+  user, no port but 443 and a public host. One holding a token Bifrost knows, even percent-encoded, never opens.
+  One to a host <code>open-links</code> names opens straight away, and any other asks with the whole URL. The
+  token check is a best effort, so a host you allow is trusted with anything in its URL, and a wildcard with
+  everything under it.</p></div>
 </div>
 
 <h2 id="install">Installing and updating</h2>
@@ -663,8 +712,11 @@ and can answer its calls from sample data, so an author never has to install the
 protocol and the caps on it, as the test sandbox can't start a host of its own. Its two test modules live in
 <code>modules/host-check</code> and are built with the framework as an author's module is, so the check app is
 also the renderer's contract test: every pull request that changes React, the renderer or the host runs it in
-the real host. The host check in <code>dist</code> and the demo in <code>dist-demo</code> are what the hands-on
-tests load and install. <code>docs/writing-modules.md</code> is the guide for authors.</p>
+the real host. The host check in <code>dist</code>, the demo in <code>dist-demo</code> and the Slack demo in
+<code>dist-slack</code> are what the hands-on tests load and install. The Release app's host is built by the
+Release workflow, which puts it in <code>Contents/Helpers</code>, signs it with the app and starts it once more
+before anything's published (<code>docs/release.md</code>). <code>docs/writing-modules.md</code> is the guide for
+authors.</p>
 
 <h2 id="code-map">Where the code lives</h2>
 <div class="scroll"><table>
@@ -691,6 +743,14 @@ tests load and install. <code>docs/writing-modules.md</code> is the guide for au
   <code>ApprovalView.swift</code>, <code>DiscussView.swift</code>, <code>Blocks/DiscussBlock.swift</code></td></tr>
   <tr><td>The secret filter</td><td><code>Heimdall/Model/SecretFilter.swift</code> and
   <code>BifrostFoundation/Model/TokenMask.swift</code></td></tr>
+  <tr><td>Slack</td><td><code>Heimdall/Services/Slack/SlackAccount.swift</code>, <code>SlackReader.swift</code>,
+  <code>SlackWeb.swift</code>, <code>SystemKeychain.swift</code>, <code>SecretStore.swift</code>,
+  <code>SlackConnectionFile.swift</code>, the rules in <code>Heimdall/Model/Slack</code>, the picker in
+  <code>Heimdall/UI/ChannelPickerView.swift</code> and the Settings group in
+  <code>BifrostSettings/UI/SlackGroup.swift</code></td></tr>
+  <tr><td>Links</td><td><code>Heimdall/Model/LinkRule.swift</code>, <code>LinkHost.swift</code>,
+  <code>PermissiveLog.swift</code> and <code>Heimdall/UI/Blocks/SourceLinkBlock.swift</code>,
+  <code>LinkConfirmView.swift</code></td></tr>
   <tr><td>The rules</td><td><code>Heimdall/Model/ShadowTree.swift</code>, <code>ScreenOp.swift</code>,
   <code>Blocks.swift</code>, <code>ModuleLimits.swift</code>, <code>RateBucket.swift</code>,
   <code>FieldValueRule.swift</code>, <code>FieldText.swift</code>, <code>ModuleManifest.swift</code>,
@@ -717,10 +777,14 @@ tests load and install. <code>docs/writing-modules.md</code> is the guide for au
   <code>BifrostWindows/UI/Actions/InstallModuleDialog.swift</code>, and the side bar's and the Fixed tab strip's
   module parts</td></tr>
   <tr><td>The module framework and the scaffold</td><td><code>modules/framework</code> (the building blocks,
-  the renderer, the hooks, the harness in <code>src/testing</code> and the command in <code>src/cli.ts</code>,
+  the renderer, the hooks, Slack's in <code>src/client/slack.ts</code>, the harness in <code>src/testing</code> and
+  the command in <code>src/cli.ts</code>,
   <code>src/build</code> and <code>src/release</code>), <code>modules/create-module</code> and its
   <code>template</code>,
   <code>modules/scripts/pack.ts</code>, the npm jobs of <code>.github/workflows/release.yml</code></td></tr>
+  <tr><td>The Release app's host</td><td><code>scripts/release/build-app.sh</code>, <code>add-host.sh</code>,
+  <code>sign-app.sh</code>, <code>verify-app.sh</code>, <code>host-check.sh</code> and the check-app job of
+  <code>.github/workflows/release.yml</code></td></tr>
   <tr><td>The check app and the test modules</td><td><code>tools/module-host-check/probe</code>,
   <code>modules/host-check</code>, <code>scripts/module-host-check/build.sh</code>,
   <code>contract.sh</code> and <code>.github/workflows/module-host-check.yml</code></td></tr>
@@ -752,7 +816,7 @@ tests load and install. <code>docs/writing-modules.md</code> is the guide for au
   <dt id="g-dev">Dev module</dt><dd>A module loaded from a folder in Developer mode, which runs straight from that
   folder while Developer mode is on.</dd>
   <dt id="g-devmode">Developer mode</dt><dd>The switch in Settings &gt; Modules, off by default, that lets Bifrost
-  Dev load a module from a folder, reload it as it's rebuilt and give it sample data. Installed modules don't need
+  load a module from a folder, reload it as it's rebuilt and give it sample data. Installed modules don't need
   it.</dd>
   <dt id="g-frameclock">Frame clock</dt><dd><code>FrameClock</code>, which applies the batches waiting in every
   module's relay to its mirror tree at most once a frame, and only runs while a batch waits.</dd>
@@ -778,6 +842,12 @@ tests load and install. <code>docs/writing-modules.md</code> is the guide for au
   observable nodes that the building block views draw.</dd>
   <dt id="g-outbox">Outbox</dt><dd>The queue of up to 64 lines waiting to go into the host's stdin, in
   order.</dd>
+  <dt id="g-pending">Pending</dt><dd>What a Slack page says while a read for it waits for Slack's budget or runs.
+  The page holds whatever the reader already has, and an <code>update</code> signal follows once the read
+  ends.</dd>
+  <dt id="g-permissive">Permissive</dt><dd>The tier of a permission that reaches past Bifrost, which
+  <code>slack-read</code> and <code>open-links</code> are. A module that asks for one shows the Permissive badge
+  rather than Standard.</dd>
   <dt id="g-spawn">posix_spawn</dt><dd>The system call that starts a program, with attributes for its signals,
   its descriptors and its QoS class that Foundation's <code>Process</code> doesn't offer.</dd>
   <dt id="g-record">Record</dt><dd><code>Modules/installed.json</code>, which names each installed module's
@@ -796,6 +866,8 @@ tests load and install. <code>docs/writing-modules.md</code> is the guide for au
   typing.</dd>
   <dt id="g-shadow">Shadow tree</dt><dd><code>ShadowTree</code>, Heimdall's own copy of a module's tree in the
   runtime. Every batch is checked against it before the screen sees any of it.</dd>
+  <dt id="g-reader">Slack reader</dt><dd><code>SlackReader</code>, the one actor that reads Slack for every module,
+  within Slack's limits, and holds what it read in memory only.</dd>
   <dt id="g-versionfolder">Version folder</dt><dd>One installed version's two files in
   <code>Modules/installed/&lt;id&gt;/</code>, named by the first 16 hex characters of the manifest's SHA-256 and
   never changed once written.</dd>

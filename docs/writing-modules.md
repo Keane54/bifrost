@@ -9,13 +9,14 @@ anything the user hasn't allowed. Heimdall is the part of Bifrost in between: it
 a module sends before it reaches the screen, and every call it makes before Bifrost answers.
 
 This guide goes from nothing to a released module: making one with the scaffold, what's in it, the
-building blocks and the hooks, how text and storage work, module jobs and sample data, trying it in
-Bifrost Dev, testing it, releasing it and keeping its framework up to date.
+building blocks and the hooks, how text and storage work, module jobs, reading Slack, links and
+sample data, trying it in Bifrost Dev, testing it, releasing it and keeping its framework up to
+date.
 [`behaviour/modules.md`](behaviour/modules.md) has every rule Bifrost keeps, in full, and this
 guide points there for the details.
 
-You'll need Node 24.2 or later and pnpm. Modules only run in Bifrost Dev for now, once its module
-host is built, as the README's "Running the app" explains.
+You'll need Node 24.2 or later and pnpm. Modules run in the released Bifrost, which carries its own
+module host, and in Bifrost Dev once its host is built, as the README's "Running the app" explains.
 
 ## What a module can and can't do
 
@@ -32,6 +33,13 @@ allows it or doesn't when the module loads or installs:
 | `llm-jobs` | Send text to an AI model for short jobs, with no web, files or tools | `useModuleJob`, `bifrost.job` |
 | `llm-jobs-auto` | Run those jobs without waiting for the user to press Refresh, so it needs `llm-jobs` too | Nothing, it changes when jobs start |
 | `discuss` | Suggest a session for the user to start | `useDiscuss`, `bifrost.discuss`, `DiscussButton` |
+| `slack-read` | Read messages in the public Slack channels the user chooses | `useSlack`, `useSlackChannels`, `useSlackUser`, `bifrost.slack`, a `SourceLink` to a message |
+| `open-links` | Open links in the user's browser, straight away for the hosts it names and after asking for any other | A `SourceLink` with an `href` |
+
+The last two reach past Bifrost, so they're Permissive, and a module that asks for either shows the
+Permissive badge rather than Standard. Each has a target the user picks or sees: the channels they
+tick for `slack-read` in Heimdall's channel picker, and the hosts `open-links` names, which the
+approval lists. Your module never picks either.
 
 The user can turn any permission off later, and the module keeps running and gets `not-allowed`
 for those calls, so it should still make sense without each one. Some things no module can ever
@@ -73,7 +81,10 @@ pnpm create @bifrost-modules/module notes --id my-notes --name "My notes"
 
 An id is 2 to 40 lower-case letters, digits and hyphens, starting with a letter, and a name is 1 to
 40 characters on one line. Neither can be Bifrost or Heimdall in any mix of capitals, as those names
-are Bifrost's own. The scaffold checks all of that before it writes anything and says what to
+are Bifrost's own, and the name can't be one of the side bar's own buttons either, such as
+Overview, Event log, Daily update, Settings or New session, nor start with one and go on with a
+space and a dash, as your panel's side bar button would then have a tooltip that reads as
+Bifrost's. The scaffold checks all of that before it writes anything and says what to
 change.
 
 It doesn't run `pnpm install` or `git init`, so those are yours:
@@ -135,7 +146,8 @@ The manifest holds this, spread over more lines:
 - `panels` lists one to eight panels, each with an id of 1 to 30 lower-case letters, digits and
   hyphens, a title and an optional icon from Bifrost's set (see "Building blocks").
 - `permissions` gives each permission a reason of up to 200 characters on one line, with no quote
-  marks, as the approval shows it in quotes. Write it for the person deciding.
+  marks, as the approval shows it in quotes. Write it for the person deciding. `open-links` can
+  also name `hosts` (see "Links").
 - `suggests` asks for the model (`opus`, `sonnet` or `haiku`) and the daily cap (1 to 500) of the
   module's jobs. The approval shows both, and the user can change them in Settings > Modules.
 
@@ -168,6 +180,7 @@ every module fits the app around it.
 | `EmptyState` | A `title`, a `detail` and an `icon`, for when there's nothing to show | Nothing |
 | `ErrorLine` | A line in the error colour | Text |
 | `DiscussButton` | A button that offers the user a session to start, with a `title` and `cards` | Nothing |
+| `SourceLink` | A link with a `label` that only Bifrost opens, on the user's click: a web page (`href`) or a Slack message (`slack`) | Nothing |
 | `Panel` | One of the module's panels, which `Panels` makes for you | Blocks |
 
 Every prop is typed from the same rules Heimdall checks, so your editor shows what each block takes
@@ -201,6 +214,8 @@ branch on it.
 - `useNotify()` gives the notify function itself, which rejects with the refusal, as there's no
   state to keep.
 - `usePanels()` and `useFocus(listener)` follow the module's panels (see the next section).
+- `useSlack(channel, { limit })`, `useSlackChannels()` and `useSlackUser(id)` read Slack, and
+  `slackText(text, names)` turns Slack's markup into plain text (see "Reading Slack").
 
 The session list, usage and service status have no hook, so call them from an effect and again
 from `useRefresh`, which is what Refresh is for:
@@ -364,6 +379,115 @@ Jobs also wait their turn, one at a time for each module and two across all of t
 `job-not-json` for a JSON job whose answer wasn't one JSON value. "Module jobs" in
 [`behaviour/modules.md`](behaviour/modules.md) has the rest.
 
+## Reading Slack
+
+With `slack-read`, a module reads the public Slack channels the user ticked for it in Heimdall's
+channel picker, and nothing else in Slack. Bifrost does the reading through a connection the user
+makes once in Settings > Modules, so your module never sees a token. Any channel the user didn't
+choose is refused with `channel-not-chosen`, and every Slack call gets `slack-not-connected` while
+Slack isn't connected, so say so in your panel and point the user to Settings > Modules.
+
+The hooks do most of the work:
+
+- `useSlackChannels()` gives `{ channels, loading, error }`, the chosen channels Slack still has,
+  each `{ id, name }` with no `#`, in the order the user chose them. It loads again on every
+  update, as Bifrost sends one when the user changes the channels.
+- `useSlack(channel, { limit })` gives `{ page, loading, error, reload }` for the channel's newest
+  messages, newest first, with `limit` from 1 to 50, or 30 when you leave it out. `page` is
+  `{ messages, fetchedAt, pending }`, and a `null` channel reads nothing. A new channel never
+  shows the last one's page.
+- `useSlackUser(id)` gives the name of someone who wrote or was mentioned in one of the module's
+  channels, or `null` while it loads or when Bifrost doesn't know it. Every `useSlackUser` in the
+  module shares one lookup a person, with four at a time, so a page of messages from the same few
+  people makes a few calls.
+- `slackText(text, names)` turns Slack's markup into plain text: `<@U…>` becomes `@` and the
+  person's name from `names`, or `@someone`, `<#C…|name>` becomes `#name`, `<!here>` becomes
+  `@here`, `<url|label>` its label, and `&amp;`, `&lt;` and `&gt;` their characters. `names` maps
+  user and channel ids to names, such as the ones `useSlackUser` and `useSlackChannels` give. A
+  name can make the text longer than Bifrost sent it, so cut it to fit a `Text`'s 8,000 units.
+- `bifrost.slack.channels()`, `bifrost.slack.history(channel, { limit })`,
+  `bifrost.slack.thread(channel, ts)` and `bifrost.slack.user(id)` are the calls underneath, for
+  when a hook doesn't fit. A thread is read by its parent's `ts` and gives the parent, then its
+  replies oldest first, and Bifrost only reads one whose parent it has seen in the channel with at
+  least one reply, so any other is `bad-input`.
+
+A message is `{ ts, user, text, threadTs, replies, edited }`: its id in the channel, its author's
+id or `null`, its text in Slack's markup with hidden characters taken out and cut at 4,000 units,
+the `ts` of the thread it's in or `null`, how many replies it has and whether it was edited. Joins,
+leaves and the like never reach a module.
+
+### Slack's budget and pending
+
+Until Bifrost is on the Slack Marketplace, Slack lets its app read one channel a minute in a
+workspace, and every Bifrost connected there shares that. So a page often comes back with
+`pending: true` and whatever Bifrost already holds, which can be nothing at first. Show what's
+there, say it's waiting, and let the hooks do the rest:
+
+- Bifrost sends an `update` signal once the read lands or fails, and a hook reads again when the
+  update names its channel.
+- An update can be lost when the module's queue to the host is full, so `useSlack` also asks again
+  by itself every 10 s while its page is pending, six times at most. `useSlackChannels` does the
+  same after `too-fast`, which Bifrost answers while it waits its turn for the channels' names.
+- A page can hold fewer messages than you asked for, as Bifrost cuts each answer to fit the host's
+  line and keeps the newest.
+- `call-failed` means Slack failed the read. The hooks keep what they show, with the error, and
+  wait for the user's Refresh, your `reload()` or another channel, as asking again on every update
+  would keep a failing Slack busy for as long as the panel's open. An update that says the user
+  changed the module's channels, or that Slack connected or went, wakes them, as what the module can
+  read has changed.
+- An access refusal, `not-allowed`, `module-off`, `channel-not-chosen` or `slack-not-connected`,
+  clears what a hook holds, and any other refusal keeps the last page with the error.
+
+A user who connects through their own Slack app reads at Slack's usual limits, but write the
+module for the slow case. And keep Slack's text out of storage: keep channel ids and message `ts`
+values instead and read the messages again when you show them, as "What goes in storage" says.
+
+## Links
+
+A `SourceLink` is the only way a module can open anything. A press goes straight to Bifrost and
+never to your module, so only the user's click opens a link:
+
+```tsx
+<SourceLink label="Open in Slack" slack={{ channel, ts: message.ts, thread: message.threadTs }} />
+<SourceLink label="Release notes" href="https://example.com/notes" />
+```
+
+- `slack` opens a message in Slack, with `thread` for a reply, and a `null` thread counts as none,
+  so a message's `threadTs` can go in as it is. It needs only `slack-read`, as Bifrost builds the
+  link from the workspace's own address, and it opens straight away.
+- `href` opens a web page, and needs `open-links`. A link to a host the manifest names opens
+  straight away, any other asks the user first with the whole URL, and one that looks like it
+  holds a token or key never opens.
+
+A link draws off while a press would do nothing, such as without the permission it needs, for a
+channel the user didn't choose or while Slack isn't connected, so you don't need to hide it, and
+`disabled` turns it off yourself. Its tooltip is the whole URL, or "Open in Slack".
+
+`open-links` names its hosts in the manifest, up to 10:
+
+```json
+{ "id": "open-links", "reason": "Opens the pages a message links to.", "hosts": ["example.com"] }
+```
+
+Name the exact hosts your links go to. A host is a public domain name in lower case, never an IP
+address or a local name, and `*.example.org` covers every name under `example.org` but not
+`example.org` itself. Bifrost lets a wildcard cover a shared suffix such as `*.github.io`, but a
+wildcard trusts everything under it, which there means everyone's sites, and the approval tells the
+user what each one covers. Leave `hosts` out and every link asks. A later version that names a host
+the user hasn't allowed asks for `open-links` again.
+
+The token check is a best effort. It finds tokens of the forms it knows and the secrets Bifrost
+holds, but not one that's been reversed or encoded, so a host that opens straight away is trusted
+with anything in its URL. That's why the approval tells the user to only allow sites they trust,
+and why it's worth keeping the list short.
+
+An `href` has to be an `https` URL of up to 2,048 units, with no user or password, no port but 443
+and a host that passes the same rules, or Bifrost refuses the update and pauses the module, as it
+does any other bad prop. A URL you take from a message, such as the target of Slack's
+`<url|label>`, can be `http`, a `mailto:` or anything else, so only draw one you've checked is that
+shape. The harness refuses an `href` the same way, so a test whose sample messages hold such a URL
+shows it in `run.refusals`.
+
 ## Sample data
 
 `sample-data.json` gives Bifrost answers to use instead of real ones while Use sample data is on,
@@ -382,6 +506,31 @@ and the scaffold's test answers from it too:
 }
 ```
 
+A module that reads Slack can give its answers too, so it works with Use sample data and in tests
+with no Slack connected:
+
+```json
+{
+  "version": 1,
+  "calls": {
+    "slack.channels": [{ "id": "C0123ABCD", "name": "team-chat" }],
+    "slack.history": {
+      "C0123ABCD": [
+        { "ts": "1765101600.000100", "user": "U0123ABCD", "text": "Hello <@U0123ABCD>",
+          "threadTs": null, "replies": 0, "edited": false }
+      ]
+    },
+    "slack.user": { "U0123ABCD": "user-a" }
+  }
+}
+```
+
+`slack.channels` lists up to 20 channels, each once, and those count as the ones the user chose.
+`slack.history` keys each channel's messages, newest first, by its id, `slack.thread` keys a
+thread's parent and replies by `C…/ts`, and `slack.user` keys each name by the user's id, with
+`null` for anyone it doesn't name. A page from the file has `fetchedAt: null` and is never pending,
+and a `SourceLink` press only writes a line to the Event log.
+
 Every key but `version` is optional. Storage starts from `storage` and lives in memory, with the
 real cap. The calls that read Bifrost's data get the file's answer, `llm.job` its `text` for a text
 job and its `json` for a JSON one, and a call the file has no answer for gets `no-sample-data`. A
@@ -398,6 +547,10 @@ Bifrost reads it.
    shows its approval in Heimdall's panel first, so click Allow.
 4. Click Open on the module's row. The panel opens with a Dev badge after its title, and the side
    bar gets a button with the panel's icon.
+
+A module that asks for `slack-read` puts Heimdall's channel picker up straight after the Allow, so
+connect Slack in Settings > Modules first, or pick the channels later with "Choose channels…" on the
+module's row.
 
 Bifrost then watches `dist`, and 300 ms after a build writes new files it reloads the module by
 itself, so you can keep it open while you work. A reload works as Reload in Settings does, so a
@@ -435,14 +588,18 @@ assert.deepEqual(run.refusals, [])
 
 `runModule(code, options)` runs the bundle in a `node:vm` context with only the host's globals,
 sends the list of open panels straight after the code as Bifrost does, and checks every update the
-module sends against Heimdall's rules. It takes the module's `manifest`, an `answer` for its calls,
-the `openPanels` (every panel when you leave it out), and the `locale` and `timeZone` that
-`__bifrostEnvironment` holds. The run it gives back has:
+module sends against Heimdall's rules, a `SourceLink`'s `href` and `slack` included. It takes the
+module's `manifest`, an `answer` for its calls, the `openPanels` (every panel when you leave it
+out), the `locale` and `timeZone` that `__bifrostEnvironment` holds, and `slackChannels`, the ids of
+the channels the user chose, so a Slack call for any other gets `channel-not-chosen` as in Bifrost.
+Left out, `sampleAnswers` takes the channels its sample's `slack.channels` lists, and an answer of
+your own hears every channel. The run it gives back has:
 
 - `tree()`, what Bifrost would show, and `find(type, text)`, the first block of that type whose
   text or text props hold the text, which throws when there isn't one;
 - `press(node)`, `edit(field, text)` and `signal(name, value)`, to act as the user and Bifrost
-  would, such as `run.signal('refresh', null)` for a press of Refresh;
+  would, such as `run.signal('refresh', null)` for a press of Refresh, or
+  `run.signal('update', { slack: ['C0123ABCD'] })` for a Slack read that has landed;
 - `calls`, `logs`, `batches` and `refusals`, to look at;
 - `settle()`, which waits until the module has had 20 ms with nothing to do.
 
@@ -477,7 +634,8 @@ The harness runs your module as the host does, but a few things can't be the sam
   so catch what your calls can refuse, as the hooks do.
 - Jobs answer at once, as they do with Use sample data on, where a real one waits for Refresh, and
   none of Bifrost's rate caps apply: on calls, storage sets, notifications or how fast the screen
-  changes.
+  changes. Slack's answers come at once too and are never pending unless your own `answer` says
+  so, and no update comes unless you send one.
 - Bifrost's caps on the lines between it and the host aren't kept either, so a job's answer over
   64 KiB, which reaches a module in Bifrost as `call-too-large`, or an update over 1 MiB, which
   pauses it, goes through here.

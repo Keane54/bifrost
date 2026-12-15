@@ -105,7 +105,7 @@ CI builds releases, as [`docs/release.md`](docs/release.md) explains.
 The session actions run the real `claude` on your real sessions, so try them on sessions named
 `bifrost-test-...` first.
 
-Modules only run in Bifrost Dev, and only once you've built its module host:
+The Release app carries its own module host, and Bifrost Dev runs modules once you've built one:
 
     scripts/build-module-host.sh
 
@@ -121,6 +121,11 @@ module's folder. The host check's test module is a good first one. Build it from
 Then load `modules/host-check/dist`. [`docs/behaviour/modules.md`](docs/behaviour/modules.md) has
 the rest, and to write a module of your own, start with
 [`docs/writing-modules.md`](docs/writing-modules.md).
+
+Slack connects from Settings > Modules too. Bifrost Dev's sign-in comes back through
+`bifrost-dev://`, which macOS gives to just one Bifrost Dev, and every work tree's Debug build
+claims it, so with more than one around the callback can land in another copy, which ignores it,
+and the sign-in times out.
 
 ## Repo layout
 
@@ -147,4 +152,5 @@ the rest, and to write a module of your own, start with
 - [`docs/writing-modules.md`](docs/writing-modules.md) walks through writing a module, from the
   scaffold to a release.
 - [`docs/release.md`](docs/release.md) explains releases.
+- [`PRIVACY.md`](PRIVACY.md) says what Bifrost keeps and sends, Slack included.
 - [`docs/WRITING.md`](docs/WRITING.md) explains how to write the docs.
