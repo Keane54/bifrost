@@ -76,6 +76,9 @@ package final class InstalledModules {
     // while the read runs.
     @ObservationIgnored var folderRead: @Sendable (URL) async -> Result<ModuleFiles, LoadRefusal> =
         { await ModuleFolder.read($0, limits: .standard) }
+    // Runs once a record save has landed and before what follows it, such as the grants. A test
+    // can hold it, to quit in that gap.
+    @ObservationIgnored var recordSaved: @MainActor () async -> Void = {}
 
     // support is the folder that holds Modules. Every line of log goes to the Event log.
     package convenience init(
@@ -220,10 +223,12 @@ package final class InstalledModules {
             core.allow(entry)
         }
         guard saved else {
-            // The file doesn't name the module, so it comes off the store's list again and gets
-            // nothing. Its version folder is left to the next open's tidy, which goes by what the
-            // file names.
-            save(store.modules.filter { $0.id != id }, in: store)
+            // The file doesn't name the module, so it comes off the store's list again, if the
+            // save got as far as putting it there, and gets nothing. Its version folder is left
+            // to the next open's tidy, which goes by what the file names.
+            if store.modules.contains(where: { $0.id == id }) {
+                save(store.modules.filter { $0.id != id }, in: store)
+            }
             modules = store.modules
             return .couldntSave
         }
@@ -499,7 +504,7 @@ package final class InstalledModules {
     }
 
     // Stops the checks as Bifrost quits: the schedule ends, a check under way is called off and
-    // nothing starts another.
+    // nothing starts another, and no record save starts after it (saveRecord).
     package func stopAll() {
         stopped = true
         schedule?.cancel()
@@ -722,7 +727,10 @@ package final class InstalledModules {
             if let entry { core.allow(entry) }
         }
         guard saved else {
-            save(store.modules.map { $0.id == old.id ? old : $0 }, in: store)
+            // A save that a quit stopped before it began left the store's list as it was.
+            if store.modules.contains(new) {
+                save(store.modules.map { $0.id == old.id ? old : $0 }, in: store)
+            }
             // Another operation may have copied the unsaved form while the save ran.
             modules = modules.map { $0.id == old.id ? old : $0 }
             return false
@@ -802,21 +810,31 @@ package final class InstalledModules {
     }
 
     // Saves the list holding the module's new record and gives whether the file holds it, with
-    // the id marked as saving meanwhile so a Remove leaves it alone. landed runs as soon as the
-    // file holds it, in the same turn as the save ends, and the two make the id's commit, which
-    // waitForWrites waits for, so a quit can't keep the record and lose the grants landed gives.
-    // The id stays marked until the caller has the result, so a Remove can't come in between.
+    // the id marked as saving meanwhile so a Remove leaves it alone. landed runs once the file
+    // holds it, in the first turn after the save ends rather than the same one, so the save and
+    // landed together make the id's commit, which waitForWrites waits for, and a quit in that
+    // gap still waits for the grants landed gives. The id stays marked until the caller has the
+    // result, so a Remove can't come in between.
+    //
+    // Once a quit has begun (stopAll) nothing new saves, as the quit's wait has already looked
+    // for commits and wouldn't wait for it, and the result is false. An update or a going back
+    // that only gets here then, say one still reading its tag or staging its files, keeps its
+    // old record, so when Bifrost starts again the module is on the version it was on with what
+    // the user allowed for that one, and an install never counts. Either way a version folder it
+    // staged goes at that start's tidy.
     private func saveRecord(
         _ list: [InstalledModule], for id: String, in store: InstalledModuleStore,
         landed: @escaping @MainActor () -> Void = {}
     ) async -> Bool {
+        guard !stopped else { return false }
         saving.insert(id)
         defer { saving.remove(id) }
         let written = save(list, in: store)
         let work = Task {
-            let saved = await written.value
-            if saved { landed() }
-            return saved
+            guard await written.value else { return false }
+            await recordSaved()
+            landed()
+            return true
         }
         let commit = Task { _ = await work.value }
         commits[id] = commit

@@ -952,6 +952,38 @@ struct InstalledUpdatesTests {
         #expect(await ended(back) == nil)
     }
 
+    // An update still reading its tag again when the quit begins doesn't save once it gets
+    // there, as the quit's wait has already looked for saves under way and wouldn't wait for
+    // it. Nothing is written at all, so the module comes back on 1.2.0 with what it had.
+    @Test func anUpdateThatReachesItsSaveAfterAQuitSavesNothing() async throws {
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let rig = try InstallRig(steps: gate.steps)
+        defer { rig.remove() }
+        gate.openAll()
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
+        let newer = moduleBytes("1.3.0", asks: [.notify, .readSessions])
+        try scriptRelease(rig.host, tag: "v1.3.0", files: newer)
+        let update = rig.updating()
+        _ = try #require(await rig.approval())
+        // The tag's read after the answer waits while the quit begins.
+        let tag = rig.host.hold(.commit)
+        defer { tag.openAll() }
+        #expect(rig.answer(true))
+        #expect(await tag.waitUntilHolding())
+        rig.installed.stopAll()
+        await rig.installed.waitForWrites()
+        let writes = gate.writes
+        tag.openAll()
+        #expect(await ended(update) == .couldntSave)
+        await rig.installed.waitForWrites()
+        #expect(gate.writes == writes)
+        let saved = await InstalledModuleStore.open(folder: rig.support).modules
+        #expect(saved.map(\.current.version.text) == ["1.2.0"])
+        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        #expect(await rig.savedGrants("demo") == [.notify])
+    }
+
     // R21: the record keeps the newest approved tags by the versions they name, not by text.
     @Test func theRecordKeepsTheNewestTags() async throws {
         var limits = InstallLimits.standard

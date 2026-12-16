@@ -562,6 +562,33 @@ struct InstalledModulesTests {
         #expect(await ended(install) == nil)
     }
 
+    // 1C M1 once the record has landed: the seam holds the install after installed.json holds
+    // the record and before the grants, and a quit that starts there has to wait for the
+    // grants. The quit reads heimdall.json as it ends, so one that doesn't wait ends while the
+    // seam still holds and reads nothing. It gets a second to do that, which is all a pass costs.
+    @Test func aQuitAfterTheRecordLandsWaitsForItsGrants() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        let gate = TestGate()
+        defer { gate.openAll() }
+        rig.installed.recordSaved = { await gate.pass() }
+        let install = rig.installing(try prepared(asks: [.notify]))
+        _ = try #require(await rig.approval())
+        #expect(rig.answer(true))
+        #expect(await gate.waitUntilHolding())
+        let (installed, quitEnded) = (rig.installed, TestSignal())
+        let quit = Task {
+            await installed.waitForWrites()
+            let grants = await rig.savedGrants("demo")
+            quitEnded.send()
+            return grants
+        }
+        _ = await quitEnded.value(within: .seconds(1))
+        gate.openAll()
+        #expect(await ended(quit) == [.notify])
+        #expect(await ended(install) == nil)
+    }
+
     // A Remove whose record is still saving keeps the id claimed until Heimdall has forgotten
     // the module, so a dev Load can't take the id in that window and lose what it's given to
     // the Remove's forget, or end up beside a module a failed save put back.

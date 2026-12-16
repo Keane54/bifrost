@@ -1324,9 +1324,11 @@ These are known and left as they are for now.
 - The list of sessions Discuss started, which the module's session list leaves out, lives in
   `heimdall.json`. If that file can't be read, Bifrost starts it afresh, and a module with
   `read-sessions` sees the sessions Discuss started before that again.
-- An install or an update saves the module's record first and the permissions you allowed after
-  it, and a quit waits for both, but a crash between the two leaves the new permissions off, so
-  the module doesn't work until you turn them on in Settings > Modules.
+- An install, an update or a Go back saves the module's record first and the permissions you
+  allowed after it, and a quit waits for both, but a crash between the two leaves the new
+  permissions off, so the module doesn't work until you turn them on in Settings > Modules. One
+  that hasn't started saving when you quit isn't saved at all, so after the restart an update or a
+  Go back leaves the module on the version it was on, and an install leaves it uninstalled.
 - A module job's CLI is a child of Bifrost, and Bifrost ends it when the job ends, but if Bifrost
   itself crashes mid-job nothing is left to end it, so it runs until it finishes or gives up on its
   own. Its folder is emptied the next time Bifrost starts.
