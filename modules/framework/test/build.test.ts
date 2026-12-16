@@ -243,11 +243,22 @@ test('theSampleDataRulesMatchHeimdall', () => {
   const callKeys = readStrings(sampleSwift, 'callKeys', environment)
   assert.deepEqual(sorted(sampleRules.callKeys), sorted(callKeys))
   assert.equal(sampleRules.pathLength, findLet(sampleSwift, 'pathLength'))
+  // The Slack sample check takes these from slack.json: the most channels slack.channels can
+  // list, and the caps on a channel's name and a message's text.
+  const slack = JSON.parse(
+    readFileSync(join(import.meta.dirname, '../../protocol/capabilities/slack.json'), 'utf8'),
+  ) as {
+    calls: { 'slack.channels': { sample: { shape: { most: number } } } }
+    types: {
+      SlackChannel: { fields: { name: { kept: number } } }
+      SlackMessage: { fields: { text: { kept: number } } }
+    }
+  }
   const record = readSwift('Heimdall/Model/ModuleRecord.swift')
-  assert.equal(sampleRules.mostChannels, findLet(record, 'mostChannels'))
-  const slack = readSwift('Heimdall/Model/Slack/SlackMessage.swift')
-  assert.equal(sampleRules.nameUnits, findLet(slack, 'nameUnits'))
-  assert.equal(sampleRules.textUnits, findLet(slack, 'textUnits'))
+  assert.equal(slack.calls['slack.channels'].sample.shape.most, findLet(record, 'mostChannels'))
+  const message = readSwift('Heimdall/Model/Slack/SlackMessage.swift')
+  assert.equal(slack.types.SlackChannel.fields.name.kept, findLet(message, 'nameUnits'))
+  assert.equal(slack.types.SlackMessage.fields.text.kept, findLet(message, 'textUnits'))
 
   const install = installLimits()
   assert.equal(sampleRules.maxBytes, install.fields.get('sampleDataBytes'))

@@ -249,23 +249,38 @@ struct SlackServiceTests {
     // A run's end hands the reader the module's stop, so its read that waits for Slack's budget
     // is dropped. A Remove of a running module ends its run again, and that second end hands the
     // reader nothing, so a read made between the two keeps its fetch, as does a stop that's
-    // already been handed over twice.
+    // already been handed over twice. The reader's own count says the first end handed it
+    // exactly one stop and the second none.
     @Test func aRunsEndLetsTheReaderGo() async throws {
         let rig = try await Rig()
         rig.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         let module = demo()
+        // The stops the reader has had for the module, as an ask for no names with a mark that
+        // counts them is the first it doesn't refuse, and that ask reads nothing.
+        func stops(_ id: String = "demo") async -> Int {
+            var counted = 0
+            while await rig.reader.names([], for: id, seen: ReaderMark(stops: counted, leaves: 0))
+                == .failure(.moduleStopped)
+            {
+                counted += 1
+            }
+            return counted
+        }
         rig.service.runStarted("demo")
         _ = await rig.service.history(channel: channel, limit: 30, for: module)
         let waiting = await rig.service.history(channel: other, limit: 30, for: module)
         #expect(waiting.map(\.pending) == .success(true))
         rig.service.runEnded(module: "demo")
         await rig.service.waitForReader()
+        #expect(await stops() == 1)
 
         let again = await rig.service.history(channel: other, limit: 30, for: module)
         #expect(again.map(\.pending) == .success(true))
         rig.service.runEnded(module: "demo")
         rig.service.runEnded(module: "never-ran")
         await rig.service.waitForReader()
+        #expect(await stops() == 1)
+        #expect(await stops("never-ran") == 0)
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(rig.reader))
         let fetches = rig.web.calls(.conversationsHistory)
@@ -275,34 +290,50 @@ struct SlackServiceTests {
         rig.service.moduleStopped("demo")
         rig.service.moduleStopped("demo")
         await rig.service.waitForReader()
+        #expect(await stops() == 3)
         let read = await rig.service.history(channel: other, limit: 30, for: module)
         #expect(read.map { $0.messages.map(\.ts) } == .success([SlackFixtures.ts(1)]))
         await rig.stop()
     }
 
-    // A call that waits its turn on the main actor while the user turns slack-read off is
-    // not-allowed, and one whose run goes off meanwhile is module-off, as each has always been,
-    // and Slack hears nothing and no Event log line is written.
+    // A call that waits for work handed to the reader before it while the user turns slack-read
+    // off is not-allowed, and one whose run goes off meanwhile is module-off, as each has always
+    // been, and Slack hears nothing and no Permissive line is written. The reader holds all a
+    // call needs to reach Slack, so a call that checked before it waited would.
     @Test func aSwitchTurnedOffWhileTheCallWaitedDoesNothing() async throws {
         let rig = try await Rig()
+        await rig.holdThread(for: demo())
+        let (heard, lines) = (rig.web.calls.count, rig.given.permissive.count)
         let calls: [SlackCall] = [
             .channels, .history(channel: channel, limit: 30),
             .thread(channel: channel, ts: SlackFixtures.ts(3)),
             .user(id: SlackFixtures.author),
         ]
+        let changes: [(off: @MainActor (Switches) -> Void, refusal: CallRefusal)] = [
+            ({ $0.slackRead = false }, .notAllowed), ({ $0.isOn = false }, .moduleOff),
+        ]
         let service = rig.service
         for call in calls {
-            let (revoked, stopped) = (Switches(), Switches())
-            let (unallowed, off) = (demo(revoked), demo(stopped))
-            let first = Task { await call.serve(with: service, for: unallowed) }
-            let second = Task { await call.serve(with: service, for: off) }
-            revoked.slackRead = false
-            stopped.isOn = false
-            #expect(await ended(first) == .failure(.notAllowed), "\(call)")
-            #expect(await ended(second) == .failure(.moduleOff), "\(call)")
+            for change in changes {
+                let switches = Switches()
+                let gate = TestGate()
+                defer { gate.openAll() }
+                service.toReader { _ in await gate.pass() }
+                // This runs once the call below has reached its first wait, which is for the
+                // held work, as both run on the main actor.
+                let turnOff = Task {
+                    #expect(await gate.waitUntilHolding(1))
+                    change.off(switches)
+                    gate.openAll()
+                }
+                let answer = await call.serve(with: service, for: demo(switches))
+                await turnOff.value
+                #expect(answer == .failure(change.refusal), "\(call)")
+            }
         }
-        #expect(rig.web.calls.isEmpty)
-        #expect(rig.given.events.isEmpty)
+        #expect(await readerSettles(rig.reader))
+        #expect(rig.web.calls.count == heard)
+        #expect(rig.given.permissive.count == lines)
         await rig.stop()
     }
 

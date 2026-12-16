@@ -33,14 +33,6 @@ export const sampleRules = Object.freeze({
     'slack.thread',
     'slack.user',
   ],
-  // The most channels slack.channels can list, as no module can have more chosen
-  // (ModuleRecord.mostChannels).
-  mostChannels: 20,
-  // Slack's cap on a channel's name, which a user's name is cut to as well
-  // (SlackChannel.nameUnits), and the most of a message's text a module gets, "…" included
-  // (SlackMessage.textUnits), both in UTF-16 units.
-  nameUnits: 80,
-  textUnits: 4_000,
 })
 
 // Bifrost's refusal texts (SampleRefusal.text), with {key} where it puts the key.

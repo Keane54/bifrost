@@ -144,3 +144,13 @@ test('eachListsMostIsHeimdallsCut', () => {
   }
   assert.deepEqual(pinned, Object.keys(cuts))
 })
+
+// The most channels slack-read can be given is ModuleRecord.mostChannels, which caps a record's
+// chosen channels, the picker's ticks and a sample's channel list, so raising either alone fails.
+test('slackReadsMostIsARecordsMost', () => {
+  const slack = loadSpecs(join(repo, 'modules', 'protocol')).specs.find(
+    spec => spec.capability === 'slack',
+  )
+  const most = slack?.permissions['slack-read']?.target?.most
+  assert.equal(most, findLet(readSwift('Heimdall/Model/ModuleRecord.swift'), 'mostChannels'))
+})
