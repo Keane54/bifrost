@@ -50,7 +50,7 @@ let package = Package(
     dependencies: [
         // The terminal of the chat windows: an exact version. The chat terminal uses it, and the
         // key scenarios of the tests type into a real terminal view.
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.3")
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.6")
     ],
     targets: [
         module("BifrostFoundation"),

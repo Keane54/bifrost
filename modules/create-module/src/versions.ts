@@ -11,7 +11,7 @@ export const versions = Object.freeze({
   react: '19.3.1',
   esbuild: '0.28.2',
   typescript: '7.0.2',
-  '@types/react': '19.3.0',
+  '@types/react': '19.3.4',
   pnpm: '12.3.4',
 })
 
