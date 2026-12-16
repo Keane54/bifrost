@@ -34,16 +34,17 @@ import Foundation
 // ask that was waiting for the budget when its module stopped or left the channel keeps nothing
 // and fetches nothing, and says which of the two dropped it. The service checks each ask before
 // it hands it over and gives it a mark of the stops and leaves it had handed the reader by then,
-// so an ask the reader's actor runs after a stop or a leave the service handed later is refused
-// before it queues anything, whichever of the two reached the reader first.
+// so an ask the reader's actor runs after a stop the service handed later, or a read after a later
+// leave of its channel, is refused before it queues anything, whichever reached the reader first.
 //
 // forgetAll drops everything and starts a new generation, so a fetch still on its way to Slack
 // brings nothing back and tells nobody. The log names a method and Slack's error code at most,
 // and never a token or anything Slack wrote.
 
 // How many stops and leaves the module had when its ask was checked. history and thread count
-// the leaves of their own channel, so losing one channel doesn't refuse a read of another, and
-// user and names count every leave the module has had.
+// the leaves of their own channel, so losing one channel doesn't refuse a read of another, while
+// user and names are held to stops only, as a leave already takes away the people who wrote only
+// there and the service leaves a channel the module lost out of its list.
 package struct ReaderMark: Sendable, Equatable {
     package let stops: Int
     package let leaves: Int
@@ -70,7 +71,7 @@ struct ReaderCounts: Sendable {
     }
 
     // The module's stops, and its leaves of the channel, or every leave it has had for an ask
-    // that names no channel.
+    // that names no channel, which the reader doesn't hold that ask to.
     func mark(_ module: String, channel: String?) -> ReaderMark {
         let mine = leaves[module] ?? [:]
         let left = channel.map { mine[$0, default: 0] } ?? mine.values.reduce(0, +)
@@ -322,8 +323,9 @@ package actor SlackReader {
 
     // The user's name, or nil for a user that no message the module has read names, one Slack
     // has no name for, or one whose lookup didn't land in 10 s. A name is looked up once an hour.
-    // seen refuses the ask once the module has stopped or left any channel since the service
-    // checked it, as the user may only be named there.
+    // seen refuses the ask once the module has stopped since the service checked it. A leave
+    // doesn't, as the reader has let go of the people who wrote only in the channel left, so one
+    // of them is nil with no lookup.
     package func user(_ id: String, for module: String, seen: ReaderMark? = nil) async
         -> Result<String?, SlackProblem>
     {
@@ -348,8 +350,9 @@ package actor SlackReader {
     // The channels' names, in the order given, leaving out any that isn't a public channel any
     // more. A name is looked up once an hour, or taken from the channel list, and every name the
     // answer needs has to land within 30 s, or the ask fails as rate limited and the lookups go
-    // on, so the next ask has them. seen refuses the ask once the module has stopped or left any
-    // channel since the service checked it, as ids were the channels it had chosen then.
+    // on, so the next ask has them. seen refuses the ask once the module has stopped since the
+    // service checked it. A leave doesn't, as a name holds no message text and the service leaves
+    // a channel the module lost out of its answer.
     package func names(_ ids: [String], for module: String, seen: ReaderMark? = nil) async
         -> Result<[SlackChannel], SlackProblem>
     {
@@ -454,8 +457,8 @@ package actor SlackReader {
     }
 
     // Why an ask with the mark is dropped, or nil when it isn't or has no mark: the module has
-    // stopped, or left the channel, or any channel for an ask that names none, since the mark was
-    // taken. A leave drops it even when the user ticked the channel again meanwhile, as the
+    // stopped since the mark was taken, or left the channel for an ask that names one, which
+    // user and names don't. A leave drops it even when the user ticked the channel again, as the
     // reader has let go of what the module asked for there, and the module hears about the
     // channel and asks again. Only more than the mark counts, as a stop or a leave handed over
     // before the check, which the mark counts, may still be on its way here.
@@ -465,7 +468,7 @@ package actor SlackReader {
         guard let mark else { return nil }
         let now = counts.mark(module, channel: channel)
         if now.stops > mark.stops { return .moduleStopped }
-        if now.leaves > mark.leaves { return .channelLeft }
+        if channel != nil, now.leaves > mark.leaves { return .channelLeft }
         return nil
     }
 

@@ -1007,42 +1007,53 @@ struct SlackReaderTests {
         #expect(bed.asked() == [channel])
     }
 
-    // names and user take the mark too, so a stop, or a leave of any of the module's channels,
-    // that reaches the reader before them refuses them before any lookup. Asks whose marks count
-    // what came are looked up as ever, and after a stop the module has read nobody yet.
-    @Test func namesAndUserTakeTheMarkToo() async {
+    // names and user take the mark for stops only, so a stop that reaches the reader before them
+    // refuses them before any lookup, and once a mark counts it they're looked up as ever, with
+    // nobody read since. A leave refuses neither: the service leaves a channel the module lost out
+    // of its list, and the reader has let go of the people who wrote only there, so a user read
+    // only in the channel left is nil with no lookup, while after a leave of another channel the
+    // same user is found.
+    @Test func namesAndUserTakeTheMarkForStopsOnly() async {
         let general = SlackChannel(id: channel, name: "general")
-        for leaving in [false, true] {
+        let author = SlackFixtures.author
+        let before = ReaderMark(stops: 0, leaves: 0)
+        // A bed whose module has read the channel, so the reader has seen its author.
+        func reading() async -> Bed {
             let bed = await Bed()
             bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
             bed.web.always(
                 .conversationsInfo,
                 SlackFixtures.info(SlackFixtures.channelObject(channel, name: "general")))
-            bed.web.always(.usersInfo, SlackFixtures.user(SlackFixtures.author, display: "user-c"))
-            let before = ReaderMark(stops: 0, leaves: 0)
+            bed.web.always(.usersInfo, SlackFixtures.user(author, display: "user-c"))
             _ = await bed.reader.history(channel, limit: 30, for: module, seen: before)
-            // A leave of a channel other than the one the user was read in still counts.
-            if leaving {
-                await bed.reader.moduleLeft(module, channels: [other])
-            } else {
-                await bed.reader.moduleStopped(module)
-            }
-            let refusal: SlackProblem = leaving ? .channelLeft : .moduleStopped
-            let after = ReaderMark(stops: leaving ? 0 : 1, leaves: leaving ? 1 : 0)
-            let names = await bed.reader.names([channel], for: module, seen: before)
-            #expect(names == .failure(refusal), "\(leaving)")
-            let user = await bed.reader.user(SlackFixtures.author, for: module, seen: before)
-            #expect(user == .failure(refusal), "\(leaving)")
-            await bed.settled()
-            #expect(bed.calls(.conversationsInfo).isEmpty, "\(leaving)")
-            #expect(bed.calls(.usersInfo).isEmpty, "\(leaving)")
+            return bed
+        }
 
-            let named = await bed.reader.names([channel], for: module, seen: after)
-            #expect(named == .success([general]), "\(leaving)")
-            let found = await bed.reader.user(SlackFixtures.author, for: module, seen: after)
-            #expect(found == .success(leaving ? "user-c" : nil), "\(leaving)")
-            #expect(bed.calls(.conversationsInfo).count == 1, "\(leaving)")
-            #expect(bed.calls(.usersInfo).count == (leaving ? 1 : 0), "\(leaving)")
+        let stopped = await reading()
+        await stopped.reader.moduleStopped(module)
+        let names = await stopped.reader.names([channel], for: module, seen: before)
+        #expect(names == .failure(.moduleStopped))
+        let user = await stopped.reader.user(author, for: module, seen: before)
+        #expect(user == .failure(.moduleStopped))
+        await stopped.settled()
+        #expect(stopped.calls(.conversationsInfo).isEmpty)
+        #expect(stopped.calls(.usersInfo).isEmpty)
+        let after = ReaderMark(stops: 1, leaves: 0)
+        let named = await stopped.reader.names([channel], for: module, seen: after)
+        #expect(named == .success([general]))
+        let nobody = await stopped.reader.user(author, for: module, seen: after)
+        #expect(nobody == .success(nil))
+        #expect(stopped.calls(.conversationsInfo).count == 1)
+        #expect(stopped.calls(.usersInfo).isEmpty)
+
+        for lost in [other, channel] {
+            let bed = await reading()
+            await bed.reader.moduleLeft(module, channels: [lost])
+            let names = await bed.reader.names([channel], for: module, seen: before)
+            #expect(names == .success([general]), "\(lost)")
+            let user = await bed.reader.user(author, for: module, seen: before)
+            #expect(user == .success(lost == other ? "user-c" : nil), "\(lost)")
+            #expect(bed.calls(.usersInfo).count == (lost == other ? 1 : 0), "\(lost)")
         }
     }
 

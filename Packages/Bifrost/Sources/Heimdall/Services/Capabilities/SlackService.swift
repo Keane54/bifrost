@@ -8,23 +8,24 @@ import Observation
 // The core keeps the records, the desk and the picker, and gives the service the channels each
 // module chose, the modules that hold slack-read and the throttled Event log lines of their reads.
 //
-// Each call waits for what's been handed to the reader before it (the stops of runs that have
-// ended and the channels a module lost), then checks in the same turn as it asks the reader that
-// the module may read Slack now: it's on, it holds slack-read, it chose the channel when the call
-// reads one, and Slack's connected, in that order. The check also takes the ask's mark, the stops
-// and leaves the service has handed the reader so far, and the reader refuses the ask once it has
-// heard more, so a stop or an untick that comes after the check lets the reader read nothing for
-// the module, whether it reaches the reader before the ask or while the ask waits there. Once the
-// reader has answered and a page is cut to fit the host's line, it checks again as the last thing
-// it does before handing the answer over, in that same turn, so a channel unticked, slack-read
-// turned off or a Disconnect started while the reader worked lets nothing through. The router
-// still waits for Bifrost's secrets and filters the answer after that, and the runtime sends it,
-// so a change in those last moments can't stop an answer that had already passed. Slack not being
-// connected, or having signed Bifrost out, is slack-not-connected, a thread the reader hasn't seen
-// is bad-input, a read the reader dropped as the module left the channel is channel-not-chosen,
-// even when the user ticked it again meanwhile, one it dropped as the run stopped is module-off,
-// and anything else is call-failed, with the method and Slack's code in the Event log only, as the
-// reader writes it. A read that's handed over writes its Permissive line.
+// Each call waits for what's been handed to the reader before it (the stops of runs that have ended
+// and the channels a module lost), then checks in the same turn as it asks the reader that the
+// module may read Slack now: it's on, it holds slack-read, it chose the channel when the call reads
+// one, and Slack's connected, in that order. The check also takes the ask's mark, the stops and
+// leaves the service has handed the reader so far, and the reader refuses the ask once it has heard
+// more stops, or for a read of a channel more leaves of it, so a stop, or an untick of the channel
+// a read names, that comes after the check refuses the ask whether it reaches the reader before the
+// ask or while a read waits for Slack's budget. Once the reader has answered and a page is cut to
+// fit the host's line, it checks again as the last thing it does before handing the answer over, in
+// that same turn, so a channel unticked, slack-read turned off or a Disconnect started while the
+// reader worked lets nothing through. The router still waits for Bifrost's secrets and filters the
+// answer after that, and the runtime sends it, so a change in those last moments can't stop an
+// answer that had already passed. Slack not being connected, or having signed Bifrost out, is
+// slack-not-connected, a thread the reader hasn't seen is bad-input, a read the reader dropped as
+// the module left the channel is channel-not-chosen, even when the user ticked it again meanwhile,
+// one it dropped as the run stopped is module-off, and anything else is call-failed, with the
+// method and Slack's code in the Event log only, as the reader writes it. A read that's handed over
+// writes its Permissive line.
 //
 // A run's end and slack-read turned off hand the reader the module's stop, and a Disconnect or a
 // sign-out tells the core every module that held slack-read has lost it, once the reader has
@@ -253,15 +254,18 @@ package final class SlackService: SlackCalls {
 
     // Hands the reader the module's stop, after everything handed to it before: its waiting
     // fetches go unless another module asked for them, and what only it read goes a minute later.
-    // A call checked before this turn is refused, whenever the reader gets to it.
+    // A call checked before this turn is refused if the stop reaches the reader before the ask or
+    // while a read waits for Slack's budget.
     func moduleStopped(_ module: String) {
         handed.stopped(module)
         toReader { await $0.moduleStopped(module) }
     }
 
     // Hands the reader the channels the module lost, after everything handed to it before, so it
-    // lets go of them and can't look up who wrote there any more. A call for one of them, or for
-    // the module's channels or a user, checked before this turn is refused the same way.
+    // lets go of them and can't look up who wrote there any more. A read of one of them checked
+    // before this turn is refused if the leave reaches the reader before the ask or while the read
+    // waits for Slack's budget. The channel list and a user lookup aren't held to leaves, as the
+    // list is cut to the channels chosen now and the reader has let go of who wrote only there.
     func moduleLeft(_ module: String, channels lost: [String]) {
         guard !lost.isEmpty else { return }
         handed.left(module, channels: lost)

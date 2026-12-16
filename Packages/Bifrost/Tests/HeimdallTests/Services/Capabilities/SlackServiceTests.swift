@@ -337,6 +337,42 @@ struct SlackServiceTests {
         await rig.stop()
     }
 
+    // A read of a channel the user unticks while the call waits for work handed to the reader
+    // before it is channel-not-chosen, and Slack hears nothing and no Permissive line is written.
+    // The core also hands the reader the leave as it unticks, which would refuse the read at the
+    // reader too, so it's left out here and only the check after the wait keeps the read from
+    // Slack, as the reader holds all it needs to reach it.
+    @Test func aChannelUntickedWhileTheCallWaitedIsRefused() async throws {
+        let rig = try await Rig()
+        await rig.holdThread(for: demo())
+        let (heard, lines) = (rig.web.calls.count, rig.given.permissive.count)
+        let calls: [SlackCall] = [
+            .history(channel: channel, limit: 30),
+            .thread(channel: channel, ts: SlackFixtures.ts(3)),
+        ]
+        let (service, given) = (rig.service, rig.given)
+        for call in calls {
+            given.chosen["demo"] = [channel]
+            let gate = TestGate()
+            defer { gate.openAll() }
+            service.toReader { _ in await gate.pass() }
+            // This runs once the call below has reached its first wait, which is for the held
+            // work, as both run on the main actor.
+            let untick = Task {
+                #expect(await gate.waitUntilHolding(1))
+                given.chosen["demo"] = [other]
+                gate.openAll()
+            }
+            let answer = await call.serve(with: service, for: demo())
+            await untick.value
+            #expect(answer == .failure(.channelNotChosen), "\(call)")
+        }
+        #expect(await readerSettles(rig.reader))
+        #expect(rig.web.calls.count == heard)
+        #expect(rig.given.permissive.count == lines)
+        await rig.stop()
+    }
+
     // A channel unticked while the reader works for a read of it, or slack-read turned off, is
     // refused when the reader answers, by the check the service makes as it hands the answer
     // over, with no Permissive line.
@@ -380,12 +416,13 @@ struct SlackServiceTests {
     }
 
     // 1D M2: each call carries the mark the service took as it checked it, the stops and leaves
-    // it had handed the reader by then. A stop or a leave the reader hears that the mark doesn't
-    // count, as one the service hands after the check would be when the reader's actor runs it
-    // before the ask, refuses all four calls before the reader queues anything. A stop and a
-    // leave handed over before the check count in the mark, so the calls after them are answered,
-    // and a stop handed after the check that reaches the reader while the ask waits there for
-    // Slack's budget refuses it too, so no order of the two lets a read through.
+    // it had handed the reader by then. A stop the reader hears that the mark doesn't count, as
+    // one the service hands after the check would be when the reader's actor runs it before the
+    // ask, refuses all four calls before the reader queues anything, and such a leave of a
+    // channel refuses the reads of that channel. A stop and a leave handed over before the check
+    // count in the mark, so the calls after them are answered, and a stop handed after the check
+    // that reaches the reader while the ask waits there for Slack's budget refuses it too, so no
+    // order of the two lets a read through.
     @Test func eachAskCarriesTheMarkFromItsCheck() async throws {
         let module = demo()
         let calls: [SlackCall] = [
@@ -401,23 +438,48 @@ struct SlackServiceTests {
             return rig
         }
 
-        // The reader hears a stop, or a leave of the channel, that the service hasn't counted.
+        // The reader hears a stop, or a leave of the channel, that the service hasn't counted,
+        // after a leave of the other channel that it has, so a read is refused only when its mark
+        // counts its own channel's leaves. A stop refuses all four calls and a leave the two reads
+        // of the channel, while the channel list and a user lookup are held to stops only, so the
+        // list comes back as the service cuts it and the author as nobody, as the reader has let
+        // go of who wrote in the channel the module left.
         for leaving in [false, true] {
             let rig = try await reading()
+            rig.service.moduleLeft("demo", channels: [other])
+            await rig.service.waitForReader()
             if leaving {
                 await rig.reader.moduleLeft("demo", channels: [channel])
             } else {
                 await rig.reader.moduleStopped("demo")
             }
             let (heard, lines) = (rig.web.calls.count, rig.given.permissive.count)
+            let reads = {
+                rig.web.calls(.conversationsHistory).count
+                    + rig.web.calls(.conversationsReplies).count
+            }
+            let read = reads()
             let refusal: CallRefusal = leaving ? .channelNotChosen : .moduleOff
-            for call in calls {
+            for call in calls[0...1] {
                 let answer = await call.serve(with: rig.service, for: module)
                 #expect(answer == .failure(refusal), "\(call)")
             }
+            let names = await calls[2].serve(with: rig.service, for: module)
+            let user = await calls[3].serve(with: rig.service, for: module)
+            if leaving {
+                let list = [SlackChannel(id: channel, name: "general").wire]
+                #expect(names == .success(.array(list)))
+                #expect(user == .success(.null))
+            } else {
+                #expect(names == .failure(.moduleOff))
+                #expect(user == .failure(.moduleOff))
+            }
             #expect(await readerSettles(rig.reader))
-            #expect(rig.web.calls.count == heard, "\(leaving)")
-            #expect(rig.given.permissive.count == lines, "\(leaving)")
+            #expect(reads() == read, "\(leaving)")
+            if !leaving {
+                #expect(rig.web.calls.count == heard)
+                #expect(rig.given.permissive.count == lines)
+            }
             await rig.stop()
         }
 
@@ -450,6 +512,22 @@ struct SlackServiceTests {
         #expect(await readerSettles(late.reader))
         #expect(late.web.calls(.conversationsHistory).count == 1)
         await late.stop()
+    }
+
+    // The channel list and a user lookup checked before a leave the reader hears first, here of a
+    // channel the module never read, are answered rather than refused, as neither is held to
+    // leaves, and the author of the channel the module still has is found.
+    @Test func aChannelsOrUserCallBeforeAnUnrelatedLeaveIsAnswered() async throws {
+        let rig = try await Rig()
+        let module = demo()
+        await rig.holdThread(for: module)
+        await rig.reader.moduleLeft("demo", channels: [other])
+        let names = await SlackCall.channels.serve(with: rig.service, for: module)
+        #expect(names == .success(.array([SlackChannel(id: channel, name: "general").wire])))
+        let user = await SlackCall.user(id: SlackFixtures.author)
+            .serve(with: rig.service, for: module)
+        #expect(user == .success(SlackUser(id: SlackFixtures.author, name: "user-a").wire))
+        await rig.stop()
     }
 
     // R4: a thread whose replies are far over the host's line keeps its parent and then the
