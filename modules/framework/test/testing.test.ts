@@ -11,6 +11,7 @@ import { limits, refusalCodes } from '../src/client/calls.ts'
 import { discussCards, maxMarksPerCharacter } from '../src/testing/call-args.ts'
 import { parseDiscussCall } from '../src/testing/generated/discuss.ts'
 import { linkUnits, webLink } from '../src/testing/check-batch.ts'
+import { sessionBytes, sessionRows } from '../src/testing/fit.ts'
 import { hostLimits, prelude } from '../src/testing/host.ts'
 import { BatchChecker, replay, runModule, sampleAnswers } from '../src/testing/index.ts'
 import type { Json, ModuleRun, Op } from '../src/testing/index.ts'
@@ -926,6 +927,43 @@ test('aSlackPageFitsTheHostsLine', async () => {
   assert.deepEqual(history, [...stamps].reverse().slice(0, history.length))
   const thread = await fitted('slack.thread', { ts: stamps[0] })
   assert.deepEqual(thread, [stamps[0], ...stamps.slice(50 - (thread.length - 1))])
+})
+
+// A sample's session list is cut as Bifrost cuts a real one (CapabilityFit.sessions): at most
+// listRows rows, and then only the rows that fit the host's line, in the file's order.
+test('aSampleSessionListIsCutAsBifrostCutsIt', async () => {
+  const bifrostData = readSwift('Heimdall/Model/BifrostData.swift')
+  assert.equal(sessionRows, findLet(bifrostData, 'listRows'))
+  const [left] = matchesBetween(
+    bifrostData,
+    'static let listBytes',
+    '\n',
+    /HostLimits\.lineBytes - ([\d_]+)/g,
+    'what a session list leaves for the rest of the line',
+  )
+  const host = readSwift('BifrostModuleHostCore/Model/HostProtocol.swift')
+  const lineBytes = findLet(host, 'lineBytes')
+  assert.equal(sessionBytes, Number(lineBytes) - Number(left?.[1]?.replaceAll('_', '')))
+
+  const row = (name: string) => ({
+    name,
+    state: 'idle',
+    folder: '/Users/example/site',
+    branch: null,
+  })
+  const list = async (rows: Json[]) => {
+    const answer = sampleAnswers({ version: 1, calls: { 'sessions.list': rows } })
+    return (await answer('sessions.list', {})) as Json[]
+  }
+  const many = Array.from({ length: sessionRows + 1 }, (_, index) => row(`Row ${index}`))
+  assert.deepEqual(await list(many), many.slice(0, sessionRows))
+  const long = Array.from({ length: 20 }, (_, index) => row(`${index} ${'x'.repeat(4_000)}`))
+  const cut = await list(long)
+  assert.ok(cut.length > 0 && cut.length < long.length)
+  assert.deepEqual(cut, long.slice(0, cut.length))
+  const bytes = (rows: Json[]) => Buffer.byteLength(JSON.stringify(rows))
+  assert.ok(bytes(cut) <= sessionBytes)
+  assert.ok(bytes(long.slice(0, cut.length + 1)) > sessionBytes)
 })
 
 // Each Slack call needs slack-read, and with it a run answers from the sample.

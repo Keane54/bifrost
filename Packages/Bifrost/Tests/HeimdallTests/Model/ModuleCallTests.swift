@@ -29,9 +29,6 @@ struct ModuleCallTests {
     @Test func eachCallParses() throws {
         let card = DiscussCard(label: "Finding", text: "Line one\n\tLine two")
         let rows: [(String, String, ModuleCall)] = [
-            ("sessions.list", "{}", .sessionsList),
-            ("usage.get", "{}", .usageGet),
-            ("serviceStatus.get", "{}", .serviceStatusGet),
             ("llm.job", #"{"prompt":"Sum up"}"#, job("Sum up")),
             (
                 "llm.job", #"{"prompt":"Sum up","input":"Some text","json":true}"#,
@@ -119,20 +116,15 @@ struct ModuleCallTests {
         #expect(ModuleCall.slackThread(channel: channel, ts: ts).channel == channel)
         #expect(ModuleCall.slackChannels.channel == nil)
         #expect(ModuleCall.slackUser(id: "U0123ABCD").channel == nil)
-        #expect(ModuleCall.sessionsList.channel == nil)
+        #expect(ModuleCall.bifrostData(.sessions).channel == nil)
     }
 
-    // A key Bifrost doesn't know is refused rather than skipped, and so are args that aren't an
-    // object, as the module of a call only ever comes from the runtime that received it.
+    // A key Bifrost doesn't know is refused rather than skipped, as the module of a call only
+    // ever comes from the runtime that received it.
     @Test func extraKeysAreRefused() throws {
         let rows: [(String, String)] = [
-            ("sessions.list", #"{"x":1}"#),
-            ("usage.get", #"{"module":"b"}"#),
             ("llm.job", #"{"prompt":"Sum up","model":"opus"}"#),
-            ("serviceStatus.get", #"{"x":1}"#),
             ("discuss.request", #"{"title":"Look","module":"b"}"#),
-            ("sessions.list", "[]"),
-            ("sessions.list", "null"),
         ]
         for (name, json) in rows {
             #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json)")

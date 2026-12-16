@@ -87,7 +87,16 @@
             "status": "investigating", "startedAt": 1765101000000 }] }
       ]
     },
-    "unread": { "usage.get": null }
+    "unread": { "usage.get": null },
+    "unsorted": {
+      "sessions.list": [
+        { "name": "Site", "state": "idle", "folder": "/Users/example/site", "branch": null },
+        { "name": "Notes", "state": "working", "folder": "/Users/example/notes",
+          "branch": "main" },
+        { "name": "Admin", "state": "parked", "folder": "/Users/example/admin",
+          "branch": "release" }
+      ]
+    }
   },
   "examples": [
     { "name": "theSessionsComeInTheFilesOrder", "call": "sessions.list", "args": {},
@@ -95,6 +104,13 @@
         { "name": "Notes", "state": "needs-you", "folder": "/Users/example/notes",
           "branch": "main" },
         { "name": "Site", "state": "idle", "folder": "/Users/example/site", "branch": null }] },
+    { "name": "aListGoesThroughTheCutInTheFilesOrder", "call": "sessions.list", "args": {},
+      "sample": "unsorted", "answer": [
+        { "name": "Site", "state": "idle", "folder": "/Users/example/site", "branch": null },
+        { "name": "Notes", "state": "working", "folder": "/Users/example/notes",
+          "branch": "main" },
+        { "name": "Admin", "state": "parked", "folder": "/Users/example/admin",
+          "branch": "release" }] },
     { "call": "sessions.list", "args": {}, "refused": "no-sample-data" },
     { "call": "sessions.list", "args": { "all": true }, "sample": "demo",
       "refused": "bad-input" },

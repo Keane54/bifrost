@@ -18,7 +18,8 @@ package struct SampleServices: ModuleServices {
     package let storage: any StorageCalls
     // A notification only goes to the Event log.
     package let notify: any NotifyCalls
-    private let bifrostData: BifrostDataSamples
+    // The data calls answer the file's values, its sessions in the file's order.
+    package let bifrostData: any BifrostDataCalls
     private let jobs: JobsSamples
     private let discussRequests: DiscussSamples
     private let slack: SlackSamples
@@ -58,21 +59,6 @@ package struct SampleServices: ModuleServices {
 
     package func has(_ permission: ModulePermission) async -> Bool {
         manifest.permissions.contains { $0.permission == permission }
-    }
-
-    // The data calls answer the file's values through their generated samples. The router still
-    // orders and cuts the session list itself until bifrost-data's step 8 part, so sessions hands
-    // it the file's rows, whose ids and times keep the file's order.
-    @MainActor package func sessions() async -> Result<[SessionSummary], CallRefusal> {
-        Self.answer(data.sessions)
-    }
-
-    @MainActor package func usage() async -> Result<UsageSummary?, CallRefusal> {
-        await bifrostData.usage(for: calling())
-    }
-
-    @MainActor package func serviceStatus() async -> Result<[ServiceSummary], CallRefusal> {
-        await bifrostData.serviceStatus(for: calling())
     }
 
     // A job goes through its generated glue to its sample, which answers at once with the file's
@@ -126,10 +112,5 @@ package struct SampleServices: ModuleServices {
             allows: { permission in
                 on() && manifest.permissions.contains { $0.permission == permission }
             })
-    }
-
-    private static func answer<T>(_ answer: T?) -> Result<T, CallRefusal> {
-        guard let answer else { return .failure(.noSampleData) }
-        return .success(answer)
     }
 }

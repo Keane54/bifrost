@@ -38,9 +38,7 @@ package final class BifrostDataService: BifrostDataCalls {
     }
 
     // The rows the module may see, in no order, once any Discuss start under way has finished.
-    // CoreServices hands them to the router as they are until bifrost-data's step 8 part, as the
-    // router still orders and cuts the list itself.
-    func rows(for module: CallingModule) async -> [SessionSummary] {
+    private func rows(for module: CallingModule) async -> [SessionSummary] {
         await waitForStart()
         guard module.allows(.readSessions) else { return [] }
         return listed()

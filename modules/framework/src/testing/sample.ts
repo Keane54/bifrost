@@ -1,10 +1,11 @@
 // Answers a module's calls the way Bifrost does while Use sample data is on (SampleServices.swift),
 // so a test can run a module against its own sample-data.json. Storage lives in memory, starting
 // from the sample's values and keeping the real storage's cap, a notification and a Discuss request
-// only go to the log, and the calls that read Bifrost's data get the sample's answer or are turned
-// down with no-sample-data. Each call is read first as Bifrost reads it, so args it would turn down
-// are turned down here too. runModule checks the module's permissions before a call gets here, as
-// Bifrost does, and Bifrost also checks how fast it calls, which these answers don't.
+// only go to the log, and the calls that read Bifrost's data get the sample's answer, a session
+// list cut to the rows Bifrost would give, or are turned down with no-sample-data. Each call is
+// read first as Bifrost reads it, so args it would turn down are turned down here too. runModule
+// checks the module's permissions before a call gets here, as Bifrost does, and Bifrost also
+// checks how fast it calls, which these answers don't.
 //
 // The channels the sample's slack.channels lists are the ones the module counts as having chosen,
 // unless the run names others, and a page was never read from Slack, so its fetchedAt is null and
@@ -14,6 +15,7 @@ import { checkSampleData } from '../build/sample-data.ts'
 import { BifrostCallError } from '../client/calls.ts'
 import type { Json } from '../client/calls.ts'
 import { channelOf, parseCall } from './call-args.ts'
+import { fittedSessions } from './fit.ts'
 import { bifrostDataSampleAnswers } from './generated/bifrost-data.ts'
 import { discussSampleAnswers } from './samples/discuss.ts'
 import { jobsSampleAnswers } from './samples/jobs.ts'
@@ -114,8 +116,10 @@ export function sampleAnswers(sample: unknown): Answer {
         return storage(call)
       case 'notify':
         return notify(call, context)
-      // The data calls answer the file's value as Bifrost reads it, from their generated sample.
+      // The data calls answer the file's value as Bifrost reads it, from their generated sample,
+      // and a session list is cut as Bifrost cuts one.
       case 'sessions.list':
+        return fittedSessions(bifrostData(call) as readonly Json[])
       case 'usage.get':
       case 'serviceStatus.get':
         return bifrostData(call)

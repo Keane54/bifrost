@@ -81,17 +81,7 @@ private final class FakeServices: ModuleServices {
 
     @MainActor var notify: any NotifyCalls { FakeNotify(self) }
 
-    @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal> {
-        record("sessions") { .success($0.sessions) }
-    }
-
-    @MainActor func usage() async -> Result<UsageSummary?, CallRefusal> {
-        record("usage") { .success($0.usage) }
-    }
-
-    @MainActor func serviceStatus() async -> Result<[ServiceSummary], CallRefusal> {
-        record("serviceStatus") { .success($0.services) }
-    }
+    @MainActor var bifrostData: any BifrostDataCalls { FakeBifrostData(self) }
 
     @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal> {
         record("job \(request.prompt)") { $0.jobAnswer }
@@ -164,6 +154,29 @@ private final class FakeNotify: NotifyCalls {
         -> Result<Void, CallRefusal>
     {
         services.record("notify \(title)") { _ in .success(()) }
+    }
+}
+
+// Bifrost's data, recorded with the rest. The sessions come in the order the test gives them, as
+// the real service has already put them newest first.
+@MainActor
+private final class FakeBifrostData: BifrostDataCalls {
+    private let services: FakeServices
+
+    init(_ services: FakeServices) {
+        self.services = services
+    }
+
+    func sessions(for module: CallingModule) async -> Result<[Session], CallRefusal> {
+        services.record("sessions") { .success($0.sessions.map(\.answer)) }
+    }
+
+    func usage(for module: CallingModule) async -> Result<UsageSummary?, CallRefusal> {
+        services.record("usage") { .success($0.usage) }
+    }
+
+    func serviceStatus(for module: CallingModule) async -> Result<[ServiceSummary], CallRefusal> {
+        services.record("serviceStatus") { .success($0.services) }
     }
 }
 
@@ -355,27 +368,6 @@ struct HeimdallRouterTests {
         #expect(rig.services.events.count { $0 == "secrets" } == 2)
     }
 
-    @Test func sessionsAreCappedNewestFirst() async {
-        let rig = Rig()
-        let all = (0..<250).map { session("s\($0)", at: 1_000 + $0) }
-        rig.services.change { $0.sessions = all.shuffled() }
-        let newest = (50..<250).reversed().map { all[$0].wire }
-        #expect(await rig.call("sessions.list") == .value(.array(newest)))
-    }
-
-    // Sessions with the same activity time come in the order of their ids, so the list is the
-    // same every time.
-    @Test func sessionsWithTheSameTimeKeepTheirIDOrder() async {
-        let rig = Rig()
-        let rows = [
-            session("b", at: 5, id: "2"), session("a", at: 5, id: "1"),
-            session("c", at: 9, id: "3"),
-        ]
-        rig.services.change { $0.sessions = rows }
-        let expected = WireValue.array([rows[2].wire, rows[1].wire, rows[0].wire])
-        #expect(await rig.call("sessions.list") == .value(expected))
-    }
-
     // The module goes off while its call waits, as when its last panel closes and its jobs are
     // cancelled: while its permission is looked up, or just after the first check for a call
     // that needs none. The router asks again as it starts the service, so nothing starts, a job
@@ -505,32 +497,5 @@ struct HeimdallRouterTests {
             ], fetchedAt: 1_733_740_100_000, pending: false)
         let answer = await rig.call("slack.history", ["channel": .string(channelID)])
         #expect(answer == .value(masked.wire))
-    }
-
-    // 200 rows with long names, folders and branches would be far over the host's line cap, so
-    // the oldest are dropped until the answer fits, and the list comes back cut short rather
-    // than refused as call-too-large. One more row wouldn't have fitted.
-    @Test func aLongSessionListIsCutToFitTheLine() async throws {
-        let rig = Rig()
-        let all = (0..<200).map { index in
-            SessionSummary(
-                id: "id-\(index)", shortId: nil,
-                name: "\(index) " + String(repeating: "n", count: 2_000),
-                state: .working, folder: "/" + String(repeating: "f", count: 1_023),
-                branch: String(repeating: "b", count: 255), lastActivity: index)
-        }
-        rig.services.change { $0.sessions = all }
-        let newest = all.reversed().map(\.wire)
-        guard case .value(.array(let rows)) = await rig.call("sessions.list") else {
-            Issue.record("sessions.list didn't answer with a list.")
-            return
-        }
-        #expect(!rows.isEmpty)
-        #expect(rows.count < 200)
-        #expect(rows == Array(newest.prefix(rows.count)))
-        let result = HostMessage.result(id: Int(Int32.max), outcome: .value(.array(rows)))
-        #expect(try result.encoded().count <= HostLimits.lineBytes)
-        let oneMore = WireValue.array(Array(newest.prefix(rows.count + 1)))
-        #expect(try JSONFile.encode(oneMore, form: .compact).count > SessionSummary.listBytes)
     }
 }

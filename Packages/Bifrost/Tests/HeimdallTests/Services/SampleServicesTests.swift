@@ -14,15 +14,6 @@ private let everything: [ModulePermission] = [
     .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .discuss,
 ]
 
-private let session = SessionSummary(
-    id: "sample-0", shortId: nil, name: "Fix the page", state: .working, folder: "/tmp/site",
-    branch: "main", lastActivity: 1)
-private let usage = UsageSummary(
-    source: "account", updatedAt: 5, fiveHour: UsageWindow(usedPercent: 42, resetsAt: nil),
-    sevenDay: nil)
-private let service = ServiceSummary(
-    id: "api", name: "API", level: "none", since: nil, checkedAt: 9, incidents: [])
-
 @MainActor
 private struct SampleRig {
     let clock = ManualClock()
@@ -81,41 +72,27 @@ private let jsonJob: [String: WireValue] = ["prompt": .string("Sum up"), "json":
 struct SampleServicesTests {
     @Test func answersComeFromTheFile() async {
         let data = SampleData(
-            sessions: [session], usage: .some(usage), serviceStatus: [service],
             jobText: "A sample answer.", jobJSON: .object(["items": .array([.number(1)])]))
         let rig = SampleRig(data: data)
-        #expect(await rig.call("sessions.list") == .value(.array([session.wire])))
-        #expect(await rig.call("usage.get") == .value(usage.wire))
-        #expect(await rig.call("serviceStatus.get") == .value(.array([service.wire])))
         #expect(
             await rig.call("llm.job", textJob)
                 == .value(.object(["text": .string("A sample answer.")])))
         #expect(
             await rig.call("llm.job", jsonJob)
                 == .value(.object(["json": .object(["items": .array([.number(1)])])])))
-
-        // The file's null is usage.get's answer before Bifrost has read any usage.
-        let none = SampleRig(data: SampleData(usage: .some(nil)))
-        #expect(await none.call("usage.get") == .value(.null))
     }
 
     // Sample mode gives what the manifest asks for and nothing more, so a call it doesn't ask
     // for is refused as the real router would.
     @Test func callsTheManifestDoesntAskForAreRefused() async {
-        let data = SampleData(
-            sessions: [session], usage: .some(usage), serviceStatus: [service], jobText: "Hi")
-        let rig = SampleRig(asks: [], data: data)
+        let rig = SampleRig(asks: [], data: SampleData(jobText: "Hi"))
         let refused = CallRefusal.notAllowed.outcome
-        #expect(await rig.call("sessions.list") == refused)
-        #expect(await rig.call("usage.get") == refused)
-        #expect(await rig.call("serviceStatus.get") == refused)
         #expect(await rig.call("llm.job", textJob) == refused)
         #expect(await rig.call("discuss.request", ["title": .string("Look")]) == refused)
         #expect(rig.log.values.isEmpty)
     }
 
-    // R28: each read the file has no answer for is refused with no-sample-data, and so is a job
-    // of the kind it has no answer for.
+    // R28: a job of a kind the file has no answer for is refused with no-sample-data.
     @Test func aMissingAnswerIsNoSampleData() async {
         let rig = SampleRig()
         let missing = CallRefusal.noSampleData.outcome
@@ -124,9 +101,6 @@ struct SampleServicesTests {
                 == .refused(
                     code: "no-sample-data",
                     message: "sample-data.json has no answer for this call."))
-        #expect(await rig.call("sessions.list") == missing)
-        #expect(await rig.call("usage.get") == missing)
-        #expect(await rig.call("serviceStatus.get") == missing)
         #expect(await rig.call("llm.job", textJob) == missing)
         #expect(await rig.call("llm.job", jsonJob) == missing)
 

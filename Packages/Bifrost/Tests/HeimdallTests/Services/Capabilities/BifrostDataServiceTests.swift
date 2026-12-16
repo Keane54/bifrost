@@ -87,6 +87,19 @@ private func names(_ answer: Result<WireValue, CallRefusal>) -> [String] {
     }
 }
 
+// The names in a sessions.list answer through a router, in its order.
+private func names(_ outcome: CallOutcome) -> [String] {
+    guard case .value(let answer) = outcome else { return [] }
+    return names(.success(answer))
+}
+
+// A row with the given activity time, as the session list hands it over.
+private func session(_ name: String, at time: Int, id: String? = nil) -> SessionSummary {
+    SessionSummary(
+        id: id ?? "id-\(name)", shortId: nil, name: name, state: .working, folder: "/tmp/repo",
+        branch: nil, lastActivity: time)
+}
+
 @MainActor
 @Suite("Bifrost data service", .testTimeLimit)
 struct BifrostDataServiceTests {
@@ -198,5 +211,143 @@ struct BifrostDataServiceTests {
         #expect(await BifrostDataCall.usage.serve(with: samples, for: module) == .success(.null))
         let services = await BifrostDataCall.serviceStatus.serve(with: samples, for: module)
         #expect(services == .failure(.noSampleData))
+    }
+
+    // MARK: Newest first and cut
+
+    @Test func sessionsAreCappedNewestFirst() async {
+        let rig = DataRig()
+        let all = (0..<250).map { session("s\($0)", at: 1_000 + $0) }
+        rig.links.rows = all.shuffled()
+        let newest = (50..<250).reversed().map { all[$0].wire }
+        #expect(await rig.call(.sessions, for: demo()) == .success(.array(newest)))
+    }
+
+    // Sessions with the same activity time come in the order of their ids, so the list is the
+    // same every time.
+    @Test func sessionsWithTheSameTimeKeepTheirIDOrder() async {
+        let rig = DataRig()
+        let rows = [
+            session("b", at: 5, id: "2"), session("a", at: 5, id: "1"),
+            session("c", at: 9, id: "3"),
+        ]
+        rig.links.rows = rows
+        let expected = WireValue.array([rows[2].wire, rows[1].wire, rows[0].wire])
+        #expect(await rig.call(.sessions, for: demo()) == .success(expected))
+    }
+
+    // 200 rows with long names, folders and branches would be far over the host's line cap, so
+    // the oldest are dropped until the answer fits, and the list comes back cut short rather
+    // than refused as call-too-large. One more row wouldn't have fitted.
+    @Test func aLongSessionListIsCutToFitTheLine() async throws {
+        let rig = DataRig()
+        let all = (0..<200).map { index in
+            SessionSummary(
+                id: "id-\(index)", shortId: nil,
+                name: "\(index) " + String(repeating: "n", count: 2_000),
+                state: .working, folder: "/" + String(repeating: "f", count: 1_023),
+                branch: String(repeating: "b", count: 255), lastActivity: index)
+        }
+        rig.links.rows = all
+        let newest = all.reversed().map(\.wire)
+        guard case .success(.array(let rows)) = await rig.call(.sessions, for: demo()) else {
+            Issue.record("sessions.list didn't answer with a list.")
+            return
+        }
+        #expect(!rows.isEmpty)
+        #expect(rows.count < 200)
+        #expect(rows == Array(newest.prefix(rows.count)))
+        let result = HostMessage.result(id: Int(Int32.max), outcome: .value(.array(rows)))
+        #expect(try result.encoded().count <= HostLimits.lineBytes)
+        let oneMore = WireValue.array(Array(newest.prefix(rows.count + 1)))
+        #expect(try JSONFile.encode(oneMore, form: .compact).count > SessionSummary.listBytes)
+    }
+
+    // MARK: Through the core
+
+    // A session Discuss started is known by its short id from its launch, so its row never
+    // shows, whatever its row id turns out to be.
+    @Test(.tags(.realProcess)) func discussSessionsArentListed() async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let demo = rig.module("demo", asks: [.readSessions, .discuss])
+        #expect(await rig.allow(demo))
+        rig.links.rows = [
+            row("Started", id: "row-new", short: "abcd1234", at: 3),
+            row("Other", id: "row-b", short: "bbbb0000", at: 2),
+            row("No short id", id: "row-c", short: nil, at: 1),
+        ]
+        let router = rig.core.router(for: demo, isOn: { true })
+        let asked = await rig.call(router, "discuss.request", ["title": .string("Look")])
+        #expect(asked == .value(.null))
+        let item = try #require(rig.core.desk.current)
+        let start = await rig.core.desk.startDiscuss(
+            prompt: "Look at this", folder: rig.work, item: item.id)
+        #expect(start == .started("row-new"))
+        #expect(names(await rig.call(router, "sessions.list")) == ["Other", "No short id"])
+
+        // A start that reports no launch still gives its row id, which hides the row too.
+        rig.links.launch = nil
+        rig.links.started = .success("row-late")
+        rig.links.rows.append(row("Late", id: "row-late", short: "cccc1111", at: 4))
+        let again = await rig.call(router, "discuss.request", ["title": .string("Again")])
+        #expect(again == .value(.null))
+        let next = try #require(rig.core.desk.current)
+        let late = await rig.core.desk.startDiscuss(
+            prompt: "Look again", folder: rig.work, item: next.id)
+        #expect(late == .started("row-late"))
+        #expect(names(await rig.call(router, "sessions.list")) == ["Other", "No short id"])
+    }
+
+    // R15: a list asked for while a Discuss start is under way waits for it, so it never reads
+    // the rows in the gap between the launch and the record.
+    @Test(.tags(.realProcess)) func aListDuringADiscussStartNeverShowsIt() async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let gate = TestGate()
+        defer { gate.openAll() }
+        rig.links.startGate = gate
+        let demo = rig.module("demo", asks: [.readSessions, .discuss])
+        #expect(await rig.allow(demo))
+        rig.links.rows = [
+            row("Started", id: "row-new", short: "abcd1234", at: 2),
+            row("Other", id: "row-b", short: "bbbb0000", at: 1),
+        ]
+        let router = rig.core.router(for: demo, isOn: { true })
+        let asked = await rig.call(router, "discuss.request", ["title": .string("Look")])
+        #expect(asked == .value(.null))
+        let item = try #require(rig.core.desk.current)
+        let (desk, work) = (rig.core.desk, rig.work)
+        let start = Task { await desk.startDiscuss(prompt: "Look", folder: work, item: item.id) }
+        #expect(await gate.waitUntilHolding(1))
+        let list = Task { await router.answer(name: "sessions.list", args: .object([:])) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.links.rowReads == 0)
+        gate.openAll()
+        #expect(await ended(start) == .started("row-new"))
+        #expect(names(await ended(list)) == ["Other"])
+    }
+
+    // F1: a session's name, folder and branch reach the module with no hidden character, so a
+    // module that shows them never pauses on one.
+    @Test(.tags(.realProcess)) func theSessionListComesCleaned() async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let demo = rig.module("demo", asks: [.readSessions])
+        #expect(await rig.allow(demo))
+        rig.links.rows = [
+            SessionSummary(
+                id: "row-a", shortId: "aaaa0000", name: "Fix\u{202E} it\u{200B}", state: .idle,
+                folder: "/tmp/re\u{2066}po", branch: "main\u{FEFF}", lastActivity: 1)
+        ]
+        let router = rig.core.router(for: demo, isOn: { true })
+        let row = WireValue.object([
+            "branch": .string("main"), "folder": .string("/tmp/repo"), "name": .string("Fix it"),
+            "state": .string("idle"),
+        ])
+        #expect(await rig.call(router, "sessions.list") == .value(.array([row])))
     }
 }

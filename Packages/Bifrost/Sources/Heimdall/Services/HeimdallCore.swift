@@ -650,16 +650,6 @@ package final class HeimdallCore {
         await slackService.waitForReader()
     }
 
-    // Bifrost's sessions apart from the ones Discuss started, from the bifrost-data service, which
-    // the shell's tests use until bifrost-data's step 8 part.
-    func listedSessions() -> [SessionSummary] {
-        bifrostDataService.listed()
-    }
-
-    func usage() -> UsageSummary? { links.usage() }
-
-    func serviceStatus() -> [ServiceSummary] { links.serviceStatus() }
-
     // MARK: Clearing a module's data
 
     // The storage service found the module has stored something after it lost the permission, so
@@ -928,20 +918,9 @@ private struct CoreServices: ModuleServices {
     @MainActor var notify: any NotifyCalls { core.notifyService }
 
     // The data calls go to the core's bifrost-data service, which waits out a Discuss start
-    // that's under way before it reads the rows. The router still orders and cuts the session
-    // list itself until bifrost-data's step 8 part, so sessions hands it the service's rows as
-    // they are, ids and times included.
-    @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal> {
-        .success(await core.bifrostDataService.rows(for: calling()))
-    }
-
-    @MainActor func usage() async -> Result<UsageSummary?, CallRefusal> {
-        await core.bifrostDataService.usage(for: calling())
-    }
-
-    @MainActor func serviceStatus() async -> Result<[ServiceSummary], CallRefusal> {
-        await core.bifrostDataService.serviceStatus(for: calling())
-    }
+    // that's under way before it reads the rows, and gives them newest first for the generated
+    // glue to cut off the main actor.
+    @MainActor var bifrostData: any BifrostDataCalls { core.bifrostDataService }
 
     // A job goes through its generated glue to the core's jobs service, which reads llm-jobs in
     // the same turn as the job joins the queue.

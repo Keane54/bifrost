@@ -2173,7 +2173,7 @@ struct ShellTests {
                 scope.services.sessions.rows.contains { $0.shortId?.text == "5a0e0009" }
             }
             #expect(shell.heimdallLinks.sessions().contains { $0.shortId == "5a0e0009" })
-            #expect(!core.listedSessions().contains { $0.shortId == "5a0e0009" })
+            #expect(!core.bifrostDataService.listed().contains { $0.shortId == "5a0e0009" })
         }
     }
 }

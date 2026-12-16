@@ -11,7 +11,6 @@ import Synchronization
 // module off and starts nothing. A service has to start its work before its first await to keep
 // that promise.
 //
-// The three reads can refuse, which only sample data does, when its file has no answer for one.
 // hasChannel says whether the user chose the Slack channel for the module, and each Slack call
 // gives its answer in the shape the module gets it, or its refusal.
 //
@@ -25,9 +24,7 @@ package protocol ModuleServices: Sendable {
     @MainActor func calling() -> CallingModule
     @MainActor var storage: any StorageCalls { get }
     @MainActor var notify: any NotifyCalls { get }
-    @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal>
-    @MainActor func usage() async -> Result<UsageSummary?, CallRefusal>
-    @MainActor func serviceStatus() async -> Result<[ServiceSummary], CallRefusal>
+    @MainActor var bifrostData: any BifrostDataCalls { get }
     @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal>
     @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal>
     @MainActor func slackChannels() async -> Result<WireValue, CallRefusal>
@@ -118,15 +115,8 @@ package final class HeimdallRouter: CallRouter {
             return await call.serve(with: services.storage, for: services.calling())
         case .notify(let call):
             return await call.serve(with: services.notify, for: services.calling())
-        case .sessionsList:
-            switch await services.sessions() {
-            case .success(let sessions): return .success(await sessionList(sessions))
-            case .failure(let refusal): return .failure(refusal)
-            }
-        case .usageGet:
-            return await services.usage().map { $0?.wire ?? .null }
-        case .serviceStatusGet:
-            return await services.serviceStatus().map { .array($0.map(\.wire)) }
+        case .bifrostData(let call):
+            return await call.serve(with: services.bifrostData, for: services.calling())
         case .job(let request):
             return await services.job(request)
         case .discuss(let request):
@@ -142,20 +132,14 @@ package final class HeimdallRouter: CallRouter {
         }
     }
 
-    // The list measures each row as it goes, so it's built off the main actor, as a module can
-    // ask for it up to callsPerSecond times a second.
-    @concurrent
-    private static func sessionList(_ sessions: [SessionSummary]) async -> WireValue {
-        SessionSummary.list(sessions)
-    }
-
     // Storage sets and notifications each have a cap of their own on top of the call cap. Slack's
     // reads don't need one, as the reader holds each module to its own queue on Slack's budget.
     private static func bucket(for call: ModuleCall) -> WritableKeyPath<Buckets, RateBucket>? {
         switch call {
         case .storage(let call): call.bucket.map(path)
         case .notify(let call): call.bucket.map(path)
-        case .sessionsList, .usageGet, .serviceStatusGet, .job, .discuss,
+        case .bifrostData(let call): call.bucket.map(path)
+        case .job, .discuss,
             .slackChannels, .slackHistory, .slackThread, .slackUser:
             nil
         }

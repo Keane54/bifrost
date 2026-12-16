@@ -8,9 +8,7 @@ import BifrostSessions
 package enum ModuleCall: Sendable, Equatable {
     case storage(StorageCall)
     case notify(NotifyCall)
-    case sessionsList
-    case usageGet
-    case serviceStatusGet
+    case bifrostData(BifrostDataCall)
     case job(JobRequest)
     case discuss(DiscussRequest)
     // The Slack calls, each for the channels the user chose for the module. Every id is checked
@@ -97,18 +95,11 @@ package enum ModuleCall: Sendable, Equatable {
             guard case .success(let call) = NotifyCall.parse(.notify, args: args, limits: limits)
             else { return nil }
             return .notify(call)
-        case .sessionsList:
-            guard case .success = BifrostDataCall.parse(.sessions, args: args, limits: limits)
+        case .sessionsList, .usageGet, .serviceStatusGet:
+            guard let data = BifrostDataCall.Name(exactly: name.rawValue),
+                case .success(let call) = BifrostDataCall.parse(data, args: args, limits: limits)
             else { return nil }
-            return .sessionsList
-        case .usageGet:
-            guard case .success = BifrostDataCall.parse(.usage, args: args, limits: limits)
-            else { return nil }
-            return .usageGet
-        case .serviceStatusGet:
-            guard case .success = BifrostDataCall.parse(.serviceStatus, args: args, limits: limits)
-            else { return nil }
-            return .serviceStatusGet
+            return .bifrostData(call)
         case .job:
             guard
                 case .success(.job(let prompt, let input, let json)) = JobsCall.parse(

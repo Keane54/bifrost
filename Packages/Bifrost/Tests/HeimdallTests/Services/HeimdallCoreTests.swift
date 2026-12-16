@@ -427,23 +427,6 @@ private func stamps(_ outcome: CallOutcome) -> [String] {
     }
 }
 
-private func row(_ name: String, id: String, short: String?, at time: Int) -> SessionSummary {
-    SessionSummary(
-        id: id, shortId: short, name: name, state: .idle, folder: "/tmp/repo", branch: nil,
-        lastActivity: time)
-}
-
-// The names in a sessions.list answer, newest first.
-private func names(_ outcome: CallOutcome) -> [String] {
-    guard case .value(.array(let rows)) = outcome else { return [] }
-    return rows.compactMap { row in
-        guard case .object(let fields) = row, case .string(let name)? = fields["name"] else {
-            return nil
-        }
-        return name
-    }
-}
-
 @MainActor
 @Suite("Heimdall's core", .testTimeLimit, .tags(.realProcess))
 struct HeimdallCoreTests {
@@ -463,69 +446,6 @@ struct HeimdallCoreTests {
         rig.hub.panelOpened(.module(id: "ideas", panel: "main"))
         #expect(await waitUntil { rig.received(#"{"id":2,"type":"result","value":1}"#) })
         #expect(rig.received(#"{"id":1,"type":"result","value":null}"#))
-    }
-
-    // A session Discuss started is known by its short id from its launch, so its row never
-    // shows, whatever its row id turns out to be.
-    @Test func discussSessionsArentListed() async throws {
-        let rig = try CoreRig()
-        defer { rig.remove() }
-        let demo = rig.module("demo", asks: [.readSessions, .discuss])
-        #expect(await rig.allow(demo))
-        rig.links.rows = [
-            row("Started", id: "row-new", short: "abcd1234", at: 3),
-            row("Other", id: "row-b", short: "bbbb0000", at: 2),
-            row("No short id", id: "row-c", short: nil, at: 1),
-        ]
-        let router = rig.core.router(for: demo, isOn: { true })
-        let asked = await rig.call(router, "discuss.request", ["title": .string("Look")])
-        #expect(asked == .value(.null))
-        let item = try #require(rig.core.desk.current)
-        let start = await rig.core.desk.startDiscuss(
-            prompt: "Look at this", folder: rig.work, item: item.id)
-        #expect(start == .started("row-new"))
-        #expect(names(await rig.call(router, "sessions.list")) == ["Other", "No short id"])
-
-        // A start that reports no launch still gives its row id, which hides the row too.
-        rig.links.launch = nil
-        rig.links.started = .success("row-late")
-        rig.links.rows.append(row("Late", id: "row-late", short: "cccc1111", at: 4))
-        let again = await rig.call(router, "discuss.request", ["title": .string("Again")])
-        #expect(again == .value(.null))
-        let next = try #require(rig.core.desk.current)
-        let late = await rig.core.desk.startDiscuss(
-            prompt: "Look again", folder: rig.work, item: next.id)
-        #expect(late == .started("row-late"))
-        #expect(names(await rig.call(router, "sessions.list")) == ["Other", "No short id"])
-    }
-
-    // R15: a list asked for while a Discuss start is under way waits for it, so it never reads
-    // the rows in the gap between the launch and the record.
-    @Test func aListDuringADiscussStartNeverShowsIt() async throws {
-        let rig = try CoreRig()
-        defer { rig.remove() }
-        let gate = TestGate()
-        defer { gate.openAll() }
-        rig.links.startGate = gate
-        let demo = rig.module("demo", asks: [.readSessions, .discuss])
-        #expect(await rig.allow(demo))
-        rig.links.rows = [
-            row("Started", id: "row-new", short: "abcd1234", at: 2),
-            row("Other", id: "row-b", short: "bbbb0000", at: 1),
-        ]
-        let router = rig.core.router(for: demo, isOn: { true })
-        let asked = await rig.call(router, "discuss.request", ["title": .string("Look")])
-        #expect(asked == .value(.null))
-        let item = try #require(rig.core.desk.current)
-        let (desk, work) = (rig.core.desk, rig.work)
-        let start = Task { await desk.startDiscuss(prompt: "Look", folder: work, item: item.id) }
-        #expect(await gate.waitUntilHolding(1))
-        let list = Task { await router.answer(name: "sessions.list", args: .object([:])) }
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(rig.links.rowReads == 0)
-        gate.openAll()
-        #expect(await ended(start) == .started("row-new"))
-        #expect(names(await ended(list)) == ["Other"])
     }
 
     // The model the user picked wins over the manifest's suggestion, and the job counts against
@@ -1481,26 +1401,6 @@ struct HeimdallCoreTests {
         let approval = try #require(await shown(connected, reads))
         #expect(approval.slackConnected == true)
         #expect(ApprovalView.rows(approval).first?.note == "You'll choose the channels next.")
-    }
-
-    // F1: a session's name, folder and branch reach the module with no hidden character, so a
-    // module that shows them never pauses on one.
-    @Test func theSessionListComesCleaned() async throws {
-        let rig = try CoreRig()
-        defer { rig.remove() }
-        let demo = rig.module("demo", asks: [.readSessions])
-        #expect(await rig.allow(demo))
-        rig.links.rows = [
-            SessionSummary(
-                id: "row-a", shortId: "aaaa0000", name: "Fix\u{202E} it\u{200B}", state: .idle,
-                folder: "/tmp/re\u{2066}po", branch: "main\u{FEFF}", lastActivity: 1)
-        ]
-        let router = rig.core.router(for: demo, isOn: { true })
-        let row = WireValue.object([
-            "branch": .string("main"), "folder": .string("/tmp/repo"), "name": .string("Fix it"),
-            "state": .string("idle"),
-        ])
-        #expect(await rig.call(router, "sessions.list") == .value(.array([row])))
     }
 
     // MARK: Slack calls

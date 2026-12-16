@@ -228,6 +228,56 @@ enum CapabilityExamples {
                 ]),
             ]))),
         CapabilityExample(
+            capability: "bifrost-data", name: "aListGoesThroughTheCutInTheFilesOrder", call:
+                "sessions.list",
+            args: .object([:]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "sessions.list": .array([
+                        .object([
+                            "name": .string("Site"),
+                            "state": .string("idle"),
+                            "folder": .string("/Users/example/site"),
+                            "branch": .null,
+                        ]),
+                        .object([
+                            "name": .string("Notes"),
+                            "state": .string("working"),
+                            "folder": .string("/Users/example/notes"),
+                            "branch": .string("main"),
+                        ]),
+                        .object([
+                            "name": .string("Admin"),
+                            "state": .string("parked"),
+                            "folder": .string("/Users/example/admin"),
+                            "branch": .string("release"),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .answer(.array([
+                .object([
+                    "name": .string("Site"),
+                    "state": .string("idle"),
+                    "folder": .string("/Users/example/site"),
+                    "branch": .null,
+                ]),
+                .object([
+                    "name": .string("Notes"),
+                    "state": .string("working"),
+                    "folder": .string("/Users/example/notes"),
+                    "branch": .string("main"),
+                ]),
+                .object([
+                    "name": .string("Admin"),
+                    "state": .string("parked"),
+                    "folder": .string("/Users/example/admin"),
+                    "branch": .string("release"),
+                ]),
+            ]))),
+        CapabilityExample(
             capability: "bifrost-data", name: nil, call: "sessions.list",
             args: .object([:]),
             sampleData: nil,
