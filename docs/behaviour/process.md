@@ -51,10 +51,14 @@ caller can check.
   Foundation's `Process` starts each program as the leader of a group of its own, and the runner
   checks that straight after the start, killing a program that doesn't lead one so its run ends
   `notStarted`. Every signal then goes to the whole group and to the program itself, in case it
-  has moved to another group, and one more SIGKILL goes to the group once the program has ended.
-  So nothing the program started outlives the run, unless it left the group with `setsid` or
-  `setpgid`, or was started through launchd (`open`, `launchctl` or an XPC service) and so was
-  never in it. A program that ends before the check keeps its result.
+  has moved to another group, and one more SIGKILL goes to the group once the program has ended,
+  unless a stop's SIGKILL already reached it while the program ran. So nothing the program started
+  outlives the run, unless it left the group with `setsid` or `setpgid`, or was started through
+  launchd (`open`, `launchctl` or an XPC service) and so was never in it. That last SIGKILL goes
+  after Foundation has reaped the program, so if the group is empty by then and a new process got
+  the same pid and made itself a group leader in that moment, it would get it. That needs the pid
+  counter to come all the way round, so we don't expect to see it. A program that ends before the
+  check keeps its result.
 - With no input, stdin is empty and closed. A program that ends before it reads its input still
   gives its result, and the app doesn't crash (Bifrost handles EPIPE).
 - A name with no slash is looked up on the `PATH` of the command's environment, or on

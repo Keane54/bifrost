@@ -67,17 +67,17 @@ enum SelfTestProbe {
         return .allowed
     }
 
-    // A new file in /private/tmp, which the profile never allows, denied only on EPERM or EACCES
-    // like the read. The name has 16 random hex digits after the pid, as another account could
-    // plant a file at a name it can guess, and the EEXIST that would give counts as allowed, so no
-    // module could start. A write that gets through closes and removes its file before it
-    // reports.
+    // A new file in /private/tmp, which anyone may write to but the profile never allows, so only
+    // the sandbox's EPERM counts as denied, and any other failure is unproven (Outcome.of(write:)).
+    // The name has 16 random hex digits after the pid, as another account could plant a file at a
+    // name it can guess, and the EEXIST that would give fails the self-test, so no module could
+    // start. A write that gets through closes and removes its file before it reports.
     private static func fileWrite() -> SelfTestResult.Outcome {
         let digits = String(UInt64.random(in: .min ... .max), radix: 16)
         let suffix = String(repeating: "0", count: 16 - digits.count) + digits
         let path = "/private/tmp/bifrost-host-probe-\(getpid())-\(suffix)"
         let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { return .of(failure: errno) }
+        guard descriptor >= 0 else { return .of(write: errno) }
         close(descriptor)
         unlink(path)
         return .allowed

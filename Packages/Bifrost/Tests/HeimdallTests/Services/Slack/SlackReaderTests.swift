@@ -56,6 +56,37 @@ private let other = SlackFixtures.otherChannel
 private let module = "example-owner.demo-module"
 private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+// The reader's four asks need the mark the slack service took as it checked them. Every ask here
+// that doesn't name one carries the mark of a module that hasn't stopped or left a channel yet,
+// which is what the service would hand over for it, and the tests of the mark name theirs.
+private let fresh = ReaderMark(stops: 0, leaves: 0)
+
+extension SlackReader {
+    fileprivate func history(_ channel: String, limit: Int, for module: String) async
+        -> Result<SlackPage, SlackProblem>
+    {
+        await history(channel, limit: limit, for: module, seen: fresh)
+    }
+
+    fileprivate func thread(_ channel: String, ts: String, for module: String) async
+        -> Result<SlackPage, SlackProblem>
+    {
+        await thread(channel, ts: ts, for: module, seen: fresh)
+    }
+
+    fileprivate func user(_ id: String, for module: String) async
+        -> Result<String?, SlackProblem>
+    {
+        await user(id, for: module, seen: fresh)
+    }
+
+    fileprivate func names(_ ids: [String], for module: String) async
+        -> Result<[SlackChannel], SlackProblem>
+    {
+        await names(ids, for: module, seen: fresh)
+    }
+}
+
 @MainActor
 private struct Bed {
     let clock = ManualClock()

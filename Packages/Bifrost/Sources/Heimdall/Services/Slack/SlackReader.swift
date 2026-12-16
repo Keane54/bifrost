@@ -44,12 +44,13 @@ import Foundation
 // How many stops and leaves the module had when its ask was checked. history and thread count
 // the leaves of their own channel, so losing one channel doesn't refuse a read of another, while
 // user and names are held to stops only, as a leave already takes away the people who wrote only
-// there and the service leaves a channel the module lost out of its list.
-package struct ReaderMark: Sendable, Equatable {
-    package let stops: Int
-    package let leaves: Int
+// there and the service leaves a channel the module lost out of its list. Every ask needs one, so
+// code without the mark the slack service took as it checked the ask doesn't compile.
+struct ReaderMark: Sendable, Equatable {
+    let stops: Int
+    let leaves: Int
 
-    package init(stops: Int, leaves: Int) {
+    init(stops: Int, leaves: Int) {
         self.stops = stops
         self.leaves = leaves
     }
@@ -252,20 +253,20 @@ package actor SlackReader {
 
     // The channel's newest limit messages, newest first, for a module. A channel id that isn't a
     // C id never reaches Slack. seen is the mark the service took as it checked the ask, which
-    // refuses it once the module has stopped or left the channel since, and without one the
-    // reader takes its own as the ask comes in.
-    package func history(
-        _ channel: String, limit: Int, for module: String, seen: ReaderMark? = nil
+    // refuses it once the module has stopped or left the channel since. The four asks are
+    // internal and need the mark, so nothing outside Heimdall can reach them and nothing inside
+    // can ask without one.
+    func history(
+        _ channel: String, limit: Int, for module: String, seen: ReaderMark
     ) async -> Result<SlackPage, SlackProblem> {
         guard SlackIDs.isChannel(channel) else { return .failure(.slack("bad_channel")) }
         guard !stopped else { return .failure(.notConnected) }
         if let why = dropped(since: seen, module, channel) { return .failure(why) }
         sweep()
         let started = generation
-        let mark = seen ?? counts.mark(module, channel: channel)
         let budget = await tokens.budget()
         guard started == generation, !stopped else { return .failure(.notConnected) }
-        if let why = dropped(since: mark, module, channel) { return .failure(why) }
+        if let why = dropped(since: seen, module, channel) { return .failure(why) }
         let at = elapsed()
         channels[channel, default: Entry(askedAt: at, askers: [])].asked(by: module, at: at)
         seenUsers[module] = nil
@@ -286,8 +287,8 @@ package actor SlackReader {
     // A thread's parent and then its replies, oldest first, for a module. Only a thread whose
     // parent the reader holds in that channel, with replies, can be read. seen works as it does
     // for history.
-    package func thread(
-        _ channel: String, ts: String, for module: String, seen: ReaderMark? = nil
+    func thread(
+        _ channel: String, ts: String, for module: String, seen: ReaderMark
     ) async -> Result<SlackPage, SlackProblem> {
         guard SlackIDs.isChannel(channel) else { return .failure(.slack("bad_channel")) }
         guard !stopped else { return .failure(.notConnected) }
@@ -296,10 +297,9 @@ package actor SlackReader {
         let isParent = channels[channel]?.cache.messages.contains { $0.ts == ts && $0.replies > 0 }
         guard SlackIDs.isTimestamp(ts), isParent == true else { return .failure(.notSeen) }
         let started = generation
-        let mark = seen ?? counts.mark(module, channel: channel)
         let budget = await tokens.budget()
         guard started == generation, !stopped else { return .failure(.notConnected) }
-        if let why = dropped(since: mark, module, channel) { return .failure(why) }
+        if let why = dropped(since: seen, module, channel) { return .failure(why) }
         let key = Key.thread(channel, ts)
         let at = elapsed()
         if threads[key] == nil { makeRoomForAThread() }
@@ -326,7 +326,7 @@ package actor SlackReader {
     // seen refuses the ask once the module has stopped since the service checked it. A leave
     // doesn't, as the reader has let go of the people who wrote only in the channel left, so one
     // of them is nil with no lookup.
-    package func user(_ id: String, for module: String, seen: ReaderMark? = nil) async
+    func user(_ id: String, for module: String, seen: ReaderMark) async
         -> Result<String?, SlackProblem>
     {
         guard !stopped else { return .failure(.notConnected) }
@@ -353,7 +353,7 @@ package actor SlackReader {
     // on, so the next ask has them. seen refuses the ask once the module has stopped since the
     // service checked it. A leave doesn't, as a name holds no message text and the service leaves
     // a channel the module lost out of its answer.
-    package func names(_ ids: [String], for module: String, seen: ReaderMark? = nil) async
+    func names(_ ids: [String], for module: String, seen: ReaderMark) async
         -> Result<[SlackChannel], SlackProblem>
     {
         guard ids.allSatisfy(SlackIDs.isChannel) else { return .failure(.slack("bad_channel")) }
@@ -458,16 +458,15 @@ package actor SlackReader {
         startSweeper(restart: true)
     }
 
-    // Why an ask with the mark is dropped, or nil when it isn't or has no mark: the module has
-    // stopped since the mark was taken, or left the channel for an ask that names one, which
-    // user and names don't. A leave drops it even when the user ticked the channel again, as the
-    // reader has let go of what the module asked for there, and the module hears about the
-    // channel and asks again. Only more than the mark counts, as a stop or a leave handed over
-    // before the check, which the mark counts, may still be on its way here.
-    private func dropped(since mark: ReaderMark?, _ module: String, _ channel: String?)
+    // Why an ask with the mark is dropped, or nil when it isn't: the module has stopped since the
+    // mark was taken, or left the channel for an ask that names one, which user and names don't.
+    // A leave drops it even when the user ticked the channel again, as the reader has let go of
+    // what the module asked for there, and the module hears about the channel and asks again.
+    // Only more than the mark counts, as a stop or a leave handed over before the check, which
+    // the mark counts, may still be on its way here.
+    private func dropped(since mark: ReaderMark, _ module: String, _ channel: String?)
         -> SlackProblem?
     {
-        guard let mark else { return nil }
         let now = counts.mark(module, channel: channel)
         if now.stops > mark.stops { return .moduleStopped }
         if channel != nil, now.leaves > mark.leaves { return .channelLeft }

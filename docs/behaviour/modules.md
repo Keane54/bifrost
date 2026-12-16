@@ -572,7 +572,9 @@ Fixed layout a module's panel opens as a tab in the middle.
   connect, a process start, a new file in `/private/tmp` or a lookup of a Mach service
   (`com.apple.cfprefsd.daemon`) got through, the module never runs. Only the sandbox's own refusal
   counts, so a probe that fails some other way, such as a file that's missing or a service the Mac
-  doesn't know, counts against the host too, and a hello without all six fails as well.
+  doesn't know, counts against the host too, and a hello without all six fails as well. Anyone may
+  make a file in `/private/tmp`, so for the new file only the sandbox's EPERM counts, and any other
+  failure, EACCES from the folder's own modes among them, shows as `write=unproven` in the log.
 - The panel's host never takes the keyboard focus itself, and a block that does, such as a text
   field, sits in Bifrost's control zone like any other panel's field (`docs/behaviour/keys.md`).
 
@@ -916,9 +918,10 @@ prompt and the input are cleaned and go through the secret filter first, as they
 the answer is filtered on the way back. A JSON job whose answer isn't one JSON value, with or
 without a fenced block around it, is `job-not-json`.
 
-- **When it starts.** A job needs `llm-jobs`, room under the module's daily cap and then room under
-  the daily cap for all modules, counting the jobs every module has waiting as well as those that
-  have started. It then waits for Refresh in the title bar, unless the module has `llm-jobs-auto`,
+- **When it starts.** A job needs `llm-jobs`, room under the module's daily cap, counting its own
+  waiting jobs as well as those that have started, and then room under the daily cap for all
+  modules, counting only the jobs that have started, so one module's waiting jobs can't hold the
+  others' room. It then waits for Refresh in the title bar, unless the module has `llm-jobs-auto`,
   and then for a place: one job for each module at a time and two in all. A free place goes to the
   module that started a job least recently, so two busy modules can't keep a third waiting.
   Permissions and both caps are read again while a job waits, so turning `llm-jobs` off ends it, a
@@ -1223,8 +1226,9 @@ verifier, a state or anything Slack wrote:
 
 A module that reads Slack may have kept some of what it read in its own storage, so when it loses
 Slack, Heimdall offers to clear that storage (user decision, 2026-12-16). The offer comes when you
-turn the module's `slack-read` off and when Slack disconnects or signs Bifrost out, for each module
-that held `slack-read` and has stored something, and a module with nothing stored gets none.
+turn the module's `slack-read` off, when an update or a Reload brings a manifest that no longer asks
+for it, and when Slack disconnects or signs Bifrost out, for each module that held `slack-read` and
+has stored something, and a module with nothing stored gets none.
 Turning `open-links` off offers nothing, as it hands a module nothing it could keep. A dev module in
 sample mode gets the offer too, as its real storage can still hold what an earlier run read.
 
@@ -1237,8 +1241,9 @@ back what it still holds in memory, then deletes its storage folder and everythi
 Reload does, so it comes back as a fresh start. It never touches another module's storage.
 
 A module has one offer at a time, and one only goes up while the module is still listed and still
-without `slack-read` or Slack. Turning `slack-read` back on takes it away, while connecting Slack
-again doesn't, and a module that's removed takes its offer with it. Only values the module could
+without `slack-read` or Slack. Turning `slack-read` back on takes it away, and so does a later
+manifest that asks for it again once you allow it, while connecting Slack again doesn't, and a
+module that's removed takes its offer with it. Only values the module could
 get back count as stored, so a storage file Bifrost can't read, or one a later Bifrost wrote, gets
 no offer, as the module opens it empty.
 

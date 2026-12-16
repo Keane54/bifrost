@@ -277,8 +277,9 @@ struct ModuleJobsTests {
     }
 
     // Two modules each well under their own cap share the cap for all modules, which counts
-    // every module's jobs started today and every one still waiting, so a job past it is refused
-    // with bifrost-job-cap-reached whichever module asks.
+    // every module's jobs started today, so a job asked for once it's reached is refused with
+    // bifrost-job-cap-reached whichever module asks, and one that was already waiting ends at its
+    // turn.
     @Test func theCapInAllRefusesAcrossModules() async {
         let h = Harness()
         h.allow("a", auto: true)
@@ -288,24 +289,53 @@ struct ModuleJobsTests {
         await waitUntil { h.runs.calls.count == 1 }
         let b1 = h.submit("b")
         await waitUntil { h.runs.calls.count == 2 }
-        // a's second job waits for a's place, and takes the last of the cap already.
+        // Each module's second job waits for its module's place, as only two have started.
         let a2 = h.submit("a")
         await h.clock.waitForSleepers(1)
-        #expect(await ended(h.submit("b")) == .failure(.bifrostJobCapReached))
-        #expect(await ended(h.submit("a")) == .failure(.bifrostJobCapReached))
+        let b2 = h.submit("b")
+        await h.clock.waitForSleepers(2)
         #expect(h.policies.counted == ["a", "b"])
         h.runs.finish("a")
         #expect(await ended(a1) == .success(answer))
         await waitUntil { h.runs.calls.count == 3 }
-        h.runs.finish("a")
+        // a2 has taken the last of the cap, so b2 ends at its turn and a new job is refused.
         h.runs.finish("b")
-        #expect(await ended(a2) == .success(answer))
         #expect(await ended(b1) == .success(answer))
+        #expect(await ended(b2) == .failure(.bifrostJobCapReached))
+        #expect(await ended(h.submit("a")) == .failure(.bifrostJobCapReached))
+        h.runs.finish("a")
+        #expect(await ended(a2) == .success(answer))
         #expect(h.policies.counted == ["a", "b", "a"])
         #expect(h.policies.policies["a"]?.usedToday == 2)
         #expect(h.policies.policies["b"]?.usedToday == 1)
         #expect(await ended(h.submit("b")) == .failure(.bifrostJobCapReached))
         #expect(h.runs.calls.count == 3)
+    }
+
+    // Jobs one module has waiting for a Refresh that doesn't come hold none of the cap for all
+    // modules, so another module's jobs still run, and the cap still holds when the waiting jobs'
+    // turn does come, ending each with bifrost-job-cap-reached (final review M2).
+    @Test func waitingJobsHoldNoneOfTheCapInAll() async {
+        let h = Harness()
+        h.allow("a", auto: false)
+        h.allow("b", auto: true)
+        h.policies.capInAll = 2
+        let waiting = [h.submit("a"), h.submit("a")]
+        await h.clock.waitForSleepers(2)
+        #expect(h.jobs.waiting("a") == 2)
+        let b1 = h.submit("b")
+        await waitUntil { h.runs.calls.count == 1 }
+        h.runs.finish("b")
+        #expect(await ended(b1) == .success(answer))
+        let b2 = h.submit("b")
+        await waitUntil { h.runs.calls.count == 2 }
+        h.jobs.refresh("a")
+        for job in waiting { #expect(await ended(job) == .failure(.bifrostJobCapReached)) }
+        #expect(await ended(h.submit("a")) == .failure(.bifrostJobCapReached))
+        h.runs.finish("b")
+        #expect(await ended(b2) == .success(answer))
+        #expect(h.policies.counted == ["b", "b"])
+        #expect(h.runs.modules == ["b", "b"])
     }
 
     // A module that's used its own jobs hears job-cap-reached even with the cap for all modules
@@ -361,8 +391,8 @@ struct ModuleJobsTests {
     }
 
     // A count no real day reaches, as a hand-edited file could hold, reads as a cap that's
-    // reached once the waiting jobs are added to it, rather than overflowing, for the module's
-    // own count and the count for all modules.
+    // reached: the module's own once its waiting jobs are added to it, rather than overflowing,
+    // and the count for all modules as it is.
     @Test func aCountAtIntsTopIsACapReached() async {
         let h = Harness()
         h.allow("a", auto: false)

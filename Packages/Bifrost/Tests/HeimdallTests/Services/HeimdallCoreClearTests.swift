@@ -7,10 +7,11 @@ import Testing
 @testable import Heimdall
 
 // The core offering to clear a module's stored data when the module loses slack-read, through a
-// Settings switch or a Disconnect, and clearing it on the user's Clear data. It's a file of its
-// own in HeimdallCoreTests' suite, as that file's rig is private to it. Slack is a connected
-// account from a slack.json with no token and a reader on a fake Slack, so nothing reaches Slack
-// or a keychain, and the hub's hooks are a stand-in that writes down what it hears.
+// Settings switch, a manifest that drops it or a Disconnect, and clearing it on the user's Clear
+// data. It's a file of its own in HeimdallCoreTests' suite, as that file's rig is private to it.
+// Slack is a connected account from a slack.json with no token and a reader on a fake Slack, so
+// nothing reaches Slack or a keychain, and the hub's hooks are a stand-in that writes down what
+// it hears.
 
 @MainActor
 private final class ClearCore {
@@ -229,6 +230,64 @@ extension HeimdallCoreTests {
         #expect(rig.core.desk.held == 2)
         #expect(Set(rig.keepEveryOffer()) == ["demo", "notes"])
         #expect(rig.core.desk.current == nil)
+        await rig.stop()
+    }
+
+    // An update or a Reload whose manifest no longer asks for slack-read takes Slack from the
+    // module as its switch does, so one that has stored something gets the offer, and a later
+    // manifest that asks for it again takes the offer away, as the switch turned back on does. A
+    // manifest that still asks gets none, and so does one that drops slack-read from a module
+    // that had already lost it (final review M6).
+    @Test func aManifestThatDropsSlackReadOffersToClear() async throws {
+        let rig = try await ClearCore()
+        rig.allowed("demo")
+        try await rig.store("demo")
+        rig.core.allow(rig.list("demo", asks: [.slackRead, .notify]))
+        await rig.core.storageService.waitForChecks()
+        #expect(rig.core.desk.current == nil)
+        let next = rig.list("demo", asks: [.notify])
+        rig.core.allow(next)
+        await rig.core.storageService.waitForChecks()
+        #expect(
+            rig.offer
+                == ClearDataAsk(
+                    module: "demo", moduleName: "Demo", source: next.source,
+                    permission: .slackRead))
+        // Its channels went with slack-read, so the picker comes up in the offer's place.
+        rig.core.allow(rig.list("demo", asks: [.slackRead, .notify]))
+        #expect(rig.offer == nil)
+        rig.core.desk.answerPick(nil, item: try #require(rig.core.desk.current?.id))
+        await rig.core.waitForClears()
+        #expect(rig.core.desk.current == nil)
+        #expect(try await rig.stored("demo") == .number(1))
+
+        rig.allowed("notes", name: "Notes")
+        try await rig.store("notes")
+        await rig.switchOff("notes")
+        try await rig.answer(false)
+        rig.core.allow(rig.list("notes", name: "Notes", asks: [.notify]))
+        await rig.core.storageService.waitForChecks()
+        #expect(rig.core.desk.current == nil)
+        await rig.stop()
+    }
+
+    // The desk can take an offer off again in the very turn it goes up, as a panel that closes as
+    // it opens would, and the module still gets an offer at its next loss, as the first one has
+    // ended rather than being kept as one that's still up (final review M9).
+    @Test func anOfferAnsweredInItsOwnTurnLeavesNothingBehind() async throws {
+        let rig = try await ClearCore()
+        rig.allowed("demo")
+        try await rig.store("demo")
+        rig.links.onOpen = { [weak core = rig.core] in core?.desk.panelClosed() }
+        await rig.switchOff("demo")
+        #expect(rig.core.desk.current == nil)
+        rig.links.onOpen = nil
+        #expect(
+            await waitUntil {
+                rig.core.offerClear("demo", after: .slackRead)
+                return rig.offer?.module == "demo"
+            })
+        try await rig.answer(false)
         await rig.stop()
     }
 

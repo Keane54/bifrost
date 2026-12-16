@@ -305,10 +305,12 @@ it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
   `{"day": "yyyy-MM-dd", "count": n}`, the jobs every module together has started on that day in the
   Mac's time zone, which counts as 0 on any other day. It's kept apart from the records, so a Remove
   doesn't give a module's jobs back for the day. Both keys are always written, and each is read on
-  its own: a cap Settings wouldn't take, or a `jobsInAll` without a text `day` and a whole `count`
-  from 0 to 1,000,000, goes, reads as the standard cap or as no jobs yet, and the log names it as
-  `dailyCapInAll` or `jobsInAll`. A file from before the cap has neither key and reads the same way
-  with nothing logged.
+  its own: a cap Settings wouldn't take goes and reads as the standard cap, and a `jobsInAll`
+  without a `yyyy-MM-dd` `day` and a whole `count` from 0 to 1,000,000 goes and reads as 1,000,000
+  jobs today, so a count that can't be read holds every module's jobs back until tomorrow rather
+  than starting again from nothing. The log names either as `dailyCapInAll` or `jobsInAll`. A file
+  from before the cap has neither key and reads as the standard cap with no jobs, with nothing
+  logged.
 - `channels` holds the ids of the Slack channels you chose for `slack-read`, up to 20, and never a
   channel's name. `hosts` is `null` until you allow `open-links`, and then the hosts you allowed
   with it, up to 10, or `[]` for one whose every link asks. A host only counts while the manifest

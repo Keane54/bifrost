@@ -352,6 +352,10 @@ package final class HeimdallCore {
     // Load, Reload, install and update comes through here, and a module whose user cancelled the
     // picker shouldn't see it again at each Reload. A module that no longer has slack-read loses
     // a picker that's still on the desk, and one that no longer has open-links its link confirm.
+    // A manifest that drops slack-read takes it from a module that held it just as its switch
+    // does, so each service hears the module lost it, which stops the reader for it and offers to
+    // clear what it stored, and a later one that asks for it again takes that offer away, as the
+    // switch turned back on does.
     func allow(_ module: ModuleEntry) {
         let manifest = module.manifest
         let id = manifest.id
@@ -371,8 +375,11 @@ package final class HeimdallCore {
             if !now.grants.allowed.contains(.openLinks) { desk.drop(module: id, only: .link) }
             if !now.grants.allowed.contains(.slackRead) {
                 desk.drop(module: id, only: .channels)
-            } else if !hadSlack, now.channels.isEmpty {
-                startPicking(module)
+                if hadSlack { tellRevoked(.slackRead, modules: [id]) }
+            } else if !hadSlack {
+                desk.drop(module: id, only: .clearData)
+                storageService.dropOffer(module: id)
+                if now.channels.isEmpty { startPicking(module) }
             }
         }
     }
@@ -630,9 +637,9 @@ package final class HeimdallCore {
     // The storage service found the module has stored something after it lost the permission, so
     // the offer to clear it goes on the desk, in this turn, with the module's name and where it
     // came from. It only goes for a module that's listed and not being forgotten, with no offer
-    // already, while the reason still holds: the switch is still off, or Slack still isn't
-    // connected. Turning slack-read back on takes it off again, and a reconnect leaves it, as the
-    // data's still there. Only the user's Clear data clears anything.
+    // already, while the reason still holds: the module still doesn't hold slack-read, or Slack
+    // still isn't connected. Turning slack-read back on takes it off again, and a reconnect
+    // leaves it, as the data's still there. Only the user's Clear data clears anything.
     func offerClear(_ id: String, after permission: ModulePermission) {
         guard clearing[id] == nil, !stopped, forgetting[id] == nil, let module = listed(id),
             !granted(permission, to: module) || !isSlackConnected
@@ -640,11 +647,15 @@ package final class HeimdallCore {
         let ask = ClearDataAsk(
             module: id, moduleName: module.manifest.name, source: module.source,
             permission: permission)
+        // The desk can answer in this very turn, and then the task has taken the module's entry
+        // away before Task.immediate hands it back, so it's only kept while it's still waiting.
+        let taken = EntryTaken()
         let offering = Task.immediate { [self] in
             if await desk.offerClear(ask) { await clearData(of: id) }
             clearing[id] = nil
+            taken.yes = true
         }
-        clearing[id] = offering
+        if !taken.yes { clearing[id] = offering }
     }
 
     // Waits until every offer to clear data has been answered and its clear, if any, has ended.
@@ -705,9 +716,13 @@ package final class HeimdallCore {
         let pick = ChannelPick(
             module: id, moduleName: module.manifest.name, source: module.source,
             chosen: channels(of: id), ownApp: slackService.parts?.account.app.isOwn ?? false)
+        // As with an offer to clear, the desk can answer in this very turn, so the task is only
+        // kept while the picker's still waiting.
+        let taken = EntryTaken()
         let picking = Task.immediate { [self] in
             let picked = await desk.pick(pick)
             choosing[id] = nil
+            taken.yes = true
             let list = slackService.pickerList(keeping: !choosing.isEmpty)
             guard let picked, !stopped, forgetting[id] == nil, canAsk(module.origin),
                 let now = listed(id) ?? modules[id], granted(.slackRead, to: now)
@@ -716,7 +731,7 @@ package final class HeimdallCore {
             let saved = Set(channels(of: id))
             slackService.noteChannelNames(list.filter { saved.contains($0.id) })
         }
-        choosing[id] = picking
+        if !taken.yes { choosing[id] = picking }
         return picking
     }
 
@@ -846,6 +861,13 @@ package final class HeimdallCore {
 @MainActor
 private final class CoreRef {
     weak var core: HeimdallCore?
+}
+
+// Set once a task that Task.immediate started has taken its own entry out of the core's map of
+// offers or pickers, which it does in the very turn it starts when the desk answers at once.
+@MainActor
+private final class EntryTaken {
+    var yes = false
 }
 
 // One module's Settings switch for one permission.

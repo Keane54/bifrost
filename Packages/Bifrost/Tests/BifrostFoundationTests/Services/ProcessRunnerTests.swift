@@ -744,6 +744,46 @@ struct ProcessRunnerTests {
         #expect(pids.values.isEmpty)
     }
 
+    // The group gets one SIGKILL at most. A stop's SIGKILL reaches every member while the program
+    // still runs, so none goes after its end, when the pid may already be free, while a program
+    // that ends by itself, or on a SIGTERM, still leaves its group the one after the end (final
+    // review M4).
+    @Test func theGroupGetsOneSIGKILLAtMost() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let stopped = Recorder<Int32>()
+        let pids = Recorder<pid_t>()
+        let execution = Execution(
+            Command("/bin/sleep", ["60"], timeout: ends, waitsForEnd: true, ownsGroup: true),
+            clock: ManualClock(), started: { pids.record($0) },
+            groupSignal: { stopped.record($0) })
+        let run = Task { await execution.run() }
+        #expect(await waitUntil { !pids.values.isEmpty })
+        execution.stop(.cancelled)
+        #expect(await ended(run).end == .cancelled)
+        #expect(stopped.values == [SIGKILL])
+
+        let exited = Recorder<Int32>()
+        let done = await Execution(
+            Command("/bin/sh", ["-c", "exit 0"], timeout: ends, ownsGroup: true),
+            clock: ManualClock(), groupSignal: { exited.record($0) }
+        ).run()
+        #expect(done.end == .exited(0))
+        #expect(exited.values == [SIGKILL])
+
+        let terminated = Recorder<Int32>()
+        let marked = Recorder<pid_t>()
+        let gentle = Execution(
+            ownGroup("exec /bin/sleep 60", in: temp, timeout: ends, killSignal: .terminate),
+            clock: ManualClock(), started: { marked.record($0) },
+            groupSignal: { terminated.record($0) })
+        let ending = Task { await gentle.run() }
+        #expect(await waitUntil { !marked.values.isEmpty })
+        gentle.stop(.timedOut)
+        #expect(await ended(ending).end == .timedOut)
+        #expect(terminated.values == [SIGTERM, SIGKILL])
+    }
+
     // The task's cancel handler calls stop whenever the cancel comes, so a cancel can reach the
     // run after it has begun but before the spawn. The run then starts no program and started
     // hears nothing.

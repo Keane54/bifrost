@@ -5,7 +5,8 @@ import Foundation
 // from the records, so a Remove doesn't give a module's jobs back for the day.
 package struct JobsInAll: Codable, Sendable, Equatable {
     // Far past any cap Settings takes, so only a hand-edited file holds a count above it, which
-    // is read as bad rather than left to overflow when the next job is added to it.
+    // is read as bad rather than left to overflow when the next job is added to it. A count that
+    // can't be read is taken as this many, so it reads as a cap that's reached.
     static let most = 1_000_000
 
     package var day: String
@@ -20,6 +21,18 @@ package struct JobsInAll: Codable, Sendable, Equatable {
     package func used(on today: String) -> Int {
         day == today ? count : 0
     }
+
+    // True for a yyyy-MM-dd date as JobsService.today writes it, ASCII digits with a month from
+    // 01 to 12 and a day from 01 to 31.
+    static func isDay(_ text: String) -> Bool {
+        let bytes = Array(text.utf8)
+        let (zero, nine, dash) = (UInt8(ascii: "0"), UInt8(ascii: "9"), UInt8(ascii: "-"))
+        guard bytes.count == 10, bytes[4] == dash, bytes[7] == dash,
+            [0, 1, 2, 3, 5, 6, 8, 9].allSatisfy({ (zero...nine).contains(bytes[$0]) })
+        else { return false }
+        let number = { (at: Int) in Int(bytes[at] - zero) * 10 + Int(bytes[at + 1] - zero) }
+        return (1...12).contains(number(5)) && (1...31).contains(number(8))
+    }
 }
 
 // heimdall.json: Heimdall's record of each module by id, the sessions Discuss started (oldest
@@ -31,10 +44,12 @@ private struct HeimdallFile: ModuleStoreFile {
     var dailyCapInAll: Int?
     var jobsInAll: JobsInAll?
     var unknown = UnknownFields()
-    // Only set by the decode: the entries it dropped, for the log, and the version of a file a
-    // later app wrote (a number above 1), which the store copies before the first save over it.
+    // Only set by the decode: the entries it dropped, for the log, the version of a file a later
+    // app wrote (a number above 1), which the store copies before the first save over it, and
+    // whether jobsInAll was there but couldn't be read, which the store reads as the cap reached.
     var dropped: [String] = []
     var laterVersion: Double?
+    var countUnread = false
 
     init(
         records: [String: ModuleRecord] = [:], discussSessions: [String] = [],
@@ -58,8 +73,9 @@ extension HeimdallFile {
     // record and each session is read on its own, so one that doesn't decode, or a record under
     // an id Load wouldn't take, goes alone, and dropped names it as modules.<id> or
     // discussSessions[<index>]. The cap for all modules and its count are read the same way: a
-    // cap Settings wouldn't take or a count that isn't a day and a whole number from 0 goes, and
-    // reads as the standard or as no jobs yet. An unknown value with no JSON form throws
+    // cap Settings wouldn't take goes and reads as the standard, and a count that isn't a
+    // yyyy-MM-dd day with a whole number from 0 to JobsInAll.most goes and sets countUnread, as
+    // it can't say how many jobs ran today. An unknown value with no JSON form throws
     // NoJSONForm, so the store keeps a copy of the file.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)
@@ -111,11 +127,12 @@ extension HeimdallFile {
         }
         if Self.holdsValue(container, .jobsInAll) {
             if let counted = try? container.decode(JobsInAll.self, forKey: .jobsInAll),
-                (0...JobsInAll.most).contains(counted.count)
+                JobsInAll.isDay(counted.day), (0...JobsInAll.most).contains(counted.count)
             {
                 jobsInAll = counted
             } else {
                 dropped.append("jobsInAll")
+                countUnread = true
             }
         }
     }
@@ -161,11 +178,16 @@ package final class HeimdallStore {
     // nil when the file or its folder couldn't be read or made private, so nothing is saved.
     private let queue: SaveQueue<HeimdallFile>?
 
+    // A count for all modules the file held but couldn't be read reads as the cap reached today,
+    // past any cap Settings takes, rather than as no jobs, so a bad file holds every module's jobs
+    // back until tomorrow rather than starting the count again.
     private init(_ file: HeimdallFile, saver: FileSaver?) {
         records = file.records
         discussSessions = file.discussSessions
         dailyCapInAll = file.dailyCapInAll
-        jobsInAll = file.jobsInAll
+        jobsInAll =
+            file.countUnread
+            ? JobsInAll(day: JobsService.today(), count: JobsInAll.most) : file.jobsInAll
         unknown = file.unknown
         queue = saver.map(SaveQueue.init)
     }

@@ -33,6 +33,8 @@ final class LinkCalls {
     var browserOpens = true
     // The secrets Bifrost holds, which a test can change as a refresh would.
     let secretList = SecretList()
+    // Runs as the desk opens Heimdall's panel, so a test can have the panel close in that turn.
+    var onOpen: (@MainActor () -> Void)?
 
     var links: HeimdallLinks {
         let seen = seen
@@ -72,7 +74,10 @@ final class LinkCalls {
                 seen.record("secrets")
                 return secretList.values
             },
-            openHeimdall: { seen.record("openHeimdall") },
+            openHeimdall: {
+                seen.record("openHeimdall")
+                self.onOpen?()
+            },
             closeHeimdall: { seen.record("closeHeimdall") },
             openInBrowser: { [opened] url in
                 seen.record("openInBrowser")
@@ -1072,12 +1077,36 @@ struct HeimdallCoreTests {
         #expect(core.desk.held == 1)
         #expect(rig.save(nil))
         await ended(third)
-
         await ended(core.chooseChannels(for: "quiet"))
         await ended(core.chooseChannels(for: "ghost"))
         core.setPermission(.slackRead, on: false, module: "demo")
         await ended(core.chooseChannels(for: "demo"))
         #expect(core.desk.current == nil)
+    }
+
+    // A picker the desk takes off again in the very turn it goes up, as a panel that closes as it
+    // opens would, leaves nothing behind, so the next press of Choose channels puts up a picker of
+    // its own rather than handing back the task of one that's ended (final review M9).
+    @Test func aPickerAnsweredInItsOwnTurnLeavesNothingBehind() async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let core = rig.core
+        let demo = rig.module("demo", asks: [.slackRead])
+        rig.list(demo)
+        await core.waitForOpen()
+        core.setChannels(["C0TEST0001"], module: "demo")
+        #expect(await rig.allow(demo))
+        #expect(core.desk.current == nil)
+        rig.links.onOpen = { [weak core] in core?.desk.panelClosed() }
+        await ended(core.chooseChannels(for: "demo"))
+        #expect(core.desk.current == nil)
+        rig.links.onOpen = nil
+        #expect(
+            await waitUntil {
+                core.chooseChannels(for: "demo")
+                return rig.picker?.module == "demo"
+            })
+        #expect(rig.save(nil))
     }
 
     // Removing the module takes its picker off the desk, the picker's task ends, and nothing

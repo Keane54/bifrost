@@ -228,9 +228,9 @@ struct HeimdallStoreTests {
     }
 
     // A cap Settings wouldn't take, or a count that isn't a day with a whole number from 0 to a
-    // million, goes on its own and is logged, so the records stay and the file reads as the
-    // standard cap with no jobs counted, and a hand-edited count can't overflow later. The ends of
-    // the range and the counts at either end are taken.
+    // million, goes on its own and is logged, so the records stay, the file reads as the standard
+    // cap and the count as the cap reached today, and a hand-edited count can't overflow later.
+    // The ends of the range and the counts at either end are taken.
     @Test func aBadCapOrCountInAllGoesAlone() async throws {
         let bad = [
             ("0", #"{"count":-1,"day":"2026-12-01"}"#), ("1001", #"{"count":3}"#),
@@ -246,7 +246,9 @@ struct HeimdallStoreTests {
             let file = try writeStore(support, text)
             let log = Recorder<StoreEvent>()
             let store = await openStore(support, log: log)
-            #expect(store.dailyCapInAll == nil && store.jobsInAll == nil, "\(cap) \(count)")
+            #expect(store.dailyCapInAll == nil, "\(cap) \(count)")
+            let full = JobsInAll(day: JobsService.today(), count: JobsInAll.most)
+            #expect(store.jobsInAll == full, "\(cap) \(count)")
             #expect(store.records == ["good": ModuleRecord(jobsToday: 2)])
             let path = file.path(percentEncoded: false)
             #expect(log.values == [.defaulted(file: path, keys: ["dailyCapInAll", "jobsInAll"])])
@@ -260,6 +262,31 @@ struct HeimdallStoreTests {
             let store = await openStore(support)
             #expect(store.dailyCapInAll == cap)
             #expect(store.jobsInAll == JobsInAll(day: "2026-12-01", count: count))
+        }
+    }
+
+    // A count for all modules that can't be read, one out of range or with a day that isn't a
+    // yyyy-MM-dd date, reads as the cap reached today rather than as no jobs, so a bad file holds
+    // every module's jobs back for the day instead of starting the count again, and the next
+    // launch reads the same from what the first save wrote (final review M3).
+    @Test func aCountInAllThatCantBeReadIsTheCapReachedToday() async throws {
+        let today = JobsService.today()
+        let bad = [
+            #"{"count":-1,"day":"\#(today)"}"#, #"{"count":1000001,"day":"\#(today)"}"#,
+            #"{"count":-1,"day":"2000-01-01"}"#, #"{"count":3,"day":"yesterday"}"#,
+            #"{"count":3,"day":"2026-12-1"}"#, #"{"count":3,"day":"2026-13-01"}"#,
+            #"{"count":3,"day":"2026-12-00"}"#, #"{"count":3,"day":""}"#, #"{"count":3}"#, "5",
+            #"{"count":"3","day":"\#(today)"}"#,
+        ]
+        let most = CallLimits.standard.dailyCapInAllRange.upperBound
+        for counted in bad {
+            let support = try TemporaryFolder()
+            defer { support.remove() }
+            try writeStore(support, #"{"jobsInAll":\#(counted),"version":1}"#)
+            let store = await openStore(support)
+            #expect(store.usedInAll(on: today) > most, "\(counted)")
+            await ended(store.setDailyCapInAll(nil))
+            #expect(await openStore(support).usedInAll(on: today) > most, "\(counted)")
         }
     }
 

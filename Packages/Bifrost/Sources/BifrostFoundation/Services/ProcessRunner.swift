@@ -68,9 +68,10 @@ package struct Command: Sendable, Equatable {
     package var priority: QualityOfService?
     // true: the program has to lead a process group of its own. Every signal the runner sends
     // goes to the whole group and to the program itself, in case it has moved to another group,
-    // and one more SIGKILL goes to the group once the program has ended, so nothing it started
-    // that's still in the group outlives the run. A program that doesn't lead its group is
-    // killed straight after the start and ends notStarted with groupRefusedText.
+    // and one more SIGKILL goes to the group once the program has ended, unless one already
+    // reached it while the program ran, so nothing it started that's still in the group outlives
+    // the run. A program that doesn't lead its group is killed straight after the start and ends
+    // notStarted with groupRefusedText.
     package var ownsGroup: Bool
 
     // The stderr of a command that owns its group when the program didn't start in one of its
@@ -176,7 +177,7 @@ func overLimitText(_ limit: Int) -> String { "The output is over the limit of \(
 //
 // For a command that owns its group (Command.ownsGroup), each of those signals goes to the
 // program's whole process group as well as to the program, and one more SIGKILL goes to the
-// group once the program has ended.
+// group once the program has ended, unless one of them was already a SIGKILL.
 //
 // The spawn can wait a long time (the endpoint scanner of the Mac checks each exec), so the run
 // uses the blocking executor, not a thread of the cooperative pool. The timeout runs on the
@@ -233,9 +234,10 @@ private enum Child {
     // The program runs, so a signal can go to its pid.
     case running(pid_t)
     // The termination handler ran, so no signal goes to the pid after this point, apart from
-    // the one SIGKILL to the group of a command that owns one (Execution.ended). Foundation
-    // reaps the child just before it calls that handler. In that very short gap a signal can
-    // still go to the pid; the system gives a pid again only much later.
+    // the SIGKILL to the group of a command that owns one (Execution.ended). Foundation reaps
+    // the child just before it calls that handler. In that very short gap a signal can still go
+    // to the pid, and it reaches something else only if the system has given the pid to a new
+    // process by then, which would need the pid counter to come all the way round.
     case ended(Termination)
 }
 
@@ -273,6 +275,9 @@ final class Execution: Sendable {
         // A command that owns its group whose program didn't lead one, so the runner killed it
         // and the run ends notStarted.
         var groupRefused = false
+        // A SIGKILL went to the program's group while the program ran, so it reached every member
+        // the group had then and the group needs none after the end.
+        var groupKilled = false
 
         var termination: Termination? {
             if case .ended(let termination) = child { termination } else { nil }
@@ -286,19 +291,24 @@ final class Execution: Sendable {
     // Whether the program leads a group of its own once it's spawned. Foundation always starts it
     // in one, so only a test hands in a check that says no, to reach the refusal.
     private let groupCheck: @Sendable (pid_t) -> Bool
+    // Hears each signal that goes to the program's group, inside the lock, so a test that has the
+    // result has heard every one. Only a test sets it.
+    private let groupSignal: (@Sendable (Int32) -> Void)?
     private let state = Mutex(State())
     private let queue = DispatchQueue(label: "bifrost.process")
 
     init(
         _ command: Command, clock: any Clock<Duration>,
         onStdout: (@Sendable (Data) -> Void)? = nil, started: (@Sendable (pid_t) -> Void)? = nil,
-        groupCheck: (@Sendable (pid_t) -> Bool)? = nil
+        groupCheck: (@Sendable (pid_t) -> Bool)? = nil,
+        groupSignal: (@Sendable (Int32) -> Void)? = nil
     ) {
         self.command = command
         self.clock = clock
         self.onStdout = onStdout
         self.started = started
         self.groupCheck = groupCheck ?? { Execution.leadsGroup($0) }
+        self.groupSignal = groupSignal
     }
 
     // True when the runner stopped the program: a timeout, the output limit, a cancel or a
@@ -493,7 +503,7 @@ final class Execution: Sendable {
     // the grace, which outlives a cancel of the run.
     private func signal(_ s: inout State) {
         guard case .running(let pid) = s.child else { return }
-        send(command.killSignal.number, to: pid, refused: s.groupRefused)
+        send(command.killSignal.number, to: pid, in: &s)
         guard command.killSignal == .terminate, s.grace == nil, let grace = command.terminateGrace
         else { return }
         s.grace = Task { [self, clock] in
@@ -509,16 +519,20 @@ final class Execution: Sendable {
     // SIGKILL to a program that still runs at the end of the grace of its SIGTERM.
     private func killAfterGrace() {
         state.withLock { s in
-            if case .running(let pid) = s.child { send(SIGKILL, to: pid, refused: s.groupRefused) }
+            if case .running(let pid) = s.child { send(SIGKILL, to: pid, in: &s) }
         }
     }
 
     // A signal to the program's whole group when the command owns one, which the program leads
     // unless run refused it, and to the program itself either way, so a program that has moved
-    // into another group of its session still gets it, as it always did. The caller holds the
-    // lock.
-    private func send(_ number: Int32, to pid: pid_t, refused: Bool) {
-        if command.ownsGroup, !refused { killpg(pid, number) }
+    // into another group of its session still gets it, as it always did. A SIGKILL to the group
+    // is noted, so ended sends it no second one. The caller holds the lock.
+    private func send(_ number: Int32, to pid: pid_t, in s: inout State) {
+        if command.ownsGroup, !s.groupRefused {
+            killpg(pid, number)
+            groupSignal?(number)
+            if number == SIGKILL { s.groupKilled = true }
+        }
         kill(pid, number)
     }
 
@@ -531,21 +545,27 @@ final class Execution: Sendable {
     }
 
     // Foundation has reaped the program. For a command that owns its group, one more SIGKILL
-    // goes to the group for anything the program left running in it. It goes once the lock is
-    // released, so when the streams close at the same moment the result can come just before
-    // it, but the group still gets it. Only the program could have made a group with its pid as
-    // the id, and the system won't give that pid to a new program while the group has a member,
-    // so this reaches nothing else, and ESRCH just means the group has already gone.
+    // goes to the group for anything the program left running in it, unless a stop or the grace
+    // already sent the group one while the program ran. It goes once the lock is released, so
+    // when the streams close at the same moment the result can come just before it, but the
+    // group still gets it. Only the program could have made a group with its pid as the id, and
+    // while that group has a member the system won't give the pid to a new process, so then this
+    // reaches only what the program left. Once the group is empty the pid is free, and a new
+    // process that got it and made itself a group leader before this line would get the SIGKILL.
+    // That needs the pid counter to come all the way round between the reap and here, so we
+    // don't expect it, but nothing here rules it out. ESRCH just means the group has gone.
     private func ended(_ termination: Termination, pid: pid_t) {
-        let (writer, waiter, grace) = state.withLock { s in
+        let (writer, waiter, grace, killsGroup) = state.withLock { s in
             s.child = .ended(termination)
             let writer = s.writer
             s.writer = nil
             let grace = s.grace
             s.grace = nil
-            return (writer, takeWaiterIfDone(&s), grace)
+            let killsGroup = command.ownsGroup && !s.groupKilled
+            if killsGroup { groupSignal?(SIGKILL) }
+            return (writer, takeWaiterIfDone(&s), grace, killsGroup)
         }
-        if command.ownsGroup { killpg(pid, SIGKILL) }
+        if killsGroup { killpg(pid, SIGKILL) }
         grace?.cancel()
         writer?.close(flags: .stop)
         waiter?.resume()
