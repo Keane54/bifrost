@@ -441,7 +441,7 @@ package final class ModuleHub {
         if let session = sessions[id], session.notice == nil, let runtime = session.runtime {
             _ = runtime.signal("refresh")
         }
-        core?.jobs.refresh(id)
+        core?.jobsService.refresh(id)
     }
 
     // Slack's messages in these channels have changed, a read a module was answered pending for
@@ -481,7 +481,7 @@ package final class ModuleHub {
 
     // The module's jobs that wait for Refresh, which the title bar shows.
     package func waiting(_ id: String) -> Int {
-        core?.jobs.waiting(id) ?? 0
+        core?.jobsService.waiting(id) ?? 0
     }
 
     // The badge of a listed module.

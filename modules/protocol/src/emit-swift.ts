@@ -6,7 +6,9 @@
 // (U+212A) for a K. Nothing generated uses Any or a force unwrap, and every line fits in 100
 // columns.
 import { aOrAn, comment, fit, grouped } from './layout.ts'
-import { camel, capabilityModel, hasKeptText, limitsIn, oneOfName, typesIn } from './model.ts'
+import {
+  camel, capabilityModel, hasKeptText, limitsIn, oneOfName, permissionCase, refusalCase, typesIn,
+} from './model.ts'
 import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
 import { parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
@@ -409,7 +411,9 @@ class CapabilitySwift {
     }
     lines.push('        switch name {')
     for (const [permission, names] of groups) {
-      const value = permission === null ? 'nil' : `.${camel(permission)}`
+      const value = permission === null
+        ? 'nil'
+        : `.${permissionCase(this.model.spec, permission)}`
       lines.push(...fit(`case ${names.map(name => `.${name}`).join(', ')}: ${value}`,
         '        ', 'swift'))
     }
@@ -433,8 +437,9 @@ class CapabilitySwift {
       const refusal = spec.permissions[permission].target?.refusal as string
       const binds = call.args.map((each, at) => (at === place ? `let ${ident(each.name)}` : '_'))
       lines.push(`        case .${call.client.name}(${binds.join(', ')}):`)
-      lines.push(...fit(`CallTarget(permission: .${camel(permission)}, value: ` +
-        `${ident(arg.name)}, refusal: .${camel(refusal)})`, '            ', 'swift'))
+      lines.push(...fit(`CallTarget(permission: .${permissionCase(spec, permission)}, value: ` +
+        `${ident(arg.name)}, refusal: .${refusalCase(spec, this.model.core, refusal)})`,
+      '            ', 'swift'))
     }
     const rest = calls.filter(call => !targeted.includes(call))
     if (rest.length > 0) {
@@ -1004,7 +1009,8 @@ function exampleLines(capability: string, example: Example, spec: Spec, indent: 
     ...(example.sample === undefined
       ? [`${inner}sampleData: nil,`]
       : wireLines(envelope(spec, example.sample), inner, 'sampleData: ', ',')),
-    ...fit(`grants: [${grants.map(grant => `.${camel(grant)}`).join(', ')}],`, inner, 'swift'),
+    ...fit(`grants: [${grants.map(grant => `.${permissionCase(spec, grant)}`).join(', ')}],`,
+      inner, 'swift'),
     ...(outcome === undefined
       ? wireLines((example as { answer: Json }).answer, inner, 'outcome: .answer(', ')),')
       : [`${inner}outcome: ${outcome}),`]),
@@ -1047,9 +1053,11 @@ export function swiftFacades(specs: Specs): string {
     name: 'core',
     checks: [
       ...Object.entries(specs.core.limits).map(([name, limit]) => limitCheck(name, limit)),
-      ...Object.entries(specs.core.refusals).map(([code, refusal]) =>
+      ...Object.entries(specs.core.refusals).flatMap(([code, refusal]) => [
         `#expect(CallRefusal(rawValue: ${swiftString(code)})?.message == ` +
-        `${swiftString(refusal.message)})`),
+          `${swiftString(refusal.message)})`,
+        `#expect(CallRefusal.${refusal.swift ?? camel(code)}.rawValue == ${swiftString(code)})`,
+      ]),
     ],
   }]
   for (const spec of specs.specs) {
@@ -1058,16 +1066,22 @@ export function swiftFacades(specs: Specs): string {
       name: camel(spec.capability),
       checks: [
         ...Object.entries(spec.limits).map(([name, limit]) => limitCheck(name, limit)),
-        ...Object.entries(spec.refusals).map(([code, refusal]) =>
+        ...Object.entries(spec.refusals).flatMap(([code, refusal]) => [
           `#expect(CallRefusal(rawValue: ${swiftString(code)})?.message == ` +
-          `${swiftString(refusal.message)})`),
+            `${swiftString(refusal.message)})`,
+          `#expect(CallRefusal.${refusalCase(spec, specs.core, code)}.rawValue == ` +
+            `${swiftString(code)})`,
+        ]),
         ...Object.entries(spec.permissions).flatMap(([id, permission]) => [
           `#expect(ModulePermission(rawValue: ${swiftString(id)})?.tier == .${permission.tier})`,
           `#expect(ModulePermission(rawValue: ${swiftString(id)})?.title == ` +
             `${swiftString(permission.title)})`,
+          `#expect(ModulePermission.${permissionCase(spec, id)}.rawValue == ${swiftString(id)})`,
         ]),
         ...model.calls.map(call => {
-          const value = call.permission === null ? '.some(nil)' : `.${camel(call.permission)}`
+          const value = call.permission === null
+            ? '.some(nil)'
+            : `.${permissionCase(spec, call.permission)}`
           return `#expect(ModuleCall.permission(forName: ${swiftString(call.wire)}) == ${value})`
         }),
       ],

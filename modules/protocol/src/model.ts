@@ -239,6 +239,17 @@ export function camel(name: string): string {
   return whole.charAt(0).toLowerCase() + whole.slice(1)
 }
 
+// The ModulePermission case of one of the spec's permissions: its "swift" name, or its id in camel
+// case.
+export function permissionCase(spec: Spec, id: string): string {
+  return spec.permissions[id]?.swift ?? camel(id)
+}
+
+// The CallRefusal case of a refusal the spec or core.json defines, named the same way.
+export function refusalCase(spec: Spec, core: Core, code: string): string {
+  return (spec.refusals[code] ?? core.refusals[code])?.swift ?? camel(code)
+}
+
 // The types a form uses, directly or through a list, nullable, map or oneOf.
 export function typesIn(form: Form): string[] {
   switch (form.kind) {

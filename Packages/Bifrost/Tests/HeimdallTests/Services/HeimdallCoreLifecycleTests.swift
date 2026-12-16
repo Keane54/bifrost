@@ -43,7 +43,8 @@ extension HeimdallCoreTests {
             core.lifecycle.map { ObjectIdentifier($0) }
                 == [
                     ObjectIdentifier(core.storageService), ObjectIdentifier(core.notifyService),
-                    ObjectIdentifier(core.bifrostDataService), ObjectIdentifier(hearing),
+                    ObjectIdentifier(core.bifrostDataService),
+                    ObjectIdentifier(core.jobsService), ObjectIdentifier(hearing),
                 ])
 
         core.runEnded("demo")

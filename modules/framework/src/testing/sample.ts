@@ -24,6 +24,7 @@ import { BifrostCallError } from '../client/calls.ts'
 import type { Json, SlackMessage } from '../client/calls.ts'
 import { channelOf, parseCall } from './call-args.ts'
 import { bifrostDataSampleAnswers } from './generated/bifrost-data.ts'
+import { jobsSampleAnswers } from './samples/jobs.ts'
 import { notifySampleAnswers } from './samples/notify.ts'
 import { storageSampleAnswers } from './samples/storage.ts'
 
@@ -98,10 +99,10 @@ export function sampleAnswers(sample: unknown): Answer {
   checkSampleData(sample)
   const copy = structuredClone(sample) as JsonObject
   const calls = (copy.calls ?? {}) as JsonObject
-  const job = (calls['llm.job'] ?? {}) as JsonObject
   const storage = storageSampleAnswers((copy.storage ?? {}) as JsonObject)
   const notify = notifySampleAnswers()
   const bifrostData = bifrostDataSampleAnswers(calls)
+  const jobs = jobsSampleAnswers(calls)
   let lastDiscuss: number | null = null
   // Slack's answers as Bifrost reads them, or null when the sample has none.
   const slack = <T>(key: string, read: (value: unknown) => T | null): T | null =>
@@ -111,10 +112,6 @@ export function sampleAnswers(sample: unknown): Answer {
   const threads = slack('slack.thread', sampleThreads)
   const users = slack('slack.user', sampleUsers)
 
-  // A job's answer from the sample, or no-sample-data when the sample has none, where a null the
-  // sample gives, as a JSON job's can be, is an answer.
-  const answer = (from: JsonObject, key: string): Json =>
-    Object.hasOwn(from, key) ? (from[key] as Json) : refuse('no-sample-data')
   // The messages under the key, or no-sample-data when the sample has none for it.
   const messages = (from: Record<string, SlackMessage[]> | null, key: string) =>
     from !== null && Object.hasOwn(from, key) ? (from[key] ?? []) : refuse('no-sample-data')
@@ -137,9 +134,9 @@ export function sampleAnswers(sample: unknown): Answer {
       case 'usage.get':
       case 'serviceStatus.get':
         return bifrostData(call)
-      // A text job and a JSON job each want their own answer.
+      // A text job and a JSON job each want their own answer, and a null JSON answer is one.
       case 'llm.job':
-        return call.json ? { json: answer(job, 'json') } : { text: answer(job, 'text') }
+        return jobs(call) ?? refuse('no-sample-data')
       case 'discuss.request': {
         const now = Date.now()
         if (lastDiscuss !== null && now - lastDiscuss < discussWait) refuse('discuss-too-soon')

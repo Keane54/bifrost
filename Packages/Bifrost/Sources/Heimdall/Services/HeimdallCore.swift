@@ -4,12 +4,13 @@ import BifrostSessions
 import Foundation
 import Observation
 
-// Heimdall's side of every module call: it owns heimdall.json, the job queue and the desk, holds
-// each capability's service, and gives each run a router bound to its own module. Only a build
-// with the host makes one, and it opens heimdall.json in the background as soon as it's made,
-// after emptying the job root, so nothing a job left behind at the last quit survives. Every call
-// waits for the store. It tells each service as a module's run ends, a permission goes off, a
-// module's removed and Bifrost quits, walking lifecycle in core.json's order.
+// Heimdall's side of every module call: it owns heimdall.json and the desk, holds each
+// capability's service, and gives each run a router bound to its own module. Only a build with
+// the host makes one, and it opens heimdall.json in the background as soon as it's made, after
+// the jobs service has emptied the job root, so nothing a job left behind at the last quit
+// survives. Every call waits for the store. It tells each service as a module's run ends, a
+// permission goes off, a module's removed and Bifrost quits, walking lifecycle in core.json's
+// order.
 //
 // A service checks the module's grant again from the in-memory record in the same main-actor
 // turn as its side effect, so a permission switched off while a call waited lets nothing
@@ -18,13 +19,16 @@ import Observation
 @Observable
 package final class HeimdallCore {
     package let desk: HeimdallDesk
-    package let jobs: ModuleJobs
     // Each module's own storage.
     package let storageService: StorageService
     // Modules' notifications.
     package let notifyService: NotifyService
     // The sessions, usage and service status modules read.
     package let bifrostDataService: BifrostDataService
+    // Module jobs, whose policy and count read and write the module's record.
+    package let jobsService: JobsService
+    // The job queue, which tests still reach here until jobs' step 8 part.
+    package var jobs: ModuleJobs { jobsService.queue }
     // Slack's account, in a build that can connect it.
     package let slack: SlackParts?
 
@@ -39,7 +43,6 @@ package final class HeimdallCore {
     // Slack or keep a name from it by then.
     private var slackGoing = false
 
-    @ObservationIgnored private let jobsRoot: URL
     @ObservationIgnored private let links: HeimdallLinks
     // The caps on every module's calls, which a sample mode run's router keeps as well.
     @ObservationIgnored let limits: CallLimits
@@ -114,7 +117,6 @@ package final class HeimdallCore {
     ) {
         let me = CoreRef()
         let modulesFolder = supportFolder.appending(path: "Modules", directoryHint: .isDirectory)
-        self.jobsRoot = jobsRoot
         self.links = links
         self.limits = limits
         self.slack = slack
@@ -132,19 +134,31 @@ package final class HeimdallCore {
             links: links, hidden: { Set(me.core?.store?.discussSessions ?? []) },
             waitForStart: { await me.core?.desk.waitForStart() })
         bifrostDataService = data
-        lifecycle = [storage, notify, data]
         // The 10-minute wait for a turn counts the time the Mac sleeps, so it's on the
-        // continuous clock rather than the app's.
-        jobs = ModuleJobs(
-            limits: limits, clock: ContinuousClock(),
-            policy: { me.core?.jobPolicy($0) },
-            count: { me.core?.countJob($0) },
-            run: { [links, jobsRoot] request, module, model in
-                guard let claude = await links.claude() else { return .failure(.jobFailed) }
-                return await HeimdallCore.runJob(
-                    request, module: module, model: model, claude: claude, root: jobsRoot,
-                    limits: limits, secrets: links.secrets, log: log)
-            })
+        // continuous clock rather than the app's. A module no router has been made for gets no
+        // policy, which refuses its jobs, and a job that starts counts against today's cap from
+        // then on, the first of a new day starting the count again.
+        let jobs = JobsService(
+            limits: limits, clock: ContinuousClock(), root: jobsRoot, links: links,
+            policy: { id in
+                guard let core = me.core, core.store != nil, let module = core.modules[id] else {
+                    return nil
+                }
+                return core.policy(module)
+            },
+            count: { id in
+                let today = JobsService.today()
+                me.core?.update(id) { record in
+                    if record.jobDay != today {
+                        record.jobDay = today
+                        record.jobsToday = 0
+                    }
+                    record.jobsToday += 1
+                }
+            },
+            log: log)
+        jobsService = jobs
+        lifecycle = [storage, notify, data, jobs]
         // A module's own folder is its author's, and a CLAUDE.md, settings or hooks there would
         // steer a session, so Discuss refuses every module's folder as well as module data.
         desk = HeimdallDesk(
@@ -162,7 +176,7 @@ package final class HeimdallCore {
             recordSession: { me.core?.recordDiscuss($0) },
             open: links.openHeimdall, close: links.closeHeimdall)
         let opening = Task {
-            await HeimdallCore.remove(jobsRoot)
+            await jobs.emptyRoot()
             return await HeimdallStore.open(folder: supportFolder)
         }
         self.opening = opening
@@ -298,37 +312,30 @@ package final class HeimdallCore {
 
     // Removes everything Bifrost keeps for the module: its jobs end, its Discuss request and
     // channel picker go, its Reload and switch approvals are answered No, its record is deleted,
-    // each service forgets it, which deletes its storage, and its job folder is emptied. The job
-    // folder only goes once the module's jobs have ended, as a run empties its folder again at
-    // its end, so nothing can bring it back. A call that needs the storage meanwhile waits for
-    // all of this.
+    // and each service forgets it, which deletes its storage and, once the module's jobs have
+    // ended, empties its job folder, as a run empties its folder again at its end, so nothing can
+    // bring it back. A call that needs the storage meanwhile waits for all of this.
     package func forget(_ id: String) async {
         await startForget(id).value
     }
 
     // The forget, started now: everything in memory goes at once, each service hears the run's
-    // end in this turn, and the services' forgets and the files follow in the task, which ends
-    // once they've gone.
+    // end in this turn, which cancels the module's jobs, and the services' forgets and the files
+    // follow in the task, which ends once they've gone.
     func startForget(_ id: String) -> Task<Void, Never> {
-        jobs.cancel(id)
-        let runs = jobs.runs(of: id)
         for service in lifecycle { service.runEnded(module: id) }
         desk.drop(module: id)
         desk.refuseChanges(of: id)
         modules[id] = nil
         whenOpen { [weak self] store in self?.forgetRecord(id, in: store) }
         let previous = forgetting[id]
-        let (services, root) = (lifecycle, jobsRoot)
+        let services = lifecycle
         let work = Task {
             await previous?.value
             // The newest save holds the forget, whether it ran now or once the store opened.
             _ = await openedStore()
             await lastSave?.value
             for service in services { await service.forget(module: id) }
-            for run in runs { _ = await run.value }
-            if ModuleManifest.isValidID(id) {
-                await Self.remove(root.appending(path: id, directoryHint: .isDirectory))
-            }
         }
         forgetting[id] = work
         Task {
@@ -355,7 +362,7 @@ package final class HeimdallCore {
             auto: kept.grants.has(.jobsAuto, in: manifest),
             model: kept.model ?? kept.suggests?.model ?? .standard,
             cap: kept.dailyCap ?? kept.suggests?.dailyCap ?? limits.dailyCap,
-            usedToday: kept.usedToday(Self.today()))
+            usedToday: kept.usedToday(JobsService.today()))
     }
 
     // A Settings switch. Off takes the permission away at once, ends the module's jobs for
@@ -373,14 +380,13 @@ package final class HeimdallCore {
         guard on else {
             change(id) { $0.grants.set(permission, on: false) }
             switch permission {
-            case .jobs: jobs.cancel(id)
             case .discuss: desk.drop(module: id, only: .discuss)
             case .slackRead:
                 desk.drop(module: id, only: .channels)
                 toReader { await $0.moduleStopped(id) }
                 tell(id, channels(of: id))
             case .openLinks: desk.drop(module: id, only: .link)
-            case .notify, .readSessions, .readUsage, .readServiceStatus, .jobsAuto:
+            case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto:
                 break
             }
             tellRevoked(permission, modules: [id])
@@ -580,11 +586,10 @@ package final class HeimdallCore {
         }
     }
 
-    // Ends every job at once and refuses everything after, as Bifrost quits, and each service
-    // stops too.
+    // Refuses everything after, as Bifrost quits, and each service stops too, which ends every job
+    // at once.
     package func stopAll() {
         stopped = true
-        jobs.stopAll()
         for service in lifecycle { service.stopAll() }
     }
 
@@ -635,13 +640,12 @@ package final class HeimdallCore {
         log(line)
     }
 
-    // A module's run has ended, so its jobs end, running or waiting, the reader drops the
-    // fetches only it was waiting for and lets go of what only it read, and each service hears
-    // so. The hub calls it as each run ends.
+    // A module's run has ended, so each service hears so, which ends its jobs, running or
+    // waiting, and the reader drops the fetches only it was waiting for and lets go of what only
+    // it read. The hub calls it as each run ends.
     func runEnded(_ id: String) {
-        jobs.cancel(id)
-        moduleStopped(id)
         for service in lifecycle { service.runEnded(module: id) }
+        moduleStopped(id)
     }
 
     // The reader's half of a run's end, which runEnded calls.
@@ -890,28 +894,10 @@ package final class HeimdallCore {
             if permission == .jobs { record.suggests = manifest.suggests }
             if permission == .openLinks { record.hosts = manifest.linkHosts }
         }
-        if permission == .jobsAuto { jobs.refresh(id) }
+        if permission == .jobsAuto { jobsService.refresh(id) }
         if permission == .slackRead {
             let chosen = store.record(id).channels
             if chosen.isEmpty { startPicking(now) } else { tell(id, chosen) }
-        }
-    }
-
-    // nil for a module no router has been made for, which refuses its jobs.
-    private func jobPolicy(_ id: String) -> JobPolicy? {
-        guard store != nil, let module = modules[id] else { return nil }
-        return policy(module)
-    }
-
-    // A job started: it counts against today's cap from now on.
-    private func countJob(_ id: String) {
-        let today = Self.today()
-        update(id) { record in
-            if record.jobDay != today {
-                record.jobDay = today
-                record.jobsToday = 0
-            }
-            record.jobsToday += 1
         }
     }
 
@@ -921,39 +907,10 @@ package final class HeimdallCore {
         guard let store else { return }
         lastSave = store.addDiscussSession(shortID)
     }
-
-    // Reads Bifrost's secrets off the main actor, as they can take a moment, then runs the job.
-    // Its log lines go to the Event log, each with the module's id in front.
-    @concurrent
-    private static func runJob(
-        _ request: JobRequest, module: String, model: ModelChoice, claude: ClaudeRunner,
-        root: URL, limits: CallLimits, secrets: @Sendable () -> [String],
-        log: @escaping @Sendable (String) -> Void
-    ) async -> Result<WireValue, CallRefusal> {
-        let run = JobRun(claude: claude, root: root, limits: limits) { log("\(module): \($0)") }
-        return await run.run(request, module: module, model: model, secrets: secrets())
-    }
-
-    // Takes a folder away with whatever it holds. A link in its place goes as a link.
-    @concurrent
-    private static func remove(_ folder: URL) async {
-        let path = folder.path(percentEncoded: false)
-        var info = stat()
-        guard lstat(path, &info) == 0 else { return }
-        try? FileManager.default.removeItem(atPath: path)
-    }
-
-    // Today as yyyy-MM-dd in the Mac's time zone, the day a job counts against.
-    private static func today() -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        let day = calendar.dateComponents([.year, .month, .day], from: Date())
-        return String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
-    }
 }
 
-// Lets the init hand the queue and the desk closures that reach the core, which only exists once
-// they're made.
+// Lets the init hand the services and the desk closures that reach the core, which only exists
+// once they're made.
 @MainActor
 private final class CoreRef {
     weak var core: HeimdallCore?
@@ -1036,9 +993,11 @@ private struct CoreServices: ModuleServices {
         await core.bifrostDataService.serviceStatus(for: calling())
     }
 
+    // A job goes through its generated glue to the core's jobs service, which reads llm-jobs in
+    // the same turn as the job joins the queue.
     @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal> {
-        guard allows(.jobs) else { return .failure(.notAllowed) }
-        return await core.jobs.submit(request, module: id)
+        await JobsCall.job(prompt: request.prompt, input: request.input, json: request.json)
+            .serve(with: core.jobsService, for: calling())
     }
 
     @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal> {

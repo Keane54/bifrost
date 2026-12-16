@@ -12,12 +12,14 @@ import { test } from 'node:test'
 import { loadSpecs } from '../../protocol/src/check.ts'
 import { limits, refusalCodes } from '../src/client/calls.ts'
 import { bifrostDataLimits, bifrostDataRefusalCodes } from '../src/client/generated/bifrost-data.ts'
+import { jobsLimits, jobsRefusalCodes } from '../src/client/generated/jobs.ts'
 import { notifyLimits, notifyRefusalCodes } from '../src/client/generated/notify.ts'
 import { storageLimits, storageRefusalCodes } from '../src/client/generated/storage.ts'
 import {
   bifrostDataCallPermissions,
   bifrostDataRefusalTexts,
 } from '../src/testing/generated/bifrost-data.ts'
+import { jobsCallPermissions, jobsRefusalTexts } from '../src/testing/generated/jobs.ts'
 import { notifyCallPermissions, notifyRefusalTexts } from '../src/testing/generated/notify.ts'
 import { storageCallPermissions, storageRefusalTexts } from '../src/testing/generated/storage.ts'
 import { callPermissions, refusalTexts } from '../src/testing/sample.ts'
@@ -45,6 +47,13 @@ const generated = [
     codes: bifrostDataRefusalCodes,
     texts: bifrostDataRefusalTexts,
     permissions: bifrostDataCallPermissions,
+  },
+  {
+    capability: 'jobs',
+    limits: jobsLimits,
+    codes: jobsRefusalCodes,
+    texts: jobsRefusalTexts,
+    permissions: jobsCallPermissions,
   },
 ]
 

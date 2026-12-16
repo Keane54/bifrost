@@ -230,6 +230,72 @@
         ],
         "limits": {}
       }
+    },
+    "jobs": {
+      "version": 1,
+      "sha256": "54495217449955d8fcce57026873b2ca0bcb1f8920284cf41a0243dc4ad1a53e",
+      "surface": {
+        "calls": {
+          "llm.job": {
+            "permission": "llm-jobs",
+            "args": {
+              "prompt": {
+                "form": {
+                  "clean": "jobPrompt",
+                  "lines": true,
+                  "notBlank": true
+                },
+                "required": true
+              },
+              "input": {
+                "form": {
+                  "clean": "jobInput",
+                  "lines": true,
+                  "notBlank": false
+                },
+                "required": false,
+                "default": ""
+              },
+              "json": {
+                "form": "bool",
+                "required": false,
+                "default": false
+              }
+            },
+            "answer": {
+              "oneOf": [
+                "JobText",
+                "JobJSON"
+              ]
+            }
+          }
+        },
+        "types": {
+          "JobText": {
+            "text": "string"
+          },
+          "JobJSON": {
+            "json": "json"
+          }
+        },
+        "enums": {},
+        "formats": {},
+        "refusals": [
+          "job-cap-reached",
+          "job-cancelled",
+          "job-timed-out",
+          "job-failed",
+          "job-not-json"
+        ],
+        "permissions": [
+          "llm-jobs",
+          "llm-jobs-auto"
+        ],
+        "limits": {
+          "jobPrompt": 8000,
+          "jobInput": 24000
+        }
+      }
     }
   }
 }

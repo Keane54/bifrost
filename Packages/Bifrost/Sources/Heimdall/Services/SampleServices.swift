@@ -18,6 +18,7 @@ package struct SampleServices: ModuleServices {
     private let storage: StorageSamples
     private let notifications: NotifySamples
     private let bifrostData: BifrostDataSamples
+    private let jobs: JobsSamples
     private let on: @MainActor @Sendable () -> Bool
     private let log: @Sendable (String) -> Void
     private let discussWait: DiscussWait
@@ -36,6 +37,7 @@ package struct SampleServices: ModuleServices {
         bifrostData = BifrostDataSamples(
             sessions: data.sessions?.map(\.answer), usage: data.usage,
             serviceStatus: data.serviceStatus)
+        jobs = JobsSamples(text: data.jobText, json: data.jobJSON)
         on = isOn
         self.log = log
         discussWait = DiscussWait(timeline: Timeline(clock), wait: limits.discussCooldown)
@@ -83,12 +85,11 @@ package struct SampleServices: ModuleServices {
         await bifrostData.serviceStatus(for: calling())
     }
 
-    // A job answers at once, with the file's text for a text job and its JSON for a JSON one.
+    // A job goes through its generated glue to its sample, which answers at once with the file's
+    // text for a text job and its JSON for a JSON one.
     @MainActor package func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal> {
-        if request.json {
-            return Self.answer(data.jobJSON).map { .object(["json": $0]) }
-        }
-        return Self.answer(data.jobText).map { .object(["text": .string($0)]) }
+        await JobsCall.job(prompt: request.prompt, input: request.input, json: request.json)
+            .serve(with: jobs, for: calling())
     }
 
     // The router gives Discuss no rate cap, as the desk holds a module to one request at a time,

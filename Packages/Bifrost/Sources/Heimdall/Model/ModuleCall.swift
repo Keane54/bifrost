@@ -87,8 +87,8 @@ package enum ModuleCall: Sendable, Equatable {
 
     private static func call(_ name: Name, args: WireValue, limits: CallLimits) -> ModuleCall? {
         switch name {
-        // Storage's, notify's and the data calls are read by their generated parse, whose only
-        // refusal is bad-input.
+        // Storage's, notify's, the data calls and a job are read by their generated parse, whose
+        // only refusal is bad-input.
         case .storageGet:
             guard case .success(.get(let key)) = StorageCall.parse(.get, args: args, limits: limits)
             else { return nil }
@@ -118,10 +118,11 @@ package enum ModuleCall: Sendable, Equatable {
             else { return nil }
             return .serviceStatusGet
         case .job:
-            guard let fields = objectFields(args, only: ["prompt", "input", "json"]) else {
-                return nil
-            }
-            return jobRequest(fields, limits: limits).map(ModuleCall.job)
+            guard
+                case .success(.job(let prompt, let input, let json)) = JobsCall.parse(
+                    .job, args: args, limits: limits)
+            else { return nil }
+            return .job(JobRequest(prompt: prompt, input: input, json: json))
         case .discuss:
             guard let fields = objectFields(args, only: ["title", "cards"]) else { return nil }
             return DiscussRequest.parse(
@@ -166,40 +167,12 @@ package enum ModuleCall: Sendable, Equatable {
     static func isStorageKey(_ key: String, limits: CallLimits) -> Bool {
         StorageFormats.isKey(key, limits: limits)
     }
-
-    private static func isBlank(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.properties.isWhitespace || scalar.properties.isDefaultIgnorableCodePoint
-    }
-
-    // Job text is the one text that's cleaned rather than refused, as a prompt and its input
-    // often come from pasted text, and nothing Bifrost shows the user reads it. The blank check
-    // and the caps read the cleaned text, and a prompt is blank when it holds nothing but white
-    // space and characters that show nothing, the joiners and variation selectors the clean keeps
-    // among them.
-    private static func jobRequest(_ fields: [String: WireValue], limits: CallLimits)
-        -> JobRequest?
-    {
-        guard case .string(let given)? = fields["prompt"] else { return nil }
-        let prompt = cleanText(given, lines: true)
-        guard !prompt.unicodeScalars.allSatisfy(isBlank), prompt.utf16.count <= limits.jobPrompt
-        else { return nil }
-        var input = ""
-        if let value = fields["input"] {
-            guard case .string(let given) = value else { return nil }
-            input = cleanText(given, lines: true)
-        }
-        guard input.utf16.count <= limits.jobInput else { return nil }
-        var json = false
-        if let value = fields["json"] {
-            guard case .bool(let flag) = value else { return nil }
-            json = flag
-        }
-        return JobRequest(prompt: prompt, input: input, json: json)
-    }
 }
 
-// A module job as the module asked for it, with its text already cleaned. json asks for one JSON
-// value back rather than text.
+// A module job as the module asked for it, with its text already cleaned, which JobsCall.parse
+// does: a job's prompt and input are the one text that's cleaned rather than refused, as they
+// often come from pasted text, and nothing Bifrost shows the user reads them. json asks for one
+// JSON value back rather than text.
 package struct JobRequest: Sendable, Equatable {
     package let prompt: String
     package let input: String

@@ -16,25 +16,33 @@ struct CapabilityFacadesTests {
         #expect(
             CallRefusal(rawValue: "module-off")?.message
                 == "This module has been turned off or removed.")
+        #expect(CallRefusal.moduleOff.rawValue == "module-off")
         #expect(
             CallRefusal(rawValue: "not-allowed")?.message
                 == "This module doesn't have the permission this call needs.")
+        #expect(CallRefusal.notAllowed.rawValue == "not-allowed")
         #expect(CallRefusal(rawValue: "unknown-call")?.message == "Bifrost doesn't know this call.")
+        #expect(CallRefusal.unknownCall.rawValue == "unknown-call")
         #expect(
             CallRefusal(rawValue: "bad-input")?.message
                 == "This call's args aren't in the shape it needs.")
+        #expect(CallRefusal.badInput.rawValue == "bad-input")
         #expect(
             CallRefusal(rawValue: "too-fast")?.message
                 == "This module is making calls too quickly, so wait a moment and try again.")
+        #expect(CallRefusal.tooFast.rawValue == "too-fast")
         #expect(
             CallRefusal(rawValue: "call-failed")?.message
                 == "Bifrost couldn't finish this call, so try again later.")
+        #expect(CallRefusal.callFailed.rawValue == "call-failed")
         #expect(
             CallRefusal(rawValue: "not-available-yet")?.message
                 == "This call isn't available in this version of Bifrost.")
+        #expect(CallRefusal.notAvailableYet.rawValue == "not-available-yet")
         #expect(
             CallRefusal(rawValue: "no-sample-data")?.message
                 == "sample-data.json has no answer for this call.")
+        #expect(CallRefusal.noSampleData.rawValue == "no-sample-data")
     }
 
     @Test func storageMatchesItsSpec() {
@@ -48,6 +56,7 @@ struct CapabilityFacadesTests {
         #expect(
             CallRefusal(rawValue: "storage-full")?.message
                 == "This module's storage can't go over 1 MB.")
+        #expect(CallRefusal.storageFull.rawValue == "storage-full")
         #expect(ModuleCall.permission(forName: "storage.get") == .some(nil))
         #expect(ModuleCall.permission(forName: "storage.set") == .some(nil))
     }
@@ -59,6 +68,7 @@ struct CapabilityFacadesTests {
         #expect(CallLimits.standard.notifyRefill == .seconds(6))
         #expect(ModulePermission(rawValue: "notify")?.tier == .standard)
         #expect(ModulePermission(rawValue: "notify")?.title == "Show notifications")
+        #expect(ModulePermission.notify.rawValue == "notify")
         #expect(ModuleCall.permission(forName: "notify") == .notify)
     }
 
@@ -67,14 +77,60 @@ struct CapabilityFacadesTests {
         #expect(
             ModulePermission(rawValue: "read-sessions")?.title
                 == "See your session list: names, states, folders and branches")
+        #expect(ModulePermission.readSessions.rawValue == "read-sessions")
         #expect(ModulePermission(rawValue: "read-usage")?.tier == .standard)
         #expect(ModulePermission(rawValue: "read-usage")?.title == "See your plan usage")
+        #expect(ModulePermission.readUsage.rawValue == "read-usage")
         #expect(ModulePermission(rawValue: "read-service-status")?.tier == .standard)
         #expect(
             ModulePermission(rawValue: "read-service-status")?.title
                 == "See the service status Bifrost checks")
+        #expect(ModulePermission.readServiceStatus.rawValue == "read-service-status")
         #expect(ModuleCall.permission(forName: "sessions.list") == .readSessions)
         #expect(ModuleCall.permission(forName: "usage.get") == .readUsage)
         #expect(ModuleCall.permission(forName: "serviceStatus.get") == .readServiceStatus)
+    }
+
+    @Test func jobsMatchesItsSpec() {
+        #expect(CallLimits.standard.jobPrompt == 8_000)
+        #expect(CallLimits.standard.jobInput == 24_000)
+        #expect(CallLimits.standard.dailyCap == 50)
+        #expect(CallLimits.standard.dailyCapRange == 1...500)
+        #expect(CallLimits.standard.jobsPerModule == 1)
+        #expect(CallLimits.standard.jobsInAll == 2)
+        #expect(CallLimits.standard.jobWait == .seconds(600))
+        #expect(CallLimits.standard.jobRun == .seconds(120))
+        #expect(CallLimits.standard.jobOutputBytes == 1_048_576)
+        #expect(
+            CallRefusal(rawValue: "job-cap-reached")?.message
+                == "This module has used all its module jobs for today.")
+        #expect(CallRefusal.jobCapReached.rawValue == "job-cap-reached")
+        #expect(
+            CallRefusal(rawValue: "job-cancelled")?.message
+                == "This module job was cancelled before it finished.")
+        #expect(CallRefusal.jobCancelled.rawValue == "job-cancelled")
+        #expect(
+            CallRefusal(rawValue: "job-timed-out")?.message
+                == "This module job took longer than 2 minutes, so Bifrost stopped it.")
+        #expect(CallRefusal.jobTimedOut.rawValue == "job-timed-out")
+        #expect(
+            CallRefusal(rawValue: "job-failed")?.message
+                == "This module job didn't give an answer.")
+        #expect(CallRefusal.jobFailed.rawValue == "job-failed")
+        #expect(
+            CallRefusal(rawValue: "job-not-json")?.message
+                == "This module job's answer wasn't one JSON value.")
+        #expect(CallRefusal.jobNotJSON.rawValue == "job-not-json")
+        #expect(ModulePermission(rawValue: "llm-jobs")?.tier == .standard)
+        #expect(
+            ModulePermission(rawValue: "llm-jobs")?.title
+                == "Send text to an AI model for short jobs. It can't use the web, files or tools.")
+        #expect(ModulePermission.jobs.rawValue == "llm-jobs")
+        #expect(ModulePermission(rawValue: "llm-jobs-auto")?.tier == .standard)
+        #expect(
+            ModulePermission(rawValue: "llm-jobs-auto")?.title
+                == "Run module jobs without waiting for you to press Refresh")
+        #expect(ModulePermission.jobsAuto.rawValue == "llm-jobs-auto")
+        #expect(ModuleCall.permission(forName: "llm.job") == .jobs)
     }
 }

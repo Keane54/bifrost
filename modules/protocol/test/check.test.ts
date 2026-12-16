@@ -281,6 +281,33 @@ const badCases: BadCase[] = [
     path: 'types.Note.swift',
     message: '"NoteCard" is already a type in capabilities/notes.json',
   },
+  {
+    name: 'a permission\'s Swift case another permission has',
+    change: files => {
+      notes(files).permissions['notes-tidy'].swift = 'notesRead'
+    },
+    file: 'capabilities/notes.json',
+    path: 'permissions["notes-tidy"].swift',
+    message: '"notesRead" is already a permission\'s Swift case in capabilities/notes.json',
+  },
+  {
+    name: 'a refusal\'s Swift case core.json has',
+    change: files => {
+      storage(files).refusals['storage-full'].swift = 'moduleOff'
+    },
+    file: 'capabilities/storage.json',
+    path: 'refusals["storage-full"].swift',
+    message: '"moduleOff" is already a refusal\'s Swift case in core.json',
+  },
+  {
+    name: 'a Swift case that isn\'t a case name',
+    change: files => {
+      notes(files).permissions['notes-tidy'].swift = 'NotesTidy'
+    },
+    file: 'capabilities/notes.json',
+    path: 'permissions["notes-tidy"].swift',
+    message: 'isn\'t a name a permission\'s Swift case can have',
+  },
 
   // A reference that doesn't resolve.
   {

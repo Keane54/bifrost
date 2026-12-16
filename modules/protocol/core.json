@@ -1,5 +1,5 @@
 {
-  "capabilities": ["storage", "notify", "bifrost-data"],
+  "capabilities": ["storage", "notify", "bifrost-data", "jobs"],
   "refusalOrder": [
     "module-off",
     "not-allowed",
@@ -8,6 +8,11 @@
     "too-fast",
     "storage-full",
     "call-failed",
+    "job-cap-reached",
+    "job-cancelled",
+    "job-timed-out",
+    "job-failed",
+    "job-not-json",
     "not-available-yet",
     "no-sample-data"
   ],

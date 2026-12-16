@@ -113,4 +113,18 @@ extension HeimdallCoreTests {
             #expect(!rig.links.seen.values.contains(link), "\(name)")
         }
     }
+
+    // A job whose grant goes as it's served is not-allowed, as it always has been, and starts
+    // nothing, so the CLI isn't even looked for and nothing counts against the day's cap.
+    @Test func aJobThatLosesItsGrantAsItsServedIsNotAllowed() async throws {
+        let rig = try ServicesRig()
+        defer { rig.remove() }
+        let demo = rig.module(asks: [.jobs])
+        let router = try await rig.router(for: demo, losing: .jobs)
+        let args = WireValue.object(["prompt": .string("Sum up my notes.")])
+        #expect(await router.answer(name: "llm.job", args: args) == CallRefusal.notAllowed.outcome)
+        #expect(!rig.core.granted(.jobs, to: demo))
+        #expect(!rig.links.seen.values.contains("claude"))
+        #expect(rig.core.record(demo.id).jobsToday == 0)
+    }
 }

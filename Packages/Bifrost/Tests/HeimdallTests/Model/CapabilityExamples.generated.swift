@@ -25,7 +25,7 @@ struct CapabilityExample: Sendable {
 
 // Every example of every spec core.json lists, in its order.
 enum CapabilityExamples {
-    static let all: [CapabilityExample] = storage + notify + bifrostData
+    static let all: [CapabilityExample] = storage + notify + bifrostData + jobs
 
     private static let storage: [CapabilityExample] = [
         CapabilityExample(
@@ -671,6 +671,153 @@ enum CapabilityExamples {
                                 ]),
                             ]),
                         ]),
+                    ]),
+                ]),
+            ]),
+            grants: [],
+            outcome: .refused("not-allowed")),
+    ]
+
+    private static let jobs: [CapabilityExample] = [
+        CapabilityExample(
+            capability: "jobs", name: "aTextJobGivesItsText", call: "llm.job",
+            args: .object(["prompt": .string("Sum up my notes.")]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "llm.job": .object([
+                        "text": .string("Three notes need a reply."),
+                        "json": .object(["count": .number(3)]),
+                    ]),
+                ]),
+            ]),
+            grants: [.jobs, .jobsAuto],
+            outcome: .answer(.object(["text": .string("Three notes need a reply.")]))),
+        CapabilityExample(
+            capability: "jobs", name: "aJSONJobGivesItsValue", call: "llm.job",
+            args: .object([
+                "prompt": .string("Count my notes."),
+                "input": .string("a\nb\nc"),
+                "json": .bool(true),
+            ]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "llm.job": .object([
+                        "text": .string("Three notes need a reply."),
+                        "json": .object(["count": .number(3)]),
+                    ]),
+                ]),
+            ]),
+            grants: [.jobs, .jobsAuto],
+            outcome: .answer(.object(["json": .object(["count": .number(3)])]))),
+        CapabilityExample(
+            capability: "jobs", name: "aJSONJobWithOnlyATextSampleHasNoSampleData", call: "llm.job",
+            args: .object(["prompt": .string("Count my notes."), "json": .bool(true)]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object(["llm.job": .object(["text": .string("Done.")])]),
+            ]),
+            grants: [.jobs, .jobsAuto],
+            outcome: .refused("no-sample-data")),
+        CapabilityExample(
+            capability: "jobs", name: "aPromptOfOnlyAZeroWidthJoinerIsBadInput", call: "llm.job",
+            args: .object(["prompt": .string("\u{200D}")]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "llm.job": .object([
+                        "text": .string("Three notes need a reply."),
+                        "json": .object(["count": .number(3)]),
+                    ]),
+                ]),
+            ]),
+            grants: [.jobs, .jobsAuto],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "jobs", name: "aPromptThatsCleanedAndThenFitsIsTaken", call: "llm.job",
+            args: .object(["prompt": .string(String(repeating: "aaaaaaaa\u{200B}", count: 1_000))]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "llm.job": .object([
+                        "text": .string("Three notes need a reply."),
+                        "json": .object(["count": .number(3)]),
+                    ]),
+                ]),
+            ]),
+            grants: [.jobs, .jobsAuto],
+            outcome: .answer(.object(["text": .string("Three notes need a reply.")]))),
+        CapabilityExample(
+            capability: "jobs", name: "aPromptOfEightThousandAndOneUnitsIsBadInput", call:
+                "llm.job",
+            args: .object(["prompt": .string(String(repeating: "a", count: 8_001))]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "llm.job": .object([
+                        "text": .string("Three notes need a reply."),
+                        "json": .object(["count": .number(3)]),
+                    ]),
+                ]),
+            ]),
+            grants: [.jobs, .jobsAuto],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "jobs", name: "anInputOfTwentyFourThousandAndOneUnitsIsBadInput", call:
+                "llm.job",
+            args: .object([
+                "prompt": .string("Sum it up."),
+                "input": .string(String(repeating: "b", count: 24_001)),
+            ]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "llm.job": .object([
+                        "text": .string("Three notes need a reply."),
+                        "json": .object(["count": .number(3)]),
+                    ]),
+                ]),
+            ]),
+            grants: [.jobs, .jobsAuto],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "jobs", name: "aNullInputIsBadInput", call: "llm.job",
+            args: .object(["prompt": .string("Sum it up."), "input": .null]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "llm.job": .object([
+                        "text": .string("Three notes need a reply."),
+                        "json": .object(["count": .number(3)]),
+                    ]),
+                ]),
+            ]),
+            grants: [.jobs, .jobsAuto],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "jobs", name: "aJSONFlagThatIsntABoolIsBadInput", call: "llm.job",
+            args: .object(["prompt": .string("Sum it up."), "json": .string("yes")]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "llm.job": .object([
+                        "text": .string("Three notes need a reply."),
+                        "json": .object(["count": .number(3)]),
+                    ]),
+                ]),
+            ]),
+            grants: [.jobs, .jobsAuto],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "jobs", name: "withoutTheGrantItsNotAllowed", call: "llm.job",
+            args: .object(["prompt": .string("Sum up my notes.")]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "llm.job": .object([
+                        "text": .string("Three notes need a reply."),
+                        "json": .object(["count": .number(3)]),
                     ]),
                 ]),
             ]),

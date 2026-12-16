@@ -3,6 +3,8 @@
 // the host or Bifrost turns it down. Bifrost checks every call and every cap again whatever the
 // module sends, so nothing here adds a power or relies on a check of its own.
 import { bifrostDataCalls } from './generated/bifrost-data.ts'
+import { jobsCalls } from './generated/jobs.ts'
+import type { JobAnswer } from './generated/jobs.ts'
 import { notifyCalls } from './generated/notify.ts'
 import { storageCalls } from './generated/storage.ts'
 
@@ -16,6 +18,8 @@ export type {
   Usage,
   UsageWindow,
 } from './generated/bifrost-data.ts'
+// A job's answer, which jobs.json describes.
+export type { JobAnswer } from './generated/jobs.ts'
 
 // Any value a call can carry, as JSON.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -98,7 +102,6 @@ export interface JobRequest {
   readonly input?: string
   readonly json?: boolean
 }
-export type JobAnswer = { readonly text: string } | { readonly json: Json }
 
 // A card the user can copy from when Bifrost shows a Discuss request. It never goes with their
 // prompt.
@@ -174,13 +177,14 @@ async function call<T>(name: string, given: Record<string, Json | undefined> = {
 const done = () => undefined
 
 const bifrostData = bifrostDataCalls(call)
+const jobs = jobsCalls(call)
 
+// The generated call, with overloads that say which answer a text job and a JSON job get.
 function job(request: JobRequest & { readonly json: true }): Promise<{ readonly json: Json }>
 function job(request: JobRequest & { readonly json?: false }): Promise<{ readonly text: string }>
 function job(request: JobRequest): Promise<JobAnswer>
 function job(request: JobRequest): Promise<JobAnswer> {
-  const { prompt, input, json } = request
-  return call('llm.job', { prompt, input, json })
+  return jobs.job(request)
 }
 
 // Every call a module can make. Storage needs no permission; each of the others needs the one the

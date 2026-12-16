@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { parseClient } from './model.ts'
+import { camel, parseClient } from './model.ts'
 import { parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
 import { primitives } from './spec.ts'
@@ -277,7 +277,7 @@ const specKeys = [
   'capability', 'version', 'doc', 'permissions', 'formats', 'enums', 'limits', 'buckets',
   'refusals', 'types', 'calls', 'samples', 'examples',
 ]
-const permissionKeys = ['tier', 'approved', 'title', 'target']
+const permissionKeys = ['tier', 'approved', 'title', 'target', 'swift']
 const targetKeys = ['kind', 'format', 'most', 'chosenBy', 'refusal']
 const callKeys = [
   'client', 'args', 'answer', 'doc', 'sample', 'bucket', 'permission', 'filterAnswer', 'fit',
@@ -557,14 +557,32 @@ function checkRefusals(scope: Scope, value: unknown, define: Define): Set<string
     const path = ['refusals', code]
     refusals.add(code)
     define(check, 'refusal', 'refusal', code, path)
-    const keys = withSince(scope, ['approved', 'message'])
+    const keys = withSince(scope, ['approved', 'message', 'swift'])
     const refusal = check.object(path, raw, 'a refusal', keys, ['approved', 'message'])
     if (refusal === undefined) continue
+    swiftCase(check, path, code, refusal, 'refusalCase', 'refusal\'s Swift case', define)
     check.date([...path, 'approved'], refusal.approved)
     check.string([...path, 'message'], refusal.message)
     since(scope, [...path, 'since'], refusal.since)
   }
   return refusals
+}
+
+// The Swift case a permission or refusal gets is its id in camel case, unless it gives a "swift"
+// name, as llm-jobs does to keep today's jobs. Two can't share one, as ModulePermission and
+// CallRefusal each have only one case of a name.
+function swiftCase(
+  check: FileCheck,
+  path: Path,
+  id: string,
+  raw: Obj,
+  space: string,
+  what: string,
+  define: Define,
+): void {
+  if (!has(raw, 'swift')) return define(check, space, what, camel(id), path)
+  const name = check.name([...path, 'swift'], raw.swift, names.lower, what)
+  if (name !== undefined) define(check, space, what, name, [...path, 'swift'])
 }
 
 function checkBuckets(scope: Scope, value: unknown, define: Define): void {
@@ -638,6 +656,7 @@ function checkSpec(
     const permission = check.object(path, raw, 'a permission', permissionKeys, required)
     if (permission === undefined) continue
     scope.permissions.set(id, permission)
+    swiftCase(check, path, id, permission, 'permissionCase', 'permission\'s Swift case', define)
     if (permission.tier !== 'standard' && permission.tier !== 'permissive') {
       check.fail([...path, 'tier'], 'needs to be "standard" or "permissive"')
     }
@@ -1377,8 +1396,13 @@ function textProblem(check: FileCheck, path: Path, text: string, lines: boolean,
 
 // Each name is defined once across core.json and the specs: a format, enum or type (one set of
 // names, as a bare string can be any of them), a limit, a refusal, a permission, a call or a
-// bucket. A type's Swift name can't be another type's or enum's name, or another Swift name.
+// bucket. A type's Swift name can't be another type's or enum's name, or another Swift name, and
+// a permission's or refusal's "swift" case can't be another's case. Two cases that are both their
+// ids in camel case only meet when the ids do, which is reported already.
 function checkDefinitions(definitions: Definition[], problems: Problem[]): void {
+  const isCase = (definition: Definition) =>
+    definition.space === 'permissionCase' || definition.space === 'refusalCase'
+  const isNamed = (definition: Definition) => definition.path.at(-1) === 'swift'
   const first = new Map<string, Definition>()
   const forms = new Map<string, Definition>()
   for (const definition of definitions) {
@@ -1399,6 +1423,7 @@ function checkDefinitions(definitions: Definition[], problems: Problem[]): void 
       first.set(key, definition)
       continue
     }
+    if (isCase(definition) && !isNamed(definition) && !isNamed(earlier)) continue
     const article = /^[aeiou]/i.test(earlier.what) ? 'an' : 'a'
     new FileCheck(definition.file, problems).fail(
       definition.path,

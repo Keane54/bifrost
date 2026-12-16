@@ -129,11 +129,13 @@ export interface SecondsLimit extends LimitOptions {
 export type Bucket = { burst: string; perSecond: string } | { burst: string; refillEvery: string }
 
 // A code a call can be refused with, the message the author reads and the day the user approved
-// it.
+// it. swift names its Swift case where that isn't the code in camel case, as job-not-json's
+// jobNotJSON, and a permission's swift does the same.
 export interface Refusal {
   approved: string
   message: string
   since?: number
+  swift?: string
 }
 
 export interface Permission {
@@ -141,6 +143,7 @@ export interface Permission {
   approved: string
   title: string
   target?: Target
+  swift?: string
 }
 
 // What a permission is limited to: the channels the user picks, or the hosts the manifest names,

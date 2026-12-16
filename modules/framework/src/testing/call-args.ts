@@ -4,9 +4,11 @@
 // any other shape, a key it doesn't know included, are bad-input.
 import { limits } from '../client/calls.ts'
 import type { DiscussCard, Json } from '../client/calls.ts'
-import { cleanText, isHidden } from '../text.ts'
+import { isHidden } from '../text.ts'
 import { parseBifrostDataCall } from './generated/bifrost-data.ts'
 import type { BifrostDataParsedCall } from './generated/bifrost-data.ts'
+import { parseJobsCall } from './generated/jobs.ts'
+import type { JobsParsedCall } from './generated/jobs.ts'
 import { parseNotifyCall } from './generated/notify.ts'
 import type { NotifyParsedCall } from './generated/notify.ts'
 import { parseStorageCall, storageFormats } from './generated/storage.ts'
@@ -20,12 +22,7 @@ export type ParsedCall =
   | StorageParsedCall
   | NotifyParsedCall
   | BifrostDataParsedCall
-  | {
-      readonly name: 'llm.job'
-      readonly prompt: string
-      readonly input: string
-      readonly json: boolean
-    }
+  | JobsParsedCall
   | { readonly name: 'discuss.request'; readonly title: string; readonly cards: DiscussCard[] }
   | { readonly name: 'slack.channels' }
   | { readonly name: 'slack.history'; readonly channel: string; readonly limit: number }
@@ -51,9 +48,11 @@ export function channelOf(call: ParsedCall): string | null {
 
 export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call' | 'bad-input' {
   switch (name) {
-    // Storage's, notify's and the data calls are read by their generated parse (StorageCall.parse,
-    // NotifyCall.parse and BifrostDataCall.parse), which takes a null that's there as a value, so
-    // notify's null body is bad-input as in Bifrost.
+    // Storage's, notify's, the data calls and a job are read by their generated parse
+    // (StorageCall.parse, NotifyCall.parse, BifrostDataCall.parse and JobsCall.parse), which takes
+    // a null that's there as a value, so notify's null body is bad-input as in Bifrost. A job's
+    // prompt and input are the one text that's cleaned rather than turned down, and the caps and
+    // the blank check read the cleaned text.
     case 'storage.get':
     case 'storage.set':
       return parseStorageCall(name, args)
@@ -64,7 +63,7 @@ export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call'
     case 'serviceStatus.get':
       return parseBifrostDataCall(name, args)
     case 'llm.job':
-      return jobRequest(objectFields(args, ['prompt', 'input', 'json'])) ?? 'bad-input'
+      return parseJobsCall(name, args)
     case 'discuss.request': {
       const fields = objectFields(args, ['title', 'cards'])
       const title = callText(fields?.title, 1, limits.discussTitle)
@@ -163,24 +162,4 @@ function objectFields(value: unknown, keys: readonly string[]): Record<string, J
 // format says.
 export function storageKey(value: unknown): string | null {
   return storageFormats.isKey(value) ? value : null
-}
-
-// A job's prompt and input are the one text that's cleaned rather than turned down, and the caps
-// and the blank check read the cleaned text. A prompt is blank when it holds nothing but white
-// space and characters that show nothing.
-function jobRequest(fields: Record<string, Json> | null): ParsedCall | null {
-  if (fields === null || typeof fields.prompt !== 'string') return null
-  const prompt = cleanText(fields.prompt, true)
-  if (isBlank(prompt) || prompt.length > limits.jobPrompt) return null
-  if (fields.input !== undefined && typeof fields.input !== 'string') return null
-  const input = cleanText(fields.input ?? '', true)
-  if (input.length > limits.jobInput) return null
-  if (fields.json !== undefined && typeof fields.json !== 'boolean') return null
-  return { name: 'llm.job', prompt, input, json: fields.json ?? false }
-}
-
-const blank = /^[\p{White_Space}\p{Default_Ignorable_Code_Point}]*$/u
-
-function isBlank(text: string): boolean {
-  return blank.test(text)
 }
