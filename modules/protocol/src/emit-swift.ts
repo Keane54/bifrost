@@ -213,7 +213,8 @@ function limitLines(specs: Specs): string[] {
     if (place > 0) lines.push('')
     lines.push(`    // From ${group.source}.`)
     for (const [name, limit] of group.limits) {
-      lines.push(`    package var ${name}: ${limitType(limit)}`)
+      lines.push(...comment(limit.doc ?? [], '    '),
+        `    package var ${name}: ${limitType(limit)}`)
     }
   })
   const values = groups.flatMap(group => group.limits).map(([name, limit], place, all) =>
@@ -1099,8 +1100,7 @@ class CapabilitySwift {
         ...comment([`Sample mode's side of ${spec.capability}.json, which has no calls to ` +
           'answer.'], ''),
         `@MainActor package final class ${this.name}Samples: ${this.name}Calls {`,
-        '    // Nonisolated, so a sample run\'s services, which aren\'t on the main actor, can ' +
-          'make it.',
+        '    // Nonisolated, as it keeps nothing, so it can be made off the main actor too.',
         '    package nonisolated init() {}',
         '}',
       ].join('\n')
@@ -1124,8 +1124,8 @@ class CapabilitySwift {
         `    private let ${call.client.name}Answer: ${this.type(call.answer, call)}?`),
       '',
     ]
-    lines.push('    // Nonisolated, so a sample run\'s services, which aren\'t on the main ' +
-      'actor, can make it.')
+    lines.push('    // Nonisolated, as it only keeps what it\'s handed, so it can be made off ' +
+      'the main actor too.')
     const signature = `package nonisolated init(${params.join(', ')}) {`
     if (4 + signature.length <= 100) lines.push(`    ${signature}`)
     else lines.push('    package nonisolated init(', ...packed(params, '        '), '    ) {')

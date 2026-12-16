@@ -226,8 +226,9 @@ test('noSpecsListedWritesNothing', () => {
 
 // A spec with no calls, as links.json is, gets no call enum, as Swift won't give an enum with no
 // cases a raw type, and a protocol with no requirements and a samples class that answers nothing,
-// so its service still sits among the others. Its testing file reads every name as unknown, and
-// a permission's target is there by the permission's name for the build to read.
+// so its service still sits among the others. Its testing file has no parse, permissions or
+// texts, as nothing could read them, only a permission's target, by the permission's name, for
+// the build to read.
 test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
   const core = loadSpecs(good).core
   const pins: Spec = {
@@ -249,8 +250,7 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
   assert.match(swift, /\n@MainActor package final class PinsSamples: PinsCalls \{\n/)
   assert.match(swift, /\n {4}package nonisolated init\(\) \{\}\n\}\n$/)
   const testing = made.get('modules/framework/src/testing/generated/pins.ts') ?? ''
-  assert.match(testing, /\nexport type PinsParsedCall = never\n/)
-  assert.match(testing, /switch \(name\) \{\n {4}default:\n {6}return 'unknown-call'\n {2}\}/)
+  assert.doesNotMatch(testing, /PinsParsedCall|parsePinsCall|pinsCallPermissions|RefusalTexts/)
   const target = [
     '// What open-pins is limited to: the hosts the manifest names, 3 at most.',
     'export const openPinsTarget = Object.freeze({',

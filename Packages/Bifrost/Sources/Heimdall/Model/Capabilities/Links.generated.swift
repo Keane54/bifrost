@@ -10,6 +10,6 @@ import BifrostModuleHostCore
 
 // Sample mode's side of links.json, which has no calls to answer.
 @MainActor package final class LinksSamples: LinksCalls {
-    // Nonisolated, so a sample run's services, which aren't on the main actor, can make it.
+    // Nonisolated, as it keeps nothing, so it can be made off the main actor too.
     package nonisolated init() {}
 }

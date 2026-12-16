@@ -21,7 +21,7 @@
     "noteRefill": { "seconds": 6 },
     "noteList": { "range": [1, 50], "client": true, "since": 2 },
     "noteListDefault": { "value": 30, "client": true, "since": 2 },
-    "noteRows": { "value": 200 },
+    "noteRows": { "value": 200, "doc": ["The most rows notes.list gives."] },
     "noteViews": { "range": [0, 1000000] }
   },
   "buckets": { "noteWrites": { "burst": "noteBurst", "refillEvery": "noteRefill" } },

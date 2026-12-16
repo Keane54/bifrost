@@ -52,6 +52,8 @@ package struct CallLimits: Sendable, Equatable {
     package var dailyCapInAll: Int
     package var dailyCapInAllRange: ClosedRange<Int>
     package var jobsPerModule: Int
+    // The places for running jobs at once in all, not heimdall.json's jobsInAll, which is the day's
+    // count.
     package var jobsInAll: Int
     package var jobWait: Duration
     package var jobRun: Duration

@@ -143,9 +143,9 @@ extension ModuleHub {
     // that text to the module is what a field is for (user decision, 2026-12-01). A run in sample
     // mode gets a router of its own, with the sample policy and the samples over the sample file
     // and a fresh storage in memory, and the core never makes one for it, so none of its calls
-    // can reach a real service. The runtime
-    // gets the open panels before it runs, so the module hears them straight after its code, in
-    // sample mode as well, and panelOpened and panelClosed tell it of each change from then on.
+    // can reach a real service. The runtime gets the open panels before it runs, so the module
+    // hears them straight after its code, in sample mode as well, and panelOpened and
+    // panelClosed tell it of each change from then on.
     private func makeRuntime(
         _ session: ModuleSession, ticket: Int, module: ModuleEntry, code: ModuleCode,
         sample: SampleData?, hostPath: String

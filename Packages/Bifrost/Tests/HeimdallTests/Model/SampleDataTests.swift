@@ -105,6 +105,9 @@ struct SampleDataTests {
                 "sample-data.json has a key Bifrost doesn't know: colour"
             ),
             (calls(#""session.list":[]"#), .unknownKey("calls.session.list"), ""),
+            // notify and discuss.request are answered in sample mode, but never from the file.
+            (calls(#""notify":{}"#), .unknownKey("calls.notify"), ""),
+            (calls(#""discuss.request":{}"#), .unknownKey("calls.discuss.request"), ""),
             (calls(#""séssions":[]"#), .unknownKey("calls.s?ssions"), ""),
             (
                 #"{"version":1,"":1}"#, .unknownKey("\"\""),

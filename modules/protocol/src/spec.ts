@@ -102,12 +102,14 @@ export type Arg = string | (ObjectForm & ArgOptions)
 export type Field = string | (ObjectForm & { since?: number })
 
 // A limit keeps its CallLimits name. client puts it in the framework's limits, unit says the docs
-// show it as a size, and since is the version that added it.
+// show it as a size, since is the version that added it, and doc goes above it in CallLimits for a
+// limit whose name doesn't say enough.
 export type Limit = ValueLimit | RangeLimit | SecondsLimit
 
 interface LimitOptions {
   client?: boolean
   since?: number
+  doc?: string[]
 }
 
 export interface ValueLimit extends LimitOptions {

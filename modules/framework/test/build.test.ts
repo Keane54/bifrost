@@ -295,6 +295,9 @@ test('sampleDataWithAnUnknownKeyIsRefused', async t => {
     [json({ version: 1, extra: 1 }), 'unknownKey', 'extra'],
     [json({ version: 1, Calls: {}, extra: 1 }), 'unknownKey', 'Calls'],
     [json({ version: 1, calls: { 'storage.get': 1 } }), 'unknownKey', 'calls.storage.get'],
+    // notify and discuss.request are answered in sample mode, but never from the file.
+    [json({ version: 1, calls: { notify: {} } }), 'unknownKey', 'calls.notify'],
+    [json({ version: 1, calls: { 'discuss.request': {} } }), 'unknownKey', 'calls.discuss.request'],
     [json({ version: 1, calls: { 'caf\u{E9}': 1 } }), 'unknownKey', 'calls.caf?'],
     [json({ version: 2, extra: 1 }), 'badAnswer', 'version'],
     [json({ calls: {} }), 'badAnswer', 'version'],

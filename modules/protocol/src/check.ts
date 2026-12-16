@@ -527,10 +527,12 @@ function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, 
       continue
     }
     const kind = kinds[0]
-    const options = withSince(scope, kind === 'seconds' ? ['client'] : ['client', 'unit'])
+    const options = withSince(scope, kind === 'seconds' ? ['client', 'doc'] :
+      ['client', 'unit', 'doc'])
     const limit = check.object(path, raw, `a ${kind} limit`, [kind, ...options])
     if (limit === undefined) continue
     check.boolean([...path, 'client'], limit.client)
+    if (has(limit, 'doc')) check.doc([...path, 'doc'], limit.doc)
     if (has(limit, 'unit') && limit.unit !== 'bytes') {
       check.fail([...path, 'unit'], 'can only be "bytes"')
     }

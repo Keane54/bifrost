@@ -171,7 +171,6 @@ export function tsClient(model: CapabilityModel): string {
       ...client.map(([name, limit]) => `  ${name}: ${clientLimit(limit)},`), '})')
   }
 
-
   if (calls.length > 0) {
     if (needsDone) lines.push('', 'const done = (): void => undefined')
     lines.push(
@@ -432,11 +431,11 @@ class TestingTS {
     const body: string[] = []
     const parsed = `${pascal}ParsedCall`
 
-    body.push(...comment([`A call of ${spec.capability}.json as Bifrost reads it (parse in ` +
-      `${pascal}.generated.swift).`], ''))
-    if (calls.length === 0) {
-      body.push(`export type ${parsed} = never`)
-    } else {
+    // A spec with no calls, such as links.json, gets no parse, permissions or call type, as nothing
+    // could read them, and a spec with no refusals of its own gets no texts.
+    if (calls.length > 0) {
+      body.push(...comment([`A call of ${spec.capability}.json as Bifrost reads it (parse in ` +
+        `${pascal}.generated.swift).`], ''))
       body.push(`export type ${parsed} =`)
       for (const call of calls) {
         const fields = [`readonly name: ${tsString(call.wire)}`, ...call.args.map(arg =>
@@ -458,11 +457,9 @@ class TestingTS {
       body.push('})')
     }
 
-    body.push('', ...comment(['The permission each call needs, or null for one that needs ' +
-      'none.'], ''))
-    if (calls.length === 0) {
-      body.push(`export const ${camel}CallPermissions = Object.freeze({})`)
-    } else {
+    if (calls.length > 0) {
+      body.push('', ...comment(['The permission each call needs, or null for one that needs ' +
+        'none.'], ''))
       body.push(`export const ${camel}CallPermissions = Object.freeze({`,
         ...calls.map(call => `  ${tsString(call.wire)}: ` +
           `${call.permission === null ? 'null' : tsString(call.permission)},`),
@@ -477,12 +474,10 @@ class TestingTS {
       }
     }
 
-    body.push('', ...comment([`The texts ${spec.capability}.json's own refusals give ` +
-      '(CallRefusal.message).'], ''))
     const refusals = this.model.refusals
-    if (refusals.length === 0) {
-      body.push(`export const ${camel}RefusalTexts = Object.freeze({})`)
-    } else {
+    if (refusals.length > 0) {
+      body.push('', ...comment([`The texts ${spec.capability}.json's own refusals give ` +
+        '(CallRefusal.message).'], ''))
       body.push(`export const ${camel}RefusalTexts = Object.freeze({`)
       for (const code of refusals) {
         body.push(...fit(`${tsString(code)}: ${tsString(spec.refusals[code].message)},`, '  ',
@@ -491,7 +486,7 @@ class TestingTS {
       body.push('})')
     }
 
-    body.push('', ...this.parse(parsed))
+    if (calls.length > 0) body.push('', ...this.parse(parsed))
     const check = this.sampleCheck()
     if (check.length > 0) body.push('', ...check)
     const answers = this.sampleAnswers(parsed)
@@ -514,7 +509,7 @@ class TestingTS {
     if (this.uses.helpers.has('BifrostCallError')) {
       imports.push('import { BifrostCallError } from \'../../client/calls.ts\'')
     }
-    imports.push('import type { Json } from \'../../client/calls.ts\'')
+    if (calls.length > 0) imports.push('import type { Json } from \'../../client/calls.ts\'')
     const types = [...this.uses.types].sort()
     if (types.length > 0) {
       imports.push(...fit(`import type { ${types.join(', ')} } from ` +
@@ -526,6 +521,7 @@ class TestingTS {
     if (this.uses.helpers.has('withoutHidden')) {
       imports.push('import { isHidden } from \'../../text.ts\'')
     }
+    while (body[0] === '') body.shift()
     const lines = [...header(`capabilities/${spec.capability}.json`), ...imports, '', ...body]
     return `${lines.join('\n')}\n`
   }

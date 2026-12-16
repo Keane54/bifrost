@@ -337,7 +337,7 @@ package enum BifrostDataSampleData {
     private let usageAnswer: UsageSummary??
     private let serviceStatusAnswer: [ServiceSummary]?
 
-    // Nonisolated, so a sample run's services, which aren't on the main actor, can make it.
+    // Nonisolated, as it only keeps what it's handed, so it can be made off the main actor too.
     package nonisolated init(
         sessions: [Session]?, usage: UsageSummary??, serviceStatus: [ServiceSummary]?
     ) {

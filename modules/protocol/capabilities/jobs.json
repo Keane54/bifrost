@@ -19,7 +19,8 @@
     "dailyCapInAll": { "value": 200, "since": 2 },
     "dailyCapInAllRange": { "range": [1, 1000], "since": 2 },
     "jobsPerModule": { "value": 1 },
-    "jobsInAll": { "value": 2 },
+    "jobsInAll": { "value": 2, "doc": ["The places for running jobs at once in all, not",
+      "heimdall.json's jobsInAll, which is the day's count."] },
     "jobWait": { "seconds": 600 },
     "jobRun": { "seconds": 120 },
     "jobOutputBytes": { "value": 1048576, "unit": "bytes" }

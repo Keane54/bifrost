@@ -301,6 +301,11 @@ struct HeimdallRouterTests {
     // channel chosen and Slack not connected, unless the row needs a check before it to pass. So
     // each refusal can only come from its own check, and the services see exactly the checks
     // before it, in order. The last row passes them all and goes through the filter.
+    //
+    // One pair isn't told apart: the chosen target before the call's own bucket. A call's target
+    // and bucket come from its spec through the generated ModuleCall, not from this fake, and no
+    // spec gives a call both (Slack's reads have a target, storage.set and notify a bucket), so no
+    // call can fail both here. A spec that gives one both needs a row here for that order.
     @Test func theRouterKeepsItsCheckOrder() async {
         struct Row {
             let name: String

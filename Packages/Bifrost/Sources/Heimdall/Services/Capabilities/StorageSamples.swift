@@ -7,8 +7,8 @@ import Foundation
 package final class StorageSamples: StorageCalls {
     private let storage: SampleStorage
 
-    // Nonisolated, so a sample run's services, which aren't made on the main actor, can make it
-    // from the storage it's handed.
+    // Nonisolated, as it only keeps the storage it's handed, so it can be made off the main actor
+    // too.
     package nonisolated init(_ storage: SampleStorage) {
         self.storage = storage
     }

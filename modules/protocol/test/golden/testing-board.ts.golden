@@ -16,9 +16,6 @@ export const boardCallPermissions = Object.freeze({
   'board.size': 'board-read',
 })
 
-// The texts board.json's own refusals give (CallRefusal.message).
-export const boardRefusalTexts = Object.freeze({})
-
 // Reads a call of board.json as Bifrost does: unknown-call for a name it doesn't know, matched
 // exactly, and bad-input for args of any other shape. A null that's there is a value, never an arg
 // left out.

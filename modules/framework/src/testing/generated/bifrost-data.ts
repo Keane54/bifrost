@@ -23,9 +23,6 @@ export const bifrostDataCallPermissions = Object.freeze({
   'serviceStatus.get': 'read-service-status',
 })
 
-// The texts bifrost-data.json's own refusals give (CallRefusal.message).
-export const bifrostDataRefusalTexts = Object.freeze({})
-
 // Reads a call of bifrost-data.json as Bifrost does: unknown-call for a name it doesn't know,
 // matched exactly, and bad-input for args of any other shape. A null that's there is a value, never
 // an arg left out.

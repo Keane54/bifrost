@@ -86,7 +86,7 @@ is the smallest that still has a bit of everything.
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
 | `enums` | Named lists of strings, such as a session's states |
-| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n}`, with `"client": true` to put it in the framework's `limits` and `"unit": "bytes"` where the docs show it as a size |
+| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n}`, with `"client": true` to put it in the framework's `limits`, `"unit": "bytes"` where the docs show it as a size, and a `doc` that goes above it in `CallLimits` when its name doesn't say enough |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
 | `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
 | `types` | The objects its answers are made of, each a map of field names to values |
@@ -197,13 +197,18 @@ of the generator writes the parse, the protocol method the service has to implem
 types, the client function, the harness's parse and checks, the examples, the docs' Calls table
 and the lock, and the compiler won't build until both the service and the sample answer the call.
 
-Heimdall needs nothing else: the router reads every call through the generated `ModuleCall`, asks
-the run's `CallPolicy` about it and hands it to the capability's service in `CapabilityServices`,
-so it knows no call by name, and the compiler asks for the new method on the capability's fake in
-the router test too. On the framework's side `parseCall`, `callPermissions`, `refusalTexts`,
-`refusalCodes` and `limits` come from the generated index files, so the call only needs its place
-in `sampleAnswers` in `testing/sample.ts`, and in `bifrost` in `client/calls.ts` where that
-capability's calls are listed one by one.
+Heimdall needs nothing else for a call with no target, or with a Slack channel as its target: the
+router reads every call through the generated `ModuleCall`, asks the run's `CallPolicy` about it
+and hands it to the capability's service in `CapabilityServices`, so it knows no call by name, and
+the compiler asks for the new method on the capability's fake in the router test too. A target of
+any other permission is refused until Bifrost knows where the targets the user chose for it live,
+as `hasTarget` in `HeimdallCore.swift` and `CallPolicy.sample` answer false for every permission
+but slack-read, so both need telling. On the framework's side `parseCall`, `callPermissions`,
+`refusalTexts`, `refusalCodes` and `limits` come from the generated index files, so the call only
+needs its place in `sampleAnswers` in `testing/sample.ts`, and in `bifrost` in `client/calls.ts`
+where that capability's calls are listed one by one. The harness checks a call's target with
+`channelOf` in `testing/call-args.ts`, which is written by hand, so a new call that reads a channel,
+or names any other target, needs it there too.
 
 A brand new capability needs a spec, its place in `core.json`'s list (and any new refusal code in
 `refusalOrder`), a service that the core makes and adds to its lifecycle, and a sample, generated

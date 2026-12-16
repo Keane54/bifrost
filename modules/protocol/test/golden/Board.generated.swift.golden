@@ -147,7 +147,7 @@ package enum BoardSampleData {
     private let cardsAnswer: [BoardCard]?
     private let sizeAnswer: Int??
 
-    // Nonisolated, so a sample run's services, which aren't on the main actor, can make it.
+    // Nonisolated, as it only keeps what it's handed, so it can be made off the main actor too.
     package nonisolated init(cards: [BoardCard]?, size: Int??) {
         cardsAnswer = cards
         sizeAnswer = size

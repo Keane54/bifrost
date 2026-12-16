@@ -49,6 +49,7 @@ package struct CallLimits: Sendable, Equatable {
     package var noteRefill: Duration
     package var noteList: ClosedRange<Int>
     package var noteListDefault: Int
+    // The most rows notes.list gives.
     package var noteRows: Int
     package var noteViews: ClosedRange<Int>
 
