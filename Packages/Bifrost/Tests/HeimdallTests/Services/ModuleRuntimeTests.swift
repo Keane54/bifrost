@@ -76,8 +76,8 @@ private struct FixedAnswer: CallRouter {
 }
 
 private let helloLine =
-    #"{"protocol":2,"selfTest":{"fds":"closed","read":"denied","socket":"denied","#
-    + #""spawn":"denied"},"type":"hello"}"#
+    #"{"protocol":2,"selfTest":{"fds":"closed","lookup":"denied","read":"denied","#
+    + #""socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}"#
 
 // A host made of the script alone, for a host that goes wrong before its hello.
 private func scriptHost(_ script: String, named name: String, in folder: TemporaryFolder)
@@ -227,7 +227,9 @@ struct ModuleRuntimeTests {
     @Test func aFailedSelfTestStopsBeforeTheCode() async throws {
         let rig = try Rig(selfTestPassed: false)
         defer { rig.folder.remove() }
-        let probes = SelfTestResult(fds: .closed, read: .allowed, socket: .denied, spawn: .denied)
+        let probes = SelfTestResult(
+            fds: .closed, read: .allowed, socket: .denied, spawn: .denied, write: .denied,
+            lookup: .denied)
         #expect(await ended(rig.start()) == .failedToStart(.selfTest(probes)))
         #expect(try rig.fake.received() == [])
     }
@@ -813,10 +815,13 @@ struct ModuleRuntimeTests {
         defer { changed.folder.remove() }
         #expect(await ended(changed.start()) == .failedToStart(.codeChanged))
         #expect(changed.log.values == ["Couldn't start: code-changed."])
-        let probes = SelfTestResult(fds: .closed, read: .allowed, socket: .denied, spawn: .denied)
+        let probes = SelfTestResult(
+            fds: .closed, read: .allowed, socket: .denied, spawn: .denied, write: .denied,
+            lookup: .denied)
         #expect(
             RuntimeEnd.failedToStart(.selfTest(probes)).logLine
-                == "Couldn't start: self-test fds=closed read=allowed socket=denied spawn=denied.")
+                == "Couldn't start: self-test fds=closed read=allowed socket=denied spawn=denied "
+                + "write=denied lookup=denied.")
         #expect(RuntimeEnd.stopped.logLine == nil)
         for end in [RuntimeEnd.crashed(.exited(1)), .overMemory(1), .hung] {
             #expect(end.logLine != nil, "\(end)")

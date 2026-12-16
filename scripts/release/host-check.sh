@@ -25,8 +25,8 @@ host=$1
 [ -f "$host" ] && [ -x "$host" ] || fail "There is no host that can run at $host."
 
 # HostReply.hello with protocol 2 and every probe refused, as the host writes it, keys sorted.
-hello='{"protocol":2,"selfTest":{"fds":"closed","read":"denied","socket":"denied",'
-hello="$hello"'"spawn":"denied"},"type":"hello"}'
+hello='{"protocol":2,"selfTest":{"fds":"closed","lookup":"denied","read":"denied",'
+hello="$hello"'"socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}'
 wait_seconds=10
 
 temp=$(temp_folder) || fail "Couldn't make a temporary folder."

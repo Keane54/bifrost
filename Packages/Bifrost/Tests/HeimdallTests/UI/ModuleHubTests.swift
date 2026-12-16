@@ -386,7 +386,9 @@ struct ModuleHubTests {
     init() throws { try TestSandbox.require() }
 
     @Test func eachEndHasItsNotice() {
-        let probes = SelfTestResult(fds: .closed, read: .allowed, socket: .denied, spawn: .denied)
+        let probes = SelfTestResult(
+            fds: .closed, read: .allowed, socket: .denied, spawn: .denied, write: .denied,
+            lookup: .denied)
         let cases: [(RuntimeEnd, ModuleNotice?)] = [
             (.stopped, nil), (.paused(.tooFast), .paused),
             (.failedToStart(.codeChanged), .codeChanged),

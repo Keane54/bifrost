@@ -1230,8 +1230,8 @@ fi
 # environment doesn't hold what the test set, and exits 66, 67 or 68 if not, so a host-check.sh
 # that let one through fails. The good one then says the hello of a host that passed its self-test
 # and ends at the end of its input.
-hello='{"protocol":2,"selfTest":{"fds":"closed","read":"denied","socket":"denied",'
-hello="$hello"'"spawn":"denied"},"type":"hello"}'
+hello='{"protocol":2,"selfTest":{"fds":"closed","lookup":"denied","read":"denied",'
+hello="$hello"'"socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}'
 hosts="$tmp/hosts"
 mkdir -p "$hosts" || fail "cannot make the folder of the fake hosts"
 # Writes the fake host $1 with the lines given after the checks every fake makes.
@@ -1252,9 +1252,11 @@ fake_host exit70 "$say_hello" 'exit 70'
 fake_host sandbox 'exit 71'
 read_allowed=$(printf '%s' "$hello" | sed 's/"read":"denied"/"read":"allowed"/')
 protocol_one=$(printf '%s' "$hello" | sed 's/"protocol":2/"protocol":1/')
+old_probes=$(printf '%s' "$hello" | sed 's/"lookup":"denied",//; s/,"write":"denied"//')
 fake_host selftest "printf '%s\\n' '$read_allowed'" 'exit 72'
 fake_host silent 'exit 0'
 fake_host protocol1 "printf '%s\\n' '$protocol_one'" 'exit 0'
+fake_host oldprobes "printf '%s\\n' '$old_probes'" 'exit 0'
 fake_host twice "$say_hello" "$say_hello" 'exit 0'
 fake_host hangs "echo \$\$ >'$hosts/hangs.pid'" "$say_hello" 'exec /bin/sleep 30'
 host_check() {
@@ -1305,6 +1307,10 @@ expect_error "host: a failed self-test" "its self-test found the sandbox let som
 expect_error "host: no hello" "didn't say the hello of a host that passed its self-test" \
     host_check "$hosts/silent"
 expect_error "host: protocol 1" "didn't say the hello" host_check "$hosts/protocol1"
+# A host from before the write and lookup probes still says protocol 2, and only its hello's
+# missing outcomes give it away.
+expect_error "host: no write or lookup probe" "didn't say the hello" host_check \
+    "$hosts/oldprobes"
 expect_error "host: two lines" "didn't say the hello" host_check "$hosts/twice"
 started=$(date +%s)
 expect_error "host: a host that hangs" "was still running 10 s after it started" host_check \

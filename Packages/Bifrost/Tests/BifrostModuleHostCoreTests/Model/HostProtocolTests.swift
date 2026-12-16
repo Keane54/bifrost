@@ -10,6 +10,10 @@ private func decode(_ text: String) throws -> HostMessage {
     try JSONDecoder().decode(HostMessage.self, from: Data(text.utf8))
 }
 
+private func reply(_ text: String) throws -> HostReply {
+    try JSONDecoder().decode(HostReply.self, from: Data(text.utf8))
+}
+
 private func line(_ reply: HostReply) throws -> String {
     String(decoding: try reply.encoded(), as: UTF8.self)
 }
@@ -19,7 +23,7 @@ private func line(_ message: HostMessage) throws -> String {
 }
 
 private let passingSelfTest = SelfTestResult(
-    fds: .closed, read: .denied, socket: .denied, spawn: .denied)
+    fds: .closed, read: .denied, socket: .denied, spawn: .denied, write: .denied, lookup: .denied)
 
 @Suite("Host protocol")
 struct HostProtocolTests {
@@ -162,11 +166,31 @@ struct HostProtocolTests {
 
     @Test func theHelloLineIsExact() throws {
         let expected =
-            #"{"protocol":2,"selfTest":{"fds":"closed","read":"denied","socket":"denied","#
-            + #""spawn":"denied"},"type":"hello"}"#
+            #"{"protocol":2,"selfTest":{"fds":"closed","lookup":"denied","read":"denied","#
+            + #""socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}"#
         #expect(
             try line(.hello(protocol: HostReply.protocolVersion, selfTest: passingSelfTest))
                 == expected)
+    }
+
+    // The write and the lookup go out under their own keys like the other probes. A hello
+    // without either, as a host from before them sends, fails to decode, so Bifrost treats it as a
+    // bad hello and never runs a module behind it, even though the protocol is still 2.
+    @Test func theHelloCarriesBothProbes() throws {
+        let probes = SelfTestResult(
+            fds: .closed, read: .denied, socket: .denied, spawn: .denied, write: .allowed,
+            lookup: .denied)
+        let text = try line(.hello(protocol: HostReply.protocolVersion, selfTest: probes))
+        #expect(text.contains(#""write":"allowed""#) && text.contains(#""lookup":"denied""#))
+        #expect(try reply(text) == .hello(protocol: 2, selfTest: probes))
+        let start = #"{"protocol":2,"selfTest":{"fds":"closed","read":"denied","#
+        let end = #""socket":"denied","spawn":"denied"},"type":"hello"}"#
+        for probe in ["", #""lookup":"denied","#, #""write":"denied","#] {
+            let old = start + probe + end
+            #expect(throws: DecodingError.self, "\(old)") { try reply(old) }
+        }
+        let both = start + #""lookup":"denied","write":"denied","# + end
+        #expect(try reply(both) == .hello(protocol: 2, selfTest: passingSelfTest))
     }
 
     // A whole number goes out without a fraction, and a newline in a log stays escaped, so every

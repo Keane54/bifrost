@@ -177,7 +177,10 @@ struct HostChecks {
     // inheritable, or a closed fds outcome would prove nothing.
     private static func selfTest(_ line: HostLine?, _ canary: Canary?) -> Check {
         let outcomes = line?.type == "hello" ? line?.json?["selfTest"] : nil
-        let expected = ["fds": "closed", "read": "denied", "socket": "denied", "spawn": "denied"]
+        let expected = [
+            "fds": "closed", "lookup": "denied", "read": "denied", "socket": "denied",
+            "spawn": "denied", "write": "denied",
+        ]
         let probesPassed = expected.allSatisfy { outcomes?[$0.key]?.string == $0.value }
         let canaryValue: JSON =
             switch canary {

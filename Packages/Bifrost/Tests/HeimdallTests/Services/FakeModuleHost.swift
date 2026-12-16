@@ -20,9 +20,9 @@ struct FakeModuleHost {
         self.folder = folder
         path = folder.appending("fake-module-host")
         let hello =
-            #"{"protocol":\#(version),"selfTest":{"fds":"' . $fds . '","#
+            #"{"protocol":\#(version),"selfTest":{"fds":"' . $fds . '","lookup":"denied","#
             + #""read":"\#(selfTestPassed ? "denied" : "allowed")","#
-            + #""socket":"denied","spawn":"denied"},"type":"hello"}"#
+            + #""socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}"#
         let script = #"""
             #!/usr/bin/perl
             use strict;
