@@ -1,5 +1,5 @@
 {
-  "capabilities": ["storage", "notify", "bifrost-data", "jobs", "discuss", "slack"],
+  "capabilities": ["storage", "notify", "bifrost-data", "jobs", "discuss", "slack", "links"],
   "refusalOrder": [
     "module-off",
     "not-allowed",

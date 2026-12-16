@@ -36,6 +36,8 @@ package final class HeimdallCore {
     // Slack's account and reader, in a build that can connect it, from the slack service, which
     // the shell's test port and the tests still reach here.
     package var slack: SlackParts? { slackService.parts }
+    // Link opening from a module's SourceLink, which only the user's press reaches.
+    package let linksService: LinksService
 
     // Goes up on every change to a record, so a view that reads one redraws when it changes.
     private var changes = 0
@@ -83,10 +85,6 @@ package final class HeimdallCore {
     @ObservationIgnored private var permissiveLog = PermissiveLog()
     @ObservationIgnored private let log: @Sendable (String) -> Void
     @ObservationIgnored private let timeline: Timeline
-    // The links handed to the browser that haven't come back yet, by a number of their own, so
-    // waitForBrowser can tell when each has written its line.
-    @ObservationIgnored private var browsing: [Int: Task<Void, Never>] = [:]
-    @ObservationIgnored private var browses = 0
     // The listed module of an id, which the hub sets, so a Settings switch can show the approval
     // for a module that hasn't run yet.
     @ObservationIgnored var listed: @MainActor (String) -> ModuleEntry? = { _ in nil }
@@ -213,7 +211,34 @@ package final class HeimdallCore {
             picking: { me.core.map { Array($0.choosing.keys) } ?? [] },
             permissive: { me.core?.notePermissive($0, module: $1, target: $2) })
         self.slackService = slackService
-        lifecycle = [storage, notify, data, jobs, discuss, slackService]
+        // A link opens only from the user's press, which reads everything again in its turn. A
+        // module's links are off while it's being removed or Bifrost is quitting, its web links
+        // while it doesn't hold open-links and a Slack message unless it may read that channel,
+        // each read from the record so a block that asks redraws as it changes. Open link in the
+        // confirm needs the module listed and able to ask, and every line goes through the
+        // Permissive log.
+        let linksService = LinksService(
+            links: links, desk: desk,
+            slackLink: { channel, ts, thread, module in
+                guard let core = me.core, !core.stopped, core.forgetting[module.id] == nil else {
+                    return nil
+                }
+                return core.slackLink(channel: channel, ts: ts, thread: thread, module: module)
+            },
+            hosts: { module in
+                guard let core = me.core, !core.stopped, core.forgetting[module.id] == nil else {
+                    return nil
+                }
+                return core.record(module.id).allowedHosts(in: module.manifest)
+            },
+            current: { id in
+                guard let core = me.core, let module = core.listed(id), core.canAsk(module.origin)
+                else { return nil }
+                return module
+            },
+            log: { me.core?.notePermissive($0, module: $1, target: $2) })
+        self.linksService = linksService
+        lifecycle = [storage, notify, data, jobs, discuss, slackService, linksService]
         let opening = Task {
             await jobs.emptyRoot()
             return await HeimdallStore.open(folder: supportFolder)
@@ -512,79 +537,20 @@ package final class HeimdallCore {
 
     // MARK: Links
 
-    // True while a press of the module's SourceLink to the target would do anything, which the
-    // hub hands the block so a dead link draws off: a Slack message while the module holds
-    // slack-read, the user chose the channel for it, Slack's connected and the workspace's
-    // address is Slack's, and a web link while it holds open-links. It reads the observed record
-    // and Slack's state, so the block follows each change.
+    // True while a press of the module's SourceLink to the target would do anything, from the links
+    // service, which the tests still reach here until links' step 8 part.
     package func canOpenLink(_ target: SourceLinkTarget, module: ModuleEntry) -> Bool {
-        guard !stopped, forgetting[module.id] == nil else { return false }
-        switch target {
-        case .slack(let channel, let ts, let thread):
-            return slackLink(channel: channel, ts: ts, thread: thread, module: module) != nil
-        case .web:
-            return linkHosts(module) != nil
-        }
+        linksService.canOpen(target, module: module)
     }
 
-    // A press of the module's SourceLink, which goes straight to Heimdall and never through the
-    // module, so a module can't open anything without the user's own click. Everything is read
-    // again in this same turn. A Slack message opens the link Heimdall builds from the
-    // workspace's own address, with no confirm. A web link needs open-links, and goes through
-    // the link rule with the hosts the user allowed that the manifest still names and every
-    // secret Bifrost holds: one that looks like it holds a secret is refused, with Heimdall's
-    // notice when the desk is free, one to an allowed host opens straight away, and any other
-    // puts the confirm on the desk when it's free, as a DiscussButton's press does, so a press
-    // while the desk is busy asks nothing. Each open, ask and refusal writes its Event log line,
-    // an open once the browser has it.
+    // A press of the module's SourceLink, which the links service opens, asks about or refuses.
     package func openLink(_ target: SourceLinkTarget, module: ModuleEntry) {
-        let id = module.id
-        guard !stopped, forgetting[id] == nil else { return }
-        switch target {
-        case .slack(let channel, let ts, let thread):
-            guard let url = slackLink(channel: channel, ts: ts, thread: thread, module: module)
-            else { return }
-            browse(url) { [weak self] in
-                self?.notePermissive(.slackLink, module: id, target: channel)
-            }
-        case .web(let url):
-            guard let allowed = linkHosts(module), let host = LinkRule.host(of: url) else {
-                return
-            }
-            switch LinkRule.decide(url, allowed: allowed, secrets: links.secrets()) {
-            case .open:
-                browse(url) { [weak self] in
-                    self?.notePermissive(.linkOpened, module: id, target: host)
-                }
-            case .ask:
-                let ask = LinkAsk(
-                    module: id, moduleName: module.manifest.name, source: module.source, url: url)
-                if desk.confirmLink(ask, open: { [weak self] in self?.confirmLink($0) }) {
-                    notePermissive(.linkAsked, module: id, target: host)
-                }
-            case .refused:
-                refuse(host, module: module)
-            }
-        }
+        linksService.open(target, module: module)
     }
 
-    // The user's Open link in the confirm. The module may have been removed, lost open-links
-    // or gone with Developer mode while the confirm showed, and a refresh may have brought
-    // Bifrost a new secret, so it has to be listed and hold open-links still, and the rule runs
-    // again with the secrets as they are now. A link the rule now refuses gets the notice.
+    // The user's Open link in the confirm, which the links service checks again.
     func confirmLink(_ ask: LinkAsk) {
-        let id = ask.module
-        guard !stopped, forgetting[id] == nil, let module = listed(id), canAsk(module.origin),
-            let allowed = linkHosts(module), let host = LinkRule.host(of: ask.url)
-        else { return }
-        switch LinkRule.decide(ask.url, allowed: allowed, secrets: links.secrets()) {
-        case .open, .ask:
-            browse(ask.url) { [weak self] in
-                self?.notePermissive(.linkOpened, module: id, target: host)
-            }
-        case .refused:
-            refuse(host, module: module)
-        }
+        linksService.confirm(ask)
     }
 
     // Refuses everything after, as Bifrost quits, and each service stops too, which ends every job
@@ -659,10 +625,10 @@ package final class HeimdallCore {
         slackService.toReader(work)
     }
 
-    // Waits until every link handed to the browser so far has come back from it, and written its
-    // line when the browser took it.
+    // Waits until every link handed to the browser so far has come back from it, from the links
+    // service.
     func waitForBrowser() async {
-        while let open = browsing.values.first { await open.value }
+        await linksService.waitForBrowser()
     }
 
     // Waits until everything handed to the reader so far has reached it, from the slack service.
@@ -747,13 +713,6 @@ package final class HeimdallCore {
         return picking
     }
 
-    // The hosts the module may open links to straight away, or nil while it doesn't hold
-    // open-links, when its web links are off: the ones the user allowed that the manifest still
-    // names, which is empty when every link asks.
-    private func linkHosts(_ module: ModuleEntry) -> [String]? {
-        record(module.id).allowedHosts(in: module.manifest)
-    }
-
     // The link to a Slack message, while the module may open it: it holds slack-read, the user
     // chose the channel for it, Slack's connected and the workspace's address is Slack's.
     private func slackLink(channel: String, ts: String, thread: String?, module: ModuleEntry)
@@ -765,23 +724,6 @@ package final class HeimdallCore {
         else { return nil }
         return LinkRule.slackURL(
             teamURL: connection.teamURL, channel: channel, ts: ts, thread: thread)
-    }
-
-    // Hands the link to the browser, and writes the Event log line once it has it.
-    private func browse(_ url: URL, then logged: @escaping @MainActor () -> Void) {
-        let open = links.openInBrowser
-        browses += 1
-        let number = browses
-        browsing[number] = Task { [weak self] in
-            if await open(url) { logged() }
-            self?.browsing[number] = nil
-        }
-    }
-
-    // A link that looked like it held a secret: its line, and the notice when the desk is free.
-    private func refuse(_ host: String, module: ModuleEntry) {
-        notePermissive(.linkRefused, module: module.id, target: host)
-        _ = desk.refuseLink(moduleName: module.manifest.name)
     }
 
     // Tells each service the modules lost the permission, once its grant's change is made, or

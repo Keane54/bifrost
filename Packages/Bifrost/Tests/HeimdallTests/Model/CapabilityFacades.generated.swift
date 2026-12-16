@@ -183,4 +183,10 @@ struct CapabilityFacadesTests {
         #expect(ModuleCall.permission(forName: "slack.thread") == .slackRead)
         #expect(ModuleCall.permission(forName: "slack.user") == .slackRead)
     }
+
+    @Test func linksMatchesItsSpec() {
+        #expect(ModulePermission(rawValue: "open-links")?.tier == .permissive)
+        #expect(ModulePermission(rawValue: "open-links")?.title == "Open links in your browser")
+        #expect(ModulePermission.openLinks.rawValue == "open-links")
+    }
 }

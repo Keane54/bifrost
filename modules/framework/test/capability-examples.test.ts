@@ -79,11 +79,16 @@ test('everyExampleGivesItsAnswerOrRefusal', async () => {
 
 // Each call has at least one example that answers and one that's refused, so an empty or lopsided
 // list can't pass the replay above. An unknown-call example can name a call outside its spec, so
-// it counts for no call.
+// it counts for no call. links.json is the one spec with no calls, as only the user's press opens
+// a link, so it has nothing to give examples of.
 test('everyCallHasAnAnswerAndARefusal', () => {
   assert.ok(specs.length > 0)
   for (const spec of specs) {
     const calls = Object.keys(spec.calls)
+    if (spec.capability === 'links') {
+      assert.deepEqual([calls, spec.examples], [[], []])
+      continue
+    }
     assert.ok(calls.length > 0, spec.capability)
     for (const call of calls) {
       const own = spec.examples.filter(example => example.call === call)

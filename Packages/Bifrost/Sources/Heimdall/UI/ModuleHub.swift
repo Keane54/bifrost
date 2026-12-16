@@ -532,16 +532,16 @@ package final class ModuleHub {
     }
 
     // True while a press of the module's SourceLink to the target can do anything: the module is
-    // listed and runs with no notice, and the core would open the target or ask about it now.
-    // The panel draws the link off otherwise, and redraws it when any of these change. Sample
-    // mode has no grants, so a link there follows the manifest as the sample's calls do: a web
-    // link needs open-links, and a Slack message slack-read and a channel the sample file lists,
-    // so an author sees each link on or off as a real run would draw it.
+    // listed and runs with no notice, and Heimdall's links service would open the target or ask
+    // about it now. The panel draws the link off otherwise, and redraws it when any of these
+    // change. Sample mode has no grants, so a link there follows the manifest as the sample's
+    // calls do: a web link needs open-links, and a Slack message slack-read and a channel the
+    // sample file lists, so an author sees each link on or off as a real run would draw it.
     package func canOpenLink(_ target: SourceLinkTarget, from id: String) -> Bool {
         guard let core, let module = entry(id), canStart(module), let session = sessions[id],
             session.notice == nil, session.runtime != nil
         else { return false }
-        guard module.sampleData else { return core.canOpenLink(target, module: module) }
+        guard module.sampleData else { return core.linksService.canOpen(target, module: module) }
         let asks = { (permission: ModulePermission) in
             module.manifest.permissions.contains { $0.permission == permission }
         }
@@ -553,13 +553,13 @@ package final class ModuleHub {
     }
 
     // A press of the module's SourceLink. It goes straight to Heimdall and never through the
-    // module, as a DiscussButton's does, and the core reads the grants again in the same turn as
-    // it opens the link, asks or refuses it. In sample mode nothing real opens, so the press only
-    // writes its line in the Event log, with slack.com for a Slack message.
+    // module, as a DiscussButton's does, and Heimdall's links service reads the grants again in the
+    // same turn as it opens the link, asks or refuses it. In sample mode nothing real opens, so the
+    // press only writes its line in the Event log, with slack.com for a Slack message.
     package func openLink(_ target: SourceLinkTarget, from id: String) {
         guard canOpenLink(target, from: id), let module = entry(id) else { return }
         guard module.sampleData else {
-            core?.openLink(target, module: module)
+            core?.linksService.open(target, module: module)
             return
         }
         let host: String? =

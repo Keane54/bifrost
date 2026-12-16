@@ -102,12 +102,14 @@ class CapabilitySwift {
     }
   }
 
+  // A spec with no calls, such as links.json, gets no call enum, as Swift won't give an enum with
+  // no cases a raw type, and nothing could make one of its calls anyway.
   file(): string {
-    const { spec } = this.model
+    const { spec, calls } = this.model
     const parts = [
       [...header(`capabilities/${spec.capability}.json`), '', 'import BifrostModuleHostCore']
         .join('\n'),
-      this.callEnum(),
+      calls.length === 0 ? '' : this.callEnum(),
       this.protocol(),
       ...this.model.types.map(type => this.struct(type)),
       ...this.model.calls.filter(call => call.answer.kind === 'oneOf').map(call =>
@@ -599,6 +601,14 @@ class CapabilitySwift {
 
   private protocol(): string {
     const { spec, calls } = this.model
+    if (calls.length === 0) {
+      return [
+        ...comment([`${spec.capability}.json has no calls, so its service and its samples meet ` +
+          'this only to sit among every capability\'s services, where each hears a module\'s run ' +
+          'end, a switch going off, a Remove and the quit.'], ''),
+        `@MainActor package protocol ${this.name}Calls: CapabilityService {}`,
+      ].join('\n')
+    }
     const lines = [
       ...comment([`What answers ${spec.capability}.json's calls. The real service and its ` +
         'samples both conform, so the compiler won\'t build a call that either side forgot.'], ''),
@@ -806,9 +816,18 @@ class CapabilitySwift {
   // the file's value for it, or no-sample-data when the file has none.
   private samples(): string {
     const { spec, calls } = this.model
-    if (calls.length === 0 || calls.some(call => call.sample === undefined || call.sample.custom)) {
-      return ''
+    if (calls.length === 0) {
+      return [
+        ...comment([`Sample mode's side of ${spec.capability}.json, which has no calls to ` +
+          'answer.'], ''),
+        `@MainActor package final class ${this.name}Samples: ${this.name}Calls {`,
+        '    // Nonisolated, so a sample run\'s services, which aren\'t on the main actor, can ' +
+          'make it.',
+        '    package nonisolated init() {}',
+        '}',
+      ].join('\n')
     }
+    if (calls.some(call => call.sample === undefined || call.sample.custom)) return ''
     for (const call of calls) {
       const shape = this.type(call.sample?.shape as Form, call)
       if (shape !== this.type(call.answer, call)) {
@@ -984,10 +1003,12 @@ export function swiftExamples(specs: Specs): string {
     '// Every example of every spec core.json lists, in its order.',
     'enum CapabilityExamples {',
   ]
-  const all = specs.specs.map(spec => camel(spec.capability))
+  // A spec with no examples, as links.json has no calls to give any of, adds nothing.
+  const given = specs.specs.filter(spec => spec.examples.length > 0)
+  const all = given.map(spec => camel(spec.capability))
   const joined = all.length === 0 ? '[]' : all.join(' + ')
   lines.push(...fit(`static let all: [CapabilityExample] = ${joined}`, '    ', 'swift'))
-  for (const spec of specs.specs) {
+  for (const spec of given) {
     lines.push('', `    private static let ${camel(spec.capability)}: [CapabilityExample] = [`)
     for (const example of spec.examples) {
       lines.push(...exampleLines(spec.capability, example, spec, '        '))

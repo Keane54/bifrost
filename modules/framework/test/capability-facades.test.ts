@@ -14,6 +14,7 @@ import { limits, refusalCodes } from '../src/client/calls.ts'
 import { bifrostDataLimits, bifrostDataRefusalCodes } from '../src/client/generated/bifrost-data.ts'
 import { discussLimits, discussRefusalCodes } from '../src/client/generated/discuss.ts'
 import { jobsLimits, jobsRefusalCodes } from '../src/client/generated/jobs.ts'
+import { linksLimits, linksRefusalCodes } from '../src/client/generated/links.ts'
 import { notifyLimits, notifyRefusalCodes } from '../src/client/generated/notify.ts'
 import { slackLimits, slackRefusalCodes } from '../src/client/generated/slack.ts'
 import { storageLimits, storageRefusalCodes } from '../src/client/generated/storage.ts'
@@ -23,6 +24,11 @@ import {
 } from '../src/testing/generated/bifrost-data.ts'
 import { discussCallPermissions, discussRefusalTexts } from '../src/testing/generated/discuss.ts'
 import { jobsCallPermissions, jobsRefusalTexts } from '../src/testing/generated/jobs.ts'
+import {
+  linksCallPermissions,
+  linksRefusalTexts,
+  openLinksTarget,
+} from '../src/testing/generated/links.ts'
 import { notifyCallPermissions, notifyRefusalTexts } from '../src/testing/generated/notify.ts'
 import { slackCallPermissions, slackRefusalTexts } from '../src/testing/generated/slack.ts'
 import { storageCallPermissions, storageRefusalTexts } from '../src/testing/generated/storage.ts'
@@ -72,6 +78,13 @@ const generated = [
     codes: slackRefusalCodes,
     texts: slackRefusalTexts,
     permissions: slackCallPermissions,
+  },
+  {
+    capability: 'links',
+    limits: linksLimits,
+    codes: linksRefusalCodes,
+    texts: linksRefusalTexts,
+    permissions: linksCallPermissions,
   },
 ]
 
@@ -153,4 +166,17 @@ test('slackReadsMostIsARecordsMost', () => {
   )
   const most = slack?.permissions['slack-read']?.target?.most
   assert.equal(most, findLet(readSwift('Heimdall/Model/ModuleRecord.swift'), 'mostChannels'))
+})
+
+// The most hosts open-links can name is LinkHost.most, which caps a manifest's hosts as Bifrost
+// loads it and as the build checks it, so raising either alone fails.
+test('openLinksMostIsLinkHostsMost', () => {
+  const links = loadSpecs(join(repo, 'modules', 'protocol')).specs.find(
+    spec => spec.capability === 'links',
+  )
+  const target = links?.permissions['open-links']?.target
+  const most = findLet(readSwift('Heimdall/Model/LinkHost.swift'), 'most')
+  assert.equal(target?.most, most)
+  assert.equal(openLinksTarget.most, most)
+  assert.deepEqual([target?.kind, target?.chosenBy], ['hosts', 'manifest'])
 })

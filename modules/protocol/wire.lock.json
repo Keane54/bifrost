@@ -517,6 +517,21 @@
           "slackHistoryDefault": 30
         }
       }
+    },
+    "links": {
+      "version": 1,
+      "sha256": "26775d10b9b55c01a397aae3512c0de467ea30659ff53ba71b694c3096e3fabd",
+      "surface": {
+        "calls": {},
+        "types": {},
+        "enums": {},
+        "formats": {},
+        "refusals": [],
+        "permissions": [
+          "open-links"
+        ],
+        "limits": {}
+      }
     }
   }
 }

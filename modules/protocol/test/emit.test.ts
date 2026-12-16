@@ -23,7 +23,7 @@ import { lockText, nextLock } from '../src/lock.ts'
 import { camel, pascal } from '../src/model.ts'
 import { checkOutput, OutputError, outputs } from '../src/outputs.ts'
 import { run } from '../src/run.ts'
-import type { Json } from '../src/spec.ts'
+import type { Json, Spec } from '../src/spec.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const golden = join(import.meta.dirname, 'golden')
@@ -219,6 +219,45 @@ test('theGeneratedTypeScriptTakesEachExample', async () => {
 test('noSpecsListedWritesNothing', () => {
   const specs = loadSpecs(good)
   assert.deepEqual([...outputs({ core: { ...specs.core, capabilities: [] }, specs: [] })], [])
+})
+
+// A spec with no calls, as links.json is, gets no call enum, as Swift won't give an enum with no
+// cases a raw type, and a protocol with no requirements and a samples class that answers nothing,
+// so its service still sits among the others. Its testing file reads every name as unknown, and
+// a permission's target is there by the permission's name for the build to read.
+test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
+  const core = loadSpecs(good).core
+  const pins: Spec = {
+    capability: 'pins', version: 1, doc: ['Pins a module shows, which only the user opens.'],
+    permissions: {
+      'open-pins': {
+        tier: 'permissive', approved: '2026-12-16', title: 'Open pins',
+        target: { kind: 'hosts', most: 3, chosenBy: 'manifest' },
+      },
+    },
+    formats: {}, enums: {}, limits: {}, buckets: {}, refusals: {}, types: {}, calls: {},
+    samples: {}, examples: [],
+  }
+  const made = outputs({ core: { ...core, capabilities: ['pins'] }, specs: [pins] })
+  const swift = made.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
+    'Pins.generated.swift') ?? ''
+  assert.doesNotMatch(swift, /enum /)
+  assert.match(swift, /\n@MainActor package protocol PinsCalls: CapabilityService \{\}\n/)
+  assert.match(swift, /\n@MainActor package final class PinsSamples: PinsCalls \{\n/)
+  assert.match(swift, /\n {4}package nonisolated init\(\) \{\}\n\}\n$/)
+  const testing = made.get('modules/framework/src/testing/generated/pins.ts') ?? ''
+  assert.match(testing, /\nexport type PinsParsedCall = never\n/)
+  assert.match(testing, /switch \(name\) \{\n {4}default:\n {6}return 'unknown-call'\n {2}\}/)
+  const target = [
+    '// What open-pins is limited to: the hosts the manifest names, 3 at most.',
+    'export const openPinsTarget = Object.freeze({',
+    '  permission: \'open-pins\',',
+    '  kind: \'hosts\',',
+    '  chosenBy: \'manifest\',',
+    '  most: 3,',
+    '} as const)',
+  ]
+  assert.ok(testing.includes(`\n${target.join('\n')}\n`), testing)
 })
 
 // A repo folder of its own with the good fixture as its protocol package. The lock starts with

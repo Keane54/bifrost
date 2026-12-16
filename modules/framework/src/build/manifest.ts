@@ -10,6 +10,7 @@
 import { icons } from '../blocks/schema.ts'
 import type { IconName } from '../blocks/schema.ts'
 import { hasStackedMarks } from '../testing/call-args.ts'
+import { openLinksTarget } from '../testing/generated/links.ts'
 import { isHidden } from '../text.ts'
 import { parseVersion } from './version.ts'
 
@@ -54,8 +55,8 @@ export const manifestRules = Object.freeze({
   panelIDLength: { min: 1, max: 30 },
   reasonLength: { min: 1, max: 200 },
   dailyCaps: { min: 1, max: 500 },
-  // The most hosts open-links can name (LinkHost.most).
-  hostCount: { min: 1, max: 10 },
+  // The most hosts open-links can name, from links.json (LinkHost.most).
+  hostCount: { min: 1, max: openLinksTarget.most },
   hashLength: 64,
   // The longest an unknown key's path gets in a refusal, and an unknown permission id.
   pathLength: 60,
@@ -399,7 +400,7 @@ function checkPermissions(fields: Fields) {
 // shows exactly what the module named.
 function checkHosts(value: unknown, permission: string) {
   if (
-    permission !== 'open-links' ||
+    permission !== openLinksTarget.permission ||
     !Array.isArray(value) ||
     !within(value.length, manifestRules.hostCount)
   ) {
