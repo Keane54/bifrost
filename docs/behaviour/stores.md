@@ -341,7 +341,9 @@ a rewrite after a smaller value is smaller too. That makes the file less readabl
   a change waits a second for each 64 KiB the write takes (at least one and at most 16) before it
   reaches the disk with the newest values, so a full storage isn't rewritten every second.
 - There's one storage for each module for as long as Bifrost runs, so a Reload never has two
-  writers on one file. Remove closes it and deletes the folder.
+  writers on one file. Remove closes it and deletes the folder, and so does Clear data in the offer
+  Heimdall makes once a module loses Slack, after which the module's next call opens a new, empty
+  storage (`docs/behaviour/modules.md`, "Clearing what a module stored").
 - A value with no JSON form in a file keeps a copy of it before the first save, as the other
   stores do, and a later version's file opens empty and keeps its unknown fields.
 

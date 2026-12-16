@@ -1007,10 +1007,11 @@ lines around it, and the module's id and source, as "\<id\> · \<source\>", sit 
 so a module can't pass itself off as another or as Bifrost. The source is a dev module's folder, a
 folder install's folder or `github.com/owner/name`, with your home folder as `~`. Its frame has a
 purple top line and a purple border whenever it's the active tab, and a purple glow instead of the
-cyan one only while it's on top (`docs/behaviour/windows.md`). An approval's, a picker's and a link
-confirm's buttons only count once the item has shown for half a second, so the second click of a
-double-click on Allow can't answer what comes up under it, and closing the panel answers every
-approval No and cancels its pickers, link confirms and a Discuss request.
+cyan one only while it's on top (`docs/behaviour/windows.md`). The buttons of an approval, a picker,
+a link confirm and an offer to clear only count once the item has shown for half a second, so the
+second click of a double-click on Allow can't answer what comes up under it, and closing the panel
+answers every approval No and every offer to clear Keep, and cancels its pickers, link confirms and
+a Discuss request.
 
 ## Slack
 
@@ -1231,15 +1232,22 @@ sample mode gets the offer too, as its real storage can still hold what an earli
 
 The offer shows in Heimdall's panel as "Clear \<name\>'s stored data?", with the module's id and
 source under it, then "\<name\> may have saved messages from Slack. Clearing deletes everything it
-stored, settings included." and the buttons Keep and Clear data. Keep leaves everything as it is.
-Clear data stops the module first if it's running, so it can't write back what it still holds in
-memory, then empties its storage, on disk as well, writes "\<id\>: stored data cleared." to the
-Event log and starts the module again if it was running, as Reload does, so it comes back as a
-fresh start. It never touches another module's storage.
+stored, settings included." and the buttons Keep and Clear data. Keep leaves everything as it is,
+and so does closing the panel. Clear data stops the module first if it's running, so it can't write
+back what it still holds in memory, then deletes its storage folder and everything in it, writes
+"\<id\>: stored data cleared." to the Event log and starts the module again if it was running, as
+Reload does, so it comes back as a fresh start. It never touches another module's storage.
 
 A module has one offer at a time, and one only goes up while the module is still listed and still
 without `slack-read` or Slack. Turning `slack-read` back on takes it away, while connecting Slack
-again doesn't, and a module that's removed takes its offer with it.
+again doesn't, and a module that's removed takes its offer with it. Only values the module could
+get back count as stored, so a storage file Bifrost can't read, or one a later Bifrost wrote, gets
+no offer, as the module opens it empty.
+
+A dev module isn't listed while Developer mode is off, so Slack disconnecting or signing Bifrost
+out then offers it nothing, and no offer comes once Developer mode is back on. Its data stays until
+it loses Slack again with Developer mode on, or you remove it. Turning Developer mode off also takes
+a dev module's offer away and keeps its data.
 
 ### Sample data
 

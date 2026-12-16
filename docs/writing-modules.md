@@ -260,8 +260,9 @@ Name the type when the default doesn't say enough:
 
 Each module has a store of its own, up to 1 MiB of JSON, with keys of 1 to 64 characters of `a-z`,
 `0-9`, `.`, `_` and `-`. It survives a reload, an update and a restart, and goes when the module's
-removed. A set that would go over the cap is refused with `storage-full` and changes nothing, and
-Bifrost writes the store a moment after a change, so a burst of sets writes once.
+removed, or when the user clears it after your module loses Slack, which restarts a running module
+with nothing stored. A set that would go over the cap is refused with `storage-full` and changes
+nothing, and Bifrost writes the store a moment after a change, so a burst of sets writes once.
 
 Keep what your module works out itself there, along with links and ids. Don't keep a copy of
 something someone wrote elsewhere, such as a message or a comment (a close paraphrase counts as a
