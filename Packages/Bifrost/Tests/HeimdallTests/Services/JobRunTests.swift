@@ -24,12 +24,15 @@ private struct FakeJobCLI {
     var root: URL { temp.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory) }
     var folder: String { temp.appending("jobs/bifrost-test/\(module)") }
 
-    init(tail: String = "printf '%s' '\(result)'") throws {
+    // leavesChild starts a sleep in the background before the tail, as a managed hook could
+    // start a program of its own, and the sleep writes its pid to out/child.
+    init(tail: String = "printf '%s' '\(result)'", leavesChild: Bool = false) throws {
         temp = try TemporaryFolder()
         for name in ["bin", "out", "home"] {
             try FileManager.default.createDirectory(
                 atPath: temp.appending(name), withIntermediateDirectories: true)
         }
+        let child = leavesChild ? "/bin/sleep 60 & echo $! > '\(temp.appending("out/child"))'" : ""
         let script = """
             #!/bin/sh
             printf '%s\\0' "$@" > '\(out("args"))'
@@ -39,6 +42,7 @@ private struct FakeJobCLI {
             /usr/bin/find . -type f -exec /bin/cat {} + > '\(out("dump"))'
             echo 'left by the job' > left-behind
             echo $$ > '\(out("pid"))'
+            \(child)
             \(tail)
 
             """
@@ -73,6 +77,8 @@ private struct FakeJobCLI {
 
     var pid: pid_t? { text("pid").flatMap { pid_t($0.trimmed()) } }
 
+    var child: pid_t? { text("child").flatMap { pid_t($0.trimmed()) } }
+
     func jobRun(
         limits: CallLimits = .standard, clock: any Clock<Duration> = ContinuousClock(),
         log: @escaping @Sendable (String) -> Void = { _ in }
@@ -95,6 +101,10 @@ private func isGone(_ pid: pid_t) -> Bool {
     kill(pid, 0) == -1 && errno == ESRCH
 }
 
+// How long a test waits for a job's child to go: well short of its 60 s sleep, so a child the
+// job's end didn't kill is still there when the wait ends.
+private let childGoes = Duration.seconds(30)
+
 // Records each command and answers with a result, without starting anything.
 private final class RecordingRunner: CommandRunner {
     let commands = Recorder<Command>()
@@ -102,6 +112,17 @@ private final class RecordingRunner: CommandRunner {
     func run(_ command: Command) async -> ExecResult {
         commands.record(command)
         return ExecResult(.exited(0), stdout: result)
+    }
+}
+
+// Records each command and answers as the runner does for a CLI that didn't start in a process
+// group of its own.
+private final class GroupRefusingRunner: CommandRunner {
+    let commands = Recorder<Command>()
+
+    func run(_ command: Command) async -> ExecResult {
+        commands.record(command)
+        return ExecResult(.notStarted, stderr: Command.groupRefusedText)
     }
 }
 
@@ -169,6 +190,60 @@ struct JobRunTests {
         #expect(await ended(run) == .failure(.jobCancelled))
         #expect(isGone(try #require(fake.pid)))
         #expect(try fake.folderIsEmptyAndPrivate())
+    }
+
+    // A program the CLI started, as a managed hook could, goes with a cancelled job, as the kill
+    // reaches the CLI's whole process group.
+    @Test func aCancelledJobLeavesNoChild() async throws {
+        let fake = try FakeJobCLI(tail: "exec /bin/sleep 60", leavesChild: true)
+        defer { fake.temp.remove() }
+        let job = fake.jobRun()
+        let request = JobRequest(prompt: "Wait.", input: "", json: false)
+        let run = Task { await job.run(request, module: module, model: .standard, secrets: []) }
+        defer { run.cancel() }
+        try #require(await waitUntil { fake.child != nil })
+        let child = try #require(fake.child)
+        run.cancel()
+        #expect(await ended(run) == .failure(.jobCancelled))
+        #expect(isGone(try #require(fake.pid)))
+        #expect(await waitUntil(within: childGoes) { isGone(child) })
+    }
+
+    // The same for a job that runs over its time, on a manual clock.
+    @Test func aTimedOutJobLeavesNoChild() async throws {
+        let fake = try FakeJobCLI(tail: "exec /bin/sleep 60", leavesChild: true)
+        defer { fake.temp.remove() }
+        var limits = CallLimits.standard
+        limits.jobRun = .seconds(1)
+        let clock = ManualClock()
+        let job = fake.jobRun(limits: limits, clock: clock)
+        let request = JobRequest(prompt: "Wait.", input: "", json: false)
+        let run = Task { await job.run(request, module: module, model: .standard, secrets: []) }
+        defer { run.cancel() }
+        try #require(await waitUntil { fake.child != nil })
+        let child = try #require(fake.child)
+        try #require(await clock.waitForSleepers(1))
+        clock.advance(by: .seconds(1))
+        #expect(await ended(run) == .failure(.jobTimedOut))
+        #expect(await waitUntil(within: childGoes) { isGone(child) })
+    }
+
+    // The job asks for its own process group, and a CLI the runner refused for not leading one
+    // fails the job with the approved line on its own, not as a job failure's detail.
+    @Test func aJobThatCantLeadItsGroupSaysSo() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let refusing = GroupRefusingRunner()
+        let claude = ClaudeRunner(
+            path: temp.appending("bin/claude"), baseEnvironment: [:], runner: refusing)
+        let root = temp.url.appending(path: "jobs", directoryHint: .isDirectory)
+        let lines = Recorder<String>()
+        let job = JobRun(claude: claude, root: root, limits: .standard, log: { lines.record($0) })
+        let request = JobRequest(prompt: "Go.", input: "", json: false)
+        let answer = await job.run(request, module: module, model: .standard, secrets: [])
+        #expect(answer == .failure(.jobFailed))
+        #expect(refusing.commands.values.map(\.ownsGroup) == [true])
+        #expect(lines.values == ["Couldn't start the module job in its own process group."])
     }
 
     @Test func aFailedRunGivesAFixedRefusal() async throws {

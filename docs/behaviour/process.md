@@ -47,6 +47,13 @@ caller can check.
   once the program has ended, after the grace and a SIGKILL if it needs them, so the caller knows
   that nothing of the run still runs. Such a command needs SIGKILL or a grace, or the wait could
   last for ever.
+- A command can ask to own its process group (`ownsGroup`), which only a module job does.
+  Foundation's `Process` starts each program as the leader of a group of its own, and the runner
+  checks that straight after the start, killing a program that doesn't lead one so its run ends
+  `notStarted`. Every signal then goes to the whole group, and one more SIGKILL goes to it once
+  the program has ended, before the result comes, so nothing the program started outlives the
+  run unless it left the group with `setsid`. A program that ends before the check keeps its
+  result.
 - With no input, stdin is empty and closed. A program that ends before it reads its input still
   gives its result, and the app doesn't crash (Bifrost handles EPIPE).
 - A name with no slash is looked up on the `PATH` of the command's environment, or on

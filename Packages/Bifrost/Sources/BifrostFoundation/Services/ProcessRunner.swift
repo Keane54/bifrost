@@ -66,13 +66,23 @@ package struct Command: Sendable, Equatable {
     // The QoS class the program starts at, so a run nobody waits on can stay out of the way of
     // the user's own work. nil leaves it to Foundation, as every run did before.
     package var priority: QualityOfService?
+    // true: the program has to lead a process group of its own, and every signal the runner
+    // sends it goes to the whole group, as does one more SIGKILL once it has ended, so nothing it
+    // starts outlives the run. A program that doesn't lead its group is killed straight after the
+    // start and ends notStarted with groupRefusedText.
+    package var ownsGroup: Bool
+
+    // The stderr of a command that owns its group when the program didn't start in one of its
+    // own. Only a module job asks for its own group, so the text names it, and its Event log line
+    // is exactly this.
+    package static let groupRefusedText = "Couldn't start the module job in its own process group."
 
     package init(
         _ executable: String, _ arguments: [String] = [], directory: String? = nil,
         environment: [String: String]? = nil, timeout: Duration = .seconds(10),
         killSignal: KillSignal = .kill, terminateGrace: Duration? = Command.defaultTerminateGrace,
         outputLimit: Int = 1_048_576, input: Data? = nil, waitsForEnd: Bool = false,
-        keepsStdoutBytes: Bool = false, priority: QualityOfService? = nil
+        keepsStdoutBytes: Bool = false, priority: QualityOfService? = nil, ownsGroup: Bool = false
     ) {
         self.executable = executable
         self.arguments = arguments
@@ -86,6 +96,7 @@ package struct Command: Sendable, Equatable {
         self.waitsForEnd = waitsForEnd
         self.keepsStdoutBytes = keepsStdoutBytes
         self.priority = priority
+        self.ownsGroup = ownsGroup
     }
 }
 
@@ -150,6 +161,10 @@ func overLimitText(_ limit: Int) -> String { "The output is over the limit of \(
 // clock: a program that still runs at its end gets SIGKILL, also after a cancel. A program that
 // ends within the grace gets no SIGKILL.
 //
+// For a command that owns its group (Command.ownsGroup), each of those signals goes to the
+// program's whole process group, and one more SIGKILL goes to the group once the program has
+// ended, before the result comes.
+//
 // The spawn can wait a long time (the endpoint scanner of the Mac checks each exec), so the run
 // uses the blocking executor, not a thread of the cooperative pool. The timeout runs on the
 // clock of the runner: a test gives a manual clock.
@@ -191,7 +206,8 @@ private enum Child {
     case starting
     // The program runs, so a signal can go to its pid.
     case running(pid_t)
-    // The termination handler ran, so no signal goes to the pid after this point. Foundation
+    // The termination handler ran, so no signal goes to the pid after this point, apart from
+    // the one SIGKILL to the group of a command that owns one (Execution.ended). Foundation
     // reaps the child just before it calls that handler. In that very short gap a signal can
     // still go to the pid; the system gives a pid again only much later.
     case ended(Termination)
@@ -228,6 +244,9 @@ final class Execution: Sendable {
         var waiter: CheckedContinuation<Void, Never>?
         // The grace after the first SIGTERM. The end of the program cancels it.
         var grace: Task<Void, Never>?
+        // A command that owns its group whose program didn't lead one, so the runner killed it
+        // and the run ends notStarted.
+        var groupRefused = false
 
         var termination: Termination? {
             if case .ended(let termination) = child { termination } else { nil }
@@ -283,7 +302,8 @@ final class Execution: Sendable {
         process.terminationHandler = { [self] done in
             ended(
                 done.terminationReason == .uncaughtSignal
-                    ? .signal(done.terminationStatus) : .exit(done.terminationStatus))
+                    ? .signal(done.terminationStatus) : .exit(done.terminationStatus),
+                pid: done.processIdentifier)
         }
         let cancelled: ExecResult? = state.withLock { s in
             // A cancel before the start starts no program.
@@ -312,6 +332,14 @@ final class Execution: Sendable {
             if case .starting = s.child { s.child = .running(process.processIdentifier) }
             let unused: DispatchIO?
             if case .ended = s.child { unused = writer } else { (s.writer, unused) = (writer, nil) }
+            // A command that owns its group needs the program to lead it, or a kill of the group
+            // could miss what the program starts. One that doesn't is killed on its own, never
+            // through its group, which could be Bifrost's, and the reads stop.
+            if command.ownsGroup, case .running(let pid) = s.child, !Self.leadsGroup(pid) {
+                s.groupRefused = true
+                kill(pid, SIGKILL)
+                return (readers, unused)
+            }
             // A stop during the spawn: the signal goes now, and the reads stop.
             guard s.stop != nil else {
                 s.readers = readers
@@ -370,6 +398,7 @@ final class Execution: Sendable {
     }
 
     private func result(_ s: State) -> ExecResult {
+        if s.groupRefused { return ExecResult(.notStarted, stderr: Command.groupRefusedText) }
         let stdout = String(decoding: s.stdout, as: UTF8.self)
         let stderr = String(decoding: s.stderr, as: UTF8.self)
         let bytes = command.keepsStdoutBytes ? s.stdout : nil
@@ -428,7 +457,7 @@ final class Execution: Sendable {
     // the grace, which outlives a cancel of the run.
     private func signal(_ s: inout State) {
         guard case .running(let pid) = s.child else { return }
-        kill(pid, command.killSignal.number)
+        send(command.killSignal.number, to: pid, refused: s.groupRefused)
         guard command.killSignal == .terminate, s.grace == nil, let grace = command.terminateGrace
         else { return }
         s.grace = Task { [self, clock] in
@@ -444,11 +473,29 @@ final class Execution: Sendable {
     // SIGKILL to a program that still runs at the end of the grace of its SIGTERM.
     private func killAfterGrace() {
         state.withLock { s in
-            if case .running(let pid) = s.child { kill(pid, SIGKILL) }
+            if case .running(let pid) = s.child { send(SIGKILL, to: pid, refused: s.groupRefused) }
         }
     }
 
-    private func ended(_ termination: Termination) {
+    // A signal to the program, or to its whole group when the command owns one, which the
+    // program leads unless run refused it. The caller holds the lock.
+    private func send(_ number: Int32, to pid: pid_t, refused: Bool) {
+        if command.ownsGroup, !refused { killpg(pid, number) } else { kill(pid, number) }
+    }
+
+    // True when the program leads a process group of its own. ESRCH means it has already ended
+    // and been reaped, so there's nothing left to check and its result stands.
+    private static func leadsGroup(_ pid: pid_t) -> Bool {
+        let group = getpgid(pid)
+        return group == pid || (group == -1 && errno == ESRCH)
+    }
+
+    // Foundation has reaped the program. For a command that owns its group, one more SIGKILL
+    // goes to the group before the result can come, for anything the program left running in
+    // it. Only the program could have made a group with its pid as the id, and the system won't
+    // give that pid to a new program while the group has a member, so this reaches nothing else,
+    // and ESRCH just means the group has already gone.
+    private func ended(_ termination: Termination, pid: pid_t) {
         let (writer, waiter, grace) = state.withLock { s in
             s.child = .ended(termination)
             let writer = s.writer
@@ -457,6 +504,7 @@ final class Execution: Sendable {
             s.grace = nil
             return (writer, takeWaiterIfDone(&s), grace)
         }
+        if command.ownsGroup { killpg(pid, SIGKILL) }
         grace?.cancel()
         writer?.close(flags: .stop)
         waiter?.resume()

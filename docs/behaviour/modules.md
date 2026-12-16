@@ -867,6 +867,12 @@ without a fenced block around it, is `job-not-json`.
   failed: \<detail\>." to the Event log, with the first line of what went wrong, masked and cut
   short, for example "the job stopped with code 1." or "the job's answer couldn't be read.". The
   module only gets `job-failed`.
+- **Managed hooks.** An administrator's managed hooks and plugins still run for a job, as safe
+  mode keeps them by design, and they can see its masked prompt. The CLI leads a process group of
+  its own and Bifrost ends the whole group with the job, and once more after the CLI ends, so
+  nothing a hook or plugin starts in it outlives the job. A CLI that doesn't start in a group of
+  its own is killed at once and the job fails, with "Couldn't start the module job in its own
+  process group." in the Event log.
 - A job's model is the one you picked in Settings, then the manifest's suggestion as you last
   allowed it, then the Claude Code CLI's own default.
 

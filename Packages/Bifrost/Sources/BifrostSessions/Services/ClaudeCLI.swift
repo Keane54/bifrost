@@ -99,20 +99,22 @@ package struct ClaudeRunner: Sendable {
     // after a cancel the result comes when claude ended (Command.waitsForEnd). outputLimit caps
     // stdout and stderr, input goes to stdin (only a module job sends any) and priority sets the
     // QoS class claude starts at. extraEnvironment goes on top of the child env after its clean,
-    // so a run can set a CLAUDE_CODE_ variable the clean would otherwise take out.
+    // so a run can set a CLAUDE_CODE_ variable the clean would otherwise take out. ownsGroup
+    // starts claude in a process group of its own, which every kill reaches, so nothing it starts
+    // outlives the run (Command.ownsGroup).
     package func run(
         _ arguments: [String], directory: String? = nil, timeout: Duration = .seconds(10),
         killSignal: KillSignal = .kill,
         terminateGrace: Duration? = Command.defaultTerminateGrace, waitsForEnd: Bool = false,
         outputLimit: Int = 1_048_576, input: Data? = nil, priority: QualityOfService? = nil,
-        extraEnvironment: [String: String] = [:]
+        extraEnvironment: [String: String] = [:], ownsGroup: Bool = false
     ) async -> ExecResult {
         let env = environment.merging(extraEnvironment) { _, extra in extra }
         return await runner.run(
             Command(
                 path, arguments, directory: directory, environment: env, timeout: timeout,
                 killSignal: killSignal, terminateGrace: terminateGrace, outputLimit: outputLimit,
-                input: input, waitsForEnd: waitsForEnd, priority: priority))
+                input: input, waitsForEnd: waitsForEnd, priority: priority, ownsGroup: ownsGroup))
     }
 }
 
