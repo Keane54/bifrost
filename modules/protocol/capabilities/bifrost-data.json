@@ -1,0 +1,122 @@
+{
+  "capability": "bifrost-data",
+  "version": 1,
+  "doc": ["Bifrost's own data a module can read, each part behind a permission of its own: your",
+          "session list, your plan usage and the service status Bifrost checks. Times are whole",
+          "milliseconds since 1970, and a field with nothing in it is null rather than left out."],
+  "permissions": {
+    "read-sessions": { "tier": "standard", "approved": "2026-12-01",
+      "title": "See your session list: names, states, folders and branches" },
+    "read-usage": { "tier": "standard", "approved": "2026-12-01", "title": "See your plan usage" },
+    "read-service-status": { "tier": "standard", "approved": "2026-12-01",
+      "title": "See the service status Bifrost checks" }
+  },
+  "enums": {
+    "SessionState": ["working", "needs-you", "error", "idle", "parked"],
+    "ServiceLevel": ["none", "minor", "major", "critical", "maintenance", "unknown"],
+    "UsageSource": ["account", "session"]
+  },
+  "types": {
+    "Session": {
+      "doc": ["One row of the session list, with its git branch, or null when it has none."],
+      "fields": { "name": "string", "state": "SessionState", "folder": "string",
+                  "branch": { "nullable": "string" } }
+    },
+    "UsageWindow": {
+      "doc": ["One window of plan usage: how much of it is used, as a whole percent, and when it",
+              "starts again, or null when Bifrost doesn't know."],
+      "fields": { "usedPercent": { "int": [0, 100] }, "resetsAt": { "nullable": "time" } }
+    },
+    "Usage": {
+      "swift": "UsageSummary",
+      "doc": ["Your plan usage. source says where Bifrost read it, the account or the sessions it",
+              "runs, and a window it has no number for is null."],
+      "fields": { "source": "UsageSource", "updatedAt": "time",
+                  "fiveHour": { "nullable": "UsageWindow" },
+                  "sevenDay": { "nullable": "UsageWindow" } }
+    },
+    "Incident": {
+      "swift": "IncidentSummary",
+      "doc": ["One incident on a service Bifrost checks, with when it started if Bifrost knows."],
+      "fields": { "name": "string", "impact": "ServiceLevel", "status": "string",
+                  "startedAt": { "nullable": "time" } }
+    },
+    "ServiceStatus": {
+      "swift": "ServiceSummary",
+      "doc": ["One service Bifrost checks. since is when its level last changed and checkedAt",
+              "when Bifrost last looked."],
+      "fields": { "id": "string", "name": "string", "level": "ServiceLevel",
+                  "since": { "nullable": "time" }, "checkedAt": { "nullable": "time" },
+                  "incidents": { "list": "Incident" } }
+    }
+  },
+  "calls": {
+    "sessions.list": {
+      "client": "sessions()", "permission": "read-sessions", "args": {},
+      "answer": { "list": "Session", "most": 200 }, "fit": "sessions",
+      "doc": ["Your sessions, newest activity first, up to 200 of them and never one Discuss",
+              "started. A list too long for one answer comes back cut short rather than refused."],
+      "sample": { "shape": { "list": "Session" } }
+    },
+    "usage.get": {
+      "client": "usage()", "permission": "read-usage", "args": {},
+      "answer": { "nullable": "Usage" },
+      "doc": ["Your plan usage, or null until Bifrost has read any."],
+      "sample": { "shape": { "nullable": "Usage" } }
+    },
+    "serviceStatus.get": {
+      "client": "serviceStatus()", "permission": "read-service-status", "args": {},
+      "answer": { "list": "ServiceStatus" },
+      "doc": ["A row for each service Bifrost checks, with its incidents, as the Service status",
+              "panel last saw them."],
+      "sample": { "shape": { "list": "ServiceStatus" } }
+    }
+  },
+  "samples": {
+    "demo": {
+      "sessions.list": [
+        { "name": "Notes", "state": "needs-you", "folder": "/Users/example/notes",
+          "branch": "main" },
+        { "name": "Site", "state": "idle", "folder": "/Users/example/site", "branch": null }
+      ],
+      "usage.get": { "source": "account", "updatedAt": 1765101600000,
+        "fiveHour": { "usedPercent": 42, "resetsAt": 1765112400000 }, "sevenDay": null },
+      "serviceStatus.get": [
+        { "id": "api", "name": "API", "level": "minor", "since": 1765101000000,
+          "checkedAt": 1765101600000, "incidents": [{ "name": "Slow answers", "impact": "minor",
+            "status": "investigating", "startedAt": 1765101000000 }] }
+      ]
+    },
+    "unread": { "usage.get": null }
+  },
+  "examples": [
+    { "name": "theSessionsComeInTheFilesOrder", "call": "sessions.list", "args": {},
+      "sample": "demo", "answer": [
+        { "name": "Notes", "state": "needs-you", "folder": "/Users/example/notes",
+          "branch": "main" },
+        { "name": "Site", "state": "idle", "folder": "/Users/example/site", "branch": null }] },
+    { "call": "sessions.list", "args": {}, "refused": "no-sample-data" },
+    { "call": "sessions.list", "args": { "all": true }, "sample": "demo",
+      "refused": "bad-input" },
+    { "call": "sessions.list", "args": {}, "sample": "demo", "grants": [],
+      "refused": "not-allowed" },
+    { "call": "usage.get", "args": {}, "sample": "demo",
+      "answer": { "source": "account", "updatedAt": 1765101600000,
+        "fiveHour": { "usedPercent": 42, "resetsAt": 1765112400000 }, "sevenDay": null } },
+    { "name": "usageIsNullUntilBifrostHasReadAny", "call": "usage.get", "args": {},
+      "sample": "unread", "answer": null },
+    { "call": "usage.get", "args": {}, "refused": "no-sample-data" },
+    { "call": "usage.get", "args": { "all": true }, "sample": "demo", "refused": "bad-input" },
+    { "call": "usage.get", "args": {}, "sample": "demo", "grants": [],
+      "refused": "not-allowed" },
+    { "call": "serviceStatus.get", "args": {}, "sample": "demo",
+      "answer": [{ "id": "api", "name": "API", "level": "minor", "since": 1765101000000,
+        "checkedAt": 1765101600000, "incidents": [{ "name": "Slow answers", "impact": "minor",
+          "status": "investigating", "startedAt": 1765101000000 }] }] },
+    { "call": "serviceStatus.get", "args": {}, "refused": "no-sample-data" },
+    { "call": "serviceStatus.get", "args": { "all": true }, "sample": "demo",
+      "refused": "bad-input" },
+    { "call": "serviceStatus.get", "args": {}, "sample": "demo", "grants": [],
+      "refused": "not-allowed" }
+  ]
+}

@@ -61,4 +61,20 @@ struct CapabilityFacadesTests {
         #expect(ModulePermission(rawValue: "notify")?.title == "Show notifications")
         #expect(ModuleCall.permission(forName: "notify") == .notify)
     }
+
+    @Test func bifrostDataMatchesItsSpec() {
+        #expect(ModulePermission(rawValue: "read-sessions")?.tier == .standard)
+        #expect(
+            ModulePermission(rawValue: "read-sessions")?.title
+                == "See your session list: names, states, folders and branches")
+        #expect(ModulePermission(rawValue: "read-usage")?.tier == .standard)
+        #expect(ModulePermission(rawValue: "read-usage")?.title == "See your plan usage")
+        #expect(ModulePermission(rawValue: "read-service-status")?.tier == .standard)
+        #expect(
+            ModulePermission(rawValue: "read-service-status")?.title
+                == "See the service status Bifrost checks")
+        #expect(ModuleCall.permission(forName: "sessions.list") == .readSessions)
+        #expect(ModuleCall.permission(forName: "usage.get") == .readUsage)
+        #expect(ModuleCall.permission(forName: "serviceStatus.get") == .readServiceStatus)
+    }
 }

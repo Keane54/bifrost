@@ -87,8 +87,8 @@ package enum ModuleCall: Sendable, Equatable {
 
     private static func call(_ name: Name, args: WireValue, limits: CallLimits) -> ModuleCall? {
         switch name {
-        // Storage's and notify's calls are read by their generated parse, whose only refusal is
-        // bad-input.
+        // Storage's, notify's and the data calls are read by their generated parse, whose only
+        // refusal is bad-input.
         case .storageGet:
             guard case .success(.get(let key)) = StorageCall.parse(.get, args: args, limits: limits)
             else { return nil }
@@ -106,11 +106,17 @@ package enum ModuleCall: Sendable, Equatable {
             else { return nil }
             return .notify(title: title, body: body)
         case .sessionsList:
-            return objectFields(args, only: []).map { _ in ModuleCall.sessionsList }
+            guard case .success = BifrostDataCall.parse(.sessions, args: args, limits: limits)
+            else { return nil }
+            return .sessionsList
         case .usageGet:
-            return objectFields(args, only: []).map { _ in ModuleCall.usageGet }
+            guard case .success = BifrostDataCall.parse(.usage, args: args, limits: limits)
+            else { return nil }
+            return .usageGet
         case .serviceStatusGet:
-            return objectFields(args, only: []).map { _ in ModuleCall.serviceStatusGet }
+            guard case .success = BifrostDataCall.parse(.serviceStatus, args: args, limits: limits)
+            else { return nil }
+            return .serviceStatusGet
         case .job:
             guard let fields = objectFields(args, only: ["prompt", "input", "json"]) else {
                 return nil

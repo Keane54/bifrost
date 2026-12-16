@@ -17,6 +17,7 @@ package struct SampleServices: ModuleServices {
     private let data: SampleData
     private let storage: StorageSamples
     private let notifications: NotifySamples
+    private let bifrostData: BifrostDataSamples
     private let on: @MainActor @Sendable () -> Bool
     private let log: @Sendable (String) -> Void
     private let discussWait: DiscussWait
@@ -32,6 +33,9 @@ package struct SampleServices: ModuleServices {
         self.data = data
         self.storage = StorageSamples(storage)
         notifications = NotifySamples(log: log)
+        bifrostData = BifrostDataSamples(
+            sessions: data.sessions?.map(\.answer), usage: data.usage,
+            serviceStatus: data.serviceStatus)
         on = isOn
         self.log = log
         discussWait = DiscussWait(timeline: Timeline(clock), wait: limits.discussCooldown)
@@ -64,16 +68,19 @@ package struct SampleServices: ModuleServices {
             .serve(with: notifications, for: calling())
     }
 
+    // The data calls answer the file's values through their generated samples. The router still
+    // orders and cuts the session list itself until bifrost-data's step 8 part, so sessions hands
+    // it the file's rows, whose ids and times keep the file's order.
     @MainActor package func sessions() async -> Result<[SessionSummary], CallRefusal> {
         Self.answer(data.sessions)
     }
 
     @MainActor package func usage() async -> Result<UsageSummary?, CallRefusal> {
-        Self.answer(data.usage)
+        await bifrostData.usage(for: calling())
     }
 
     @MainActor package func serviceStatus() async -> Result<[ServiceSummary], CallRefusal> {
-        Self.answer(data.serviceStatus)
+        await bifrostData.serviceStatus(for: calling())
     }
 
     // A job answers at once, with the file's text for a text job and its JSON for a JSON one.

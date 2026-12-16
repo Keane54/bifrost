@@ -2,8 +2,20 @@
 // its wire name, with only the args keys Bifrost takes, and rejects with a BifrostCallError when
 // the host or Bifrost turns it down. Bifrost checks every call and every cap again whatever the
 // module sends, so nothing here adds a power or relies on a check of its own.
+import { bifrostDataCalls } from './generated/bifrost-data.ts'
 import { notifyCalls } from './generated/notify.ts'
 import { storageCalls } from './generated/storage.ts'
+
+// The answers of the calls that read Bifrost's data, which bifrost-data.json describes.
+export type {
+  Incident,
+  ServiceLevel,
+  ServiceStatus,
+  Session,
+  SessionState,
+  Usage,
+  UsageWindow,
+} from './generated/bifrost-data.ts'
 
 // Any value a call can carry, as JSON.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -78,46 +90,6 @@ export const limits = Object.freeze({
   slackHistory: 50,
   slackHistoryDefault: 30,
 })
-
-// One row of the session list, newest activity first, up to 200 of them.
-export type SessionState = 'working' | 'needs-you' | 'error' | 'idle' | 'parked'
-export interface Session {
-  readonly branch: string | null
-  readonly folder: string
-  readonly name: string
-  readonly state: SessionState
-}
-
-// Times are whole milliseconds since 1970.
-export interface UsageWindow {
-  readonly usedPercent: number
-  readonly resetsAt: number | null
-}
-export interface Usage {
-  readonly fiveHour: UsageWindow | null
-  readonly sevenDay: UsageWindow | null
-  // Where Bifrost read the usage: the account, or the sessions it runs.
-  readonly source: 'account' | 'session'
-  readonly updatedAt: number
-}
-
-export type ServiceLevel = 'none' | 'minor' | 'major' | 'critical' | 'maintenance' | 'unknown'
-export interface Incident {
-  readonly impact: ServiceLevel
-  readonly name: string
-  readonly startedAt: number | null
-  readonly status: string
-}
-// One service Bifrost checks. since is when its level last changed and checkedAt when Bifrost
-// last looked.
-export interface ServiceStatus {
-  readonly checkedAt: number | null
-  readonly id: string
-  readonly incidents: Incident[]
-  readonly level: ServiceLevel
-  readonly name: string
-  readonly since: number | null
-}
 
 // A module job: a prompt, any input it works on, and json to ask for one JSON value back rather
 // than text.
@@ -201,6 +173,8 @@ async function call<T>(name: string, given: Record<string, Json | undefined> = {
 
 const done = () => undefined
 
+const bifrostData = bifrostDataCalls(call)
+
 function job(request: JobRequest & { readonly json: true }): Promise<{ readonly json: Json }>
 function job(request: JobRequest & { readonly json?: false }): Promise<{ readonly text: string }>
 function job(request: JobRequest): Promise<JobAnswer>
@@ -217,11 +191,11 @@ export const bifrost = Object.freeze({
   // Needs notify. It resolves when Notifications are off in Settings too.
   notify: notifyCalls(call).notify,
   // Needs read-sessions.
-  sessions: (): Promise<Session[]> => call('sessions.list'),
+  sessions: bifrostData.sessions,
   // Needs read-usage. null until Bifrost has read any usage.
-  usage: (): Promise<Usage | null> => call('usage.get'),
+  usage: bifrostData.usage,
   // Needs read-service-status.
-  serviceStatus: (): Promise<ServiceStatus[]> => call('serviceStatus.get'),
+  serviceStatus: bifrostData.serviceStatus,
   // Needs llm-jobs. A job waits for the user's Refresh unless the module also has llm-jobs-auto.
   job,
   // Needs discuss. It resolves as soon as Bifrost has the request, before the user answers.

@@ -23,6 +23,8 @@ package final class HeimdallCore {
     package let storageService: StorageService
     // Modules' notifications.
     package let notifyService: NotifyService
+    // The sessions, usage and service status modules read.
+    package let bifrostDataService: BifrostDataService
     // Slack's account, in a build that can connect it.
     package let slack: SlackParts?
 
@@ -125,7 +127,12 @@ package final class HeimdallCore {
         storageService = storage
         let notify = NotifyService(links: links)
         notifyService = notify
-        lifecycle = [storage, notify]
+        // A session Discuss started is hidden by the row id and the short id it's recorded under.
+        let data = BifrostDataService(
+            links: links, hidden: { Set(me.core?.store?.discussSessions ?? []) },
+            waitForStart: { await me.core?.desk.waitForStart() })
+        bifrostDataService = data
+        lifecycle = [storage, notify, data]
         // The 10-minute wait for a turn counts the time the Mac sleeps, so it's on the
         // continuous clock rather than the app's.
         jobs = ModuleJobs(
@@ -677,13 +684,10 @@ package final class HeimdallCore {
         notifyService.send(from: module, title: title, body: body)
     }
 
-    // Bifrost's sessions apart from the ones Discuss started, matched by row id and by short id,
-    // as a session's recorded by its short id the moment it launches, before it has a row.
+    // Bifrost's sessions apart from the ones Discuss started, from the bifrost-data service, which
+    // the shell's tests use until bifrost-data's step 8 part.
     func listedSessions() -> [SessionSummary] {
-        let hidden = Set(store?.discussSessions ?? [])
-        return links.sessions().filter { row in
-            !hidden.contains(row.id) && !(row.shortId.map { hidden.contains($0) } ?? false)
-        }
+        bifrostDataService.listed()
     }
 
     func usage() -> UsageSummary? { links.usage() }
@@ -1016,20 +1020,20 @@ private struct CoreServices: ModuleServices {
             .serve(with: core.notifyService, for: calling())
     }
 
-    // A Discuss start that's under way is waited for, so its session is recorded before the
-    // rows are read and never shows here.
+    // The data calls go to the core's bifrost-data service, which waits out a Discuss start
+    // that's under way before it reads the rows. The router still orders and cuts the session
+    // list itself until bifrost-data's step 8 part, so sessions hands it the service's rows as
+    // they are, ids and times included.
     @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal> {
-        await core.desk.waitForStart()
-        guard allows(.readSessions) else { return .success([]) }
-        return .success(core.listedSessions())
+        .success(await core.bifrostDataService.rows(for: calling()))
     }
 
     @MainActor func usage() async -> Result<UsageSummary?, CallRefusal> {
-        .success(allows(.readUsage) ? core.usage() : nil)
+        await core.bifrostDataService.usage(for: calling())
     }
 
     @MainActor func serviceStatus() async -> Result<[ServiceSummary], CallRefusal> {
-        .success(allows(.readServiceStatus) ? core.serviceStatus() : [])
+        await core.bifrostDataService.serviceStatus(for: calling())
     }
 
     @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal> {

@@ -22,6 +22,12 @@ export function comment(lines: readonly string[], indent: string): string[] {
   return out
 }
 
+// The name with "A" or "An" in front, as a comment that starts with a type's name reads it. A name
+// that starts with U takes "A", as Usage does.
+export function aOrAn(name: string): string {
+  return `${/^[AEIO]/.test(name) ? 'An' : 'A'} ${name}`
+}
+
 // A whole number with an underscore between each group of three digits from 1,000, as the repo's
 // Swift and TypeScript write them.
 export function grouped(number: number): string {

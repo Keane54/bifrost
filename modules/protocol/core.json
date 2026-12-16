@@ -1,5 +1,5 @@
 {
-  "capabilities": ["storage", "notify"],
+  "capabilities": ["storage", "notify", "bifrost-data"],
   "refusalOrder": [
     "module-off",
     "not-allowed",

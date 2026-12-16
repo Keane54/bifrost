@@ -5,7 +5,7 @@
 // a string's UTF-8 bytes, never with a Regex over Characters, which would take a Kelvin sign
 // (U+212A) for a K. Nothing generated uses Any or a force unwrap, and every line fits in 100
 // columns.
-import { comment, fit, grouped } from './layout.ts'
+import { aOrAn, comment, fit, grouped } from './layout.ts'
 import { camel, capabilityModel, limitsIn, oneOfName, typesIn } from './model.ts'
 import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
 import { parsePattern } from './pattern.ts'
@@ -646,7 +646,7 @@ class CapabilitySwift {
       '        ])',
       '    }',
       '',
-      ...comment([`A ${name} read from its wire form, as a module sends it in a call's args ` +
+      ...comment([`${aOrAn(name)} read from its wire form, as a module sends it in a call's args ` +
         'or a sample file gives it in place of a real answer: exactly its keys, each of its ' +
         'shape, with an answer\'s text cleaned and cut as Bifrost cuts it, or nil.'], '    '),
       limits
@@ -816,9 +816,11 @@ class CapabilitySwift {
         `    private let ${call.client.name}Answer: ${this.type(call.answer, call)}?`),
       '',
     ]
-    const signature = `package init(${params.join(', ')}) {`
+    lines.push('    // Nonisolated, so a sample run\'s services, which aren\'t on the main ' +
+      'actor, can make it.')
+    const signature = `package nonisolated init(${params.join(', ')}) {`
     if (4 + signature.length <= 100) lines.push(`    ${signature}`)
-    else lines.push('    package init(', ...packed(params, '        '), '    ) {')
+    else lines.push('    package nonisolated init(', ...packed(params, '        '), '    ) {')
     lines.push(...calls.map(call =>
       `        ${call.client.name}Answer = ${ident(call.client.name)}`), '    }')
     for (const call of calls) {

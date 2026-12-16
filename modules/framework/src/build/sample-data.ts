@@ -1,9 +1,9 @@
 // Checks a module's sample-data.json the way Bifrost reads it for Use sample data (SampleData.parse
 // in SampleData.swift), so the build and the sample answers refuse a file Bifrost would, in
 // Bifrost's own words: version 1, only the keys it knows at the top and in calls, storage keys
-// storage.set takes within the storage cap, a list for sessions.list and serviceStatus.get, and a
-// job's text and JSON answers. The rows in those lists and usage.get's answer are read by
-// Bifrost's own session, usage and service types, so their shapes are left for Bifrost to check.
+// storage.set takes within the storage cap, the answers of the calls that read Bifrost's data, and
+// a job's text and JSON answers. The data calls' rows and usage.get's answer are read with the
+// check bifrost-data.json generates, so a row Bifrost would refuse fails here too.
 // Slack's answers are checked here in full, and read the way Bifrost reads them, with names and
 // text cleaned and cut, so the sample answers give a module what Bifrost would: up to 20 channels,
 // each once, as {id, name}, each channel's messages keyed by its id, each thread's parent and
@@ -13,6 +13,7 @@ import { Buffer } from 'node:buffer'
 import { limits } from '../client/calls.ts'
 import type { SlackChannel, SlackMessage } from '../client/calls.ts'
 import { slackIDs, storageKey } from '../testing/call-args.ts'
+import { checkBifrostDataSample } from '../testing/generated/bifrost-data.ts'
 import { isHidden } from '../text.ts'
 import { byCodePoint, printableKey } from './manifest.ts'
 
@@ -97,9 +98,10 @@ export function checkSampleData(value: unknown): void {
     calls = value.calls
   }
   if (Object.hasOwn(value, 'storage')) checkStorage(value.storage)
-  // Only usage.get can answer null, which it gives before Bifrost has read any usage.
-  for (const name of ['sessions.list', 'serviceStatus.get']) {
-    if (Object.hasOwn(calls, name) && !Array.isArray(calls[name])) {
+  // Each data call's answer as Bifrost reads it, where only usage.get's can be null, which it
+  // gives before Bifrost has read any usage.
+  for (const name of ['sessions.list', 'usage.get', 'serviceStatus.get']) {
+    if (Object.hasOwn(calls, name) && checkBifrostDataSample(name, calls[name]) === null) {
       throw new SampleDataError('badAnswer', name)
     }
   }

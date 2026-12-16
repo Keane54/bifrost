@@ -5,7 +5,7 @@
 // each call, the permissions and refusal texts, the sample checks and, for a spec whose samples
 // are all the file's values, the sample answers. Nothing here is a check that counts at run time,
 // as Bifrost checks every call again.
-import { comment, fit, grouped } from './layout.ts'
+import { aOrAn, comment, fit, grouped } from './layout.ts'
 import { clientOrder, isOptional, oneOfName, typesIn } from './model.ts'
 import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
 import { countRange, parsePattern } from './pattern.ts'
@@ -625,8 +625,9 @@ class TestingTS {
     this.uses.helpers.add('exactFields')
     const keys = `[${type.fields.map(field => tsString(field.name)).join(', ')}]`
     const lines = [
-      ...comment([`A ${name} as Bifrost reads it from where it's given (${type.swift}(wire:)): ` +
-        'exactly its keys, each of its shape, with text cleaned and cut.'], ''),
+      ...comment([`${aOrAn(name)} as Bifrost reads it from where it's given ` +
+        `(${type.swift}(wire:)): exactly its keys, each of its shape, with text cleaned and cut.`],
+      ''),
       `function read${name}(value: unknown): ${name} | undefined {`,
       ...fit(`const fields = exactFields(value, ${keys})`, '  ', 'ts'),
       '  if (fields === undefined) return undefined',

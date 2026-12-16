@@ -1,4 +1,5 @@
 import BifrostModuleHostCore
+import BifrostSessions
 import BifrostTestSupport
 import Foundation
 import Testing
@@ -85,5 +86,31 @@ extension HeimdallCoreTests {
         #expect(!rig.core.granted(.notify, to: demo))
         #expect(rig.links.notes.isEmpty)
         #expect(!rig.links.seen.values.contains("notificationsOn"))
+    }
+
+    // A data call whose grant goes as it's served gets the empty answer it always has, never
+    // not-allowed, and Bifrost's data isn't read.
+    @Test func aDataCallThatLosesItsGrantAsItsServedAnswersEmpty() async throws {
+        // Each call, the permission it loses, its empty answer and the link it would read.
+        let calls: [(String, ModulePermission, WireValue, String)] = [
+            ("sessions.list", .readSessions, .array([]), "sessions"),
+            ("usage.get", .readUsage, .null, "usage"),
+            ("serviceStatus.get", .readServiceStatus, .array([]), "serviceStatus"),
+        ]
+        for (name, permission, empty, link) in calls {
+            let rig = try ServicesRig()
+            defer { rig.remove() }
+            rig.links.rows = [
+                SessionSummary(
+                    id: "row-a", shortId: nil, name: "Notes", state: .idle,
+                    folder: "/Users/example/notes", branch: nil, lastActivity: 1)
+            ]
+            let demo = rig.module(asks: [permission])
+            let router = try await rig.router(for: demo, losing: permission)
+            let answer = await router.answer(name: name, args: .object([:]))
+            #expect(answer == .value(empty), "\(name)")
+            #expect(!rig.core.granted(permission, to: demo), "\(name)")
+            #expect(!rig.links.seen.values.contains(link), "\(name)")
+        }
     }
 }

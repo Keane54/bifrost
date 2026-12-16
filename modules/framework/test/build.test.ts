@@ -337,6 +337,44 @@ test('sampleDataWithAnUnknownKeyIsRefused', async t => {
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'dist', 'sample-data.json'), 'utf8')), taken)
 })
 
+// The data calls' answers are read as Bifrost reads them, with the check bifrost-data.json
+// generates, so a row Bifrost would refuse fails the build too, naming only its call.
+test('aSampleRowBifrostWouldRefuseFailsTheBuild', async t => {
+  const session = { name: 'Notes', state: 'idle', folder: '/Users/example/notes', branch: null }
+  const usage = { source: 'account', updatedAt: 1, fiveHour: null, sevenDay: null }
+  const incident = { name: 'Slow', impact: 'minor', status: 'investigating', startedAt: null }
+  const service = {
+    id: 'api',
+    name: 'API',
+    level: 'none',
+    since: null,
+    checkedAt: null,
+    incidents: [incident],
+  }
+  const without = (row: Record<string, unknown>, key: string) =>
+    Object.fromEntries(Object.entries(row).filter(([name]) => name !== key))
+  const refused: [string, unknown][] = [
+    ['sessions.list', [{ ...session, state: 'busy' }]],
+    ['sessions.list', [without(session, 'branch')]],
+    ['usage.get', { ...usage, source: 'team' }],
+    ['usage.get', { ...usage, fiveHour: { usedPercent: 101, resetsAt: null } }],
+    ['serviceStatus.get', [{ ...service, level: 'down' }]],
+    ['serviceStatus.get', [{ ...service, incidents: [without(incident, 'startedAt')] }]],
+  ]
+  for (const [key, value] of refused) {
+    const sample = json({ version: 1, calls: { [key]: value } })
+    const root = tempModule(t, { 'sample-data.json': sample })
+    const message = sampleRefusals.badAnswer.replace('{key}', key)
+    const what = `${key} ${JSON.stringify(value)}`
+    const refusal = { name: 'SampleDataError', refusal: 'badAnswer', message }
+    await assert.rejects(buildModule({ root }), refusal, what)
+    assert.ok(!existsSync(join(root, 'dist')), what)
+  }
+
+  const calls = { 'sessions.list': [session], 'usage.get': usage, 'serviceStatus.get': [service] }
+  await buildModule({ root: tempModule(t, { 'sample-data.json': json({ version: 1, calls }) }) })
+})
+
 const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
 
 function command(root: string, ...args: string[]) {

@@ -93,6 +93,143 @@
           "notifyBody": 300
         }
       }
+    },
+    "bifrost-data": {
+      "version": 1,
+      "sha256": "2baf35c70383e8a0c26e6ead460efcc12255ec3c24012fecb2f29dd6396659cf",
+      "surface": {
+        "calls": {
+          "sessions.list": {
+            "permission": "read-sessions",
+            "args": {},
+            "answer": {
+              "list": {
+                "type": "Session"
+              },
+              "most": 200,
+              "unique": null
+            }
+          },
+          "usage.get": {
+            "permission": "read-usage",
+            "args": {},
+            "answer": {
+              "nullable": {
+                "type": "Usage"
+              }
+            }
+          },
+          "serviceStatus.get": {
+            "permission": "read-service-status",
+            "args": {},
+            "answer": {
+              "list": {
+                "type": "ServiceStatus"
+              },
+              "most": null,
+              "unique": null
+            }
+          }
+        },
+        "types": {
+          "Session": {
+            "name": "string",
+            "state": {
+              "enum": "SessionState"
+            },
+            "folder": "string",
+            "branch": {
+              "nullable": "string"
+            }
+          },
+          "UsageWindow": {
+            "usedPercent": {
+              "int": [
+                0,
+                100
+              ]
+            },
+            "resetsAt": {
+              "nullable": "time"
+            }
+          },
+          "Usage": {
+            "source": {
+              "enum": "UsageSource"
+            },
+            "updatedAt": "time",
+            "fiveHour": {
+              "nullable": {
+                "type": "UsageWindow"
+              }
+            },
+            "sevenDay": {
+              "nullable": {
+                "type": "UsageWindow"
+              }
+            }
+          },
+          "Incident": {
+            "name": "string",
+            "impact": {
+              "enum": "ServiceLevel"
+            },
+            "status": "string",
+            "startedAt": {
+              "nullable": "time"
+            }
+          },
+          "ServiceStatus": {
+            "id": "string",
+            "name": "string",
+            "level": {
+              "enum": "ServiceLevel"
+            },
+            "since": {
+              "nullable": "time"
+            },
+            "checkedAt": {
+              "nullable": "time"
+            },
+            "incidents": {
+              "list": {
+                "type": "Incident"
+              },
+              "most": null,
+              "unique": null
+            }
+          }
+        },
+        "enums": {
+          "SessionState": [
+            "working",
+            "needs-you",
+            "error",
+            "idle",
+            "parked"
+          ],
+          "ServiceLevel": [
+            "none",
+            "minor",
+            "major",
+            "critical",
+            "maintenance",
+            "unknown"
+          ],
+          "UsageSource": [
+            "account",
+            "session"
+          ]
+        },
+        "formats": {},
+        "refusals": [],
+        "permissions": [
+          "read-sessions",
+          "read-usage",
+          "read-service-status"
+        ],
+        "limits": {}
+      }
     }
   }
 }

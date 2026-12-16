@@ -10,8 +10,13 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { limits, refusalCodes } from '../src/client/calls.ts'
+import { bifrostDataLimits, bifrostDataRefusalCodes } from '../src/client/generated/bifrost-data.ts'
 import { notifyLimits, notifyRefusalCodes } from '../src/client/generated/notify.ts'
 import { storageLimits, storageRefusalCodes } from '../src/client/generated/storage.ts'
+import {
+  bifrostDataCallPermissions,
+  bifrostDataRefusalTexts,
+} from '../src/testing/generated/bifrost-data.ts'
 import { notifyCallPermissions, notifyRefusalTexts } from '../src/testing/generated/notify.ts'
 import { storageCallPermissions, storageRefusalTexts } from '../src/testing/generated/storage.ts'
 import { callPermissions, refusalTexts } from '../src/testing/sample.ts'
@@ -31,6 +36,13 @@ const generated = [
     codes: notifyRefusalCodes,
     texts: notifyRefusalTexts,
     permissions: notifyCallPermissions,
+  },
+  {
+    capability: 'bifrost-data',
+    limits: bifrostDataLimits,
+    codes: bifrostDataRefusalCodes,
+    texts: bifrostDataRefusalTexts,
+    permissions: bifrostDataCallPermissions,
   },
 ]
 

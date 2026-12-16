@@ -25,7 +25,7 @@ struct CapabilityExample: Sendable {
 
 // Every example of every spec core.json lists, in its order.
 enum CapabilityExamples {
-    static let all: [CapabilityExample] = storage + notify
+    static let all: [CapabilityExample] = storage + notify + bifrostData
 
     private static let storage: [CapabilityExample] = [
         CapabilityExample(
@@ -158,6 +158,522 @@ enum CapabilityExamples {
             capability: "notify", name: "withoutTheGrantItsNotAllowed", call: "notify",
             args: .object(["title": .string("Hello")]),
             sampleData: nil,
+            grants: [],
+            outcome: .refused("not-allowed")),
+    ]
+
+    private static let bifrostData: [CapabilityExample] = [
+        CapabilityExample(
+            capability: "bifrost-data", name: "theSessionsComeInTheFilesOrder", call:
+                "sessions.list",
+            args: .object([:]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "sessions.list": .array([
+                        .object([
+                            "name": .string("Notes"),
+                            "state": .string("needs-you"),
+                            "folder": .string("/Users/example/notes"),
+                            "branch": .string("main"),
+                        ]),
+                        .object([
+                            "name": .string("Site"),
+                            "state": .string("idle"),
+                            "folder": .string("/Users/example/site"),
+                            "branch": .null,
+                        ]),
+                    ]),
+                    "usage.get": .object([
+                        "source": .string("account"),
+                        "updatedAt": .number(1_765_101_600_000),
+                        "fiveHour": .object([
+                            "usedPercent": .number(42),
+                            "resetsAt": .number(1_765_112_400_000),
+                        ]),
+                        "sevenDay": .null,
+                    ]),
+                    "serviceStatus.get": .array([
+                        .object([
+                            "id": .string("api"),
+                            "name": .string("API"),
+                            "level": .string("minor"),
+                            "since": .number(1_765_101_000_000),
+                            "checkedAt": .number(1_765_101_600_000),
+                            "incidents": .array([
+                                .object([
+                                    "name": .string("Slow answers"),
+                                    "impact": .string("minor"),
+                                    "status": .string("investigating"),
+                                    "startedAt": .number(1_765_101_000_000),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .answer(.array([
+                .object([
+                    "name": .string("Notes"),
+                    "state": .string("needs-you"),
+                    "folder": .string("/Users/example/notes"),
+                    "branch": .string("main"),
+                ]),
+                .object([
+                    "name": .string("Site"),
+                    "state": .string("idle"),
+                    "folder": .string("/Users/example/site"),
+                    "branch": .null,
+                ]),
+            ]))),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "sessions.list",
+            args: .object([:]),
+            sampleData: nil,
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .refused("no-sample-data")),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "sessions.list",
+            args: .object(["all": .bool(true)]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "sessions.list": .array([
+                        .object([
+                            "name": .string("Notes"),
+                            "state": .string("needs-you"),
+                            "folder": .string("/Users/example/notes"),
+                            "branch": .string("main"),
+                        ]),
+                        .object([
+                            "name": .string("Site"),
+                            "state": .string("idle"),
+                            "folder": .string("/Users/example/site"),
+                            "branch": .null,
+                        ]),
+                    ]),
+                    "usage.get": .object([
+                        "source": .string("account"),
+                        "updatedAt": .number(1_765_101_600_000),
+                        "fiveHour": .object([
+                            "usedPercent": .number(42),
+                            "resetsAt": .number(1_765_112_400_000),
+                        ]),
+                        "sevenDay": .null,
+                    ]),
+                    "serviceStatus.get": .array([
+                        .object([
+                            "id": .string("api"),
+                            "name": .string("API"),
+                            "level": .string("minor"),
+                            "since": .number(1_765_101_000_000),
+                            "checkedAt": .number(1_765_101_600_000),
+                            "incidents": .array([
+                                .object([
+                                    "name": .string("Slow answers"),
+                                    "impact": .string("minor"),
+                                    "status": .string("investigating"),
+                                    "startedAt": .number(1_765_101_000_000),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "sessions.list",
+            args: .object([:]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "sessions.list": .array([
+                        .object([
+                            "name": .string("Notes"),
+                            "state": .string("needs-you"),
+                            "folder": .string("/Users/example/notes"),
+                            "branch": .string("main"),
+                        ]),
+                        .object([
+                            "name": .string("Site"),
+                            "state": .string("idle"),
+                            "folder": .string("/Users/example/site"),
+                            "branch": .null,
+                        ]),
+                    ]),
+                    "usage.get": .object([
+                        "source": .string("account"),
+                        "updatedAt": .number(1_765_101_600_000),
+                        "fiveHour": .object([
+                            "usedPercent": .number(42),
+                            "resetsAt": .number(1_765_112_400_000),
+                        ]),
+                        "sevenDay": .null,
+                    ]),
+                    "serviceStatus.get": .array([
+                        .object([
+                            "id": .string("api"),
+                            "name": .string("API"),
+                            "level": .string("minor"),
+                            "since": .number(1_765_101_000_000),
+                            "checkedAt": .number(1_765_101_600_000),
+                            "incidents": .array([
+                                .object([
+                                    "name": .string("Slow answers"),
+                                    "impact": .string("minor"),
+                                    "status": .string("investigating"),
+                                    "startedAt": .number(1_765_101_000_000),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            grants: [],
+            outcome: .refused("not-allowed")),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "usage.get",
+            args: .object([:]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "sessions.list": .array([
+                        .object([
+                            "name": .string("Notes"),
+                            "state": .string("needs-you"),
+                            "folder": .string("/Users/example/notes"),
+                            "branch": .string("main"),
+                        ]),
+                        .object([
+                            "name": .string("Site"),
+                            "state": .string("idle"),
+                            "folder": .string("/Users/example/site"),
+                            "branch": .null,
+                        ]),
+                    ]),
+                    "usage.get": .object([
+                        "source": .string("account"),
+                        "updatedAt": .number(1_765_101_600_000),
+                        "fiveHour": .object([
+                            "usedPercent": .number(42),
+                            "resetsAt": .number(1_765_112_400_000),
+                        ]),
+                        "sevenDay": .null,
+                    ]),
+                    "serviceStatus.get": .array([
+                        .object([
+                            "id": .string("api"),
+                            "name": .string("API"),
+                            "level": .string("minor"),
+                            "since": .number(1_765_101_000_000),
+                            "checkedAt": .number(1_765_101_600_000),
+                            "incidents": .array([
+                                .object([
+                                    "name": .string("Slow answers"),
+                                    "impact": .string("minor"),
+                                    "status": .string("investigating"),
+                                    "startedAt": .number(1_765_101_000_000),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .answer(.object([
+                "source": .string("account"),
+                "updatedAt": .number(1_765_101_600_000),
+                "fiveHour": .object([
+                    "usedPercent": .number(42),
+                    "resetsAt": .number(1_765_112_400_000),
+                ]),
+                "sevenDay": .null,
+            ]))),
+        CapabilityExample(
+            capability: "bifrost-data", name: "usageIsNullUntilBifrostHasReadAny", call:
+                "usage.get",
+            args: .object([:]),
+            sampleData: .object(["version": .number(1), "calls": .object(["usage.get": .null])]),
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .answer(.null)),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "usage.get",
+            args: .object([:]),
+            sampleData: nil,
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .refused("no-sample-data")),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "usage.get",
+            args: .object(["all": .bool(true)]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "sessions.list": .array([
+                        .object([
+                            "name": .string("Notes"),
+                            "state": .string("needs-you"),
+                            "folder": .string("/Users/example/notes"),
+                            "branch": .string("main"),
+                        ]),
+                        .object([
+                            "name": .string("Site"),
+                            "state": .string("idle"),
+                            "folder": .string("/Users/example/site"),
+                            "branch": .null,
+                        ]),
+                    ]),
+                    "usage.get": .object([
+                        "source": .string("account"),
+                        "updatedAt": .number(1_765_101_600_000),
+                        "fiveHour": .object([
+                            "usedPercent": .number(42),
+                            "resetsAt": .number(1_765_112_400_000),
+                        ]),
+                        "sevenDay": .null,
+                    ]),
+                    "serviceStatus.get": .array([
+                        .object([
+                            "id": .string("api"),
+                            "name": .string("API"),
+                            "level": .string("minor"),
+                            "since": .number(1_765_101_000_000),
+                            "checkedAt": .number(1_765_101_600_000),
+                            "incidents": .array([
+                                .object([
+                                    "name": .string("Slow answers"),
+                                    "impact": .string("minor"),
+                                    "status": .string("investigating"),
+                                    "startedAt": .number(1_765_101_000_000),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "usage.get",
+            args: .object([:]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "sessions.list": .array([
+                        .object([
+                            "name": .string("Notes"),
+                            "state": .string("needs-you"),
+                            "folder": .string("/Users/example/notes"),
+                            "branch": .string("main"),
+                        ]),
+                        .object([
+                            "name": .string("Site"),
+                            "state": .string("idle"),
+                            "folder": .string("/Users/example/site"),
+                            "branch": .null,
+                        ]),
+                    ]),
+                    "usage.get": .object([
+                        "source": .string("account"),
+                        "updatedAt": .number(1_765_101_600_000),
+                        "fiveHour": .object([
+                            "usedPercent": .number(42),
+                            "resetsAt": .number(1_765_112_400_000),
+                        ]),
+                        "sevenDay": .null,
+                    ]),
+                    "serviceStatus.get": .array([
+                        .object([
+                            "id": .string("api"),
+                            "name": .string("API"),
+                            "level": .string("minor"),
+                            "since": .number(1_765_101_000_000),
+                            "checkedAt": .number(1_765_101_600_000),
+                            "incidents": .array([
+                                .object([
+                                    "name": .string("Slow answers"),
+                                    "impact": .string("minor"),
+                                    "status": .string("investigating"),
+                                    "startedAt": .number(1_765_101_000_000),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            grants: [],
+            outcome: .refused("not-allowed")),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "serviceStatus.get",
+            args: .object([:]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "sessions.list": .array([
+                        .object([
+                            "name": .string("Notes"),
+                            "state": .string("needs-you"),
+                            "folder": .string("/Users/example/notes"),
+                            "branch": .string("main"),
+                        ]),
+                        .object([
+                            "name": .string("Site"),
+                            "state": .string("idle"),
+                            "folder": .string("/Users/example/site"),
+                            "branch": .null,
+                        ]),
+                    ]),
+                    "usage.get": .object([
+                        "source": .string("account"),
+                        "updatedAt": .number(1_765_101_600_000),
+                        "fiveHour": .object([
+                            "usedPercent": .number(42),
+                            "resetsAt": .number(1_765_112_400_000),
+                        ]),
+                        "sevenDay": .null,
+                    ]),
+                    "serviceStatus.get": .array([
+                        .object([
+                            "id": .string("api"),
+                            "name": .string("API"),
+                            "level": .string("minor"),
+                            "since": .number(1_765_101_000_000),
+                            "checkedAt": .number(1_765_101_600_000),
+                            "incidents": .array([
+                                .object([
+                                    "name": .string("Slow answers"),
+                                    "impact": .string("minor"),
+                                    "status": .string("investigating"),
+                                    "startedAt": .number(1_765_101_000_000),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .answer(.array([
+                .object([
+                    "id": .string("api"),
+                    "name": .string("API"),
+                    "level": .string("minor"),
+                    "since": .number(1_765_101_000_000),
+                    "checkedAt": .number(1_765_101_600_000),
+                    "incidents": .array([
+                        .object([
+                            "name": .string("Slow answers"),
+                            "impact": .string("minor"),
+                            "status": .string("investigating"),
+                            "startedAt": .number(1_765_101_000_000),
+                        ]),
+                    ]),
+                ]),
+            ]))),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "serviceStatus.get",
+            args: .object([:]),
+            sampleData: nil,
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .refused("no-sample-data")),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "serviceStatus.get",
+            args: .object(["all": .bool(true)]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "sessions.list": .array([
+                        .object([
+                            "name": .string("Notes"),
+                            "state": .string("needs-you"),
+                            "folder": .string("/Users/example/notes"),
+                            "branch": .string("main"),
+                        ]),
+                        .object([
+                            "name": .string("Site"),
+                            "state": .string("idle"),
+                            "folder": .string("/Users/example/site"),
+                            "branch": .null,
+                        ]),
+                    ]),
+                    "usage.get": .object([
+                        "source": .string("account"),
+                        "updatedAt": .number(1_765_101_600_000),
+                        "fiveHour": .object([
+                            "usedPercent": .number(42),
+                            "resetsAt": .number(1_765_112_400_000),
+                        ]),
+                        "sevenDay": .null,
+                    ]),
+                    "serviceStatus.get": .array([
+                        .object([
+                            "id": .string("api"),
+                            "name": .string("API"),
+                            "level": .string("minor"),
+                            "since": .number(1_765_101_000_000),
+                            "checkedAt": .number(1_765_101_600_000),
+                            "incidents": .array([
+                                .object([
+                                    "name": .string("Slow answers"),
+                                    "impact": .string("minor"),
+                                    "status": .string("investigating"),
+                                    "startedAt": .number(1_765_101_000_000),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            grants: [.readSessions, .readUsage, .readServiceStatus],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "bifrost-data", name: nil, call: "serviceStatus.get",
+            args: .object([:]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "sessions.list": .array([
+                        .object([
+                            "name": .string("Notes"),
+                            "state": .string("needs-you"),
+                            "folder": .string("/Users/example/notes"),
+                            "branch": .string("main"),
+                        ]),
+                        .object([
+                            "name": .string("Site"),
+                            "state": .string("idle"),
+                            "folder": .string("/Users/example/site"),
+                            "branch": .null,
+                        ]),
+                    ]),
+                    "usage.get": .object([
+                        "source": .string("account"),
+                        "updatedAt": .number(1_765_101_600_000),
+                        "fiveHour": .object([
+                            "usedPercent": .number(42),
+                            "resetsAt": .number(1_765_112_400_000),
+                        ]),
+                        "sevenDay": .null,
+                    ]),
+                    "serviceStatus.get": .array([
+                        .object([
+                            "id": .string("api"),
+                            "name": .string("API"),
+                            "level": .string("minor"),
+                            "since": .number(1_765_101_000_000),
+                            "checkedAt": .number(1_765_101_600_000),
+                            "incidents": .array([
+                                .object([
+                                    "name": .string("Slow answers"),
+                                    "impact": .string("minor"),
+                                    "status": .string("investigating"),
+                                    "startedAt": .number(1_765_101_000_000),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ]),
             grants: [],
             outcome: .refused("not-allowed")),
     ]
