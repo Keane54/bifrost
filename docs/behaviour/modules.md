@@ -863,13 +863,16 @@ spec while it runs and Swift's check is still the only one that counts.
 `modules/protocol/README.md` covers the format, the commands and what a new call takes.
 
 The specs also make sure a module that's already installed keeps working. Each one has a version,
-and `modules/protocol/wire.lock.json` keeps a fingerprint of everything about it a module could
-notice. The generator refuses a change that would break a module, such as a call, an arg or a code
-that goes or a cap that gets smaller, at any version, and any other change a module could notice
-needs the version to go up by one. `scripts/check.sh` runs it with `--check`, which also fails when
-a generated file is stale. Every example in a spec runs through Heimdall's router as a sample run
-(`CapabilityExamplesTests`) and through the framework's harness (`capability-examples.test.ts`),
-so both give the same answer, or the same refusal, for the same call.
+as does `core.json`, and `modules/protocol/wire.lock.json` keeps a fingerprint of everything about
+each of them a module could notice, down to the core's refusal codes and the cap on every call. The
+generator refuses a change that would break a module, such as a call, an arg or a code that goes or
+a cap that gets smaller, at any version, and any other change a module could notice needs the
+version to go up by one. It checks against the lock as the base commit has it, so a change can't
+rewrite the lock to suit itself. `scripts/check.sh` runs it with `--check`, which also fails when a
+generated file is stale, and CI hands it the PR's base commit, or the commit before the push. Every
+example in a spec runs through Heimdall's router as a sample run (`CapabilityExamplesTests`) and
+through the framework's harness (`capability-examples.test.ts`), so both give the same answer, or
+the same refusal, for the same call.
 
 Each capability has a service of its own in `Services/Capabilities` that does its work:
 `StorageService`, `NotifyService`, `BifrostDataService`, `JobsService`, `DiscussService`,

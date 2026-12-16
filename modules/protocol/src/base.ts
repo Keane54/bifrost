@@ -1,0 +1,65 @@
+// Reads wire.lock.json as a git commit has it, so the lock a change is compared with comes from
+// a base the change can't touch, such as the PR's base commit in CI, rather than from the same
+// checkout as the specs, where a narrowing could be committed together with a lock rewritten to
+// match it.
+import { execFileSync } from 'node:child_process'
+
+export class BaseError extends Error {}
+
+export interface Base {
+  // The ref as it was given, and the commit it names.
+  ref: string
+  commit: string
+  // The lock's text at that commit, or undefined when it has none, which only the commit that
+  // brings the lock in should see.
+  lock: string | undefined
+}
+
+function git(repo: string, args: string[]): string {
+  return execFileSync('git', args, {
+    cwd: repo,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 16 * 1024 * 1024,
+  })
+}
+
+// The commit a ref names in the repo, or undefined when it doesn't name one.
+function commitOf(repo: string, ref: string): string | undefined {
+  try {
+    return git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).trim()
+  } catch {
+    return undefined
+  }
+}
+
+// The lock at lockFile, a path from the repo's root, as the commit ref names has it. Throws
+// BaseError for a ref that doesn't name a commit here, as a base that can't be read mustn't
+// quietly turn into no base at all.
+export function readBase(repo: string, ref: string, lockFile: string): Base {
+  // A ref starting with a dash would reach git as an option.
+  const commit = ref.startsWith('-') ? undefined : commitOf(repo, ref)
+  if (commit === undefined) {
+    throw new BaseError(`--base: "${ref}" isn't a commit git can find here, so fetch it first`)
+  }
+  const path = `${commit}:./${lockFile}`
+  try {
+    git(repo, ['cat-file', '-e', path])
+  } catch {
+    return { ref, commit, lock: undefined }
+  }
+  return { ref, commit, lock: git(repo, ['cat-file', 'blob', path]) }
+}
+
+// The base a plain local run compares with when it isn't given one: origin/main where HEAD left
+// it, so a branch that's behind main isn't told it took away what main added since, or
+// origin/main itself when git can't find where they meet. undefined when there's no origin/main.
+export function defaultBase(repo: string): string | undefined {
+  const main = commitOf(repo, 'origin/main')
+  if (main === undefined) return undefined
+  try {
+    return git(repo, ['merge-base', 'HEAD', main]).trim()
+  } catch {
+    return main
+  }
+}

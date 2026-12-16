@@ -320,6 +320,17 @@ package_release() {
         --target BifrostApp -Xswiftc -warnings-as-errors
 }
 
+# The generator's check, against wire.lock.json as the commit in BIFROST_PROTOCOL_BASE has it
+# when that's set, as CI sets it to the PR's base or the commit before the push. Without it the
+# generator compares with origin/main where this branch left it.
+capabilities_check() {
+    if [ -n "${BIFROST_PROTOCOL_BASE:-}" ]; then
+        node modules/protocol/generate.ts --check --base "$BIFROST_PROTOCOL_BASE"
+    else
+        node modules/protocol/generate.ts --check
+    fi
+}
+
 run_step forbidden-selftest scripts/test-check-forbidden.sh
 run_step rules-selftest scripts/test-check-rules.sh
 run_step debug-names-selftest scripts/test-debug-only-names.sh
@@ -332,7 +343,7 @@ run_step live-mod node --test scripts/test-live-mod.ts
 # generated Swift or TypeScript file, or wire.lock.json, isn't what the specs make, and when a spec
 # change would break a module that's already installed. It writes nothing, and Node runs the
 # generator as it is, so it needs nothing installed.
-run_step capabilities node modules/protocol/generate.ts --check
+run_step capabilities capabilities_check
 # The module workspace's build, type check and tests: the framework, the scaffold, the host check's
 # test module and the workspace's own tests of the Release and host check workflows.
 run_step modules-install modules_install

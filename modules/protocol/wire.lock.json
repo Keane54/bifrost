@@ -1,5 +1,42 @@
 {
   "generatedBy": "node modules/protocol/generate.ts",
+  "lockVersion": 1,
+  "core": {
+    "version": 1,
+    "sha256": "960d1039f8581b7e367a7032263cc3855255985b4b3c37acba0d6256626d5725",
+    "surface": {
+      "refusals": [
+        "module-off",
+        "not-allowed",
+        "unknown-call",
+        "bad-input",
+        "too-fast",
+        "call-failed",
+        "not-available-yet",
+        "no-sample-data"
+      ],
+      "hostRefusals": [
+        "too-many-calls",
+        "call-too-large",
+        "bad-call",
+        "bad-answer"
+      ],
+      "limits": {
+        "callBurst": {
+          "value": 100
+        },
+        "callsPerSecond": {
+          "value": 100
+        }
+      },
+      "buckets": {
+        "calls": {
+          "burst": "callBurst",
+          "perSecond": "callsPerSecond"
+        }
+      }
+    }
+  },
   "capabilities": {
     "storage": {
       "version": 1,

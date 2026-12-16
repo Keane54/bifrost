@@ -122,6 +122,25 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
+      # check.sh's capabilities step checks the specs against wire.lock.json as the base has it, so
+      # a lock rewritten in the same change can't vouch for itself. The base is the PR's base
+      # commit, or the commit before the push, or main when a push has none. The checkout holds
+      # only this commit, so this fetches the base too and hands check.sh its SHA.
+      - name: Fetch the base of the wire lock check
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=${PR_BASE:-$BEFORE}
+          # A push that starts a branch has a before of all zeros.
+          case "$base" in
+            *[!0]*) ;;
+            *) base=main ;;
+          esac
+          git fetch --no-tags --depth=1 origin "$base"
+          commit=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+          echo "BIFROST_PROTOCOL_BASE=$commit" >> "$GITHUB_ENV"
+
       # The steps of check.sh: the self-tests of the checkers, the rules, the test of the Live
       # details mod, the module workspace's install and tests, the package tests in the test
       # sandbox, the module host of Bifrost Dev, the Debug and the Release builds, the release

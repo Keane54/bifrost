@@ -43,6 +43,7 @@ package struct CallLimits: Sendable, Equatable {
     package var noteBody: Int
     package var notePrompt: Int
     package var noteCards: Int
+    // A card's label, in UTF-16 units.
     package var noteLabel: Int
     package var noteTopic: Int
     package var noteBurst: Int

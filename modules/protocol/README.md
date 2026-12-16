@@ -15,16 +15,16 @@ there covers how Heimdall's side fits around the generated code.
 
 | Path | What it holds |
 | --- | --- |
-| `core.json` | What the router owns: the capabilities in order, which orders the calls and the permissions an approval lists, the order of the refusal codes, the core's own codes and messages, the host's four codes, and the cap on every call |
+| `core.json` | What the router owns: its version in the lock, the capabilities in order, which orders the calls and the permissions an approval lists, the order of the refusal codes, the core's own codes and messages, the host's four codes, and the cap on every call |
 | `capabilities/<name>.json` | One capability's spec. `core.json` has to list it, and a spec it doesn't list is refused |
-| `wire.lock.json` | Each capability's version and a fingerprint of everything a module could notice about it |
+| `wire.lock.json` | The core's and each capability's version and a fingerprint of everything a module could notice about it |
 | `generate.ts` and `src/` | The generator: the checker, the two emitters and the lock |
 | `test/` | The checker's, the emitters' and the lock's tests, over the fixture specs in `test/fixtures` and the copies of what they generate in `test/golden` |
 
 ## The two commands
 
 Both run from the repo's root with Node 24.2 or later and nothing installed, as the generator only
-uses `node:` modules.
+uses `node:` modules, and git to read a base.
 
 ```sh
 node modules/protocol/generate.ts           # check the specs, then write what's stale
@@ -42,6 +42,12 @@ such as `capabilities/slack.json: calls["slack.history"].args.limit: ...`, so on
 all. A change the lock refuses fails both too and writes nothing at all, even without `--check`, so
 a red check can't be turned green by running the generator.
 
+Both also take `--base <git ref>`, the commit whose `wire.lock.json` the specs are checked against
+(see "Versions and the lock"). CI hands it the PR's base commit, or the commit before the push.
+Without it a run uses `origin/main` where your branch left it, and each run starts by saying which
+lock it checked against, which is the checkout's own when there's no `origin/main` or the base is
+from before the lock. A base git can't find is an error, so fetch it first.
+
 The package's own tests run with the rest of the workspace in `pnpm --dir modules test`.
 
 ## What it writes
@@ -55,7 +61,7 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
 | `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, and the keys sample-data.json takes |
-| `modules/protocol/wire.lock.json` | The versions and fingerprints |
+| `modules/protocol/wire.lock.json` | The core's and each spec's version, fingerprint and surface |
 | `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows. The rest of the doc is its own and comes back exactly as it was |
 
 Each generated file starts with a line naming the spec and the command that made it, apart from
@@ -86,7 +92,7 @@ is the smallest that still has a bit of everything.
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
 | `enums` | Named lists of strings, such as a session's states |
-| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n}`, with `"client": true` to put it in the framework's `limits`, `"unit": "bytes"` where the docs show it as a size, and a `doc` that goes above it in `CallLimits` when its name doesn't say enough |
+| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n}`, with `"client": true` to put it in the framework's `limits`, `"unit": "bytes"` where the docs show it as a size, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
 | `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
 | `types` | The objects its answers are made of, each a map of field names to values |
@@ -173,21 +179,33 @@ the same order of checks, in Bifrost and in an author's tests.
 
 ## Versions and the lock
 
-A module that's already installed has to keep working, so `wire.lock.json` holds each
-capability's version, a SHA-256 of everything about it a module could notice, and the surface a
-change is compared on. Docs, examples, `client`, `since` and `swift` names stay out of the
-fingerprint.
+A module that's already installed has to keep working, so `wire.lock.json` holds the version of
+`core.json` and of each capability, a SHA-256 of everything about it a module could notice, and the
+surface a change is compared on. Docs, examples, `client`, `since` and `swift` names stay out of a
+capability's fingerprint. The core's covers its own refusal codes and their messages, the host's
+codes, its limits and its buckets, which hold the cap every module's calls run under, while the
+order of the specs and of the codes and the `caps` rows stay out of it, as the specs' own entries
+and the docs cover those.
 
 Some changes would break a module, and the generator refuses them at any version: a call, arg,
 answer field, type, format, enum value, permission or refusal code that goes; an arg that has to
 be there now; an arg that takes less than it did, such as a smaller range or text cap; a changed
-pattern or default; or an answer of another shape, down to the value of a limit it names. A
-change like that needs a new `framework` number in the manifest rather than a spec edit.
+pattern or default; or an answer of another shape, down to the value of a limit it names. In
+`core.json` that's a code of the core's or the host's that goes, or a limit or bucket that goes or
+allows less, such as a lower `callsPerSecond`. A change like that needs a new `framework` number in
+the manifest rather than a spec edit.
 
 Anything else that changes the fingerprint, such as a new call, an optional arg, a new field or
-refusal, or a refusal's new message, needs the version to go up by exactly one, so a jump, or a
-bump with nothing changed, is refused too. A new spec starts at 1, and a spec that goes is
-refused.
+refusal, a refusal's new message or a higher cap, needs the version to go up by exactly one, so a
+jump, or a bump with nothing changed, is refused too. A new spec starts at 1, and a spec that goes
+is refused. `core.json`'s `version` follows the same rule.
+
+The specs are checked against the lock at the base commit, the one `--base` names or `origin/main`
+where your branch left it, rather than against the checkout's own lock, which a change could
+rewrite to match itself. So however many changes a branch makes, a version that moves goes up by
+one from the base, and the checkout's lock only has to be what the specs make, which the plain run
+writes and `--check` checks. Only a base from before the lock has none, and then the checkout's
+lock is used, as it is when there's no `origin/main`.
 
 ## What a new call costs
 

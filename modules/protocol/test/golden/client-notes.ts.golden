@@ -43,6 +43,7 @@ export const notesLimits = Object.freeze({
   noteTitle: 80,
   noteBody: 300,
   notePrompt: 8_000,
+  // A card's label, in UTF-16 units.
   noteLabel: 40,
   noteList: 50,
   noteListDefault: 30,

@@ -272,7 +272,9 @@ const placeOptions: Record<Place, readonly string[]> = {
   inner: [],
 }
 
-const coreNeeds = ['capabilities', 'refusalOrder', 'refusals', 'hostRefusals', 'limits', 'buckets']
+const coreNeeds = [
+  'version', 'capabilities', 'refusalOrder', 'refusals', 'hostRefusals', 'limits', 'buckets',
+]
 const coreKeys = [...coreNeeds, 'caps']
 const specKeys = [
   'capability', 'version', 'doc', 'permissions', 'formats', 'enums', 'limits', 'buckets',
@@ -447,6 +449,7 @@ interface CoreParts {
 
 function checkCore(check: FileCheck, core: Obj, define: Define): CoreParts {
   check.object([], core, 'core.json', coreKeys, coreNeeds)
+  if (has(core, 'version')) check.integer(['version'], core.version, 1)
   const capabilities = codes(check, core, 'capabilities', 'spec')
   const hostRefusals = codes(check, core, 'hostRefusals', 'refusal', (code, path) => {
     define(check, 'refusal', 'refusal', code, path)
@@ -454,7 +457,7 @@ function checkCore(check: FileCheck, core: Obj, define: Define): CoreParts {
   if (has(core, 'refusalOrder') && !Array.isArray(core.refusalOrder)) {
     check.fail(['refusalOrder'], 'needs to be a list of refusal codes')
   }
-  // core.json has no version, so nothing in it can say since.
+  // core.json's version is only the wire lock's, so nothing in it says since.
   const scope = emptyScope(check, 0)
   scope.limits = checkLimits(scope, core.limits, define)
   scope.refusals = checkRefusals(scope, core.refusals, define)
@@ -620,7 +623,7 @@ function checkBuckets(scope: Scope, value: unknown, define: Define): void {
 
 // since is the version that added something, so it runs from 2 to the spec's version.
 function since(scope: Scope, path: Path, value: unknown): void {
-  // core.json has no version, so it doesn't take the key at all.
+  // core.json doesn't take the key at all, as its version is only the wire lock's.
   if (value === undefined || scope.version === 0) return
   if (scope.version < 2) scope.check.fail(path, 'only a spec past version 1 can say since')
   else scope.check.integer(path, value, 2, scope.version)

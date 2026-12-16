@@ -509,6 +509,15 @@ const badCases: BadCase[] = [
     message: 'holds an em dash, which no text here uses',
   },
   {
+    name: 'an em dash in a limit\'s doc',
+    change: files => {
+      notes(files).limits.noteRows.doc[0] = `The most rows ${emDash} notes.list gives.`
+    },
+    file: 'capabilities/notes.json',
+    path: 'limits.noteRows.doc[0]',
+    message: 'holds an em dash, which no text here uses',
+  },
+  {
     name: 'an em dash in a permission\'s title',
     change: files => {
       slack(files).permissions['slack-read'].title = `Read messages ${emDash} public ones`
@@ -544,6 +553,24 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'calls["notes.write"].doc',
+    message: 'needs to be a list of lines with some text in it',
+  },
+  {
+    name: 'a limit doc that isn\'t a list',
+    change: files => {
+      notes(files).limits.noteRows.doc = 'The most rows notes.list gives.'
+    },
+    file: 'capabilities/notes.json',
+    path: 'limits.noteRows.doc',
+    message: 'needs to be a list of lines with some text in it',
+  },
+  {
+    name: 'a limit doc with no text',
+    change: files => {
+      notes(files).limits.noteRows.doc = ['  ']
+    },
+    file: 'capabilities/notes.json',
+    path: 'limits.noteRows.doc',
     message: 'needs to be a list of lines with some text in it',
   },
   {
@@ -648,6 +675,24 @@ const badCases: BadCase[] = [
     file: 'capabilities/notes.json',
     path: 'limits.noteList.since',
     message: 'needs to be a whole number from 2 to 2',
+  },
+  {
+    name: 'core.json with no version',
+    change: files => {
+      delete core(files).version
+    },
+    file: 'core.json',
+    path: '',
+    message: 'core.json needs "version"',
+  },
+  {
+    name: 'core.json at version 0',
+    change: files => {
+      core(files).version = 0
+    },
+    file: 'core.json',
+    path: 'version',
+    message: 'needs to be a whole number from 1 or more',
   },
   {
     name: 'since in core.json',

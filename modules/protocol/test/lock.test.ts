@@ -1,7 +1,8 @@
 // Tests the wire lock: what it lets through, what it refuses at any version and what needs a new
-// one, and that a breach stops the generator writing anything, with --check or without. Each case
-// changes a copy of the good fixture's loaded specs, so it tests the lock's rules rather than the
-// checker's. Node runs this file as it is: node --test 'test/*.test.ts'
+// one, for the specs and for core.json, and that a breach stops the generator writing anything,
+// with --check or without. Each case changes a copy of the good fixture's loaded specs, so it
+// tests the lock's rules rather than the checker's, while base.test.ts checks against a base
+// commit's lock. Node runs this file as it is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,9 @@ import { join, relative } from 'node:path'
 import { after, test } from 'node:test'
 
 import { loadSpecs, SpecError } from '../src/check.ts'
-import { checkLock, fingerprint, lockText, nextLock, readLock } from '../src/lock.ts'
+import {
+  checkLock, coreFingerprint, fingerprint, lockText, nextLock, readLock,
+} from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
 import { run } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
@@ -23,9 +26,9 @@ after(() => rmSync(scratch, { recursive: true, force: true }))
 const noDocs: RunOptions = { noDocs: true }
 
 const fresh = (): Specs => loadSpecs(good)
-const empty: Lock = { capabilities: {} }
 // The lock as the fixture leaves it, which every case changes the specs against.
 const locked = nextLock(fresh())
+const empty: Lock = { ...locked, capabilities: {} }
 
 // A copy of the fixture's specs with one changed, and optionally its version bumped by one.
 function changed(name: string, change: (spec: any) => void, bump = false): Specs {
@@ -257,6 +260,131 @@ test('aSpecThatGoesIsRefused', () => {
   ])
 })
 
+// A copy of the specs with core.json changed, and optionally its version bumped by one.
+function coreChanged(change: (core: any) => void, bump = false, from: Specs = fresh()): Specs {
+  const specs = structuredClone(from)
+  change(specs.core)
+  if (bump) specs.core.version += 1
+  return specs
+}
+
+// Each narrowing of the core is refused both at the same version and with the version bumped.
+function coreRefusedEitherWay(change: (core: any) => void, wanted: string[], from = fresh()) {
+  const lock = nextLock(from)
+  const lines = wanted.map(line => `core: ${line}`)
+  assert.deepEqual(checkLock(lock, coreChanged(change, false, from)),
+    [...lines, 'core: its wire changed, so its version needs to go from 1 to 2'])
+  assert.deepEqual(checkLock(lock, coreChanged(change, true, from)), lines)
+}
+
+test('aCoreCodeThatGoesIsRefused', () => {
+  coreRefusedEitherWay(core => {
+    delete core.refusals['too-fast']
+  }, ['the refusal too-fast is gone'])
+  coreRefusedEitherWay(core => {
+    core.hostRefusals = core.hostRefusals.filter((code: string) => code !== 'bad-call')
+  }, ['the host\'s refusal bad-call is gone'])
+})
+
+// Every module's calls run under the core's bucket, so a lower cap on them breaks a module that
+// was fine with the old one.
+test('aCoreLimitThatGoesOrDropsIsRefused', () => {
+  coreRefusedEitherWay(core => {
+    core.limits.callsPerSecond.value = 5
+  }, [
+    'the limit callsPerSecond allows less than it did',
+    'the bucket calls allows less than it did',
+  ])
+  coreRefusedEitherWay(core => {
+    delete core.limits.callBurst
+    core.limits.bigBurst = { value: 200 }
+    core.buckets.calls.burst = 'bigBurst'
+  }, ['the limit callBurst is gone'])
+})
+
+test('aCoreBucketThatGoesOrAllowsLessIsRefused', () => {
+  coreRefusedEitherWay(core => {
+    delete core.buckets.calls
+  }, ['the bucket calls is gone'])
+  // A bucket that takes from a lower limit allows less, though no limit it named changed.
+  coreRefusedEitherWay(core => {
+    core.limits.slowCalls = { value: 5 }
+    core.buckets.calls.perSecond = 'slowCalls'
+  }, ['the bucket calls allows less than it did'])
+  coreRefusedEitherWay(core => {
+    core.limits.callWait = { seconds: 1 }
+    delete core.buckets.calls.perSecond
+    core.buckets.calls.refillEvery = 'callWait'
+  }, ['the bucket calls allows less than it did'])
+})
+
+test('aCoreRangeOrWaitThatAllowsLessIsRefused', () => {
+  const from = coreChanged(core => {
+    core.limits.callSize = { range: [1, 100] }
+    core.limits.callWait = { seconds: 2 }
+    core.buckets.waits = { burst: 'callBurst', refillEvery: 'callWait' }
+  })
+  coreRefusedEitherWay(core => {
+    core.limits.callSize.range = [1, 50]
+  }, ['the limit callSize allows less than it did'], from)
+  coreRefusedEitherWay(core => {
+    core.limits.callWait.seconds = 4
+  }, ['the limit callWait allows less than it did', 'the bucket waits allows less than it did'],
+  from)
+  // A wider range and a shorter wait only allow more, so they pass with the next version.
+  assert.deepEqual(checkLock(nextLock(from), coreChanged(core => {
+    core.limits.callSize.range = [0, 200]
+    core.limits.callWait.seconds = 1
+  }, true, from)), [])
+})
+
+test('aCoreChangeThatAllowsMoreNeedsTheNextVersion', () => {
+  const changes: ((core: any) => void)[] = [
+    core => {
+      core.limits.callsPerSecond.value = 200
+    },
+    core => {
+      core.refusals['too-fast'].message = 'This module is calling too fast, so wait a moment.'
+    },
+    core => {
+      core.refusals['too-slow'] = { approved: '2026-12-16', message: 'A new code.' }
+    },
+    core => {
+      core.hostRefusals.push('bad-host')
+    },
+  ]
+  for (const change of changes) {
+    assert.deepEqual(checkLock(locked, coreChanged(change)), [
+      'core: its wire changed, so its version needs to go from 1 to 2',
+    ])
+    assert.deepEqual(checkLock(locked, coreChanged(change, true)), [])
+  }
+  // A version that jumps, or one that moves with no change, is refused too.
+  assert.deepEqual(checkLock(locked, coreChanged(core => {
+    changes[0](core)
+    core.version = 3
+  })), ['core: its version went from 1 to 3, where it can only go up by one'])
+  assert.deepEqual(checkLock(locked, coreChanged(() => {}, true)), [
+    'core: its version went from 1 to 2, but its wire didn\'t change',
+  ])
+})
+
+// The order of the specs and of the codes, the caps rows and what only the docs and the Swift
+// read aren't the core's wire, as the specs' own entries and the docs cover them.
+test('aCoreDocOrOrderChangeLeavesItsFingerprint', () => {
+  const specs = coreChanged(core => {
+    core.capabilities = [...core.capabilities].reverse()
+    // Only the core's own codes move, as the order of a spec's codes is in that spec's surface.
+    core.refusalOrder = ['not-allowed', 'module-off', ...core.refusalOrder.slice(2)]
+    core.caps = [['Calls', 'As many as it likes']]
+    core.refusals['too-fast'].approved = '2026-12-16'
+    core.refusals['too-fast'].swift = 'tooQuick'
+    core.refusals['not-available-yet'].table = 'Never.'
+  })
+  assert.equal(coreFingerprint(specs.core), locked.core.sha256)
+  assert.deepEqual(checkLock(locked, specs), [])
+})
+
 // A lock that's gone or broken is an error, never an empty lock, which would take any change.
 test('aMissingOrBrokenLockIsAnError', () => {
   const { root, protocol } = generated()
@@ -299,12 +427,43 @@ test('aMissingOrBrokenLockIsAnError', () => {
   writeFileSync(path, JSON.stringify(lock))
   fails('wire.lock.json: capabilities.notes.surface.limits: needs to be an object of limits, ' +
     'each a number or a range\'s ends')
+
+  // The lock's own form and the core's entry are read the same way.
+  const whole = JSON.parse(lockText(locked))
+  delete whole.lockVersion
+  writeFileSync(path, JSON.stringify(whole))
+  fails('wire.lock.json: lockVersion: needs to be 1, the only form of the lock this generator ' +
+    'reads')
+  whole.lockVersion = 2
+  writeFileSync(path, JSON.stringify(whole))
+  fails('wire.lock.json: lockVersion: needs to be 1, the only form of the lock this generator ' +
+    'reads')
+  whole.lockVersion = 1
+  delete whole.core
+  writeFileSync(path, JSON.stringify(whole))
+  fails('wire.lock.json: core: needs to be an object')
+  whole.core = JSON.parse(lockText(locked)).core
+  whole.core.version = 0
+  writeFileSync(path, JSON.stringify(whole))
+  fails('wire.lock.json: core.version: needs to be a whole number from 1')
+  whole.core.version = 1
+  whole.core.surface.limits.callBurst = { value: 100, range: [1, 2] }
+  writeFileSync(path, JSON.stringify(whole))
+  fails('wire.lock.json: core.surface.limits: needs to be an object of limits, each ' +
+    '{"value": n}, {"range": [a, b]} or {"seconds": n}')
+  whole.core.surface.limits.callBurst = { value: 100 }
+  whole.core.surface.buckets.calls.burst = 100
+  writeFileSync(path, JSON.stringify(whole))
+  fails('wire.lock.json: core.surface.buckets: needs to be an object of buckets, each naming the ' +
+    'limits it takes from')
 })
 
 test('theLockFileReadsBackAndFitsTheRepo', () => {
   const text = lockText(locked)
-  assert.deepEqual(Object.keys(JSON.parse(text)), ['generatedBy', 'capabilities'])
+  assert.deepEqual(Object.keys(JSON.parse(text)),
+    ['generatedBy', 'lockVersion', 'core', 'capabilities'])
   assert.deepEqual(readLock(text).capabilities, locked.capabilities)
+  assert.deepEqual(readLock(text).core, locked.core)
   for (const line of text.split('\n')) assert.ok(line.length <= 100, line)
 })
 

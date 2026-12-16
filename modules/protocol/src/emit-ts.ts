@@ -168,7 +168,8 @@ export function tsClient(model: CapabilityModel): string {
     lines.push(`export const ${camel}Limits = Object.freeze({})`)
   } else {
     lines.push(`export const ${camel}Limits = Object.freeze({`,
-      ...client.map(([name, limit]) => `  ${name}: ${clientLimit(limit)},`), '})')
+      ...client.flatMap(([name, limit]) =>
+        [...comment(limit.doc ?? [], '  '), `  ${name}: ${clientLimit(limit)},`]), '})')
   }
 
   if (calls.length > 0) {

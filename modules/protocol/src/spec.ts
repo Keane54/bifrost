@@ -102,8 +102,8 @@ export type Arg = string | (ObjectForm & ArgOptions)
 export type Field = string | (ObjectForm & { since?: number })
 
 // A limit keeps its CallLimits name. client puts it in the framework's limits, unit says the docs
-// show it as a size, since is the version that added it, and doc goes above it in CallLimits for a
-// limit whose name doesn't say enough.
+// show it as a size, since is the version that added it, and doc goes above it in CallLimits, and
+// in the framework's limits when it's there too, for a limit whose name doesn't say enough.
 export type Limit = ValueLimit | RangeLimit | SecondsLimit
 
 interface LimitOptions {
@@ -243,11 +243,13 @@ export interface Spec {
   caps?: CapRow[]
 }
 
-// capabilities orders the specs, and so the calls and the approval's permissions. refusalOrder is
-// today's order of CallRefusal, with any code it leaves out following in capability order.
-// hostRefusals are the host's own codes, which Heimdall never gives, and caps are the rows of the
-// router's own call caps.
+// version is the core's own in the wire lock, which goes up by one with any change to its codes,
+// messages, limits or buckets, as a spec's does. capabilities orders the specs, and so the calls
+// and the approval's permissions. refusalOrder is today's order of CallRefusal, with any code it
+// leaves out following in capability order. hostRefusals are the host's own codes, which Heimdall
+// never gives, and caps are the rows of the router's own call caps.
 export interface Core {
+  version: number
   capabilities: string[]
   refusalOrder: string[]
   refusals: Record<string, Refusal>

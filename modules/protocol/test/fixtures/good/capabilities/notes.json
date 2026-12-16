@@ -15,7 +15,7 @@
     "noteBody": { "value": 300, "client": true },
     "notePrompt": { "value": 8000, "client": true },
     "noteCards": { "value": 8 },
-    "noteLabel": { "value": 40, "client": true },
+    "noteLabel": { "value": 40, "client": true, "doc": ["A card's label, in UTF-16 units."] },
     "noteTopic": { "value": 40 },
     "noteBurst": { "value": 10 },
     "noteRefill": { "seconds": 6 },
