@@ -1,4 +1,56 @@
 {
   "generatedBy": "node modules/protocol/generate.ts",
-  "capabilities": {}
+  "capabilities": {
+    "storage": {
+      "version": 1,
+      "sha256": "4ab83fcf235a58d4dfb056da50511acc08e0d21afd4b9e8eb990491f95eac126",
+      "surface": {
+        "calls": {
+          "storage.get": {
+            "permission": null,
+            "args": {
+              "key": {
+                "form": {
+                  "format": "key"
+                },
+                "required": true
+              }
+            },
+            "answer": "json"
+          },
+          "storage.set": {
+            "permission": null,
+            "args": {
+              "key": {
+                "form": {
+                  "format": "key"
+                },
+                "required": true
+              },
+              "value": {
+                "form": "json",
+                "required": true
+              }
+            },
+            "answer": "null"
+          }
+        },
+        "types": {},
+        "enums": {},
+        "formats": {
+          "key": "[a-z0-9._-]{storageKey}"
+        },
+        "refusals": [
+          "storage-full"
+        ],
+        "permissions": [],
+        "limits": {
+          "storageKey": [
+            1,
+            64
+          ]
+        }
+      }
+    }
+  }
 }

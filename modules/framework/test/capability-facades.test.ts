@@ -1,0 +1,75 @@
+// Pins what the generator writes for each capability to the framework's hand-written values that
+// modules use today: each client limit to limits, each refusal code to refusalCodes in its order,
+// each refusal text to refusalTexts and each call's permission to callPermissions. A spec that
+// drifts from today's framework fails here, until each capability's step 8 part makes the
+// hand-written values from the generated ones. Node runs this file as it is:
+// node --test 'test/*.test.ts'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { limits, refusalCodes } from '../src/client/calls.ts'
+import { storageLimits, storageRefusalCodes } from '../src/client/generated/storage.ts'
+import { storageCallPermissions, storageRefusalTexts } from '../src/testing/generated/storage.ts'
+import { callPermissions, refusalTexts } from '../src/testing/sample.ts'
+
+// What the generator wrote for each spec core.json lists.
+const generated = [
+  {
+    capability: 'storage',
+    limits: storageLimits,
+    codes: storageRefusalCodes,
+    texts: storageRefusalTexts,
+    permissions: storageCallPermissions,
+  },
+]
+
+const repo = join(import.meta.dirname, '..', '..', '..')
+
+test('everySpecIsPinned', () => {
+  const core = JSON.parse(readFileSync(join(repo, 'modules/protocol/core.json'), 'utf8')) as {
+    capabilities: string[]
+  }
+  assert.deepEqual(
+    generated.map(each => each.capability),
+    core.capabilities,
+  )
+})
+
+test('eachLimitIsTodays', () => {
+  for (const each of generated) {
+    for (const [name, value] of Object.entries(each.limits)) {
+      assert.ok(Object.hasOwn(limits, name), `${each.capability}: limits has no ${name}`)
+      assert.equal(value, limits[name as keyof typeof limits], `${each.capability}: ${name}`)
+    }
+  }
+})
+
+// A spec's codes are some of today's, in today's order.
+test('eachRefusalCodeIsTodaysInItsOrder', () => {
+  for (const each of generated) {
+    const places = each.codes.map(code => (refusalCodes as readonly string[]).indexOf(code))
+    assert.ok(!places.includes(-1), `${each.capability}: ${each.codes.join(', ')}`)
+    assert.deepEqual(places, [...places].sort((a, b) => a - b), each.capability)
+  }
+})
+
+// refusalTexts has only the codes the sample answers give, so a text is compared only for those.
+test('eachRefusalTextIsTodays', () => {
+  for (const each of generated) {
+    for (const [code, text] of Object.entries(each.texts)) {
+      if (!Object.hasOwn(refusalTexts, code)) continue
+      assert.equal(text, refusalTexts[code as keyof typeof refusalTexts], code)
+    }
+  }
+})
+
+test('eachCallNeedsTodaysPermission', () => {
+  for (const each of generated) {
+    for (const [call, permission] of Object.entries(each.permissions)) {
+      assert.ok(Object.hasOwn(callPermissions, call), `callPermissions has no ${call}`)
+      assert.equal(permission, callPermissions[call as keyof typeof callPermissions], call)
+    }
+  }
+})

@@ -217,7 +217,7 @@ package struct ServiceSummary: Sendable, Equatable {
     }
 
     package init?(wire: WireValue) {
-        let keys: Set<String> = ["checkedAt", "id", "incidents", "level", "name", "since"]
+        let keys = ["checkedAt", "id", "incidents", "level", "name", "since"]
         guard let fields = exactFields(wire, keys), case .string(let id)? = fields["id"],
             case .string(let name)? = fields["name"], let level = wireLevel(fields["level"]),
             let since = nullable(fields["since"], wireTime),
@@ -248,35 +248,9 @@ private let wireLevels: Set<String> = [
     "none", "minor", "major", "critical", "maintenance", "unknown",
 ]
 
-// The largest whole number a module's JavaScript holds exactly, which bounds every time.
-private let wireTimes = 0...9_007_199_254_740_991
-
-// The object's fields when it has exactly these keys, as wire always writes every one of them.
-private func exactFields(_ value: WireValue, _ keys: Set<String>) -> [String: WireValue]? {
-    guard case .object(let fields) = value, Set(fields.keys) == keys else { return nil }
-    return fields
-}
-
-// .some(nil) for null, .some(the value) when read takes it, and nil when it doesn't.
-private func nullable<T>(_ value: WireValue?, _ read: (WireValue) -> T?) -> T?? {
-    guard let value else { return nil }
-    if value == .null { return .some(nil) }
-    return read(value).map { .some($0) }
-}
-
 private func wireString(_ value: WireValue) -> String? {
     guard case .string(let text) = value else { return nil }
     return text
-}
-
-private func wireWhole(_ value: WireValue?, in range: ClosedRange<Int>) -> Int? {
-    guard case .number(let number)? = value, isWhole(number, in: range) else { return nil }
-    return Int(number)
-}
-
-// A time in whole milliseconds since 1970.
-private func wireTime(_ value: WireValue?) -> Int? {
-    wireWhole(value, in: wireTimes)
 }
 
 private func wireLevel(_ value: WireValue?) -> String? {

@@ -1073,8 +1073,8 @@ test('theSampleAnswersKeepBifrostsCapsAndTexts', () => {
   ] as const) {
     assert.equal(limits[key], callLimits.get(key), key)
   }
-  const moduleCall = readSwift('Heimdall/Model/ModuleCall.swift')
-  assert.equal(maxMarksPerCharacter, findLet(moduleCall, 'maxMarksPerCharacter'))
+  const callArgs = readSwift('Heimdall/Model/CallArgs.swift')
+  assert.equal(maxMarksPerCharacter, findLet(callArgs, 'maxMarksPerCharacter'))
 
   const refusals = readSwift('Heimdall/Model/CallRefusal.swift')
   const codes = new Map(readCases(refusals, 'CallRefusal').map(({ name, value }) => [value, name]))

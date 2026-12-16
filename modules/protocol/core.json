@@ -1,11 +1,12 @@
 {
-  "capabilities": [],
+  "capabilities": ["storage"],
   "refusalOrder": [
     "module-off",
     "not-allowed",
     "unknown-call",
     "bad-input",
     "too-fast",
+    "storage-full",
     "call-failed",
     "not-available-yet",
     "no-sample-data"
