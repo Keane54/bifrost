@@ -106,7 +106,6 @@ struct SampleServicesTests {
             sessions: [session], usage: .some(usage), serviceStatus: [service], jobText: "Hi")
         let rig = SampleRig(asks: [], data: data)
         let refused = CallRefusal.notAllowed.outcome
-        #expect(await rig.call("notify", ["title": .string("Hello")]) == refused)
         #expect(await rig.call("sessions.list") == refused)
         #expect(await rig.call("usage.get") == refused)
         #expect(await rig.call("serviceStatus.get") == refused)
@@ -189,17 +188,12 @@ struct SampleServicesTests {
         #expect(await unlisted.call("slack.history", history) == notChosen)
     }
 
-    // Neither reaches anyone: each gives the module null and leaves one line in the Event log.
+    // A Discuss request reaches no one: it gives the module null and leaves one line in the
+    // Event log.
     @Test func notifyAndDiscussOnlyLog() async {
         let rig = SampleRig()
-        #expect(
-            await rig.call("notify", ["title": .string("Hello"), "body": .string("There")])
-                == .value(.null))
         #expect(await rig.call("discuss.request", ["title": .string("Look")]) == .value(.null))
-        #expect(
-            rig.log.values == [
-                "Sample data: a notification, Hello", "Sample data: a Discuss request, Look",
-            ])
+        #expect(rig.log.values == ["Sample data: a Discuss request, Look"])
     }
 
     // With no desk to hold it to one request at a time, a repeat within discussCooldown is

@@ -88,4 +88,21 @@ struct NotifyServiceTests {
         #expect(await notify("Hello", "Body", with: samples, for: ideas()) == .success(.null))
         #expect(log.values == ["Sample data: a notification, Hello"])
     }
+
+    // MARK: Through the core
+
+    @Test(.tags(.realProcess)) func notifyGoesOutWithTheModulesName() async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let demo = rig.module("demo", asks: [.notify])
+        #expect(await rig.allow(demo))
+        let router = rig.core.router(for: demo, isOn: { true })
+        let args: [String: WireValue] = ["title": .string("Hello"), "body": .string("Done.")]
+        #expect(await rig.call(router, "notify", args) == .value(.null))
+        #expect(rig.links.notes == [["demo", "Demo: Hello", "Done."]])
+        rig.links.notificationsOn = false
+        #expect(await rig.call(router, "notify", args) == .value(.null))
+        #expect(rig.links.notes.count == 1)
+    }
 }

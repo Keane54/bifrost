@@ -650,12 +650,6 @@ package final class HeimdallCore {
         await slackService.waitForReader()
     }
 
-    // A notification from the module, straight to its service's send with no grant check, which
-    // the shell's tests use until notify's step 8 part.
-    func notify(from module: ModuleEntry, title: String, body: String) {
-        notifyService.send(from: module, title: title, body: body)
-    }
-
     // Bifrost's sessions apart from the ones Discuss started, from the bifrost-data service, which
     // the shell's tests use until bifrost-data's step 8 part.
     func listedSessions() -> [SessionSummary] {
@@ -929,12 +923,9 @@ private struct CoreServices: ModuleServices {
     // Storage's calls go to the core's storage service, whose get never fails.
     @MainActor var storage: any StorageCalls { core.storageService }
 
-    // A notification goes through its generated glue to the core's notify service, which never
-    // fails, so the module gets null either way.
-    @MainActor func notify(title: String, body: String) async {
-        _ = await NotifyCall.notify(title: title, body: body)
-            .serve(with: core.notifyService, for: calling())
-    }
+    // A notification goes to the core's notify service, which never fails, so the module gets
+    // null either way.
+    @MainActor var notify: any NotifyCalls { core.notifyService }
 
     // The data calls go to the core's bifrost-data service, which waits out a Discuss start
     // that's under way before it reads the rows. The router still orders and cuts the session

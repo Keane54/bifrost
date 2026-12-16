@@ -528,20 +528,6 @@ struct HeimdallCoreTests {
         #expect(names(await ended(list)) == ["Other"])
     }
 
-    @Test func notifyGoesOutWithTheModulesName() async throws {
-        let rig = try CoreRig()
-        defer { rig.remove() }
-        let demo = rig.module("demo", asks: [.notify])
-        #expect(await rig.allow(demo))
-        let router = rig.core.router(for: demo, isOn: { true })
-        let args: [String: WireValue] = ["title": .string("Hello"), "body": .string("Done.")]
-        #expect(await rig.call(router, "notify", args) == .value(.null))
-        #expect(rig.links.notes == [["demo", "Demo: Hello", "Done."]])
-        rig.links.notificationsOn = false
-        #expect(await rig.call(router, "notify", args) == .value(.null))
-        #expect(rig.links.notes.count == 1)
-    }
-
     // The model the user picked wins over the manifest's suggestion, and the job counts against
     // today's cap.
     @Test func aJobUsesTheRecordedModel() async throws {

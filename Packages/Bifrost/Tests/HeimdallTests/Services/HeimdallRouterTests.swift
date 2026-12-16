@@ -79,9 +79,7 @@ private final class FakeServices: ModuleServices {
 
     @MainActor var storage: any StorageCalls { FakeStorage(self) }
 
-    @MainActor func notify(title: String, body: String) async {
-        record("notify \(title)") { _ in () }
-    }
+    @MainActor var notify: any NotifyCalls { FakeNotify(self) }
 
     @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal> {
         record("sessions") { .success($0.sessions) }
@@ -150,6 +148,22 @@ private final class FakeStorage: StorageCalls {
             if case .success = s.setAnswer { s.stored[key] = value }
             return s.setAnswer
         }
+    }
+}
+
+// Notifications, recorded with the rest.
+@MainActor
+private final class FakeNotify: NotifyCalls {
+    private let services: FakeServices
+
+    init(_ services: FakeServices) {
+        self.services = services
+    }
+
+    func notify(title: String, body: String, for module: CallingModule) async
+        -> Result<Void, CallRefusal>
+    {
+        services.record("notify \(title)") { _ in .success(()) }
     }
 }
 

@@ -16,7 +16,8 @@ package struct SampleServices: ModuleServices {
     private let entry: ModuleEntry
     private let data: SampleData
     package let storage: any StorageCalls
-    private let notifications: NotifySamples
+    // A notification only goes to the Event log.
+    package let notify: any NotifyCalls
     private let bifrostData: BifrostDataSamples
     private let jobs: JobsSamples
     private let discussRequests: DiscussSamples
@@ -41,7 +42,7 @@ package struct SampleServices: ModuleServices {
                 sampleData: true)
         self.data = data
         self.storage = StorageSamples(storage)
-        notifications = NotifySamples(log: log)
+        notify = NotifySamples(log: log)
         bifrostData = BifrostDataSamples(
             sessions: data.sessions?.map(\.answer), usage: data.usage,
             serviceStatus: data.serviceStatus)
@@ -57,12 +58,6 @@ package struct SampleServices: ModuleServices {
 
     package func has(_ permission: ModulePermission) async -> Bool {
         manifest.permissions.contains { $0.permission == permission }
-    }
-
-    // A notification goes through its generated glue to its sample, which only logs it.
-    @MainActor package func notify(title: String, body: String) async {
-        _ = await NotifyCall.notify(title: title, body: body)
-            .serve(with: notifications, for: calling())
     }
 
     // The data calls answer the file's values through their generated samples. The router still

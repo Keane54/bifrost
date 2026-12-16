@@ -14,15 +14,8 @@ package final class NotifyService: NotifyCalls {
     package func notify(title: String, body: String, for module: CallingModule) async
         -> Result<Void, CallRefusal>
     {
-        guard module.allows(.notify) else { return .success(()) }
-        send(from: module.entry, title: title, body: body)
+        guard module.allows(.notify), links.notificationsOn() else { return .success(()) }
+        links.notify(module.id, "\(module.entry.manifest.name): \(title)", body)
         return .success(())
-    }
-
-    // The notification itself, with no grant check, which the core's notify(from:) forwards to
-    // until notify's step 8 part.
-    func send(from module: ModuleEntry, title: String, body: String) {
-        guard links.notificationsOn() else { return }
-        links.notify(module.id, "\(module.manifest.name): \(title)", body)
     }
 }

@@ -29,11 +29,6 @@ struct ModuleCallTests {
     @Test func eachCallParses() throws {
         let card = DiscussCard(label: "Finding", text: "Line one\n\tLine two")
         let rows: [(String, String, ModuleCall)] = [
-            ("notify", #"{"title":"Hello"}"#, .notify(title: "Hello", body: "")),
-            (
-                "notify", #"{"title":"Hello","body":"One\nTwo"}"#,
-                .notify(title: "Hello", body: "One\nTwo")
-            ),
             ("sessions.list", "{}", .sessionsList),
             ("usage.get", "{}", .usageGet),
             ("serviceStatus.get", "{}", .serviceStatusGet),
@@ -134,7 +129,6 @@ struct ModuleCallTests {
             ("sessions.list", #"{"x":1}"#),
             ("usage.get", #"{"module":"b"}"#),
             ("llm.job", #"{"prompt":"Sum up","model":"opus"}"#),
-            ("notify", #"{"title":"Hello","subtitle":"Hi"}"#),
             ("serviceStatus.get", #"{"x":1}"#),
             ("discuss.request", #"{"title":"Look","module":"b"}"#),
             ("sessions.list", "[]"),
@@ -160,14 +154,6 @@ struct ModuleCallTests {
         let nineCards = Array(repeating: #"{"label":"L","text":"T"}"#, count: 9)
             .joined(separator: ",")
         let rows: [(String, String)] = [
-            ("notify", #"{"title":"\#(repeated(81))"}"#),
-            ("notify", #"{"title":"One\nTwo"}"#),
-            ("notify", #"{"title":"Hello\u202e"}"#),
-            ("notify", #"{"title":""}"#),
-            ("notify", #"{"body":"Hi"}"#),
-            ("notify", #"{"title":"Hello","body":"\#(repeated(301))"}"#),
-            ("notify", #"{"title":"Hello","body":"One\tTwo"}"#),
-            ("notify", #"{"title":"Hello","body":null}"#),
             ("llm.job", #"{"prompt":" \n\t "}"#),
             ("llm.job", #"{"prompt":"\u200b\u202e"}"#),
             ("llm.job", #"{"prompt":"\#(repeated(8_001))"}"#),
@@ -210,7 +196,6 @@ struct ModuleCallTests {
             repeating: #"{"label":"\#(repeated(40))","text":"\#(repeated(4_000))"}"#, count: 8
         ).joined(separator: ",")
         let rows: [(String, String)] = [
-            ("notify", #"{"title":"\#(repeated(80))","body":"\#(repeated(300))"}"#),
             ("llm.job", #"{"prompt":"\#(repeated(8_000))","input":"\#(repeated(24_000))"}"#),
             ("discuss.request", #"{"title":"\#(repeated(80))","cards":[\#(eightCards)]}"#),
         ]
@@ -238,7 +223,6 @@ struct ModuleCallTests {
         let four = "a" + repeated(4, #"\u0316"#)
         let five = "a" + repeated(5, #"\u0316"#)
         let rows: [(String, String)] = [
-            ("notify", #"{"title":"\#(five)"}"#),
             ("discuss.request", #"{"title":"\#(five)"}"#),
             ("discuss.request", #"{"title":"Look","cards":[{"label":"\#(five)","text":"T"}]}"#),
             ("discuss.request", #"{"title":"Look","cards":[{"label":"L","text":"\#(five)"}]}"#),

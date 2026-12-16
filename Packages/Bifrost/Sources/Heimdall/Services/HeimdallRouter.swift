@@ -24,7 +24,7 @@ package protocol ModuleServices: Sendable {
     func hasChannel(_ id: String) async -> Bool
     @MainActor func calling() -> CallingModule
     @MainActor var storage: any StorageCalls { get }
-    @MainActor func notify(title: String, body: String) async
+    @MainActor var notify: any NotifyCalls { get }
     @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal>
     @MainActor func usage() async -> Result<UsageSummary?, CallRefusal>
     @MainActor func serviceStatus() async -> Result<[ServiceSummary], CallRefusal>
@@ -116,9 +116,8 @@ package final class HeimdallRouter: CallRouter {
         switch call {
         case .storage(let call):
             return await call.serve(with: services.storage, for: services.calling())
-        case .notify(let title, let body):
-            await services.notify(title: title, body: body)
-            return .success(.null)
+        case .notify(let call):
+            return await call.serve(with: services.notify, for: services.calling())
         case .sessionsList:
             switch await services.sessions() {
             case .success(let sessions): return .success(await sessionList(sessions))
@@ -155,7 +154,7 @@ package final class HeimdallRouter: CallRouter {
     private static func bucket(for call: ModuleCall) -> WritableKeyPath<Buckets, RateBucket>? {
         switch call {
         case .storage(let call): call.bucket.map(path)
-        case .notify: \.notifications
+        case .notify(let call): call.bucket.map(path)
         case .sessionsList, .usageGet, .serviceStatusGet, .job, .discuss,
             .slackChannels, .slackHistory, .slackThread, .slackUser:
             nil

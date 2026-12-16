@@ -7,7 +7,7 @@ import BifrostSessions
 // close to what they meant.
 package enum ModuleCall: Sendable, Equatable {
     case storage(StorageCall)
-    case notify(title: String, body: String)
+    case notify(NotifyCall)
     case sessionsList
     case usageGet
     case serviceStatusGet
@@ -94,11 +94,9 @@ package enum ModuleCall: Sendable, Equatable {
             else { return nil }
             return .storage(call)
         case .notify:
-            guard
-                case .success(.notify(let title, let body)) = NotifyCall.parse(
-                    .notify, args: args, limits: limits)
+            guard case .success(let call) = NotifyCall.parse(.notify, args: args, limits: limits)
             else { return nil }
-            return .notify(title: title, body: body)
+            return .notify(call)
         case .sessionsList:
             guard case .success = BifrostDataCall.parse(.sessions, args: args, limits: limits)
             else { return nil }

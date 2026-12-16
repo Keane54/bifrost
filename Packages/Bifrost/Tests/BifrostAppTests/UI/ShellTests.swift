@@ -294,18 +294,33 @@ private final class RecordingParts {
 // ids, titles and icons.
 private func moduleFiles(
     _ id: String, version: String,
-    panels: [(id: String, title: String, icon: String?)] = [("main", "Demo", "list")]
+    panels: [(id: String, title: String, icon: String?)] = [("main", "Demo", "list")],
+    asks: [(id: String, reason: String)] = []
 ) -> (manifest: Data, code: Data) {
     let code = Data("globalThis.version = \"\(version)\";\n".utf8)
     let panelList = panels.map { panel in
         let icon = panel.icon.map { #","icon":"\#($0)""# } ?? ""
         return #"{"id":"\#(panel.id)","title":"\#(panel.title)"\#(icon)}"#
     }
+    let askList = asks.map { #"{"id":"\#($0.id)","reason":"\#($0.reason)"}"# }
+    let permissions =
+        asks.isEmpty ? "" : #""permissions":[\#(askList.joined(separator: ","))],"#
     let manifest =
         #"{"codeSha256":"\#(ModuleCode.sha256(of: code))","framework":1,"id":"\#(id)","#
         + #""name":"Demo","panels":[\#(panelList.joined(separator: ","))],"#
-        + #""version":"\#(version)"}"#
+        + permissions + #""version":"\#(version)"}"#
     return (Data(manifest.utf8), code)
+}
+
+// A module's notification through the notify service's grant check, as its run's call reaches
+// it.
+@MainActor
+private func notify(
+    from module: ModuleEntry, in core: HeimdallCore, title: String, body: String
+) async {
+    let calling = CallingModule(
+        entry: module, isOn: { true }, allows: { core.granted($0, to: module) })
+    _ = await core.notifyService.notify(title: title, body: body, for: calling)
 }
 
 // A login item that changes no real login item. Each change waits for the approval of the user
@@ -1488,10 +1503,11 @@ struct ShellTests {
             await scope.services.start()
             let store = try #require(scope.services.settings)
             try await store.edit { $0.notifications = true }
-            let module = try await scope.loadModule("ideas", panels: ["main", "more"])
+            let module = try await scope.loadModule(
+                "ideas", panels: ["main", "more"], asks: [("notify", "To say hello.")])
             let core = try #require(shell.modules.core)
             #expect(shell.heimdallLinks.notificationsOn())
-            core.notify(from: module, title: "Hello", body: "Two new ideas")
+            await notify(from: module, in: core, title: "Hello", body: "Two new ideas")
             let note = AlertNote(
                 title: "Ideas: Hello", body: "Two new ideas", source: .module(id: "ideas"))
             let index = try #require(notifier.shown.firstIndex(of: note))
@@ -1513,10 +1529,11 @@ struct ShellTests {
             await scope.services.start()
             let store = try #require(scope.services.settings)
             try await store.edit { $0.notifications = false }
-            let module = try await scope.loadModule("ideas")
+            let module = try await scope.loadModule("ideas", asks: [("notify", "To say hello.")])
             let core = try #require(shell.modules.core)
             #expect(!shell.heimdallLinks.notificationsOn())
-            core.notify(from: module, title: "Hello", body: "")
+            #expect(core.granted(.notify, to: module))
+            await notify(from: module, in: core, title: "Hello", body: "")
             shell.heimdallLinks.notify("ideas", "Ideas: Hello", "")
             #expect(!notifier.shown.contains { $0.source == .module(id: "ideas") })
         }
@@ -1905,12 +1922,13 @@ struct ShellTests {
             shell.apply(store.settings)
             let files = moduleFiles(
                 "demo", version: "1.0.0",
-                panels: [("main", "Demo", "list"), ("inbox", "Inbox", nil)])
+                panels: [("main", "Demo", "list"), ("inbox", "Inbox", nil)],
+                asks: [("notify", "To say what's due.")])
             let module = try await scope.installModule(
                 "demo", from: scope.writeModule(files, to: "demo"))
             #expect(shell.modules.developerOn == false)
             let core = try #require(shell.modules.core)
-            core.notify(from: module, title: "Hello", body: "Two due today")
+            await notify(from: module, in: core, title: "Hello", body: "Two due today")
             let note = AlertNote(
                 title: "Demo: Hello", body: "Two due today", source: .module(id: "demo"))
             let index = try #require(notifier.shown.firstIndex(of: note))
