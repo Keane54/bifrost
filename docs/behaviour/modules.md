@@ -853,11 +853,12 @@ A spec gives each call its wire name, the permission it needs, its args and thei
 how sample data answers it and examples of what it gives, along with the capability's limits and
 refusal codes. The generator, `node modules/protocol/generate.ts`, writes Heimdall's parse of each
 call, its answer types and the protocol its service implements into `Heimdall/Model/Capabilities`,
-and the framework's call functions, its types and the harness's checks into
-`modules/framework/src/client/generated` and `src/testing/generated`. So Heimdall and an author's
-tests read a call's args by the same rules, though Bifrost never reads a spec while it runs and
-Swift's check is still the only one that counts. `modules/protocol/README.md` covers the format,
-the commands and what a new call takes.
+the framework's call functions, its types and the harness's checks into
+`modules/framework/src/client/generated` and `src/testing/generated`, and this doc's Calls, refusal
+and call caps tables, between their markers, which is why they only change with a spec. So
+Heimdall and an author's tests read a call's args by the same rules, though Bifrost never reads a
+spec while it runs and Swift's check is still the only one that counts.
+`modules/protocol/README.md` covers the format, the commands and what a new call takes.
 
 The specs also make sure a module that's already installed keeps working. Each one has a version,
 and `modules/protocol/wire.lock.json` keeps a fingerprint of everything about it a module could

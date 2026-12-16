@@ -55,11 +55,14 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read in `limits`, the refusal codes, and the call functions `bifrost` is built from |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and the sample checks, plus the sample answers of a spec whose answers are the file's values |
 | `modules/protocol/wire.lock.json` | The versions and fingerprints |
+| `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows. The rest of the doc is its own and comes back exactly as it was |
 
-Each generated file starts with a line naming the spec and the command that made it. Never edit one
-by hand: change the spec and generate again. Every output line is 100 columns or less and plain
-ASCII, with anything else written as an escape, and the generated Swift has no `Any` and no force
-unwrap and builds with `-warnings-as-errors`.
+Each generated file starts with a line naming the spec and the command that made it, apart from
+modules.md, where only the tables between the markers are the generator's. Never edit a generated
+file or table by hand: change the spec and generate again. Every output line is plain ASCII, with
+anything else written as an escape, and 100 columns or less, apart from a docs table's rows, as
+Markdown can't wrap one. The generated Swift has no `Any` and no force unwrap and builds with
+`-warnings-as-errors`.
 
 What a spec can't say stays hand-written beside it: the primitives the generated parse calls
 (`Heimdall/Model/CallArgs.swift` and the framework's `call-args.ts` and `text.ts`), the seam between
@@ -82,19 +85,22 @@ is the smallest that still has a bit of everything.
 | `enums` | Named lists of strings, such as a session's states |
 | `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n}`, with `"client": true` to put it in the framework's `limits` and `"unit": "bytes"` where the docs show it as a size |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
-| `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads and the day the user `approved` it |
+| `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
 | `types` | The objects its answers are made of, each a map of field names to values |
 | `calls` | Each call by its wire name (below) |
 | `samples` | Named sample-data.json contents the examples run on |
 | `examples` | Calls in sample mode, each with the answer or the refusal it gives |
+| `caps` | The capability's rows in the docs' call caps table, each the cap's name and its value as text, where `{limitName}` stands for that limit as the docs write it, such as "1 MiB" or "10 min" |
 
 A call takes `client`, its signature in the framework as `name(arg, arg, { arg, arg })`, its `args`,
-its `answer` (a value, or `"null"` for a call that answers `null`), a `doc`, and these when it needs
-them: `permission` (the one it needs, or `null` for none), `bucket`, `sample`, `fit` (the
-hand-written cut its answer goes through) and `"filterAnswer": false`, which only `storage.get` may
-say, to skip the secret filter. In a spec with no permissions every call says `"permission": null`,
-so a spec that loses its permissions by mistake can't publish open calls, a spec with one lets a
-call leave it out to need that one, and a spec with several has each call name its own.
+its `answer` (a value, or `"null"` for a call that answers `null`), a `doc`, its `table` (the Answer
+cell of the docs' Calls table and, where the list of keys isn't enough, its Args cell), and these
+when it needs them: `permission` (the one it needs, or `null` for none), `bucket`, `sample`, `fit`
+(the hand-written cut its answer goes through) and `"filterAnswer": false`, which only `storage.get`
+may say, to skip the secret filter. In a spec with no permissions every call says
+`"permission": null`, so a spec that loses its permissions by mistake can't publish open calls, a
+spec with one lets a call leave it out to need that one, and a spec with several has each call name
+its own.
 
 Values, in args, answers and fields, are one of these:
 
@@ -172,12 +178,12 @@ refused.
 
 ## What a new call costs
 
-Say a capability needs a new call. You write it into the spec with its doc and at least two
-examples, add its method to the capability's service with a test, and, when its sample answer is
-custom, answer it in `<Name>Samples.swift` and `testing/samples/<name>.ts`. Then one run of the
-generator writes the parse, the protocol method the service has to implement, the answer types, the
-client function, the harness's parse and checks, the examples and the lock, and the compiler won't
-build until both the service and the sample answer the call.
+Say a capability needs a new call. You write it into the spec with its doc, its `table` and at
+least two examples, add its method to the capability's service with a test, and, when its sample
+answer is custom, answer it in `<Name>Samples.swift` and `testing/samples/<name>.ts`. Then one run
+of the generator writes the parse, the protocol method the service has to implement, the answer
+types, the client function, the harness's parse and checks, the examples, the docs' Calls table
+and the lock, and the compiler won't build until both the service and the sample answer the call.
 
 For now the hand-written facades from before the specs still sit in front of the generated code, so
 the new call also needs its case, wire name, permission and parse in
