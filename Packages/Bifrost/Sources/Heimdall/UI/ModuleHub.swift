@@ -13,15 +13,19 @@ package struct ModuleHubConfig: Sendable {
     package var limits: ModuleLimits
     // The locale and time zone each start hands its module.
     package var environment: @Sendable () -> HostEnvironment
+    // Bifrost's health log, which hears of each host the watchdog stops.
+    package var health: @Sendable (HealthEvent) -> Void
 
     package init(
         hostPath: String?, storeFolder: URL, limits: ModuleLimits = .standard,
-        environment: @escaping @Sendable () -> HostEnvironment = { .current }
+        environment: @escaping @Sendable () -> HostEnvironment = { .current },
+        health: @escaping @Sendable (HealthEvent) -> Void = { _ in }
     ) {
         self.hostPath = hostPath
         self.storeFolder = storeFolder
         self.limits = limits
         self.environment = environment
+        self.health = health
     }
 }
 

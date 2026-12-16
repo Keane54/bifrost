@@ -115,10 +115,24 @@ extension ModuleHub {
         let runtime = makeRuntime(
             session, ticket: ticket, module: module, code: read, sample: data, hostPath: hostPath)
         let end = await runtime.run()
+        reportKill(end, of: module.id, usage: runtime.hostUsage)
         guard session.ticket == ticket else { return }
         core?.runEnded(session.id)
         session.run = nil
         session.notice = notice(after: end, of: session)
+    }
+
+    // A host the watchdog killed for its memory or a hang goes to the health log as well, with
+    // the CPU time it had used by the watchdog's last read, so the kill outlives a Clear of the
+    // Event log. It's reported even when a newer run has taken over, as the kill was real.
+    private func reportKill(_ end: RuntimeEnd, of id: String, usage: HostUsage?) {
+        let why: ModuleKill
+        switch end {
+        case .overMemory(let footprint): why = .memory(footprint)
+        case .hung: why = .hang
+        default: return
+        }
+        config.health(.moduleStopped(module: id, why: why, cpuTime: usage?.cpuTime))
     }
 
     // The new run gets its own relay, added before its first attach: it counts its attaches from

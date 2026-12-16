@@ -40,6 +40,8 @@ package actor ModuleRuntime {
         var panelsOwed = false
         var focus: [UInt8]?
         var focusOwed = false
+        // The newest usage the watchdog read, which stays after the end.
+        var usage: HostUsage?
 
         // Hands the owed lines to the outbox if the host takes lines now, the panels first so
         // the focus can't overtake the list it's about. True once nothing's owed, so a line
@@ -114,6 +116,11 @@ package actor ModuleRuntime {
 
     // The host's pid while it runs, and nil before the spawn and once the run has ended.
     package nonisolated var pid: pid_t? { life.withLock { $0.channel?.pid } }
+
+    // The host's footprint and CPU time at the watchdog's newest read, or nil before its first.
+    // It stays once the run has ended, so the hub can say what a host had used when it was
+    // killed.
+    package nonisolated var hostUsage: HostUsage? { life.withLock { $0.usage } }
 
     // MARK: The run
 
@@ -561,13 +568,18 @@ package actor ModuleRuntime {
     // Ticks the watchdog every footprintPoll until the run ends. A ping that doesn't fit in the
     // outbox is dropped, and as a full outbox means the host isn't reading, the missed pong is
     // fair. Each tick also hands over a panels list that a full outbox turned away, so it reaches
-    // the module even when nothing else goes out.
+    // the module even when nothing else goes out. The one read of the host's usage that gives the
+    // watchdog its footprint is kept too, so its CPU time comes at no extra cost.
     private func watch(_ channel: ProcessChannel, elapsed: @Sendable () -> Duration) async {
         while true {
             do { try await clock.sleep(for: limits.footprintPoll) } catch { return }
             if hasEnded { return }
-            life.withLock { _ = $0.payOwed() }
-            for action in watchdog.tick(at: elapsed(), footprint: channel.footprint()) {
+            let usage = channel.usage()
+            life.withLock { s in
+                _ = s.payOwed()
+                if let usage { s.usage = usage }
+            }
+            for action in watchdog.tick(at: elapsed(), footprint: usage?.footprint) {
                 switch action {
                 case .ping(let id):
                     if let line = try? HostMessage.ping(id).encoded() {

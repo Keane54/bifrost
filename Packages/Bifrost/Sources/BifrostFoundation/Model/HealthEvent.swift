@@ -27,4 +27,15 @@ package enum HealthEvent: Sendable, Equatable {
     // failed. nil: a good start, or the user turned Live details off or removed it. Then the last
     // failure no longer applies.
     case liveStart(failed: String?)
+    // Heimdall's watchdog stopped a module's host. cpuTime is what the host had used by the
+    // watchdog's last read of it, or nil when no read worked. It only writes a line, so a module
+    // that blows its cap never changes Bifrost's own health (user decision, 2026-12-16).
+    case moduleStopped(module: String, why: ModuleKill, cpuTime: Duration?)
+}
+
+// Why the watchdog stopped a module's host: its footprint in bytes went over the cap, or it
+// stopped answering pings.
+package enum ModuleKill: Sendable, Equatable {
+    case memory(UInt64)
+    case hang
 }

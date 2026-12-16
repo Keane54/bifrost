@@ -104,6 +104,10 @@ package struct PastEvents: Sendable, Equatable {
             }
             liveStart = LiveStartFailure(message: failed, time: time)
             return "live details did not start: \(failed)"
+        case .moduleStopped(let module, let why, let cpuTime):
+            // Only the line: a module's kill is never a reason, so Bifrost's health keeps its
+            // colour (user decision, 2026-12-16).
+            return HealthText.moduleStopped(module, why: why, cpuTime: cpuTime)
         }
     }
 

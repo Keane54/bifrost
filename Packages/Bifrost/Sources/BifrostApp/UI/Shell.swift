@@ -495,7 +495,8 @@ public final class Shell {
         self.installed = installed
         let modules = ModuleHub(
             config: ModuleHubConfig(
-                hostPath: start.moduleHost, storeFolder: services.supportFolder),
+                hostPath: start.moduleHost, storeFolder: services.supportFolder,
+                health: { [health = services.health] in health.record($0) }),
             developerMode: { [weak services] in
                 services?.settings?.settings.developerMode ?? false
             },

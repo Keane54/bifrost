@@ -119,6 +119,23 @@ package enum HealthText {
         }
     }
 
+    // The health log's line for a module the watchdog stopped: "module stopped: ideas used 300 MB
+    // of memory (2.4 s of CPU)" or "module stopped: ideas wasn't responding (5.1 s of CPU)". The
+    // memory is in whole MB rounded down, as the Event log's line has it, and the CPU time is in
+    // seconds with one decimal. With no read of the CPU time the bracket is left out.
+    package static func moduleStopped(_ module: String, why: ModuleKill, cpuTime: Duration?)
+        -> String
+    {
+        let what =
+            switch why {
+            case .memory(let footprint): "used \(footprint / 1_048_576) MB of memory"
+            case .hang: "wasn't responding"
+            }
+        guard let cpuTime else { return "module stopped: \(module) \(what)" }
+        let seconds = String(format: "%.1f", cpuTime / .seconds(1))
+        return "module stopped: \(module) \(what) (\(seconds) s of CPU)"
+    }
+
     private static func action(_ part: PollPart) -> String {
         switch part {
         case .sessions: "check for sessions"

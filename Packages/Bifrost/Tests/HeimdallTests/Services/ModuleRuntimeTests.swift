@@ -865,6 +865,30 @@ struct ModuleRuntimeTests {
         #expect(footprint > 48 * 1_048_576)
     }
 
+    // The tick reads the host's usage once and keeps it, so the kill's footprint and the kept
+    // usage come from the same read, and the usage is still there once the host has gone.
+    @Test func theWatchdogStillKillsOverTheCap() async throws {
+        var limits = ModuleLimits.standard
+        limits.footprintBytes = 48 * 1_048_576
+        let rig = try Rig(afterCode: FakeModuleHost.allocate(megabytes: 96), limits: limits)
+        defer { rig.folder.remove() }
+        #expect(rig.runtime.hostUsage == nil)
+        let run = rig.start()
+        #expect(await waitUntil { rig.log.values.contains("allocated") })
+        #expect(rig.runtime.hostUsage == nil)
+        #expect(await rig.clock.waitForSleepers(1))
+        rig.clock.advance(by: .milliseconds(250))
+        let end = await ended(run)
+        guard case .overMemory(let footprint) = end else {
+            Issue.record("The run ended \(end)")
+            return
+        }
+        let usage = try #require(rig.runtime.hostUsage)
+        #expect(usage.footprint == footprint)
+        #expect(usage.cpuTime > .zero)
+        #expect(rig.runtime.pid == nil)
+    }
+
     // The watchdog ticks once a second here, which is on time, so the sixth tick finds the fifth
     // missed pong.
     @Test func aHostThatStopsAnsweringIsKilled() async throws {
