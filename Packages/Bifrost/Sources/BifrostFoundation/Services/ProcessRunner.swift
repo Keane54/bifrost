@@ -283,17 +283,22 @@ final class Execution: Sendable {
     private let clock: any Clock<Duration>
     private let onStdout: (@Sendable (Data) -> Void)?
     private let started: (@Sendable (pid_t) -> Void)?
+    // Whether the program leads a group of its own once it's spawned. Foundation always starts it
+    // in one, so only a test hands in a check that says no, to reach the refusal.
+    private let groupCheck: @Sendable (pid_t) -> Bool
     private let state = Mutex(State())
     private let queue = DispatchQueue(label: "bifrost.process")
 
     init(
         _ command: Command, clock: any Clock<Duration>,
-        onStdout: (@Sendable (Data) -> Void)? = nil, started: (@Sendable (pid_t) -> Void)? = nil
+        onStdout: (@Sendable (Data) -> Void)? = nil, started: (@Sendable (pid_t) -> Void)? = nil,
+        groupCheck: (@Sendable (pid_t) -> Bool)? = nil
     ) {
         self.command = command
         self.clock = clock
         self.onStdout = onStdout
         self.started = started
+        self.groupCheck = groupCheck ?? { Execution.leadsGroup($0) }
     }
 
     // True when the runner stopped the program: a timeout, the output limit, a cancel or a
@@ -363,7 +368,7 @@ final class Execution: Sendable {
             // A command that owns its group needs the program to lead it, or a kill of the group
             // could miss what the program starts. One that doesn't is killed on its own, never
             // through its group, which could be Bifrost's, and the reads stop.
-            if command.ownsGroup, case .running(let pid) = s.child, !Self.leadsGroup(pid) {
+            if command.ownsGroup, case .running(let pid) = s.child, !groupCheck(pid) {
                 s.groupRefused = true
                 kill(pid, SIGKILL)
                 return (readers, unused)

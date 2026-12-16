@@ -53,6 +53,10 @@ private func isGone(_ pid: pid_t) -> Bool {
 // child nothing killed is still there when the wait ends.
 private let childGoes = Duration.seconds(30)
 
+// True when the Mac has perl, which the test of a program that leaves its group needs, as sh
+// can't move itself into another group, so that test skips on a Mac without it.
+private let hasPerl = FileManager.default.isExecutableFile(atPath: "/usr/bin/perl")
+
 // A runner that only has run(_:), as the tests' fakes do, so it gets run(_:started:)'s default.
 private struct OnlyRun: CommandRunner {
     func run(_ command: Command) async -> ExecResult {
@@ -654,7 +658,8 @@ struct ProcessRunnerTests {
     // leaves nothing in the group the runner signals, so only the signal to its own pid can
     // stop it. It moves once the timeout's sleeper shows the run has checked its group.
     @MainActor
-    @Test func aProgramThatLeavesItsGroupStillStops() async throws {
+    @Test(.enabled(if: hasPerl, "Needs /usr/bin/perl"))
+    func aProgramThatLeavesItsGroupStillStops() async throws {
         let temp = try TemporaryFolder()
         defer { temp.remove() }
         let clock = ManualClock()
@@ -724,5 +729,38 @@ struct ProcessRunnerTests {
             Command("/bin/sh", ["-c", "exit 0"], timeout: ends), started: { none.record($0) })
         #expect(answer.stdout == "ran")
         #expect(none.values.isEmpty)
+    }
+
+    // A run the runner refuses for not leading its group ends notStarted, so started hears
+    // nothing. Foundation always starts the program in a group of its own, so the group check
+    // here says no to reach the refusal, and the runner kills the program as it would then.
+    @Test func startedHearsNothingWhenTheGroupIsRefused() async {
+        let pids = Recorder<pid_t>()
+        let execution = Execution(
+            Command("/bin/sleep", ["60"], timeout: ends, waitsForEnd: true, ownsGroup: true),
+            clock: ManualClock(), started: { pids.record($0) }, groupCheck: { _ in false })
+        let result = await execution.run()
+        #expect(result == ExecResult(.notStarted, stderr: Command.groupRefusedText))
+        #expect(pids.values.isEmpty)
+    }
+
+    // A cancel can reach the run after it has begun but before the spawn, as the task's cancel
+    // handler stops it whenever the cancel comes. The run then starts no program, so started
+    // hears nothing.
+    @Test func startedHearsNothingForACancelBeforeTheSpawn() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let mark = temp.appending("ran")
+        let pids = Recorder<pid_t>()
+        let execution = Execution(
+            Command(
+                "/bin/sh", ["-c", ": > '\(mark)'"], timeout: ends, waitsForEnd: true,
+                ownsGroup: true),
+            clock: ManualClock(), started: { pids.record($0) })
+        execution.stop(.cancelled)
+        let result = await execution.run()
+        #expect(result == ExecResult(.cancelled, stderr: stoppedText))
+        #expect(pids.values.isEmpty)
+        #expect(!fileExists(mark))
     }
 }
