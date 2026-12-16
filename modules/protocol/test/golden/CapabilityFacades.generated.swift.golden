@@ -63,6 +63,8 @@ struct CapabilityFacadesTests {
         #expect(CallLimits.standard.noteRefill == .seconds(6))
         #expect(CallLimits.standard.noteList == 1...50)
         #expect(CallLimits.standard.noteListDefault == 30)
+        #expect(CallLimits.standard.noteRows == 200)
+        #expect(CallLimits.standard.noteViews == 0...1_000_000)
         #expect(
             CallRefusal(rawValue: "note-locked")?.message
                 == "This note is locked, so it can't change.")

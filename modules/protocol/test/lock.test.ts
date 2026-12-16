@@ -164,6 +164,23 @@ test('aSmallerCapInATypeAnArgTakesIsRefused', () => {
   }, true)), [])
 })
 
+// A module reads an answer as it is, so any change to a cap an answer names, or a type only an
+// answer reaches, is another shape, whichever way the cap moves.
+test('aCapAnAnswerNamesKeepsItsValue', () => {
+  refusedEitherWay('notes', spec => {
+    spec.limits.noteRows.value = 100
+  }, ['notes.list\'s answer has another shape now'])
+  refusedEitherWay('notes', spec => {
+    spec.limits.noteRows.value = 300
+  }, ['notes.list\'s answer has another shape now'])
+})
+
+test('aCapInATypeOnlyAnAnswerReachesKeepsItsValue', () => {
+  refusedEitherWay('notes', spec => {
+    spec.limits.noteViews.range = [0, 2000000]
+  }, ['Note\'s field views has another shape now'])
+})
+
 test('aChangedFormatIsRefused', () => {
   refusedEitherWay('slack', spec => {
     spec.formats.user = '[U][A-Z0-9]{8,12}'
@@ -258,6 +275,26 @@ test('aMissingOrBrokenLockIsAnError', () => {
   lock.capabilities.notes = { version: 0, sha256: locked.capabilities.notes.sha256, surface: {} }
   writeFileSync(path, JSON.stringify(lock))
   fails('wire.lock.json: capabilities.notes.version: needs to be a whole number from 1')
+  // A surface edited by hand names the member that's wrong, rather than crashing the comparison.
+  lock.capabilities.notes.version = 2
+  writeFileSync(path, JSON.stringify(lock))
+  fails('wire.lock.json: capabilities.notes.surface.calls: needs to be an object of calls, each ' +
+    'with its permission, args and answer')
+  const surface = JSON.parse(lockText(locked)).capabilities.slack.surface
+  delete surface.calls['slack.user'].args.id.form
+  lock.capabilities.notes.surface = surface
+  writeFileSync(path, JSON.stringify(lock))
+  fails('wire.lock.json: capabilities.notes.surface.calls: needs to be an object of calls, each ' +
+    'with its permission, args and answer')
+  surface.calls = locked.capabilities.slack.surface.calls
+  surface.refusals = 'slack-not-connected'
+  writeFileSync(path, JSON.stringify(lock))
+  fails('wire.lock.json: capabilities.notes.surface.refusals: needs to be a list of codes')
+  surface.refusals = []
+  surface.limits = { slackHistory: [1] }
+  writeFileSync(path, JSON.stringify(lock))
+  fails('wire.lock.json: capabilities.notes.surface.limits: needs to be an object of limits, ' +
+    'each a number or a range\'s ends')
 })
 
 test('theLockFileReadsBackAndFitsTheRepo', () => {

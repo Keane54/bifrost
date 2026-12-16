@@ -190,7 +190,7 @@ package struct NoteSummary: Sendable, Equatable {
     // A NoteSummary read from its wire form, as a module sends it in a call's args or a sample file
     // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
     // text cleaned and cut as Bifrost cuts it, or nil.
-    package init?(wire: WireValue) {
+    package init?(wire: WireValue, limits: CallLimits) {
         guard let fields = exactFields(wire, Self.wireKeys),
             let id = NotesFormats.noteId(fields["id"]),
             let state = wireString(fields["state"], in: NotesEnums.noteState),
@@ -198,7 +198,7 @@ package struct NoteSummary: Sendable, Equatable {
             let body = keptText(fields["body"], most: 4_000, lines: true, ellipsis: true),
             let savedAt = wireTime(fields["savedAt"]),
             let pinned = wireBool(fields["pinned"]),
-            let views = wireWhole(fields["views"], in: 0...1_000_000),
+            let views = wireWhole(fields["views"], in: limits.noteViews),
             let parent = nullable(fields["parent"], NotesFormats.noteId),
             let tags = fields["tags"]
         else { return nil }
@@ -336,8 +336,8 @@ package enum NotesEnums {
 // answer, or nil when it isn't that shape.
 package enum NotesSampleData {
     // The answer to notes.list, kept under calls["notes.list"].
-    package static func list(_ value: WireValue) -> [NoteSummary]? {
-        wireList(value, NoteSummary.init(wire:))
+    package static func list(_ value: WireValue, limits: CallLimits) -> [NoteSummary]? {
+        wireList(value, { NoteSummary(wire: $0, limits: limits) })
     }
 
     // The answer to notes.tidy, kept under calls["notes.tidy"].

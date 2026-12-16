@@ -247,6 +247,39 @@ export function lockText(lock: Lock): string {
   return `${JSON.stringify({ generatedBy, capabilities: lock.capabilities }, null, 2)}\n`
 }
 
+const recordOf = (value: Json | undefined, each: (item: Json) => boolean): boolean =>
+  value !== undefined && isObjectJson(value) && Object.values(value).every(each)
+
+const isStrings = (value: Json | undefined): boolean =>
+  Array.isArray(value) && value.every(item => typeof item === 'string')
+
+const isLimitValue = (value: Json): boolean => typeof value === 'number' ||
+  (Array.isArray(value) && value.length === 2 && value.every(end => typeof end === 'number'))
+
+// A call's permission or null, its args, each with a form and whether it's needed, and its answer.
+function isCallSurface(value: Json): boolean {
+  if (!isObjectJson(value)) return false
+  const { permission, args } = value
+  return (permission === null || typeof permission === 'string') &&
+    Object.hasOwn(value, 'answer') &&
+    recordOf(args, arg => isObjectJson(arg) && Object.hasOwn(arg, 'form') &&
+      typeof arg.required === 'boolean')
+}
+
+// What each member of a lock entry's surface has to hold for the comparison to read it, so a
+// hand-edited lock is an error naming the member rather than a crash halfway through.
+const surfaceMembers: Record<keyof Surface, [(value: Json | undefined) => boolean, string]> = {
+  calls: [value => recordOf(value, isCallSurface),
+    'an object of calls, each with its permission, args and answer'],
+  types: [value => recordOf(value, isObjectJson), 'an object of types, each an object of fields'],
+  enums: [value => recordOf(value, isStrings), 'an object of enums, each a list of strings'],
+  formats: [value => recordOf(value, item => typeof item === 'string'), 'an object of patterns'],
+  refusals: [isStrings, 'a list of codes'],
+  permissions: [isStrings, 'a list of permission ids'],
+  limits: [value => recordOf(value, isLimitValue),
+    'an object of limits, each a number or a range\'s ends'],
+}
+
 // Reads wire.lock.json, or throws a SpecError saying what's wrong with it. A lock that's missing
 // or broken is never read as empty, as that would let any change to a spec through.
 export function readLock(text: string): Lock {
@@ -277,6 +310,12 @@ export function readLock(text: string): Lock {
     }
     if (!isObjectJson(fields.surface as unknown as Json)) {
       fail(['capabilities', name, 'surface'], 'needs to be an object')
+    }
+    const surface = fields.surface as unknown as { [key: string]: Json }
+    for (const [member, [fits, what]] of Object.entries(surfaceMembers)) {
+      if (!fits(surface[member])) {
+        fail(['capabilities', name, 'surface', member], `needs to be ${what}`)
+      }
     }
   }
   return { generatedBy: lock.generatedBy, capabilities: lock.capabilities }

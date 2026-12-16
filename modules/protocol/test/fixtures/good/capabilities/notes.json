@@ -20,7 +20,9 @@
     "noteBurst": { "value": 10 },
     "noteRefill": { "seconds": 6 },
     "noteList": { "range": [1, 50], "client": true, "since": 2 },
-    "noteListDefault": { "value": 30, "client": true, "since": 2 }
+    "noteListDefault": { "value": 30, "client": true, "since": 2 },
+    "noteRows": { "value": 200 },
+    "noteViews": { "range": [0, 1000000] }
   },
   "buckets": { "noteWrites": { "burst": "noteBurst", "refillEvery": "noteRefill" } },
   "refusals": {
@@ -34,7 +36,7 @@
       "fields": {
         "id": "noteId", "state": "NoteState", "title": { "kept": 80, "trim": true },
         "body": { "kept": 4000, "lines": true, "ellipsis": true }, "savedAt": "time",
-        "pinned": "bool", "views": { "int": [0, 1000000] }, "parent": { "nullable": "noteId" },
+        "pinned": "bool", "views": { "int": "noteViews" }, "parent": { "nullable": "noteId" },
         "tags": { "type": "json", "since": 2 }
       }
     },
@@ -46,7 +48,7 @@
     "notes.list": {
       "client": "list({ limit })", "permission": "notes-read", "fit": "notes", "since": 2,
       "args": { "limit": { "int": "noteList", "default": "noteListDefault", "since": 2 } },
-      "answer": { "list": "Note", "most": 200, "unique": "id" },
+      "answer": { "list": "Note", "most": "noteRows", "unique": "id" },
       "doc": ["The notes, newest first, up to limit of them."],
       "sample": { "shape": { "list": "Note" } }
     },

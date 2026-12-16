@@ -56,8 +56,20 @@ enum CapabilityExamples {
             grants: [],
             outcome: .answer(.null)),
         CapabilityExample(
+            capability: "storage", name: "aKeyOfSixtyFourUnitsIsTaken", call: "storage.get",
+            args: .object(["key": .string(String(repeating: "k", count: 64))]),
+            sampleData: nil,
+            grants: [],
+            outcome: .answer(.null)),
+        CapabilityExample(
             capability: "storage", name: "aKeyOfSixtyFiveUnitsIsBadInput", call: "storage.get",
             args: .object(["key": .string(String(repeating: "k", count: 65))]),
+            sampleData: nil,
+            grants: [],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "storage", name: "aSetWithNoValueIsBadInput", call: "storage.set",
+            args: .object(["key": .string("theme")]),
             sampleData: nil,
             grants: [],
             outcome: .refused("bad-input")),
