@@ -445,4 +445,23 @@ extension HeimdallCoreTests {
         #expect(rig.clearedLines == 0)
         await rig.stop()
     }
+
+    // Clear data that lands in the same turn as a Remove clears nothing and ends no run, as the
+    // forget deletes the data itself. The module stays listed here, so only the forget stops it.
+    @Test func clearDataInTheTurnOfARemoveDoesNothing() async throws {
+        let rig = try await ClearCore()
+        rig.allowed("demo")
+        rig.running = ["demo"]
+        try await rig.store("demo")
+        await rig.switchOff("demo")
+        rig.core.desk.answerClear(true, item: try #require(rig.core.desk.current?.id))
+        let forget = rig.core.startForget("demo")
+        await ended(forget)
+        await rig.core.waitForClears()
+        #expect(rig.heard.isEmpty)
+        #expect(rig.clearedLines == 0)
+        #expect(rig.running == ["demo"])
+        #expect(!rig.hasFolder("demo"))
+        await rig.stop()
+    }
 }

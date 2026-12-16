@@ -157,4 +157,53 @@ extension StorageServiceTests {
         #expect(fileExists(try rig.folder("notes")))
         #expect(await next.hasData(module: "notes"))
     }
+
+    // A quit's flush that comes while a clear runs waits for it, so the folder has gone by the
+    // time Bifrost quits rather than being left half deleted. The clear hasn't even started its
+    // delete when the flush is called.
+    @Test func aQuitDuringAClearWaitsForIt() async throws {
+        let rig = try ClearRig()
+        defer { rig.support.remove() }
+        await rig.set("k", .number(1))
+        await rig.service.flush()
+        let folder = try rig.folder()
+        let file = URL(filePath: folder).appending(path: "storage.json").path(percentEncoded: false)
+        #expect(fileExists(file))
+        let service = rig.service
+
+        let clear = Task.immediate { await service.clear(module: "ideas") }
+        await rig.service.flush()
+        #expect(!fileExists(file))
+        #expect(!fileExists(folder))
+        await ended(clear)
+    }
+
+    // A Remove that comes while a clear runs waits for it before it deletes the folder itself,
+    // so the two never delete it at once, and the clear has ended by the time the Remove has. The
+    // test holds the main actor for a moment, where the clear's work runs, so the clear can't
+    // start, and a Remove that didn't wait would delete the folder meanwhile.
+    @Test func aRemoveDuringAClearWaitsForIt() async throws {
+        let rig = try ClearRig()
+        defer { rig.support.remove() }
+        await rig.set("k", .number(1))
+        await rig.service.flush()
+        let folder = try rig.folder()
+        let file = URL(filePath: folder).appending(path: "storage.json").path(percentEncoded: false)
+        #expect(fileExists(file))
+        let service = rig.service
+        let cleared = Recorder<String>()
+
+        let clear = Task.immediate {
+            await service.clear(module: "ideas")
+            cleared.record("ideas")
+        }
+        let forget = Task.immediate { await service.forget(module: "ideas") }
+        usleep(200_000)
+        #expect(fileExists(file))
+        await ended(forget)
+        #expect(cleared.values == ["ideas"])
+        #expect(!fileExists(file))
+        #expect(!fileExists(folder))
+        await ended(clear)
+    }
 }
