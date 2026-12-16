@@ -41,8 +41,10 @@ package struct JobRun: Sendable {
         }
         // An administrator's managed hooks and plugins still run under safe mode and can start
         // programs of their own, so the CLI leads its own process group, and every kill, as
-        // well as one more once the CLI has ended, goes to the whole group. Only a child that
-        // leaves the group with setsid could outlive the job.
+        // well as one more once the CLI has ended, goes to the whole group. A child that leaves
+        // the group with setsid or setpgid can still outlive the job, and so can anything a hook
+        // starts through launchd, with open, launchctl or an XPC service, as that was never in
+        // the group.
         let result = await claude.run(
             JobArgs.arguments(model: model), directory: folder.path(percentEncoded: false),
             timeout: limits.jobRun, killSignal: .kill, waitsForEnd: true,

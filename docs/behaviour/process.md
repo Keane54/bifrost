@@ -50,10 +50,11 @@ caller can check.
 - A command can ask to own its process group (`ownsGroup`), which only a module job does.
   Foundation's `Process` starts each program as the leader of a group of its own, and the runner
   checks that straight after the start, killing a program that doesn't lead one so its run ends
-  `notStarted`. Every signal then goes to the whole group, and one more SIGKILL goes to it once
-  the program has ended, before the result comes, so nothing the program started outlives the
-  run unless it left the group with `setsid`. A program that ends before the check keeps its
-  result.
+  `notStarted`. Every signal then goes to the whole group and to the program itself, in case it
+  has moved to another group, and one more SIGKILL goes to the group once the program has ended.
+  So nothing the program started outlives the run, unless it left the group with `setsid` or
+  `setpgid`, or was started through launchd (`open`, `launchctl` or an XPC service) and so was
+  never in it. A program that ends before the check keeps its result.
 - With no input, stdin is empty and closed. A program that ends before it reads its input still
   gives its result, and the app doesn't crash (Bifrost handles EPIPE).
 - A name with no slash is looked up on the `PATH` of the command's environment, or on

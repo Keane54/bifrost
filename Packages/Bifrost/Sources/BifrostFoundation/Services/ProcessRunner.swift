@@ -66,10 +66,11 @@ package struct Command: Sendable, Equatable {
     // The QoS class the program starts at, so a run nobody waits on can stay out of the way of
     // the user's own work. nil leaves it to Foundation, as every run did before.
     package var priority: QualityOfService?
-    // true: the program has to lead a process group of its own, and every signal the runner
-    // sends it goes to the whole group, as does one more SIGKILL once it has ended, so nothing it
-    // starts outlives the run. A program that doesn't lead its group is killed straight after the
-    // start and ends notStarted with groupRefusedText.
+    // true: the program has to lead a process group of its own. Every signal the runner sends
+    // goes to the whole group and to the program itself, in case it has moved to another group,
+    // and one more SIGKILL goes to the group once the program has ended, so nothing it started
+    // that's still in the group outlives the run. A program that doesn't lead its group is
+    // killed straight after the start and ends notStarted with groupRefusedText.
     package var ownsGroup: Bool
 
     // The stderr of a command that owns its group when the program didn't start in one of its
@@ -162,8 +163,8 @@ func overLimitText(_ limit: Int) -> String { "The output is over the limit of \(
 // ends within the grace gets no SIGKILL.
 //
 // For a command that owns its group (Command.ownsGroup), each of those signals goes to the
-// program's whole process group, and one more SIGKILL goes to the group once the program has
-// ended, before the result comes.
+// program's whole process group as well as to the program, and one more SIGKILL goes to the
+// group once the program has ended.
 //
 // The spawn can wait a long time (the endpoint scanner of the Mac checks each exec), so the run
 // uses the blocking executor, not a thread of the cooperative pool. The timeout runs on the
@@ -477,24 +478,29 @@ final class Execution: Sendable {
         }
     }
 
-    // A signal to the program, or to its whole group when the command owns one, which the
-    // program leads unless run refused it. The caller holds the lock.
+    // A signal to the program's whole group when the command owns one, which the program leads
+    // unless run refused it, and to the program itself either way, so a program that has moved
+    // into another group of its session still gets it, as it always did. The caller holds the
+    // lock.
     private func send(_ number: Int32, to pid: pid_t, refused: Bool) {
-        if command.ownsGroup, !refused { killpg(pid, number) } else { kill(pid, number) }
+        if command.ownsGroup, !refused { killpg(pid, number) }
+        kill(pid, number)
     }
 
-    // True when the program leads a process group of its own. ESRCH means it has already ended
-    // and been reaped, so there's nothing left to check and its result stands.
+    // True when the program leads a process group of its own. ESRCH means it has already ended,
+    // as the system gives it for a program that hasn't been reaped yet too, so there's nothing
+    // left to check and its result stands.
     private static func leadsGroup(_ pid: pid_t) -> Bool {
         let group = getpgid(pid)
         return group == pid || (group == -1 && errno == ESRCH)
     }
 
     // Foundation has reaped the program. For a command that owns its group, one more SIGKILL
-    // goes to the group before the result can come, for anything the program left running in
-    // it. Only the program could have made a group with its pid as the id, and the system won't
-    // give that pid to a new program while the group has a member, so this reaches nothing else,
-    // and ESRCH just means the group has already gone.
+    // goes to the group for anything the program left running in it. It goes once the lock is
+    // released, so when the streams close at the same moment the result can come just before
+    // it, but the group still gets it. Only the program could have made a group with its pid as
+    // the id, and the system won't give that pid to a new program while the group has a member,
+    // so this reaches nothing else, and ESRCH just means the group has already gone.
     private func ended(_ termination: Termination, pid: pid_t) {
         let (writer, waiter, grace) = state.withLock { s in
             s.child = .ended(termination)

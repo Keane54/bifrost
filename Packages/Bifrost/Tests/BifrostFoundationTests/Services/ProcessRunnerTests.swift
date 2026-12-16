@@ -37,11 +37,11 @@ private let leaveChild = "/bin/sleep 60 & echo $! > \"$1/child\"; "
 // A script in the folder, as a command that owns its process group.
 private func ownGroup(
     _ script: String, in temp: TemporaryFolder, timeout: Duration = .seconds(10),
-    outputLimit: Int = 1_048_576, waitsForEnd: Bool = false
+    killSignal: KillSignal = .kill, outputLimit: Int = 1_048_576, waitsForEnd: Bool = false
 ) -> Command {
     Command(
-        "/bin/sh", ["-c", script, "sh", temp.path], timeout: timeout, outputLimit: outputLimit,
-        waitsForEnd: waitsForEnd, ownsGroup: true)
+        "/bin/sh", ["-c", script, "sh", temp.path], timeout: timeout, killSignal: killSignal,
+        outputLimit: outputLimit, waitsForEnd: waitsForEnd, ownsGroup: true)
 }
 
 // True once the process has ended and been reaped, as a zombie still answers kill(pid, 0).
@@ -617,6 +617,64 @@ struct ProcessRunnerTests {
         #expect(await ended(task) == ExecResult(.exited(0), stdout: "done\n"))
         let child = try #require(pidIn(temp.appending("child")))
         #expect(await waitUntil(within: childGoes) { isGone(child) })
+    }
+
+    // The script ignores SIGTERM and waits for its child, which it started before the trap, so
+    // only a SIGTERM to the whole group can end the child while the script still runs. The
+    // group's SIGKILL after the end can't stand in for it, as the script only ends at the
+    // grace's SIGKILL, and the clock gets there after the child has been checked.
+    @MainActor
+    @Test func aSIGTERMGoesToTheWholeGroup() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let clock = ManualClock()
+        let script = leaveChild + "trap '' TERM; echo $$ > \"$1/pid\"; wait; exec /bin/sleep 60"
+        let task = start(ownGroup(script, in: temp, killSignal: .terminate), on: clock)
+        defer { task.cancel() }
+        try #require(await waitUntil { pidIn(temp.appending("pid")) != nil })
+        let pid = try #require(pidIn(temp.appending("pid")))
+        let child = try #require(pidIn(temp.appending("child")))
+        try #require(await clock.waitForSleepers(1))
+        clock.advance(by: .seconds(10))
+        #expect(await waitUntil(within: childGoes) { isGone(child) })
+        #expect(kill(pid, 0) == 0)
+        try #require(await clock.waitForSleepers(1))
+        clock.advance(by: Command.defaultTerminateGrace)
+        #expect(await ended(task).end == .timedOut)
+    }
+
+    // A program that moves itself into another group of its session, here the test's own,
+    // leaves nothing in the group the runner signals, so only the signal to its own pid can
+    // stop it. It moves once the timeout's sleeper shows the run has checked its group.
+    @MainActor
+    @Test func aProgramThatLeavesItsGroupStillStops() async throws {
+        let temp = try TemporaryFolder()
+        defer { temp.remove() }
+        let clock = ManualClock()
+        let script = [
+            #"my ($d, $g) = @ARGV;"#,
+            #"for (1 .. 3000) { last if -e "$d/go"; select(undef, undef, undef, 0.02) }"#,
+            #"-e "$d/go" or exit 1; setpgrp(0, $g) or exit 1;"#,
+            #"open(my $f, '>', "$d/pid") or exit 1; print $f "$$\n"; close($f); sleep 60;"#,
+        ].joined(separator: " ")
+        let command = Command(
+            "/usr/bin/perl", ["-e", script, temp.path, String(getpgrp())], waitsForEnd: true,
+            ownsGroup: true)
+        let task = start(command, on: clock)
+        defer { task.cancel() }
+        try #require(await clock.waitForSleepers(1))
+        try Data().write(to: temp.url.appending(path: "go"))
+        try #require(await waitUntil { pidIn(temp.appending("pid")) != nil })
+        let pid = try #require(pidIn(temp.appending("pid")))
+        #expect(getpgid(pid) == getpgrp())
+        let end = TaskEnd(task)
+        task.cancel()
+        // The wait records the issue itself, and a program nothing stopped is stopped here so
+        // it doesn't sit in the test's group.
+        let stopped = await waitUntil(within: childGoes) { end.ended }
+        if !stopped { kill(pid, SIGKILL) }
+        #expect(await ended(task).end == .cancelled)
+        #expect(isGone(pid))
     }
 
     // R17: a program can end, and even be reaped, before the runner checks its group, and its
