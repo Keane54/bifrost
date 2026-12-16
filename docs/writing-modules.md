@@ -357,7 +357,9 @@ marks on one character or more than its cap is refused with `bad-input`. `limits
 a notification's title is 80 units and its body 300, and a Discuss request's title is 80 with up to
 8 cards, each with a label of up to 40 and a text of up to 4,000. A job's prompt (8,000) and input
 (24,000) are the exception, as Bifrost cleans them before it measures them. A DiscussButton's
-`title` and `cards` are props, so the renderer cleans those like any other.
+`title` and `cards` are props, so the renderer cleans those like any other. To send a notification
+with no body, or a request with no cards, leave the arg out rather than passing `null`, which
+Bifrost refuses with `bad-input`, and so does the harness.
 
 ## Module jobs and Refresh
 
@@ -375,9 +377,12 @@ that's the user's choice, so a module should work well without it.
 
 Jobs also wait their turn, one at a time for each module and two across all of them, for at most
 10 minutes, and each runs for at most 2 minutes. A job that doesn't finish comes back as a refusal:
-`job-cap-reached` once the day's cap is used, `job-timed-out`, `job-cancelled`, `job-failed`, or
-`job-not-json` for a JSON job whose answer wasn't one JSON value. "Module jobs" in
-[`behaviour/modules.md`](behaviour/modules.md) has the rest.
+`job-cap-reached` once your module has used its own daily cap, `bifrost-job-cap-reached` once every
+module together has used the user's daily cap for all modules, `job-timed-out`, `job-cancelled`,
+`job-failed`, or `job-not-json` for a JSON job whose answer wasn't one JSON value. Either cap means
+no more jobs today, but only the first is about your module, so it's worth telling the two apart
+in what the panel says. "Module jobs" in [`behaviour/modules.md`](behaviour/modules.md) has the
+rest.
 
 ## Reading Slack
 
@@ -722,6 +727,13 @@ framework (`framework`), the scaffold (`create-module`) and the host check's tes
 (`host-check`), which use the framework as an author's module does. `pnpm --dir modules test`
 builds, type-checks and tests all of it, and `scripts/check.sh` runs that too. Both packages go to
 npm from Bifrost's Release workflow, as [`release.md`](release.md) explains.
+
+The calls themselves are described in `modules/protocol`, one JSON spec for each capability, and
+the files in the framework's `src/client/generated` and `src/testing/generated` are written from
+those specs, along with Heimdall's side in Swift. To change a call, change its spec and run
+`node modules/protocol/generate.ts` from the repo's root rather than editing what it wrote, as
+`scripts/check.sh` fails on a generated file that isn't what its spec makes.
+[`modules/protocol/README.md`](../modules/protocol/README.md) has the format.
 
 To try the scaffold and the framework as an author would before they're released, pack both:
 

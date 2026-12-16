@@ -209,8 +209,8 @@ signals.</p>
   <rect class="nt" x="600" y="80" width="360" height="104" rx="4"/>
   <text x="614" y="102">1. turn the JIT and WebAssembly off</text>
   <text x="614" y="124">2. sandbox_init with Bifrost's own profile</text>
-  <text x="614" y="146">3. self-test: other fds, a file read,</text>
-  <text x="634" y="166">a TCP connect and a process start</text>
+  <text x="614" y="146">3. self-test: other fds, a file read and write,</text>
+  <text x="634" y="166">a TCP connect, a process start, a Mach lookup</text>
   <line class="ln" x1="780" y1="208" x2="204" y2="208"/>
   <text x="300" y="200" class="m">{"protocol":2,"selfTest":{...},"type":"hello"}</text>
   <text x="214" y="228" class="d">within 5 s, protocol 2, every probe refused, or the module never runs</text>
@@ -283,7 +283,8 @@ cancelled and waited for before the host is reaped.</p>
   for a process. Every second it sends a ping, and five missed pongs in a row kill a host that stopped
   responding. A tick that comes more than two pings late means the Mac slept or
   <a class="g" href="#g-appnap">App Nap</a> held Bifrost's timers, so the count starts again rather than blame
-  the module.</p></div>
+  the module. Each kill also goes to Bifrost's <code>health.log</code> with the CPU time the host used, but it
+  never becomes one of the Performance panel's reasons, and the panel shows the hosts in a row of their own.</p></div>
   <div class="card go"><h3>The first end wins</h3><p>How the run ended is kept under one lock with the
   channel, so a stop, the watchdog, a refused batch or a quit can each end it, and only the first counts.
   <code>kill()</code> and <code>send(_:)</code> work from any thread without waiting for the actor, and a kill
@@ -502,6 +503,19 @@ args.</p>
   <code>not-allowed</code>, <code>too-fast</code> or <code>storage-full</code>, and a message for whoever reads the
   console. The host's own refusals, such as <code>too-many-calls</code>, come before Heimdall hears of the call.
   The full list is in <code>docs/behaviour/modules.md</code>.</p></div>
+  <div class="card go"><h3>One spec for each capability</h3><p>Each capability, from storage to Slack, is written
+  down once as a <a class="g" href="#g-spec">capability spec</a> in <code>modules/protocol</code>: its calls with
+  their args, caps and answers, its permissions and refusal codes, and examples of each call.
+  <code>node modules/protocol/generate.ts</code> writes Heimdall's parse and answer types in Swift and the
+  framework's calls, types and harness checks in TypeScript from it, and every example runs on both sides, so an
+  author's tests answer a call as Bifrost does. A lock refuses any spec change that would break a module that's
+  already installed.</p></div>
+  <div class="card win"><h3>A service for each</h3><p>Each capability's work sits in a
+  <a class="g" href="#g-service">service</a> of its own, from <code>StorageService</code> to
+  <code>SlackService</code>, so the core keeps only the grants, the records and the desk. A service is handed the
+  module a call came from and reads its grants in the same step as it acts, and the core tells every service when
+  a run ends, a permission goes off, a module's removed and Bifrost quits. A run in sample mode gets samples in
+  their place, so nothing it calls can reach a real one.</p></div>
 </div>
 
 <h3 style="margin-top:22px">Signals</h3>
@@ -526,17 +540,18 @@ built so that the text is all it can use.</p>
   memory or skill commands, every file read denied and a permission mode that turns down anything it would ask
   about. <code>@path</code> mentions are switched off too, so the prompt can't make it read a file. The prompt and
   the input are masked first and the answer is masked on the way back.</p></div>
-  <div class="card go"><h3>When it runs</h3><p>It needs <code>llm-jobs</code> and room under the day's cap, then
-  waits for Refresh unless the module has <code>llm-jobs-auto</code>, then for a place: one job for each module
-  and two in all. A free place goes to the module that started a job longest ago. A job waits at most 10 minutes
-  and runs at most 2.</p></div>
+  <div class="card go"><h3>When it runs</h3><p>It needs <code>llm-jobs</code>, room under the module's daily cap
+  and room under the cap for all modules together, 200 a day unless you change it, then waits for Refresh unless
+  the module has <code>llm-jobs-auto</code>, then for a place: one job for each module and two in all. A free
+  place goes to the module that started a job longest ago. A job waits at most 10 minutes and runs at most
+  2.</p></div>
   <div class="card win"><h3>Where it runs</h3><p>In an empty folder of its own under the temporary folder, outside
   any git work tree, which is emptied before and after the run, when Bifrost starts and when the module's removed.
   Nothing it writes outlives it, and no transcript or memory lands in the CLI's own folder.</p></div>
   <div class="card hit"><h3>When it ends</h3><p>When its module's last panel closes, when you turn off
   <code>llm-jobs</code>, when the module's removed, when Developer mode goes off for a dev module and when Bifrost
-  quits. The CLI
-  process goes with it. The Event log says "A module job failed" with the first line of what went wrong, and the
+  quits. The CLI leads a process group of its own, and the whole group goes with it, so nothing a hook starts in
+  it is left running. The Event log says "A module job failed" with the first line of what went wrong, and the
   module only gets <code>job-failed</code>.</p></div>
 </div>
 
@@ -736,6 +751,11 @@ authors.</p>
   <code>HeimdallCore.swift</code>, <code>ModuleStorage.swift</code>, <code>HeimdallStore.swift</code> and
   <code>Heimdall/Model/ModuleCall.swift</code>, <code>CallRefusal.swift</code>, <code>CallLimits.swift</code>,
   <code>Permissions.swift</code>, <code>ModuleGrants.swift</code></td></tr>
+  <tr><td>Capability specs and services</td><td><code>modules/protocol</code> (the specs, <code>core.json</code>,
+  <code>wire.lock.json</code> and the generator), <code>Heimdall/Model/Capabilities</code> (the generated Swift,
+  with <code>CapabilitySeam.swift</code> and <code>CapabilityFit.swift</code> by hand),
+  <code>Heimdall/Model/CallArgs.swift</code>, <code>Heimdall/Services/Capabilities</code> (each service and its
+  samples) and the framework's <code>src/client/generated</code> and <code>src/testing/generated</code></td></tr>
   <tr><td>Module jobs</td><td><code>Heimdall/Services/ModuleJobs.swift</code>, <code>JobRun.swift</code> and
   <code>Heimdall/Model/JobArgs.swift</code></td></tr>
   <tr><td>Heimdall's panel</td><td><code>Heimdall/Services/HeimdallDesk.swift</code>,
@@ -811,6 +831,12 @@ authors.</p>
   <dt id="g-block">Building block</dt><dd>One of the kinds of node Bifrost can draw for a module, such as
   <code>Card</code>, <code>Button</code> or <code>TextField</code>, each with its own props and its own
   view.</dd>
+  <dt id="g-service">Capability service</dt><dd>The Swift object that does one capability's work for every
+  module, such as <code>SlackService</code>, behind the protocol generated from its spec.
+  <code>HeimdallCore</code> makes one of each.</dd>
+  <dt id="g-spec">Capability spec</dt><dd>One JSON file in <code>modules/protocol/capabilities</code> that
+  describes everything a module can ask of one capability, such as Slack. Heimdall's Swift and the framework's
+  TypeScript for its calls are generated from it, and Bifrost never reads it while it runs.</dd>
   <dt id="g-desk">Desk</dt><dd><code>HeimdallDesk</code>, the queue behind Heimdall's panel. It holds the approvals
   and the Discuss request that wait for you and shows one at a time.</dd>
   <dt id="g-dev">Dev module</dt><dd>A module loaded from a folder in Developer mode, which runs straight from that
@@ -858,9 +884,9 @@ authors.</p>
   <dt id="g-sandbox">Sandbox</dt><dd>The deny-by-default profile the host gives <code>sandbox_init</code> before it
   reads anything. It lets the host read the system's frameworks and time zone data, and nothing else of
   yours.</dd>
-  <dt id="g-selftest">Self-test</dt><dd>The four probes the host runs once its sandbox is on: any descriptor
-  past the three pipes, a read of <code>/etc/passwd</code>, a TCP connect and a process start. Only a clear
-  refusal of each counts as a pass.</dd>
+  <dt id="g-selftest">Self-test</dt><dd>The six probes the host runs once its sandbox is on: any descriptor
+  past the three pipes, a read of <code>/etc/passwd</code>, a TCP connect, a process start, a new file in
+  <code>/private/tmp</code> and a lookup of a Mach service. Only a clear refusal of each counts as a pass.</dd>
   <dt id="g-seq">Seq and valueSeq</dt><dd>The number of a text field's last edit, sent with each change, and the
   number the module echoes back with a value, which tells Bifrost whether the value has caught up with your
   typing.</dd>

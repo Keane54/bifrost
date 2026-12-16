@@ -22,13 +22,16 @@ Bifrost keeps for modules are in `docs/behaviour/stores.md`. For writing a modul
 scaffold to a release, see `docs/writing-modules.md`.
 
 The code is in `Heimdall`. `Model` holds the rules: the manifest and its version, the permissions,
-the calls, the shadow tree, the block schemas, the caps, the notices, GitHub repos and releases,
-sample data, the link rule (`LinkRule` and `LinkHost`) and, in `Model/Slack`, Slack's ids, messages,
-sign-in and budget. `Services` holds the runtime, the call router, the core that keeps each module's
-grants, storage and jobs, the stores and the folder reads, the code host that reads GitHub
-(`GitHubReleases`), the installer and `InstalledModules`, which installs, checks, updates and goes
-back, and in `Services/Slack` the Slack connection (`SlackAccount`), the keychain item that holds
-its tokens (`SystemKeychain`) and the reader that reads channels for the modules (`SlackReader`).
+the calls, with the code generated from each capability's spec in `Model/Capabilities`, the shadow
+tree, the block schemas, the caps, the notices, GitHub repos and releases, sample data, the link
+rule (`LinkRule` and `LinkHost`) and, in `Model/Slack`, Slack's ids, messages, sign-in and budget.
+`Services` holds the runtime, the call router, the core that keeps each module's grants and
+records, a service for each capability in `Services/Capabilities`, the stores and the folder reads,
+the code host that reads GitHub (`GitHubReleases`), the installer and `InstalledModules`, which
+installs, checks, updates and goes back, and in `Services/Slack` the Slack connection
+(`SlackAccount`), the keychain item that holds its tokens (`SystemKeychain`) and the reader that
+reads channels for the modules (`SlackReader`). The specs themselves are in `modules/protocol`
+("Specs and services" below).
 `UI` holds the hub, Heimdall's panel, the mirror tree, the frame clock and the building block views.
 The host itself is the `bifrost-module-host` product (`BifrostModuleHost`), and the protocol, the
 sandbox profile, the self-test and the exit codes it shares with Heimdall are in
@@ -222,15 +225,18 @@ an update's approval shows.
 Bifrost reads GitHub through its API (`GitHubReleases`, `GitHubWeb` and `GitHubCLI`):
 
 - First over plain HTTPS to `api.github.com`, with no login, no cookie and the API version
-  `2022-11-28`, and each request has 30 s. A download may follow GitHub's redirects, up to three,
-  only over HTTPS and only to `api.github.com`, `github.com`, `objects.githubusercontent.com` and
+  `2022-11-28`. A read of GitHub's JSON has 30 s, and a download of one of the two files has 2
+  minutes, its redirects included, as a 4 MiB `module.js` would need a steady connection to arrive
+  in 30 s. A download may follow GitHub's redirects, up to three, only over HTTPS and only to
+  `api.github.com`, `github.com`, `objects.githubusercontent.com` and
   `release-assets.githubusercontent.com`. Every other read refuses a redirect.
 - A 404 on the latest release asks for the repo itself: a repo that's there means it has no
   release yet, and one that isn't is private or missing. A private or missing repo, and GitHub's
   rate limit (403 or 429), are tried again through `gh api`, but only when `gh auth status` says
   you're signed in, so with no login `gh` never runs a request. `gh` always gets `--hostname
   github.com`, so a `GH_HOST` in your environment can't send the read anywhere else, and it runs in
-  the support folder as every `gh` call of Bifrost's does.
+  the support folder as every `gh` call of Bifrost's does. Its reads get the same limits, 30 s for
+  JSON and 2 minutes for a file, and `gh auth status` gets 30 s.
 
 | Refused | Text |
 | --- | --- |
@@ -561,9 +567,12 @@ Fixed layout a module's panel opens as a tab in the middle.
   hash Load or Reload recorded, so code that's been rebuilt since never runs unseen. An installed
   module's start checks both files against its record ("An installed module's files"). The host
   gets the code once, with your locale and time zone, as it has neither of its own.
-- A new host has 5 s to say hello, and its hello carries the result of its sandbox self-test. If
-  any descriptor besides its three pipes was open, or a file read, a network connection or a process
-  start got through, the module never runs.
+- A new host has 5 s to say hello, and its hello carries the result of its sandbox self-test's six
+  probes. If any descriptor besides its three pipes was open, or a read of `/etc/passwd`, a TCP
+  connect, a process start, a new file in `/private/tmp` or a lookup of a Mach service
+  (`com.apple.cfprefsd.daemon`) got through, the module never runs. Only the sandbox's own refusal
+  counts, so a probe that fails some other way, such as a file that's missing or a service the Mac
+  doesn't know, counts against the host too, and a hello without all six fails as well.
 - The panel's host never takes the keyboard focus itself, and a block that does, such as a text
   field, sits in Bifrost's control zone like any other panel's field (`docs/behaviour/keys.md`).
 
@@ -789,6 +798,9 @@ before any of that.
   the call is `bad-input`: a channel is `C` and 8 to 12 of `A-Z0-9`, a user `U` or `W` and 8 to 12,
   and a `ts` 10 digits, a dot and 6 digits. So a direct message's id never gets as far as the
   reader. `limit` is a whole number from 1 to 50, and 30 when it's left out.
+- An optional arg can be left out, but `null` doesn't count as leaving it out, so a notification's
+  `body`, a job's `input` or `json`, a Discuss request's `cards` or Slack's `limit` sent as `null`
+  is `bad-input`. Only `storage.set` takes `null`, as its `value`, to remove the key.
 - The answer to every call but `storage.get` goes through the secret filter on the way out, so a
   token in a session name, a job's answer or anywhere else reaches the module as `***`. Every text
   and key in it is cleaned of hidden characters first, all but tab and LF, so a module that shows
@@ -831,16 +843,61 @@ Slack's own failures reach the module as `call-failed`, with the method and Slac
 the Event log only. The host's own refusals, `too-many-calls`, `call-too-large`, `bad-call` and
 `bad-answer`, stay as they were, and Heimdall never hears of them.
 
+### Specs and services
+
+Each capability a module can call, its own storage, notifications, Bifrost's data, module jobs,
+Discuss, Slack and links, is described once, in a JSON spec of its own in
+`modules/protocol/capabilities`, and `modules/protocol/core.json` holds what the router owns: the
+order of the capabilities, the order of the refusal codes, the core's own codes and the call cap.
+A spec gives each call its wire name, the permission it needs, its args and their caps, its answer,
+how sample data answers it and examples of what it gives, along with the capability's limits and
+refusal codes. The generator, `node modules/protocol/generate.ts`, writes Heimdall's parse of each
+call, its answer types and the protocol its service implements into `Heimdall/Model/Capabilities`,
+and the framework's call functions, its types and the harness's checks into
+`modules/framework/src/client/generated` and `src/testing/generated`. So Heimdall and an author's
+tests read a call's args by the same rules, though Bifrost never reads a spec while it runs and
+Swift's check is still the only one that counts. `modules/protocol/README.md` covers the format,
+the commands and what a new call takes.
+
+The specs also make sure a module that's already installed keeps working. Each one has a version,
+and `modules/protocol/wire.lock.json` keeps a fingerprint of everything about it a module could
+notice. The generator refuses a change that would break a module, such as a call, an arg or a code
+that goes or a cap that gets smaller, at any version, and any other change a module could notice
+needs the version to go up by one. `scripts/check.sh` runs it with `--check`, which also fails when
+a generated file is stale. Every example in a spec runs through Heimdall's router over the sample
+services (`CapabilityExamplesTests`) and through the framework's harness
+(`capability-examples.test.ts`), so both give the same answer, or the same refusal, for the same
+call.
+
+Each capability has a service of its own in `Services/Capabilities` that does its work:
+`StorageService`, `NotifyService`, `BifrostDataService`, `JobsService`, `DiscussService`,
+`SlackService` and `LinksService`. `HeimdallCore` makes one of each for every module's real runs
+and keeps the grants, the records, the desk and `heimdall.json` itself. A service gets the module a
+call came from as a `CallingModule` and reads its grants only through that, in the same main-actor
+turn as whatever it does, so a switch you turn off while a call waits stops the call. The core tells
+every service, in `core.json`'s order, when a module's run ends, when one of its permissions goes
+off (Slack disconnecting or signing Bifrost out counts for each module that held `slack-read`), when
+it's removed and when Bifrost quits. That's how a run's end cancels the module's jobs and hands the
+Slack reader its stop, how a Remove closes and deletes its storage, and how a quit ends every job
+and waits for each storage to write its newest values. A run in sample mode gets samples in place
+of the services, so nothing it calls can reach a real one.
+
+For now the router still reaches the services through the hand-written `ModuleCall` and
+`ModuleServices`, which the core's `CoreServices` and the hub's `SampleServices` implement by
+handing each call to the right service or sample, and `CallLimits`, `CallRefusal` and
+`ModulePermission` stay hand-written too, with generated tests that pin them to the specs.
+
 ### Storage
 
 Each module has a small store of its own, which survives a Reload, an update and a restart and goes
-when the module's removed. Keys are 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, the
-encoded values add up to at most 1 MiB, and a change waits a second for each 64 KiB the values take,
-from one second up to 16, before it reaches the disk, so a burst of sets writes once with the newest
-values and a module that keeps setting a big value can't have its file rewritten every second. The
-wait goes by the size the write takes, so values that grow while it runs make it wait longer. The
-file is compact JSON, so the cap counts exactly the bytes on disk (`docs/behaviour/stores.md`). A
-set that would go over the cap is refused with `storage-full` and changes nothing.
+when the module's removed, or when you clear it after the module loses Slack (see "Clearing what a
+module stored"). Keys are 1 to 64 characters of `a-z`, `0-9`, `.`, `_` and `-`, the encoded values
+add up to at most 1 MiB, and a change waits a second for each 64 KiB the values take, from one
+second up to 16, before it reaches the disk, so a burst of sets writes once with the newest values
+and a module that keeps setting a big value can't have its file rewritten every second. The wait
+goes by the size the write takes, so values that grow while it runs make it wait longer. The file is
+compact JSON, so the cap counts exactly the bytes on disk (`docs/behaviour/stores.md`). A set that
+would go over the cap is refused with `storage-full` and changes nothing.
 
 ### Module jobs
 
@@ -856,17 +913,24 @@ prompt and the input are cleaned and go through the secret filter first, as they
 the answer is filtered on the way back. A JSON job whose answer isn't one JSON value, with or
 without a fenced block around it, is `job-not-json`.
 
-- **When it starts.** A job needs `llm-jobs` and room under the day's cap. It then waits for
-  Refresh in the title bar, unless the module has `llm-jobs-auto`, and then for a place: one job
-  for each module at a time and two in all. A free place goes to the module that started a job
-  least recently, so two busy modules can't keep a third waiting. Permissions are read again while a
-  job waits, so turning `llm-jobs` off ends it, and turning `llm-jobs-auto` on or off frees it or
-  sends it back to wait for Refresh.
+- **When it starts.** A job needs `llm-jobs`, room under the module's daily cap and then room under
+  the daily cap for all modules, counting the jobs every module has waiting as well as those that
+  have started. It then waits for Refresh in the title bar, unless the module has `llm-jobs-auto`,
+  and then for a place: one job for each module at a time and two in all. A free place goes to the
+  module that started a job least recently, so two busy modules can't keep a third waiting.
+  Permissions and both caps are read again while a job waits, so turning `llm-jobs` off ends it, a
+  cap that's been reached by the time its turn comes ends it uncounted, and turning
+  `llm-jobs-auto` on or off frees it or sends it back to wait for Refresh.
 - **Caps.** The daily cap is 50 jobs unless the manifest suggests 1 to 500 and you allow it, or you
-  set one in Settings > Modules, and a job counts once it starts, on the local day. A job waits at
-  most 10 minutes for its turn and runs at most 2 minutes, with at most 1 MiB of output. The prompt
-  takes up to 8,000 units and the input up to 24,000, and the host's 32 KiB cap on a call's args
-  still comes first. Jobs run at utility priority.
+  set one in Settings > Modules, and a job counts once it starts, on the local day. Every module's
+  jobs together also have a daily cap, 200 unless you set one from 1 to 1,000 in Settings > Modules
+  (user decision, 2026-12-16). It's counted in `heimdall.json` apart from the modules' records, so
+  removing a module doesn't give its jobs back for the day. A job past the module's own cap gets
+  `job-cap-reached`, and one past the cap for all modules gets `bifrost-job-cap-reached`, "Daily
+  module job cap reached.", so a module can tell the two apart, and the module's own cap is checked
+  first. A job waits at most 10 minutes for its turn and runs at most 2 minutes, with at most 1 MiB
+  of output. The prompt takes up to 8,000 units and the input up to 24,000, and the host's 32 KiB
+  cap on a call's args still comes first. Jobs run at utility priority.
 - **Where it runs.** Each module has a job folder in a folder of its own in the per-user temporary
   folder, named after the support folder so Bifrost Dev and Bifrost never share one. It's emptied
   before and after every run, and all of them are emptied when Bifrost starts and when a module is
@@ -880,9 +944,11 @@ without a fenced block around it, is `job-not-json`.
 - **Managed hooks.** An administrator's managed hooks and plugins still run for a job, as safe
   mode keeps them by design, and they can see its masked prompt. The CLI leads a process group of
   its own and Bifrost ends the whole group with the job, and once more after the CLI ends, so
-  nothing a hook or plugin starts in it outlives the job. A CLI that doesn't start in a group of
-  its own is killed at once and the job fails, with "Couldn't start the module job in its own
-  process group." in the Event log.
+  nothing a hook or plugin starts in it outlives the job. A process that leaves the group with
+  `setsid` or `setpgid` can still outlive it, and so can one a hook starts through launchd, as
+  `open` does, which was never in the group (`docs/behaviour/process.md`). A CLI that doesn't start
+  in a group of its own is killed at once and the job fails, with "Couldn't start the module job in
+  its own process group." in the Event log.
 - A job's model is the one you picked in Settings, then the manifest's suggestion as you last
   allowed it, then the Claude Code CLI's own default.
 
@@ -928,12 +994,12 @@ and while the module sets `disabled`.
 ### Heimdall's panel
 
 Heimdall's panel (`heimdall` in the layout) holds one item at a time, an approval, a channel picker,
-a Discuss request, a link's confirm or the notice of a link it didn't open, and says "Nothing's
-waiting for you here." when you open it with nothing queued. It opens
-by itself when something needs you and closes again once the last item has been answered. Everything
-a module wrote in it is clipped to its own frame, so combining marks can't paint over the lines
-around it, and the module's id and source, as "\<id\> · \<source\>", sit under each heading, so a
-module can't pass itself off as another or as Bifrost. The source is a dev module's folder, a
+a Discuss request, a link's confirm, the notice of a link it didn't open or the offer to clear what
+a module stored, and says "Nothing's waiting for you here." when you open it with nothing queued. It
+opens by itself when something needs you and closes again once the last item has been answered.
+Everything a module wrote in it is clipped to its own frame, so combining marks can't paint over the
+lines around it, and the module's id and source, as "\<id\> · \<source\>", sit under each heading,
+so a module can't pass itself off as another or as Bifrost. The source is a dev module's folder, a
 folder install's folder or `github.com/owner/name`, with your home folder as `~`. Its frame has a
 purple top line and a purple border whenever it's the active tab, and a purple glow instead of the
 cyan one only while it's on top (`docs/behaviour/windows.md`). An approval's, a picker's and a link
@@ -1095,6 +1161,14 @@ module asked for them too, and a fetch it was the last asker of keeps nothing it
 only reads a channel while a module that uses it is open. A module that loses a channel lets go of
 it the same way.
 
+A call that was checked just before its run stopped, or just before you took its channel away in the
+picker, never reaches Slack, whether the call or the change gets to the reader first. The Slack
+service counts every stop and every lost channel it hands the reader, each call carries the count
+from the moment it was checked, and the reader refuses a call once it has heard of more,
+`module-off` for a stopped run and `channel-not-chosen` for a lost channel, even when you've ticked
+it again since. A read of one channel only counts that channel's losses, and the channel list and a
+user lookup only count stops.
+
 ### The update signal
 
 Bifrost tells each running module that holds `slack-read` when what it can read has changed, with
@@ -1140,6 +1214,27 @@ verifier, a state or anything Slack wrote:
 | Slack failed a call, once a minute for each method and code | Slack: \<method\> failed (\<code\>). |
 | Slack asked Bifrost to wait, once a minute for each method | Slack: \<method\> is waiting \<n\> s, as Slack asked Bifrost to slow down. |
 | The Release app's sign-in went to the login keychain, once a launch | Slack: the keychain wouldn't keep Bifrost's sign-in in its own item, so it's in your login keychain instead. |
+
+### Clearing what a module stored
+
+A module that reads Slack may have kept some of what it read in its own storage, so when it loses
+Slack, Heimdall offers to clear that storage (user decision, 2026-12-16). The offer comes when you
+turn the module's `slack-read` off and when Slack disconnects or signs Bifrost out, for each module
+that held `slack-read` and has stored something, and a module with nothing stored gets none.
+Turning `open-links` off offers nothing, as it hands a module nothing it could keep. A dev module in
+sample mode gets the offer too, as its real storage can still hold what an earlier run read.
+
+The offer shows in Heimdall's panel as "Clear \<name\>'s stored data?", with the module's id and
+source under it, then "\<name\> may have saved messages from Slack. Clearing deletes everything it
+stored, settings included." and the buttons Keep and Clear data. Keep leaves everything as it is.
+Clear data stops the module first if it's running, so it can't write back what it still holds in
+memory, then empties its storage, on disk as well, writes "\<id\>: stored data cleared." to the
+Event log and starts the module again if it was running, as Reload does, so it comes back as a
+fresh start. It never touches another module's storage.
+
+A module has one offer at a time, and one only goes up while the module is still listed and still
+without `slack-read` or Slack. Turning `slack-read` back on takes it away, while connecting Slack
+again doesn't, and a module that's removed takes its offer with it.
 
 ### Sample data
 
@@ -1295,7 +1390,8 @@ Installs, updates and the author's tools have caps of their own (`InstallLimits.
 | A release's answer from GitHub | 1 MiB, nesting 16, checked on the raw bytes first |
 | A tag's answer | 64 KiB |
 | Release notes shown | 4,000 units after cleaning, cut at a whole character |
-| One request to GitHub, over HTTPS or `gh` | 30 s |
+| A read of GitHub's JSON, over HTTPS or `gh`, and `gh`'s login check | 30 s |
+| A file download, over HTTPS or `gh`, redirects included | 2 minutes |
 | Redirects of a download | 3, over HTTPS, to the four GitHub hosts above |
 | Approved tags kept for each module | The newest 100 |
 | Versions kept for each module | The installed one and the one before |

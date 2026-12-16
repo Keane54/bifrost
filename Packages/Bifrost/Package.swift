@@ -58,8 +58,8 @@ let package = Package(
         // module, because the host links nothing but Foundation and JavaScriptCore, and it sits up
         // here so Heimdall can use it.
         module("BifrostModuleHostCore"),
-        // sandbox.h is in no Swift module and sandbox_init is deprecated, so the host makes that
-        // one call through this small C target.
+        // sandbox.h is in no Swift module, sandbox_init is deprecated and Swift 6 won't read
+        // bootstrap_port, so the host makes those calls through this small C target.
         .target(name: "BifrostModuleHostSandbox"),
         // The module host, one process for each running module, which runs the module's
         // JavaScript in its own sandbox and talks JSON lines with its parent.

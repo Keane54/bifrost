@@ -1,0 +1,193 @@
+# The capability specs
+
+Everything a module can ask Bifrost for is a capability: its own storage, notifications, Bifrost's
+data, module jobs, Discuss, Slack and links. Each one is described once, in a JSON spec in this
+folder, and the generator here writes the Swift that Heimdall checks and answers calls with and the
+TypeScript the module framework hands authors, so both sides read a call by the same rules. This is
+a private package in the module workspace that's never published, and Bifrost never reads a spec
+while it runs: the generated code is committed, and Swift's check is the only one that counts at
+run time.
+
+`docs/behaviour/modules.md` describes the calls as a module sees them, and "Specs and services"
+there covers how Heimdall's side fits around the generated code.
+
+## What's here
+
+| Path | What it holds |
+| --- | --- |
+| `core.json` | What the router owns: the capabilities in order, which orders the calls and the permissions an approval lists, the order of the refusal codes, the core's own codes and messages, the host's four codes, and the cap on every call |
+| `capabilities/<name>.json` | One capability's spec. `core.json` has to list it, and a spec it doesn't list is refused |
+| `wire.lock.json` | Each capability's version and a fingerprint of everything a module could notice about it |
+| `generate.ts` and `src/` | The generator: the checker, the two emitters and the lock |
+| `test/` | The checker's, the emitters' and the lock's tests, over the fixture specs in `test/fixtures` and the copies of what they generate in `test/golden` |
+
+## The two commands
+
+Both run from the repo's root with Node 24.2 or later and nothing installed, as the generator only
+uses `node:` modules.
+
+```sh
+node modules/protocol/generate.ts           # check the specs, then write what's stale
+node modules/protocol/generate.ts --check   # check, and write nothing
+```
+
+The plain run checks `core.json` and every spec, checks them against the lock, then writes each
+generated file that isn't what the specs make, updates the lock and removes any file in a generated
+folder that nothing makes any more. `--check` writes nothing and fails with each file that's stale,
+which is the `capabilities` step of `scripts/check.sh`, so CI fails when someone edits a spec and
+forgets to generate.
+
+A spec with a problem fails both, with one line for each problem naming the file and the key path,
+such as `capabilities/slack.json: calls["slack.history"].args.limit: ...`, so one run shows them
+all. A change the lock refuses fails both too and writes nothing at all, even without `--check`, so
+a red check can't be turned green by running the generator.
+
+The package's own tests run with the rest of the workspace in `pnpm --dir modules test`.
+
+## What it writes
+
+| File | What's in it |
+| --- | --- |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and the checks of its sample data. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | `CallBucket`, every rate bucket a call can take from |
+| `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
+| `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityFacades.generated.swift` | A test for each spec that pins the hand-written `CallLimits`, `CallRefusal`, `ModulePermission` and `ModuleCall` to it |
+| `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read in `limits`, the refusal codes, and the call functions `bifrost` is built from |
+| `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and the sample checks, plus the sample answers of a spec whose answers are the file's values |
+| `modules/protocol/wire.lock.json` | The versions and fingerprints |
+
+Each generated file starts with a line naming the spec and the command that made it. Never edit one
+by hand: change the spec and generate again. Every output line is 100 columns or less and plain
+ASCII, with anything else written as an escape, and the generated Swift has no `Any` and no force
+unwrap and builds with `-warnings-as-errors`.
+
+What a spec can't say stays hand-written beside it: the primitives the generated parse calls
+(`Heimdall/Model/CallArgs.swift` and the framework's `call-args.ts` and `text.ts`), the seam between
+the router and the services (`CapabilitySeam.swift`), the cuts that make a big answer fit the
+host's line (`CapabilityFit.swift`), each service and each custom sample answer.
+
+## The spec format
+
+A spec is one JSON object, and the checker refuses any key it doesn't know, at every level, so a
+typo fails rather than being ignored. `slack.json` uses most of what's below, and `storage.json`
+is the smallest that still has a bit of everything.
+
+| Key | What it holds |
+| --- | --- |
+| `capability` | The spec's name, the same as its file name |
+| `version` | A whole number from 1, which goes up by one with any change a module could notice (see "Versions and the lock") |
+| `doc` | What the capability is, as a list of lines, since the repo's 100 column rule applies to JSON and a JSON string can't wrap. Every call and type takes a `doc` the same way |
+| `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
+| `formats` | Named patterns a string has to match whole, such as a Slack channel id |
+| `enums` | Named lists of strings, such as a session's states |
+| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n}`, with `"client": true` to put it in the framework's `limits` and `"unit": "bytes"` where the docs show it as a size |
+| `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
+| `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads and the day the user `approved` it |
+| `types` | The objects its answers are made of, each a map of field names to values |
+| `calls` | Each call by its wire name (below) |
+| `samples` | Named sample-data.json contents the examples run on |
+| `examples` | Calls in sample mode, each with the answer or the refusal it gives |
+
+A call takes `client`, its signature in the framework as `name(arg, arg, { arg, arg })`, its `args`,
+its `answer` (a value, or `"null"` for a call that answers `null`), a `doc`, and these when it needs
+them: `permission` (the one it needs, or `null` for none), `bucket`, `sample`, `fit` (the
+hand-written cut its answer goes through) and `"filterAnswer": false`, which only `storage.get` may
+say, to skip the secret filter. In a spec with no permissions every call says `"permission": null`,
+so a spec that loses its permissions by mistake can't publish open calls, a spec with one lets a
+call leave it out to need that one, and a spec with several has each call name its own.
+
+Values, in args, answers and fields, are one of these:
+
+| Form | Means |
+| --- | --- |
+| `"bool"`, `"string"`, `"json"`, `"time"` | A boolean, any string, any JSON value, or whole milliseconds since 1970 |
+| A format's, enum's or type's name | A string that wholly matches the format, a string from the enum's list, or an object with exactly the type's fields |
+| `{"int": [0, 100]}` or `{"int": "<range limit>"}` | A whole number in the range |
+| `{"text": "<limit>", "min": 0, "lines": "\n"}` | Text a call sends, refused rather than cleaned when it's outside `min` (1 when it's left out) to the limit's units, holds a hidden character other than those `lines` allows, or has more than four combining marks on one character |
+| `{"clean": "<limit>", "lines": true, "notBlank": true}` | Text that's cleaned of hidden characters and then measured, which only a job's prompt and input are |
+| `{"kept": 80, "trim": true, "lines": true, "ellipsis": true}` | Text Bifrost hands out: cleaned, trimmed when it says `trim`, and cut at a whole character to that many units, with an ellipsis when it says `ellipsis` |
+| `{"list": T, "most": 20, "unique": "id"}` | An array, with at most `most` items (a number or a limit's name) and no two sharing the `unique` field. A list a call takes has to say `most` |
+| `{"nullable": T}` | T or `null` |
+| `{"oneOf": ["A", "B"]}` | One of several types, told apart by their keys |
+| `{"map": {"key": "channel/ts", "value": T}}` | An object keyed by a format, or by two joined with a slash |
+| `{"type": "<name>"}` | The bare name in an object, so it can take `default` or `since` |
+
+An arg can also say `optional`, a `default` it takes when it's left out, and `target`, the
+permission whose chosen targets it has to be one of. `null` is never the same as leaving an arg
+out, so a `null` the call doesn't take is `bad-input`, on both sides.
+
+A pattern is a run of ASCII characters and classes of ASCII ranges, each with an optional count,
+`{n}`, `{n,m}` or the name of a range limit, as in `"[a-z0-9._-]{storageKey}"`. Nothing else is
+taken: no `.`, `|`, `\d`, `*`, `+`, `?`, anchors or groups. A pattern also has to match only one
+way, so an atom whose count can vary is never followed by one that takes the same character, which
+lets Swift match the bytes in one pass with no backtracking and still agree with JavaScript.
+
+`since` on a call, an arg, a field, a refusal or a limit says which version added it, from 2 up to
+the spec's version. `swift` on a type, a permission or a refusal names its Swift type or case where
+the spec's name would clash or doesn't camel-case to today's, such as `llm-jobs` as `jobs`.
+
+Every name is unique across all the specs and `core.json`, and a reference only reaches into its
+own spec and `core.json`'s limits and refusals. The raw text of a spec is ASCII, with anything else
+written as a `\u` escape, and no doc, title or message in it holds an em dash or a hidden
+character.
+
+### Samples and examples
+
+A call's `sample` gives the `shape` its answer takes in sample-data.json, `"custom": true` when
+hand-written code answers it (`<Name>Samples.swift` in Swift and `testing/samples/<name>.ts` in the
+framework), and `"at": "storage"` for storage, whose sample sits at the file's top level rather
+than under `calls`. Without `custom`, the file's value is the answer as it is, and both sides
+generate it.
+
+An example runs one call in sample mode, with the sample it names, or an empty one, and the spec's
+permissions unless `grants` says otherwise, and gives either an `answer` or the code it's
+`refused` with. It can take a `name`, which the tests show when it fails. A long string in an
+example can be written as `{"$repeat": "k", "times": 65}`. Every call needs at least one example
+that answers and one that's refused, so `links`, which has no calls, has no examples either. An
+example can name a call that doesn't exist only to show it's `unknown-call`.
+
+`CapabilityExamplesTests` replays every example through a real `HeimdallRouter` over the sample
+services, and the framework's `capability-examples.test.ts` replays them through `runModule` and
+`sampleAnswers`, each on fresh state. Both check that every call has an answer and a refusal, and
+the framework's test that it ran as many examples as the Swift lists, so the same call gives the
+same answer, or the same refusal in the same order of checks, in Bifrost and in an author's tests.
+
+## Versions and the lock
+
+A module that's already installed has to keep working, so `wire.lock.json` holds each
+capability's version, a SHA-256 of everything about it a module could notice, and the surface a
+change is compared on. Docs, examples, `client`, `since` and `swift` names stay out of the
+fingerprint.
+
+Some changes would break a module, and the generator refuses them at any version: a call, arg,
+answer field, type, format, enum value, permission or refusal code that goes; an arg that has to
+be there now; an arg that takes less than it did, such as a smaller range or text cap; a changed
+pattern or default; or an answer of another shape, down to the value of a limit it names. A
+change like that needs a new `framework` number in the manifest rather than a spec edit.
+
+Anything else that changes the fingerprint, such as a new call, an optional arg, a new field or
+refusal, or a refusal's new message, needs the version to go up by exactly one, so a jump, or a
+bump with nothing changed, is refused too. A new spec starts at 1, and a spec that goes is
+refused.
+
+## What a new call costs
+
+Say a capability needs a new call. You write it into the spec with its doc and at least two
+examples, add its method to the capability's service with a test, and, when its sample answer is
+custom, answer it in `<Name>Samples.swift` and `testing/samples/<name>.ts`. Then one run of the
+generator writes the parse, the protocol method the service has to implement, the answer types, the
+client function, the harness's parse and checks, the examples and the lock, and the compiler won't
+build until both the service and the sample answer the call.
+
+For now the hand-written facades from before the specs still sit in front of the generated code, so
+the new call also needs its case, wire name, permission and parse in
+`Heimdall/Model/ModuleCall.swift`, its place in the router's `serve` and `bucket(for:)` and a
+method on `ModuleServices` in `HeimdallRouter.swift`, with its forward in `HeimdallCore.swift`'s
+`CoreServices`, in `SampleServices.swift` and in the router test's fake. On the framework's side it
+needs its name in `parseCall` in `testing/call-args.ts`, in `callPermissions` and `sampleAnswers`
+in `testing/sample.ts`, and in `bifrost` in `client/calls.ts` where that capability's calls are
+listed one by one.
+
+A brand new capability needs a spec, its place in `core.json`'s list (and any new refusal code in
+`refusalOrder`), a service that the core makes and adds to its lifecycle, and a sample, generated
+or hand-written.

@@ -288,16 +288,27 @@ drops it has saved.
 This file is Heimdall's own record of each module, apart from the list of folders. It holds what you
 allowed each module, the job suggestion you allowed with its module jobs, the model and daily cap
 you picked for its jobs and how many jobs it's started today, the Slack channels you chose for it
-and the hosts you allowed it to open, and the sessions Discuss started. Only a build with the module
-host opens it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
+and the hosts you allowed it to open, the sessions Discuss started, and the daily cap on every
+module's jobs together with how many they've started today. Only a build with the module host opens
+it (`HeimdallStore`), and it follows the rules of `dev-modules.json` above.
 
-- It holds `version` 1, `modules`, a record for each module id, and `discussSessions`, the ids of
-  the sessions Discuss started, oldest first, which the module's session list leaves out. Each
-  record has `grants` (`allowed` and `removed`, each a sorted list of permission ids), `suggests`
-  (`null`, or the manifest's `model` and `dailyCap` as you last allowed them with `llm-jobs`, either
-  left out when the manifest left it out), `model` (`""` for the default, or `opus`, `sonnet` or
-  `haiku`, and `null` when you haven't picked), `dailyCap` (`null` or 1 to 500), `jobDay` (a
-  `yyyy-MM-dd` date in the Mac's time zone, or `null`), `jobsToday`, `channels` and `hosts`.
+- It holds `version` 1, `modules`, a record for each module id, `discussSessions`, the ids of the
+  sessions Discuss started, oldest first, which the module's session list leaves out, and
+  `dailyCapInAll` and `jobsInAll`, described below. Each record has `grants` (`allowed` and
+  `removed`, each a sorted list of permission ids), `suggests` (`null`, or the manifest's `model`
+  and `dailyCap` as you last allowed them with `llm-jobs`, either left out when the manifest left it
+  out), `model` (`""` for the default, or `opus`, `sonnet` or `haiku`, and `null` when you haven't
+  picked), `dailyCap` (`null` or 1 to 500), `jobDay` (a `yyyy-MM-dd` date in the Mac's time zone,
+  or `null`), `jobsToday`, `channels` and `hosts`.
+- `dailyCapInAll` is the cap on every module's jobs together that you set in Settings > Modules, 1
+  to 1,000, or `null` for the standard 200. `jobsInAll` is `null` until the first job starts, then
+  `{"day": "yyyy-MM-dd", "count": n}`, the jobs every module together has started on that day in the
+  Mac's time zone, which counts as 0 on any other day. It's kept apart from the records, so a Remove
+  doesn't give a module's jobs back for the day. Both keys are always written, and each is read on
+  its own: a cap Settings wouldn't take, or a `jobsInAll` without a text `day` and a whole `count`
+  from 0 to 1,000,000, goes, reads as the standard cap or as no jobs yet, and the log names it as
+  `dailyCapInAll` or `jobsInAll`. A file from before the cap has neither key and reads the same way
+  with nothing logged.
 - `channels` holds the ids of the Slack channels you chose for `slack-read`, up to 20, and never a
   channel's name. `hosts` is `null` until you allow `open-links`, and then the hosts you allowed
   with it, up to 10, or `[]` for one whose every link asks. A host only counts while the manifest

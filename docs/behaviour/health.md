@@ -90,8 +90,9 @@ When your Mac slows down, the first question is usually whether Bifrost is to bl
 Performance monitor answers it inside Bifrost: it keeps an eye on Bifrost's own memory and CPU, on
 the chat terminals and on the background work that should be quietly succeeding, and sums it all
 up as one level, OK, Warning or Problem, with a short sentence for each reason. It also gathers the
-numbers that help you find the real cause when it isn't Bifrost: the Claude sessions, the Mac's
-memory pressure and load, the network and the disk. Those extra numbers never change the level.
+numbers that help you find the real cause when it isn't Bifrost: the module hosts and module jobs
+Bifrost runs, the Claude sessions, the Mac's memory pressure and load, the network and the disk.
+Those extra numbers never change the level.
 
 The monitor samples every 15 seconds, also while the panel is closed, so the dot on the side bar
 button stays right. While the panel shows, it samples every 2 seconds instead. It never claims OK
@@ -107,6 +108,13 @@ A chat terminal is the small `claude attach` process that Bifrost starts behind 
 so the memory limits leave them out: a few open chats would otherwise look like a leak. One chat
 terminal that grows on its own gets its own check instead. CPU is a percentage of one core, as in
 Activity Monitor, so a busy Bifrost can go above 100%.
+
+The processes Bifrost runs for modules, the host of each running module and the Claude Code CLI of
+each module job, stay out of Bifrost's own memory and CPU, its total and every check below until
+the numbers show they belong there (user decision, 2026-12-16). They have a row of their own in the
+panel instead. A module host also has a memory cap of its own, and Heimdall stops one that goes
+over it or stops responding (`docs/behaviour/modules.md`, "Caps"). That stop goes to the health log
+but never becomes a reason, so it can't turn Bifrost's level amber.
 
 | Check | Warning | Problem |
 | --- | --- | --- |
@@ -157,6 +165,7 @@ the system can give it directly.
 | --- | --- | --- |
 | Bifrost's memory and CPU | `proc_pid_rusage` of the app: the physical footprint, as Activity Monitor shows it, and the CPU time | each tick |
 | The chat terminals and the Claude sessions | One read of the process table through libproc, with the pids of the PTY manager for the chat terminals and the pids of the session rows plus all their child processes for the sessions | each tick |
+| The module hosts and module jobs | The same read, with the pid of each running module's host from Heimdall's module hub and of each running job's CLI from its jobs service, each with all its child processes, and each pid counted once | each tick |
 | The CPU of a process | The change of its CPU time between two readings, over the time between them | each tick |
 | The main-thread delay | Two run loop observers on the main thread, the first to run after a wait and the last to run before the next one, so each pass includes the layout, the drawing and the Core Animation commit. The clock stops while the Mac sleeps, and the monitor keeps the longest pass in each 60-second window | all the time while the monitor runs |
 | The frame rate | The display link of the panel, counted for 2 seconds in every 10, only while the panel shows and its window has the focus | one value every 10 s |
@@ -175,8 +184,9 @@ A test home has no network reads at all: no response times, no GitHub points, an
 section in the panel.
 
 A Claude session's numbers cover its own process and everything it started, such as MCP servers
-and tools. Bifrost's own processes never count towards a session, and when one session runs inside
-another, each process counts once, for the inner session.
+and tools. Bifrost's own processes, its chat terminals, module hosts and module jobs among them,
+never count towards a session, even a module job's CLI that the session list shows as one, and
+when one session runs inside another, each process counts once, for the inner session.
 
 ### The health log
 
@@ -188,10 +198,19 @@ in UTC with milliseconds, and reads like one of these:
 - `save failed: the settings`
 - `live details did not start: <the error>`
 - `main thread slow to respond: up to 450 ms`
+- `module stopped: ideas used 300 MB of memory (2.4 s of CPU)`
+- `module stopped: ideas wasn't responding (5.1 s of CPU)`
 - `cleared by the user`
 
 A slow main thread gets one line for each 60-second window that has a pass above 200 ms, so a
 freeze leaves a trace even when the panel isn't open.
+
+A module whose host the watchdog stopped, for going over its memory cap or for missing its pings,
+gets one of the two `module stopped` lines, with the module's id, its footprint in whole MB rounded
+down, as the Event log's line has it, and the CPU time its host had used, in seconds with one
+decimal. In the rare case that no read of the host's CPU time ever worked, the line leaves the
+bracket out. A crash or a pause writes nothing here, and a stop never adds a reason to the panel or
+changes its level (user decision, 2026-12-16).
 
 Clear doesn't touch the file. When it reaches 1 MB, it becomes `health.old.log` and a new file
 starts, and a write error never gets in Bifrost's way. A test home writes its log inside the test
@@ -219,11 +238,19 @@ edge of the panel. Opening it shows five sections, in this order:
 
 | Section | What it shows |
 | --- | --- |
-| Bifrost | The memory and CPU of the app with its chat terminals in the title, the trend line of the last 10 minutes (memory in amber, CPU in blue), a row for the app and one for the chat terminals with their count, then the frame rate and the main process delay |
+| Bifrost | The memory and CPU of the app with its chat terminals in the title, the trend line of the last 10 minutes (memory in amber, CPU in blue), a row for the app and one for the chat terminals with their count, the module row while a module or a module job runs, then the frame rate and the main process delay |
 | Claude sessions | The total in the title, the three sessions that use the most memory, each with its memory, its CPU and a Stop button, then one "N more" row for the rest |
 | Your Mac | The memory pressure as a bar and a word (Normal, Medium or High), the swap used of its total, the CPU load of the whole Mac, the thermal state, and the battery level with "charging", "plugged in" or "on battery" |
 | Network | Online or Offline, with the kind of link (Wi-Fi, Ethernet or VPN), in the title, the download and upload rates, and the response times of Anthropic and GitHub ("No answer" after 5 seconds, "Can't reach" for a DNS or connection error) |
 | Limits and disk | The GitHub GraphQL points left with their reset time, or "Not available" and the reason, the free disk in GB as Finder counts them, and the size of the Reviews clones when there are any |
+
+The module row only shows while a module host or a module job runs. It reads "Modules (2)", where
+the count is of module hosts, with the memory and CPU of every host and job CLI together, each with
+everything it started, so a hook a job starts counts with the job. Under it come dim lines with
+"Largest: Ideas, 120 MB" for the host that uses the most memory, by its module's name, and "Module
+jobs (1)" while jobs run. A host leaves the row as its run ends and a job's CLI once it has gone, so
+for the moment a job outlives its host the row can read "Modules (0)". None of it counts in the
+section's title.
 
 The trend line runs from the oldest sample of the last 10 minutes at the left edge to the newest at
 the right, so a short trend still fills the width. Its key reads "Last 3 min" (the minutes rounded
@@ -255,6 +282,8 @@ stream:
   that finds no update, or an install you cancel or put off, counts as a good check. Turning off
   "Check for updates automatically" ends its streak.
 - Live details: each start of its listener. Turn off and Remove clear an old failure.
+- Modules: each module host Heimdall's watchdog stopped for its memory or for not responding, which
+  only goes to the health log.
 - The files: a failed save of your settings, the panel layout, the window position, the usage
   alerts and the Daily update state. The session list retries a failed save every second, so it
   reports the first failure of each run of failures.
@@ -273,3 +302,6 @@ manual clock and fake readers. The panel lives in `BifrostHealth/UI/Performance/
 the monitor when the panel shows, and `FrameRateCounter` runs the display link bursts. The shell
 makes the monitor and its readers in `BifrostApp/UI/PerformanceParts.swift`, where a test home gets
 no network reader and no GitHub points, and gives the Stop button the Stop action of the window.
+`AppUsage` gets the module processes, as `ModuleProcess` values from `BifrostFoundation`, from
+`ModuleHub.moduleProcesses()`, which lists the running hosts and asks `JobsService.processes()` for
+the job CLIs, and the hub sends the health log its `moduleStopped` events.

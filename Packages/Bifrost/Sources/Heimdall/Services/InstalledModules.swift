@@ -729,7 +729,8 @@ package final class InstalledModules {
             if let entry { core.allow(entry) }
         }
         guard saved else {
-            // A save that a quit stopped before it began left the store's list as it was.
+            // Only a save that began put the unsaved form on the store's list, so that's what this
+            // looks for, as one a quit stopped before it began left the list as it was.
             if store.modules.contains(new) {
                 save(store.modules.map { $0.id == old.id ? old : $0 }, in: store)
             }
