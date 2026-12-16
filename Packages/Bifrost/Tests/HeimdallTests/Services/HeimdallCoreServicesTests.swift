@@ -1,0 +1,89 @@
+import BifrostModuleHostCore
+import BifrostTestSupport
+import Foundation
+import Testing
+
+@testable import Heimdall
+
+// The core's services as a module's router reaches them, in HeimdallCoreTests' suite. It's a file
+// of its own so the suite's own file stays as it was until each capability's step 8 part. Each
+// test turns a permission off in the very turn the router hands its call to the core, after every
+// check the router makes, so only the grant the core reads through CoreServices.calling() as the
+// service acts can stop it.
+
+// The run's switch as the router asks it. It stays on, and the second ask turns the permission off,
+// as the router asks once as a call comes in and again in the turn it serves it.
+@MainActor
+private final class RunSwitch {
+    private var asked = 0
+    var onSecondAsk: () -> Void = {}
+
+    func ask() -> Bool {
+        asked += 1
+        if asked == 2 { onSecondAsk() }
+        return true
+    }
+}
+
+// A core of its own on a test folder, with the fake links HeimdallCoreTests uses.
+@MainActor
+private struct ServicesRig {
+    let folder: TemporaryFolder
+    let links = LinkCalls()
+    let core: HeimdallCore
+
+    init() throws {
+        let folder = try TemporaryFolder()
+        self.folder = folder
+        core = HeimdallCore(
+            supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
+            jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
+            links: links.links, clock: ManualClock(), log: { _ in })
+    }
+
+    func remove() {
+        core.stopAll()
+        folder.remove()
+    }
+
+    func module(asks: [ModulePermission]) -> ModuleEntry {
+        let manifest = ModuleManifest(
+            id: "demo", name: "Demo", framework: 1,
+            panels: [ModulePanel(id: "main", title: "Demo")],
+            permissions: asks.map { PermissionRequest(permission: $0, reason: "To try it.") })
+        return DevModule(manifest: manifest, folder: folder.appending("demo"), sha256: "").entry
+    }
+
+    // Allows the module as the user would, and gives a router for a run of it whose second ask
+    // of the switch turns permission off.
+    func router(for module: ModuleEntry, losing permission: ModulePermission) async throws
+        -> any CallRouter
+    {
+        let core = core
+        core.listed = { $0 == module.id ? module : nil }
+        let approval = Task { await core.approve(module, kind: .load) }
+        #expect(await waitUntil { core.desk.current != nil })
+        core.desk.answer(true, item: try #require(core.desk.current?.id))
+        #expect(await ended(approval))
+        #expect(core.granted(permission, to: module))
+        let run = RunSwitch()
+        run.onSecondAsk = { _ = core.setPermission(permission, on: false, module: module.id) }
+        return core.router(for: module, isOn: { run.ask() })
+    }
+}
+
+extension HeimdallCoreTests {
+    // A notification whose grant goes as it's served gets null, as any notify call does, and
+    // nothing is sent, not even a look at whether Notifications are on.
+    @Test func aNotifyCallThatLosesItsGrantAsItsServedSendsNothing() async throws {
+        let rig = try ServicesRig()
+        defer { rig.remove() }
+        let demo = rig.module(asks: [.notify])
+        let router = try await rig.router(for: demo, losing: .notify)
+        let answer = await router.answer(name: "notify", args: .object(["title": .string("Hi")]))
+        #expect(answer == .value(.null))
+        #expect(!rig.core.granted(.notify, to: demo))
+        #expect(rig.links.notes.isEmpty)
+        #expect(!rig.links.seen.values.contains("notificationsOn"))
+    }
+}

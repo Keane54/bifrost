@@ -113,6 +113,30 @@ enum CapabilityExamples {
             grants: [.notify],
             outcome: .refused("bad-input")),
         CapabilityExample(
+            capability: "notify", name: "anEmptyTitleIsBadInput", call: "notify",
+            args: .object(["title": .string("")]),
+            sampleData: nil,
+            grants: [.notify],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "notify", name: "aBodyOfThreeHundredUnitsIsTaken", call: "notify",
+            args: .object([
+                "title": .string("Hello"),
+                "body": .string(String(repeating: "b", count: 300)),
+            ]),
+            sampleData: nil,
+            grants: [.notify],
+            outcome: .answer(.null)),
+        CapabilityExample(
+            capability: "notify", name: "aBodyOfThreeHundredAndOneUnitsIsBadInput", call: "notify",
+            args: .object([
+                "title": .string("Hello"),
+                "body": .string(String(repeating: "b", count: 301)),
+            ]),
+            sampleData: nil,
+            grants: [.notify],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
             capability: "notify", name: "aTitleWithALineFeedIsBadInput", call: "notify",
             args: .object(["title": .string("One\ntwo")]),
             sampleData: nil,
