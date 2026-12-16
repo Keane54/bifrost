@@ -25,7 +25,7 @@ package struct SampleServices: ModuleServices {
     // A Discuss request only goes to the Event log, and one that comes before discussCooldown has
     // passed since the last is refused.
     package let discuss: any DiscussCalls
-    private let slack: SlackSamples
+    package let slack: any SlackCalls
     private let on: @MainActor @Sendable () -> Bool
 
     // The clock and limits time the wait between two Discuss requests, as the desk's do. The hub
@@ -66,28 +66,6 @@ package struct SampleServices: ModuleServices {
 
     package func hasChannel(_ id: String) async -> Bool {
         data.slackChannels?.contains { $0.id == id } ?? false
-    }
-
-    // The Slack calls go through their generated glue to their sample, which answers from the
-    // file, and the glue cuts a page to fit the host's line off the main actor, as a real page is.
-    @MainActor package func slackChannels() async -> Result<WireValue, CallRefusal> {
-        await SlackCall.channels.serve(with: slack, for: calling())
-    }
-
-    @MainActor package func slackHistory(_ channel: String, limit: Int) async
-        -> Result<WireValue, CallRefusal>
-    {
-        await SlackCall.history(channel: channel, limit: limit).serve(with: slack, for: calling())
-    }
-
-    @MainActor package func slackThread(_ channel: String, ts: String) async
-        -> Result<WireValue, CallRefusal>
-    {
-        await SlackCall.thread(channel: channel, ts: ts).serve(with: slack, for: calling())
-    }
-
-    @MainActor package func slackUser(_ id: String) async -> Result<WireValue, CallRefusal> {
-        await SlackCall.user(id: id).serve(with: slack, for: calling())
     }
 
     // None of Bifrost's secrets ever reach a sample run, so there's nothing to mask.

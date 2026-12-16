@@ -409,8 +409,9 @@ package actor SlackReader {
     }
 
     // A module's run has ended: its waiting fetches go unless another module asked for them, and
-    // what only it asked about goes a minute later.
-    package func moduleStopped(_ module: String) {
+    // what only it asked about goes a minute later. It's internal, as only the slack service may
+    // hand a stop, which it counts for the marks.
+    func moduleStopped(_ module: String) {
         counts.stopped(module)
         letGo(module) { _ in true }
     }
@@ -421,8 +422,9 @@ package actor SlackReader {
     // them stays, as it holds no message text, the core leaves a channel the module has lost out
     // of its answer, and dropping it would fail the module's whole channel list for the
     // channels it still has. A user lookup isn't tied to a channel, and once seenUsers goes the
-    // module can't ask for that user again anyway.
-    package func moduleLeft(_ module: String, channels left: [String]) {
+    // module can't ask for that user again anyway. It's internal, as only the slack service may
+    // hand a leave, which it counts for the marks.
+    func moduleLeft(_ module: String, channels left: [String]) {
         guard !left.isEmpty else { return }
         counts.left(module, channels: left)
         let gone = Set(left)

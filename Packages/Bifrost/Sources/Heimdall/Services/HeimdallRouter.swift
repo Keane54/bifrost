@@ -11,8 +11,7 @@ import Synchronization
 // module off and starts nothing. A service has to start its work before its first await to keep
 // that promise.
 //
-// hasChannel says whether the user chose the Slack channel for the module, and each Slack call
-// gives its answer in the shape the module gets it, or its refusal.
+// hasChannel says whether the user chose the Slack channel for the module.
 //
 // A capability that's moved onto its generated calls hands the router its service instead, and
 // calling gives the module as that service sees it, which the router asks for in the same turn
@@ -27,12 +26,7 @@ package protocol ModuleServices: Sendable {
     @MainActor var bifrostData: any BifrostDataCalls { get }
     @MainActor var jobs: any JobsCalls { get }
     @MainActor var discuss: any DiscussCalls { get }
-    @MainActor func slackChannels() async -> Result<WireValue, CallRefusal>
-    @MainActor func slackHistory(_ channel: String, limit: Int) async
-        -> Result<WireValue, CallRefusal>
-    @MainActor func slackThread(_ channel: String, ts: String) async
-        -> Result<WireValue, CallRefusal>
-    @MainActor func slackUser(_ id: String) async -> Result<WireValue, CallRefusal>
+    @MainActor var slack: any SlackCalls { get }
     func secrets() async -> [String]
 }
 
@@ -121,14 +115,8 @@ package final class HeimdallRouter: CallRouter {
             return await call.serve(with: services.jobs, for: services.calling())
         case .discuss(let call):
             return await call.serve(with: services.discuss, for: services.calling())
-        case .slackChannels:
-            return await services.slackChannels()
-        case .slackHistory(let channel, let limit):
-            return await services.slackHistory(channel, limit: limit)
-        case .slackThread(let channel, let ts):
-            return await services.slackThread(channel, ts: ts)
-        case .slackUser(let id):
-            return await services.slackUser(id)
+        case .slack(let call):
+            return await call.serve(with: services.slack, for: services.calling())
         }
     }
 
@@ -140,8 +128,7 @@ package final class HeimdallRouter: CallRouter {
         case .notify(let call): call.bucket.map(path)
         case .bifrostData(let call): call.bucket.map(path)
         case .jobs(let call): call.bucket.map(path)
-        case .discuss,
-            .slackChannels, .slackHistory, .slackThread, .slackUser:
+        case .discuss, .slack:
             nil
         }
     }

@@ -18,9 +18,11 @@ import Observation
 // ask or while a read waits for Slack's budget. Once the reader has answered and a page is cut to
 // fit the host's line, it checks again as the last thing it does before handing the answer over, in
 // that same turn, so a channel unticked, slack-read turned off or a Disconnect started while the
-// reader worked lets nothing through. The router still waits for Bifrost's secrets and filters the
-// answer after that, and the runtime sends it, so a change in those last moments can't stop an
-// answer that had already passed. Slack not being connected, or having signed Bifrost out, is
+// reader worked lets nothing through. slack.json's generated serve then measures the cut page a
+// second time, which keeps every message of a page that already fits, so nothing about the page
+// changes after that check. The router still waits for Bifrost's secrets and filters the answer
+// after that, and the runtime sends it, so a change in those last moments can't stop an answer
+// that had already passed. Slack not being connected, or having signed Bifrost out, is
 // slack-not-connected, a thread the reader hasn't seen is bad-input, a read the reader dropped as
 // the module left the channel is channel-not-chosen, even when the user ticked it again meanwhile,
 // one it dropped as the run stopped is module-off, and anything else is call-failed, with the
@@ -29,7 +31,9 @@ import Observation
 //
 // A run's end and slack-read turned off hand the reader the module's stop, and a Disconnect or a
 // sign-out tells the core every module that held slack-read has lost it, once the reader has
-// dropped everything it held.
+// dropped everything it held. Only this service hands the reader a stop or a leave, as the marks
+// count only what it hands. The reader takes neither from outside Heimdall, and nothing else here
+// can put work for the reader in its line.
 @MainActor
 @Observable
 package final class SlackService: SlackCalls {
@@ -272,16 +276,11 @@ package final class SlackService: SlackCalls {
         toReader { await $0.moduleLeft(module, channels: lost) }
     }
 
-    // Hands the reader the work after everything handed to it before, as stops and channels a
-    // module lost have to reach it in turn and ahead of the Slack calls that come after them.
-    // Stops and leaves go through moduleStopped and moduleLeft, which count them for the marks.
-    func toReader(_ work: @escaping @Sendable (SlackReader) async -> Void) {
-        guard let reader = parts?.reader else { return }
-        let previous = readerWork
-        readerWork = Task {
-            await previous?.value
-            await work(reader)
-        }
+    // Holds back everything handed to the reader after this until wait ends, once everything
+    // handed before it has reached the reader, which a test uses to hold a stop in line. wait
+    // never gets the reader, so it can't hand it anything.
+    func holdReaderLine(until wait: @escaping @Sendable () async -> Void) {
+        toReader { _ in await wait() }
     }
 
     // Waits until everything handed to the reader so far has reached it, so a Slack call that
@@ -307,6 +306,19 @@ package final class SlackService: SlackCalls {
     }
 
     // MARK: Private
+
+    // Hands the reader the work after everything handed to it before, as stops and channels a
+    // module lost have to reach it in turn and ahead of the Slack calls that come after them.
+    // It's private, so a stop or a leave only ever reaches the reader through moduleStopped and
+    // moduleLeft, which count it for the marks.
+    private func toReader(_ work: @escaping @Sendable (SlackReader) async -> Void) {
+        guard let reader = parts?.reader else { return }
+        let previous = readerWork
+        readerWork = Task {
+            await previous?.value
+            await work(reader)
+        }
+    }
 
     // The reader to ask and the mark the ask carries.
     private struct Ask {
@@ -383,8 +395,8 @@ package final class SlackService: SlackCalls {
     }
 
     // The page as fitted cuts it, before the last check, as it measures each message as it goes,
-    // off the main actor. The generated serve fits it again for the router at slack's step 8
-    // part, which keeps every message of a page that already fits.
+    // off the main actor. The generated serve fits it again for the router, which keeps every
+    // message of a page that already fits.
     @concurrent
     private static func cut(_ page: SlackPage, thread: Bool) async -> SlackPage {
         page.cut(thread: thread)

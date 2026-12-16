@@ -638,7 +638,7 @@ extension Shell {
             channelsLoaded: heimdall?.channelsLoaded ?? false)
         if let slackAccount {
             parts.slack = Self.testSlackStatus(slackAccount.state)
-            if let core = modules.core, let reader = core.slack?.reader {
+            if let core = modules.core, let reader = core.slackService.parts?.reader {
                 let channels = Set(modules.modules.flatMap { core.channels(of: $0.id) })
                 for channel in channels {
                     parts.cached[channel] = await reader.cachedCount(channel)

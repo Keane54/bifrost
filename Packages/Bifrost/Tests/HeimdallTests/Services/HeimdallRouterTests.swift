@@ -42,9 +42,13 @@ private final class FakeServices: ModuleServices {
         var jobAnswer: Result<WireValue, CallRefusal> = .success(done)
         var discussAnswer: Result<Void, CallRefusal> = .success(())
         var secrets: [String] = []
-        // The Slack channels the user chose, and what every Slack call answers.
+        // The Slack channels the user chose, what each Slack call answers, and the refusal every
+        // Slack call gives instead when there's one.
         var chosen: Set<String> = []
-        var slackAnswer: Result<WireValue, CallRefusal> = .success(.array([]))
+        var slackChannels: [SlackChannel] = []
+        var slackPage = SlackPage(messages: [], fetchedAt: nil, pending: false)
+        var slackUser: SlackUser?
+        var slackRefusal: CallRefusal?
     }
 
     private let state = Mutex(State())
@@ -91,25 +95,7 @@ private final class FakeServices: ModuleServices {
         record("hasChannel \(id)") { $0.chosen.contains(id) }
     }
 
-    @MainActor func slackChannels() async -> Result<WireValue, CallRefusal> {
-        record("slackChannels") { $0.slackAnswer }
-    }
-
-    @MainActor func slackHistory(_ channel: String, limit: Int) async
-        -> Result<WireValue, CallRefusal>
-    {
-        record("slackHistory \(channel) \(limit)") { $0.slackAnswer }
-    }
-
-    @MainActor func slackThread(_ channel: String, ts: String) async
-        -> Result<WireValue, CallRefusal>
-    {
-        record("slackThread \(channel) \(ts)") { $0.slackAnswer }
-    }
-
-    @MainActor func slackUser(_ id: String) async -> Result<WireValue, CallRefusal> {
-        record("slackUser \(id)") { $0.slackAnswer }
-    }
+    @MainActor var slack: any SlackCalls { FakeSlack(self) }
 
     func secrets() async -> [String] { record("secrets") { $0.secrets } }
 }
@@ -208,6 +194,44 @@ private final class FakeDiscuss: DiscussCalls {
         -> Result<Void, CallRefusal>
     {
         services.record("discuss \(title)") { $0.discussAnswer }
+    }
+}
+
+// Slack's calls, recorded with the rest, each giving the test's answer for it or the refusal.
+@MainActor
+private final class FakeSlack: SlackCalls {
+    private let services: FakeServices
+
+    init(_ services: FakeServices) {
+        self.services = services
+    }
+
+    func channels(for module: CallingModule) async -> Result<[SlackChannel], CallRefusal> {
+        services.record("slackChannels") { s in
+            s.slackRefusal.map { .failure($0) } ?? .success(s.slackChannels)
+        }
+    }
+
+    func history(channel: String, limit: Int, for module: CallingModule) async
+        -> Result<SlackPage, CallRefusal>
+    {
+        services.record("slackHistory \(channel) \(limit)") { s in
+            s.slackRefusal.map { .failure($0) } ?? .success(s.slackPage)
+        }
+    }
+
+    func thread(channel: String, ts: String, for module: CallingModule) async
+        -> Result<SlackPage, CallRefusal>
+    {
+        services.record("slackThread \(channel) \(ts)") { s in
+            s.slackRefusal.map { .failure($0) } ?? .success(s.slackPage)
+        }
+    }
+
+    func user(id: String, for module: CallingModule) async -> Result<SlackUser?, CallRefusal> {
+        services.record("slackUser \(id)") { s in
+            s.slackRefusal.map { .failure($0) } ?? .success(s.slackUser)
+        }
     }
 }
 
@@ -463,37 +487,47 @@ struct HeimdallRouterTests {
     }
 
     // Each Slack call with good args reaches its own service, and only the two that read a
-    // channel ask whether it was chosen.
+    // channel ask whether it was chosen. The answer is that service's in the call's shape, and
+    // its refusal goes back as it is.
     @Test func eachSlackCallReachesItsService() async {
         let rig = Rig()
-        let answer = WireValue.object(["id": .string("U0123ABCD"), "name": .string("user-a")])
+        let general = SlackChannel(id: channelID, name: "general")
+        let page = SlackPage(
+            messages: [
+                SlackMessage(
+                    ts: stamp, user: "U0123ABCD", text: "Lunch?", threadTs: nil, replies: 0,
+                    edited: false)
+            ], fetchedAt: 1_733_740_100_000, pending: false)
+        let user = SlackUser(id: "U0123ABCD", name: "user-a")
         rig.services.change {
             $0.chosen = [channelID]
-            $0.slackAnswer = .success(answer)
+            $0.slackChannels = [general]
+            $0.slackPage = page
+            $0.slackUser = user
         }
-        let calls: [(String, [String: WireValue], [String])] = [
-            ("slack.channels", [:], ["slackChannels"]),
+        let calls: [(String, [String: WireValue], WireValue, [String])] = [
+            ("slack.channels", [:], .array([general.wire]), ["slackChannels"]),
             (
-                "slack.history", ["channel": .string(channelID)],
+                "slack.history", ["channel": .string(channelID)], page.wire,
                 ["hasChannel \(channelID)", "slackHistory \(channelID) 30"]
             ),
             (
-                "slack.history", ["channel": .string(channelID), "limit": .number(5)],
+                "slack.history", ["channel": .string(channelID), "limit": .number(5)], page.wire,
                 ["hasChannel \(channelID)", "slackHistory \(channelID) 5"]
             ),
             (
-                "slack.thread", ["channel": .string(channelID), "ts": .string(stamp)],
+                "slack.thread", ["channel": .string(channelID), "ts": .string(stamp)], page.wire,
                 ["hasChannel \(channelID)", "slackThread \(channelID) \(stamp)"]
             ),
-            ("slack.user", ["id": .string("U0123ABCD")], ["slackUser U0123ABCD"]),
+            ("slack.user", ["id": .string("U0123ABCD")], user.wire, ["slackUser U0123ABCD"]),
         ]
-        for (name, args, events) in calls {
+        for (name, args, answer, events) in calls {
             rig.services.change { $0.events = [] }
             #expect(await rig.call(name, args) == .value(answer), "\(name)")
             let between = rig.services.events.filter { $0 != "isOn" && !$0.hasPrefix("has ") }
             #expect(between == events + ["secrets"], "\(name)")
         }
-        rig.services.change { $0.slackAnswer = .failure(.slackNotConnected) }
+        rig.services.change { $0.slackRefusal = .slackNotConnected }
         #expect(await rig.call("slack.channels") == refused(.slackNotConnected))
     }
 
@@ -515,7 +549,7 @@ struct HeimdallRouterTests {
         rig.services.change {
             $0.chosen = [channelID]
             $0.secrets = [access]
-            $0.slackAnswer = .success(page.wire)
+            $0.slackPage = page
         }
         let masked = SlackPage(
             messages: [

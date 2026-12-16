@@ -45,25 +45,6 @@ private struct SampleRig {
     }
 }
 
-private let general = SlackChannel(id: "C0123ABCD", name: "general")
-private let parent = SlackMessage(
-    ts: "1733740000.000100", user: "U0123ABCD", text: "Lunch?", threadTs: "1733740000.000100",
-    replies: 1, edited: false)
-private let older = SlackMessage(
-    ts: "1733739000.000100", user: "U0123ABCD", text: "Morning", threadTs: nil, replies: 0,
-    edited: false)
-private let reply = SlackMessage(
-    ts: "1733740060.000100", user: "W0123ABCD", text: "Yes", threadTs: "1733740000.000100",
-    replies: 0, edited: true)
-private let slackSample = SampleData(
-    slackChannels: [general], slackHistory: ["C0123ABCD": [parent, older]],
-    slackThreads: ["C0123ABCD/1733740000.000100": [parent, reply]],
-    slackUsers: ["U0123ABCD": "user-a"])
-
-private func page(_ messages: [SlackMessage]) -> CallOutcome {
-    .value(SlackPage(messages: messages, fetchedAt: nil, pending: false).wire)
-}
-
 @MainActor
 @Suite("Sample services")
 struct SampleServicesTests {
@@ -72,57 +53,6 @@ struct SampleServicesTests {
     @Test func callsTheManifestDoesntAskForAreRefused() async {
         let rig = SampleRig(asks: [])
         #expect(rig.log.values.isEmpty)
-    }
-
-    // Each Slack call answers from the file in the real call's shape: the channels, a channel's
-    // newest messages up to the limit, a thread's parent and replies, and a user's name, or null
-    // for a user the file doesn't name. A page was never read from Slack, so its fetchedAt is
-    // null, and no read writes an Event log line.
-    @Test func sampleDataAnswersSlackCalls() async {
-        let rig = SampleRig(asks: [.slackRead], data: slackSample)
-        let channel: WireValue = .string("C0123ABCD")
-        #expect(await rig.call("slack.channels") == .value(.array([general.wire])))
-        #expect(await rig.call("slack.history", ["channel": channel]) == page([parent, older]))
-        #expect(
-            await rig.call("slack.history", ["channel": channel, "limit": .number(1)])
-                == page([parent]))
-        #expect(
-            await rig.call("slack.thread", ["channel": channel, "ts": .string(parent.ts)])
-                == page([parent, reply]))
-        #expect(
-            await rig.call("slack.user", ["id": .string("U0123ABCD")])
-                == .value(.object(["id": .string("U0123ABCD"), "name": .string("user-a")])))
-        #expect(await rig.call("slack.user", ["id": .string("W0123ABCD")]) == .value(.null))
-        // A thread the file doesn't hold has no answer, and neither does any Slack call when
-        // the file gives none.
-        let missing = CallRefusal.noSampleData.outcome
-        #expect(
-            await rig.call("slack.thread", ["channel": channel, "ts": .string(older.ts)])
-                == missing)
-        let empty = SampleRig(asks: [.slackRead], data: SampleData(slackChannels: [general]))
-        #expect(await empty.call("slack.history", ["channel": channel]) == missing)
-        #expect(await empty.call("slack.user", ["id": .string("U0123ABCD")]) == missing)
-        #expect(await SampleRig(asks: [.slackRead]).call("slack.channels") == missing)
-        #expect(rig.log.values.isEmpty)
-        // A manifest that doesn't ask for slack-read is refused, as the real router would.
-        let quiet = SampleRig(asks: [], data: slackSample)
-        #expect(await quiet.call("slack.channels") == CallRefusal.notAllowed.outcome)
-    }
-
-    // The sample's slack.channels are the chosen ones: a channel it doesn't list is refused
-    // channel-not-chosen, as one the user hadn't ticked would be, and with no slack.channels in
-    // the file no channel is chosen.
-    @Test func aChannelNotInTheSampleIsNotChosen() async {
-        let rig = SampleRig(asks: [.slackRead], data: slackSample)
-        let other: WireValue = .string("C0123WXYZ")
-        let notChosen = CallRefusal.channelNotChosen.outcome
-        #expect(await rig.call("slack.history", ["channel": other]) == notChosen)
-        let thread: [String: WireValue] = ["channel": other, "ts": .string(parent.ts)]
-        #expect(await rig.call("slack.thread", thread) == notChosen)
-        let unlisted = SampleRig(
-            asks: [.slackRead], data: SampleData(slackHistory: ["C0123ABCD": [parent]]))
-        let history: [String: WireValue] = ["channel": .string("C0123ABCD")]
-        #expect(await unlisted.call("slack.history", history) == notChosen)
     }
 
     @Test func notifyAndDiscussOnlyLog() async {

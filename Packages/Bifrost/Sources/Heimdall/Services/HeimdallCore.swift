@@ -35,9 +35,6 @@ package final class HeimdallCore {
     package let discussService: DiscussService
     // Slack's connection, the reader and the channel names Settings shows.
     package let slackService: SlackService
-    // Slack's account and reader, in a build that can connect it, from the slack service, which
-    // the shell's test port and the tests still reach here.
-    package var slack: SlackParts? { slackService.parts }
     // Link opening from a module's SourceLink, which only the user's press reaches.
     package let linksService: LinksService
 
@@ -84,12 +81,6 @@ package final class HeimdallCore {
     // that failed.
     @ObservationIgnored package var onChannelsChanged: @MainActor (String, [String]) -> Void = {
         _, _ in
-    }
-    // The slack service's update hook, which the tests still set here until slack's step 8
-    // part.
-    package var onSlackUpdate: @MainActor (_ channels: [String], _ connection: Bool) -> Void {
-        get { slackService.onUpdate }
-        set { slackService.onUpdate = newValue }
     }
     // The Event log lines of Slack reads and links, at most one a minute for each module, part
     // and target.
@@ -531,11 +522,6 @@ package final class HeimdallCore {
         slackService.channelName(id)
     }
 
-    // Keeps the channels' names in memory for Settings, in the slack service.
-    func noteChannelNames(_ channels: [SlackChannel]) {
-        slackService.noteChannelNames(channels)
-    }
-
     // True while Bifrost holds a working Slack connection, from the slack service.
     package var isSlackConnected: Bool {
         slackService.isConnected
@@ -620,26 +606,10 @@ package final class HeimdallCore {
         for service in lifecycle { service.runEnded(module: id) }
     }
 
-    // Hands the reader the module's stop through the slack service, which the tests still reach
-    // here until slack's step 8 part.
-    func moduleStopped(_ id: String) {
-        slackService.moduleStopped(id)
-    }
-
-    // Hands the reader the work after everything handed to it before, through the slack service.
-    func toReader(_ work: @escaping @Sendable (SlackReader) async -> Void) {
-        slackService.toReader(work)
-    }
-
     // Waits until every link handed to the browser so far has come back from it, from the links
     // service.
     func waitForBrowser() async {
         await linksService.waitForBrowser()
-    }
-
-    // Waits until everything handed to the reader so far has reached it, from the slack service.
-    func waitForReader() async {
-        await slackService.waitForReader()
     }
 
     // MARK: Clearing a module's data
@@ -721,7 +691,7 @@ package final class HeimdallCore {
         else { return Task {} }
         let pick = ChannelPick(
             module: id, moduleName: module.manifest.name, source: module.source,
-            chosen: channels(of: id), ownApp: slack?.account.app.isOwn ?? false)
+            chosen: channels(of: id), ownApp: slackService.parts?.account.app.isOwn ?? false)
         let picking = Task.immediate { [self] in
             let picked = await desk.pick(pick)
             choosing[id] = nil
@@ -731,7 +701,7 @@ package final class HeimdallCore {
             else { return }
             setChannels(picked, module: id)
             let saved = Set(channels(of: id))
-            noteChannelNames(list.filter { saved.contains($0.id) })
+            slackService.noteChannelNames(list.filter { saved.contains($0.id) })
         }
         choosing[id] = picking
         return picking
@@ -744,7 +714,7 @@ package final class HeimdallCore {
     {
         let kept = record(module.id)
         guard kept.grants.has(.slackRead, in: module.manifest), kept.channels.contains(channel),
-            isSlackConnected, case .connected(let connection)? = slack?.account.state
+            isSlackConnected, case .connected(let connection)? = slackService.parts?.account.state
         else { return nil }
         return LinkRule.slackURL(
             teamURL: connection.teamURL, channel: channel, ts: ts, thread: thread)
@@ -922,34 +892,11 @@ private struct CoreServices: ModuleServices {
     // it hands the request to the desk.
     @MainActor var discuss: any DiscussCalls { core.discussService }
 
-    // MARK: Slack
-
-    // Each Slack call goes to the core's slack service, which waits for what's been handed to the
+    // Slack's calls go to the core's slack service, which waits for what's been handed to the
     // reader before it, checks that the module may read Slack in the same turn as it asks the
-    // reader, and checks again in the same turn as it hands the answer over. A page comes back
-    // already cut to fit the host's line, off the main actor, so it goes to the router as it is
-    // until slack's step 8 part.
-
-    @MainActor func slackChannels() async -> Result<WireValue, CallRefusal> {
-        await core.slackService.channels(for: calling()).map { .array($0.map(\.wire)) }
-    }
-
-    @MainActor func slackHistory(_ channel: String, limit: Int) async
-        -> Result<WireValue, CallRefusal>
-    {
-        await core.slackService.history(channel: channel, limit: limit, for: calling())
-            .map(\.wire)
-    }
-
-    @MainActor func slackThread(_ channel: String, ts: String) async
-        -> Result<WireValue, CallRefusal>
-    {
-        await core.slackService.thread(channel: channel, ts: ts, for: calling()).map(\.wire)
-    }
-
-    @MainActor func slackUser(_ user: String) async -> Result<WireValue, CallRefusal> {
-        await core.slackService.user(id: user, for: calling()).map { $0?.wire ?? .null }
-    }
+    // reader, cuts a page to fit the host's line off the main actor, and checks again as the last
+    // thing it does, in the same turn as it hands the answer over.
+    @MainActor var slack: any SlackCalls { core.slackService }
 
     func secrets() async -> [String] { readSecrets() }
 }

@@ -479,7 +479,7 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let (hub, core) = (rig.hub, try rig.core)
         let (account, web) = (try #require(rig.slackAccount), try #require(rig.slackWeb))
-        let reader = try #require(core.slack?.reader)
+        let reader = try #require(core.slackService.parts?.reader)
         await account.waitForOpen()
         web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         try await rig.loadReading("ideas", id: "ideas", code: "draw()")
@@ -489,7 +489,7 @@ struct ModuleHubSignalTests {
         #expect(web.calls(.conversationsHistory).count == 1)
 
         hub.panelClosed(mainPanel)
-        await core.waitForReader()
+        await core.slackService.waitForReader()
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(reader))
         #expect(web.calls(.conversationsHistory).count == 1)
@@ -508,7 +508,7 @@ struct ModuleHubSignalTests {
         defer { rig.remove() }
         let (hub, core) = (rig.hub, try rig.core)
         let (account, web) = (try #require(rig.slackAccount), try #require(rig.slackWeb))
-        let reader = try #require(core.slack?.reader)
+        let reader = try #require(core.slackService.parts?.reader)
         await account.waitForOpen()
         web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
         try await rig.loadReading("ideas", id: "ideas", code: "draw()")
@@ -518,7 +518,7 @@ struct ModuleHubSignalTests {
         #expect(await waitUntil { hub.sessions["ideas"]?.run == nil })
         #expect(web.calls(.conversationsHistory).count == 1)
 
-        await core.waitForReader()
+        await core.slackService.waitForReader()
         rig.clock.advance(by: .seconds(61))
         #expect(await readerSettles(reader))
         #expect(web.calls(.conversationsHistory).count == 1)

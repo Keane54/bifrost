@@ -14,10 +14,7 @@ package enum ModuleCall: Sendable, Equatable {
     // The Slack calls, each for the channels the user chose for the module. Every id is checked
     // against Slack's own form by slack.json's parse, so a direct message's id is bad-input and
     // never gets as far as the check that the channel was chosen.
-    case slackChannels
-    case slackHistory(channel: String, limit: Int)
-    case slackThread(channel: String, ts: String)
-    case slackUser(id: String)
+    case slack(SlackCall)
 
     // The wire names. A name matches byte for byte rather than with String's ==, which treats
     // canonically equivalent text as equal, so only the exact name is a call.
@@ -60,7 +57,7 @@ package enum ModuleCall: Sendable, Equatable {
     // before anything else happens to the call.
     package var channel: String? {
         switch self {
-        case .slackHistory(let channel, _), .slackThread(let channel, _): channel
+        case .slack(.history(let channel, _)), .slack(.thread(let channel, _)): channel
         default: nil
         }
     }
@@ -108,26 +105,11 @@ package enum ModuleCall: Sendable, Equatable {
             guard case .success(let call) = DiscussCall.parse(.discuss, args: args, limits: limits)
             else { return nil }
             return .discuss(call)
-        case .slackChannels:
-            guard case .success = SlackCall.parse(.channels, args: args, limits: limits)
+        case .slackChannels, .slackHistory, .slackThread, .slackUser:
+            guard let slack = SlackCall.Name(exactly: name.rawValue),
+                case .success(let call) = SlackCall.parse(slack, args: args, limits: limits)
             else { return nil }
-            return .slackChannels
-        case .slackHistory:
-            guard
-                case .success(.history(let channel, let limit)) = SlackCall.parse(
-                    .history, args: args, limits: limits)
-            else { return nil }
-            return .slackHistory(channel: channel, limit: limit)
-        case .slackThread:
-            guard
-                case .success(.thread(let channel, let ts)) = SlackCall.parse(
-                    .thread, args: args, limits: limits)
-            else { return nil }
-            return .slackThread(channel: channel, ts: ts)
-        case .slackUser:
-            guard case .success(.user(let id)) = SlackCall.parse(.user, args: args, limits: limits)
-            else { return nil }
-            return .slackUser(id: id)
+            return .slack(call)
         }
     }
 
