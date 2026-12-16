@@ -16,6 +16,7 @@ import Testing
 // capability this doesn't have.
 private let specCalls: [String: [String]] = [
     "storage": StorageCall.Name.allCases.map(\.rawValue),
+    "notify": NotifyCall.Name.allCases.map(\.rawValue),
 ]
 
 @MainActor

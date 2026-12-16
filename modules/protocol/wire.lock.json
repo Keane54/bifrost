@@ -51,6 +51,48 @@
           ]
         }
       }
+    },
+    "notify": {
+      "version": 1,
+      "sha256": "38308cf4e47035302e19f78c08b7e67c36feda59be2f6d517226055e11fa5e31",
+      "surface": {
+        "calls": {
+          "notify": {
+            "permission": "notify",
+            "args": {
+              "title": {
+                "form": {
+                  "text": "notifyTitle",
+                  "min": 1,
+                  "lines": ""
+                },
+                "required": true
+              },
+              "body": {
+                "form": {
+                  "text": "notifyBody",
+                  "min": 0,
+                  "lines": "\n"
+                },
+                "required": false,
+                "default": ""
+              }
+            },
+            "answer": "null"
+          }
+        },
+        "types": {},
+        "enums": {},
+        "formats": {},
+        "refusals": [],
+        "permissions": [
+          "notify"
+        ],
+        "limits": {
+          "notifyTitle": 80,
+          "notifyBody": 300
+        }
+      }
     }
   }
 }

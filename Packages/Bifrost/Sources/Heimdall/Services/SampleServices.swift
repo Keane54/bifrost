@@ -16,6 +16,7 @@ package struct SampleServices: ModuleServices {
     private let manifest: ModuleManifest
     private let data: SampleData
     private let storage: StorageSamples
+    private let notifications: NotifySamples
     private let on: @MainActor @Sendable () -> Bool
     private let log: @Sendable (String) -> Void
     private let discussWait: DiscussWait
@@ -30,6 +31,7 @@ package struct SampleServices: ModuleServices {
         self.manifest = manifest
         self.data = data
         self.storage = StorageSamples(storage)
+        notifications = NotifySamples(log: log)
         on = isOn
         self.log = log
         discussWait = DiscussWait(timeline: Timeline(clock), wait: limits.discussCooldown)
@@ -56,9 +58,10 @@ package struct SampleServices: ModuleServices {
             .map { _ in () }
     }
 
-    // The approved Event log texts, after the module's id, which the hub's log puts in front.
+    // A notification goes through its generated glue to its sample, which only logs it.
     @MainActor package func notify(title: String, body: String) async {
-        log("Sample data: a notification, \(title)")
+        _ = await NotifyCall.notify(title: title, body: body)
+            .serve(with: notifications, for: calling())
     }
 
     @MainActor package func sessions() async -> Result<[SessionSummary], CallRefusal> {

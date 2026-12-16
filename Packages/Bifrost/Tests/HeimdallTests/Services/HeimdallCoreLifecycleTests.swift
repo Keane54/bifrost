@@ -26,9 +26,9 @@ private final class HearingService: CapabilityService {
 }
 
 extension HeimdallCoreTests {
-    // A run's end, a switch turned off, a Remove and a quit each reach every service, storage's
-    // first, as core.json lists it. A Remove ends the run in the same turn and forgets in its
-    // task, and the quit stops each service before waitForWrites flushes it.
+    // A run's end, a switch turned off, a Remove and a quit each reach every service, in
+    // core.json's order. A Remove ends the run in the same turn and forgets in its task, and the
+    // quit stops each service before waitForWrites flushes it.
     @Test func eachServiceHearsEachLifecycleEvent() async throws {
         let folder = try TemporaryFolder()
         defer { folder.remove() }
@@ -41,7 +41,10 @@ extension HeimdallCoreTests {
         core.lifecycle.append(hearing)
         #expect(
             core.lifecycle.map { ObjectIdentifier($0) }
-                == [ObjectIdentifier(core.storageService), ObjectIdentifier(hearing)])
+                == [
+                    ObjectIdentifier(core.storageService), ObjectIdentifier(core.notifyService),
+                    ObjectIdentifier(hearing),
+                ])
 
         core.runEnded("demo")
         core.setPermission(.notify, on: false, module: "demo")

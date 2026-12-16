@@ -51,4 +51,14 @@ struct CapabilityFacadesTests {
         #expect(ModuleCall.permission(forName: "storage.get") == .some(nil))
         #expect(ModuleCall.permission(forName: "storage.set") == .some(nil))
     }
+
+    @Test func notifyMatchesItsSpec() {
+        #expect(CallLimits.standard.notifyTitle == 80)
+        #expect(CallLimits.standard.notifyBody == 300)
+        #expect(CallLimits.standard.notifyBurst == 10)
+        #expect(CallLimits.standard.notifyRefill == .seconds(6))
+        #expect(ModulePermission(rawValue: "notify")?.tier == .standard)
+        #expect(ModulePermission(rawValue: "notify")?.title == "Show notifications")
+        #expect(ModuleCall.permission(forName: "notify") == .notify)
+    }
 }

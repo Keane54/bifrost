@@ -25,7 +25,7 @@ struct CapabilityExample: Sendable {
 
 // Every example of every spec core.json lists, in its order.
 enum CapabilityExamples {
-    static let all: [CapabilityExample] = storage
+    static let all: [CapabilityExample] = storage + notify
 
     private static let storage: [CapabilityExample] = [
         CapabilityExample(
@@ -91,5 +91,50 @@ enum CapabilityExamples {
             sampleData: nil,
             grants: [],
             outcome: .refused("bad-input")),
+    ]
+
+    private static let notify: [CapabilityExample] = [
+        CapabilityExample(
+            capability: "notify", name: nil, call: "notify",
+            args: .object(["title": .string("Hello"), "body": .string("Line one\nLine two")]),
+            sampleData: nil,
+            grants: [.notify],
+            outcome: .answer(.null)),
+        CapabilityExample(
+            capability: "notify", name: "aTitleOfEightyUnitsIsTaken", call: "notify",
+            args: .object(["title": .string(String(repeating: "a", count: 80))]),
+            sampleData: nil,
+            grants: [.notify],
+            outcome: .answer(.null)),
+        CapabilityExample(
+            capability: "notify", name: "aTitleOfEightyOneUnitsIsBadInput", call: "notify",
+            args: .object(["title": .string(String(repeating: "a", count: 81))]),
+            sampleData: nil,
+            grants: [.notify],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "notify", name: "aTitleWithALineFeedIsBadInput", call: "notify",
+            args: .object(["title": .string("One\ntwo")]),
+            sampleData: nil,
+            grants: [.notify],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "notify", name: "aTitleWithFiveMarksOnALetterIsBadInput", call: "notify",
+            args: .object(["title": .string("e\u{301}\u{301}\u{301}\u{301}\u{301}")]),
+            sampleData: nil,
+            grants: [.notify],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "notify", name: "aNullBodyIsBadInput", call: "notify",
+            args: .object(["title": .string("Hi"), "body": .null]),
+            sampleData: nil,
+            grants: [.notify],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "notify", name: "withoutTheGrantItsNotAllowed", call: "notify",
+            args: .object(["title": .string("Hello")]),
+            sampleData: nil,
+            grants: [],
+            outcome: .refused("not-allowed")),
     ]
 }

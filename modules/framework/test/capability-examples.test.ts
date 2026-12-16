@@ -28,6 +28,10 @@ function expanded(value: Json): Json {
 // What the module heard back from one call: the answer, or the refusal's code.
 type Heard = { value: Json } | { code: string }
 
+// The start of the line the module logs with what it heard, as a sample answer can log lines of
+// its own, such as a notification's.
+const heardLine = 'heard '
+
 // Makes the example's call from a module of its own, with a manifest asking for the example's
 // grants (the spec's permissions when it names none) and sample answers made from the sample it
 // names, so nothing carries from one example to the next.
@@ -40,13 +44,14 @@ async function replay(spec: Spec, example: Example): Promise<Heard> {
   const sample = example.sample === undefined ? { version: 1 } : envelope(spec, example.sample)
   const code = `
     __bifrostCall(${JSON.stringify(example.call)}, ${JSON.stringify(expanded(example.args))}).then(
-      value => console.log(JSON.stringify({ value })),
-      error => console.log(JSON.stringify({ code: error.code })),
+      value => console.log(${JSON.stringify(heardLine)} + JSON.stringify({ value })),
+      error => console.log(${JSON.stringify(heardLine)} + JSON.stringify({ code: error.code })),
     )`
   const run = runModule(code, { manifest, answer: sampleAnswers(sample) })
   await run.settle()
-  assert.equal(run.logs.length, 1, `${example.call}: ${run.logs.join('\n')}`)
-  return JSON.parse(run.logs[0] ?? '') as Heard
+  const heard = run.logs.filter(line => line.startsWith(heardLine))
+  assert.equal(heard.length, 1, `${example.call}: ${run.logs.join('\n')}`)
+  return JSON.parse(heard[0]?.slice(heardLine.length) ?? '') as Heard
 }
 
 const shown = (spec: Spec, example: Example) =>

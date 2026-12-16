@@ -5,6 +5,8 @@
 import { limits } from '../client/calls.ts'
 import type { DiscussCard, Json } from '../client/calls.ts'
 import { cleanText, isHidden } from '../text.ts'
+import { parseNotifyCall } from './generated/notify.ts'
+import type { NotifyParsedCall } from './generated/notify.ts'
 import { parseStorageCall, storageFormats } from './generated/storage.ts'
 import type { StorageParsedCall } from './generated/storage.ts'
 
@@ -14,7 +16,7 @@ const TAB = 0x09
 // A call as Bifrost reads it, with a job's text already cleaned.
 export type ParsedCall =
   | StorageParsedCall
-  | { readonly name: 'notify'; readonly title: string; readonly body: string }
+  | NotifyParsedCall
   | { readonly name: 'sessions.list' | 'usage.get' | 'serviceStatus.get' }
   | {
       readonly name: 'llm.job'
@@ -47,16 +49,13 @@ export function channelOf(call: ParsedCall): string | null {
 
 export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call' | 'bad-input' {
   switch (name) {
-    // Storage's calls are read by its generated parse (StorageCall.parse).
+    // Storage's and notify's calls are read by their generated parse (StorageCall.parse and
+    // NotifyCall.parse), which takes a null body as a value, so it's bad-input as in Bifrost.
     case 'storage.get':
     case 'storage.set':
       return parseStorageCall(name, args)
-    case 'notify': {
-      const fields = objectFields(args, ['title', 'body'])
-      const title = callText(fields?.title, 1, limits.notifyTitle)
-      const body = callText(fields?.body ?? '', 0, limits.notifyBody, [LF])
-      return title === null || body === null ? 'bad-input' : { name, title, body }
-    }
+    case 'notify':
+      return parseNotifyCall(name, args)
     case 'sessions.list':
     case 'usage.get':
     case 'serviceStatus.get':

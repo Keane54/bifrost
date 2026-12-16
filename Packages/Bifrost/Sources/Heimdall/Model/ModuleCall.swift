@@ -87,7 +87,8 @@ package enum ModuleCall: Sendable, Equatable {
 
     private static func call(_ name: Name, args: WireValue, limits: CallLimits) -> ModuleCall? {
         switch name {
-        // Storage's calls are read by its generated parse, whose only refusal is bad-input.
+        // Storage's and notify's calls are read by their generated parse, whose only refusal is
+        // bad-input.
         case .storageGet:
             guard case .success(.get(let key)) = StorageCall.parse(.get, args: args, limits: limits)
             else { return nil }
@@ -99,10 +100,9 @@ package enum ModuleCall: Sendable, Equatable {
             else { return nil }
             return .storageSet(key: key, value: value)
         case .notify:
-            guard let fields = objectFields(args, only: ["title", "body"]),
-                let title = callText(fields["title"], 1...limits.notifyTitle),
-                let body = callText(
-                    fields["body"] ?? .string(""), 0...limits.notifyBody, allowing: ["\n"])
+            guard
+                case .success(.notify(let title, let body)) = NotifyCall.parse(
+                    .notify, args: args, limits: limits)
             else { return nil }
             return .notify(title: title, body: body)
         case .sessionsList:

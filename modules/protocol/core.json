@@ -1,5 +1,5 @@
 {
-  "capabilities": ["storage"],
+  "capabilities": ["storage", "notify"],
   "refusalOrder": [
     "module-off",
     "not-allowed",

@@ -23,6 +23,7 @@ import {
 import { BifrostCallError } from '../client/calls.ts'
 import type { Json, SlackMessage } from '../client/calls.ts'
 import { channelOf, parseCall } from './call-args.ts'
+import { notifySampleAnswers } from './samples/notify.ts'
 import { storageSampleAnswers } from './samples/storage.ts'
 
 // Somewhere for an answer to write a line to the run's log, as Bifrost writes one to its Event
@@ -98,6 +99,7 @@ export function sampleAnswers(sample: unknown): Answer {
   const calls = (copy.calls ?? {}) as JsonObject
   const job = (calls['llm.job'] ?? {}) as JsonObject
   const storage = storageSampleAnswers((copy.storage ?? {}) as JsonObject)
+  const notify = notifySampleAnswers()
   let lastDiscuss: number | null = null
   // Slack's answers as Bifrost reads them, or null when the sample has none.
   const slack = <T>(key: string, read: (value: unknown) => T | null): T | null =>
@@ -127,8 +129,7 @@ export function sampleAnswers(sample: unknown): Answer {
       case 'storage.set':
         return storage(call)
       case 'notify':
-        context?.log(`Sample data: a notification, ${call.title}`)
-        return null
+        return notify(call, context)
       case 'sessions.list':
       case 'usage.get':
       case 'serviceStatus.get':

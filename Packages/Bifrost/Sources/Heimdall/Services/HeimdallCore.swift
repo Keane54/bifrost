@@ -21,6 +21,8 @@ package final class HeimdallCore {
     package let jobs: ModuleJobs
     // Each module's own storage.
     package let storageService: StorageService
+    // Modules' notifications.
+    package let notifyService: NotifyService
     // Slack's account, in a build that can connect it.
     package let slack: SlackParts?
 
@@ -121,7 +123,9 @@ package final class HeimdallCore {
             supportFolder: supportFolder, limits: limits, clock: clock,
             isForgetting: { me.core?.forgetting[$0] })
         storageService = storage
-        lifecycle = [storage]
+        let notify = NotifyService(links: links)
+        notifyService = notify
+        lifecycle = [storage, notify]
         // The 10-minute wait for a turn counts the time the Mac sleeps, so it's on the
         // continuous clock rather than the app's.
         jobs = ModuleJobs(
@@ -667,11 +671,10 @@ package final class HeimdallCore {
         await storageService.storage(for: id, while: { isOn() })
     }
 
-    // A notification goes out with the module's name in front of its title, and only while
-    // Settings has Notifications on. The module gets null either way.
+    // A notification from the module, straight to its service's send with no grant check, which
+    // the shell's tests use until notify's step 8 part.
     func notify(from module: ModuleEntry, title: String, body: String) {
-        guard links.notificationsOn() else { return }
-        links.notify(module.id, "\(module.manifest.name): \(title)", body)
+        notifyService.send(from: module, title: title, body: body)
     }
 
     // Bifrost's sessions apart from the ones Discuss started, matched by row id and by short id,
@@ -1006,9 +1009,11 @@ private struct CoreServices: ModuleServices {
             .serve(with: core.storageService, for: calling()).map { _ in () }
     }
 
+    // A notification goes through its generated glue to the core's notify service, which never
+    // fails, so the module gets null either way.
     @MainActor func notify(title: String, body: String) async {
-        guard allows(.notify) else { return }
-        core.notify(from: module, title: title, body: body)
+        _ = await NotifyCall.notify(title: title, body: body)
+            .serve(with: core.notifyService, for: calling())
     }
 
     // A Discuss start that's under way is waited for, so its session is recorded before the

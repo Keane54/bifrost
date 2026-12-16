@@ -6,6 +6,7 @@
 package enum CallBucket: Sendable, CaseIterable {
     case calls
     case sets
+    case notifications
 
     // A full bucket made from the limits, so a test that lowers a limit gets a bucket to
     // match.
@@ -13,6 +14,7 @@ package enum CallBucket: Sendable, CaseIterable {
         switch self {
         case .calls: RateBucket(burst: limits.callBurst, perSecond: limits.callsPerSecond)
         case .sets: RateBucket(burst: limits.setBurst, perSecond: limits.setsPerSecond)
+        case .notifications: RateBucket(burst: limits.notifyBurst, refillEvery: limits.notifyRefill)
         }
     }
 }

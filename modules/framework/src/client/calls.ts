@@ -2,6 +2,7 @@
 // its wire name, with only the args keys Bifrost takes, and rejects with a BifrostCallError when
 // the host or Bifrost turns it down. Bifrost checks every call and every cap again whatever the
 // module sends, so nothing here adds a power or relies on a check of its own.
+import { notifyCalls } from './generated/notify.ts'
 import { storageCalls } from './generated/storage.ts'
 
 // Any value a call can carry, as JSON.
@@ -214,8 +215,7 @@ export const bifrost = Object.freeze({
   // get gives the value stored under a key, or null, and set stores one, where null removes it.
   storage: storageCalls(call),
   // Needs notify. It resolves when Notifications are off in Settings too.
-  notify: (title: string, body?: string): Promise<void> =>
-    call('notify', { title, body }).then(done),
+  notify: notifyCalls(call).notify,
   // Needs read-sessions.
   sessions: (): Promise<Session[]> => call('sessions.list'),
   // Needs read-usage. null until Bifrost has read any usage.
