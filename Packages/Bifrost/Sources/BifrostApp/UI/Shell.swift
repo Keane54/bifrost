@@ -1284,7 +1284,8 @@ public final class Shell {
     // The links of Settings > Modules to the module hub, the installed modules and Heimdall's
     // core. The rows read the hub's observed list and problems, the installed modules' observed
     // record and update states and the core's observed records, so the section follows each
-    // load, install, check, update, going back and removal and each grant, model, cap and job.
+    // load, install, check, update, going back and removal and each grant, model, cap and job,
+    // the cap for all modules and the day's count of every module's jobs among them.
     // Each folder loses any character that could change how the row reads, then shows the home
     // as "~". A switch turned off takes the permission away at once, and one turned on asks in
     // Heimdall's panel first, so it only shows On once the user has allowed it there. Choose
@@ -1326,6 +1327,8 @@ public final class Shell {
             },
             setModel: { core?.setModel($1, module: $0) },
             setDailyCap: { core?.setDailyCap($1, module: $0) },
+            setDailyCapInAll: { core?.setDailyCapInAll($0) },
+            jobsInAll: { core?.jobsInAll() ?? (used: 0, cap: CallLimits.standard.dailyCapInAll) },
             installed: { Self.installedRows(installed, hub: modules, home: home) },
             installFromFolder: { [weak self] in
                 guard let installed else { return .cancelled }

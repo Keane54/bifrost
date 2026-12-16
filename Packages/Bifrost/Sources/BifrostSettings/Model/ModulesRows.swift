@@ -90,6 +90,16 @@ package enum ModulesRows {
         "\(used) of \(cap) today"
     }
 
+    // The daily cap on every module's jobs together, with how many they've started today under
+    // it, from the plan's texts the user approved on 2026-12-16. Its field takes the same range
+    // as Heimdall.
+    package static let dailyJobsInAllLabel = "Daily jobs for all modules"
+    package static let dailyCapsInAll = 1...1000
+
+    package static func jobsInAll(used: Int, cap: Int) -> String {
+        "\(used) of \(cap) used today"
+    }
+
     // The folder with the home folder shown as "~", so a long path still fits on the row. A
     // folder outside the home, or one that only starts with the same letters, stays as it is.
     package static func shortFolder(_ path: String, home: String) -> String {

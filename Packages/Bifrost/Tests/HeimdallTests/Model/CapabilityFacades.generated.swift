@@ -96,6 +96,8 @@ struct CapabilityFacadesTests {
         #expect(CallLimits.standard.jobInput == 24_000)
         #expect(CallLimits.standard.dailyCap == 50)
         #expect(CallLimits.standard.dailyCapRange == 1...500)
+        #expect(CallLimits.standard.dailyCapInAll == 200)
+        #expect(CallLimits.standard.dailyCapInAllRange == 1...1_000)
         #expect(CallLimits.standard.jobsPerModule == 1)
         #expect(CallLimits.standard.jobsInAll == 2)
         #expect(CallLimits.standard.jobWait == .seconds(600))
@@ -105,6 +107,10 @@ struct CapabilityFacadesTests {
             CallRefusal(rawValue: "job-cap-reached")?.message
                 == "This module has used all its module jobs for today.")
         #expect(CallRefusal.jobCapReached.rawValue == "job-cap-reached")
+        #expect(
+            CallRefusal(rawValue: "bifrost-job-cap-reached")?.message
+                == "Daily module job cap reached.")
+        #expect(CallRefusal.bifrostJobCapReached.rawValue == "bifrost-job-cap-reached")
         #expect(
             CallRefusal(rawValue: "job-cancelled")?.message
                 == "This module job was cancelled before it finished.")

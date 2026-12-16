@@ -136,8 +136,10 @@ package final class HeimdallCore {
         bifrostDataService = data
         // The 10-minute wait for a turn counts the time the Mac sleeps, so it's on the
         // continuous clock rather than the app's. A module no router has been made for gets no
-        // policy, which refuses its jobs, and a job that starts counts against today's cap from
-        // then on, the first of a new day starting the count again.
+        // policy, which refuses its jobs, and a job that starts counts against today's caps from
+        // then on, its module's and the one for all modules, the first of a new day starting each
+        // count again. Both counts go up in memory in this call, as the queue can start another
+        // job straight after.
         let jobs = JobsService(
             limits: limits, clock: ContinuousClock(), root: jobsRoot, links: links,
             policy: { id in
@@ -155,6 +157,7 @@ package final class HeimdallCore {
                     }
                     record.jobsToday += 1
                 }
+                me.core?.countInAll(on: today)
             },
             log: log)
         jobsService = jobs
@@ -352,17 +355,35 @@ package final class HeimdallCore {
     }
 
     // What the job queue reads for the module: its grants, the model and cap the user picked,
-    // else the manifest's suggestion the user last allowed, else the standard, and the jobs it's
-    // started today.
+    // else the manifest's suggestion the user last allowed, else the standard, the jobs it's
+    // started today, and the cap for all modules with the jobs every module has started today.
     package func policy(_ entry: ModuleEntry) -> JobPolicy {
         let manifest = entry.manifest
         let kept = record(manifest.id)
+        let today = JobsService.today()
+        let inAll = jobsInAll(on: today)
         return JobPolicy(
             allowed: kept.grants.has(.jobs, in: manifest),
             auto: kept.grants.has(.jobsAuto, in: manifest),
             model: kept.model ?? kept.suggests?.model ?? .standard,
             cap: kept.dailyCap ?? kept.suggests?.dailyCap ?? limits.dailyCap,
-            usedToday: kept.usedToday(JobsService.today()))
+            usedToday: kept.usedToday(today), capInAll: inAll.cap, usedTodayInAll: inAll.used)
+    }
+
+    // How many jobs every module together has started today and the cap on them, for Settings.
+    package func jobsInAll() -> (used: Int, cap: Int) {
+        jobsInAll(on: JobsService.today())
+    }
+
+    // The cap on every module's jobs together. One Settings wouldn't take is ignored, and nil is
+    // the standard. Lowering it ends no job that's running, but a waiting one ends at its turn.
+    package func setDailyCapInAll(_ cap: Int?) {
+        if let cap, !limits.dailyCapInAllRange.contains(cap) { return }
+        whenOpen { [weak self] store in
+            guard let self else { return }
+            lastSave = store.setDailyCapInAll(cap)
+            changes += 1
+        }
     }
 
     // A Settings switch. Off takes the permission away at once, ends the module's jobs for
@@ -860,6 +881,20 @@ package final class HeimdallCore {
     private func update(_ id: String, _ edit: (inout ModuleRecord) -> Void) {
         guard let store else { return }
         lastSave = store.update(id, edit)
+        changes += 1
+    }
+
+    // The jobs every module together started on the day and the cap on them, the standard until
+    // heimdall.json is open. It reads changes, so a view that shows it redraws as either moves.
+    private func jobsInAll(on day: String) -> (used: Int, cap: Int) {
+        _ = changes
+        return (store?.usedInAll(on: day) ?? 0, store?.dailyCapInAll ?? limits.dailyCapInAll)
+    }
+
+    // A job that started counts against the cap for all modules, which a Remove never takes back.
+    private func countInAll(on day: String) {
+        guard let store else { return }
+        lastSave = store.countJobInAll(on: day)
         changes += 1
     }
 

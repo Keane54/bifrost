@@ -4,7 +4,7 @@ import type { Json } from '../calls.ts'
 
 // Short jobs a module hands an AI model through Bifrost, which can't use the web, files or tools. A
 // job waits for the user's Refresh unless the module also has llm-jobs-auto, then for its turn, and
-// counts against the module's daily cap once it starts.
+// counts against the module's daily cap and Bifrost's daily cap for all modules once it starts.
 
 // A text job's answer, with Bifrost's secrets masked.
 export interface JobText {
@@ -30,6 +30,7 @@ export const jobsLimits = Object.freeze({
 // The codes jobs.json's own refusals give, which stay the same so a module can branch on them.
 export const jobsRefusalCodes = [
   'job-cap-reached',
+  'bifrost-job-cap-reached',
   'job-cancelled',
   'job-timed-out',
   'job-failed',

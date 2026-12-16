@@ -7,9 +7,9 @@ import Foundation
 // JobRun runs it with Bifrost's CLI in the module's own folder under the job root. A job needs
 // llm-jobs, read in the same main-actor turn as it joins the queue, so a switch the user turned
 // off while the call waited starts nothing, and the queue reads the module's policy again
-// whenever it moves. llm-jobs turned off and a run's end cancel the module's jobs, running or
-// waiting, a Remove waits for its runs to end before it empties its folder, and the quit ends
-// every job and refuses any later one.
+// whenever it moves, its daily cap and the cap for all modules among it. llm-jobs turned off and
+// a run's end cancel the module's jobs, running or waiting, a Remove waits for its runs to end
+// before it empties its folder, and the quit ends every job and refuses any later one.
 @MainActor
 package final class JobsService: JobsCalls {
     // The queue, which the core's jobs still hands out until jobs' step 8 part.
@@ -17,9 +17,9 @@ package final class JobsService: JobsCalls {
     private let root: URL
 
     // clock times a job's wait for its turn. policy gives nil for a module the queue shouldn't
-    // know, which refuses its jobs, count records that one of the module's jobs started, and each
-    // line a run logs goes to log with the module's id in front. root is the job root, whose
-    // folders the runs use.
+    // know, which refuses its jobs, count records that one of the module's jobs started, in its
+    // own count and the count for all modules before it returns, and each line a run logs goes to
+    // log with the module's id in front. root is the job root, whose folders the runs use.
     package init(
         limits: CallLimits, clock: any Clock<Duration>, root: URL, links: HeimdallLinks,
         policy: @escaping @MainActor (String) -> JobPolicy?,
@@ -97,7 +97,8 @@ package final class JobsService: JobsCalls {
 
     // MARK: Runs and days
 
-    // Today as yyyy-MM-dd in the Mac's time zone, the day a job counts against.
+    // Today as yyyy-MM-dd in the Mac's time zone, the day a job counts against, for its module
+    // and for all modules.
     static func today() -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current

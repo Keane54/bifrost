@@ -28,7 +28,8 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 // first four come from the host, the rest from Bifrost (CallRefusal). no-sample-data only comes
 // while Use sample data is on and sample-data.json has no answer for the call. slack-not-connected
 // comes while Slack isn't connected, and channel-not-chosen for a channel the user hasn't chosen
-// for the module.
+// for the module. job-cap-reached means the module has used its own jobs for the day, and
+// bifrost-job-cap-reached that every module together has used the day's cap for all of them.
 export const refusalCodes = [
   'too-many-calls',
   'call-too-large',
@@ -42,6 +43,7 @@ export const refusalCodes = [
   'storage-full',
   'call-failed',
   'job-cap-reached',
+  'bifrost-job-cap-reached',
   'job-cancelled',
   'job-timed-out',
   'job-failed',

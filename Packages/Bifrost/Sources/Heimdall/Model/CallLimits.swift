@@ -32,6 +32,10 @@ package struct CallLimits: Sendable, Equatable {
     // or the user sets one.
     package var dailyCap: Int
     package var dailyCapRange: ClosedRange<Int>
+    // The jobs every module together can start in a day, unless the user sets a cap in
+    // dailyCapInAllRange, so the day's use has a ceiling however many modules are installed.
+    package var dailyCapInAll: Int
+    package var dailyCapInAllRange: ClosedRange<Int>
     // How many jobs can run at once, for one module and in all, how long one can wait for its
     // turn and then run, and the most stdout it can give.
     package var jobsPerModule: Int
@@ -62,8 +66,9 @@ package struct CallLimits: Sendable, Equatable {
         notifyRefill: .seconds(6), storageBytes: 1_048_576, storageKey: 1...64,
         storageWriteEvery: .seconds(1), storageWriteStep: 65_536,
         storageWriteMost: .seconds(16), notifyTitle: 80, notifyBody: 300, jobPrompt: 8_000,
-        jobInput: 24_000, dailyCap: 50, dailyCapRange: 1...500, jobsPerModule: 1, jobsInAll: 2,
-        jobWait: .seconds(600), jobRun: .seconds(120), jobOutputBytes: 1_048_576,
+        jobInput: 24_000, dailyCap: 50, dailyCapRange: 1...500, dailyCapInAll: 200,
+        dailyCapInAllRange: 1...1_000, jobsPerModule: 1, jobsInAll: 2, jobWait: .seconds(600),
+        jobRun: .seconds(120), jobOutputBytes: 1_048_576,
         discussTitle: 80, discussCards: 8, discussLabel: 40, discussText: 4_000,
         discussCooldown: .seconds(5), discussCooldownMost: .seconds(300), discussSessions: 1_000,
         slackHistory: 1...50, slackHistoryDefault: 30)

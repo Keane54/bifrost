@@ -9,6 +9,7 @@
     "storage-full",
     "call-failed",
     "job-cap-reached",
+    "bifrost-job-cap-reached",
     "job-cancelled",
     "job-timed-out",
     "job-failed",

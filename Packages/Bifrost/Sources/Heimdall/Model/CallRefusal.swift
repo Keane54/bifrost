@@ -12,6 +12,9 @@ package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
     case storageFull = "storage-full"
     case callFailed = "call-failed"
     case jobCapReached = "job-cap-reached"
+    // A job past the day's cap for all modules, which the user sets in Settings > Modules, so a
+    // module can tell it from its own cap.
+    case bifrostJobCapReached = "bifrost-job-cap-reached"
     case jobCancelled = "job-cancelled"
     case jobTimedOut = "job-timed-out"
     case jobFailed = "job-failed"
@@ -30,8 +33,9 @@ package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
 
     // The texts the user approved with the mockup on 2026-12-01, apart from not-available-yet,
     // which keeps the one approved in 1A, discuss-too-soon, approved on 2026-12-03 once the wait
-    // could double up to five minutes, no-sample-data, approved on 2026-12-07, and the two Slack
-    // ones, approved with the plan on 2026-12-09.
+    // could double up to five minutes, no-sample-data, approved on 2026-12-07, the two Slack
+    // ones, approved with the plan on 2026-12-09, and bifrost-job-cap-reached, approved on
+    // 2026-12-16.
     package var message: String {
         switch self {
         case .moduleOff: "This module has been turned off or removed."
@@ -42,6 +46,7 @@ package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
         case .storageFull: "This module's storage can't go over 1 MB."
         case .callFailed: "Bifrost couldn't finish this call, so try again later."
         case .jobCapReached: "This module has used all its module jobs for today."
+        case .bifrostJobCapReached: "Daily module job cap reached."
         case .jobCancelled: "This module job was cancelled before it finished."
         case .jobTimedOut: "This module job took longer than 2 minutes, so Bifrost stopped it."
         case .jobFailed: "This module job didn't give an answer."

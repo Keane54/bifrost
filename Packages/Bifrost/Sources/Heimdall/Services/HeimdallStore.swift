@@ -1,11 +1,31 @@
 import BifrostFoundation
 import Foundation
 
+// The jobs every module together started on day, a yyyy-MM-dd date. heimdall.json keeps it apart
+// from the records, so a Remove doesn't give a module's jobs back for the day.
+package struct JobsInAll: Codable, Sendable, Equatable {
+    package var day: String
+    package var count: Int
+
+    package init(day: String, count: Int) {
+        self.day = day
+        self.count = count
+    }
+
+    // The jobs started on that day, so the count starts again from nothing on a new day.
+    package func used(on today: String) -> Int {
+        day == today ? count : 0
+    }
+}
+
 // heimdall.json: Heimdall's record of each module by id, the sessions Discuss started (oldest
-// first) and the top-level fields a later app wrote, which a save writes back.
+// first), the cap on every module's jobs together that the user set (nil is the standard) with
+// the day's count of them, and the top-level fields a later app wrote, which a save writes back.
 private struct HeimdallFile: ModuleStoreFile {
     var records: [String: ModuleRecord] = [:]
     var discussSessions: [String] = []
+    var dailyCapInAll: Int?
+    var jobsInAll: JobsInAll?
     var unknown = UnknownFields()
     // Only set by the decode: the entries it dropped, for the log, and the version of a file a
     // later app wrote (a number above 1), which the store copies before the first save over it.
@@ -14,24 +34,29 @@ private struct HeimdallFile: ModuleStoreFile {
 
     init(
         records: [String: ModuleRecord] = [:], discussSessions: [String] = [],
+        dailyCapInAll: Int? = nil, jobsInAll: JobsInAll? = nil,
         unknown: UnknownFields = UnknownFields()
     ) {
         self.records = records
         self.discussSessions = discussSessions
+        self.dailyCapInAll = dailyCapInAll
+        self.jobsInAll = jobsInAll
         self.unknown = unknown
     }
 }
 
 extension HeimdallFile {
     private enum Key: String, CodingKey {
-        case version, modules, discussSessions
+        case version, modules, discussSessions, dailyCapInAll, jobsInAll
     }
 
     // A version other than 1 opens empty but keeps its unknown fields. In a version 1 file each
     // record and each session is read on its own, so one that doesn't decode, or a record under
     // an id Load wouldn't take, goes alone, and dropped names it as modules.<id> or
-    // discussSessions[<index>]. An unknown value with no JSON form throws NoJSONForm, so the
-    // store keeps a copy of the file.
+    // discussSessions[<index>]. The cap for all modules and its count are read the same way: a
+    // cap Settings wouldn't take or a count that isn't a day and a whole number from 0 goes, and
+    // reads as the standard or as no jobs yet. An unknown value with no JSON form throws
+    // NoJSONForm, so the store keeps a copy of the file.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Key.self)
         unknown = try UnknownFields(from: decoder, known: Key.self)
@@ -71,22 +96,49 @@ extension HeimdallFile {
                 dropped.append("discussSessions")
             }
         }
+        if Self.holdsValue(container, .dailyCapInAll) {
+            if let cap = try? container.decode(Int.self, forKey: .dailyCapInAll),
+                CallLimits.standard.dailyCapInAllRange.contains(cap)
+            {
+                dailyCapInAll = cap
+            } else {
+                dropped.append("dailyCapInAll")
+            }
+        }
+        if Self.holdsValue(container, .jobsInAll) {
+            if let counted = try? container.decode(JobsInAll.self, forKey: .jobsInAll),
+                counted.count >= 0
+            {
+                jobsInAll = counted
+            } else {
+                dropped.append("jobsInAll")
+            }
+        }
     }
 
+    // Every key goes out, with null for the standard cap and before the first job counts.
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: Key.self)
         try container.encode(1, forKey: .version)
         try container.encode(records, forKey: .modules)
         try container.encode(discussSessions, forKey: .discussSessions)
+        try container.encode(dailyCapInAll, forKey: .dailyCapInAll)
+        try container.encode(jobsInAll, forKey: .jobsInAll)
         try unknown.encode(to: encoder)
+    }
+
+    // True when the key is there with something other than null.
+    private static func holdsValue(_ container: KeyedDecodingContainer<Key>, _ key: Key) -> Bool {
+        container.contains(key) && (try? container.decodeNil(forKey: key)) == false
     }
 }
 
 // The store of <support>/Modules/heimdall.json, Heimdall's own state: what the user allowed each
-// module, its job settings and count, and the sessions Discuss started, which no module ever
-// sees in its session list. It follows the rules of dev-modules.json: the Modules folder is kept
-// at mode 0700, the file gets 0600 from the safe write, and the one save task of the file
-// (SaveQueue) writes the newest state off the main actor.
+// module, its job settings and count, the cap on every module's jobs together and the day's count
+// of them, and the sessions Discuss started, which no module ever sees in its session list. It
+// follows the rules of dev-modules.json: the Modules folder is kept at mode 0700, the file gets
+// 0600 from the safe write, and the one save task of the file (SaveQueue) writes the newest state
+// off the main actor.
 @MainActor
 package final class HeimdallStore {
     nonisolated private static let what = "the module records"
@@ -95,6 +147,10 @@ package final class HeimdallStore {
 
     package private(set) var records: [String: ModuleRecord]
     package private(set) var discussSessions: [String]
+    // The cap on every module's jobs together that the user set, or nil for the standard.
+    package private(set) var dailyCapInAll: Int?
+    // The jobs every module together started on the day it names, or nil before the first.
+    package private(set) var jobsInAll: JobsInAll?
     // The top-level fields of the file that this app doesn't know. Each save writes them back.
     private let unknown: UnknownFields
     // nil when the file or its folder couldn't be read or made private, so nothing is saved.
@@ -103,6 +159,8 @@ package final class HeimdallStore {
     private init(_ file: HeimdallFile, saver: FileSaver?) {
         records = file.records
         discussSessions = file.discussSessions
+        dailyCapInAll = file.dailyCapInAll
+        jobsInAll = file.jobsInAll
         unknown = file.unknown
         queue = saver.map(SaveQueue.init)
     }
@@ -156,9 +214,31 @@ package final class HeimdallStore {
         return save()
     }
 
+    // Sets the cap on every module's jobs together, nil being the standard, and saves it.
+    @discardableResult
+    package func setDailyCapInAll(_ cap: Int?) -> Task<Void, Never> {
+        dailyCapInAll = cap
+        return save()
+    }
+
+    // The jobs every module together started on the day, a yyyy-MM-dd date.
+    package func usedInAll(on day: String) -> Int {
+        jobsInAll?.used(on: day) ?? 0
+    }
+
+    // Counts a job that started on the day, at once, so the next start in the same turn sees it,
+    // and saves it. The first of a new day starts the count again.
+    @discardableResult
+    package func countJobInAll(on day: String) -> Task<Void, Never> {
+        jobsInAll = JobsInAll(day: day, count: usedInAll(on: day) + 1)
+        return save()
+    }
+
     private func save() -> Task<Void, Never> {
         queue?.save(
-            HeimdallFile(records: records, discussSessions: discussSessions, unknown: unknown))
+            HeimdallFile(
+                records: records, discussSessions: discussSessions, dailyCapInAll: dailyCapInAll,
+                jobsInAll: jobsInAll, unknown: unknown))
             ?? Task {}
     }
 

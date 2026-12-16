@@ -1,14 +1,15 @@
 // Settings > Modules (docs/behaviour/settings.md, "Settings > Modules"): the Slack group
-// (SlackGroup), then the installed modules (InstalledModulesSection), which both show whatever
-// the Developer mode setting is, then the Developer mode check box, and while it's on, Load from
-// folder… and the list of modules loaded from a folder, each with its tier, Open, Reload and
-// Remove. Each dev row has an arrow that opens it, with its Use sample data switch and, for a
-// module that asks for them, a switch for each permission and the model, daily cap and day's
-// count of its module jobs. Only a build with the module host has any of this, so a Bifrost Dev
-// build made without the host shows how to build it, a Release app whose bundled host is missing
-// says so, links that give no reason keep the later text, and the search doesn't look at the
-// section. The module system and Slack's account live in Heimdall, and the shell maps them to the
-// links below, so Settings knows nothing of either.
+// (SlackGroup), then the installed modules (InstalledModulesSection) and the daily cap on every
+// module's jobs together, which all show whatever the Developer mode setting is, then the
+// Developer mode check box, and while it's on, Load from folder… and the list of modules loaded
+// from a folder, each with its tier, Open, Reload and Remove. Each dev row has an arrow that
+// opens it, with its Use sample data switch and, for a module that asks for them, a switch for
+// each permission and the model, daily cap and day's count of its module jobs. Only a build with
+// the module host has any of this, so a Bifrost Dev build made without the host shows how to
+// build it, a Release app whose bundled host is missing says so, links that give no reason keep
+// the later text, and the search doesn't look at the section. The module system and Slack's
+// account live in Heimdall, and the shell maps them to the links below, so Settings knows nothing
+// of either.
 import BifrostFoundation
 import BifrostLook
 import BifrostSessions
@@ -131,6 +132,12 @@ package struct ModulesLinks {
     package var setModel: @MainActor (String, ModelChoice) -> Void
     // The module's daily cap, always within ModulesRows.dailyCaps.
     package var setDailyCap: @MainActor (String, Int) -> Void
+    // The daily cap on every module's jobs together, within ModulesRows.dailyCapsInAll, or nil
+    // for the standard.
+    package var setDailyCapInAll: @MainActor (Int?) -> Void
+    // How many jobs every module together has started today, and that cap. It reads observed
+    // values.
+    package var jobsInAll: @MainActor () -> (used: Int, cap: Int)
     // The installed modules, in the order they were installed. It reads observed values.
     package var installed: @MainActor () -> [InstalledModuleRow]
     // Asks for a folder and installs the module in it, once the user allows it in Heimdall's
@@ -168,6 +175,8 @@ package struct ModulesLinks {
         setPermission: @escaping @MainActor (String, String, Bool) -> Void = { _, _, _ in },
         setModel: @escaping @MainActor (String, ModelChoice) -> Void = { _, _ in },
         setDailyCap: @escaping @MainActor (String, Int) -> Void = { _, _ in },
+        setDailyCapInAll: @escaping @MainActor (Int?) -> Void = { _ in },
+        jobsInAll: @escaping @MainActor () -> (used: Int, cap: Int) = { (used: 0, cap: 0) },
         installed: @escaping @MainActor () -> [InstalledModuleRow] = { [] },
         installFromFolder: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
         installFromGitHub: @escaping @MainActor () async -> ModuleLoad = { .cancelled },
@@ -189,6 +198,8 @@ package struct ModulesLinks {
         self.setPermission = setPermission
         self.setModel = setModel
         self.setDailyCap = setDailyCap
+        self.setDailyCapInAll = setDailyCapInAll
+        self.jobsInAll = jobsInAll
         self.installed = installed
         self.installFromFolder = installFromFolder
         self.installFromGitHub = installFromGitHub
@@ -280,6 +291,15 @@ package struct ModulesSection: View {
         return ModulesRows.dailyCaps.contains(cap) ? cap : nil
     }
 
+    // The same for the cap on every module's jobs together, in ModulesRows.dailyCapsInAll.
+    package static func dailyCapInAll(_ text: String) -> Int? {
+        guard let cap = NumberRow.wholeNumber(text.trimmed()) else { return nil }
+        return ModulesRows.dailyCapsInAll.contains(cap) ? cap : nil
+    }
+
+    // How many jobs every module together has started today, and the cap on them.
+    package var jobsInAll: (used: Int, cap: Int) { links.jobsInAll() }
+
     // MARK: - The actions
 
     // Load from folder…: one load at a time, and only while Developer mode is on. A cancelled
@@ -357,6 +377,11 @@ package struct ModulesSection: View {
         links.setDailyCap(module, cap)
     }
 
+    package func setDailyCapInAll(text: String) {
+        guard let cap = Self.dailyCapInAll(text) else { return }
+        links.setDailyCapInAll(cap)
+    }
+
     package func setSampleData(_ module: String, _ on: Bool) {
         links.setSampleData(module, on)
     }
@@ -371,6 +396,7 @@ package struct ModulesSection: View {
         if available {
             SlackGroup(section: self, style: PanelStyle(model))
             InstalledModulesSection(section: self, style: PanelStyle(model))
+            JobsInAllRow(section: self, style: PanelStyle(model))
             CheckRow(
                 model: model, row: .modules(.developerMode),
                 label: ModulesRow.developerMode.rawValue, hint: ModulesRows.developerModeHint,
@@ -644,8 +670,8 @@ struct ModuleDetails<Top: View>: View {
                     .fixedSize()
                 }
                 DetailLine(label: ModulesRows.dailyCapLabel, style: style) {
-                    CapField(cap: jobs.cap, style: style) { text in
-                        section.setDailyCap(id, text: text)
+                    CapField(cap: jobs.cap, label: ModulesRows.dailyCapLabel, style: style) {
+                        section.setDailyCap(id, text: $0)
                     }
                 }
             }
@@ -785,11 +811,12 @@ struct PermissionSwitch: View {
     }
 }
 
-// The daily cap's field. Its text sets the cap when the edit ends, a text that isn't a whole
-// number from 1 to 500 changes nothing, and either way the field then shows the saved cap. Esc
-// puts the saved cap back too.
+// A daily cap's field. Its text sets the cap when the edit ends, a text that isn't a whole number
+// the cap takes, 1 to 500 for a module's and 1 to 1000 for all modules', changes nothing, and
+// either way the field then shows the saved cap. Esc puts the saved cap back too.
 private struct CapField: View {
     let cap: Int
+    let label: String
     let style: PanelStyle
     let save: @MainActor (String) -> Void
     // The text the user typed, or nil while the field shows the saved cap.
@@ -798,7 +825,7 @@ private struct CapField: View {
     var body: some View {
         let (draft, saved) = (draft, String(cap))
         SettingsTextField(
-            text: { draft.text ?? saved }, label: ModulesRows.dailyCapLabel, font: style.nsFont,
+            text: { draft.text ?? saved }, label: label, font: style.nsFont,
             onChange: { draft.text = $0 }, onEnd: commit,
             onEscape: { composing in
                 if composing { return false }
@@ -812,6 +839,48 @@ private struct CapField: View {
     private func commit(_ text: String) {
         if DraftRule.toSave(text, saved: String(cap)) != nil { save(text) }
         draft.text = nil
+    }
+}
+
+// The daily cap on every module's jobs together, in the look of a Settings row: its label in the
+// strong text colour with the cap's field at the right, and how many jobs every module has
+// started today under it. It shows with the whole section, as the search finds the section's
+// rows by the labels ModulesRow lists.
+private struct JobsInAllRow: View {
+    static let row = SettingsRowID(.modules, .wholeSection("jobsInAll"))
+
+    let section: ModulesSection
+    let style: PanelStyle
+
+    var body: some View {
+        if section.model.isShown(Self.row) {
+            let (section, inAll) = (section, section.jobsInAll)
+            let label = ModulesRows.dailyJobsInAllLabel
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: style.points(12)) {
+                    Text(label)
+                        .foregroundStyle(ThemeTokens.textStrong.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    CapField(cap: inAll.cap, label: label, style: style) { text in
+                        section.setDailyCapInAll(text: text)
+                    }
+                }
+                .padding(.horizontal, style.points(12))
+                .frame(minHeight: style.points(28))
+                Text(ModulesRows.jobsInAll(used: inAll.used, cap: inAll.cap))
+                    .foregroundStyle(style.dim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, style.points(12))
+                    .padding(.bottom, style.points(8))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(style.edge).frame(height: style.points(1))
+                    .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .contain)
+        }
     }
 }
 

@@ -1646,6 +1646,25 @@ struct ShellTests {
         }
     }
 
+    // The daily cap for all modules in Settings > Modules reaches Heimdall's core: it starts at
+    // the standard 200 with nothing used, a cap from the field reaches the core, and nil puts the
+    // standard back. Settings' cap fields take the same ranges as Heimdall.
+    @Test func theCapInAllReachesTheCore() async throws {
+        #expect(ModulesRows.dailyCaps == CallLimits.standard.dailyCapRange)
+        #expect(ModulesRows.dailyCapsInAll == CallLimits.standard.dailyCapInAllRange)
+        try await withShell(moduleHost: Self.noHost) { scope in
+            let core = try #require(scope.shell.modules.core)
+            let links = scope.shell.settingsLinks().modules
+            await core.waitForOpen()
+            #expect(links.jobsInAll() == (used: 0, cap: 200))
+            links.setDailyCapInAll(350)
+            #expect(core.jobsInAll() == (used: 0, cap: 350))
+            #expect(links.jobsInAll() == (used: 0, cap: 350))
+            links.setDailyCapInAll(nil)
+            #expect(links.jobsInAll().cap == 200)
+        }
+    }
+
     // A quit ends Heimdall's module jobs as it starts, before it waits for the last saves, so
     // nothing a module does meanwhile is left out of them: a job asked for once the quit has
     // begun is refused as cancelled rather than queued.

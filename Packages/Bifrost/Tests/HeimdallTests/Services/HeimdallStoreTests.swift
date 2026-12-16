@@ -175,4 +175,88 @@ struct HeimdallStoreTests {
         #expect(record.usedToday("2026-12-02") == 0)
         #expect(ModuleRecord().usedToday("2026-12-01") == 0)
     }
+
+    // The cap for all modules and the day's count of every module's jobs go out as null until
+    // they're set, sit beside the records, so forgetting a module leaves them, and come back as
+    // they were. nil puts the standard cap back.
+    @Test func theCapInAllAndItsCountRoundTrip() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let store = await openStore(support)
+        #expect(store.dailyCapInAll == nil && store.jobsInAll == nil)
+        await ended(store.update("ideas") { $0.jobsToday = 1 })
+        let file = HeimdallStore.file(in: support.url)
+        var object = try readObject(file)
+        #expect(object?["dailyCapInAll"] is NSNull)
+        #expect(object?["jobsInAll"] is NSNull)
+
+        store.setDailyCapInAll(1_000)
+        store.countJobInAll(on: "2026-12-01")
+        await ended(store.countJobInAll(on: "2026-12-01"))
+        object = try readObject(file)
+        #expect(object?["dailyCapInAll"] as? Int == 1_000)
+        let counted = object?["jobsInAll"] as? [String: Any]
+        #expect(counted?["day"] as? String == "2026-12-01")
+        #expect(counted?["count"] as? Int == 2)
+        await ended(store.forget("ideas"))
+        let reopened = await openStore(support)
+        #expect(reopened.records.isEmpty)
+        #expect(reopened.dailyCapInAll == 1_000)
+        #expect(reopened.jobsInAll == JobsInAll(day: "2026-12-01", count: 2))
+
+        await ended(reopened.setDailyCapInAll(nil))
+        #expect(try readObject(file)?["dailyCapInAll"] is NSNull)
+        let third = await openStore(support)
+        #expect(third.dailyCapInAll == nil)
+        #expect(third.usedInAll(on: "2026-12-01") == 2)
+    }
+
+    // The count is for the day it names, so the first job of a new day starts it again from one.
+    @Test func theCountInAllStartsAgainOnANewDay() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let store = await openStore(support)
+        #expect(store.usedInAll(on: "2026-12-01") == 0)
+        store.countJobInAll(on: "2026-12-01")
+        store.countJobInAll(on: "2026-12-01")
+        #expect(store.usedInAll(on: "2026-12-01") == 2)
+        #expect(store.usedInAll(on: "2026-12-02") == 0)
+        await ended(store.countJobInAll(on: "2026-12-02"))
+        #expect(store.jobsInAll == JobsInAll(day: "2026-12-02", count: 1))
+        #expect(store.usedInAll(on: "2026-12-01") == 0)
+        #expect(await openStore(support).usedInAll(on: "2026-12-02") == 1)
+    }
+
+    // A cap Settings wouldn't take, or a count that isn't a day with a whole number from 0, goes
+    // on its own and is logged, so the records stay and the file reads as the standard cap with
+    // no jobs counted. The ends of the range and a count of 0 are taken.
+    @Test func aBadCapOrCountInAllGoesAlone() async throws {
+        let bad = [
+            ("0", #"{"count":-1,"day":"2026-12-01"}"#), ("1001", #"{"count":3}"#),
+            (#""200""#, "5"), ("2.5", #"{"count":"3","day":"2026-12-01"}"#),
+        ]
+        for (cap, count) in bad {
+            let support = try TemporaryFolder()
+            defer { support.remove() }
+            let records = #""modules":{"good":{"jobsToday":2}},"version":1"#
+            let text = #"{"dailyCapInAll":\#(cap),"jobsInAll":\#(count),\#(records)}"#
+            let file = try writeStore(support, text)
+            let log = Recorder<StoreEvent>()
+            let store = await openStore(support, log: log)
+            #expect(store.dailyCapInAll == nil && store.jobsInAll == nil, "\(cap) \(count)")
+            #expect(store.records == ["good": ModuleRecord(jobsToday: 2)])
+            let path = file.path(percentEncoded: false)
+            #expect(log.values == [.defaulted(file: path, keys: ["dailyCapInAll", "jobsInAll"])])
+        }
+        for (cap, count) in [(1, 0), (1_000, 7)] {
+            let support = try TemporaryFolder()
+            defer { support.remove() }
+            let counted = #"{"count":\#(count),"day":"2026-12-01"}"#
+            try writeStore(
+                support, #"{"dailyCapInAll":\#(cap),"jobsInAll":\#(counted),"version":1}"#)
+            let store = await openStore(support)
+            #expect(store.dailyCapInAll == cap)
+            #expect(store.jobsInAll == JobsInAll(day: "2026-12-01", count: count))
+        }
+    }
 }

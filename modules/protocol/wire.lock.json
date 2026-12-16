@@ -232,8 +232,8 @@
       }
     },
     "jobs": {
-      "version": 1,
-      "sha256": "54495217449955d8fcce57026873b2ca0bcb1f8920284cf41a0243dc4ad1a53e",
+      "version": 2,
+      "sha256": "6c42e8c7003808720440bab4a62a7e9058a58adb2b30ec4d5b0b416cfc1455dd",
       "surface": {
         "calls": {
           "llm.job": {
@@ -282,6 +282,7 @@
         "formats": {},
         "refusals": [
           "job-cap-reached",
+          "bifrost-job-cap-reached",
           "job-cancelled",
           "job-timed-out",
           "job-failed",

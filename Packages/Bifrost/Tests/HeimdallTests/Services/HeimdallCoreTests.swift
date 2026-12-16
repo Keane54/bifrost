@@ -2336,4 +2336,131 @@ struct HeimdallCoreTests {
         await rig.core.waitForBrowser()
         #expect(linkLines(rig.lines) == lines + ["demo: opened a link to example.com."])
     }
+
+    // MARK: The cap for all modules
+
+    // Every module's jobs count against the cap for all modules, so once two modules have
+    // started the day's two, either one's next job is bifrost-job-cap-reached, while each is
+    // well under its own cap. The policy carries the cap and the count, and a higher cap lets
+    // the next job through.
+    @Test func theCapInAllCountsEveryModulesJobs() async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let demo = rig.module("demo", asks: [.jobs, .jobsAuto])
+        let other = rig.module("other", asks: [.jobs, .jobsAuto])
+        #expect(await rig.allow(demo))
+        #expect(await rig.allow(other))
+        #expect(rig.core.jobsInAll() == (used: 0, cap: 200))
+        rig.core.setDailyCapInAll(2)
+        let demoRouter = rig.core.router(for: demo, isOn: { true })
+        let otherRouter = rig.core.router(for: other, isOn: { true })
+        let job: [String: WireValue] = ["prompt": .string("Sum up")]
+        let hi = CallOutcome.value(.object(["text": .string("hi")]))
+        #expect(await rig.call(demoRouter, "llm.job", job) == hi)
+        #expect(await rig.call(otherRouter, "llm.job", job) == hi)
+        #expect(rig.core.jobsInAll() == (used: 2, cap: 2))
+        let policy = rig.core.policy(demo)
+        #expect(policy.usedToday == 1 && policy.cap == 50)
+        #expect(policy.usedTodayInAll == 2 && policy.capInAll == 2)
+        let refused = CallRefusal.bifrostJobCapReached.outcome
+        #expect(await rig.call(demoRouter, "llm.job", job) == refused)
+        #expect(await rig.call(otherRouter, "llm.job", job) == refused)
+        #expect(rig.core.record("demo").jobsToday == 1)
+        #expect(rig.core.record("other").jobsToday == 1)
+        rig.core.setDailyCapInAll(3)
+        #expect(await rig.call(otherRouter, "llm.job", job) == hi)
+        #expect(rig.core.jobsInAll() == (used: 3, cap: 3))
+    }
+
+    // A Remove takes the module's own count with its record but leaves the count for all
+    // modules, which the next launch reads back, so removing a module and allowing it again
+    // doesn't give its jobs back for the day.
+    @Test func removingAModuleKeepsTheCountInAll() async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let demo = rig.module("demo", asks: [.jobs, .jobsAuto])
+        #expect(await rig.allow(demo))
+        rig.core.setDailyCapInAll(1)
+        let job: [String: WireValue] = ["prompt": .string("Sum up")]
+        let router = rig.core.router(for: demo, isOn: { true })
+        let hi = CallOutcome.value(.object(["text": .string("hi")]))
+        #expect(await rig.call(router, "llm.job", job) == hi)
+        await rig.core.forget("demo")
+        #expect(rig.core.record("demo") == ModuleRecord())
+        #expect(rig.core.jobsInAll() == (used: 1, cap: 1))
+
+        #expect(await rig.allow(demo))
+        let again = rig.core.router(for: demo, isOn: { true })
+        #expect(rig.core.policy(demo).usedToday == 0)
+        #expect(await rig.call(again, "llm.job", job) == CallRefusal.bifrostJobCapReached.outcome)
+        await rig.core.waitForWrites()
+        let next = rig.anotherCore()
+        defer { next.stopAll() }
+        await next.waitForOpen()
+        #expect(next.jobsInAll() == (used: 1, cap: 1))
+    }
+
+    // A cap Settings wouldn't take changes nothing, the ends of the range are taken, and nil
+    // goes back to the standard 200. A cap set before heimdall.json opens holds once it has, and
+    // the cap reaches the file.
+    @Test func aCapOutsideTheRangeIsIgnored() async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        await rig.core.waitForOpen()
+        #expect(rig.core.jobsInAll().cap == 200)
+        for cap in [0, -1, 1_001, Int.max] {
+            rig.core.setDailyCapInAll(cap)
+            #expect(rig.core.jobsInAll().cap == 200, "\(cap)")
+        }
+        rig.core.setDailyCapInAll(1_000)
+        #expect(rig.core.jobsInAll().cap == 1_000)
+        rig.core.setDailyCapInAll(1)
+        rig.core.setDailyCapInAll(1_001)
+        #expect(rig.core.jobsInAll().cap == 1)
+        rig.core.setDailyCapInAll(nil)
+        #expect(rig.core.jobsInAll().cap == 200)
+        await rig.core.waitForWrites()
+
+        let next = rig.anotherCore()
+        defer { next.stopAll() }
+        // The store opens in a task, so it can't be open yet in this turn.
+        next.setDailyCapInAll(7)
+        next.setDailyCapInAll(0)
+        await next.waitForOpen()
+        #expect(next.jobsInAll().cap == 7)
+        await next.waitForWrites()
+        let file = HeimdallStore.file(in: CoreRig.support(of: rig.folder))
+        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+        #expect((object as? [String: Any])?["dailyCapInAll"] as? Int == 7)
+    }
+
+    // Yesterday's count doesn't hold today's jobs back: with yesterday at the cap, today's first
+    // job runs, and the count for all modules starts again from one under today's date.
+    @Test func yesterdaysCountInAllHoldsNothingBack() async throws {
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        await rig.core.waitForOpen()
+        let grants = #"{"allowed":["llm-jobs","llm-jobs-auto"],"removed":[]}"#
+        let demoRecord = #"{"grants":\#(grants),"jobDay":"2000-01-01","jobsToday":3}"#
+        let counted = #"{"count":3,"day":"2000-01-01"}"#
+        let text = #"{"dailyCapInAll":3,"jobsInAll":\#(counted),"modules":{"demo":\#(demoRecord)},"#
+            + #""version":1}"#
+        let file = HeimdallStore.file(in: CoreRig.support(of: rig.folder))
+        try Data(text.utf8).write(to: file)
+
+        let next = rig.anotherCore()
+        defer { next.stopAll() }
+        await next.waitForOpen()
+        #expect(next.jobsInAll() == (used: 0, cap: 3))
+        let demo = rig.module("demo", asks: [.jobs, .jobsAuto])
+        let router = next.router(for: demo, isOn: { true })
+        let answer = await rig.call(router, "llm.job", ["prompt": .string("Sum up")])
+        #expect(answer == .value(.object(["text": .string("hi")])))
+        #expect(next.jobsInAll() == (used: 1, cap: 3))
+        await next.waitForWrites()
+        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+        let inAll = (object as? [String: Any])?["jobsInAll"] as? [String: Any]
+        #expect(inAll?["day"] as? String == JobsService.today())
+        #expect(inAll?["count"] as? Int == 1)
+    }
 }

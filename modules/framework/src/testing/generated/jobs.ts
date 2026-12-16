@@ -20,6 +20,7 @@ export const jobsCallPermissions = Object.freeze({
 // The texts jobs.json's own refusals give (CallRefusal.message).
 export const jobsRefusalTexts = Object.freeze({
   'job-cap-reached': 'This module has used all its module jobs for today.',
+  'bifrost-job-cap-reached': 'Daily module job cap reached.',
   'job-cancelled': 'This module job was cancelled before it finished.',
   'job-timed-out': 'This module job took longer than 2 minutes, so Bifrost stopped it.',
   'job-failed': 'This module job didn\'t give an answer.',

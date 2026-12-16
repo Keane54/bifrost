@@ -49,6 +49,10 @@ private final class FakeModules {
     var switched: [Switched] = []
     var models: [Change<ModelChoice>] = []
     var caps: [Change<Int>] = []
+    // How many jobs every module has started today and the cap on them, and each cap for all
+    // modules the section set.
+    var jobsInAll = (used: 0, cap: 200)
+    var capsInAll: [Int?] = []
     var installed: [InstalledModuleRow] = []
     // How the next Install from folder… and Install from GitHub… end.
     var folderAnswer = ModuleLoad.loaded
@@ -82,6 +86,7 @@ private final class FakeModules {
             setPermission: { self.switched.append(Switched(module: $0, permission: $1, on: $2)) },
             setModel: { self.models.append(Change(module: $0, value: $1)) },
             setDailyCap: { self.caps.append(Change(module: $0, value: $1)) },
+            setDailyCapInAll: { self.capsInAll.append($0) }, jobsInAll: { self.jobsInAll },
             installed: { self.installed },
             installFromFolder: {
                 self.folderInstalls += 1
@@ -687,6 +692,59 @@ struct ModulesSectionTests {
         await shown.wait { shown.shows("4 of 80 today") }
         #expect(!shown.shows("3 of 50 today"))
         await shown.wait { shown.field(ModulesRows.dailyCapLabel)?.stringValue == "80" }
+    }
+
+    // The daily cap for all modules shows under the installed modules whether Developer mode is
+    // on or off, with how many jobs every module has started today under it, and follows the
+    // module system as both change. Its field sets a whole number from 1 to 1000 when its edit
+    // ends, ignores anything else or the cap it already has, then shows the saved cap again. It
+    // shows with the whole section, so a search for a row's label leaves it out, and it adds no
+    // row to the search.
+    @Test func theSettingsRowShowsUsedOfCap() async throws {
+        #expect(ModulesRows.jobsInAll(used: 3, cap: 200) == "3 of 200 used today")
+        #expect(ModulesRows.dailyCapsInAll == 1...1000)
+        #expect(ModulesSection.dailyCapInAll(" 12 ") == 12)
+        #expect(ModulesSection.dailyCapInAll("1000") == 1000)
+        for text in ["0", "1001", "-1", "2.5", "ten", ""] {
+            #expect(ModulesSection.dailyCapInAll(text) == nil, "\(text)")
+        }
+
+        let p = try await SettingsParts()
+        let fake = FakeModules()
+        fake.jobsInAll = (used: 3, cap: 200)
+        p.model.links = SettingsLinks(modules: fake.links)
+        p.model.showTab(.modules)
+        let section = ModulesSection(model: p.model)
+        #expect(section.jobsInAll == (used: 3, cap: 200))
+        let shown = ShownModules(p.model)
+        defer { shown.close() }
+        await shown.wait { shown.shows("3 of 200 used today") }
+        #expect(shown.shows(ModulesRows.dailyJobsInAllLabel))
+        let field = try #require(shown.field(ModulesRows.dailyJobsInAllLabel))
+        #expect(field.stringValue == "200")
+        for text in ["0", "1001", "-3", "2.5", "ten", "", "200"] {
+            shown.type(text, into: field)
+        }
+        #expect(fake.capsInAll.isEmpty)
+        await shown.wait { field.stringValue == "200" }
+        for text in ["300", " 7 ", "1", "1000"] {
+            shown.type(text, into: field)
+        }
+        #expect(fake.capsInAll == [300, 7, 1, 1000])
+        fake.jobsInAll = (used: 4, cap: 300)
+        await shown.wait { shown.shows("4 of 300 used today") }
+        await shown.wait { field.stringValue == "300" }
+        #expect(!shown.shows("3 of 200 used today"))
+
+        try await p.store.edit { $0.developerMode = true }
+        await shown.wait { shown.shows(ModulesRows.loadButton) }
+        #expect(shown.shows("4 of 300 used today"))
+        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
+        p.model.query = "developer"
+        await shown.wait { !shown.shows(ModulesRows.dailyJobsInAllLabel) }
+        #expect(!shown.shows("4 of 300 used today"))
+        p.model.query = "modules"
+        await shown.wait { shown.shows("4 of 300 used today") }
     }
 
     // A build with no host it can run shows why in place of the later text: a Bifrost Dev build

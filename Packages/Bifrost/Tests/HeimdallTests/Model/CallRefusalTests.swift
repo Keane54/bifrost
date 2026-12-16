@@ -26,6 +26,7 @@ struct CallRefusalTests {
                 .jobCapReached, "job-cap-reached",
                 "This module has used all its module jobs for today."
             ),
+            (.bifrostJobCapReached, "bifrost-job-cap-reached", "Daily module job cap reached."),
             (.jobCancelled, "job-cancelled", "This module job was cancelled before it finished."),
             (
                 .jobTimedOut, "job-timed-out",
