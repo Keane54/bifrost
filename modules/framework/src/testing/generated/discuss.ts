@@ -52,7 +52,7 @@ export function checkDiscussSample(
 
 // A DiscussCard as Bifrost reads it from where it's given (DiscussCard(wire:)): exactly its keys,
 // each of its shape.
-function readDiscussCard(value: unknown): DiscussCard | undefined {
+export function readDiscussCard(value: unknown): DiscussCard | undefined {
   const fields = exactFields(value, ['label', 'text'])
   if (fields === undefined) return undefined
   const label = text(fields.label, 1, 40, [])

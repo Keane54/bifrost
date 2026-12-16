@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { limits, refusalCodes } from '../src/client/calls.ts'
-import { maxMarksPerCharacter } from '../src/testing/call-args.ts'
+import { discussCards, maxMarksPerCharacter } from '../src/testing/call-args.ts'
+import { parseDiscussCall } from '../src/testing/generated/discuss.ts'
 import { linkUnits, webLink } from '../src/testing/check-batch.ts'
 import { hostLimits, prelude } from '../src/testing/host.ts'
 import { BatchChecker, replay, runModule, sampleAnswers } from '../src/testing/index.ts'
@@ -559,6 +560,39 @@ test('aCallBifrostWouldTurnDownIsTurnedDown', async () => {
   for (const [name, args, code] of turnedDown) {
     const what = `${name} ${JSON.stringify(args)}`
     await assert.rejects(async () => answer(name, args), refusal(code), what)
+  }
+})
+
+// The batch checker takes a DiscussButton's cards with discuss.json's own card check, so it takes
+// exactly the cards a request takes and reads them the same.
+test('aButtonsCardsTakeWhatARequestTakes', () => {
+  const card = (label: unknown, text: unknown) => ({ label, text })
+  const values: unknown[] = [
+    undefined,
+    null,
+    'cards',
+    {},
+    [],
+    [card('Notes', 'One\n\ttwo')],
+    Array.from({ length: limits.discussCards }, () => card('a', 'b')),
+    Array.from({ length: limits.discussCards + 1 }, () => card('a', 'b')),
+    [card('Notes', '')],
+    [card('', 'Plan')],
+    [card('a\tb', 'Plan')],
+    [card('a'.repeat(limits.discussLabel), 'Plan')],
+    [card('a'.repeat(limits.discussLabel + 1), 'Plan')],
+    [card('Notes', 'b'.repeat(limits.discussText + 1))],
+    [card('Notes', 'Plan\u{200B}')],
+    [{ label: 'Notes', text: 'Plan', extra: 1 }],
+    [{ label: 'Notes' }],
+    ['Notes'],
+  ]
+  for (const value of values) {
+    const args: { [key: string]: Json } = { title: 'Plan' }
+    if (value !== undefined) args.cards = value as Json
+    const call = parseDiscussCall('discuss.request', args)
+    const want = typeof call === 'string' ? null : call.cards
+    assert.deepEqual(discussCards(value), want, JSON.stringify(value) ?? 'left out')
   }
 })
 

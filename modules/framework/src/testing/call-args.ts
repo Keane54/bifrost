@@ -7,7 +7,7 @@ import type { DiscussCard, Json } from '../client/calls.ts'
 import { isHidden } from '../text.ts'
 import { parseBifrostDataCall } from './generated/bifrost-data.ts'
 import type { BifrostDataParsedCall } from './generated/bifrost-data.ts'
-import { parseDiscussCall } from './generated/discuss.ts'
+import { parseDiscussCall, readDiscussCard } from './generated/discuss.ts'
 import type { DiscussParsedCall } from './generated/discuss.ts'
 import { parseJobsCall } from './generated/jobs.ts'
 import type { JobsParsedCall } from './generated/jobs.ts'
@@ -94,16 +94,21 @@ export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call'
   }
 }
 
-// A Discuss request's cards, as discuss.json's generated check takes them in the call
-// (DiscussRequest.cards): none when they're left out, and otherwise up to discussCards cards that
-// each hold exactly a label on one line and a text where LF and tab can go, neither empty and each
-// within its cap. Anything else, null included, is null. They're read through the call's own parse
-// with a title it always takes, so a DiscussButton's cards can't drift from a call's.
+// A Discuss request's cards, as the call takes them (DiscussRequest.cards): none when they're left
+// out, and otherwise up to discussCards cards, each read by discuss.json's generated card check
+// as Swift's DiscussCard(wire:limits:) reads it, so each holds exactly a label on one line and a
+// text where LF and tab can go, neither empty and each within its cap. Anything else, null
+// included, is null, so a DiscussButton's cards can't drift from a call's.
 export function discussCards(value: unknown): DiscussCard[] | null {
-  const args: { [key: string]: Json } = { title: 'Discuss' }
-  if (value !== undefined) args.cards = value as Json
-  const call = parseDiscussCall('discuss.request', args)
-  return typeof call === 'string' ? null : call.cards
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > limits.discussCards) return null
+  const cards: DiscussCard[] = []
+  for (const item of value) {
+    const card = readDiscussCard(item)
+    if (card === undefined) return null
+    cards.push(card)
+  }
+  return cards
 }
 
 // The most combining marks (Mn and Me) one character can carry in a text a module gives Bifrost to

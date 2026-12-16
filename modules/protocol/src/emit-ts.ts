@@ -628,10 +628,15 @@ class TestingTS {
     const cut = type.fields.some(field => hasKeptText(field.form))
       ? ', with text cleaned and cut'
       : ''
+    // A type a call's args name has its reader exported, so something else a module sends, such
+    // as a block's prop, can take exactly what the call takes, as Swift does through the type's
+    // init.
+    const exported = this.model.calls.some(call =>
+      call.args.some(arg => typesIn(arg.form).includes(name)))
     const lines = [
       ...comment([`${aOrAn(name)} as Bifrost reads it from where it's given ` +
         `(${type.swift}(wire:)): exactly its keys, each of its shape${cut}.`], ''),
-      `function read${name}(value: unknown): ${name} | undefined {`,
+      `${exported ? 'export ' : ''}function read${name}(value: unknown): ${name} | undefined {`,
       ...fit(`const fields = exactFields(value, ${keys})`, '  ', 'ts'),
       '  if (fields === undefined) return undefined',
     ]

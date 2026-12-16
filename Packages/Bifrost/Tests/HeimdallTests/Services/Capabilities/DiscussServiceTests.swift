@@ -141,6 +141,64 @@ struct DiscussServiceTests {
         #expect(DiscussRequest.parse(title: nil, cards: nil, limits: .standard) == nil)
     }
 
+    // A press reads its title with the call's own check too, so a title the call refuses, empty,
+    // over discussTitle, on two lines or not a string, never reaches the desk from a button, and
+    // one the call takes does.
+    @Test func aPressesTitleUsesTheCallsCheck() {
+        let cap = CallLimits.standard.discussTitle
+        let titles: [WireValue] = [
+            .string("Look"), .string(String(repeating: "a", count: cap)),
+            .string(String(repeating: "a", count: cap + 1)), .string(""), .string("One\ntwo"),
+            .string("a\u{200B}b"), .null, .number(1),
+        ]
+        var taken: [String] = []
+        for title in titles {
+            let args = WireValue.object(["title": title])
+            var fromCall: String?
+            if case .success(.discuss(let read, _)) = DiscussCall.parse(
+                .discuss, args: args, limits: .standard)
+            {
+                fromCall = read
+            }
+            let pressed = DiscussRequest.parse(title: title, cards: nil, limits: .standard)
+            #expect(pressed?.title == fromCall, "\(title)")
+            if let fromCall { taken.append(fromCall) }
+        }
+        #expect(taken == ["Look", String(repeating: "a", count: cap)])
+    }
+
+    // A Remove takes the module's request off the desk in the same turn it starts, before
+    // anything it waits for, as the core drops every desk item of a module it forgets.
+    @Test func aRemoveDropsTheRequestAtOnce() async throws {
+        let folder = try TemporaryFolder()
+        defer { folder.remove() }
+        let core = HeimdallCore(
+            supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
+            jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
+            links: LinkCalls().links, clock: ManualClock(), log: { _ in })
+        defer { core.stopAll() }
+        let module = ideasEntry()
+        core.listed = { $0 == module.id ? module : nil }
+        let approval = Task { await core.approve(module, kind: .load) }
+        #expect(await waitUntil { core.desk.current != nil })
+        core.desk.answer(true, item: try #require(core.desk.current?.id))
+        #expect(await ended(approval))
+
+        let router = core.router(for: module, isOn: { true })
+        let asked = await router.answer(
+            name: "discuss.request", args: .object(["title": .string("Look")]))
+        #expect(asked == .value(.null))
+        guard case .discuss? = core.desk.current?.kind else {
+            Issue.record("no request on the desk")
+            return
+        }
+
+        let forgetting = core.startForget("ideas")
+        #expect(core.desk.current == nil)
+        await ended(forgetting)
+        #expect(core.desk.current == nil)
+    }
+
     // Turning discuss off in Settings takes the module's request off the desk, as the core drops
     // that permission's desk items before each service hears, and a press of the module's
     // DiscussButton after it shows nothing, as the service reads the grant again.
