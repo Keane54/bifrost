@@ -506,16 +506,19 @@ args.</p>
   <div class="card go"><h3>One spec for each capability</h3><p>Each capability, from storage to Slack, is written
   down once as a <a class="g" href="#g-spec">capability spec</a> in <code>modules/protocol</code>: its calls with
   their args, caps and answers, its permissions and refusal codes, and examples of each call.
-  <code>node modules/protocol/generate.ts</code> writes Heimdall's parse and answer types in Swift and the
-  framework's calls, types and harness checks in TypeScript from it, and every example runs on both sides, so an
-  author's tests answer a call as Bifrost does. A lock refuses any spec change that would break a module that's
-  already installed.</p></div>
+  <code>node modules/protocol/generate.ts</code> writes Heimdall's side in Swift from the specs, from each call's
+  parse and answer types to the caps, the refusal codes and the permissions, and the framework's calls, types and
+  harness checks in TypeScript. Every example runs on both sides, so an author's tests answer a call as Bifrost
+  does, and a lock refuses any spec change that would break a module that's already installed.</p></div>
   <div class="card win"><h3>A service for each</h3><p>Each capability's work sits in a
   <a class="g" href="#g-service">service</a> of its own, from <code>StorageService</code> to
-  <code>SlackService</code>, so the core keeps only the grants, the records and the desk. A service is handed the
-  module a call came from and reads its grants in the same step as it acts, and the core tells every service when
-  a run ends, a permission goes off, a module's removed and Bifrost quits. A run in sample mode gets samples in
-  their place, so nothing it calls can reach a real one.</p></div>
+  <code>SlackService</code>, while the core keeps the grants, the records and the desk. The router knows no call
+  by name: it asks the run's <a class="g" href="#g-policy">call policy</a> whether the module's on and whether you
+  allowed the call's permission and chose its target, such as a Slack channel, and the generated code hands the
+  call to its capability's service. A service is handed the module a call came from and reads its grants in the
+  same step as it acts, and the core tells every service when a run ends, a permission goes off, a module's
+  removed and Bifrost quits. A run in sample mode gets a policy and samples of its own, so nothing it calls can
+  reach a real service.</p></div>
 </div>
 
 <h3 style="margin-top:22px">Signals</h3>
@@ -748,12 +751,13 @@ authors.</p>
   <tr><td>The runtime</td><td><code>Heimdall/Services/ModuleRuntime.swift</code>, <code>Watchdog.swift</code>,
   <code>ScreenRelay.swift</code>, <code>CallRouter.swift</code>, <code>ModuleCode.swift</code></td></tr>
   <tr><td>Calls, grants and storage</td><td><code>Heimdall/Services/HeimdallRouter.swift</code>,
-  <code>HeimdallCore.swift</code>, <code>ModuleStorage.swift</code>, <code>HeimdallStore.swift</code> and
-  <code>Heimdall/Model/ModuleCall.swift</code>, <code>CallRefusal.swift</code>, <code>CallLimits.swift</code>,
-  <code>Permissions.swift</code>, <code>ModuleGrants.swift</code></td></tr>
+  <code>CallPolicy.swift</code>, <code>HeimdallCore.swift</code>, <code>ModuleStorage.swift</code>,
+  <code>HeimdallStore.swift</code> and <code>Heimdall/Model/CallRequests.swift</code>, <code>Permissions.swift</code>,
+  <code>ModuleGrants.swift</code></td></tr>
   <tr><td>Capability specs and services</td><td><code>modules/protocol</code> (the specs, <code>core.json</code>,
   <code>wire.lock.json</code> and the generator), <code>Heimdall/Model/Capabilities</code> (the generated Swift,
-  with <code>CapabilitySeam.swift</code> and <code>CapabilityFit.swift</code> by hand),
+  <code>ModuleCall</code>, <code>CallLimits</code>, <code>CallRefusal</code> and <code>ModulePermission</code>
+  among it, with <code>CapabilitySeam.swift</code> and <code>CapabilityFit.swift</code> by hand),
   <code>Heimdall/Model/CallArgs.swift</code>, <code>Heimdall/Services/Capabilities</code> (each service and its
   samples) and the framework's <code>src/client/generated</code> and <code>src/testing/generated</code></td></tr>
   <tr><td>Module jobs</td><td><code>Heimdall/Services/ModuleJobs.swift</code>, <code>JobRun.swift</code> and
@@ -790,7 +794,8 @@ authors.</p>
   <code>GitHubWeb.swift</code>, <code>GitHubCLI.swift</code> and <code>Heimdall/Model/GitHubRepo.swift</code>,
   <code>Release.swift</code>, <code>ReleaseRefusal.swift</code></td></tr>
   <tr><td>The author's tools</td><td><code>BifrostFoundation/Services/FolderWatcher.swift</code>,
-  <code>Heimdall/Model/SampleData.swift</code>, <code>Heimdall/Services/SampleServices.swift</code></td></tr>
+  <code>Heimdall/Model/SampleData.swift</code>,
+  <code>Heimdall/Services/Capabilities/CapabilitySamples.swift</code></td></tr>
   <tr><td>The wiring</td><td><code>BifrostApp/UI/Shell.swift</code>,
   <code>BifrostApp/UI/ShellHeimdall.swift</code>, <code>BifrostApp/Services/ModuleHostPath.swift</code>,
   <code>BifrostSettings/UI/ModulesSection.swift</code>, <code>InstalledModulesSection.swift</code>,
@@ -831,6 +836,9 @@ authors.</p>
   <dt id="g-block">Building block</dt><dd>One of the kinds of node Bifrost can draw for a module, such as
   <code>Card</code>, <code>Button</code> or <code>TextField</code>, each with its own props and its own
   view.</dd>
+  <dt id="g-policy">Call policy</dt><dd><code>CallPolicy</code>, what a run's router asks as each call comes in:
+  whether the module's on, whether you allowed a permission and chose a target, and which of Bifrost's secrets to
+  mask in the answer. The core makes one for each real run and the hub one for a sample run.</dd>
   <dt id="g-service">Capability service</dt><dd>The Swift object that does one capability's work for every
   module, such as <code>SlackService</code>, behind the protocol generated from its spec.
   <code>HeimdallCore</code> makes one of each.</dd>

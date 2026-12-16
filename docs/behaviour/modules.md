@@ -865,10 +865,9 @@ and `modules/protocol/wire.lock.json` keeps a fingerprint of everything about it
 notice. The generator refuses a change that would break a module, such as a call, an arg or a code
 that goes or a cap that gets smaller, at any version, and any other change a module could notice
 needs the version to go up by one. `scripts/check.sh` runs it with `--check`, which also fails when
-a generated file is stale. Every example in a spec runs through Heimdall's router over the sample
-services (`CapabilityExamplesTests`) and through the framework's harness
-(`capability-examples.test.ts`), so both give the same answer, or the same refusal, for the same
-call.
+a generated file is stale. Every example in a spec runs through Heimdall's router as a sample run
+(`CapabilityExamplesTests`) and through the framework's harness (`capability-examples.test.ts`),
+so both give the same answer, or the same refusal, for the same call.
 
 Each capability has a service of its own in `Services/Capabilities` that does its work:
 `StorageService`, `NotifyService`, `BifrostDataService`, `JobsService`, `DiscussService`,
@@ -880,17 +879,16 @@ every service, in `core.json`'s order, when a module's run ends, when one of its
 off (Slack disconnecting or signing Bifrost out counts for each module that held `slack-read`), when
 it's removed and when Bifrost quits. That's how a run's end cancels the module's jobs and hands the
 Slack reader its stop, how a Remove closes and deletes its storage, and how a quit ends every job
-and waits for each storage to write its newest values. A run in sample mode gets samples in place
-of the services, so nothing it calls can reach a real one.
+and waits for each storage to write its newest values.
 
 The router knows no call by name. It asks the run's `CallPolicy`, which the core makes for a real
 run and the hub for a sample run, whether the module's on, whether you allowed the permission a
 call needs and chose the target it reads, such as a Slack channel, and which of Bifrost's secrets
 to mask in the answer. The generated `ModuleCall` reads the call and hands it to its capability's
 service in a `CapabilityServices`, which holds the core's services for a real run and samples for
-a sample run, so a sample run's set has nothing real to reach. `CallLimits`, `CallRefusal`'s codes
-and messages, `ModulePermission`'s ids, tiers and titles and the keys sample-data.json takes are
-generated from the specs too.
+a sample run, so nothing a sample run calls can reach a real service. `CallLimits`,
+`CallRefusal`'s codes and messages, `ModulePermission`'s ids, tiers and titles and the keys
+sample-data.json takes are generated from the specs too.
 
 ### Storage
 
@@ -1246,8 +1244,8 @@ no offer, as the module opens it empty.
 
 A dev module isn't listed while Developer mode is off, so Slack disconnecting or signing Bifrost
 out then offers it nothing, and no offer comes once Developer mode is back on. Its data stays until
-it loses Slack again with Developer mode on, or you remove it. Turning Developer mode off also takes
-a dev module's offer away and keeps its data.
+it loses `slack-read` or Slack again with Developer mode on, or you remove it. Turning Developer
+mode off also takes a dev module's offer away and keeps its data.
 
 ### Sample data
 

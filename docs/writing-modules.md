@@ -724,10 +724,11 @@ you point at that way still counts.
 ## Working on the framework itself
 
 The framework and the scaffold live in `modules/` in the Bifrost repo, a pnpm workspace with the
-framework (`framework`), the scaffold (`create-module`) and the host check's test modules
-(`host-check`), which use the framework as an author's module does. `pnpm --dir modules test`
-builds, type-checks and tests all of it, and `scripts/check.sh` runs that too. Both packages go to
-npm from Bifrost's Release workflow, as [`release.md`](release.md) explains.
+framework (`framework`), the scaffold (`create-module`), the host check's test modules
+(`host-check`), which use the framework as an author's module does, and the capability specs
+(`protocol`). `pnpm --dir modules test` builds, type-checks and tests all of it, and
+`scripts/check.sh` runs that too. The framework and the scaffold go to npm from Bifrost's Release
+workflow, as [`release.md`](release.md) explains.
 
 The calls themselves are described in `modules/protocol`, one JSON spec for each capability, and
 the files in the framework's `src/client/generated` and `src/testing/generated` are written from

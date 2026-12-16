@@ -53,8 +53,8 @@ private func isGone(_ pid: pid_t) -> Bool {
 // child nothing killed is still there when the wait ends.
 private let childGoes = Duration.seconds(30)
 
-// True when the Mac has perl, which the test of a program that leaves its group needs, as sh
-// can't move itself into another group, so that test skips on a Mac without it.
+// The test of a program that leaves its group needs perl, as sh can't move itself into another
+// group, so it skips on a Mac without it.
 private let hasPerl = FileManager.default.isExecutableFile(atPath: "/usr/bin/perl")
 
 // A runner that only has run(_:), as the tests' fakes do, so it gets run(_:started:)'s default.
@@ -744,8 +744,8 @@ struct ProcessRunnerTests {
         #expect(pids.values.isEmpty)
     }
 
-    // A cancel can reach the run after it has begun but before the spawn, as the task's cancel
-    // handler stops it whenever the cancel comes. The run then starts no program, so started
+    // The task's cancel handler calls stop whenever the cancel comes, so a cancel can reach the
+    // run after it has begun but before the spawn. The run then starts no program and started
     // hears nothing.
     @Test func startedHearsNothingForACancelBeforeTheSpawn() async throws {
         let temp = try TemporaryFolder()

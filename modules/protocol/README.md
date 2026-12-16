@@ -48,12 +48,12 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 
 | File | What's in it |
 | --- | --- |
-| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and the readers of the answers its calls take under `calls` in sample-data.json. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and a reader for each sample answer with a `shape`, which sample-data.json keeps under `calls`. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; and `CapabilityServices`, which holds a service for every capability |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from |
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
-| `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and the checks of the answers its calls take under `calls` in sample-data.json, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
+| `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
 | `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, and the keys sample-data.json takes |
 | `modules/protocol/wire.lock.json` | The versions and fingerprints |
 | `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows. The rest of the doc is its own and comes back exactly as it was |
@@ -164,11 +164,12 @@ example can be written as `{"$repeat": "k", "times": 65}`. Every call needs at l
 that answers and one that's refused, so `links`, which has no calls, has no examples either. An
 example can name a call that doesn't exist only to show it's `unknown-call`.
 
-`CapabilityExamplesTests` replays every example through a real `HeimdallRouter` over the sample
-services, and the framework's `capability-examples.test.ts` replays them through `runModule` and
-`sampleAnswers`, each on fresh state. Both check that every call has an answer and a refusal, and
-the framework's test that it ran as many examples as the Swift lists, so the same call gives the
-same answer, or the same refusal in the same order of checks, in Bifrost and in an author's tests.
+`CapabilityExamplesTests` replays every example through a real `HeimdallRouter` made as a sample
+run's is, with `CallPolicy.sample` and `CapabilityServices.samples`, and the framework's
+`capability-examples.test.ts` replays them through `runModule` and `sampleAnswers`, each on fresh
+state. Both check that every call has an answer and a refusal, and the framework's test that it ran
+as many examples as the Swift lists, so the same call gives the same answer, or the same refusal in
+the same order of checks, in Bifrost and in an author's tests.
 
 ## Versions and the lock
 
