@@ -1,0 +1,58 @@
+{
+  "capabilities": ["storage", "notes", "slack"],
+  "refusalOrder": [
+    "module-off",
+    "not-allowed",
+    "unknown-call",
+    "bad-input",
+    "too-fast",
+    "storage-full",
+    "call-failed",
+    "not-available-yet",
+    "no-sample-data",
+    "slack-not-connected",
+    "channel-not-chosen"
+  ],
+  "refusals": {
+    "module-off": {
+      "approved": "2026-12-01",
+      "message": "This module has been turned off or removed."
+    },
+    "not-allowed": {
+      "approved": "2026-12-01",
+      "message": "This module doesn't have the permission this call needs."
+    },
+    "unknown-call": {
+      "approved": "2026-12-01",
+      "message": "Bifrost doesn't know this call."
+    },
+    "bad-input": {
+      "approved": "2026-12-01",
+      "message": "This call's args aren't in the shape it needs."
+    },
+    "too-fast": {
+      "approved": "2026-12-01",
+      "message": "This module is making calls too quickly, so wait a moment and try again."
+    },
+    "call-failed": {
+      "approved": "2026-12-01",
+      "message": "Bifrost couldn't finish this call, so try again later."
+    },
+    "not-available-yet": {
+      "approved": "2026-11-30",
+      "message": "This call isn't available in this version of Bifrost."
+    },
+    "no-sample-data": {
+      "approved": "2026-12-07",
+      "message": "sample-data.json has no answer for this call."
+    }
+  },
+  "hostRefusals": ["too-many-calls", "call-too-large", "bad-call", "bad-answer"],
+  "limits": {
+    "callBurst": { "value": 100 },
+    "callsPerSecond": { "value": 100 }
+  },
+  "buckets": {
+    "calls": { "burst": "callBurst", "perSecond": "callsPerSecond" }
+  }
+}

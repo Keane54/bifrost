@@ -1,0 +1,1132 @@
+// Reads core.json and the capability specs it lists, and checks every key by hand over unknown,
+// as a JSON Schema validator would be a library and still couldn't say what a reference means.
+// Every problem is collected with its file and its path before loadSpecs throws, so one run shows
+// them all.
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { parsePattern } from './pattern.ts'
+import { primitives } from './spec.ts'
+import type { Core, Spec, Specs } from './spec.ts'
+
+export interface Problem {
+  file: string
+  path: string
+  message: string
+}
+
+export class SpecError extends Error {
+  readonly problems: Problem[]
+
+  constructor(problems: Problem[]) {
+    super(problems.map(problemLine).join('\n'))
+    this.name = 'SpecError'
+    this.problems = problems
+  }
+}
+
+export function problemLine({ file, path, message }: Problem): string {
+  return path === '' ? `${file}: ${message}` : `${file}: ${path}: ${message}`
+}
+
+type Path = readonly (string | number)[]
+type Obj = Record<string, unknown>
+
+const isObject = (value: unknown): value is Obj =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+const has = (object: Obj, key: string) => Object.hasOwn(object, key)
+const shown = (value: unknown) => (typeof value === 'string' ? `"${value}"` : 'this')
+const isPrimitive = (name: string) => (primitives as readonly string[]).includes(name)
+
+// A key path as JavaScript would write it, with anything outside printable ASCII escaped, so a
+// look-alike name shows what it holds.
+function pathText(path: Path): string {
+  let text = ''
+  for (const part of path) {
+    if (typeof part === 'number') text += `[${part}]`
+    else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(part)) text += text === '' ? part : `.${part}`
+    else text += `[${quoted(part)}]`
+  }
+  return text
+}
+
+function quoted(text: string): string {
+  return JSON.stringify(text).replace(
+    /[^\x20-\x7e]/g,
+    char => `\\u${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`,
+  )
+}
+
+const names = {
+  // Spec files, permissions and refusal codes.
+  kebab: /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/,
+  // Formats, limits, buckets, args, fields, samples, examples and fit functions.
+  lower: /^[a-z][A-Za-z0-9]*$/,
+  // Types, enums and Swift type names.
+  upper: /^[A-Z][A-Za-z0-9]*$/,
+  // A call's wire name, such as storage.get.
+  call: /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*$/,
+  enumValue: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
+}
+
+// The host refuses a call name over 64 characters before Heimdall sees it.
+const callNameMost = 64
+const repeatMost = 100_000
+const emDash = '\u2014'
+
+// One file's checks, which add their problems to the shared list.
+class FileCheck {
+  readonly file: string
+  private readonly problems: Problem[]
+
+  constructor(file: string, problems: Problem[]) {
+    this.file = file
+    this.problems = problems
+  }
+
+  fail(path: Path, message: string): void {
+    this.problems.push({ file: this.file, path: pathText(path), message })
+  }
+
+  // The object at path, once its unknown and missing keys are reported, or undefined when it
+  // isn't an object at all.
+  object(
+    path: Path,
+    value: unknown,
+    what: string,
+    keys: readonly string[],
+    required: readonly string[] = [],
+  ): Obj | undefined {
+    if (!isObject(value)) {
+      this.fail(path, `${what} needs to be an object`)
+      return undefined
+    }
+    for (const key of Object.keys(value)) {
+      if (!keys.includes(key)) this.fail([...path, key], `isn't a key ${what} takes`)
+    }
+    for (const key of required) {
+      if (!has(value, key)) this.fail(path, `${what} needs "${key}"`)
+    }
+    return value
+  }
+
+  // A map's entries whose names have the right shape. An entry whose name doesn't is reported
+  // and left out, and a map that's left out has no entries.
+  entries(path: Path, value: unknown, what: string, shape: RegExp): [string, unknown][] {
+    if (value === undefined) return []
+    if (!isObject(value)) {
+      this.fail(path, `needs to be an object of ${what}s by name`)
+      return []
+    }
+    return Object.entries(value).filter(([name]) => {
+      if (shape.test(name)) return true
+      this.fail([...path, name], `isn't a name a ${what} can have`)
+      return false
+    })
+  }
+
+  string(path: Path, value: unknown): void {
+    if (typeof value !== 'string' || value === '') {
+      this.fail(path, 'needs to be a string that isn\'t empty')
+    }
+  }
+
+  integer(path: Path, value: unknown, min: number, max = Number.MAX_SAFE_INTEGER) {
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max) {
+      return value
+    }
+    const most = max === Number.MAX_SAFE_INTEGER ? 'or more' : `to ${max}`
+    this.fail(path, `needs to be a whole number from ${min} ${most}`)
+    return undefined
+  }
+
+  boolean(path: Path, value: unknown): void {
+    if (value !== undefined && typeof value !== 'boolean') {
+      this.fail(path, 'needs to be true or false')
+    }
+  }
+
+  name(path: Path, value: unknown, shape: RegExp, what: string): string | undefined {
+    if (typeof value === 'string' && shape.test(value)) return value
+    this.fail(path, `isn't a name a ${what} can have`)
+    return undefined
+  }
+
+  // Doc text is a list of lines, as a JSON string can't wrap at the repo's 100 columns.
+  doc(path: Path, value: unknown): void {
+    if (
+      !Array.isArray(value) ||
+      !value.every(line => typeof line === 'string') ||
+      value.every(line => line.trim() === '')
+    ) {
+      this.fail(path, 'needs to be a list of lines with some text in it')
+    }
+  }
+
+  date(path: Path, value: unknown): void {
+    const day = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''
+    const real = day !== '' && !Number.isNaN(Date.parse(`${day}T00:00:00Z`))
+    if (!real || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day) {
+      this.fail(path, 'needs to be a day written as yyyy-mm-dd')
+    }
+  }
+}
+
+type LimitKind = 'value' | 'range' | 'seconds'
+
+// What a form needs to know about a limit it names. A limit that's broken itself has no kind, so
+// a form naming it isn't reported a second time.
+interface LimitInfo {
+  kind?: LimitKind
+  value?: number
+  range?: [number, number]
+}
+
+// A name a file defines, for the check that no name is defined twice.
+interface Definition {
+  space: string
+  what: string
+  name: string
+  file: string
+  path: Path
+}
+
+type Define = (check: FileCheck, space: string, what: string, name: string, path: Path) => void
+
+// What the checks inside a file can see: its own definitions, and core.json's limits and
+// refusals for a spec.
+interface Scope {
+  check: FileCheck
+  version: number
+  limits: Map<string, LimitInfo>
+  refusals: Set<string>
+  permissions: Map<string, Obj>
+  formats: Set<string>
+  enums: Map<string, string[]>
+  types: Map<string, string[]>
+  buckets: Set<string>
+}
+
+// What a form turned out to be, so a default, a target or a list's unique field can be checked
+// against it. undefined means the form was broken and has been reported already.
+type Resolved =
+  | { kind: 'bool' | 'string' | 'json' | 'time' | 'null' | 'text' | 'list' | 'object' }
+  | { kind: 'format'; name: string }
+  | { kind: 'enum'; values: string[] }
+  | { kind: 'type'; fields: string[] }
+  | { kind: 'int'; range?: [number, number] }
+  | { kind: 'nullable'; inner: Resolved }
+  | undefined
+
+const formKeys = [
+  'format', 'type', 'int', 'text', 'clean', 'kept', 'list', 'nullable', 'oneOf', 'map',
+] as const
+type FormKey = (typeof formKeys)[number]
+
+const formOptions: Record<FormKey, readonly string[]> = {
+  format: [],
+  type: [],
+  int: [],
+  text: ['min', 'lines'],
+  clean: ['lines', 'notBlank'],
+  kept: ['trim', 'lines', 'ellipsis'],
+  list: ['most', 'unique'],
+  nullable: [],
+  oneOf: [],
+  map: [],
+}
+
+// Where a form sits decides what else its object can hold: an arg also takes how it's left out,
+// its target and since, a field takes since, and only an answer can be "null".
+type Place = 'arg' | 'field' | 'answer' | 'inner'
+
+const placeOptions: Record<Place, readonly string[]> = {
+  arg: ['optional', 'default', 'target', 'since'],
+  field: ['since'],
+  answer: [],
+  inner: [],
+}
+
+const coreKeys = ['capabilities', 'refusalOrder', 'refusals', 'hostRefusals', 'limits', 'buckets']
+const specKeys = [
+  'capability', 'version', 'doc', 'permissions', 'formats', 'enums', 'limits', 'buckets',
+  'refusals', 'types', 'calls', 'samples', 'examples',
+]
+const permissionKeys = ['tier', 'approved', 'title', 'target']
+const targetKeys = ['kind', 'format', 'most', 'chosenBy', 'refusal']
+const callKeys = [
+  'client', 'args', 'answer', 'doc', 'sample', 'bucket', 'permission', 'filterAnswer', 'fit',
+  'since',
+]
+const exampleKeys = ['name', 'call', 'args', 'sample', 'grants', 'answer', 'refused']
+
+// Reads root/core.json and each spec it lists from root/capabilities, and throws a SpecError with
+// every problem when anything is wrong.
+export function loadSpecs(root: string): Specs {
+  const problems: Problem[] = []
+  const coreCheck = new FileCheck('core.json', problems)
+  const coreRaw = readJSON(root, coreCheck)
+  if (coreRaw === undefined) throw new SpecError(problems)
+
+  const definitions: Definition[] = []
+  const define: Define = (check, space, what, name, path) =>
+    definitions.push({ space, what, name, file: check.file, path })
+
+  const core = checkCore(coreCheck, coreRaw, define)
+  const specs: Obj[] = []
+  const unknownCalls: UnknownCalls = []
+  core.capabilities.forEach((name, place) => {
+    const file = `capabilities/${name}.json`
+    if (!existsSync(join(root, file))) {
+      coreCheck.fail(['capabilities', place], `there's no ${file}`)
+      return
+    }
+    const check = new FileCheck(file, problems)
+    const raw = readJSON(root, check)
+    if (raw === undefined) return
+    checkSpec(check, raw, name, core, define, unknownCalls)
+    specs.push(raw)
+  })
+
+  const folder = join(root, 'capabilities')
+  if (existsSync(folder)) {
+    for (const entry of readdirSync(folder).sort()) {
+      if (entry.endsWith('.json') && !core.capabilities.includes(entry.slice(0, -5))) {
+        new FileCheck(`capabilities/${entry}`, problems).fail([], 'core.json doesn\'t list it')
+      }
+    }
+  }
+
+  checkDefinitions(definitions, problems)
+  checkRefusalOrder(coreCheck, coreRaw.refusalOrder, definitions, core.hostRefusals)
+  const calls = new Set(definitions.filter(d => d.space === 'call').map(d => d.name))
+  for (const { check, path, name } of unknownCalls) {
+    if (calls.has(name)) check.fail(path, `"${name}" is a call a spec defines`)
+  }
+
+  if (problems.length > 0) throw new SpecError(problems)
+  return { core: coreRaw as unknown as Core, specs: specs.map(fillSpec) }
+}
+
+// A section a spec leaves out loads as an empty one.
+function fillSpec(raw: Obj): Spec {
+  return {
+    capability: raw.capability,
+    version: raw.version,
+    doc: raw.doc,
+    permissions: raw.permissions ?? {},
+    formats: raw.formats ?? {},
+    enums: raw.enums ?? {},
+    limits: raw.limits ?? {},
+    buckets: raw.buckets ?? {},
+    refusals: raw.refusals ?? {},
+    types: raw.types ?? {},
+    calls: raw.calls ?? {},
+    samples: raw.samples ?? {},
+    examples: raw.examples ?? [],
+  } as Spec
+}
+
+// A file's JSON object, with its raw text held to plain ASCII: any other character has to be a
+// \u escape, so the outputs can stay ASCII and nothing hidden sits in a spec unseen.
+function readJSON(root: string, check: FileCheck): Obj | undefined {
+  const path = join(root, check.file)
+  if (!existsSync(path)) {
+    check.fail([], 'isn\'t there')
+    return undefined
+  }
+  const text = readFileSync(path, 'utf8')
+  const outside = /[^\x00-\x7f]/.exec(text)
+  if (outside !== null) {
+    const lines = text.slice(0, outside.index).split('\n')
+    const code = (outside[0].codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')
+    const column = (lines.at(-1) ?? '').length + 1
+    check.fail([], `holds U+${code} at line ${lines.length}, column ${column}, which needs ` +
+      'to be written as a \\u escape')
+  }
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch (error) {
+    check.fail([], `isn't JSON: ${(error as Error).message}`)
+    return undefined
+  }
+  if (!isObject(value)) {
+    check.fail([], 'needs to be a JSON object')
+    return undefined
+  }
+  return value
+}
+
+// What a spec's checks need from core.json.
+interface CoreParts {
+  capabilities: string[]
+  hostRefusals: string[]
+  limits: Map<string, LimitInfo>
+  refusals: Set<string>
+}
+
+function checkCore(check: FileCheck, core: Obj, define: Define): CoreParts {
+  check.object([], core, 'core.json', coreKeys, coreKeys)
+  const capabilities = codes(check, core, 'capabilities', 'spec')
+  const hostRefusals = codes(check, core, 'hostRefusals', 'refusal', (code, path) => {
+    define(check, 'refusal', 'refusal', code, path)
+  })
+  if (has(core, 'refusalOrder') && !Array.isArray(core.refusalOrder)) {
+    check.fail(['refusalOrder'], 'needs to be a list of refusal codes')
+  }
+  // core.json has no version, so nothing in it can say since.
+  const scope = emptyScope(check, 0)
+  scope.limits = checkLimits(scope, core.limits, define)
+  scope.refusals = checkRefusals(scope, core.refusals, define)
+  checkBuckets(scope, core.buckets, define)
+  emDashes(check, core, [], () => false)
+  return { capabilities, hostRefusals, limits: scope.limits, refusals: scope.refusals }
+}
+
+// A list of different kebab-case names, such as the specs core.json lists, with each new one
+// handed to found along with where it is.
+function codes(
+  check: FileCheck,
+  core: Obj,
+  key: string,
+  what: string,
+  found: (name: string, path: Path) => void = () => {},
+): string[] {
+  const list: string[] = []
+  const value = core[key]
+  if (!Array.isArray(value)) {
+    if (has(core, key)) check.fail([key], `needs to be a list of ${what} names`)
+    return list
+  }
+  value.forEach((raw, place) => {
+    const name = check.name([key, place], raw, names.kebab, what)
+    if (name === undefined) return
+    if (list.includes(name)) {
+      check.fail([key, place], `"${name}" is listed twice`)
+    } else {
+      list.push(name)
+      found(name, [key, place])
+    }
+  })
+  return list
+}
+
+function emptyScope(check: FileCheck, version: number): Scope {
+  return {
+    check,
+    version,
+    limits: new Map(),
+    refusals: new Set(),
+    permissions: new Map(),
+    formats: new Set(),
+    enums: new Map(),
+    types: new Map(),
+    buckets: new Set(),
+  }
+}
+
+// The keys a definition takes, with since only where there's a version for it to name.
+const withSince = (scope: Scope, keys: string[]) => (scope.version > 0 ? [...keys, 'since'] : keys)
+
+function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, LimitInfo> {
+  const { check } = scope
+  const limits = new Map<string, LimitInfo>()
+  for (const [name, raw] of check.entries(['limits'], value, 'limit', names.lower)) {
+    const path = ['limits', name]
+    define(check, 'limit', 'limit', name, path)
+    const info: LimitInfo = {}
+    limits.set(name, info)
+    const kinds = (['value', 'range', 'seconds'] as const).filter(
+      kind => isObject(raw) && has(raw, kind),
+    )
+    if (kinds.length !== 1) {
+      check.fail(path, 'a limit needs exactly one of "value", "range" or "seconds"')
+      continue
+    }
+    const kind = kinds[0]
+    const options = withSince(scope, kind === 'seconds' ? ['client'] : ['client', 'unit'])
+    const limit = check.object(path, raw, `a ${kind} limit`, [kind, ...options])
+    if (limit === undefined) continue
+    check.boolean([...path, 'client'], limit.client)
+    if (has(limit, 'unit') && limit.unit !== 'bytes') {
+      check.fail([...path, 'unit'], 'can only be "bytes"')
+    }
+    since(scope, [...path, 'since'], limit.since)
+    const range = limit.range
+    if (kind !== 'range') {
+      const number = check.integer([...path, kind], limit[kind], kind === 'seconds' ? 1 : 0)
+      if (number !== undefined) Object.assign(info, { kind, value: number })
+    } else if (
+      Array.isArray(range) &&
+      range.length === 2 &&
+      range.every(end => Number.isSafeInteger(end) && end >= 0) &&
+      range[0] <= range[1]
+    ) {
+      Object.assign(info, { kind, range: [range[0], range[1]] })
+    } else {
+      check.fail([...path, 'range'], 'needs to be [lowest, highest], whole numbers from 0')
+    }
+  }
+  return limits
+}
+
+function checkRefusals(scope: Scope, value: unknown, define: Define): Set<string> {
+  const { check } = scope
+  const refusals = new Set<string>()
+  for (const [code, raw] of check.entries(['refusals'], value, 'refusal', names.kebab)) {
+    const path = ['refusals', code]
+    refusals.add(code)
+    define(check, 'refusal', 'refusal', code, path)
+    const keys = withSince(scope, ['approved', 'message'])
+    const refusal = check.object(path, raw, 'a refusal', keys, ['approved', 'message'])
+    if (refusal === undefined) continue
+    check.date([...path, 'approved'], refusal.approved)
+    check.string([...path, 'message'], refusal.message)
+    since(scope, [...path, 'since'], refusal.since)
+  }
+  return refusals
+}
+
+function checkBuckets(scope: Scope, value: unknown, define: Define): void {
+  const { check } = scope
+  for (const [name, raw] of check.entries(['buckets'], value, 'bucket', names.lower)) {
+    const path = ['buckets', name]
+    scope.buckets.add(name)
+    define(check, 'bucket', 'bucket', name, path)
+    const keys = ['burst', 'perSecond', 'refillEvery']
+    const bucket = check.object(path, raw, 'a bucket', keys, ['burst'])
+    if (bucket === undefined) continue
+    limitNamed(scope, [...path, 'burst'], bucket.burst, 'value')
+    if (has(bucket, 'perSecond') === has(bucket, 'refillEvery')) {
+      check.fail(path, 'a bucket needs exactly one of "perSecond" or "refillEvery"')
+    } else if (has(bucket, 'perSecond')) {
+      limitNamed(scope, [...path, 'perSecond'], bucket.perSecond, 'value')
+    } else {
+      limitNamed(scope, [...path, 'refillEvery'], bucket.refillEvery, 'seconds')
+    }
+  }
+}
+
+// since is the version that added something, so it runs from 2 to the spec's version.
+function since(scope: Scope, path: Path, value: unknown): void {
+  // core.json has no version, so it doesn't take the key at all.
+  if (value === undefined || scope.version === 0) return
+  if (scope.version < 2) scope.check.fail(path, 'only a spec past version 1 can say since')
+  else scope.check.integer(path, value, 2, scope.version)
+}
+
+function limitNamed(scope: Scope, path: Path, value: unknown, kind: LimitKind) {
+  const limit = typeof value === 'string' ? scope.limits.get(value) : undefined
+  if (limit === undefined) {
+    scope.check.fail(path, `${shown(value)} isn't a limit of this spec or core.json`)
+    return undefined
+  }
+  if (limit.kind !== undefined && limit.kind !== kind) {
+    scope.check.fail(path, `"${value}" is a ${limit.kind} limit, where a ${kind} one is needed`)
+    return undefined
+  }
+  return limit
+}
+
+type UnknownCalls = { check: FileCheck; path: Path; name: string }[]
+
+function checkSpec(
+  check: FileCheck,
+  spec: Obj,
+  name: string,
+  core: CoreParts,
+  define: Define,
+  unknownCalls: UnknownCalls,
+): void {
+  check.object([], spec, 'a spec', specKeys, ['capability', 'version', 'doc'])
+  if (has(spec, 'capability') && spec.capability !== name) {
+    check.fail(['capability'], `needs to be "${name}", the spec's file name`)
+  }
+  const version = has(spec, 'version') ? check.integer(['version'], spec.version, 1) : undefined
+  const scope = emptyScope(check, version ?? 1)
+  if (has(spec, 'doc')) check.doc(['doc'], spec.doc)
+  scope.limits = new Map([...core.limits, ...checkLimits(scope, spec.limits, define)])
+  scope.refusals = new Set([...core.refusals, ...checkRefusals(scope, spec.refusals, define)])
+  forms(scope, spec, define)
+
+  const permissions = check.entries(['permissions'], spec.permissions, 'permission', names.kebab)
+  for (const [id, raw] of permissions) {
+    const path = ['permissions', id]
+    define(check, 'permission', 'permission', id, path)
+    const required = ['tier', 'approved', 'title']
+    const permission = check.object(path, raw, 'a permission', permissionKeys, required)
+    if (permission === undefined) continue
+    scope.permissions.set(id, permission)
+    if (permission.tier !== 'standard' && permission.tier !== 'permissive') {
+      check.fail([...path, 'tier'], 'needs to be "standard" or "permissive"')
+    }
+    check.date([...path, 'approved'], permission.approved)
+    check.string([...path, 'title'], permission.title)
+    if (has(permission, 'target')) checkTarget(scope, [...path, 'target'], permission.target)
+  }
+
+  checkBuckets(scope, spec.buckets, define)
+
+  const calls = check.entries(['calls'], spec.calls, 'call', names.call)
+  const sampleKeys = new Set<string>()
+  for (const [callName, raw] of calls) {
+    const path = ['calls', callName]
+    define(check, 'call', 'call', callName, path)
+    if (callName.length > callNameMost) {
+      check.fail(path, `a call's name can't be over ${callNameMost} characters`)
+    }
+    const key = checkCall(scope, path, callName, raw)
+    if (key !== undefined) sampleKeys.add(key)
+  }
+
+  const sampleNames = new Set<string>()
+  for (const [sample, raw] of check.entries(['samples'], spec.samples, 'sample', names.lower)) {
+    sampleNames.add(sample)
+    if (!isObject(raw)) {
+      check.fail(['samples', sample], 'needs to be an object of sample values by call')
+      continue
+    }
+    for (const [key, value] of Object.entries(raw)) {
+      const path = ['samples', sample, key]
+      if (!sampleKeys.has(key)) {
+        check.fail(path, 'isn\'t a call of this spec with a sample, or the "at" of one')
+      }
+      noRepeats(check, path, value)
+    }
+  }
+
+  const callNames = new Set(calls.map(([callName]) => callName))
+  checkExamples(scope, spec.examples, callNames, sampleNames, unknownCalls)
+
+  emDashes(check, spec, [], path =>
+    path[0] === 'samples' ||
+    (path[0] === 'examples' && path.length === 3 && (path[2] === 'args' || path[2] === 'answer')) ||
+    (path[0] === 'calls' && path.length === 5 && path[2] === 'args' && path[4] === 'default'),
+  )
+}
+
+// Formats, enums and types share one set of names, as a bare string can be any of them, and every
+// name is read before any form is checked, so a type can use one defined after it.
+function forms(scope: Scope, spec: Obj, define: Define): void {
+  const { check } = scope
+  const rangeLimits = new Set(
+    [...scope.limits].filter(([, limit]) => limit.kind === 'range').map(([limit]) => limit),
+  )
+  for (const [format, pattern] of check.entries(['formats'], spec.formats, 'format', names.lower)) {
+    const path = ['formats', format]
+    scope.formats.add(format)
+    define(check, 'form', 'format', format, path)
+    if (isPrimitive(format) || format === 'null') {
+      check.fail(path, `"${format}" is a primitive, so a format can't take it`)
+    }
+    const read = typeof pattern === 'string' ? parsePattern(pattern, rangeLimits) : undefined
+    if (read === undefined) check.fail(path, 'needs to be a pattern')
+    else if ('problem' in read) check.fail(path, `isn't in the safe grammar: ${read.problem}`)
+  }
+
+  for (const [enumName, values] of check.entries(['enums'], spec.enums, 'enum', names.upper)) {
+    const path = ['enums', enumName]
+    define(check, 'form', 'enum', enumName, path)
+    const list: unknown[] = Array.isArray(values) ? values : []
+    scope.enums.set(enumName, list.filter(value => typeof value === 'string'))
+    const good = (value: unknown) => typeof value === 'string' && names.enumValue.test(value)
+    if (list.length === 0 || !list.every(good) || new Set(list).size !== list.length) {
+      check.fail(path, 'needs to be a list of different values, each of letters, digits, ., _ ' +
+        'and -')
+    }
+  }
+
+  const types = check.entries(['types'], spec.types, 'type', names.upper)
+  for (const [typeName, raw] of types) {
+    scope.types.set(typeName, isObject(raw) && isObject(raw.fields) ? Object.keys(raw.fields) : [])
+    define(check, 'form', 'type', typeName, ['types', typeName])
+  }
+  for (const [typeName, raw] of types) {
+    const path = ['types', typeName]
+    const type = check.object(path, raw, 'a type', ['fields', 'doc', 'swift'], ['fields'])
+    if (type === undefined) continue
+    if (has(type, 'doc')) check.doc([...path, 'doc'], type.doc)
+    if (has(type, 'swift')) {
+      const swift = check.name([...path, 'swift'], type.swift, names.upper, 'Swift type')
+      if (swift !== undefined) define(check, 'swift', 'Swift type', swift, [...path, 'swift'])
+    }
+    if (isObject(type.fields) && Object.keys(type.fields).length === 0) {
+      check.fail([...path, 'fields'], 'a type needs at least one field')
+    }
+    const fields = check.entries([...path, 'fields'], type.fields, 'field', names.lower)
+    for (const [field, form] of fields) checkForm(scope, [...path, 'fields', field], form, 'field')
+  }
+}
+
+function checkTarget(scope: Scope, path: Path, raw: unknown): void {
+  const { check } = scope
+  const required = ['kind', 'most', 'chosenBy']
+  const target = check.object(path, raw, 'a target', targetKeys, required)
+  if (target === undefined) return
+  if (target.kind !== 'channels' && target.kind !== 'hosts') {
+    check.fail([...path, 'kind'], 'needs to be "channels" or "hosts"')
+  }
+  if (target.chosenBy !== 'picker' && target.chosenBy !== 'manifest') {
+    check.fail([...path, 'chosenBy'], 'needs to be "picker" or "manifest"')
+  }
+  check.integer([...path, 'most'], target.most, 1)
+  if (has(target, 'format') && !scope.formats.has(target.format as string)) {
+    check.fail([...path, 'format'], `${shown(target.format)} isn't a format of this spec`)
+  }
+  if (has(target, 'refusal') && !scope.refusals.has(target.refusal as string)) {
+    check.fail([...path, 'refusal'],
+      `${shown(target.refusal)} isn't a refusal of this spec or core.json`)
+  }
+}
+
+// Checks a call, and gives the key its sample takes in a sample set when it has a sample.
+function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string | undefined {
+  const { check } = scope
+  const call = check.object(path, raw, 'a call', callKeys, ['client', 'args', 'answer', 'doc'])
+  if (call === undefined) return undefined
+  if (has(call, 'client')) check.string([...path, 'client'], call.client)
+  for (const [arg, form] of check.entries([...path, 'args'], call.args, 'arg', names.lower)) {
+    checkForm(scope, [...path, 'args', arg], form, 'arg')
+  }
+  if (has(call, 'answer')) checkForm(scope, [...path, 'answer'], call.answer, 'answer')
+  if (has(call, 'doc')) check.doc([...path, 'doc'], call.doc)
+  if (has(call, 'bucket') && !scope.buckets.has(call.bucket as string)) {
+    check.fail([...path, 'bucket'], `${shown(call.bucket)} isn't a bucket of this spec`)
+  }
+  if (has(call, 'permission')) {
+    if (!scope.permissions.has(call.permission as string)) {
+      check.fail([...path, 'permission'],
+        `${shown(call.permission)} isn't a permission of this spec`)
+    }
+  } else if (scope.permissions.size > 1) {
+    check.fail(path, 'a call needs "permission" in a spec with more than one')
+  }
+  if (has(call, 'filterAnswer')) {
+    if (call.filterAnswer !== false) {
+      check.fail([...path, 'filterAnswer'], 'can only be false')
+    } else if (name !== 'storage.get') {
+      check.fail([...path, 'filterAnswer'], 'only storage.get can skip the secret filter')
+    }
+  }
+  if (has(call, 'fit')) check.name([...path, 'fit'], call.fit, names.lower, 'fit function')
+  since(scope, [...path, 'since'], call.since)
+
+  if (!has(call, 'sample')) return undefined
+  const at = [...path, 'sample']
+  const sample = check.object(at, call.sample, 'a sample', ['shape', 'custom', 'at'])
+  if (sample === undefined) return undefined
+  check.boolean([...at, 'custom'], sample.custom)
+  if (has(sample, 'shape')) checkForm(scope, [...at, 'shape'], sample.shape, 'inner')
+  else if (sample.custom !== true) check.fail(at, 'a sample needs a shape unless it\'s custom')
+  if (!has(sample, 'at')) return name
+  if (sample.at === 'storage') return sample.at
+  check.fail([...at, 'at'], 'can only be "storage", the one other place sample-data.json holds ' +
+    'a sample')
+  return undefined
+}
+
+// Checks a form and says what it turned out to be.
+function checkForm(scope: Scope, path: Path, value: unknown, place: Place): Resolved {
+  const { check } = scope
+  if (typeof value === 'string') return named(scope, path, value, place === 'answer')
+  if (!isObject(value)) {
+    check.fail(path, 'needs to be a name or a form object')
+    return undefined
+  }
+  const present = formKeys.filter(key => has(value, key))
+  if (present.length !== 1) {
+    const listed = (present.length === 0 ? formKeys : present).map(key => `"${key}"`)
+    check.fail(path, present.length === 0
+      ? `a form needs one of ${listed.join(', ')}`
+      : `a form can't be ${listed.join(' and ')} at once`)
+    return undefined
+  }
+  const form = present[0]
+  const keys = [form, ...formOptions[form], ...placeOptions[place]]
+  check.object(path, value, `${form === 'int' ? 'an' : 'a'} ${form} form`, keys)
+  const resolved = formOf(scope, path, form, value)
+  if (place === 'arg' || place === 'field') since(scope, [...path, 'since'], value.since)
+  if (place === 'arg') argOptions(scope, path, value, resolved)
+  return resolved
+}
+
+function named(scope: Scope, path: Path, name: string, canBeNull: boolean): Resolved {
+  if (name === 'null' && canBeNull) return { kind: 'null' }
+  if (isPrimitive(name)) return { kind: name as 'bool' | 'string' | 'json' | 'time' }
+  if (scope.formats.has(name)) return { kind: 'format', name }
+  const values = scope.enums.get(name)
+  if (values !== undefined) return { kind: 'enum', values }
+  const fields = scope.types.get(name)
+  if (fields !== undefined) return { kind: 'type', fields }
+  const what = canBeNull ? '"null", a primitive' : 'a primitive'
+  scope.check.fail(path, `"${name}" isn't ${what} or a format, enum or type of this spec`)
+  return undefined
+}
+
+function formOf(scope: Scope, path: Path, form: FormKey, value: Obj): Resolved {
+  const { check } = scope
+  const at = [...path, form]
+  const inner = value[form]
+  switch (form) {
+    case 'format':
+      if (typeof inner === 'string' && scope.formats.has(inner)) {
+        return { kind: 'format', name: inner }
+      }
+      check.fail(at, `${shown(inner)} isn't a format of this spec`)
+      return undefined
+    case 'type':
+      if (typeof inner === 'string') return named(scope, at, inner, false)
+      check.fail(at, 'needs to name a primitive, a format, an enum or a type')
+      return undefined
+    case 'int':
+      return intForm(scope, at, inner)
+    case 'text': {
+      const limit = limitNamed(scope, at, inner, 'value')
+      if (has(value, 'min')) check.integer([...path, 'min'], value.min, 0, limit?.value)
+      const lines = value.lines
+      if (
+        has(value, 'lines') &&
+        (typeof lines !== 'string' ||
+          lines === '' ||
+          ![...lines].every(char => char === '\n' || char === '\t') ||
+          new Set(lines).size !== lines.length)
+      ) {
+        check.fail([...path, 'lines'], 'needs to hold the hidden characters the text can have, ' +
+          'from "\\n" and "\\t"')
+      }
+      return { kind: 'text' }
+    }
+    case 'clean':
+      limitNamed(scope, at, inner, 'value')
+      check.boolean([...path, 'lines'], value.lines)
+      check.boolean([...path, 'notBlank'], value.notBlank)
+      return { kind: 'text' }
+    case 'kept':
+      check.integer(at, inner, 1)
+      for (const option of ['trim', 'lines', 'ellipsis']) {
+        check.boolean([...path, option], value[option])
+      }
+      return { kind: 'text' }
+    case 'list': {
+      const item = checkForm(scope, at, inner, 'inner')
+      if (typeof value.most === 'string') limitNamed(scope, [...path, 'most'], value.most, 'value')
+      else if (has(value, 'most')) check.integer([...path, 'most'], value.most, 1)
+      const unique = value.unique
+      const fields = item?.kind === 'type' ? item.fields : []
+      if (has(value, 'unique') && !fields.includes(unique as string)) {
+        check.fail([...path, 'unique'], `${shown(unique)} isn't a field of the list's type`)
+      }
+      return { kind: 'list' }
+    }
+    case 'nullable': {
+      const resolved = checkForm(scope, at, inner, 'inner')
+      if (resolved?.kind === 'nullable' || resolved?.kind === 'json') {
+        check.fail(at, 'can already be null')
+      }
+      return { kind: 'nullable', inner: resolved }
+    }
+    case 'oneOf':
+      oneOf(scope, at, inner)
+      return { kind: 'object' }
+    case 'map': {
+      const map = check.object(at, inner, 'a map', ['key', 'value'], ['key', 'value'])
+      if (map === undefined) return undefined
+      const parts = typeof map.key === 'string' ? map.key.split('/') : []
+      if (parts.length === 0 || parts.length > 2 || !parts.every(part => scope.formats.has(part))) {
+        check.fail([...at, 'key'], 'needs to name a format of this spec, or two joined with "/"')
+      }
+      if (has(map, 'value')) checkForm(scope, [...at, 'value'], map.value, 'inner')
+      return { kind: 'object' }
+    }
+  }
+}
+
+function intForm(scope: Scope, path: Path, value: unknown): Resolved {
+  if (typeof value === 'string') {
+    return { kind: 'int', range: limitNamed(scope, path, value, 'range')?.range }
+  }
+  if (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    value.every(end => Number.isSafeInteger(end)) &&
+    value[0] <= value[1]
+  ) {
+    return { kind: 'int', range: [value[0], value[1]] }
+  }
+  scope.check.fail(path, 'needs to be [lowest, highest] or the name of a range limit')
+  return undefined
+}
+
+// The types of a oneOf have to differ in their keys, as that's how a reader tells them apart.
+function oneOf(scope: Scope, path: Path, value: unknown): void {
+  const { check } = scope
+  if (!Array.isArray(value) || value.length < 2 || new Set(value).size !== value.length) {
+    check.fail(path, 'needs to be a list of two or more different types')
+    return
+  }
+  const seen = new Map<string, string>()
+  value.forEach((name, place) => {
+    const fields = typeof name === 'string' ? scope.types.get(name) : undefined
+    if (fields === undefined) {
+      check.fail([...path, place], `${shown(name)} isn't a type of this spec`)
+      return
+    }
+    const keys = [...fields].sort().join(',')
+    const same = seen.get(keys)
+    if (same !== undefined) check.fail([...path, place], `has the same keys as "${same}"`)
+    seen.set(keys, name)
+  })
+}
+
+function argOptions(scope: Scope, path: Path, value: Obj, form: Resolved): void {
+  const { check } = scope
+  check.boolean([...path, 'optional'], value.optional)
+  if (has(value, 'default')) {
+    if (has(value, 'optional')) check.fail(path, 'an arg with a default is already optional')
+    const problem = noRepeats(check, [...path, 'default'], value.default)
+      ? undefined
+      : defaultProblem(scope, value.default, form)
+    if (problem !== undefined) check.fail([...path, 'default'], problem)
+  }
+  if (!has(value, 'target')) return
+  const id = value.target
+  const permission = typeof id === 'string' ? scope.permissions.get(id) : undefined
+  if (permission === undefined) {
+    check.fail([...path, 'target'], `${shown(id)} isn't a permission of this spec`)
+    return
+  }
+  const target = permission.target
+  if (!isObject(target)) {
+    check.fail([...path, 'target'], `"${id}" has no target`)
+    return
+  }
+  if (typeof target.refusal !== 'string') {
+    check.fail([...path, 'target'], `"${id}"'s target needs a refusal for a call outside it`)
+  }
+  const format = target.format
+  if (typeof format === 'string' && (form?.kind !== 'format' || form.name !== format)) {
+    check.fail(path, `an arg with "${id}" as its target needs to be its format, "${format}"`)
+  }
+}
+
+// What's wrong with a default for its form, if anything. An int's default can name a value
+// limit, so it can't drift from the limit the framework shows.
+function defaultProblem(scope: Scope, value: unknown, form: Resolved): string | undefined {
+  if (form === undefined) return undefined
+  switch (form.kind) {
+    case 'json':
+      return undefined
+    case 'bool':
+      return typeof value === 'boolean' ? undefined : 'needs to be true or false'
+    case 'time':
+      return Number.isSafeInteger(value) ? undefined : 'needs to be a whole number'
+    case 'string':
+    case 'format':
+    case 'text':
+      return typeof value === 'string' ? undefined : 'needs to be a string'
+    case 'enum':
+      return form.values.includes(value as string) ? undefined : 'needs to be a value of the enum'
+    case 'type':
+    case 'object':
+      return isObject(value) ? undefined : 'needs to be an object'
+    case 'list':
+      return Array.isArray(value) ? undefined : 'needs to be a list'
+    case 'nullable':
+      return value === null ? undefined : defaultProblem(scope, value, form.inner)
+    case 'null':
+      return 'can\'t be given'
+    case 'int':
+      return intDefaultProblem(scope, value, form.range)
+  }
+}
+
+function intDefaultProblem(scope: Scope, value: unknown, range?: [number, number]) {
+  let number = value
+  if (typeof value === 'string') {
+    const limit = scope.limits.get(value)
+    if (limit === undefined || (limit.kind !== undefined && limit.kind !== 'value')) {
+      return `"${value}" isn't a value limit of this spec or core.json`
+    }
+    if (limit.value === undefined) return undefined
+    number = limit.value
+  }
+  if (typeof number !== 'number' || !Number.isSafeInteger(number)) {
+    return 'needs to be a whole number or the name of a value limit'
+  }
+  if (range !== undefined && (number < range[0] || number > range[1])) {
+    return `needs to be in the arg's range, ${range[0]} to ${range[1]}`
+  }
+  return undefined
+}
+
+function checkExamples(
+  scope: Scope,
+  value: unknown,
+  calls: Set<string>,
+  samples: Set<string>,
+  unknownCalls: UnknownCalls,
+): void {
+  const { check } = scope
+  if (value !== undefined && !Array.isArray(value)) {
+    check.fail(['examples'], 'needs to be a list of examples')
+    return
+  }
+  const list: unknown[] = Array.isArray(value) ? value : []
+  const answered = new Set<string>()
+  const refused = new Set<string>()
+  const exampleNames = new Set<string>()
+  for (const [place, raw] of list.entries()) {
+    const path = ['examples', place]
+    const example = check.object(path, raw, 'an example', exampleKeys, ['call', 'args'])
+    if (example === undefined) continue
+    if (has(example, 'name')) {
+      const name = check.name([...path, 'name'], example.name, names.lower, 'example')
+      if (name !== undefined && exampleNames.has(name)) {
+        check.fail([...path, 'name'], `"${name}" names another example already`)
+      }
+      if (name !== undefined) exampleNames.add(name)
+    }
+    const answers = has(example, 'answer')
+    if (answers === has(example, 'refused')) {
+      check.fail(path, 'an example needs exactly one of "answer" or "refused"')
+    }
+    const code = example.refused
+    if (has(example, 'refused') && !scope.refusals.has(code as string)) {
+      check.fail([...path, 'refused'], `${shown(code)} isn't a refusal of this spec or core.json`)
+    }
+    const call = example.call
+    if (typeof call !== 'string') {
+      check.fail([...path, 'call'], 'needs to be a call\'s name')
+    } else if (code === 'unknown-call') {
+      // A look-alike name is the point of such an example, so it can name any call that no spec
+      // defines.
+      if (calls.has(call)) check.fail([...path, 'call'], `"${call}" is a call of this spec`)
+      else unknownCalls.push({ check, path: [...path, 'call'], name: call })
+    } else if (!calls.has(call)) {
+      check.fail([...path, 'call'], `${shown(call)} isn't a call of this spec, and only an ` +
+        'unknown-call example can name one')
+    } else if (answers) {
+      answered.add(call)
+    } else if (has(example, 'refused')) {
+      refused.add(call)
+    }
+    const args = example.args
+    if (isObject(args) && !has(args, '$repeat')) repeats(check, [...path, 'args'], args)
+    else if (has(example, 'args')) check.fail([...path, 'args'], 'needs to be an object')
+    if (answers) repeats(check, [...path, 'answer'], example.answer)
+    if (has(example, 'sample') && !samples.has(example.sample as string)) {
+      check.fail([...path, 'sample'], `${shown(example.sample)} isn't a sample of this spec`)
+    }
+    if (has(example, 'grants')) grants(scope, [...path, 'grants'], example.grants)
+  }
+  for (const call of calls) {
+    if (!answered.has(call)) check.fail(['calls', call], 'a call needs an example that answers')
+    if (!refused.has(call)) check.fail(['calls', call], 'a call needs an example that\'s refused')
+  }
+}
+
+function grants(scope: Scope, path: Path, value: unknown): void {
+  if (!Array.isArray(value) || new Set(value).size !== value.length) {
+    scope.check.fail(path, 'needs to be a list of different permissions')
+    return
+  }
+  value.forEach((id, place) => {
+    if (!scope.permissions.has(id as string)) {
+      scope.check.fail([...path, place], `${shown(id)} isn't a permission of this spec`)
+    }
+  })
+}
+
+// Inside an example's args and answer, {"$repeat": s, "times": n} stands for s repeated n times,
+// as a long string wouldn't fit on a line of the spec.
+function repeats(check: FileCheck, path: Path, value: unknown): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, place) => repeats(check, [...path, place], item))
+  } else if (isObject(value) && has(value, '$repeat')) {
+    check.object(path, value, 'a $repeat', ['$repeat', 'times'], ['times'])
+    check.string([...path, '$repeat'], value.$repeat)
+    check.integer([...path, 'times'], value.times, 1, repeatMost)
+  } else if (isObject(value)) {
+    for (const [key, item] of Object.entries(value)) repeats(check, [...path, key], item)
+  }
+}
+
+// Reports each $repeat outside an example, and says whether there was one.
+function noRepeats(check: FileCheck, path: Path, value: unknown): boolean {
+  if (isObject(value) && has(value, '$repeat')) {
+    check.fail(path, 'a $repeat can only go in an example\'s args or answer')
+    return true
+  }
+  const items: [string | number, unknown][] = Array.isArray(value)
+    ? [...value.entries()]
+    : isObject(value) ? Object.entries(value) : []
+  return items.map(([key, item]) => noRepeats(check, [...path, key], item)).includes(true)
+}
+
+// No text in a spec holds an em dash, apart from the values a module sends or gets, which can
+// hold anything.
+function emDashes(check: FileCheck, value: unknown, path: Path, skip: (path: Path) => boolean) {
+  if (skip(path)) return
+  if (typeof value === 'string') {
+    if (value.includes(emDash)) check.fail(path, 'holds an em dash, which no text here uses')
+  } else if (Array.isArray(value)) {
+    value.forEach((item, place) => emDashes(check, item, [...path, place], skip))
+  } else if (isObject(value)) {
+    for (const [key, item] of Object.entries(value)) emDashes(check, item, [...path, key], skip)
+  }
+}
+
+// Each name is defined once across core.json and the specs: a format, enum or type (one set of
+// names, as a bare string can be any of them), a limit, a refusal, a permission, a call or a
+// bucket. A type's Swift name can't be another type's or enum's name, or another Swift name.
+function checkDefinitions(definitions: Definition[], problems: Problem[]): void {
+  const first = new Map<string, Definition>()
+  const forms = new Map<string, Definition>()
+  for (const definition of definitions) {
+    if (definition.space === 'form' && !forms.has(definition.name)) {
+      forms.set(definition.name, definition)
+    }
+  }
+  const owner = (definition: Definition) =>
+    [definition.file, ...definition.path.slice(0, 2)].join('\u0000')
+  for (const definition of definitions) {
+    const key = `${definition.space}\u0000${definition.name}`
+    let earlier = first.get(key)
+    if (earlier === undefined && definition.space === 'swift') {
+      const form = forms.get(definition.name)
+      if (form !== undefined && owner(form) !== owner(definition)) earlier = form
+    }
+    if (earlier === undefined) {
+      first.set(key, definition)
+      continue
+    }
+    const article = /^[aeiou]/i.test(earlier.what) ? 'an' : 'a'
+    new FileCheck(definition.file, problems).fail(
+      definition.path,
+      `"${definition.name}" is already ${article} ${earlier.what} in ${earlier.file}`,
+    )
+  }
+}
+
+// refusalOrder names refusals Heimdall gives, each once.
+function checkRefusalOrder(
+  check: FileCheck,
+  order: unknown,
+  definitions: Definition[],
+  hostRefusals: string[],
+): void {
+  if (!Array.isArray(order)) return
+  const defined = new Set(definitions.filter(d => d.space === 'refusal').map(d => d.name))
+  const seen = new Set<unknown>()
+  order.forEach((code, place) => {
+    const path = ['refusalOrder', place]
+    if (hostRefusals.includes(code)) {
+      check.fail(path, `"${code}" is the host's, and Heimdall never gives it`)
+    } else if (typeof code !== 'string' || !defined.has(code)) {
+      check.fail(path, `${shown(code)} isn't a refusal core.json or a spec defines`)
+    }
+    if (seen.has(code)) check.fail(path, `${shown(code)} is listed twice`)
+    seen.add(code)
+  })
+}

@@ -147,6 +147,8 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
 
+  protocol: {}
+
 packages:
 
   '@esbuild/aix-ppc64@0.28.2':

@@ -2,6 +2,7 @@ packages:
   - framework
   - create-module
   - host-check
+  - protocol
 
 # esbuild's install script only checks its binary, which pnpm already installs from its
 # platform package, so it doesn't need to run.
