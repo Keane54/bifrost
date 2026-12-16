@@ -940,6 +940,112 @@ struct SlackReaderTests {
         #expect(await bed.reader.cachedCount(other) == 0)
     }
 
+    // 1D M2: a stop that reaches the reader before an ask the service checked earlier refuses
+    // it, as the ask's mark is older than the stop, so nothing is queued and nothing reaches
+    // Slack, for history and for a thread whose parent the reader still holds. An ask whose mark
+    // counts the stop, as the next run's does, is answered as ever.
+    @Test func aStopThatReachesTheReaderFirstRefusesTheAsk() async {
+        let bed = await Bed()
+        let parent = SlackFixtures.message(5, replies: 1)
+        bed.web.always(.conversationsHistory, SlackFixtures.page([parent]))
+        bed.web.always(
+            .conversationsReplies,
+            SlackFixtures.page([parent, SlackFixtures.message(6, thread: SlackFixtures.ts(5))]))
+        let before = ReaderMark(stops: 0, leaves: 0)
+        _ = await bed.reader.history(channel, limit: 30, for: module, seen: before)
+        bed.clock.advance(by: .seconds(61))
+        await bed.reader.moduleStopped(module)
+        let history = await bed.reader.history(other, limit: 30, for: module, seen: before)
+        #expect(history == .failure(.moduleStopped))
+        let thread = await bed.reader.thread(
+            channel, ts: SlackFixtures.ts(5), for: module, seen: before)
+        #expect(thread == .failure(.moduleStopped))
+        bed.clock.advance(by: .seconds(61))
+        await bed.settled()
+        #expect(bed.asked() == [channel])
+        #expect(bed.calls(.conversationsReplies).isEmpty)
+
+        let after = ReaderMark(stops: 1, leaves: 0)
+        let next = await bed.reader.history(other, limit: 30, for: module, seen: after)
+        #expect(numbers(page(next)) == [5])
+        #expect(bed.asked() == [channel, other])
+    }
+
+    // A leave that reaches the reader before an ask for that channel the service checked earlier
+    // refuses it the same way, for history and for a thread, and nothing reaches Slack.
+    @Test func aLeaveThatReachesTheReaderFirstRefusesTheAsk() async {
+        let bed = await Bed()
+        let parent = SlackFixtures.message(5, replies: 1)
+        bed.web.always(.conversationsHistory, SlackFixtures.page([parent]))
+        bed.web.always(
+            .conversationsReplies,
+            SlackFixtures.page([parent, SlackFixtures.message(6, thread: SlackFixtures.ts(5))]))
+        let before = ReaderMark(stops: 0, leaves: 0)
+        _ = await bed.reader.history(channel, limit: 30, for: module, seen: before)
+        // The read is due again, so only the mark keeps the reader from reading the channel.
+        bed.clock.advance(by: .seconds(61))
+        await bed.reader.moduleLeft(module, channels: [channel])
+        let history = await bed.reader.history(channel, limit: 30, for: module, seen: before)
+        #expect(history == .failure(.channelLeft))
+        let thread = await bed.reader.thread(
+            channel, ts: SlackFixtures.ts(5), for: module, seen: before)
+        #expect(thread == .failure(.channelLeft))
+        await bed.settled()
+        #expect(bed.asked() == [channel])
+        #expect(bed.calls(.conversationsReplies).isEmpty)
+    }
+
+    // R18: a leave refuses only asks for the channel the module left, so a read of a channel it
+    // still has, checked before the leave reached the reader, is answered.
+    @Test func aLeaveOfAnotherChannelDoesntRefuseTheAsk() async {
+        let bed = await Bed()
+        bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
+        await bed.reader.moduleLeft(module, channels: [other])
+        let read = await bed.reader.history(
+            channel, limit: 30, for: module, seen: ReaderMark(stops: 0, leaves: 0))
+        #expect(numbers(page(read)) == [1])
+        #expect(bed.asked() == [channel])
+    }
+
+    // names and user take the mark too, so a stop, or a leave of any of the module's channels,
+    // that reaches the reader before them refuses them before any lookup. Asks whose marks count
+    // what came are looked up as ever, and after a stop the module has read nobody yet.
+    @Test func namesAndUserTakeTheMarkToo() async {
+        let general = SlackChannel(id: channel, name: "general")
+        for leaving in [false, true] {
+            let bed = await Bed()
+            bed.web.always(.conversationsHistory, SlackFixtures.page([SlackFixtures.message(1)]))
+            bed.web.always(
+                .conversationsInfo,
+                SlackFixtures.info(SlackFixtures.channelObject(channel, name: "general")))
+            bed.web.always(.usersInfo, SlackFixtures.user(SlackFixtures.author, display: "user-c"))
+            let before = ReaderMark(stops: 0, leaves: 0)
+            _ = await bed.reader.history(channel, limit: 30, for: module, seen: before)
+            // A leave of a channel other than the one the user was read in still counts.
+            if leaving {
+                await bed.reader.moduleLeft(module, channels: [other])
+            } else {
+                await bed.reader.moduleStopped(module)
+            }
+            let refusal: SlackProblem = leaving ? .channelLeft : .moduleStopped
+            let after = ReaderMark(stops: leaving ? 0 : 1, leaves: leaving ? 1 : 0)
+            let names = await bed.reader.names([channel], for: module, seen: before)
+            #expect(names == .failure(refusal), "\(leaving)")
+            let user = await bed.reader.user(SlackFixtures.author, for: module, seen: before)
+            #expect(user == .failure(refusal), "\(leaving)")
+            await bed.settled()
+            #expect(bed.calls(.conversationsInfo).isEmpty, "\(leaving)")
+            #expect(bed.calls(.usersInfo).isEmpty, "\(leaving)")
+
+            let named = await bed.reader.names([channel], for: module, seen: after)
+            #expect(named == .success([general]), "\(leaving)")
+            let found = await bed.reader.user(SlackFixtures.author, for: module, seen: after)
+            #expect(found == .success(leaving ? "user-c" : nil), "\(leaving)")
+            #expect(bed.calls(.conversationsInfo).count == 1, "\(leaving)")
+            #expect(bed.calls(.usersInfo).count == (leaving ? 1 : 0), "\(leaving)")
+        }
+    }
+
     // A fetch on its way to Slack when Slack disconnects brings nothing back and tells nobody,
     // and the account has the reader forget before it says Slack isn't connected.
     @Test func aFetchInFlightAtDisconnectLeavesNothing() async throws {

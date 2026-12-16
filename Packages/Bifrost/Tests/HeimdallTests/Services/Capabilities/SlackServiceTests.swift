@@ -82,6 +82,7 @@ private struct Rig {
     let folder: TemporaryFolder
     let clock = ManualClock()
     let web: FakeSlackWeb
+    let tokens: FakeTokens
     let account: SlackAccount
     let reader: SlackReader
     let given = Given()
@@ -91,10 +92,10 @@ private struct Rig {
     init(budget: SlackBudget = .unlisted) async throws {
         folder = try TemporaryFolder()
         web = FakeSlackWeb(clock: clock)
+        tokens = FakeTokens(budget: budget)
         account = try await connectedAccount(in: folder, clock: clock)
         let reader = SlackReader(
-            tokens: FakeTokens(budget: budget), web: web, clock: clock, now: { now },
-            log: { _ in })
+            tokens: tokens, web: web, clock: clock, now: { now }, log: { _ in })
         self.reader = reader
         let given = given
         account.onDisconnect = { [weak reader] in
@@ -114,6 +115,24 @@ private struct Rig {
         service.onLost = { permission, modules in
             given.events.append("lost \(permission.rawValue) \(modules.joined(separator: ","))")
         }
+    }
+
+    // Slack answers every call the service makes, and the reader holds a thread's parent and its
+    // author for the module from a read of the only chosen channel, which is due again by the
+    // time this returns, so any call that gets past the service's checks reaches Slack.
+    func holdThread(for module: CallingModule) async {
+        let parent = SlackFixtures.message(3, replies: 1)
+        web.always(.conversationsHistory, SlackFixtures.page([parent]))
+        web.always(
+            .conversationsReplies,
+            SlackFixtures.page([parent, SlackFixtures.message(4, thread: SlackFixtures.ts(3))]))
+        web.always(
+            .conversationsInfo,
+            SlackFixtures.info(SlackFixtures.channelObject(channel, name: "general")))
+        web.always(.usersInfo, SlackFixtures.user(SlackFixtures.author, display: "user-a"))
+        given.chosen["demo"] = [channel]
+        _ = await service.history(channel: channel, limit: 30, for: module)
+        clock.advance(by: .seconds(61))
     }
 
     func stop() async {
@@ -327,6 +346,79 @@ struct SlackServiceTests {
             #expect(rig.given.permissive.count == lines, "\(thread)")
             await rig.stop()
         }
+    }
+
+    // 1D M2: each call carries the mark the service took as it checked it, the stops and leaves
+    // it had handed the reader by then. A stop or a leave the reader hears that the mark doesn't
+    // count, as one the service hands after the check would be when the reader's actor runs it
+    // before the ask, refuses all four calls before the reader queues anything. A stop and a
+    // leave handed over before the check count in the mark, so the calls after them are answered,
+    // and a stop handed after the check that reaches the reader while the ask waits there for
+    // Slack's budget refuses it too, so no order of the two lets a read through.
+    @Test func eachAskCarriesTheMarkFromItsCheck() async throws {
+        let module = demo()
+        let calls: [SlackCall] = [
+            .history(channel: channel, limit: 30),
+            .thread(channel: channel, ts: SlackFixtures.ts(3)), .channels,
+            .user(id: SlackFixtures.author),
+        ]
+        // A rig whose reader holds a thread's parent and its author, so only the mark can keep
+        // any of the calls from Slack.
+        func reading() async throws -> Rig {
+            let rig = try await Rig()
+            await rig.holdThread(for: module)
+            return rig
+        }
+
+        // The reader hears a stop, or a leave of the channel, that the service hasn't counted.
+        for leaving in [false, true] {
+            let rig = try await reading()
+            if leaving {
+                await rig.reader.moduleLeft("demo", channels: [channel])
+            } else {
+                await rig.reader.moduleStopped("demo")
+            }
+            let (heard, lines) = (rig.web.calls.count, rig.given.permissive.count)
+            let refusal: CallRefusal = leaving ? .channelNotChosen : .moduleOff
+            for call in calls {
+                let answer = await call.serve(with: rig.service, for: module)
+                #expect(answer == .failure(refusal), "\(call)")
+            }
+            #expect(await readerSettles(rig.reader))
+            #expect(rig.web.calls.count == heard, "\(leaving)")
+            #expect(rig.given.permissive.count == lines, "\(leaving)")
+            await rig.stop()
+        }
+
+        // The service hands a stop and the leave of an unticked channel before the calls.
+        let counted = try await reading()
+        counted.service.moduleStopped("demo")
+        counted.service.moduleLeft("demo", channels: [other])
+        let history = await calls[0].serve(with: counted.service, for: module)
+        #expect(stamps(history) == [SlackFixtures.ts(3)])
+        let thread = await calls[1].serve(with: counted.service, for: module)
+        #expect(stamps(thread) == [SlackFixtures.ts(3), SlackFixtures.ts(4)])
+        let names = await calls[2].serve(with: counted.service, for: module)
+        #expect(names == .success(.array([SlackChannel(id: channel, name: "general").wire])))
+        let user = await calls[3].serve(with: counted.service, for: module)
+        #expect(user == .success(SlackUser(id: SlackFixtures.author, name: "user-a").wire))
+        await counted.stop()
+
+        // The stop comes after the check and reaches the reader while the ask waits there.
+        let late = try await reading()
+        let gate = TestGate()
+        defer { gate.openAll() }
+        late.tokens.holdBudget(at: gate)
+        let service = late.service
+        let asking = Task { await service.history(channel: channel, limit: 30, for: module) }
+        #expect(await gate.waitUntilHolding(1))
+        late.service.moduleStopped("demo")
+        await late.service.waitForReader()
+        gate.openAll()
+        #expect(await ended(asking).map(\.pending) == .failure(.moduleOff))
+        #expect(await readerSettles(late.reader))
+        #expect(late.web.calls(.conversationsHistory).count == 1)
+        await late.stop()
     }
 
     // R4: a thread whose replies are far over the host's line keeps its parent and then the

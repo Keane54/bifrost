@@ -11,17 +11,20 @@ import Observation
 // Each call waits for what's been handed to the reader before it (the stops of runs that have
 // ended and the channels a module lost), then checks in the same turn as it asks the reader that
 // the module may read Slack now: it's on, it holds slack-read, it chose the channel when the call
-// reads one, and Slack's connected, in that order. Once the reader has answered and a page is cut
-// to fit the host's line, it checks again as the last thing it does before handing the answer
-// over, in that same turn, so a channel unticked, slack-read turned off or a Disconnect started
-// while the reader worked lets nothing through. The router still waits for Bifrost's secrets and
-// filters the answer after that, and the runtime sends it, so a change in those last moments can't
-// stop an answer that had already passed. Slack not being connected, or having signed
-// Bifrost out, is slack-not-connected, a thread the reader hasn't seen is bad-input, a read the
-// reader dropped as the module left the channel is channel-not-chosen, even when the user ticked
-// it again meanwhile, one it dropped as the run stopped is module-off, and anything else is
-// call-failed, with the method and Slack's code in the Event log only, as the reader writes it. A
-// read that's handed over writes its Permissive line.
+// reads one, and Slack's connected, in that order. The check also takes the ask's mark, the stops
+// and leaves the service has handed the reader so far, and the reader refuses the ask once it has
+// heard more, so a stop or an untick that comes after the check lets the reader read nothing for
+// the module, whether it reaches the reader before the ask or while the ask waits there. Once the
+// reader has answered and a page is cut to fit the host's line, it checks again as the last thing
+// it does before handing the answer over, in that same turn, so a channel unticked, slack-read
+// turned off or a Disconnect started while the reader worked lets nothing through. The router
+// still waits for Bifrost's secrets and filters the answer after that, and the runtime sends it,
+// so a change in those last moments can't stop an answer that had already passed. Slack not being
+// connected, or having signed Bifrost out, is slack-not-connected, a thread the reader hasn't seen
+// is bad-input, a read the reader dropped as the module left the channel is channel-not-chosen,
+// even when the user ticked it again meanwhile, one it dropped as the run stopped is module-off,
+// and anything else is call-failed, with the method and Slack's code in the Event log only, as the
+// reader writes it. A read that's handed over writes its Permissive line.
 //
 // A run's end and slack-read turned off hand the reader the module's stop, and a Disconnect or a
 // sign-out tells the core every module that held slack-read has lost it, once the reader has
@@ -67,6 +70,9 @@ package final class SlackService: SlackCalls {
     // The modules with a run whose end the reader hasn't heard yet, so a second end of the same
     // run, as a Remove of a running module sends, hands it nothing.
     @ObservationIgnored private var running: Set<String> = []
+    // The stops and leaves handed to the reader so far, each counted in the turn it's handed, so
+    // a call's mark, taken in the turn it's checked, counts exactly what came before the check.
+    @ObservationIgnored private var handed = ReaderCounts()
     // True while a Disconnect tells the core what each module lost. The reader has just dropped
     // everything, so the revoke that comes back hands it no stop.
     @ObservationIgnored private var losingAll = false
@@ -123,12 +129,12 @@ package final class SlackService: SlackCalls {
 
     package func channels(for module: CallingModule) async -> Result<[SlackChannel], CallRefusal> {
         await waitForReader()
-        let reader: SlackReader
+        let ask: Ask
         switch ready(module) {
-        case .success(let ready): reader = ready
+        case .success(let ready): ask = ready
         case .failure(let refusal): return .failure(refusal)
         }
-        let result = await reader.names(chosen(module.id), for: module.id)
+        let result = await ask.reader.names(chosen(module.id), for: module.id, seen: ask.seen)
         // A channel unticked while the names were looked up isn't the module's any more.
         let now = Set(chosen(module.id))
         let found = result.map { list in list.filter { now.contains($0.id) } }
@@ -142,13 +148,13 @@ package final class SlackService: SlackCalls {
         -> Result<SlackPage, CallRefusal>
     {
         await waitForReader()
-        let reader: SlackReader
+        let ask: Ask
         switch ready(module, channel: channel) {
-        case .success(let ready): reader = ready
+        case .success(let ready): ask = ready
         case .failure(let refusal): return .failure(refusal)
         }
         let answer: Result<SlackPage, CallRefusal>
-        switch await reader.history(channel, limit: limit, for: module.id) {
+        switch await ask.reader.history(channel, limit: limit, for: module.id, seen: ask.seen) {
         case .success(let page): answer = .success(await Self.cut(page, thread: false))
         case .failure(let problem): answer = .failure(Self.refusal(problem))
         }
@@ -159,13 +165,13 @@ package final class SlackService: SlackCalls {
         -> Result<SlackPage, CallRefusal>
     {
         await waitForReader()
-        let reader: SlackReader
+        let ask: Ask
         switch ready(module, channel: channel) {
-        case .success(let ready): reader = ready
+        case .success(let ready): ask = ready
         case .failure(let refusal): return .failure(refusal)
         }
         let answer: Result<SlackPage, CallRefusal>
-        switch await reader.thread(channel, ts: ts, for: module.id) {
+        switch await ask.reader.thread(channel, ts: ts, for: module.id, seen: ask.seen) {
         case .success(let page): answer = .success(await Self.cut(page, thread: true))
         case .failure(let problem): answer = .failure(Self.refusal(problem))
         }
@@ -176,12 +182,13 @@ package final class SlackService: SlackCalls {
         -> Result<SlackUser?, CallRefusal>
     {
         await waitForReader()
-        let reader: SlackReader
+        let ask: Ask
         switch ready(module) {
-        case .success(let ready): reader = ready
+        case .success(let ready): ask = ready
         case .failure(let refusal): return .failure(refusal)
         }
-        let found = await reader.user(id, for: module.id).mapError(Self.refusal)
+        let found = await ask.reader.user(id, for: module.id, seen: ask.seen)
+            .mapError(Self.refusal)
         let answer = found.map { name in name.map { SlackUser(id: id, name: $0) } }
         return handOver(answer, module, part: .user)
     }
@@ -246,19 +253,24 @@ package final class SlackService: SlackCalls {
 
     // Hands the reader the module's stop, after everything handed to it before: its waiting
     // fetches go unless another module asked for them, and what only it read goes a minute later.
+    // A call checked before this turn is refused, whenever the reader gets to it.
     func moduleStopped(_ module: String) {
+        handed.stopped(module)
         toReader { await $0.moduleStopped(module) }
     }
 
     // Hands the reader the channels the module lost, after everything handed to it before, so it
-    // lets go of them and can't look up who wrote there any more.
+    // lets go of them and can't look up who wrote there any more. A call for one of them, or for
+    // the module's channels or a user, checked before this turn is refused the same way.
     func moduleLeft(_ module: String, channels lost: [String]) {
         guard !lost.isEmpty else { return }
+        handed.left(module, channels: lost)
         toReader { await $0.moduleLeft(module, channels: lost) }
     }
 
     // Hands the reader the work after everything handed to it before, as stops and channels a
     // module lost have to reach it in turn and ahead of the Slack calls that come after them.
+    // Stops and leaves go through moduleStopped and moduleLeft, which count them for the marks.
     func toReader(_ work: @escaping @Sendable (SlackReader) async -> Void) {
         guard let reader = parts?.reader else { return }
         let previous = readerWork
@@ -292,11 +304,18 @@ package final class SlackService: SlackCalls {
 
     // MARK: Private
 
-    // The reader, when the module may read Slack now: it's on, it holds slack-read, it chose the
-    // channel when the call reads one, and Slack's connected. slack-read goes first, as a module
-    // keeps its channels while the switch is off.
+    // The reader to ask and the mark the ask carries.
+    private struct Ask {
+        let reader: SlackReader
+        let seen: ReaderMark
+    }
+
+    // The reader and the ask's mark, when the module may read Slack now: it's on, it holds
+    // slack-read, it chose the channel when the call reads one, and Slack's connected. slack-read
+    // goes first, as a module keeps its channels while the switch is off. The mark is taken here,
+    // in the same turn as the check, so it counts every stop and leave handed over before it.
     private func ready(_ module: CallingModule, channel: String? = nil)
-        -> Result<SlackReader, CallRefusal>
+        -> Result<Ask, CallRefusal>
     {
         guard module.isOn() else { return .failure(.moduleOff) }
         guard module.allows(.slackRead) else { return .failure(.notAllowed) }
@@ -304,7 +323,7 @@ package final class SlackService: SlackCalls {
             return .failure(.channelNotChosen)
         }
         guard isConnected, let reader = parts?.reader else { return .failure(.slackNotConnected) }
-        return .success(reader)
+        return .success(Ask(reader: reader, seen: handed.mark(module.id, channel: channel)))
     }
 
     // The answer, when the module may still read Slack and the channel, if any, as this last
