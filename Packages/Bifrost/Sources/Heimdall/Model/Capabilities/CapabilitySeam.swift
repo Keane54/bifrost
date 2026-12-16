@@ -17,6 +17,8 @@ import BifrostModuleHostCore
 // What every capability's service hears from the core as a module's life goes on: a run ending, a
 // permission switched off, a Remove, and Bifrost quitting, after which flush waits for any write
 // still to land. Each has a default that does nothing, so a service only writes the ones it needs.
+// runEnded can come more than once for one run, as a Remove of a running module ends its run and
+// then forgets it, and for a module that isn't running at all, so a service keeps it idempotent.
 // It's Sendable, as the router holds its services across actors, and every main-actor class is.
 @MainActor package protocol CapabilityService: AnyObject, Sendable {
     func runEnded(module: String)

@@ -780,8 +780,8 @@ package final class HeimdallCore {
         _ = desk.refuseLink(moduleName: module.manifest.name)
     }
 
-    // Tells each service the modules lost the permission, once its grant is written and its
-    // desk items have gone.
+    // Tells each service the modules lost the permission, once its grant's change is made, or
+    // queued until heimdall.json opens, and its desk items have gone.
     private func tellRevoked(_ permission: ModulePermission, modules ids: [String]) {
         for id in ids {
             for service in lifecycle { service.revoked(permission, module: id) }

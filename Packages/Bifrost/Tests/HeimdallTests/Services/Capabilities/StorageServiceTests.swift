@@ -151,8 +151,9 @@ struct StorageServiceTests {
     }
 
     // Storage takes no permission, so it's the run's switch that counts: a module that went off
-    // while its calls waited for a forget gets null for a get and module-off for a set, which
-    // stores nothing.
+    // while its calls waited gets null for a get and module-off for a set, which stores nothing.
+    // What they wait for here isn't a forget, so the stored value is still there and only the
+    // switch keeps the get from it.
     @Test func aSwitchTurnedOffWhileTheCallWaitedDoesNothing() async throws {
         let rig = try StorageRig()
         defer { rig.support.remove() }
@@ -162,7 +163,8 @@ struct StorageServiceTests {
         await rig.service.flush()
         let gate = TestGate()
         defer { gate.openAll() }
-        let forget = rig.forgetHeld(at: gate)
+        let held = Task { await gate.pass() }
+        rig.forgets.running = held
         let asked = rig.forgets.asked
         let service = rig.service
         let get = Task { await service.get(key: "k", for: ideas) }
@@ -173,8 +175,8 @@ struct StorageServiceTests {
         gate.open()
         #expect(await ended(get) == .success(.null))
         #expect(refusal(await ended(set)) == .moduleOff)
-        await ended(forget)
+        await ended(held)
         await rig.service.flush()
-        #expect(!fileExists(try rig.folder().path(percentEncoded: false)))
+        #expect(try storedValues(rig.file()) == ["k": .number(1)])
     }
 }
