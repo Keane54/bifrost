@@ -705,6 +705,10 @@ struct ModulesSectionTests {
     // search finds it by its label, and a search for another row's label leaves it out.
     @Test func theSettingsRowShowsUsedOfCap() async throws {
         #expect(ModulesRows.jobsInAll(used: 3, cap: 200) == "3 of 200 used today")
+        // A count past the cap, from a heimdall.json Heimdall couldn't read or a cap lowered after
+        // jobs ran, shows as the cap reached rather than a number bigger than the cap.
+        #expect(ModulesRows.jobsInAll(used: 1_000_000, cap: 200) == "200 of 200 used today")
+        #expect(ModulesRows.jobsInAll(used: 150, cap: 100) == "100 of 100 used today")
         #expect(ModulesRows.dailyCapsInAll == 1...1000)
         #expect(ModulesSection.dailyCapInAll(" 12 ") == 12)
         #expect(ModulesSection.dailyCapInAll("1000") == 1000)

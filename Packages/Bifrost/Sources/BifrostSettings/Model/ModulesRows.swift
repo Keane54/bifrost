@@ -95,8 +95,10 @@ package enum ModulesRows {
     // 2026-12-16. Its field takes the same range as Heimdall.
     package static let dailyCapsInAll = 1...1000
 
+    // A count past the cap shows as the cap, as it can only come from a heimdall.json Heimdall
+    // couldn't read, which it counts as full, or from a cap lowered after the jobs ran.
     package static func jobsInAll(used: Int, cap: Int) -> String {
-        "\(used) of \(cap) used today"
+        "\(min(used, cap)) of \(cap) used today"
     }
 
     // The folder with the home folder shown as "~", so a long path still fits on the row. A
