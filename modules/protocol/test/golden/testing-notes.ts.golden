@@ -3,7 +3,7 @@
 import type { Json } from '../../client/calls.ts'
 import type { Note, NoteCard, NoteState } from '../../client/generated/notes.ts'
 import { callText } from '../call-args.ts'
-import { cleanText, isHidden } from '../../text.ts'
+import { isHidden } from '../../text.ts'
 
 // A call of notes.json as Bifrost reads it (parse in Notes.generated.swift).
 export type NotesParsedCall =
@@ -14,6 +14,7 @@ export type NotesParsedCall =
       readonly body: string
       readonly cards: NoteCard[]
       readonly parent: string | null
+      readonly topic: string | null
     }
   | {
       readonly name: 'notes.tidy'
@@ -56,7 +57,7 @@ export function parseNotesCall(
       return { name: 'notes.list', limit }
     }
     case 'notes.write': {
-      const fields = objectFields(args, ['title', 'body', 'cards', 'parent'])
+      const fields = objectFields(args, ['title', 'body', 'cards', 'parent', 'topic'])
       if (fields === undefined) return 'bad-input'
       const title = text(fields.title, 1, 80, [])
       const body = text(given(fields, 'body', ''), 0, 300, [0x0a, 0x09])
@@ -66,24 +67,26 @@ export function parseNotesCall(
         'parent',
         (item: unknown) => formatted(item, notesFormats.isNoteId),
       )
+      const topic = optional(fields, 'topic', (item: unknown) => cleaned(item, 40, false, false))
       if (
         title === undefined ||
         body === undefined ||
         cards === undefined ||
-        parent === undefined
+        parent === undefined ||
+        topic === undefined
       ) {
         return 'bad-input'
       }
-      return { name: 'notes.write', title, body, cards, parent }
+      return { name: 'notes.write', title, body, cards, parent, topic }
     }
     case 'notes.tidy': {
       const fields = objectFields(args, ['prompt', 'json', 'state'])
       if (fields === undefined) return 'bad-input'
       const prompt = cleaned(fields.prompt, 8_000, true, true)
-      const json = bool(given(fields, 'json', false))
+      const jsonArg = bool(given(fields, 'json', false))
       const state = oneOf(given(fields, 'state', 'draft'), ['draft', 'needs-you', 'done'] as const)
-      if (prompt === undefined || json === undefined || state === undefined) return 'bad-input'
-      return { name: 'notes.tidy', prompt, json, state }
+      if (prompt === undefined || jsonArg === undefined || state === undefined) return 'bad-input'
+      return { name: 'notes.tidy', prompt, json: jsonArg, state }
     }
     default:
       return 'unknown-call'
@@ -113,10 +116,10 @@ export function checkNotesSample(key: string, value: unknown): { readonly value:
 function readNoteCard(value: unknown): NoteCard | undefined {
   const fields = exactFields(value, ['label', 'text'])
   if (fields === undefined) return undefined
-  const label = kept(fields.label, 40, false, false, false)
-  const text = str(fields.text)
-  if (label === undefined || text === undefined) return undefined
-  return { label, text }
+  const label = text(fields.label, 1, 40, [])
+  const textField = str(fields.text)
+  if (label === undefined || textField === undefined) return undefined
+  return { label, text: textField }
 }
 
 // A Note as Bifrost reads it from where it's given (NoteSummary(wire:)): exactly its keys, each of
@@ -231,6 +234,17 @@ function text(
   return callText(value, min, max, allowed) ?? undefined
 }
 
+// The text with every hidden character taken out but the tab and LF with lines, as
+// Bifrost's cleanText leaves it, which drops them rather than turning them into spaces.
+function withoutHidden(text: string, lines: boolean): string {
+  let clean = ''
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    if (!isHidden(code) || (lines && (code === 0x0a || code === 0x09))) clean += char
+  }
+  return clean
+}
+
 // Text that's cleaned rather than refused, and measured once it's clean. With notBlank
 // it can't hold only white space and characters that show nothing.
 function cleaned(
@@ -240,7 +254,7 @@ function cleaned(
   notBlank: boolean,
 ): string | undefined {
   if (typeof value !== 'string') return undefined
-  const clean = cleanText(value, lines)
+  const clean = withoutHidden(value, lines)
   if (notBlank && blank.test(clean)) return undefined
   return clean.length > most ? undefined : clean
 }
@@ -258,11 +272,7 @@ function kept(
   ellipsis: boolean,
 ): string | undefined {
   if (typeof value !== 'string') return undefined
-  let clean = ''
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0
-    if (!isHidden(code) || (lines && (code === 0x0a || code === 0x09))) clean += char
-  }
+  let clean = withoutHidden(value, lines)
   if (trim) clean = trimmed(clean)
   if (clean.length > most) {
     clean = ellipsis ? `${cut(clean, most - 1)}\u{2026}` : cut(clean, most)

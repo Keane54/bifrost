@@ -126,6 +126,17 @@ function time(value: unknown): number | undefined {
   return Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : undefined
 }
 
+// The text with every hidden character taken out but the tab and LF with lines, as
+// Bifrost's cleanText leaves it, which drops them rather than turning them into spaces.
+function withoutHidden(text: string, lines: boolean): string {
+  let clean = ''
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    if (!isHidden(code) || (lines && (code === 0x0a || code === 0x09))) clean += char
+  }
+  return clean
+}
+
 // Text Bifrost hands out, read from where it's given: every hidden character taken out
 // (but the tab and LF with lines), trimmed with trim, and cut at a whole character to
 // most units, with an ellipsis as the last with ellipsis. Trimmed text can't be empty.
@@ -137,11 +148,7 @@ function kept(
   ellipsis: boolean,
 ): string | undefined {
   if (typeof value !== 'string') return undefined
-  let clean = ''
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0
-    if (!isHidden(code) || (lines && (code === 0x0a || code === 0x09))) clean += char
-  }
+  let clean = withoutHidden(value, lines)
   if (trim) clean = trimmed(clean)
   if (clean.length > most) {
     clean = ellipsis ? `${cut(clean, most - 1)}\u{2026}` : cut(clean, most)

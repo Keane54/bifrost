@@ -153,6 +153,15 @@ enum CapabilityExamples {
             sampleData: nil,
             grants: [.notesRead, .notesTidy],
             outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "notes", name: "aTopicLosesItsLineBreaksBeforeItsCap", call: "notes.write",
+            args: .object([
+                "title": .string("Plans"),
+                "topic": .string(String(repeating: "ab\n", count: 20)),
+            ]),
+            sampleData: nil,
+            grants: [.notesRead, .notesTidy],
+            outcome: .answer(.null)),
     ]
 
     private static let slack: [CapabilityExample] = [

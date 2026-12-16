@@ -63,9 +63,9 @@ package enum BoardCall: Sendable, Equatable {
     {
         switch name {
         case .cards:
-            guard let fields = objectFields(args, only: ["filter"]),
-                let filter = Optional(fields["filter"] ?? .null)
+            guard let fields = objectFields(args, only: ["filter"])
             else { return .failure(.badInput) }
+            let filter = fields["filter"] ?? .null
             return .success(.cards(filter: filter))
         case .size:
             guard objectFields(args, only: []) != nil else { return .failure(.badInput) }
@@ -83,7 +83,9 @@ package enum BoardCall: Sendable, Equatable {
         case .cards(let filter):
             return await service.cards(filter: filter, for: module).map { .array($0.map(\.wire)) }
         case .size:
-            return await service.size(for: module).map { $0.map { .number(Double($0)) } ?? .null }
+            return await service.size(for: module).map { answer in
+                answer.map { .number(Double($0)) } ?? .null
+            }
         }
     }
 }
@@ -113,9 +115,9 @@ package struct BoardCard: Sendable, Equatable {
         ])
     }
 
-    // A BoardCard read back from its wire form, which is how a sample file gives the answers a real
-    // call would: exactly its keys, each of its shape, with text cleaned and cut as Bifrost cuts
-    // it, or nil.
+    // A BoardCard read from its wire form, as a module sends it in a call's args or a sample file
+    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
+    // text cleaned and cut as Bifrost cuts it, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["title", "movedAt"]),
             let title = keptText(fields["title"], most: 80, trim: true),

@@ -2,15 +2,18 @@
 // installed. wire.lock.json holds, for each capability, its version, a SHA-256 of everything about
 // it a module could notice, and the surface a change is compared on: its calls with their
 // permissions, args and answers, its types' fields, its enums, formats, refusal codes and
-// permissions, and the limits its args are bounded by.
+// permissions, and the value of every limit its args, answers and types name.
 //
 // A change that narrows what a module can rely on is refused at any version: a call, arg, answer
-// field, type, format, enum value, permission or refusal code that goes, an arg that's needed now
-// or takes less than it did, a changed pattern or default, or an answer or field of another shape.
+// field, type, format, enum value, permission or refusal code that goes, an arg that's needed now,
+// an arg or a field of a type only args take that takes less than it did, a changed pattern or
+// default, or an answer or a field of any other type of another shape, down to the value of a
+// limit it names.
 // Anything else that changes the fingerprint, such as a new call, an optional arg, a field or a
 // refusal's message, needs the version to go up by exactly one. Docs and examples change nothing.
 import { createHash } from 'node:crypto'
 
+import { pathText, SpecError } from './check.ts'
 import { capabilityModel, isOptional, limitsIn, typesIn } from './model.ts'
 import type { ArgModel, CapabilityModel, Form } from './model.ts'
 import type { Core, Json, Limit, Spec, Specs } from './spec.ts'
@@ -48,7 +51,8 @@ export interface Surface {
   formats: Record<string, string>
   refusals: string[]
   permissions: string[]
-  // Each limit an arg, a default or a format's count names: a number, or a range's ends.
+  // Each limit an arg, an answer, a type's field, a default or a format's count names: a number,
+  // or a range's ends.
   limits: Record<string, number | [number, number]>
 }
 
@@ -121,7 +125,11 @@ export function surface(spec: Spec, core: Core = emptyCore): Surface {
       limitsIn(arg.form).forEach(name)
       if (typeof arg.default === 'string' && arg.form.kind === 'int') name(arg.default)
     }
+    limitsIn(call.answer).forEach(name)
     calls[call.wire] = { permission: call.permission, args, answer: formJson(call.answer) }
+  }
+  for (const type of model.types) {
+    for (const field of type.fields) limitsIn(field.form).forEach(name)
   }
   for (const pattern of Object.values(spec.formats)) {
     for (const [, limit] of pattern.matchAll(/\{([a-z][A-Za-z0-9]*)\}/g)) name(limit)
@@ -239,9 +247,39 @@ export function lockText(lock: Lock): string {
   return `${JSON.stringify({ generatedBy, capabilities: lock.capabilities }, null, 2)}\n`
 }
 
+// Reads wire.lock.json, or throws a SpecError saying what's wrong with it. A lock that's missing
+// or broken is never read as empty, as that would let any change to a spec through.
 export function readLock(text: string): Lock {
-  const value = JSON.parse(text) as Partial<Lock>
-  return { generatedBy: value.generatedBy, capabilities: value.capabilities ?? {} }
+  const fail = (path: (string | number)[], message: string): never => {
+    throw new SpecError([{ file: 'wire.lock.json', path: pathText(path), message }])
+  }
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch (error) {
+    return fail([], `isn't JSON: ${(error as Error).message}`)
+  }
+  const capabilities = isObjectJson(value as Json) ? (value as Lock).capabilities : undefined
+  if (!isObjectJson(capabilities as unknown as Json)) {
+    return fail([], 'needs to be an object with the capabilities it locks')
+  }
+  const lock = value as Lock
+  for (const [name, entry] of Object.entries(lock.capabilities)) {
+    const fields = entry as Partial<LockEntry>
+    if (!isObjectJson(entry as unknown as Json)) {
+      fail(['capabilities', name], 'needs to be an object')
+    }
+    if (!Number.isSafeInteger(fields.version) || (fields.version ?? 0) < 1) {
+      fail(['capabilities', name, 'version'], 'needs to be a whole number from 1')
+    }
+    if (typeof fields.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(fields.sha256)) {
+      fail(['capabilities', name, 'sha256'], 'needs to be a SHA-256 in lower-case hex')
+    }
+    if (!isObjectJson(fields.surface as unknown as Json)) {
+      fail(['capabilities', name, 'surface'], 'needs to be an object')
+    }
+  }
+  return { generatedBy: lock.generatedBy, capabilities: lock.capabilities }
 }
 
 // What the new surface takes away from the old.
@@ -273,15 +311,23 @@ function narrowing(old: Surface, now: Surface, model: CapabilityModel): string[]
   }
 
   // A type an arg takes can't gain a field either, as a module that sends one without it would
-  // be refused.
+  // be refused. A type only args take can take more than it did in a field, but never less,
+  // while any other type keeps each field's shape and the value of each limit it names, as a
+  // module reads it.
   const argTypes = new Set(model.calls.flatMap(call =>
     call.args.flatMap(arg => reachable(typesIn(arg.form), model))))
+  const answerTypes = new Set(model.calls.flatMap(call =>
+    reachable(typesIn(call.answer), model)))
   for (const [type, fields] of Object.entries(old.types)) {
     const kept = now.types[type]
     if (kept === undefined) continue
     for (const field of gone(fields, kept)) lines.push(`${type}'s field ${field} is gone`)
+    const argsOnly = argTypes.has(type) && !answerTypes.has(type)
     for (const [field, form] of Object.entries(fields)) {
-      if (Object.hasOwn(kept, field) && canonical(kept[field]) !== canonical(form)) {
+      if (!Object.hasOwn(kept, field)) continue
+      if (argsOnly && !widens(form, old, kept[field], now)) {
+        lines.push(`${type}'s field ${field} takes less than it did`)
+      } else if (!argsOnly && !sameShape(form, old, kept[field], now)) {
         lines.push(`${type}'s field ${field} has another shape now`)
       }
     }
@@ -299,7 +345,7 @@ function narrowing(old: Surface, now: Surface, model: CapabilityModel): string[]
       lines.push(`${call} needs ${after.permission ?? 'no permission'} now, not ` +
         `${before.permission ?? 'none'}`)
     }
-    if (canonical(before.answer) !== canonical(after.answer)) {
+    if (!sameShape(before.answer, old, after.answer, now)) {
       lines.push(`${call}'s answer has another shape now`)
     }
     for (const arg of gone(before.args, after.args)) lines.push(`${call}'s arg ${arg} is gone`)
@@ -362,12 +408,15 @@ function resolvePattern(pattern: string, surface: Surface): string {
   })
 }
 
+// True when the two forms are the same, down to the value of each limit they name.
+function sameShape(before: Json, old: Surface, after: Json, now: Surface): boolean {
+  return canonical(before) === canonical(after) &&
+    canonical(limitValues(before, old)) === canonical(limitValues(after, now))
+}
+
 // True when the new form takes everything the old one did, reading limits from each surface.
 function widens(before: Json, old: Surface, after: Json, now: Surface): boolean {
-  if (canonical(before) === canonical(after) &&
-    canonical(limitValues(before, old)) === canonical(limitValues(after, now))) {
-    return true
-  }
+  if (sameShape(before, old, after, now)) return true
   // Any JSON takes everything, and any string takes every string a narrower form did.
   if (after === 'json') return true
   const textual = ['format', 'enum', 'text', 'clean', 'kept']

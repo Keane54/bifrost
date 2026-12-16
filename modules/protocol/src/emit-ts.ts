@@ -24,8 +24,25 @@ const reserved = new Set([
   'typeof', 'var', 'void', 'while', 'with', 'yield', 'let', 'static', 'await',
 ])
 
-// A local name for an arg, which can't be a reserved word.
-const local = (name: string) => (reserved.has(name) ? `${name}Arg` : name)
+// The helpers a testing file can define, which a local in parse or a type reader can't shadow,
+// as the helper would then be read before the local is set.
+const helperNames = new Set([
+  'objectFields', 'exactFields', 'given', 'optional', 'json', 'bool', 'str', 'wholeNumber', 'time',
+  'formatted', 'isKeyPair', 'oneOf', 'text', 'withoutHidden', 'cleaned', 'blank', 'kept',
+  'characters', 'trimmed', 'cut', 'list', 'nullable', 'map', 'isObject', 'callText', 'isHidden',
+  'BifrostCallError',
+])
+
+// The names each place uses itself: a client call's function, its done and its group of args,
+// parse's own args and fields, and a type reader's value and fields.
+const clientNames = ['call', 'done', 'options', 'request']
+const parseNames = ['name', 'args', 'fields', ...helperNames]
+const readerNames = ['value', 'fields', ...helperNames]
+
+// A local name for an arg or a field, which can't be a reserved word or a name the code around it
+// uses.
+const local = (name: string, taken: readonly string[], suffix = 'Arg') =>
+  (reserved.has(name) || taken.includes(name) ? `${name}${suffix}` : name)
 
 class TSError extends Error {}
 
@@ -195,7 +212,8 @@ function clientCall(call: CallModel): string[] {
   const order = clientOrder(call)
   const positional = order.slice(0, call.client.positional.length)
   const options = order.slice(call.client.positional.length)
-  const params = positional.map(arg => `${local(arg.name)}${isOptional(arg) ? '?' : ''}: ` +
+  const params = positional.map(arg =>
+    `${local(arg.name, clientNames)}${isOptional(arg) ? '?' : ''}: ` +
     tsType(arg.form))
   const group = options.every(isOptional) ? 'options' : 'request'
   if (call.client.options !== undefined) {
@@ -205,7 +223,7 @@ function clientCall(call: CallModel): string[] {
   }
   const sent = order.map(arg => {
     const from = positional.includes(arg)
-      ? local(arg.name)
+      ? local(arg.name, clientNames)
       : `${group}${group === 'options' ? '?' : ''}.${arg.name}`
     const value = needsCast(arg.form) ? `${from} as Json | undefined` : from
     return value === arg.name ? arg.name : `${arg.name}: ${value}`
@@ -336,8 +354,9 @@ class TestingTS {
     if (this.uses.helpers.has('callText')) {
       imports.push('import { callText } from \'../call-args.ts\'')
     }
-    const text = ['cleanText', 'isHidden'].filter(name => this.uses.helpers.has(name))
-    if (text.length > 0) imports.push(`import { ${text.join(', ')} } from '../../text.ts'`)
+    if (this.uses.helpers.has('withoutHidden')) {
+      imports.push('import { isHidden } from \'../../text.ts\'')
+    }
     const lines = [...header(`capabilities/${spec.capability}.json`), ...imports, '', ...body]
     return `${lines.join('\n')}\n`
   }
@@ -429,12 +448,12 @@ class TestingTS {
       }
       case 'clean':
         use('cleaned')
-        use('cleanText')
+        use('withoutHidden')
         return `cleaned(${value}, ${grouped(this.limitValue(form.limit))}, ${form.lines}, ` +
           `${form.notBlank})`
       case 'kept':
         use('kept')
-        use('isHidden')
+        use('withoutHidden')
         return `kept(${value}, ${grouped(form.most)}, ${form.trim}, ${form.lines}, ` +
           `${form.ellipsis})`
       case 'list': {
@@ -502,9 +521,10 @@ class TestingTS {
         ...fit(`const fields = objectFields(args, ${keys})`, '      ', 'ts'),
         '      if (fields === undefined) return \'bad-input\'')
       for (const arg of call.args) {
-        lines.push(...fit(`const ${local(arg.name)} = ${this.argRead(arg)}`, '      ', 'ts'))
+        lines.push(...fit(`const ${local(arg.name, parseNames)} = ${this.argRead(arg)}`, '      ',
+          'ts'))
       }
-      const checks = call.args.map(arg => `${local(arg.name)} === undefined`)
+      const checks = call.args.map(arg => `${local(arg.name, parseNames)} === undefined`)
       const single = `if (${checks.join(' || ')}) return 'bad-input'`
       if (6 + single.length <= 100) {
         lines.push(`      ${single}`)
@@ -513,8 +533,10 @@ class TestingTS {
           `        ${check}${place < checks.length - 1 ? ' ||' : ''}`), '      ) {',
         '        return \'bad-input\'', '      }')
       }
-      const values = call.args.map(arg =>
-        (local(arg.name) === arg.name ? arg.name : `${arg.name}: ${local(arg.name)}`))
+      const values = call.args.map(arg => {
+        const name = local(arg.name, parseNames)
+        return name === arg.name ? arg.name : `${arg.name}: ${name}`
+      })
       lines.push(...fit(`return { name: ${tsString(call.wire)}, ${values.join(', ')} }`, '      ',
         'ts'), '    }')
     }
@@ -600,9 +622,10 @@ class TestingTS {
     ]
     for (const field of type.fields) {
       const read = this.read(field.form, `fields.${field.name}`)
-      lines.push(...fit(`const ${local(field.name)} = ${read}`, '  ', 'ts'))
+      lines.push(...fit(`const ${local(field.name, readerNames, 'Field')} = ${read}`, '  ', 'ts'))
     }
-    const checks = type.fields.map(field => `${local(field.name)} === undefined`)
+    const checks = type.fields.map(field =>
+      `${local(field.name, readerNames, 'Field')} === undefined`)
     const single = `if (${checks.join(' || ')}) return undefined`
     if (2 + single.length <= 100) {
       lines.push(`  ${single}`)
@@ -611,8 +634,10 @@ class TestingTS {
         `    ${check}${place < checks.length - 1 ? ' ||' : ''}`), '  ) {',
       '    return undefined', '  }')
     }
-    const values = type.fields.map(field =>
-      (local(field.name) === field.name ? field.name : `${field.name}: ${local(field.name)}`))
+    const values = type.fields.map(field => {
+      const name = local(field.name, readerNames, 'Field')
+      return name === field.name ? field.name : `${field.name}: ${name}`
+    })
     lines.push(...fit(`return { ${values.join(', ')} }`, '  ', 'ts'), '}')
     return lines
   }
@@ -719,6 +744,18 @@ class TestingTS {
         '  return callText(value, min, max, allowed) ?? undefined',
         '}',
       ]],
+      ['withoutHidden', [
+        '// The text with every hidden character taken out but the tab and LF with lines, as',
+        '// Bifrost\'s cleanText leaves it, which drops them rather than turning them into spaces.',
+        'function withoutHidden(text: string, lines: boolean): string {',
+        '  let clean = \'\'',
+        '  for (const char of text) {',
+        '    const code = char.codePointAt(0) ?? 0',
+        '    if (!isHidden(code) || (lines && (code === 0x0a || code === 0x09))) clean += char',
+        '  }',
+        '  return clean',
+        '}',
+      ]],
       ['cleaned', [
         '// Text that\'s cleaned rather than refused, and measured once it\'s clean. With notBlank',
         '// it can\'t hold only white space and characters that show nothing.',
@@ -729,7 +766,7 @@ class TestingTS {
         '  notBlank: boolean,',
         '): string | undefined {',
         '  if (typeof value !== \'string\') return undefined',
-        '  const clean = cleanText(value, lines)',
+        '  const clean = withoutHidden(value, lines)',
         '  if (notBlank && blank.test(clean)) return undefined',
         '  return clean.length > most ? undefined : clean',
         '}',
@@ -748,11 +785,7 @@ class TestingTS {
         '  ellipsis: boolean,',
         '): string | undefined {',
         '  if (typeof value !== \'string\') return undefined',
-        '  let clean = \'\'',
-        '  for (const char of value) {',
-        '    const code = char.codePointAt(0) ?? 0',
-        '    if (!isHidden(code) || (lines && (code === 0x0a || code === 0x09))) clean += char',
-        '  }',
+        '  let clean = withoutHidden(value, lines)',
         '  if (trim) clean = trimmed(clean)',
         '  if (clean.length > most) {',
         '    clean = ellipsis ? `${cut(clean, most - 1)}\\u{2026}` : cut(clean, most)',

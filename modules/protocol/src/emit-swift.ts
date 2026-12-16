@@ -503,11 +503,18 @@ class CapabilitySwift {
         )
         continue
       }
+      // Any JSON with a default can't be refused, so it's read once the guard has passed.
+      const anyJSON = (arg: ArgModel) => arg.form.kind === 'json' && Object.hasOwn(arg, 'default')
       const conditions = [
         `let fields = objectFields(args, only: ${keys})`,
-        ...call.args.map(arg => `let ${ident(arg.name)} = ${this.argRead(arg, call)}`),
+        ...call.args.filter(arg => !anyJSON(arg)).map(arg =>
+          `let ${ident(arg.name)} = ${this.argRead(arg, call)}`),
       ]
       lines.push(...guardLines(conditions, '            ', 'return .failure(.badInput)'))
+      for (const arg of call.args.filter(anyJSON)) {
+        lines.push(...fit(`let ${ident(arg.name)} = fields[${swiftString(arg.name)}] ?? ` +
+          `${this.defaultValue(arg)}`, '            ', 'swift'))
+      }
       const values = call.args.map(arg => `${ident(arg.name)}: ${ident(arg.name)}`)
       lines.push(...fit(`return .success(.${call.client.name}(${values.join(', ')}))`,
         '            ', 'swift'))
@@ -521,10 +528,7 @@ class CapabilitySwift {
     const field = `fields[${swiftString(arg.name)}]`
     if (arg.optional) return `optionalArg(${field}, ${this.reader(arg.form, call)})`
     if (!Object.hasOwn(arg, 'default')) return this.read(arg.form, field, call)
-    const given = `${field} ?? ${this.defaultValue(arg)}`
-    // Any JSON is read as it is, so a guard needs it optional to bind it.
-    if (arg.form.kind === 'json') return `Optional(${given})`
-    return this.read(arg.form, given, call)
+    return this.read(arg.form, `${field} ?? ${this.defaultValue(arg)}`, call)
   }
 
   private defaultValue(arg: ArgModel): string {
@@ -565,13 +569,22 @@ class CapabilitySwift {
         )
         continue
       }
+      // An answer whose writing has a closure of its own names its value, so no $0 sits inside
+      // another.
+      const written = this.write(call.answer, '$0')
+      if (written.includes('{')) {
+        lines.push(...fit(`return ${ask}.map { answer in`, '            ', 'swift'),
+          ...fit(this.write(call.answer, 'answer'), '                ', 'swift'),
+          '            }')
+        continue
+      }
       const encode = call.answer.kind === 'json'
         ? ''
         : call.answer.kind === 'null'
           ? '.map { WireValue.null }'
           : call.answer.kind === 'type' || call.answer.kind === 'oneOf'
             ? '.map(\\.wire)'
-            : `.map { ${this.write(call.answer, '$0')} }`
+            : `.map { ${written} }`
       lines.push(...fit(`return ${ask}${encode}`, '            ', 'swift'))
     }
     return [...lines, '        }', '    }']
@@ -633,9 +646,9 @@ class CapabilitySwift {
       '        ])',
       '    }',
       '',
-      ...comment([`A ${name} read back from its wire form, which is how a sample file ` +
-        'gives the answers a real call would: exactly its keys, each of its shape, with text ' +
-        'cleaned and cut as Bifrost cuts it, or nil.'], '    '),
+      ...comment([`A ${name} read from its wire form, as a module sends it in a call's args ` +
+        'or a sample file gives it in place of a real answer: exactly its keys, each of its ' +
+        'shape, with an answer\'s text cleaned and cut as Bifrost cuts it, or nil.'], '    '),
       limits
         ? '    package init?(wire: WireValue, limits: CallLimits) {'
         : '    package init?(wire: WireValue) {',

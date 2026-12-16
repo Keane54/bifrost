@@ -965,7 +965,7 @@ const badCases: BadCase[] = [
   {
     name: 'a needed arg after one that can be left out',
     change: files => {
-      notes(files).calls['notes.write'].client = 'write(body, title, { cards, parent })'
+      notes(files).calls['notes.write'].client = 'write(body, title, { cards, parent, topic })'
     },
     file: 'capabilities/notes.json',
     path: 'calls["notes.write"].client',
@@ -1026,6 +1026,69 @@ const badCases: BadCase[] = [
     file: 'capabilities/slack.json',
     path: 'examples[0].answer.messages[0].replies',
     message: 'needs to be a whole number from 0 to 1000000',
+  },
+  {
+    name: 'an arg with a name the generated code uses',
+    change: files => {
+      notes(files).calls['notes.write'].client =
+        'write(title, body, { cards, parent, topic, module })'
+      notes(files).calls['notes.write'].args.module = { type: 'string', optional: true }
+    },
+    file: 'capabilities/notes.json',
+    path: 'calls["notes.write"].args.module',
+    message: 'an arg can\'t be called "module", as the code generated for the call uses that ' +
+      'name itself',
+  },
+  {
+    name: 'an arg with a name every JavaScript object has',
+    change: files => {
+      notes(files).calls['notes.write'].client =
+        'write(title, body, { cards, parent, topic, valueOf })'
+      notes(files).calls['notes.write'].args.valueOf = { type: 'json', optional: true }
+    },
+    file: 'capabilities/notes.json',
+    path: 'calls["notes.write"].args.valueOf',
+    message: 'an arg can\'t be called "valueOf", as every JavaScript object has it, so the ' +
+      'framework would take a call that leaves it out as sending it',
+  },
+  {
+    name: 'a field with a name the generated code uses',
+    change: files => {
+      slack(files).types.SlackUser.fields.wire = 'string'
+    },
+    file: 'capabilities/slack.json',
+    path: 'types.SlackUser.fields.wire',
+    message: 'a field can\'t be called "wire", as the code generated for its type uses that ' +
+      'name itself',
+  },
+  {
+    name: 'two args with a target',
+    change: files => {
+      const history = slack(files).calls['slack.history']
+      history.client = 'history(channel, { limit, also })'
+      history.args.also = { format: 'channel', target: 'slack-read', optional: true }
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.history"].args',
+    message: 'only one arg of a call can have a target',
+  },
+  {
+    name: 'kept text in a type an arg takes',
+    change: files => {
+      notes(files).types.NoteCard.fields.label = { kept: 40 }
+    },
+    file: 'capabilities/notes.json',
+    path: 'types.NoteCard.fields.label',
+    message: 'kept text is cut to fit, so it can\'t be in what a module sends',
+  },
+  {
+    name: 'kept text in an arg',
+    change: files => {
+      notes(files).calls['notes.write'].args.title = { kept: 80 }
+    },
+    file: 'capabilities/notes.json',
+    path: 'calls["notes.write"].args.title',
+    message: 'kept text is cut to fit, so it can\'t be in what a module sends',
   },
 ]
 

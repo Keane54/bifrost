@@ -44,7 +44,7 @@ const isPrimitive = (name: string) => (primitives as readonly string[]).includes
 
 // A key path as JavaScript would write it, with anything outside printable ASCII escaped, so a
 // look-alike name shows what it holds.
-function pathText(path: Path): string {
+export function pathText(path: Path): string {
   let text = ''
   for (const part of path) {
     if (typeof part === 'number') text += `[${part}]`
@@ -72,6 +72,13 @@ const names = {
   call: /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*$/,
   enumValue: /^[A-Za-z0-9][A-Za-z0-9._-]*$/,
 }
+
+// The names the generated code gives its own values: parse's and serve's in a call, and a type's
+// wire and its reading back in a type, which an arg or a field can't take.
+const argNamesTaken = ['fields', 'args', 'limits', 'name', 'service', 'module']
+const fieldNamesTaken = ['wire', 'fields', 'limits', 'wireKeys']
+// Every JavaScript object has these, so the framework would read one a module left out as sent.
+const objectNames = Object.getOwnPropertyNames(Object.prototype)
 
 // The host refuses a call name over 64 characters before Heimdall sees it.
 const callNameMost = 64
@@ -662,6 +669,8 @@ function checkSpec(
     clientNames.set(client.name, callName)
   }
 
+  checkArgTexts(scope, spec.calls)
+
   const sampleNames = new Set<string>()
   for (const [sample, raw] of check.entries(['samples'], spec.samples, 'sample', names.lower)) {
     sampleNames.add(sample)
@@ -691,6 +700,39 @@ function checkSpec(
   // The values are only read against their forms once the forms themselves have passed, so a
   // broken form isn't reported a second time through every value that uses it.
   if (check.count() === before) checkValues(scope, spec)
+}
+
+// Heimdall refuses what a module sends rather than cutting it, so kept text, which Bifrost cuts to
+// fit, can't be in an arg or in any type an arg reaches, through lists, nullables, maps and the
+// fields of each type.
+function checkArgTexts(scope: Scope, calls: unknown): void {
+  if (!isObject(calls)) return
+  const reached = new Set<string>()
+  const visit = (form: unknown, path: Path): void => {
+    if (typeof form === 'string') {
+      if (scope.fields.has(form)) reach(form)
+      return
+    }
+    if (!isObject(form)) return
+    if (has(form, 'kept')) {
+      scope.check.fail(path, 'kept text is cut to fit, so it can\'t be in what a module sends')
+    }
+    if (has(form, 'type')) visit(form.type, path)
+    if (has(form, 'list')) visit(form.list, [...path, 'list'])
+    if (has(form, 'nullable')) visit(form.nullable, [...path, 'nullable'])
+    if (isObject(form.map)) visit(form.map.value, [...path, 'map', 'value'])
+  }
+  const reach = (type: string): void => {
+    if (reached.has(type)) return
+    reached.add(type)
+    for (const [field, form] of Object.entries(scope.fields.get(type) ?? {})) {
+      visit(form, ['types', type, 'fields', field])
+    }
+  }
+  for (const [name, call] of Object.entries(calls)) {
+    if (!isObject(call) || !isObject(call.args)) continue
+    for (const [arg, form] of Object.entries(call.args)) visit(form, ['calls', name, 'args', arg])
+  }
 }
 
 // Checks each sample value against its call's sample shape, and each example's answer against
@@ -823,7 +865,13 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
       check.fail([...path, 'fields'], 'a type needs at least one field')
     }
     const fields = check.entries([...path, 'fields'], type.fields, 'field', names.lower)
-    for (const [field, form] of fields) checkForm(scope, [...path, 'fields', field], form, 'field')
+    for (const [field, form] of fields) {
+      if (fieldNamesTaken.includes(field)) {
+        check.fail([...path, 'fields', field], `a field can't be called "${field}", as the ` +
+          'code generated for its type uses that name itself')
+      }
+      checkForm(scope, [...path, 'fields', field], form, 'field')
+    }
   }
 }
 
@@ -858,8 +906,19 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
     checkClient(check, [...path, 'client'], call.client, call.args)
   }
   for (const [arg, form] of check.entries([...path, 'args'], call.args, 'arg', names.lower)) {
+    if (argNamesTaken.includes(arg)) {
+      check.fail([...path, 'args', arg], `an arg can't be called "${arg}", as the code ` +
+        'generated for the call uses that name itself')
+    } else if (objectNames.includes(arg)) {
+      check.fail([...path, 'args', arg], `an arg can't be called "${arg}", as every JavaScript ` +
+        'object has it, so the framework would take a call that leaves it out as sending it')
+    }
     checkForm(scope, [...path, 'args', arg], form, 'arg')
   }
+  const targeted = isObject(call.args)
+    ? Object.values(call.args).filter(form => isObject(form) && has(form, 'target'))
+    : []
+  if (targeted.length > 1) check.fail([...path, 'args'], 'only one arg of a call can have a target')
   if (has(call, 'answer')) checkForm(scope, [...path, 'answer'], call.answer, 'answer')
   if (has(call, 'doc')) check.doc([...path, 'doc'], call.doc)
   if (has(call, 'bucket') && !scope.buckets.has(call.bucket as string)) {

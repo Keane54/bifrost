@@ -124,21 +124,21 @@ function readSlackMessage(value: unknown): SlackMessage | undefined {
   if (fields === undefined) return undefined
   const ts = formatted(fields.ts, slackFormats.isTs)
   const user = nullable(fields.user, (item: unknown) => formatted(item, slackFormats.isUser))
-  const text = kept(fields.text, 4_000, false, true, true)
+  const textField = kept(fields.text, 4_000, false, true, true)
   const threadTs = nullable(fields.threadTs, (item: unknown) => formatted(item, slackFormats.isTs))
   const replies = wholeNumber(fields.replies, 0, 1_000_000)
   const edited = bool(fields.edited)
   if (
     ts === undefined ||
     user === undefined ||
-    text === undefined ||
+    textField === undefined ||
     threadTs === undefined ||
     replies === undefined ||
     edited === undefined
   ) {
     return undefined
   }
-  return { ts, user, text, threadTs, replies, edited }
+  return { ts, user, text: textField, threadTs, replies, edited }
 }
 
 type Fields = Record<string, unknown>
@@ -193,6 +193,17 @@ function isKeyPair(
   return parts.length === 2 && first(parts[0]) && second(parts[1])
 }
 
+// The text with every hidden character taken out but the tab and LF with lines, as
+// Bifrost's cleanText leaves it, which drops them rather than turning them into spaces.
+function withoutHidden(text: string, lines: boolean): string {
+  let clean = ''
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0
+    if (!isHidden(code) || (lines && (code === 0x0a || code === 0x09))) clean += char
+  }
+  return clean
+}
+
 // Text Bifrost hands out, read from where it's given: every hidden character taken out
 // (but the tab and LF with lines), trimmed with trim, and cut at a whole character to
 // most units, with an ellipsis as the last with ellipsis. Trimmed text can't be empty.
@@ -204,11 +215,7 @@ function kept(
   ellipsis: boolean,
 ): string | undefined {
   if (typeof value !== 'string') return undefined
-  let clean = ''
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0
-    if (!isHidden(code) || (lines && (code === 0x0a || code === 0x09))) clean += char
-  }
+  let clean = withoutHidden(value, lines)
   if (trim) clean = trimmed(clean)
   if (clean.length > most) {
     clean = ellipsis ? `${cut(clean, most - 1)}\u{2026}` : cut(clean, most)

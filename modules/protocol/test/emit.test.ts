@@ -15,11 +15,15 @@ import {
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { after, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import { loadSpecs } from '../src/check.ts'
+import { envelope } from '../src/emit-swift.ts'
 import { lockText, nextLock } from '../src/lock.ts'
+import { camel, pascal } from '../src/model.ts'
 import { checkOutput, OutputError, outputs } from '../src/outputs.ts'
 import { run } from '../src/run.ts'
+import type { Json } from '../src/spec.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const golden = join(import.meta.dirname, 'golden')
@@ -149,6 +153,67 @@ test('aFormatIsMatchedOverBytesNotARegex', () => {
   const slack = readFileSync(join(golden, 'Slack.generated.swift.golden'), 'utf8')
   assert.match(slack, /rest\.take\(8\.\.\.12, of: \["A"\.\.\."Z", "0"\.\.\."9"\]\)/)
   assert.doesNotMatch(swiftCode().join('\n'), /Regex|wholeMatch|#\//)
+})
+
+// The value with each {"$repeat": s, "times": n} spelt out as the string it stands for.
+function expanded(value: Json): Json {
+  if (Array.isArray(value)) return value.map(expanded)
+  if (value === null || typeof value !== 'object') return value
+  if (Object.hasOwn(value, '$repeat')) return String(value.$repeat).repeat(Number(value.times))
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, expanded(item)]))
+}
+
+// The generated TypeScript run rather than only compared: each fixture spec's testing file, in a
+// copy of the framework's source, reads each example's args as the example says Bifrost does,
+// takes each sample value its call has a shape for, and gives each example's answer where it
+// answers from the file. An example refused before its args are read says nothing about them.
+test('theGeneratedTypeScriptTakesEachExample', async () => {
+  const root = mkdtempSync(join(scratch, 'framework-'))
+  cpSync(join(import.meta.dirname, '..', '..', 'framework', 'src'), join(root, 'src'),
+    { recursive: true })
+  writeFileSync(join(root, 'package.json'), '{ "type": "module" }\n')
+  for (const [path, text] of files) {
+    if (path.startsWith('modules/framework/src/')) {
+      const to = join(root, path.slice('modules/framework/'.length))
+      mkdirSync(join(to, '..'), { recursive: true })
+      writeFileSync(to, text)
+    }
+  }
+  let ran = 0
+  for (const spec of loadSpecs(good).specs) {
+    const file = join(root, 'src', 'testing', 'generated', `${spec.capability}.ts`)
+    const testing = await import(pathToFileURL(file).href)
+    const parse = testing[`parse${pascal(spec.capability)}Call`]
+    const check = testing[`check${pascal(spec.capability)}Sample`]
+    const answers = testing[`${camel(spec.capability)}SampleAnswers`]
+    for (const example of spec.examples) {
+      const what = `${spec.capability}: ${example.name ?? example.call}`
+      const parsed = parse(example.call, expanded(example.args))
+      const refused = 'refused' in example ? example.refused : undefined
+      if (refused === 'unknown-call' || refused === 'bad-input') {
+        assert.equal(parsed, refused, what)
+      } else if (refused !== 'module-off' && refused !== 'not-allowed') {
+        assert.equal(typeof parsed, 'object', `${what}: ${String(parsed)}`)
+      }
+      ran += 1
+      if (answers === undefined || typeof parsed !== 'object') continue
+      const sample = example.sample === undefined ? {} : envelope(spec, example.sample)
+      const answer = answers((sample as { calls?: object }).calls ?? {})
+      if ('answer' in example) {
+        assert.deepEqual(answer(parsed), expanded(example.answer), what)
+      } else if (refused === 'no-sample-data') {
+        assert.throws(() => answer(parsed), { code: 'no-sample-data' }, what)
+      }
+    }
+    for (const values of Object.values(spec.samples)) {
+      for (const [key, value] of Object.entries(values)) {
+        const shaped = Object.entries(spec.calls).some(([name, call]) =>
+          call.sample?.shape !== undefined && (call.sample.at ?? name) === key)
+        if (shaped) assert.notEqual(check(key, value), null, `${spec.capability}: ${key}`)
+      }
+    }
+  }
+  assert.equal(ran, loadSpecs(good).specs.flatMap(spec => spec.examples).length)
 })
 
 test('noSpecsListedWritesNothing', () => {

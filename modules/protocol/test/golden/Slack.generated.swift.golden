@@ -150,9 +150,9 @@ package struct SlackChannel: Sendable, Equatable {
         ])
     }
 
-    // A SlackChannel read back from its wire form, which is how a sample file gives the answers a
-    // real call would: exactly its keys, each of its shape, with text cleaned and cut as Bifrost
-    // cuts it, or nil.
+    // A SlackChannel read from its wire form, as a module sends it in a call's args or a sample
+    // file gives it in place of a real answer: exactly its keys, each of its shape, with an
+    // answer's text cleaned and cut as Bifrost cuts it, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["id", "name"]),
             let id = SlackFormats.channel(fields["id"]),
@@ -197,9 +197,9 @@ package struct SlackMessage: Sendable, Equatable {
         ])
     }
 
-    // A SlackMessage read back from its wire form, which is how a sample file gives the answers a
-    // real call would: exactly its keys, each of its shape, with text cleaned and cut as Bifrost
-    // cuts it, or nil.
+    // A SlackMessage read from its wire form, as a module sends it in a call's args or a sample
+    // file gives it in place of a real answer: exactly its keys, each of its shape, with an
+    // answer's text cleaned and cut as Bifrost cuts it, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, Self.wireKeys),
             let ts = SlackFormats.ts(fields["ts"]),
@@ -235,9 +235,9 @@ package struct SlackPage: Sendable, Equatable {
         ])
     }
 
-    // A SlackPage read back from its wire form, which is how a sample file gives the answers a real
-    // call would: exactly its keys, each of its shape, with text cleaned and cut as Bifrost cuts
-    // it, or nil.
+    // A SlackPage read from its wire form, as a module sends it in a call's args or a sample file
+    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
+    // text cleaned and cut as Bifrost cuts it, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["messages", "fetchedAt", "pending"]),
             let messages = wireList(fields["messages"], SlackMessage.init(wire:)),
@@ -264,9 +264,9 @@ package struct SlackUser: Sendable, Equatable {
         ])
     }
 
-    // A SlackUser read back from its wire form, which is how a sample file gives the answers a real
-    // call would: exactly its keys, each of its shape, with text cleaned and cut as Bifrost cuts
-    // it, or nil.
+    // A SlackUser read from its wire form, as a module sends it in a call's args or a sample file
+    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
+    // text cleaned and cut as Bifrost cuts it, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["id", "name"]),
             let id = SlackFormats.user(fields["id"]),

@@ -57,6 +57,8 @@ struct CapabilityFacadesTests {
         #expect(CallLimits.standard.noteBody == 300)
         #expect(CallLimits.standard.notePrompt == 8_000)
         #expect(CallLimits.standard.noteCards == 8)
+        #expect(CallLimits.standard.noteLabel == 40)
+        #expect(CallLimits.standard.noteTopic == 40)
         #expect(CallLimits.standard.noteBurst == 10)
         #expect(CallLimits.standard.noteRefill == .seconds(6))
         #expect(CallLimits.standard.noteList == 1...50)

@@ -9,7 +9,7 @@ package enum NotesCall: Sendable, Equatable {
     // The notes, newest first, up to limit of them.
     case list(limit: Int)
     // Writes a note with a title on one line, a body and up to eight cards.
-    case write(title: String, body: String, cards: [NoteCard], parent: String?)
+    case write(title: String, body: String, cards: [NoteCard], parent: String?, topic: String?)
     // Tidies the notes in a state, and answers in text or, with json, one JSON value.
     case tidy(prompt: String, json: Bool, state: String)
 
@@ -77,15 +77,21 @@ package enum NotesCall: Sendable, Equatable {
             else { return .failure(.badInput) }
             return .success(.list(limit: limit))
         case .write:
-            guard let fields = objectFields(args, only: ["title", "body", "cards", "parent"]),
+            guard
+                let fields = objectFields(
+                    args, only: ["title", "body", "cards", "parent", "topic"]),
                 let title = callText(fields["title"], 1...limits.noteTitle),
                 let body = callText(
                     fields["body"] ?? .string(""), 0...limits.noteBody, allowing: ["\n", "\t"]),
                 let cards = wireList(
-                    fields["cards"] ?? .array([]), most: limits.noteCards, NoteCard.init(wire:)),
-                let parent = optionalArg(fields["parent"], NotesFormats.noteId)
+                    fields["cards"] ?? .array([]), most: limits.noteCards,
+                    { NoteCard(wire: $0, limits: limits) }),
+                let parent = optionalArg(fields["parent"], NotesFormats.noteId),
+                let topic = optionalArg(
+                    fields["topic"], { cleanedText($0, most: limits.noteTopic) })
             else { return .failure(.badInput) }
-            return .success(.write(title: title, body: body, cards: cards, parent: parent))
+            return .success(
+                .write(title: title, body: body, cards: cards, parent: parent, topic: topic))
         case .tidy:
             guard let fields = objectFields(args, only: ["prompt", "json", "state"]),
                 let prompt = cleanedText(
@@ -110,9 +116,9 @@ package enum NotesCall: Sendable, Equatable {
             case .success(let answer): return .success(await CapabilityFit.notes(answer))
             case .failure(let refusal): return .failure(refusal)
             }
-        case .write(let title, let body, let cards, let parent):
+        case .write(let title, let body, let cards, let parent, let topic):
             return await service.write(
-                title: title, body: body, cards: cards, parent: parent,
+                title: title, body: body, cards: cards, parent: parent, topic: topic,
                 for: module).map { WireValue.null }
         case .tidy(let prompt, let json, let state):
             return await service.tidy(
@@ -126,7 +132,8 @@ package enum NotesCall: Sendable, Equatable {
 @MainActor package protocol NotesCalls: CapabilityService {
     func list(limit: Int, for module: CallingModule) async -> Result<[NoteSummary], CallRefusal>
     func write(
-        title: String, body: String, cards: [NoteCard], parent: String?, for module: CallingModule
+        title: String, body: String, cards: [NoteCard], parent: String?, topic: String?,
+        for module: CallingModule
     ) async -> Result<Void, CallRefusal>
     func tidy(prompt: String, json: Bool, state: String, for module: CallingModule) async
         -> Result<TidyAnswer, CallRefusal>
@@ -177,9 +184,9 @@ package struct NoteSummary: Sendable, Equatable {
         ])
     }
 
-    // A NoteSummary read back from its wire form, which is how a sample file gives the answers a
-    // real call would: exactly its keys, each of its shape, with text cleaned and cut as Bifrost
-    // cuts it, or nil.
+    // A NoteSummary read from its wire form, as a module sends it in a call's args or a sample file
+    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
+    // text cleaned and cut as Bifrost cuts it, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, Self.wireKeys),
             let id = NotesFormats.noteId(fields["id"]),
@@ -214,12 +221,12 @@ package struct NoteCard: Sendable, Equatable {
         ])
     }
 
-    // A NoteCard read back from its wire form, which is how a sample file gives the answers a real
-    // call would: exactly its keys, each of its shape, with text cleaned and cut as Bifrost cuts
-    // it, or nil.
-    package init?(wire: WireValue) {
+    // A NoteCard read from its wire form, as a module sends it in a call's args or a sample file
+    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
+    // text cleaned and cut as Bifrost cuts it, or nil.
+    package init?(wire: WireValue, limits: CallLimits) {
         guard let fields = exactFields(wire, ["label", "text"]),
-            let label = keptText(fields["label"], most: 40),
+            let label = callText(fields["label"], 1...limits.noteLabel),
             let text = wireString(fields["text"])
         else { return nil }
         self.init(label: label, text: text)
@@ -239,9 +246,9 @@ package struct NoteText: Sendable, Equatable {
         ])
     }
 
-    // A NoteText read back from its wire form, which is how a sample file gives the answers a real
-    // call would: exactly its keys, each of its shape, with text cleaned and cut as Bifrost cuts
-    // it, or nil.
+    // A NoteText read from its wire form, as a module sends it in a call's args or a sample file
+    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
+    // text cleaned and cut as Bifrost cuts it, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["text"]),
             let text = wireString(fields["text"])
@@ -263,9 +270,9 @@ package struct NoteJSON: Sendable, Equatable {
         ])
     }
 
-    // A NoteJSON read back from its wire form, which is how a sample file gives the answers a real
-    // call would: exactly its keys, each of its shape, with text cleaned and cut as Bifrost cuts
-    // it, or nil.
+    // A NoteJSON read from its wire form, as a module sends it in a call's args or a sample file
+    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
+    // text cleaned and cut as Bifrost cuts it, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["json"]),
             let json = fields["json"]

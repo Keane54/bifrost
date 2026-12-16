@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 
-import { loadSpecs } from './check.ts'
+import { loadSpecs, SpecError } from './check.ts'
 import { checkLock, lockText, nextLock, readLock } from './lock.ts'
 import { checkOutput, generatedFolders, outputs } from './outputs.ts'
 
@@ -24,13 +24,17 @@ export interface RunResult {
 }
 
 // Runs the generator for the protocol folder, whose outputs land under repo. Throws SpecError for
-// a spec that doesn't pass, and OutputError for an output that doesn't fit.
+// a spec that doesn't pass or a lock that's missing or broken, and OutputError for an output that
+// doesn't fit.
 export function run(protocol: string, repo: string, check: boolean): RunResult {
   const specs = loadSpecs(protocol)
   const lockPath = join(protocol, 'wire.lock.json')
-  const lock = existsSync(lockPath)
-    ? readLock(readFileSync(lockPath, 'utf8'))
-    : { capabilities: {} }
+  // A missing lock isn't an empty one, or deleting it would let any change through.
+  if (!existsSync(lockPath)) {
+    throw new SpecError([{ file: 'wire.lock.json', path: '', message: 'isn\'t there, so put ' +
+      'back the committed one rather than starting a new lock' }])
+  }
+  const lock = readLock(readFileSync(lockPath, 'utf8'))
   const result: RunResult = {
     specs: specs.specs.length,
     breaches: checkLock(lock, specs),

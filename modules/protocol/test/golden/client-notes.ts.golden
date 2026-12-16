@@ -43,6 +43,7 @@ export const notesLimits = Object.freeze({
   noteTitle: 80,
   noteBody: 300,
   notePrompt: 8_000,
+  noteLabel: 40,
   noteList: 50,
   noteListDefault: 30,
 })
@@ -65,11 +66,17 @@ export function notesCalls(
     write: (
       title: string,
       body?: string,
-      options?: { readonly cards?: NoteCard[]; readonly parent?: string },
+      options?: { readonly cards?: NoteCard[]; readonly parent?: string; readonly topic?: string },
     ): Promise<void> =>
       call(
         'notes.write',
-        { title, body, cards: options?.cards as Json | undefined, parent: options?.parent },
+        {
+          title,
+          body,
+          cards: options?.cards as Json | undefined,
+          parent: options?.parent,
+          topic: options?.topic,
+        },
       ).then(done),
     // Tidies the notes in a state, and answers in text or, with json, one JSON value.
     tidy: (

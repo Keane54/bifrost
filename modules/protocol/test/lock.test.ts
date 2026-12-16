@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { after, test } from 'node:test'
 
-import { loadSpecs } from '../src/check.ts'
+import { loadSpecs, SpecError } from '../src/check.ts'
 import { checkLock, fingerprint, lockText, nextLock, readLock } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
 import { run } from '../src/run.ts'
@@ -152,6 +152,18 @@ test('aSmallerRangeOrTextCapIsRefused', () => {
   }, ['SlackMessage\'s field ts has another shape now'])
 })
 
+// A cap a module's arg meets through a type is still the arg's cap, so lowering it narrows the
+// call however the arg names the type.
+test('aSmallerCapInATypeAnArgTakesIsRefused', () => {
+  refusedEitherWay('notes', spec => {
+    spec.limits.noteLabel.value = 30
+  }, ['NoteCard\'s field label takes less than it did'])
+  // Raising it only takes more, so it passes with the next version.
+  assert.deepEqual(checkLock(locked, changed('notes', spec => {
+    spec.limits.noteLabel.value = 60
+  }, true)), [])
+})
+
 test('aChangedFormatIsRefused', () => {
   refusedEitherWay('slack', spec => {
     spec.formats.user = '[U][A-Z0-9]{8,12}'
@@ -222,6 +234,30 @@ test('aSpecThatGoesIsRefused', () => {
   assert.deepEqual(checkLock(locked, specs), [
     'board: core.json doesn\'t list it any more, so every call it had is gone',
   ])
+})
+
+// A lock that's gone or broken is an error, never an empty lock, which would take any change.
+test('aMissingOrBrokenLockIsAnError', () => {
+  const { root, protocol } = generated()
+  const path = join(protocol, 'wire.lock.json')
+  const fails = (message: string) => {
+    assert.throws(() => run(protocol, root, false), (error: unknown) =>
+      error instanceof SpecError && error.message === message)
+  }
+  rmSync(path)
+  fails('wire.lock.json: isn\'t there, so put back the committed one rather than starting a ' +
+    'new lock')
+  writeFileSync(path, '{"capabilities": ')
+  assert.throws(() => run(protocol, root, true), SpecError)
+  writeFileSync(path, '{"generatedBy": "x"}')
+  fails('wire.lock.json: needs to be an object with the capabilities it locks')
+  const lock = JSON.parse(lockText(locked))
+  delete lock.capabilities.notes.sha256
+  writeFileSync(path, JSON.stringify(lock))
+  fails('wire.lock.json: capabilities.notes.sha256: needs to be a SHA-256 in lower-case hex')
+  lock.capabilities.notes = { version: 0, sha256: locked.capabilities.notes.sha256, surface: {} }
+  writeFileSync(path, JSON.stringify(lock))
+  fails('wire.lock.json: capabilities.notes.version: needs to be a whole number from 1')
 })
 
 test('theLockFileReadsBackAndFitsTheRepo', () => {

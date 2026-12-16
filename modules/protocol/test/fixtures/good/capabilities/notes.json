@@ -15,6 +15,8 @@
     "noteBody": { "value": 300, "client": true },
     "notePrompt": { "value": 8000, "client": true },
     "noteCards": { "value": 8 },
+    "noteLabel": { "value": 40, "client": true },
+    "noteTopic": { "value": 40 },
     "noteBurst": { "value": 10 },
     "noteRefill": { "seconds": 6 },
     "noteList": { "range": [1, 50], "client": true, "since": 2 },
@@ -36,7 +38,7 @@
         "tags": { "type": "json", "since": 2 }
       }
     },
-    "NoteCard": { "fields": { "label": { "kept": 40 }, "text": "string" } },
+    "NoteCard": { "fields": { "label": { "text": "noteLabel" }, "text": "string" } },
     "NoteText": { "fields": { "text": "string" } },
     "NoteJSON": { "fields": { "json": "json" } }
   },
@@ -49,13 +51,14 @@
       "sample": { "shape": { "list": "Note" } }
     },
     "notes.write": {
-      "client": "write(title, body, { cards, parent })", "permission": "notes-read",
+      "client": "write(title, body, { cards, parent, topic })", "permission": "notes-read",
       "bucket": "noteWrites",
       "args": {
         "title": { "text": "noteTitle" },
         "body": { "text": "noteBody", "min": 0, "lines": "\n\t", "default": "" },
         "cards": { "list": "NoteCard", "most": "noteCards", "default": [] },
-        "parent": { "format": "noteId", "optional": true }
+        "parent": { "format": "noteId", "optional": true },
+        "topic": { "clean": "noteTopic", "optional": true }
       },
       "answer": "null",
       "doc": ["Writes a note with a title on one line, a body and up to eight cards."],
@@ -90,6 +93,8 @@
       "refused": "bad-input" },
     { "call": "notes.tidy", "args": { "prompt": "Tidy" },
       "answer": { "text": { "$repeat": "ab", "times": 3 } } },
-    { "call": "notes.tidy", "args": { "prompt": "\u200D" }, "refused": "bad-input" }
+    { "call": "notes.tidy", "args": { "prompt": "\u200D" }, "refused": "bad-input" },
+    { "name": "aTopicLosesItsLineBreaksBeforeItsCap", "call": "notes.write",
+      "args": { "title": "Plans", "topic": { "$repeat": "ab\n", "times": 20 } }, "answer": null }
   ]
 }
