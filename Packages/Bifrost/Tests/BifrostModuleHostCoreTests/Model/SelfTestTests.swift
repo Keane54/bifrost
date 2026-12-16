@@ -71,15 +71,15 @@ struct SelfTestTests {
 
     // Anyone may make a file in the write's folder, so only the sandbox's EPERM proves the sandbox
     // refused it. EACCES would come from the folder's own modes, and that, a missing folder or a
-    // file someone planted at the name read as unproven, which fails the self-test as a write
-    // that got through does but says the probe proved nothing (final review M5).
+    // file someone planted at the name read as an error, which fails the self-test as a write
+    // that got through does but says the probe hit an error (final review M5).
     @Test func onlyEPERMDeniesTheWrite() {
         #expect(SelfTestResult.Outcome.of(write: EPERM) == .denied)
         #expect(SelfTestResult.Outcome.of(write: 0) == .allowed)
         for code in [EACCES, ENOENT, EEXIST, ENOTDIR, EROFS] {
-            #expect(SelfTestResult.Outcome.of(write: code) == .unproven, "\(code)")
+            #expect(SelfTestResult.Outcome.of(write: code) == .error, "\(code)")
         }
-        #expect(!result(write: .unproven).passed)
-        #expect(SelfTestResult.Outcome.unproven.rawValue == "unproven")
+        #expect(!result(write: .error).passed)
+        #expect(SelfTestResult.Outcome.error.rawValue == "error")
     }
 }

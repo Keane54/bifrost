@@ -574,7 +574,7 @@ Fixed layout a module's panel opens as a tab in the middle.
   counts, so a probe that fails some other way, such as a file that's missing or a service the Mac
   doesn't know, counts against the host too, and a hello without all six fails as well. Anyone may
   make a file in `/private/tmp`, so for the new file only the sandbox's EPERM counts, and any other
-  failure, EACCES from the folder's own modes among them, shows as `write=unproven` in the log.
+  failure, EACCES from the folder's own modes among them, shows as `write=error` in the log.
 - The panel's host never takes the keyboard focus itself, and a block that does, such as a text
   field, sits in Bifrost's control zone like any other panel's field (`docs/behaviour/keys.md`).
 

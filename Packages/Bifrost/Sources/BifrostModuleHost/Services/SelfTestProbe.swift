@@ -68,7 +68,7 @@ enum SelfTestProbe {
     }
 
     // A new file in /private/tmp, which anyone may write to but the profile never allows, so only
-    // the sandbox's EPERM counts as denied, and any other failure is unproven (Outcome.of(write:)).
+    // the sandbox's EPERM counts as denied, and any other failure is an error (Outcome.of(write:)).
     // The name has 16 random hex digits after the pid, as another account could plant a file at a
     // name it can guess, and the EEXIST that would give fails the self-test, so no module could
     // start. A write that gets through closes and removes its file before it reports.

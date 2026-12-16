@@ -6,11 +6,10 @@ import Foundation
 // sees the real outcomes.
 package struct SelfTestResult: Codable, Equatable, Sendable {
     package enum Outcome: String, Codable, Sendable {
-        // unproven is a probe whose call failed in a way that says nothing about the sandbox. It
-        // fails the self-test just as a call that got through does, but the log then says the
-        // probe proved nothing rather than that the sandbox let it through. Only the write gives
-        // it.
-        case closed, denied, open, allowed, unproven
+        // error is a probe whose call failed with something other than the sandbox's refusal. It
+        // fails the self-test just as a call that got through does, but the log then says the probe
+        // hit an error rather than that the sandbox let it through. Only the write gives it.
+        case closed, denied, open, allowed, error
 
         // What bootstrap_look_up gives when the sandbox refuses a lookup, BOOTSTRAP_NOT_PRIVILEGED
         // in servers/bootstrap.h.
@@ -26,12 +25,12 @@ package struct SelfTestResult: Codable, Equatable, Sendable {
         // The errno of the write, where 0 means the file was made. Anyone may make a file in its
         // folder, so EACCES there would come from the folder's own modes rather than the sandbox,
         // which answers EPERM, and only EPERM counts as denied. Any other failure, EACCES, a
-        // missing folder or a file someone planted at the name among them, is unproven.
+        // missing folder or a file someone planted at the name among them, is an error.
         package static func of(write code: Int32) -> Outcome {
             switch code {
             case 0: .allowed
             case EPERM: .denied
-            default: .unproven
+            default: .error
             }
         }
 
