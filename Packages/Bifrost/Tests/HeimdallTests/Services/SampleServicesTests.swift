@@ -64,51 +64,16 @@ private func page(_ messages: [SlackMessage]) -> CallOutcome {
     .value(SlackPage(messages: messages, fetchedAt: nil, pending: false).wire)
 }
 
-private let textJob: [String: WireValue] = ["prompt": .string("Sum up")]
-private let jsonJob: [String: WireValue] = ["prompt": .string("Sum up"), "json": .bool(true)]
-
 @MainActor
 @Suite("Sample services")
 struct SampleServicesTests {
-    @Test func answersComeFromTheFile() async {
-        let data = SampleData(
-            jobText: "A sample answer.", jobJSON: .object(["items": .array([.number(1)])]))
-        let rig = SampleRig(data: data)
-        #expect(
-            await rig.call("llm.job", textJob)
-                == .value(.object(["text": .string("A sample answer.")])))
-        #expect(
-            await rig.call("llm.job", jsonJob)
-                == .value(.object(["json": .object(["items": .array([.number(1)])])])))
-    }
-
     // Sample mode gives what the manifest asks for and nothing more, so a call it doesn't ask
     // for is refused as the real router would.
     @Test func callsTheManifestDoesntAskForAreRefused() async {
-        let rig = SampleRig(asks: [], data: SampleData(jobText: "Hi"))
+        let rig = SampleRig(asks: [])
         let refused = CallRefusal.notAllowed.outcome
-        #expect(await rig.call("llm.job", textJob) == refused)
         #expect(await rig.call("discuss.request", ["title": .string("Look")]) == refused)
         #expect(rig.log.values.isEmpty)
-    }
-
-    // R28: a job of a kind the file has no answer for is refused with no-sample-data.
-    @Test func aMissingAnswerIsNoSampleData() async {
-        let rig = SampleRig()
-        let missing = CallRefusal.noSampleData.outcome
-        #expect(
-            missing
-                == .refused(
-                    code: "no-sample-data",
-                    message: "sample-data.json has no answer for this call."))
-        #expect(await rig.call("llm.job", textJob) == missing)
-        #expect(await rig.call("llm.job", jsonJob) == missing)
-
-        let textOnly = SampleRig(data: SampleData(jobText: "Hi"))
-        #expect(await textOnly.call("llm.job", jsonJob) == missing)
-        let jsonOnly = SampleRig(data: SampleData(jobJSON: .null))
-        #expect(await jsonOnly.call("llm.job", textJob) == missing)
-        #expect(await jsonOnly.call("llm.job", jsonJob) == .value(.object(["json": .null])))
     }
 
     // Each Slack call answers from the file in the real call's shape: the channels, a channel's

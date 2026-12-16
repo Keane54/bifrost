@@ -50,7 +50,8 @@ struct ModuleHubProcessesTests {
         hub.panelOpened(ideasPanel)
         #expect(await waitUntil { rig.pids.count == 1 })
         let host = try #require(rig.pids.first)
-        let (jobs, request) = (core.jobs, JobRequest(prompt: "Sum up", input: "", json: false))
+        let jobs = core.jobsService.queue
+        let request = JobRequest(prompt: "Sum up", input: "", json: false)
         let job = Task { await jobs.submit(request, module: "ideas") }
         #expect(await waitUntil { rig.claude.pid != nil })
         let cli = try #require(rig.claude.pid)

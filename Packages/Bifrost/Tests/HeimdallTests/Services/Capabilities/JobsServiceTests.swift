@@ -334,4 +334,86 @@ struct JobsServiceTests {
         #expect(await ask(value, true) == .success(.object(["json": .null])))
         #expect(await ask(value, false) == .failure(.noSampleData))
     }
+
+    // MARK: Through the core
+
+    // The model the user picked wins over the manifest's suggestion, and the job counts against
+    // today's cap.
+    @Test(.tags(.realProcess)) func aJobUsesTheRecordedModel() async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let demo = rig.module(
+            "demo", asks: [.jobs, .jobsAuto], suggests: JobSuggestion(model: .sonnet))
+        #expect(await rig.allow(demo))
+        rig.core.setModel(.haiku, module: "demo")
+        let router = rig.core.router(for: demo, isOn: { true })
+        let answer = await rig.call(router, "llm.job", ["prompt": .string("Sum up")])
+        #expect(answer == .value(.object(["text": .string("hi")])))
+        let arguments = rig.claude.arguments
+        let model = try #require(arguments.firstIndex(of: "--model"))
+        #expect(arguments.dropFirst(model + 1).first == "haiku")
+        #expect(rig.core.record("demo").jobsToday == 1)
+        #expect(rig.core.policy(demo).usedToday == 1)
+    }
+
+    // llm-jobs switched off ends a job that waits for Refresh at once.
+    @Test(.tags(.realProcess)) func turningJobsOffEndsTheWaitingJobs() async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let demo = rig.module("demo", asks: [.jobs])
+        #expect(await rig.allow(demo))
+        let router = rig.core.router(for: demo, isOn: { true })
+        let job = Task {
+            await router.answer(name: "llm.job", args: .object(["prompt": .string("Sum up")]))
+        }
+        #expect(await waitUntil { rig.core.jobsService.waiting("demo") == 1 })
+        rig.core.setPermission(.jobs, on: false, module: "demo")
+        #expect(await ended(job) == CallRefusal.jobCancelled.outcome)
+        #expect(rig.core.jobsService.waiting("demo") == 0)
+    }
+
+    // llm-jobs-auto turned back on frees a job that was waiting for Refresh.
+    @Test(.tags(.realProcess)) func turningAutoBackOnFreesTheWaitingJobs() async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig()
+        defer { rig.remove() }
+        let demo = rig.module("demo", asks: [.jobs, .jobsAuto])
+        #expect(await rig.allow(demo))
+        let router = rig.core.router(for: demo, isOn: { true })
+        rig.core.setPermission(.jobsAuto, on: false, module: "demo")
+        let job = Task {
+            await router.answer(name: "llm.job", args: .object(["prompt": .string("Sum up")]))
+        }
+        #expect(await waitUntil { rig.core.jobsService.waiting("demo") == 1 })
+        let switched = rig.core.setPermission(.jobsAuto, on: true, module: "demo")
+        #expect(await waitUntil { rig.core.desk.current != nil })
+        #expect(rig.answer(true))
+        await ended(switched)
+        #expect(await waitUntil { rig.core.jobsService.waiting("demo") == 0 })
+        #expect(await ended(job) == .value(.object(["text": .string("hi")])))
+    }
+
+    // A run empties its job folder again at its end, so forget waits for the module's jobs to
+    // end before it takes the folder away.
+    @Test(.tags(.realProcess)) func forgetEndsTheJobBeforeItsFolderGoes() async throws {
+        try TestSandbox.require()
+        let rig = try CoreRig(sleepingCLI: true)
+        defer { rig.remove() }
+        let demo = rig.module("demo", asks: [.jobs, .jobsAuto])
+        #expect(await rig.allow(demo))
+        let router = rig.core.router(for: demo, isOn: { true })
+        let job = Task {
+            await router.answer(name: "llm.job", args: .object(["prompt": .string("Sum up")]))
+        }
+        #expect(await waitUntil { rig.claude.pid != nil })
+        let cli = try #require(rig.claude.pid)
+        await rig.core.forget("demo")
+        #expect(await ended(job) == CallRefusal.jobCancelled.outcome)
+        // Once the run has ended too, nothing has brought the folder back.
+        let folder = CoreRig.jobsRoot(of: rig.folder).appending(path: "demo")
+        #expect(!fileExists(folder.path(percentEncoded: false)))
+        #expect(await waitUntil { hostGone(cli) })
+    }
 }

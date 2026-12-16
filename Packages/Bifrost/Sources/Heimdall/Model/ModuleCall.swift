@@ -9,7 +9,7 @@ package enum ModuleCall: Sendable, Equatable {
     case storage(StorageCall)
     case notify(NotifyCall)
     case bifrostData(BifrostDataCall)
-    case job(JobRequest)
+    case jobs(JobsCall)
     case discuss(DiscussRequest)
     // The Slack calls, each for the channels the user chose for the module. Every id is checked
     // against Slack's own form by slack.json's parse, so a direct message's id is bad-input and
@@ -101,11 +101,9 @@ package enum ModuleCall: Sendable, Equatable {
             else { return nil }
             return .bifrostData(call)
         case .job:
-            guard
-                case .success(.job(let prompt, let input, let json)) = JobsCall.parse(
-                    .job, args: args, limits: limits)
+            guard case .success(let call) = JobsCall.parse(.job, args: args, limits: limits)
             else { return nil }
-            return .job(JobRequest(prompt: prompt, input: input, json: json))
+            return .jobs(call)
         case .discuss:
             guard
                 case .success(.discuss(let title, let cards)) = DiscussCall.parse(
@@ -143,10 +141,10 @@ package enum ModuleCall: Sendable, Equatable {
     }
 }
 
-// A module job as the module asked for it, with its text already cleaned, which JobsCall.parse
-// does: a job's prompt and input are the one text that's cleaned rather than refused, as they
-// often come from pasted text, and nothing Bifrost shows the user reads them. json asks for one
-// JSON value back rather than text.
+// A module job as the jobs service hands it to the queue, with its text already cleaned, which
+// JobsCall.parse does: a job's prompt and input are the one text that's cleaned rather than
+// refused, as they often come from pasted text, and nothing Bifrost shows the user reads them.
+// json asks for one JSON value back rather than text.
 package struct JobRequest: Sendable, Equatable {
     package let prompt: String
     package let input: String

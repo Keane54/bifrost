@@ -31,8 +31,6 @@ package final class HeimdallCore {
     package let bifrostDataService: BifrostDataService
     // Module jobs, whose policy and count read and write the module's record.
     package let jobsService: JobsService
-    // The job queue, which tests still reach here until jobs' step 8 part.
-    package var jobs: ModuleJobs { jobsService.queue }
     // Modules' Discuss requests and DiscussButton presses, which it hands the desk.
     package let discussService: DiscussService
     // Slack's connection, the reader and the channel names Settings shows.
@@ -922,12 +920,9 @@ private struct CoreServices: ModuleServices {
     // glue to cut off the main actor.
     @MainActor var bifrostData: any BifrostDataCalls { core.bifrostDataService }
 
-    // A job goes through its generated glue to the core's jobs service, which reads llm-jobs in
-    // the same turn as the job joins the queue.
-    @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal> {
-        await JobsCall.job(prompt: request.prompt, input: request.input, json: request.json)
-            .serve(with: core.jobsService, for: calling())
-    }
+    // A job goes to the core's jobs service, which reads llm-jobs in the same turn as the job
+    // joins the queue.
+    @MainActor var jobs: any JobsCalls { core.jobsService }
 
     // A Discuss request goes through its generated glue to the core's discuss service, which
     // reads discuss in the same turn as it hands the request to the desk.

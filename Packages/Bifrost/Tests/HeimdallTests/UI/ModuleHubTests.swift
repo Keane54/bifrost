@@ -1200,7 +1200,8 @@ struct ModuleHubTests {
         #expect(try await rig.loadAllowing(folder) == nil)
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.pids.count == 1 })
-        let (jobs, request) = (core.jobs, JobRequest(prompt: "Sum up", input: "", json: false))
+        let jobs = core.jobsService.queue
+        let request = JobRequest(prompt: "Sum up", input: "", json: false)
         let running = Task { await jobs.submit(request, module: "ideas") }
         #expect(await waitUntil { hub.waiting("ideas") == 1 })
         hub.refresh("ideas")
@@ -1261,7 +1262,7 @@ struct ModuleHubTests {
         let cli = try #require(rig.claude.pid)
         hub.stopAll()
         #expect(await waitUntil { hostGone(cli) })
-        let later = await core.jobs.submit(
+        let later = await core.jobsService.queue.submit(
             JobRequest(prompt: "Again", input: "", json: false), module: "ideas")
         #expect(later == .failure(.jobCancelled))
     }

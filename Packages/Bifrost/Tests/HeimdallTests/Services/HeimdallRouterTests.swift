@@ -83,9 +83,7 @@ private final class FakeServices: ModuleServices {
 
     @MainActor var bifrostData: any BifrostDataCalls { FakeBifrostData(self) }
 
-    @MainActor func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal> {
-        record("job \(request.prompt)") { $0.jobAnswer }
-    }
+    @MainActor var jobs: any JobsCalls { FakeJobs(self) }
 
     @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal> {
         record("discuss \(request.title)") { $0.discussAnswer }
@@ -177,6 +175,25 @@ private final class FakeBifrostData: BifrostDataCalls {
 
     func serviceStatus(for module: CallingModule) async -> Result<[ServiceSummary], CallRefusal> {
         services.record("serviceStatus") { .success($0.services) }
+    }
+}
+
+// Module jobs, recorded with the rest. The answer a test gives is a job's answer as the module
+// gets it.
+@MainActor
+private final class FakeJobs: JobsCalls {
+    private let services: FakeServices
+
+    init(_ services: FakeServices) {
+        self.services = services
+    }
+
+    func job(prompt: String, input: String, json: Bool, for module: CallingModule) async
+        -> Result<JobAnswer, CallRefusal>
+    {
+        services.record("job \(prompt)") { s in
+            s.jobAnswer.flatMap { JobAnswer(wire: $0).map { .success($0) } ?? .failure(.jobFailed) }
+        }
     }
 }
 

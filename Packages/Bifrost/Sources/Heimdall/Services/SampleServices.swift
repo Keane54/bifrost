@@ -20,7 +20,8 @@ package struct SampleServices: ModuleServices {
     package let notify: any NotifyCalls
     // The data calls answer the file's values, its sessions in the file's order.
     package let bifrostData: any BifrostDataCalls
-    private let jobs: JobsSamples
+    // A job answers at once with the file's text for a text job and its JSON for a JSON one.
+    package let jobs: any JobsCalls
     private let discussRequests: DiscussSamples
     private let slack: SlackSamples
     private let on: @MainActor @Sendable () -> Bool
@@ -59,13 +60,6 @@ package struct SampleServices: ModuleServices {
 
     package func has(_ permission: ModulePermission) async -> Bool {
         manifest.permissions.contains { $0.permission == permission }
-    }
-
-    // A job goes through its generated glue to its sample, which answers at once with the file's
-    // text for a text job and its JSON for a JSON one.
-    @MainActor package func job(_ request: JobRequest) async -> Result<WireValue, CallRefusal> {
-        await JobsCall.job(prompt: request.prompt, input: request.input, json: request.json)
-            .serve(with: jobs, for: calling())
     }
 
     // A Discuss request goes through its generated glue to its sample, which only logs it, and

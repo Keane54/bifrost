@@ -13,7 +13,7 @@ import Synchronization
 // before it empties its folder, and the quit ends every job and refuses any later one.
 @MainActor
 package final class JobsService: JobsCalls {
-    // The queue, which the core's jobs still hands out until jobs' step 8 part.
+    // The queue, which a test can hand a job straight to.
     package let queue: ModuleJobs
     private let root: URL
     private let running: RunningJobs

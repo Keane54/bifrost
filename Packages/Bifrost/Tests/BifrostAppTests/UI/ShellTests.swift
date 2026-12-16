@@ -1688,15 +1688,16 @@ struct ShellTests {
     @Test func quittingStopsModuleJobs() async throws {
         try await withShell(moduleHost: Self.noHost) { scope in
             let core = try #require(scope.shell.modules.core)
+            let jobs = core.jobsService.queue
             let job = JobRequest(prompt: "Sum up", input: "", json: false)
-            guard case .failure(.notAllowed) = await core.jobs.submit(job, module: "ideas") else {
+            guard case .failure(.notAllowed) = await jobs.submit(job, module: "ideas") else {
                 Issue.record("A job of a module that isn't loaded wasn't refused.")
                 return
             }
             let done = TestSignal()
             scope.shell.quit { done.send() }
             #expect(!done.sent)
-            guard case .failure(.jobCancelled) = await core.jobs.submit(job, module: "ideas")
+            guard case .failure(.jobCancelled) = await jobs.submit(job, module: "ideas")
             else {
                 Issue.record("A job during the quit wasn't cancelled.")
                 return

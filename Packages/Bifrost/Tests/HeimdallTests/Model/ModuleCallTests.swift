@@ -20,20 +20,11 @@ private func repeated(_ count: Int, _ unit: String = "a") -> String {
     String(repeating: unit, count: count)
 }
 
-private func job(_ prompt: String, input: String = "", json: Bool = false) -> ModuleCall {
-    .job(JobRequest(prompt: prompt, input: input, json: json))
-}
-
 @Suite("Module calls")
 struct ModuleCallTests {
     @Test func eachCallParses() throws {
         let card = DiscussCard(label: "Finding", text: "Line one\n\tLine two")
         let rows: [(String, String, ModuleCall)] = [
-            ("llm.job", #"{"prompt":"Sum up"}"#, job("Sum up")),
-            (
-                "llm.job", #"{"prompt":"Sum up","input":"Some text","json":true}"#,
-                job("Sum up", input: "Some text", json: true)
-            ),
             (
                 "discuss.request", #"{"title":"Look at this"}"#,
                 .discuss(DiscussRequest(title: "Look at this", cards: []))
@@ -123,7 +114,6 @@ struct ModuleCallTests {
     // ever comes from the runtime that received it.
     @Test func extraKeysAreRefused() throws {
         let rows: [(String, String)] = [
-            ("llm.job", #"{"prompt":"Sum up","model":"opus"}"#),
             ("discuss.request", #"{"title":"Look","module":"b"}"#),
         ]
         for (name, json) in rows {
@@ -146,15 +136,6 @@ struct ModuleCallTests {
         let nineCards = Array(repeating: #"{"label":"L","text":"T"}"#, count: 9)
             .joined(separator: ",")
         let rows: [(String, String)] = [
-            ("llm.job", #"{"prompt":" \n\t "}"#),
-            ("llm.job", #"{"prompt":"\u200b\u202e"}"#),
-            ("llm.job", #"{"prompt":"\#(repeated(8_001))"}"#),
-            ("llm.job", #"{"prompt":"Sum up","input":"\#(repeated(24_001))"}"#),
-            ("llm.job", #"{"prompt":"Sum up","json":"yes"}"#),
-            ("llm.job", #"{"prompt":"Sum up","json":1}"#),
-            ("llm.job", #"{"prompt":"\u200c\u200d\ufe0f \u00ad"}"#),
-            ("llm.job", #"{"prompt":"Sum up","input":5}"#),
-            ("llm.job", #"{"input":"Some text"}"#),
             ("discuss.request", #"{"title":"Look","cards":[\#(nineCards)]}"#),
             (
                 "discuss.request",
@@ -188,7 +169,6 @@ struct ModuleCallTests {
             repeating: #"{"label":"\#(repeated(40))","text":"\#(repeated(4_000))"}"#, count: 8
         ).joined(separator: ",")
         let rows: [(String, String)] = [
-            ("llm.job", #"{"prompt":"\#(repeated(8_000))","input":"\#(repeated(24_000))"}"#),
             ("discuss.request", #"{"title":"\#(repeated(80))","cards":[\#(eightCards)]}"#),
         ]
         for (name, json) in rows {
@@ -196,21 +176,8 @@ struct ModuleCallTests {
         }
     }
 
-    // Job text is the one text that's cleaned rather than refused, and the caps and the blank
-    // check read the cleaned text.
-    @Test func jobTextIsCleanedNotRefused() throws {
-        let call = try parse(
-            "llm.job", #"{"prompt":"Sum\u200b up\u202e\n\tthis","input":"a\u202eb\nc\td\u200b"}"#)
-        #expect(call == .success(job("Sum up\n\tthis", input: "ab\nc\td")))
-        let padded = try parse(
-            "llm.job",
-            #"{"prompt":"\#(repeated(8_000))\u200b","input":"\#(repeated(24_000))\u202e"}"#)
-        #expect(padded == .success(job(repeated(8_000), input: repeated(24_000))))
-    }
-
     // F2: a title, a label or a card's text with a character carrying more than four combining
-    // marks is refused, while four pass. A job's text is cleaned rather than shown, so it's left
-    // alone.
+    // marks is refused, while four pass.
     @Test func aCharacterPiledWithMarksIsRefused() throws {
         let four = "a" + repeated(4, #"\u0316"#)
         let five = "a" + repeated(5, #"\u0316"#)
@@ -229,8 +196,6 @@ struct ModuleCallTests {
             return
         }
         #expect(request.title.unicodeScalars.count == 5)
-        let piled = "a" + repeated(5, "\u{0316}")
-        #expect(try parse("llm.job", #"{"prompt":"\#(five)"}"#) == .success(job(piled)))
     }
 
     @Test func theRightPermissionGoesWithEachName() {
