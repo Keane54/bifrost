@@ -527,24 +527,6 @@ package final class HeimdallCore {
         slackService.isConnected
     }
 
-    // MARK: Links
-
-    // True while a press of the module's SourceLink to the target would do anything, from the links
-    // service, which the tests still reach here until links' step 8 part.
-    package func canOpenLink(_ target: SourceLinkTarget, module: ModuleEntry) -> Bool {
-        linksService.canOpen(target, module: module)
-    }
-
-    // A press of the module's SourceLink, which the links service opens, asks about or refuses.
-    package func openLink(_ target: SourceLinkTarget, module: ModuleEntry) {
-        linksService.open(target, module: module)
-    }
-
-    // The user's Open link in the confirm, which the links service checks again.
-    func confirmLink(_ ask: LinkAsk) {
-        linksService.confirm(ask)
-    }
-
     // Refuses everything after, as Bifrost quits, and each service stops too, which ends every job
     // at once.
     package func stopAll() {
@@ -604,12 +586,6 @@ package final class HeimdallCore {
     // only it read. The hub calls it as each run ends.
     func runEnded(_ id: String) {
         for service in lifecycle { service.runEnded(module: id) }
-    }
-
-    // Waits until every link handed to the browser so far has come back from it, from the links
-    // service.
-    func waitForBrowser() async {
-        await linksService.waitForBrowser()
     }
 
     // MARK: Clearing a module's data
