@@ -308,6 +308,17 @@ const badCases: BadCase[] = [
     path: 'permissions["notes-tidy"].swift',
     message: 'isn\'t a name a permission\'s Swift case can have',
   },
+  {
+    name: 'two refusal ids whose cases meet',
+    change: files => {
+      notes(files).refusals['notes-2locked'] = { approved: '2026-12-16', message: 'One.' }
+      notes(files).refusals.notes2locked = { approved: '2026-12-16', message: 'Two.' }
+      core(files).refusalOrder.push('notes-2locked', 'notes2locked')
+    },
+    file: 'capabilities/notes.json',
+    path: 'refusals.notes2locked',
+    message: '"notes2locked" is already a refusal\'s Swift case in capabilities/notes.json',
+  },
 
   // A reference that doesn't resolve.
   {

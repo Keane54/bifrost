@@ -1397,8 +1397,9 @@ function textProblem(check: FileCheck, path: Path, text: string, lines: boolean,
 // Each name is defined once across core.json and the specs: a format, enum or type (one set of
 // names, as a bare string can be any of them), a limit, a refusal, a permission, a call or a
 // bucket. A type's Swift name can't be another type's or enum's name, or another Swift name, and
-// a permission's or refusal's "swift" case can't be another's case. Two cases that are both their
-// ids in camel case only meet when the ids do, which is reported already.
+// a permission's or refusal's Swift case can't be another's case, whether it's a "swift" name or
+// the id in camel case, as two ids such as a-1b and a1b both give a1b. The same id twice is
+// reported as a permission or a refusal already, so its case isn't reported again.
 function checkDefinitions(definitions: Definition[], problems: Problem[]): void {
   const isCase = (definition: Definition) =>
     definition.space === 'permissionCase' || definition.space === 'refusalCase'
@@ -1423,7 +1424,9 @@ function checkDefinitions(definitions: Definition[], problems: Problem[]): void 
       first.set(key, definition)
       continue
     }
-    if (isCase(definition) && !isNamed(definition) && !isNamed(earlier)) continue
+    const sameID = !isNamed(definition) && !isNamed(earlier) &&
+      definition.path.at(-1) === earlier.path.at(-1)
+    if (isCase(definition) && sameID) continue
     const article = /^[aeiou]/i.test(earlier.what) ? 'an' : 'a'
     new FileCheck(definition.file, problems).fail(
       definition.path,

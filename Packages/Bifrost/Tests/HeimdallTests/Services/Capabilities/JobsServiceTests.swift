@@ -265,6 +265,24 @@ struct JobsServiceTests {
         #expect(fileExists("\(other)/notes.txt"))
     }
 
+    // An id Load wouldn't take never names a folder, so its forget removes nothing: not the job
+    // root, not the folder above it, and not another module's folder or file its path reaches,
+    // whatever case the disk ignores.
+    @Test func aForgetOfABadIDRemovesNothing() async throws {
+        let rig = try JobsRig()
+        defer { rig.remove() }
+        let other = rig.jobFolder("other")
+        try FileManager.default.createDirectory(atPath: other, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: URL(filePath: "\(other)/notes.txt"))
+        let beside = rig.folder.appending("beside.txt")
+        try Data("kept".utf8).write(to: URL(filePath: beside))
+        for id in ["..", ".", "", "a/b", "other/..", "other/notes.txt", "Other"] {
+            await rig.service.forget(module: id)
+            #expect(fileExists("\(other)/notes.txt"), "\(id)")
+        }
+        #expect(fileExists(beside))
+    }
+
     // The quit ends every job, running or waiting, and refuses any later one without starting
     // the CLI.
     @Test func stopAllEndsEverything() async throws {
