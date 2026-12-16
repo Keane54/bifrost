@@ -33,6 +33,9 @@ package final class StorageService: StorageCalls {
     private var checksMade = 0
     // Each module's clear while it runs, which a call, a check and a forget wait for.
     private var clears: [String: Task<Void, Never>] = [:]
+    // Runs with the module's id in a forget just before it deletes the folder. Only the tests set
+    // it, to see whether a clear under way had ended by then.
+    var willRemove: @MainActor (String) -> Void = { _ in }
 
     package init(
         supportFolder: URL, limits: CallLimits, clock: any Clock<Duration>,
@@ -71,6 +74,7 @@ package final class StorageService: StorageCalls {
         await clears[id]?.value
         await storage?.close()
         if let folder = ModuleStorage.folder(for: id, in: supportFolder) {
+            willRemove(id)
             await ModuleStorage.remove(folder: folder)
         }
     }

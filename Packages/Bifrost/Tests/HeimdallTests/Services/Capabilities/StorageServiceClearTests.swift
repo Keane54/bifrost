@@ -179,9 +179,9 @@ extension StorageServiceTests {
     }
 
     // A Remove that comes while a clear runs waits for it before it deletes the folder itself,
-    // so the two never delete it at once, and the clear has ended by the time the Remove has. The
-    // test holds the main actor for a moment, where the clear's work runs, so the clear can't
-    // start, and a Remove that didn't wait would delete the folder meanwhile.
+    // so the two never delete it at once. The clear's work can't start until the test lets go of
+    // the main actor, so a Remove that didn't wait would reach its delete in the same turn as it
+    // starts, and one that waits only gets there once the clear has deleted the folder.
     @Test func aRemoveDuringAClearWaitsForIt() async throws {
         let rig = try ClearRig()
         defer { rig.support.remove() }
@@ -191,18 +191,15 @@ extension StorageServiceTests {
         let file = URL(filePath: folder).appending(path: "storage.json").path(percentEncoded: false)
         #expect(fileExists(file))
         let service = rig.service
-        let cleared = Recorder<String>()
+        let removed = Recorder<String>()
+        service.willRemove = { removed.record("\($0) \(fileExists(folder))") }
 
-        let clear = Task.immediate {
-            await service.clear(module: "ideas")
-            cleared.record("ideas")
-        }
+        let clear = Task.immediate { await service.clear(module: "ideas") }
         let forget = Task.immediate { await service.forget(module: "ideas") }
-        usleep(200_000)
+        #expect(removed.values.isEmpty)
         #expect(fileExists(file))
         await ended(forget)
-        #expect(cleared.values == ["ideas"])
-        #expect(!fileExists(file))
+        #expect(removed.values == ["ideas false"])
         #expect(!fileExists(folder))
         await ended(clear)
     }
