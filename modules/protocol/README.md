@@ -51,20 +51,22 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and the readers of the answers its calls take under `calls` in sample-data.json. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; and `CapabilityServices`, which holds a service for every capability |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
-| `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read in `limits`, the refusal codes, and the call functions `bifrost` is built from |
-| `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and the sample checks, plus the sample answers of a spec whose answers are the file's values |
+| `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from |
+| `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
+| `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and the checks of the answers its calls take under `calls` in sample-data.json, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
+| `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, and the keys sample-data.json takes |
 | `modules/protocol/wire.lock.json` | The versions and fingerprints |
 | `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows. The rest of the doc is its own and comes back exactly as it was |
 
 Each generated file starts with a line naming the spec and the command that made it, apart from
 modules.md, where only the tables between the markers are the generator's. Never edit a generated
 file or table by hand: change the spec and generate again. Every output line is plain ASCII, with
-anything else written as an escape, and 100 columns or less, apart from a docs table's rows, as
-Markdown can't wrap one. The generated Swift has no `Any` and no force unwrap and builds with
-`-warnings-as-errors`.
+anything else written as an escape, a docs table's rows included, and every line is 100 columns or
+less apart from those rows, as Markdown can't wrap one. The generated Swift has no `Any` and no
+force unwrap and builds with `-warnings-as-errors`.
 
 What a spec can't say stays hand-written beside it: the primitives the generated parse calls
-(`Heimdall/Model/CallArgs.swift` and the framework's `call-args.ts` and `text.ts`), the seam between
+(`Heimdall/Model/CallArgs.swift` and the framework's `call-text.ts` and `text.ts`), the seam between
 the router and the services (`CapabilitySeam.swift`, which also gives `CallRefusal` its `code` and
 `outcome`), the order permissions sort in and the tiers' badges (`Permissions.swift`), the cuts
 that make a big answer fit the host's line (`CapabilityFit.swift`), each service and each custom
@@ -91,7 +93,7 @@ is the smallest that still has a bit of everything.
 | `calls` | Each call by its wire name (below) |
 | `samples` | Named sample-data.json contents the examples run on |
 | `examples` | Calls in sample mode, each with the answer or the refusal it gives |
-| `caps` | The capability's rows in the docs' call caps table, each the cap's name and its value as text, where `{limitName}` stands for that limit as the docs write it, such as "1 MiB" or "10 min" |
+| `caps` | The rows in the docs' call caps table, a capability's in its spec and the router's own in `core.json`, each the cap's name and its value as text, where `{limitName}` stands for that limit as the docs write it, such as "1 MiB" or "10 min" |
 
 A call takes `client`, its signature in the framework as `name(arg, arg, { arg, arg })`, its `args`,
 its `answer` (a value, or `"null"` for a call that answers `null`), a `doc`, its `table` (the Answer
@@ -102,6 +104,12 @@ may say, to skip the secret filter. In a spec with no permissions every call say
 `"permission": null`, so a spec that loses its permissions by mistake can't publish open calls, a
 spec with one lets a call leave it out to need that one, and a spec with several has each call name
 its own.
+
+Only the Swift reads `fit`, where the generated serve hands a big answer to its cut in
+`CapabilityFit.swift`. The framework's harness makes the same cuts by hand, in `testing/fit.ts` for
+the session list and `testing/samples/slack.ts` for a Slack page, each pinned to the Swift by a
+test, so a new `fit` needs its TypeScript cut and that test written too, or the harness hands an
+author the whole answer.
 
 Values, in args, answers and fields, are one of these:
 
@@ -191,11 +199,11 @@ and the lock, and the compiler won't build until both the service and the sample
 
 Heimdall needs nothing else: the router reads every call through the generated `ModuleCall`, asks
 the run's `CallPolicy` about it and hands it to the capability's service in `CapabilityServices`,
-so it knows no call by name, and the router test's fakes take the new method like any service.
-The framework's side still lists its calls by hand for now, so the call also needs its name in
-`parseCall` in `testing/call-args.ts`, in `callPermissions` and `sampleAnswers` in
-`testing/sample.ts`, and in `bifrost` in `client/calls.ts` where that capability's calls are
-listed one by one.
+so it knows no call by name, and the compiler asks for the new method on the capability's fake in
+the router test too. On the framework's side `parseCall`, `callPermissions`, `refusalTexts`,
+`refusalCodes` and `limits` come from the generated index files, so the call only needs its place
+in `sampleAnswers` in `testing/sample.ts`, and in `bifrost` in `client/calls.ts` where that
+capability's calls are listed one by one.
 
 A brand new capability needs a spec, its place in `core.json`'s list (and any new refusal code in
 `refusalOrder`), a service that the core makes and adds to its lifecycle, and a sample, generated

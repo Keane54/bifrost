@@ -31,10 +31,3 @@ export function parseLinksCall(
       return 'unknown-call'
   }
 }
-
-// A sample-data.json answer for links.json, read as Bifrost reads it, or null when Bifrost wouldn't
-// take it, so the caller can refuse it naming only its key. The answer comes wrapped, as some
-// answers can be null.
-export function checkLinksSample(key: string, value: unknown): { readonly value: unknown } | null {
-  return null
-}

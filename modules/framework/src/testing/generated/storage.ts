@@ -52,24 +52,6 @@ export function parseStorageCall(
   }
 }
 
-// A sample-data.json answer for storage.json, read as Bifrost reads it, or null when Bifrost
-// wouldn't take it, so the caller can refuse it naming only its key. The answer comes wrapped, as
-// some answers can be null.
-export function checkStorageSample(
-  key: string,
-  value: unknown,
-): { readonly value: unknown } | null {
-  let read: unknown
-  switch (key) {
-    case 'storage':
-      read = map(value, storageFormats.isKey, json)
-      break
-    default:
-      return null
-  }
-  return read === undefined ? null : { value: read }
-}
-
 type Fields = Record<string, unknown>
 
 const isObject = (value: unknown): value is Fields =>
@@ -90,20 +72,4 @@ function formatted(
   matches: (value: unknown) => value is string,
 ): string | undefined {
   return matches(value) ? value : undefined
-}
-
-// An object whose every key passes isKey, each holding a value read with read.
-function map<T>(
-  value: unknown,
-  isKey: (key: string) => boolean,
-  read: (item: unknown) => T | undefined,
-): { [key: string]: T } | undefined {
-  if (!isObject(value)) return undefined
-  const out: { [key: string]: T } = {}
-  for (const [key, item] of Object.entries(value)) {
-    const each = read(item)
-    if (!isKey(key) || each === undefined) return undefined
-    out[key] = each
-  }
-  return out
 }

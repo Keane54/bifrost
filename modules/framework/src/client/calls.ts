@@ -4,6 +4,7 @@
 // module sends, so nothing here adds a power or relies on a check of its own.
 import { bifrostDataCalls } from './generated/bifrost-data.ts'
 import { discussCalls } from './generated/discuss.ts'
+import { limits, refusalCodes } from './generated/index.ts'
 import { jobsCalls } from './generated/jobs.ts'
 import type { JobAnswer } from './generated/jobs.ts'
 import { notifyCalls } from './generated/notify.ts'
@@ -35,37 +36,16 @@ export type { SlackChannel, SlackMessage, SlackPage } from './generated/slack.ts
 // Any value a call can carry, as JSON.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
-// The codes a call can be refused with, which stay the same so a module can branch on them. The
-// first four come from the host, the rest from Bifrost (CallRefusal). no-sample-data only comes
-// while Use sample data is on and sample-data.json has no answer for the call. slack-not-connected
-// comes while Slack isn't connected, and channel-not-chosen for a channel the user hasn't chosen
-// for the module. job-cap-reached means the module has used its own jobs for the day, and
-// bifrost-job-cap-reached that every module together has used the day's cap for all of them.
-export const refusalCodes = [
-  'too-many-calls',
-  'call-too-large',
-  'bad-call',
-  'bad-answer',
-  'module-off',
-  'not-allowed',
-  'unknown-call',
-  'bad-input',
-  'too-fast',
-  'storage-full',
-  'call-failed',
-  'job-cap-reached',
-  'bifrost-job-cap-reached',
-  'job-cancelled',
-  'job-timed-out',
-  'job-failed',
-  'job-not-json',
-  'discuss-open',
-  'discuss-too-soon',
-  'not-available-yet',
-  'no-sample-data',
-  'slack-not-connected',
-  'channel-not-chosen',
-] as const
+// The codes a call can be refused with, which stay the same so a module can branch on them, and
+// the caps Bifrost keeps on what a call sends, both from the specs. The first four codes come from
+// the host, the rest from Bifrost. no-sample-data only comes while Use sample data is on and
+// sample-data.json has no answer for the call. slack-not-connected comes while Slack isn't
+// connected, and channel-not-chosen for a channel the user hasn't chosen for the module.
+// job-cap-reached means the module has used its own jobs for the day, and bifrost-job-cap-reached
+// that every module together has used the day's cap for all of them. The caps are there for a
+// module to size what it sends; a call past one is refused with bad-input, or storage-full for
+// storage, rather than cut. Text counts UTF-16 units, as a string's length does.
+export { limits, refusalCodes }
 
 export type RefusalCode = (typeof refusalCodes)[number]
 
@@ -80,33 +60,6 @@ export class BifrostCallError extends Error {
     this.code = code
   }
 }
-
-// The caps Bifrost keeps on what a call sends (CallLimits.standard). Text counts UTF-16 units, as
-// a string's length does. They're here for a module to size what it sends; a call past one is
-// refused with bad-input, or storage-full for storage, rather than cut.
-export const limits = Object.freeze({
-  // A key is 1 to 64 of a-z, 0-9, ".", "_" and "-", and all the values together take up to 1 MiB
-  // as JSON.
-  storageKey: 64,
-  storageBytes: 1_048_576,
-  // A notification's title is on one line, and its body can have line breaks.
-  notifyTitle: 80,
-  notifyBody: 300,
-  // A job's prompt can't be blank. Both are measured once Bifrost has taken out any hidden
-  // characters, and the host's 32 KiB cap on a call's args still comes first.
-  jobPrompt: 8_000,
-  jobInput: 24_000,
-  // A Discuss request's title and each card's label are on one line, and a card's text can have
-  // line breaks and tabs.
-  discussTitle: 80,
-  discussCards: 8,
-  discussLabel: 40,
-  discussText: 4_000,
-  // slack.history asks for 1 to slackHistory messages, and gets slackHistoryDefault when it leaves
-  // limit out.
-  slackHistory: 50,
-  slackHistoryDefault: 30,
-})
 
 // A module job: a prompt, any input it works on, and json to ask for one JSON value back rather
 // than text.

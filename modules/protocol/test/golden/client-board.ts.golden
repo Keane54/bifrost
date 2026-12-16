@@ -16,9 +16,6 @@ export interface BoardCard {
 // call past one is refused rather than cut.
 export const boardLimits = Object.freeze({})
 
-// The codes board.json's own refusals give, which stay the same so a module can branch on them.
-export const boardRefusalCodes = [] as const
-
 // board.json's calls, each made through call under its wire name with only the args Bifrost takes,
 // so a left-out one is dropped rather than sent.
 export function boardCalls(

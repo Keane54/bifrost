@@ -79,10 +79,12 @@ test('aFixtureSpecGivesTheCommittedTypeScript', () => {
   const picked = matchGolden(path => path.startsWith('modules/framework/src/'))
   assert.deepEqual(picked, [
     'client-board.ts.golden',
+    'client-index.ts.golden',
     'client-notes.ts.golden',
     'client-slack.ts.golden',
     'client-storage.ts.golden',
     'testing-board.ts.golden',
+    'testing-index.ts.golden',
     'testing-notes.ts.golden',
     'testing-slack.ts.golden',
     'testing-storage.ts.golden',
@@ -206,8 +208,10 @@ test('theGeneratedTypeScriptTakesEachExample', async () => {
     }
     for (const values of Object.values(spec.samples)) {
       for (const [key, value] of Object.entries(values)) {
+        // A sample at the top of the file, such as storage's, is read by hand, so only the
+        // answers under calls have a generated check.
         const shaped = Object.entries(spec.calls).some(([name, call]) =>
-          call.sample?.shape !== undefined && (call.sample.at ?? name) === key)
+          call.sample?.shape !== undefined && call.sample.at === undefined && name === key)
         if (shaped) assert.notEqual(check(key, value), null, `${spec.capability}: ${key}`)
       }
     }

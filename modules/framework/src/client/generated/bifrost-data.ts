@@ -60,10 +60,6 @@ export type UsageSource = 'account' | 'session'
 // call past one is refused rather than cut.
 export const bifrostDataLimits = Object.freeze({})
 
-// The codes bifrost-data.json's own refusals give, which stay the same so a module can branch on
-// them.
-export const bifrostDataRefusalCodes = [] as const
-
 // bifrost-data.json's calls, each made through call under its wire name with only the args Bifrost
 // takes, so a left-out one is dropped rather than sent.
 export function bifrostDataCalls(

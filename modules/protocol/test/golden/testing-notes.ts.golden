@@ -2,7 +2,7 @@
 // Don't edit it by hand: change the spec and generate it again.
 import type { Json } from '../../client/calls.ts'
 import type { Note, NoteCard, NoteState } from '../../client/generated/notes.ts'
-import { callText } from '../call-args.ts'
+import { callText } from '../call-text.ts'
 import { isHidden } from '../../text.ts'
 
 // A call of notes.json as Bifrost reads it (parse in Notes.generated.swift).

@@ -250,6 +250,34 @@ export function refusalCase(spec: Spec, core: Core, code: string): string {
   return (spec.refusals[code] ?? core.refusals[code])?.swift ?? camel(code)
 }
 
+// Every refusal core.json and the specs define, in core.json's refusalOrder, with any it leaves out
+// after it in the specs' order, each with its Swift case and message.
+export function refusalList(specs: Specs): { code: string; swift: string; message: string }[] {
+  const defined = new Map<string, { swift: string; message: string }>()
+  for (const [code, refusal] of Object.entries(specs.core.refusals)) {
+    defined.set(code, { swift: refusal.swift ?? camel(code), message: refusal.message })
+  }
+  for (const spec of specs.specs) {
+    for (const [code, refusal] of Object.entries(spec.refusals)) {
+      defined.set(code, { swift: refusalCase(spec, specs.core, code), message: refusal.message })
+    }
+  }
+  const ordered = specs.core.refusalOrder.filter(code => defined.has(code))
+  const codes = [...ordered, ...[...defined.keys()].filter(code => !ordered.includes(code))]
+  return codes.map(code => ({ code, ...(defined.get(code) as { swift: string; message: string }) }))
+}
+
+// Every permission of every spec, in core.json's order of the specs, with its Swift case.
+export function permissionList(specs: Specs): { id: string; swift: string; tier: string;
+  title: string }[] {
+  return specs.specs.flatMap(spec => Object.entries(spec.permissions).map(([id, permission]) => ({
+    id,
+    swift: permissionCase(spec, id),
+    tier: permission.tier,
+    title: permission.title,
+  })))
+}
+
 // Where a call's answer sits in sample-data.json: at the top of the file under its sample's at,
 // under calls by its wire name, or nowhere. The file holds a call's answer when its sample has a
 // shape, or when it's custom and one of the spec's samples gives it a value, as llm.job's does. A

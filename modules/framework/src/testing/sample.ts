@@ -17,6 +17,7 @@ import type { Json } from '../client/calls.ts'
 import { channelOf, parseCall } from './call-args.ts'
 import { fittedSessions } from './fit.ts'
 import { bifrostDataSampleAnswers } from './generated/bifrost-data.ts'
+import { callPermissions, refusalTexts } from './generated/index.ts'
 import { discussSampleAnswers } from './samples/discuss.ts'
 import { jobsSampleAnswers } from './samples/jobs.ts'
 import { notifySampleAnswers } from './samples/notify.ts'
@@ -35,21 +36,10 @@ export interface AnswerContext {
 // message}, such as a BifrostCallError, to turn it down with that code.
 export type Answer = (name: string, args: Json, context?: AnswerContext) => Json | Promise<Json>
 
-// The texts Bifrost turns a call down with (CallRefusal.message), for the codes these answers use,
-// plus slack-not-connected and bifrost-job-cap-reached, so a test's own answer can stand for Slack
-// being disconnected or for the day's cap for all modules being used up.
-export const refusalTexts = Object.freeze({
-  'not-allowed': "This module doesn't have the permission this call needs.",
-  'unknown-call': "Bifrost doesn't know this call.",
-  'bad-input': "This call's args aren't in the shape it needs.",
-  'storage-full': "This module's storage can't go over 1 MB.",
-  'bifrost-job-cap-reached': 'Daily module job cap reached.',
-  'discuss-too-soon': 'Wait a moment before you ask again.',
-  'no-sample-data': 'sample-data.json has no answer for this call.',
-  'slack-not-connected':
-    "Slack isn't connected, so ask the user to connect it in Settings > Modules.",
-  'channel-not-chosen': "The user hasn't chosen this channel for this module.",
-})
+// The texts Bifrost turns a call down with (CallRefusal.message), from the specs, so a test's own
+// answer can turn a call down as Bifrost would, such as with slack-not-connected for Slack being
+// disconnected or bifrost-job-cap-reached for the day's cap for all modules being used up.
+export { refusalTexts }
 
 type Refusal = keyof typeof refusalTexts
 
@@ -58,21 +48,8 @@ function refuse(code: Refusal): never {
 }
 
 // The permission each call needs, and null for storage, which needs none, as a module only ever
-// reaches its own (ModuleCall.Name.permission).
-export const callPermissions = Object.freeze({
-  'storage.get': null,
-  'storage.set': null,
-  notify: 'notify',
-  'sessions.list': 'read-sessions',
-  'usage.get': 'read-usage',
-  'serviceStatus.get': 'read-service-status',
-  'llm.job': 'llm-jobs',
-  'discuss.request': 'discuss',
-  'slack.channels': 'slack-read',
-  'slack.history': 'slack-read',
-  'slack.thread': 'slack-read',
-  'slack.user': 'slack-read',
-} satisfies Record<string, PermissionId | null>)
+// reaches its own (ModuleCall.permission), from the specs.
+export { callPermissions }
 
 // The permission a call needs, or null for one that needs none or a name Bifrost doesn't know,
 // which is turned down as unknown-call instead.

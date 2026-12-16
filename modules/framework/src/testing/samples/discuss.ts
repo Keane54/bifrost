@@ -6,11 +6,12 @@ import { BifrostCallError } from '../../client/calls.ts'
 import type { Json } from '../../client/calls.ts'
 import { discussRefusalTexts } from '../generated/discuss.ts'
 import type { DiscussParsedCall } from '../generated/discuss.ts'
+import { callLimits } from '../generated/index.ts'
 import type { AnswerContext } from '../sample.ts'
 
-// A sample run waits this long after one Discuss request before it takes the next, in ms
-// (CallLimits.standard.discussCooldown).
-export const discussWait = 5_000
+// A sample run waits this long after one Discuss request before it takes the next, in ms, which
+// is discuss.json's discussCooldown (CallLimits.standard.discussCooldown).
+export const discussWait = callLimits.discussCooldown
 
 // The answer of one run, which keeps the time of its last request, so a run needs one of its own.
 export function discussSampleAnswers(): (call: DiscussParsedCall, context?: AnswerContext) => Json {

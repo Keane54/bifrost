@@ -1,6 +1,7 @@
 // Tests checkManifest, parseVersion and checkTag against Bifrost's own rules: every key set,
-// length, permission id and refusal text is read from the Swift, and each rule is tried with a
-// manifest Bifrost takes and ones it refuses. Node runs this file as it is:
+// length and refusal text is read from the Swift, the permission ids and the daily caps a manifest
+// can suggest come from the capability specs, and each rule is tried with a manifest Bifrost takes
+// and ones it refuses. Node runs this file as it is:
 // node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -24,10 +25,8 @@ import {
   matchesBetween,
   readCases,
   readCaseTexts,
-  readFields,
   readStrings,
   readSwift,
-  SwiftFields,
   SwiftRange,
 } from './swift-source.ts'
 import type { Environment } from './swift-source.ts'
@@ -52,12 +51,6 @@ test('theManifestRulesMatchHeimdall', () => {
   for (const name of ['quotes', 'blankLetters', 'dashes'] as const) {
     assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }
-  const capabilities = readSwift('Heimdall/Model/Capabilities/Capabilities.generated.swift')
-  const permissions = readCases(capabilities, 'ModulePermission')
-  assert.deepEqual(
-    [...permissionIds],
-    permissions.map(each => each.value),
-  )
   const choices = readCases(readSwift('BifrostSessions/Model/ModelChoice.swift'), 'ModelChoice')
   // The empty choice is the default, which gives no --model, so a manifest can't suggest it.
   assert.deepEqual(
@@ -65,9 +58,6 @@ test('theManifestRulesMatchHeimdall', () => {
     choices.map(each => each.value).filter(value => value !== ''),
   )
 
-  const callLimits = readFields(capabilities, 'standard')
-  const CallLimits = new SwiftFields(new Map([['standard', callLimits]]))
-  assert.deepEqual(manifestRules.dailyCaps, range('dailyCaps', { CallLimits }))
   for (const name of [
     'frameworks',
     'idLength',

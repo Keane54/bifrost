@@ -7,7 +7,8 @@
 // columns.
 import { aOrAn, comment, fit, grouped } from './layout.ts'
 import {
-  camel, hasKeptText, limitsIn, models, oneOfName, permissionCase, refusalCase, sampleKey, typesIn,
+  camel, hasKeptText, limitsIn, models, oneOfName, permissionCase, permissionList, refusalCase,
+  refusalList, sampleKey, typesIn,
 } from './model.ts'
 import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
 import { parsePattern } from './pattern.ts'
@@ -234,23 +235,6 @@ function limitLiteral(limit: Limit): string {
   return `.seconds(${grouped(limit.seconds)})`
 }
 
-// Every refusal core.json and the specs define, in core.json's refusalOrder, with any it leaves out
-// after it in the specs' order, each with its Swift case and message.
-export function refusalList(specs: Specs): { code: string; swift: string; message: string }[] {
-  const defined = new Map<string, { swift: string; message: string }>()
-  for (const [code, refusal] of Object.entries(specs.core.refusals)) {
-    defined.set(code, { swift: refusal.swift ?? camel(code), message: refusal.message })
-  }
-  for (const spec of specs.specs) {
-    for (const [code, refusal] of Object.entries(spec.refusals)) {
-      defined.set(code, { swift: refusalCase(spec, specs.core, code), message: refusal.message })
-    }
-  }
-  const ordered = specs.core.refusalOrder.filter(code => defined.has(code))
-  const codes = [...ordered, ...[...defined.keys()].filter(code => !ordered.includes(code))]
-  return codes.map(code => ({ code, ...(defined.get(code) as { swift: string; message: string }) }))
-}
-
 function refusalLines(specs: Specs): string[] {
   const refusals = refusalList(specs)
   return [
@@ -269,17 +253,6 @@ function refusalLines(specs: Specs): string[] {
     '    }',
     '}',
   ]
-}
-
-// Every permission of every spec, in core.json's order of the specs, with its Swift case.
-export function permissionList(specs: Specs): { id: string; swift: string; tier: string;
-  title: string }[] {
-  return specs.specs.flatMap(spec => Object.entries(spec.permissions).map(([id, permission]) => ({
-    id,
-    swift: permissionCase(spec, id),
-    tier: permission.tier,
-    title: permission.title,
-  })))
 }
 
 function permissionLines(specs: Specs): string[] {

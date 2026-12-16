@@ -12,9 +12,6 @@ export const storageLimits = Object.freeze({
   storageKey: 64,
 })
 
-// The codes storage.json's own refusals give, which stay the same so a module can branch on them.
-export const storageRefusalCodes = ['storage-full'] as const
-
 const done = (): void => undefined
 
 // storage.json's calls, each made through call under its wire name with only the args Bifrost

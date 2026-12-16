@@ -9,6 +9,3 @@
 // size what it sends: a range as its highest, a time in milliseconds and text in UTF-16 units. A
 // call past one is refused rather than cut.
 export const linksLimits = Object.freeze({})
-
-// The codes links.json's own refusals give, which stay the same so a module can branch on them.
-export const linksRefusalCodes = [] as const

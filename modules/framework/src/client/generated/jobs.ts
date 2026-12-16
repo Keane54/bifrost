@@ -27,16 +27,6 @@ export const jobsLimits = Object.freeze({
   jobInput: 24_000,
 })
 
-// The codes jobs.json's own refusals give, which stay the same so a module can branch on them.
-export const jobsRefusalCodes = [
-  'job-cap-reached',
-  'bifrost-job-cap-reached',
-  'job-cancelled',
-  'job-timed-out',
-  'job-failed',
-  'job-not-json',
-] as const
-
 // jobs.json's calls, each made through call under its wire name with only the args Bifrost takes,
 // so a left-out one is dropped rather than sent.
 export function jobsCalls(

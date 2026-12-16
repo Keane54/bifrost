@@ -29,14 +29,6 @@ export const slackCallPermissions = Object.freeze({
   'slack.user': 'slack-read',
 })
 
-// What slack-read is limited to: the channels the user picks, 20 at most.
-export const slackReadTarget = Object.freeze({
-  permission: 'slack-read',
-  kind: 'channels',
-  chosenBy: 'picker',
-  most: 20,
-} as const)
-
 // The texts slack.json's own refusals give (CallRefusal.message).
 export const slackRefusalTexts = Object.freeze({
   'slack-not-connected':

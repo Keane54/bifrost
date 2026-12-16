@@ -43,9 +43,6 @@ export const slackLimits = Object.freeze({
   slackHistoryDefault: 30,
 })
 
-// The codes slack.json's own refusals give, which stay the same so a module can branch on them.
-export const slackRefusalCodes = ['slack-not-connected', 'channel-not-chosen'] as const
-
 // slack.json's calls, each made through call under its wire name with only the args Bifrost takes,
 // so a left-out one is dropped rather than sent.
 export function slackCalls(

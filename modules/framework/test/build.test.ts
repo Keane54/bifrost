@@ -14,14 +14,7 @@ import { manifestRefusals } from '../src/build/manifest.ts'
 import { sampleRefusals, sampleRules } from '../src/build/sample-data.ts'
 import type { SampleRefusal } from '../src/build/sample-data.ts'
 import { runModule } from '../src/testing/index.ts'
-import {
-  findLet,
-  readCaseTexts,
-  readFields,
-  readStrings,
-  readSwift,
-  SwiftFields,
-} from './swift-source.ts'
+import { findLet, readCaseTexts, readFields, readSwift, SwiftFields } from './swift-source.ts'
 import { manifest, tempModule } from './temp-module.ts'
 
 const listing = (folder: string) => readdirSync(folder).sort()
@@ -226,12 +219,10 @@ function installLimits() {
   })
 }
 
+// The rules of the sample check that the specs don't give: the file's cap and nesting, the length
+// a key's path is cut to, Bifrost's refusal texts, and the caps slack.json shares with what
+// Heimdall keeps by hand. The keys the file takes come from the specs on both sides.
 test('theSampleDataRulesMatchHeimdall', () => {
-  const sorted = (list: readonly string[]) => [...list].sort()
-  // The keys SampleData takes are generated from the specs, beside the other aggregates.
-  const envelope = readSwift('Heimdall/Model/Capabilities/Capabilities.generated.swift')
-  assert.deepEqual(sorted(sampleRules.topKeys), sorted(readStrings(envelope, 'topKeys')))
-  assert.deepEqual(sorted(sampleRules.callKeys), sorted(readStrings(envelope, 'callKeys')))
   assert.equal(sampleRules.pathLength, findLet(sampleSwift, 'pathLength'))
   // The Slack sample check takes these from slack.json: the most channels slack.channels can
   // list, and the caps on a channel's name and a message's text.
@@ -252,6 +243,7 @@ test('theSampleDataRulesMatchHeimdall', () => {
 
   const install = installLimits()
   assert.equal(sampleRules.maxBytes, install.fields.get('sampleDataBytes'))
+  assert.equal(sampleRules.nesting, install.fields.get('nesting'))
 
   // Each text the check uses is Bifrost's own.
   const texts = readCaseTexts(sampleSwift, 'package enum SampleRefusal', '\n}\n')

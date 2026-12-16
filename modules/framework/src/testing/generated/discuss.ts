@@ -2,7 +2,7 @@
 // Don't edit it by hand: change the spec and generate it again.
 import type { Json } from '../../client/calls.ts'
 import type { DiscussCard } from '../../client/generated/discuss.ts'
-import { callText } from '../call-args.ts'
+import { callText } from '../call-text.ts'
 
 // A call of discuss.json as Bifrost reads it (parse in Discuss.generated.swift).
 export type DiscussParsedCall =
@@ -38,16 +38,6 @@ export function parseDiscussCall(
     default:
       return 'unknown-call'
   }
-}
-
-// A sample-data.json answer for discuss.json, read as Bifrost reads it, or null when Bifrost
-// wouldn't take it, so the caller can refuse it naming only its key. The answer comes wrapped, as
-// some answers can be null.
-export function checkDiscussSample(
-  key: string,
-  value: unknown,
-): { readonly value: unknown } | null {
-  return null
 }
 
 // A DiscussCard as Bifrost reads it from where it's given (DiscussCard(wire:)): exactly its keys,

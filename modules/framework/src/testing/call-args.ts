@@ -3,29 +3,22 @@
 // cards exactly as a Discuss request does. A name Bifrost doesn't know is unknown-call, and args of
 // any other shape, a key it doesn't know included, are bad-input.
 import { limits } from '../client/calls.ts'
-import type { DiscussCard, Json } from '../client/calls.ts'
-import { isHidden } from '../text.ts'
-import { parseBifrostDataCall } from './generated/bifrost-data.ts'
-import type { BifrostDataParsedCall } from './generated/bifrost-data.ts'
-import { parseDiscussCall, readDiscussCard } from './generated/discuss.ts'
-import type { DiscussParsedCall } from './generated/discuss.ts'
-import { parseJobsCall } from './generated/jobs.ts'
-import type { JobsParsedCall } from './generated/jobs.ts'
-import { parseNotifyCall } from './generated/notify.ts'
-import type { NotifyParsedCall } from './generated/notify.ts'
-import { parseSlackCall, slackFormats } from './generated/slack.ts'
-import type { SlackParsedCall } from './generated/slack.ts'
-import { parseStorageCall, storageFormats } from './generated/storage.ts'
-import type { StorageParsedCall } from './generated/storage.ts'
+import type { DiscussCard } from '../client/calls.ts'
+import { readDiscussCard } from './generated/discuss.ts'
+import type { ParsedCall } from './generated/index.ts'
+import { slackFormats } from './generated/slack.ts'
+import { storageFormats } from './generated/storage.ts'
 
-// A call as Bifrost reads it, with a job's text already cleaned.
-export type ParsedCall =
-  | StorageParsedCall
-  | NotifyParsedCall
-  | BifrostDataParsedCall
-  | JobsParsedCall
-  | DiscussParsedCall
-  | SlackParsedCall
+// A call as Bifrost reads it, and the reading itself, which the specs generate: every call is read
+// by its capability's parse, which takes a null that's there as a value, so notify's null body and
+// slack.history's null limit are bad-input as in Bifrost. A job's prompt and input are the one
+// text that's cleaned rather than turned down, and the caps and the blank check read the cleaned
+// text.
+export { parseCall } from './generated/index.ts'
+export type { ParsedCall }
+// The text checks the generated parse calls, which live in a file of their own so the generated
+// files never import this one, which imports them.
+export { callText, hasStackedMarks, maxMarksPerCharacter } from './call-text.ts'
 
 // The shapes of Slack's ids, slack.json's formats (SlackIDs.swift). A channel is C and 8 to 12
 // capital letters or digits, which leaves out direct messages (D) and group messages (G), a user
@@ -40,35 +33,6 @@ export const slackIDs = Object.freeze({
 // anything answers it, or null for a call that names none.
 export function channelOf(call: ParsedCall): string | null {
   return call.name === 'slack.history' || call.name === 'slack.thread' ? call.channel : null
-}
-
-export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call' | 'bad-input' {
-  switch (name) {
-    // Every call is read by its capability's generated parse (StorageCall.parse and the rest),
-    // which takes a null that's there as a value, so notify's null body and slack.history's null
-    // limit are bad-input as in Bifrost. A job's prompt and input are the one text that's cleaned
-    // rather than turned down, and the caps and the blank check read the cleaned text.
-    case 'storage.get':
-    case 'storage.set':
-      return parseStorageCall(name, args)
-    case 'notify':
-      return parseNotifyCall(name, args)
-    case 'sessions.list':
-    case 'usage.get':
-    case 'serviceStatus.get':
-      return parseBifrostDataCall(name, args)
-    case 'llm.job':
-      return parseJobsCall(name, args)
-    case 'discuss.request':
-      return parseDiscussCall(name, args)
-    case 'slack.channels':
-    case 'slack.history':
-    case 'slack.thread':
-    case 'slack.user':
-      return parseSlackCall(name, args)
-    default:
-      return 'unknown-call'
-  }
 }
 
 // A Discuss request's cards, as the call takes them (DiscussRequest.cards): none when they're left
@@ -86,39 +50,6 @@ export function discussCards(value: unknown): DiscussCard[] | null {
     cards.push(card)
   }
   return cards
-}
-
-// The most combining marks (Mn and Me) one character can carry in a text a module gives Bifrost to
-// show (maxMarksPerCharacter).
-export const maxMarksPerCharacter = 4
-
-const marks = /[\p{Mn}\p{Me}]/gu
-const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-
-// True when a character of the text carries more marks than maxMarksPerCharacter, where a
-// character is what Intl.Segmenter takes as one, as Swift's Character is.
-export function hasStackedMarks(text: string): boolean {
-  for (const { segment } of characters.segment(text)) {
-    if ((segment.match(marks)?.length ?? 0) > maxMarksPerCharacter) return true
-  }
-  return false
-}
-
-// The string when it holds min to max UTF-16 units, no hidden character apart from the allowed
-// ones and no character piled with marks, and null otherwise (callText). Text outside a job is
-// turned down rather than cleaned, so what Bifrost shows is exactly what the module sent.
-export function callText(
-  value: unknown,
-  min: number,
-  max: number,
-  allowed: readonly number[] = [],
-): string | null {
-  if (typeof value !== 'string' || value.length < min || value.length > max) return null
-  for (const character of value) {
-    const code = character.codePointAt(0) ?? 0
-    if (isHidden(code) && !allowed.includes(code)) return null
-  }
-  return hasStackedMarks(value) ? null : value
 }
 
 // A storage key holds 1 to storageKey of a-z, 0-9, ".", "_" and "-", as storage.json's key

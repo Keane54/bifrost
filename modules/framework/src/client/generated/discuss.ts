@@ -23,9 +23,6 @@ export const discussLimits = Object.freeze({
   discussText: 4_000,
 })
 
-// The codes discuss.json's own refusals give, which stay the same so a module can branch on them.
-export const discussRefusalCodes = ['discuss-open', 'discuss-too-soon'] as const
-
 const done = (): void => undefined
 
 // discuss.json's calls, each made through call under its wire name with only the args Bifrost

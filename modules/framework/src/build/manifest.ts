@@ -10,22 +10,13 @@
 import { icons } from '../blocks/schema.ts'
 import type { IconName } from '../blocks/schema.ts'
 import { hasStackedMarks } from '../testing/call-args.ts'
+import { callLimits, permissionIds } from '../testing/generated/index.ts'
 import { openLinksTarget } from '../testing/generated/links.ts'
 import { isHidden } from '../text.ts'
 import { parseVersion } from './version.ts'
 
-// What a module can ask for, in the order Bifrost lists them (ModulePermission).
-export const permissionIds = [
-  'notify',
-  'read-sessions',
-  'read-usage',
-  'read-service-status',
-  'llm-jobs',
-  'llm-jobs-auto',
-  'discuss',
-  'slack-read',
-  'open-links',
-] as const
+// What a module can ask for, in the order Bifrost lists them (ModulePermission), from the specs.
+export { permissionIds }
 
 export type PermissionId = (typeof permissionIds)[number]
 
@@ -54,7 +45,8 @@ export const manifestRules = Object.freeze({
   panelCount: { min: 1, max: 8 },
   panelIDLength: { min: 1, max: 30 },
   reasonLength: { min: 1, max: 200 },
-  dailyCaps: { min: 1, max: 500 },
+  // The daily caps a manifest can suggest, from jobs.json (CallLimits.dailyCapRange).
+  dailyCaps: callLimits.dailyCapRange,
   // The most hosts open-links can name, from links.json (LinkHost.most).
   hostCount: { min: 1, max: openLinksTarget.most },
   hashLength: 64,

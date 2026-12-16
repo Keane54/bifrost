@@ -12,6 +12,7 @@ import { Buffer } from 'node:buffer'
 import { limits } from '../client/calls.ts'
 import { storageKey } from '../testing/call-args.ts'
 import { checkBifrostDataSample } from '../testing/generated/bifrost-data.ts'
+import { sampleCallKeys, sampleTopKeys } from '../testing/generated/index.ts'
 import { checkSlackSample } from '../testing/generated/slack.ts'
 import { byCodePoint, printableKey } from './manifest.ts'
 
@@ -22,17 +23,9 @@ export const sampleRules = Object.freeze({
   nesting: 16,
   // The longest a key's path gets in a refusal, as in a manifest's.
   pathLength: 60,
-  topKeys: ['version', 'storage', 'calls'],
-  callKeys: [
-    'sessions.list',
-    'usage.get',
-    'serviceStatus.get',
-    'llm.job',
-    'slack.channels',
-    'slack.history',
-    'slack.thread',
-    'slack.user',
-  ],
+  // The keys it takes at the top and in calls, from the specs (SampleData.topKeys and callKeys).
+  topKeys: sampleTopKeys,
+  callKeys: sampleCallKeys,
 })
 
 // Bifrost's refusal texts (SampleRefusal.text), with {key} where it puts the key.

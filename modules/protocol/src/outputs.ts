@@ -6,7 +6,7 @@
 // and a table row can be as long as it needs, as Markdown can't wrap one.
 import { docsPath, filledDocs } from './emit-docs.ts'
 import { swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.ts'
-import { tsClient, tsTesting } from './emit-ts.ts'
+import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
 import { models } from './model.ts'
 import type { Specs } from './spec.ts'
@@ -46,6 +46,8 @@ export function outputs(specs: Specs, docs?: string): Map<string, string> {
     files.set(`${testing}/${name}.ts`, tsTesting(capability))
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs))
+  files.set(`${client}/index.ts`, tsClientIndex(specs))
+  files.set(`${testing}/index.ts`, tsTestingIndex(specs))
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   for (const [path, text] of files) checkOutput(path, text)
   if (docs !== undefined) {

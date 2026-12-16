@@ -49,13 +49,6 @@ export function parseJobsCall(
   }
 }
 
-// A sample-data.json answer for jobs.json, read as Bifrost reads it, or null when Bifrost wouldn't
-// take it, so the caller can refuse it naming only its key. The answer comes wrapped, as some
-// answers can be null.
-export function checkJobsSample(key: string, value: unknown): { readonly value: unknown } | null {
-  return null
-}
-
 type Fields = Record<string, unknown>
 
 const isObject = (value: unknown): value is Fields =>

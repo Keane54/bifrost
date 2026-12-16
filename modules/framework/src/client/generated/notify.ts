@@ -13,9 +13,6 @@ export const notifyLimits = Object.freeze({
   notifyBody: 300,
 })
 
-// The codes notify.json's own refusals give, which stay the same so a module can branch on them.
-export const notifyRefusalCodes = [] as const
-
 const done = (): void => undefined
 
 // notify.json's calls, each made through call under its wire name with only the args Bifrost takes,

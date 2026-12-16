@@ -1,13 +1,14 @@
 // Tests the harness an author tests a module with: runModule against a real bundle, the batch
 // checker fed raw ops so the renderer's clean can't hide a mistake, the sample answers, and the
-// host's caps on calls. Every number and text the harness shares with Bifrost is read from the
-// Swift here rather than typed in twice. Node runs this file as it is: node --test 'test/*.test.ts'
+// host's caps on calls. Every number and text the harness shares with Bifrost comes from the
+// capability specs or is read from the Swift here, rather than typed in twice. Node runs this file
+// as it is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { limits, refusalCodes } from '../src/client/calls.ts'
+import { limits } from '../src/client/calls.ts'
 import { discussCards, maxMarksPerCharacter } from '../src/testing/call-args.ts'
 import { parseDiscussCall } from '../src/testing/generated/discuss.ts'
 import { linkUnits, webLink } from '../src/testing/check-batch.ts'
@@ -15,28 +16,11 @@ import { sessionBytes, sessionRows } from '../src/testing/fit.ts'
 import { hostLimits, prelude } from '../src/testing/host.ts'
 import { BatchChecker, replay, runModule, sampleAnswers } from '../src/testing/index.ts'
 import type { Json, ModuleRun, Op } from '../src/testing/index.ts'
-import {
-  answerBytes,
-  callPermissions,
-  discussWait,
-  permissionFor,
-  refusalTexts,
-} from '../src/testing/sample.ts'
+import { answerBytes, discussWait, permissionFor, refusalTexts } from '../src/testing/sample.ts'
 import { bundle } from './bundle.ts'
-import {
-  findLet,
-  matchesBetween,
-  readCases,
-  readFields,
-  readSwift,
-  SwiftCase,
-  SwiftRange,
-  swiftFile,
-} from './swift-source.ts'
+import { findLet, matchesBetween, readSwift, swiftFile } from './swift-source.ts'
 
 const repo = join(import.meta.dirname, '..', '..', '..')
-// Where the generator writes CallLimits, CallRefusal and ModulePermission.
-const capabilitiesPath = 'Heimdall/Model/Capabilities/Capabilities.generated.swift'
 const manifest = { panels: [{ id: 'main' }, { id: 'detail' }] }
 
 // The ids of the Panels a run shows.
@@ -663,6 +647,9 @@ test('aCallWithoutItsPermissionIsNotAllowed', async () => {
   // permission, then args, so a name Bifrost doesn't know is unknown-call, never answered.
   assert.deepEqual(answered, ['storage.get'])
   assert.equal(without.calls.length, 4)
+  // A name that's a key of every object still isn't a call, and a job needs llm-jobs.
+  assert.equal(permissionFor('constructor'), null)
+  assert.equal(permissionFor('llm.job'), 'llm-jobs')
 
   const permissions = [
     { id: 'notify', reason: 'Says hello.' },
@@ -708,40 +695,6 @@ test('badArgsAreTurnedDownBeforeAnAnswerHearsThem', async () => {
     `storage.get bad-input ${text['bad-input']}`,
   ])
   assert.deepEqual(answered, [])
-})
-
-// Every call Bifrost knows, by its wire name, needs the permission its capability's generated
-// permission(of:) gives it.
-test('theCallsMatchHeimdall', () => {
-  const raw = new Map(
-    readCases(readSwift(capabilitiesPath), 'ModulePermission').map(({ name, value }) => [
-      name,
-      value,
-    ]),
-  )
-  const pattern = /case ((?:\.\w+, )*\.\w+): (nil|\.\w+)/g
-  const fromSwift: Record<string, string | null> = {}
-  const names: string[] = []
-  for (const capability of ['Storage', 'Notify', 'BifrostData', 'Jobs', 'Discuss', 'Slack']) {
-    const file = readSwift(`Heimdall/Model/Capabilities/${capability}.generated.swift`)
-    const wire = new Map(readCases(file, 'Name').map(({ name, value }) => [name, value]))
-    names.push(...wire.values())
-    const start = 'static func permission(of name: Name) -> ModulePermission? {'
-    const found = matchesBetween(file, start, '\n    }\n', pattern)
-    // A capability whose calls all need nothing answers nil with no switch.
-    if (found.length === 0) for (const name of wire.values()) fromSwift[name] = null
-    for (const [, cases = '', permission = ''] of found) {
-      for (const each of cases.split(', ')) {
-        const name = wire.get(each.slice(1))
-        assert.ok(name !== undefined, each)
-        fromSwift[name] = permission === 'nil' ? null : (raw.get(permission.slice(1)) ?? permission)
-      }
-    }
-  }
-  assert.deepEqual({ ...callPermissions }, fromSwift)
-  assert.deepEqual(Object.keys(fromSwift).sort(), [...names].sort())
-  assert.equal(permissionFor('constructor'), null)
-  assert.equal(permissionFor('llm.job'), 'llm-jobs')
 })
 
 // The sample answers take only a sample Bifrost would, which the build checks the same way.
@@ -1123,51 +1076,14 @@ test('thePreludeIsTheHosts', () => {
   assert.equal(prelude, text)
 })
 
-// The numbers and texts the sample answers and the call checks share with Bifrost.
-test('theSampleAnswersKeepBifrostsCapsAndTexts', () => {
-  const callLimits = readFields(readSwift(capabilitiesPath), 'standard').fields
-  const cooldown = callLimits.get('discussCooldown')
-  assert.ok(cooldown instanceof SwiftCase && cooldown.name === 'seconds')
-  assert.equal(discussWait, Number(cooldown.args?.[0]?.value) * 1_000)
-  const storageKey = callLimits.get('storageKey')
-  assert.ok(storageKey instanceof SwiftRange)
-  assert.equal(limits.storageKey, storageKey.upperBound)
-  // The call check takes 1 as the fewest messages a history can ask for.
-  const slackHistory = callLimits.get('slackHistory')
-  assert.ok(slackHistory instanceof SwiftRange)
-  assert.deepEqual([1, limits.slackHistory], [slackHistory.lowerBound, slackHistory.upperBound])
-  assert.equal(limits.slackHistoryDefault, callLimits.get('slackHistoryDefault'))
-  for (const key of [
-    'storageBytes',
-    'notifyTitle',
-    'notifyBody',
-    'jobPrompt',
-    'jobInput',
-    'discussTitle',
-    'discussCards',
-    'discussLabel',
-    'discussText',
-  ] as const) {
-    assert.equal(limits[key], callLimits.get(key), key)
-  }
+// What the call checks and the sample answers share with Bifrost that the specs don't say: the
+// most marks a character can carry, a text primitive kept by hand on both sides, and a Slack page's
+// room on the host's line, less a KiB for the rest of the result line. The caps and refusal texts
+// come from the specs.
+test('aMarkedCharacterAndAPageKeepBifrostsCaps', () => {
   const callArgs = readSwift('Heimdall/Model/CallArgs.swift')
   assert.equal(maxMarksPerCharacter, findLet(callArgs, 'maxMarksPerCharacter'))
 
-  const refusals = readSwift(capabilitiesPath)
-  const codes = new Map(readCases(refusals, 'CallRefusal').map(({ name, value }) => [value, name]))
-  // A message can sit on the line after its case, when the two together would be too long.
-  const pattern = /case \.(\w+):\s*"([^"\\]*)"/g
-  const texts = new Map(
-    matchesBetween(refusals, 'var message', '\n}\n', pattern, 'the messages').map(found => [
-      found[1],
-      found[2],
-    ]),
-  )
-  for (const [code, text] of Object.entries(refusalTexts)) {
-    assert.equal(text, texts.get(codes.get(code) ?? ''), code)
-  }
-
-  // A Slack page keeps within the host's line, less a KiB for the rest of the result line.
   const [left] = matchesBetween(
     readSwift('Heimdall/Model/Slack/SlackMessage.swift'),
     'static let answerBytes',
@@ -1177,11 +1093,4 @@ test('theSampleAnswersKeepBifrostsCapsAndTexts', () => {
   )
   const lineBytes = findLet(hostSwift, 'lineBytes')
   assert.equal(answerBytes, Number(lineBytes) - Number(left?.[1]?.replaceAll('_', '')))
-})
-
-// RefusalCode names the host's own four codes and every code of CallRefusal, and nothing else.
-test('theRefusalCodesMatchHeimdall', () => {
-  const swift = readCases(readSwift(capabilitiesPath), 'CallRefusal')
-  const host = ['too-many-calls', 'call-too-large', 'bad-call', 'bad-answer']
-  assert.deepEqual([...refusalCodes].sort(), [...host, ...swift.map(each => each.value)].sort())
 })

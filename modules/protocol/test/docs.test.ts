@@ -251,7 +251,8 @@ test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
 
   // A pair inside another table's pair, or crossing it, has each marker there once and in order,
   // but filling the outer table would take the inner markers out and leave nowhere to put the
-  // next table, so it's refused at the first stray marker line, before anything is filled.
+  // next table, so it's refused at the first stray marker line, before anything is filled,
+  // whether that line opens another table or closes one.
   const pair = (name: TableName) => `${openMarker(name)}\n${closeMarker(name)}`
   const overlapping: [TableName, number, string, string][] = [
     ['calls', 2, openMarker('refusals'),
@@ -260,6 +261,9 @@ test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
     ['refusals', 5, openMarker('call-caps'),
       `${pair('calls')}\n\n${openMarker('refusals')}\n${openMarker('call-caps')}\n` +
         `${closeMarker('refusals')}\n${closeMarker('call-caps')}`],
+    ['calls', 3, closeMarker('refusals'),
+      `${openMarker('refusals')}\n${openMarker('calls')}\n${closeMarker('refusals')}\n` +
+        `${closeMarker('calls')}\n\n${pair('call-caps')}`],
   ]
   for (const [name, line, stray, doc] of overlapping) {
     const message = `${docsPath}:${line}: "${stray}" is between the ${name} table's markers, ` +
