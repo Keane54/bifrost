@@ -2,6 +2,7 @@
 // its wire name, with only the args keys Bifrost takes, and rejects with a BifrostCallError when
 // the host or Bifrost turns it down. Bifrost checks every call and every cap again whatever the
 // module sends, so nothing here adds a power or relies on a check of its own.
+import { storageCalls } from './generated/storage.ts'
 
 // Any value a call can carry, as JSON.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -210,13 +211,8 @@ function job(request: JobRequest): Promise<JobAnswer> {
 // Every call a module can make. Storage needs no permission; each of the others needs the one the
 // manifest asks for and the user allowed, or it's refused with not-allowed.
 export const bifrost = Object.freeze({
-  storage: Object.freeze({
-    // The stored value, or null when the key holds nothing.
-    get: (key: string): Promise<Json> => call('storage.get', { key }),
-    // A null value removes the key.
-    set: (key: string, value: Json): Promise<void> =>
-      call('storage.set', { key, value }).then(done),
-  }),
+  // get gives the value stored under a key, or null, and set stores one, where null removes it.
+  storage: storageCalls(call),
   // Needs notify. It resolves when Notifications are off in Settings too.
   notify: (title: string, body?: string): Promise<void> =>
     call('notify', { title, body }).then(done),

@@ -20,9 +20,10 @@ import {
   sampleUsers,
   threadKey,
 } from '../build/sample-data.ts'
-import { BifrostCallError, limits } from '../client/calls.ts'
+import { BifrostCallError } from '../client/calls.ts'
 import type { Json, SlackMessage } from '../client/calls.ts'
 import { channelOf, parseCall } from './call-args.ts'
+import { storageSampleAnswers } from './samples/storage.ts'
 
 // Somewhere for an answer to write a line to the run's log, as Bifrost writes one to its Event
 // log, and the Slack channels the run says the user chose for the module, when it names any
@@ -96,7 +97,7 @@ export function sampleAnswers(sample: unknown): Answer {
   const copy = structuredClone(sample) as JsonObject
   const calls = (copy.calls ?? {}) as JsonObject
   const job = (calls['llm.job'] ?? {}) as JsonObject
-  const storage = new SampleStorage((copy.storage ?? {}) as JsonObject)
+  const storage = storageSampleAnswers((copy.storage ?? {}) as JsonObject)
   let lastDiscuss: number | null = null
   // Slack's answers as Bifrost reads them, or null when the sample has none.
   const slack = <T>(key: string, read: (value: unknown) => T | null): T | null =>
@@ -123,10 +124,8 @@ export function sampleAnswers(sample: unknown): Answer {
     if (channel !== null && !chosen.includes(channel)) refuse('channel-not-chosen')
     switch (call.name) {
       case 'storage.get':
-        return storage.get(call.key)
       case 'storage.set':
-        if (!storage.set(call.key, call.value)) refuse('storage-full')
-        return null
+        return storage(call)
       case 'notify':
         context?.log(`Sample data: a notification, ${call.title}`)
         return null
@@ -197,57 +196,4 @@ function fitted(messages: readonly SlackMessage[], thread: boolean): Json {
   return page([parent, ...kept.slice(1).reverse()])
 }
 
-// The run's storage, measured as Bifrost measures the real one: each entry is its key and value as
-// compact JSON with a colon between, and the values together are those entries inside braces with
-// a comma between each, which can't go over storageBytes.
-class SampleStorage {
-  private readonly values = new Map<string, Json>()
-  private readonly sizes = new Map<string, number>()
-  private entryBytes = 0
-
-  constructor(values: JsonObject) {
-    for (const [key, value] of Object.entries(values)) {
-      if (value !== null) this.put(key, value, entrySize(key, value))
-    }
-  }
-
-  get(key: string): Json {
-    return this.values.get(key) ?? null
-  }
-
-  // A null value removes the key. A value that would take the values past the cap changes
-  // nothing, and gives false.
-  set(key: string, value: Json): boolean {
-    const old = this.sizes.get(key)
-    if (value === null) {
-      if (old !== undefined) {
-        this.values.delete(key)
-        this.sizes.delete(key)
-        this.entryBytes -= old
-      }
-      return true
-    }
-    const size = entrySize(key, value)
-    const count = this.values.size + (old === undefined ? 1 : 0)
-    if (totalBytes(this.entryBytes - (old ?? 0) + size, count) > limits.storageBytes) return false
-    this.entryBytes -= old ?? 0
-    this.put(key, value, size)
-    return true
-  }
-
-  private put(key: string, value: Json, size: number) {
-    this.values.set(key, value)
-    this.sizes.set(key, size)
-    this.entryBytes += size
-  }
-}
-
 const bytes = (value: Json) => Buffer.byteLength(JSON.stringify(value), 'utf8')
-
-function entrySize(key: string, value: Json): number {
-  return bytes(key) + 1 + bytes(value)
-}
-
-function totalBytes(entries: number, count: number): number {
-  return 2 + entries + Math.max(0, count - 1)
-}

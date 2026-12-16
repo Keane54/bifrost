@@ -4,11 +4,12 @@ import BifrostSessions
 import Foundation
 import Observation
 
-// Heimdall's side of every module call: it owns heimdall.json, each module's storage, the job
-// queue and the desk, and gives each run a router bound to its own module. Only a build with the
-// host makes one, and it opens heimdall.json in the background as soon as it's made, after
-// emptying the job root, so nothing a job left behind at the last quit survives. Every call waits
-// for the store.
+// Heimdall's side of every module call: it owns heimdall.json, the job queue and the desk, holds
+// each capability's service, and gives each run a router bound to its own module. Only a build
+// with the host makes one, and it opens heimdall.json in the background as soon as it's made,
+// after emptying the job root, so nothing a job left behind at the last quit survives. Every call
+// waits for the store. It tells each service as a module's run ends, a permission goes off, a
+// module's removed and Bifrost quits, walking lifecycle in core.json's order.
 //
 // A service checks the module's grant again from the in-memory record in the same main-actor
 // turn as its side effect, so a permission switched off while a call waited lets nothing
@@ -18,6 +19,8 @@ import Observation
 package final class HeimdallCore {
     package let desk: HeimdallDesk
     package let jobs: ModuleJobs
+    // Each module's own storage.
+    package let storageService: StorageService
     // Slack's account, in a build that can connect it.
     package let slack: SlackParts?
 
@@ -32,7 +35,6 @@ package final class HeimdallCore {
     // Slack or keep a name from it by then.
     private var slackGoing = false
 
-    @ObservationIgnored private let supportFolder: URL
     @ObservationIgnored private let jobsRoot: URL
     @ObservationIgnored private let links: HeimdallLinks
     // The caps on every module's calls, which a sample mode run's router keeps as well.
@@ -42,9 +44,9 @@ package final class HeimdallCore {
     @ObservationIgnored private var store: HeimdallStore?
     // The newest module each router was made for, which the job queue reads its policy from.
     @ObservationIgnored private var modules: [String: ModuleEntry] = [:]
-    // One storage per module for as long as the app runs, so a Reload never has two writing the
-    // same file. forget closes and drops it.
-    @ObservationIgnored private var storages: [String: ModuleStorage] = [:]
+    // The services that hear of each module's run ending, its permissions going off, its Remove
+    // and the quit, in core.json's order. A test adds one of its own to hear them too.
+    @ObservationIgnored var lifecycle: [any CapabilityService]
     @ObservationIgnored private var forgetting: [String: Task<Void, Never>] = [:]
     // The save of the newest records, which waitForWrites waits for.
     @ObservationIgnored private var lastSave: Task<Void, Never>?
@@ -108,7 +110,6 @@ package final class HeimdallCore {
     ) {
         let me = CoreRef()
         let modulesFolder = supportFolder.appending(path: "Modules", directoryHint: .isDirectory)
-        self.supportFolder = supportFolder
         self.jobsRoot = jobsRoot
         self.links = links
         self.limits = limits
@@ -116,6 +117,11 @@ package final class HeimdallCore {
         self.clock = clock
         self.log = log
         timeline = Timeline(clock)
+        let storage = StorageService(
+            supportFolder: supportFolder, limits: limits, clock: clock,
+            isForgetting: { me.core?.forgetting[$0] })
+        storageService = storage
+        lifecycle = [storage]
         // The 10-minute wait for a turn counts the time the Mac sleeps, so it's on the
         // continuous clock rather than the app's.
         jobs = ModuleJobs(
@@ -280,36 +286,34 @@ package final class HeimdallCore {
     }
 
     // Removes everything Bifrost keeps for the module: its jobs end, its Discuss request and
-    // channel picker go, its Reload and switch approvals are answered No, its record and storage
-    // are deleted and its job folder is emptied. The storage is closed before its folder goes,
-    // and the job folder only goes once the module's jobs have ended, as a run empties its folder
-    // again at its end, so nothing can bring either back. A call that needs the storage
-    // meanwhile waits for all of this.
+    // channel picker go, its Reload and switch approvals are answered No, its record is deleted,
+    // each service forgets it, which deletes its storage, and its job folder is emptied. The job
+    // folder only goes once the module's jobs have ended, as a run empties its folder again at
+    // its end, so nothing can bring it back. A call that needs the storage meanwhile waits for
+    // all of this.
     package func forget(_ id: String) async {
         await startForget(id).value
     }
 
-    // The forget, started now: everything in memory goes at once and the files follow in the
-    // task, which ends once they've gone.
+    // The forget, started now: everything in memory goes at once, each service hears the run's
+    // end in this turn, and the services' forgets and the files follow in the task, which ends
+    // once they've gone.
     func startForget(_ id: String) -> Task<Void, Never> {
         jobs.cancel(id)
         let runs = jobs.runs(of: id)
+        for service in lifecycle { service.runEnded(module: id) }
         desk.drop(module: id)
         desk.refuseChanges(of: id)
         modules[id] = nil
-        let storage = storages.removeValue(forKey: id)
         whenOpen { [weak self] store in self?.forgetRecord(id, in: store) }
         let previous = forgetting[id]
-        let (support, root) = (supportFolder, jobsRoot)
+        let (services, root) = (lifecycle, jobsRoot)
         let work = Task {
             await previous?.value
             // The newest save holds the forget, whether it ran now or once the store opened.
             _ = await openedStore()
             await lastSave?.value
-            await storage?.close()
-            if let folder = ModuleStorage.folder(for: id, in: support) {
-                await ModuleStorage.remove(folder: folder)
-            }
+            for service in services { await service.forget(module: id) }
             for run in runs { _ = await run.value }
             if ModuleManifest.isValidID(id) {
                 await Self.remove(root.appending(path: id, directoryHint: .isDirectory))
@@ -368,6 +372,7 @@ package final class HeimdallCore {
             case .notify, .readSessions, .readUsage, .readServiceStatus, .jobsAuto:
                 break
             }
+            tellRevoked(permission, modules: [id])
             return Task {}
         }
         let key = SwitchOn(module: id, permission: permission)
@@ -564,10 +569,12 @@ package final class HeimdallCore {
         }
     }
 
-    // Ends every job at once and refuses everything after, as Bifrost quits.
+    // Ends every job at once and refuses everything after, as Bifrost quits, and each service
+    // stops too.
     package func stopAll() {
         stopped = true
         jobs.stopAll()
+        for service in lifecycle { service.stopAll() }
     }
 
     // Waits until heimdall.json has opened, which makes the Modules folder.
@@ -575,13 +582,13 @@ package final class HeimdallCore {
         _ = await openedStore()
     }
 
-    // Waits until every forget has finished, each storage's newest values are on disk and
-    // heimdall.json holds the newest records, changes made before it opened included, so a quit
-    // keeps them.
+    // Waits until every forget has finished, each service has flushed, so each storage's newest
+    // values are on disk, and heimdall.json holds the newest records, changes made before it
+    // opened included, so a quit keeps them.
     func waitForWrites() async {
         if !pending.isEmpty { _ = await openedStore() }
         for task in forgetting.values { await task.value }
-        for storage in storages.values { await storage.flush() }
+        for service in lifecycle { await service.flush() }
         await lastSave?.value
     }
 
@@ -617,8 +624,16 @@ package final class HeimdallCore {
         log(line)
     }
 
-    // A module's run has ended, so the reader drops the fetches only it was waiting for and lets
-    // go of what only it read. The hub calls it as each run ends.
+    // A module's run has ended, so its jobs end, running or waiting, the reader drops the
+    // fetches only it was waiting for and lets go of what only it read, and each service hears
+    // so. The hub calls it as each run ends.
+    func runEnded(_ id: String) {
+        jobs.cancel(id)
+        moduleStopped(id)
+        for service in lifecycle { service.runEnded(module: id) }
+    }
+
+    // The reader's half of a run's end, which runEnded calls.
     func moduleStopped(_ id: String) {
         toReader { await $0.moduleStopped(id) }
     }
@@ -647,18 +662,9 @@ package final class HeimdallCore {
         await readerWork?.value
     }
 
-    // The module's storage. A call that comes while the module's being forgotten waits for that
-    // to finish, and then gets nothing unless the module's on again.
+    // The module's storage, from its service.
     func storage(for id: String, while isOn: @MainActor () -> Bool) async -> ModuleStorage? {
-        if let pending = forgetting[id] {
-            await pending.value
-            guard isOn() else { return nil }
-        }
-        if let storage = storages[id] { return storage }
-        guard let folder = ModuleStorage.folder(for: id, in: supportFolder) else { return nil }
-        let storage = ModuleStorage(folder: folder, limits: limits, clock: clock)
-        storages[id] = storage
-        return storage
+        await storageService.storage(for: id, while: { isOn() })
     }
 
     // A notification goes out with the module's name in front of its title, and only while
@@ -772,6 +778,14 @@ package final class HeimdallCore {
     private func refuse(_ host: String, module: ModuleEntry) {
         notePermissive(.linkRefused, module: module.id, target: host)
         _ = desk.refuseLink(moduleName: module.manifest.name)
+    }
+
+    // Tells each service the modules lost the permission, once its grant is written and its
+    // desk items have gone.
+    private func tellRevoked(_ permission: ModulePermission, modules ids: [String]) {
+        for id in ids {
+            for service in lifecycle { service.revoked(permission, module: id) }
+        }
     }
 
     // Tells the module its channels changed, when there's anything to tell.
@@ -969,18 +983,27 @@ private struct CoreServices: ModuleServices {
         isOn() && core.granted(permission, to: module)
     }
 
+    // The module as its capability services see it, which reads the grant again whenever a
+    // service asks.
+    @MainActor private func calling() -> CallingModule {
+        CallingModule(entry: module, isOn: { isOn() }, allows: { allows($0) })
+    }
+
+    // Storage goes through its generated glue to the core's storage service. A get answers null
+    // whatever happens, as ModuleServices has it, so a failure, which the service never gives,
+    // would be null too.
     @MainActor func storageGet(_ key: String) async -> WireValue {
-        guard let storage = await core.storage(for: id, while: isOn) else { return .null }
-        return await storage.get(key)
+        let answer = await StorageCall.get(key: key)
+            .serve(with: core.storageService, for: calling())
+        guard case .success(let value) = answer else { return .null }
+        return value
     }
 
     @MainActor func storageSet(_ key: String, _ value: WireValue) async
         -> Result<Void, CallRefusal>
     {
-        guard let storage = await core.storage(for: id, while: isOn) else {
-            return .failure(.moduleOff)
-        }
-        return await storage.set(key, value)
+        await StorageCall.set(key: key, value: value)
+            .serve(with: core.storageService, for: calling()).map { _ in () }
     }
 
     @MainActor func notify(title: String, body: String) async {

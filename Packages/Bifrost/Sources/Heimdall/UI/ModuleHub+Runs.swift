@@ -116,7 +116,7 @@ extension ModuleHub {
             session, ticket: ticket, module: module, code: read, sample: data, hostPath: hostPath)
         let end = await runtime.run()
         guard session.ticket == ticket else { return }
-        core?.moduleStopped(session.id)
+        core?.runEnded(session.id)
         session.run = nil
         session.notice = notice(after: end, of: session)
     }
@@ -200,14 +200,13 @@ extension ModuleHub {
         session.runtime?.kill()
     }
 
-    // Stops the session, ends its module jobs, running or waiting (user decision, 2026-12-01),
-    // tells the core its run has ended, so the Slack reader stops working for it, and lets go of
-    // its screen and notice, as if no panel had opened yet. A run that ends by itself tells the
+    // Stops the session, tells the core its run has ended, which ends its module jobs, running or
+    // waiting (user decision, 2026-12-01), and stops the Slack reader working for it, and lets go
+    // of its screen and notice, as if no panel had opened yet. A run that ends by itself tells the
     // core as it ends (launch).
     func end(_ session: ModuleSession) {
         halt(session)
-        core?.jobs.cancel(session.id)
-        core?.moduleStopped(session.id)
+        core?.runEnded(session.id)
         session.runtime = nil
         session.attached = false
         session.notice = nil

@@ -5,14 +5,15 @@
 import { limits } from '../client/calls.ts'
 import type { DiscussCard, Json } from '../client/calls.ts'
 import { cleanText, isHidden } from '../text.ts'
+import { parseStorageCall, storageFormats } from './generated/storage.ts'
+import type { StorageParsedCall } from './generated/storage.ts'
 
 const LF = 0x0a
 const TAB = 0x09
 
 // A call as Bifrost reads it, with a job's text already cleaned.
 export type ParsedCall =
-  | { readonly name: 'storage.get'; readonly key: string }
-  | { readonly name: 'storage.set'; readonly key: string; readonly value: Json }
+  | StorageParsedCall
   | { readonly name: 'notify'; readonly title: string; readonly body: string }
   | { readonly name: 'sessions.list' | 'usage.get' | 'serviceStatus.get' }
   | {
@@ -46,17 +47,10 @@ export function channelOf(call: ParsedCall): string | null {
 
 export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call' | 'bad-input' {
   switch (name) {
-    case 'storage.get': {
-      const fields = objectFields(args, ['key'])
-      const key = storageKey(fields?.key)
-      return key === null ? 'bad-input' : { name, key }
-    }
-    case 'storage.set': {
-      const fields = objectFields(args, ['key', 'value'])
-      const key = storageKey(fields?.key)
-      const value = fields?.value
-      return key === null || value === undefined ? 'bad-input' : { name, key, value }
-    }
+    // Storage's calls are read by its generated parse (StorageCall.parse).
+    case 'storage.get':
+    case 'storage.set':
+      return parseStorageCall(name, args)
     case 'notify': {
       const fields = objectFields(args, ['title', 'body'])
       const title = callText(fields?.title, 1, limits.notifyTitle)
@@ -163,10 +157,10 @@ function objectFields(value: unknown, keys: readonly string[]): Record<string, J
     : null
 }
 
-// A storage key holds 1 to storageKey of a-z, 0-9, ".", "_" and "-".
+// A storage key holds 1 to storageKey of a-z, 0-9, ".", "_" and "-", as storage.json's key
+// format says.
 export function storageKey(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length < 1 || value.length > limits.storageKey) return null
-  return /^[a-z0-9._-]+$/.test(value) ? value : null
+  return storageFormats.isKey(value) ? value : null
 }
 
 // A job's prompt and input are the one text that's cleaned rather than turned down, and the caps

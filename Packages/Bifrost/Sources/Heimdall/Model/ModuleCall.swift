@@ -87,14 +87,15 @@ package enum ModuleCall: Sendable, Equatable {
 
     private static func call(_ name: Name, args: WireValue, limits: CallLimits) -> ModuleCall? {
         switch name {
+        // Storage's calls are read by its generated parse, whose only refusal is bad-input.
         case .storageGet:
-            guard let fields = objectFields(args, only: ["key"]),
-                let key = storageKey(fields["key"], limits: limits)
+            guard case .success(.get(let key)) = StorageCall.parse(.get, args: args, limits: limits)
             else { return nil }
             return .storageGet(key: key)
         case .storageSet:
-            guard let fields = objectFields(args, only: ["key", "value"]),
-                let key = storageKey(fields["key"], limits: limits), let value = fields["value"]
+            guard
+                case .success(.set(let key, let value)) = StorageCall.parse(
+                    .set, args: args, limits: limits)
             else { return nil }
             return .storageSet(key: key, value: value)
         case .notify:
@@ -153,29 +154,15 @@ package enum ModuleCall: Sendable, Equatable {
         return id
     }
 
-    // True for a key storage.set would take, which a sample file's storage has to keep to.
+    // True for a key storage.set would take, which a sample file's storage has to keep to: 1 to
+    // storageKey of a-z, 0-9, ".", "_" and "-", so it reads the same in a log line, a file and
+    // the module's own code.
     static func isStorageKey(_ key: String, limits: CallLimits) -> Bool {
-        storageKey(.string(key), limits: limits) != nil
-    }
-
-    // A storage key holds only a-z, 0-9, ".", "_" and "-", so it reads the same in a log line, a
-    // file and the module's own code.
-    private static func storageKey(_ value: WireValue?, limits: CallLimits) -> String? {
-        guard case .string(let key)? = value, limits.storageKey.contains(key.utf16.count),
-            key.unicodeScalars.allSatisfy(isKeyScalar)
-        else { return nil }
-        return key
+        StorageFormats.isKey(key, limits: limits)
     }
 
     private static func isBlank(_ scalar: Unicode.Scalar) -> Bool {
         scalar.properties.isWhitespace || scalar.properties.isDefaultIgnorableCodePoint
-    }
-
-    private static func isKeyScalar(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar {
-        case "a"..."z", "0"..."9", ".", "_", "-": true
-        default: false
-        }
     }
 
     // Job text is the one text that's cleaned rather than refused, as a prompt and its input

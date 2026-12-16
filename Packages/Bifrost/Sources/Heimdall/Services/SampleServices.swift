@@ -3,57 +3,6 @@ import BifrostModuleHostCore
 import Foundation
 import Synchronization
 
-// A sample mode run's storage, which only lives in memory: it starts from the sample file's
-// values, takes sets and gets for the rest of the run and is gone when the run ends, so the next
-// run starts from the file again and nothing reaches the module's real storage. It keeps the real
-// storage's cap, measured the same way, so a module that fills its storage here fills it for real
-// too.
-@MainActor
-package final class SampleStorage {
-    private let limits: CallLimits
-    private var values: [String: WireValue] = [:]
-    // The bytes each entry takes in the compact JSON of the values, and their sum.
-    private var sizes: [String: Int] = [:]
-    private var entryBytes = 0
-
-    package init(_ values: [String: WireValue], limits: CallLimits) {
-        self.limits = limits
-        for (key, value) in values where value != .null {
-            guard let size = ModuleStorage.entrySize(key, value) else { continue }
-            self.values[key] = value
-            sizes[key] = size
-            entryBytes += size
-        }
-    }
-
-    package func get(_ key: String) -> WireValue {
-        values[key] ?? .null
-    }
-
-    // As the real storage's set: null removes the key, and a value that would take the values
-    // past the cap is refused with storage-full and changes nothing.
-    package func set(_ key: String, _ value: WireValue) -> Result<Void, CallRefusal> {
-        let old = sizes[key]
-        guard value != .null else {
-            if let old {
-                values[key] = nil
-                sizes[key] = nil
-                entryBytes -= old
-            }
-            return .success(())
-        }
-        guard let size = ModuleStorage.entrySize(key, value) else { return .failure(.badInput) }
-        let count = values.count + (old == nil ? 1 : 0)
-        guard ModuleStorage.totalBytes(entryBytes - (old ?? 0) + size, count: count)
-            <= limits.storageBytes
-        else { return .failure(.storageFull) }
-        values[key] = value
-        sizes[key] = size
-        entryBytes += size - (old ?? 0)
-        return .success(())
-    }
-}
-
 // What a dev module's calls reach while Use sample data is on: the answers in its sample file
 // and a storage in memory, and nothing else. It holds no link to Bifrost's sessions, usage,
 // services, jobs, notifications, Discuss or Slack, so nothing it answers can come from a real
@@ -66,7 +15,7 @@ package final class SampleStorage {
 package struct SampleServices: ModuleServices {
     private let manifest: ModuleManifest
     private let data: SampleData
-    private let storage: SampleStorage
+    private let storage: StorageSamples
     private let on: @MainActor @Sendable () -> Bool
     private let log: @Sendable (String) -> Void
     private let discussWait: DiscussWait
@@ -80,7 +29,7 @@ package struct SampleServices: ModuleServices {
     ) {
         self.manifest = manifest
         self.data = data
-        self.storage = storage
+        self.storage = StorageSamples(storage)
         on = isOn
         self.log = log
         discussWait = DiscussWait(timeline: Timeline(clock), wait: limits.discussCooldown)
@@ -92,14 +41,19 @@ package struct SampleServices: ModuleServices {
         manifest.permissions.contains { $0.permission == permission }
     }
 
+    // Storage goes through its generated glue to the run's storage in memory, and a get that
+    // could fail answers null, as ModuleServices has it.
     @MainActor package func storageGet(_ key: String) async -> WireValue {
-        storage.get(key)
+        let answer = await StorageCall.get(key: key).serve(with: storage, for: calling())
+        guard case .success(let value) = answer else { return .null }
+        return value
     }
 
     @MainActor package func storageSet(_ key: String, _ value: WireValue) async
         -> Result<Void, CallRefusal>
     {
-        storage.set(key, value)
+        await StorageCall.set(key: key, value: value).serve(with: storage, for: calling())
+            .map { _ in () }
     }
 
     // The approved Event log texts, after the module's id, which the hub's log puts in front.
@@ -167,6 +121,20 @@ package struct SampleServices: ModuleServices {
 
     // None of Bifrost's secrets ever reach a sample run, so there's nothing to mask.
     package func secrets() async -> [String] { [] }
+
+    // The module as a sample's answer sees it. A sample run is always a dev module's, and no
+    // sample reads its folder or hashes, so the entry carries only the manifest. It allows what
+    // the manifest asks for while the run's on, as a sample run's calls get.
+    @MainActor private func calling() -> CallingModule {
+        let entry = ModuleEntry(
+            manifest: manifest, folder: "", codeSha256: "", manifestSha256: nil, origin: .dev,
+            sampleData: true)
+        return CallingModule(
+            entry: entry, isOn: { on() },
+            allows: { permission in
+                on() && manifest.permissions.contains { $0.permission == permission }
+            })
+    }
 
     private static func answer<T>(_ answer: T?) -> Result<T, CallRefusal> {
         guard let answer else { return .failure(.noSampleData) }
