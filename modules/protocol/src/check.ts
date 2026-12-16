@@ -567,9 +567,14 @@ function checkRefusals(scope: Scope, value: unknown, define: Define): Set<string
     check.date([...path, 'approved'], refusal.approved)
     check.string([...path, 'message'], refusal.message)
     since(scope, [...path, 'since'], refusal.since)
-    // The docs' refusal table shows the table text where there is one, and the message otherwise.
-    if (has(refusal, 'table')) cellText(check, [...path, 'table'], refusal.table)
-    else noBar(check, [...path, 'message'], refusal.message)
+    // The docs' refusal table shows the table text where there is one, and the message otherwise,
+    // so a message the table shows is held to what a cell can hold.
+    if (has(refusal, 'table')) {
+      cellText(check, [...path, 'table'], refusal.table)
+    } else if (typeof refusal.message === 'string') {
+      shownText(check, [...path, 'message'], refusal.message,
+        ', so give the refusal a "table" text')
+    }
   }
   return refusals
 }
@@ -670,7 +675,7 @@ function checkCaps(scope: Scope, rows: unknown, define: Define): void {
 // Text the docs show in a table cell as it is: a string, or a list of lines they join with a
 // space, as a cell can be longer than a line of the spec. A | would end the cell, and anything
 // outside ASCII would be the one character in the generated tables that isn't, so neither can be
-// in it. A hidden character is reported by the check on every text already.
+// in it.
 function cellText(check: FileCheck, path: Path, value: unknown): string | undefined {
   const lines = Array.isArray(value) && value.length > 0 ? value : [value]
   if (!lines.every(line => typeof line === 'string' && line !== '')) {
@@ -678,13 +683,38 @@ function cellText(check: FileCheck, path: Path, value: unknown): string | undefi
     return undefined
   }
   const text = lines.join(' ')
-  noBar(check, path, text)
-  const outside = [...text].find(char => (char.codePointAt(0) ?? 0) > 0x7f &&
-    !isHidden(char.codePointAt(0) ?? 0))
-  if (outside !== undefined) {
-    check.fail(path, `holds ${codePoint(outside)}, where the docs need plain ASCII`)
-  }
+  shownText(check, path, text)
   return text
+}
+
+// Text the docs' tables show, which can't hold a | or anything outside ASCII. A \u escape in the
+// spec's raw text can still give a character outside it, so this reads the text it gives. A
+// hidden character or an em dash is left to the check on every text, which reports it already.
+// hint ends the message where there's another way to say it.
+function shownText(check: FileCheck, path: Path, text: string, hint = ''): void {
+  noBar(check, path, text)
+  const outside = [...text].find(char => {
+    const point = char.codePointAt(0) ?? 0
+    return point > 0x7f && point !== 0x2014 && !isHidden(point)
+  })
+  if (outside !== undefined) {
+    check.fail(path, `holds ${codePoint(outside)}, where the docs need plain ASCII${hint}`)
+  }
+}
+
+// An Args cell written by hand names each of the call's args in backticks and no other, so it
+// can't drift from the args the call takes. A value in backticks, such as `null`, isn't a name.
+function argsNamed(check: FileCheck, path: Path, text: string, args: string[]): void {
+  const named = [...text.matchAll(/`([A-Za-z_$][\w$]*)`/g)].map(([, name]) => name)
+    .filter(name => !['null', 'true', 'false'].includes(name))
+  for (const name of new Set(named)) {
+    if (!args.includes(name)) {
+      check.fail(path, `names \`${name}\`, which isn't an arg of this call`)
+    }
+  }
+  for (const arg of args) {
+    if (!named.includes(arg)) check.fail(path, `leaves out \`${arg}\`, an arg of this call`)
+  }
 }
 
 function noBar(check: FileCheck, path: Path, value: unknown): void {
@@ -1016,7 +1046,10 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
       cellText(check, [...path, 'table', 'answer'], table.answer)
     }
     if (table !== undefined && has(table, 'args')) {
-      cellText(check, [...path, 'table', 'args'], table.args)
+      const text = cellText(check, [...path, 'table', 'args'], table.args)
+      if (text !== undefined && isObject(call.args)) {
+        argsNamed(check, [...path, 'table', 'args'], text, Object.keys(call.args))
+      }
     }
   }
   if (has(call, 'bucket') && !scope.buckets.has(call.bucket as string)) {

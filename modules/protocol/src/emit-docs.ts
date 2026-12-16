@@ -42,37 +42,45 @@ export function docsTables(specs: Specs): DocsTables {
 // The doc with each table put between its markers, with a blank line either side so every
 // Markdown reader ends the table before the closing marker. A marker that's missing or there
 // twice is a problem, as is anything outside ASCII in a table, which can only come from a
-// refusal's message, as the checker holds the docs keys to ASCII.
+// refusal's message, as the checker holds the docs keys to ASCII. That problem's line is the
+// table's opening marker in the doc as it is on disk, as the row itself isn't there yet.
 export function filledDocs(
   text: string,
   specs: Specs,
 ): { text: string } | { problem: string; line?: number } {
   const tables = docsTables(specs)
-  let lines = text.split('\n')
+  const onDisk = text.split('\n')
   for (const name of names) {
-    const open = lines.flatMap((line, place) => (line === openMarker(name) ? [place] : []))
-    const close = lines.flatMap((line, place) => (line === closeMarker(name) ? [place] : []))
+    const open = onDisk.flatMap((line, place) => (line === openMarker(name) ? [place] : []))
+    const close = onDisk.flatMap((line, place) => (line === closeMarker(name) ? [place] : []))
     if (open.length !== 1 || close.length !== 1 || close[0] < open[0]) {
       return { problem: `needs one line "${openMarker(name)}" and one ` +
         `"${closeMarker(name)}" after it, for the table the generator writes there` }
     }
-    lines = [...lines.slice(0, open[0] + 1), '', ...tables[name], '', ...lines.slice(close[0])]
-  }
-  const opens = new Set(names.map(openMarker))
-  const closes = new Set(names.map(closeMarker))
-  let inside = false
-  for (const [place, line] of lines.entries()) {
-    if (opens.has(line)) inside = true
-    else if (closes.has(line)) inside = false
-    else if (inside && /[^\x00-\x7f]/.test(line)) {
-      return { problem: 'the line holds a character outside ASCII, which the spec\'s text ' +
-        'needs to say in plain ASCII', line: place + 1 }
+    const outside = tables[name].find(line => /[^\x00-\x7f]/.test(line))
+    if (outside !== undefined) {
+      return { problem: `the ${name} table after this marker would get a row holding a ` +
+        `character outside ASCII, which the spec's text needs to say in plain ASCII: ` +
+        escaped(outside), line: open[0] + 1 }
     }
+  }
+  // The tables hold no marker line, as each of their lines starts with a |, so every table goes
+  // between the markers the doc on disk has.
+  let lines = onDisk
+  for (const name of names) {
+    const open = lines.indexOf(openMarker(name))
+    const close = lines.indexOf(closeMarker(name))
+    lines = [...lines.slice(0, open + 1), '', ...tables[name], '', ...lines.slice(close)]
   }
   return { text: lines.join('\n') }
 }
 
 const row = (...cells: string[]) => `| ${cells.join(' | ')} |`
+
+// A row as an error shows it, with anything outside ASCII as a \u escape, so a hidden character
+// shows too.
+const escaped = (line: string) => line.replace(/[^\x00-\x7f]/g, char =>
+  `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
 
 const joined = (text: DocText) => (typeof text === 'string' ? text : text.join(' '))
 
@@ -134,7 +142,8 @@ function refusalRows(specs: Specs): string[] {
 }
 
 // The caps rows with each {limitName} filled in. A row whose every limit came after version 1
-// says when the first of them did, as the cap wasn't there before.
+// says when the first of them did, as the cap wasn't there before, inside the brackets a value
+// already ends with, so a row never ends in two.
 function capRows(rows: CapRow[], limits: Map<string, Limit>, spec?: Spec): string[] {
   return rows.map(([cap, value]) => {
     const text = joined(value)
@@ -145,7 +154,11 @@ function capRows(rows: CapRow[], limits: Map<string, Limit>, spec?: Spec): strin
     const first = added.length > 0 && added.every(version => version !== undefined)
       ? Math.min(...(added as number[]))
       : undefined
-    return row(cap, `${filled}${since(spec, first)}`)
+    const note = since(spec, first)
+    if (note !== '' && filled.endsWith(')')) {
+      return row(cap, `${filled.slice(0, -1)}, ${note.slice(' ('.length, -1)})`)
+    }
+    return row(cap, `${filled}${note}`)
   })
 }
 

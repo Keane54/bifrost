@@ -12,11 +12,15 @@ import { loadSpecs, SpecError } from '../src/check.ts'
 import { checkLock, fingerprint, lockText, nextLock, readLock } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
 import { run } from '../src/run.ts'
+import type { RunOptions } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-lock-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
+
+// A test's own repo has no modules.md, so its runs write no tables.
+const noDocs: RunOptions = { noDocs: true }
 
 const fresh = (): Specs => loadSpecs(good)
 const empty: Lock = { capabilities: {} }
@@ -258,14 +262,14 @@ test('aMissingOrBrokenLockIsAnError', () => {
   const { root, protocol } = generated()
   const path = join(protocol, 'wire.lock.json')
   const fails = (message: string) => {
-    assert.throws(() => run(protocol, root, false), (error: unknown) =>
+    assert.throws(() => run(protocol, root, false, noDocs), (error: unknown) =>
       error instanceof SpecError && error.message === message)
   }
   rmSync(path)
   fails('wire.lock.json: isn\'t there, so put back the committed one rather than starting a ' +
     'new lock')
   writeFileSync(path, '{"capabilities": ')
-  assert.throws(() => run(protocol, root, true), SpecError)
+  assert.throws(() => run(protocol, root, true, noDocs), SpecError)
   writeFileSync(path, '{"generatedBy": "x"}')
   fails('wire.lock.json: needs to be an object with the capabilities it locks')
   const lock = JSON.parse(lockText(locked))
@@ -310,7 +314,7 @@ function generated(): { root: string; protocol: string } {
   const protocol = join(root, 'modules', 'protocol')
   cpSync(good, protocol, { recursive: true })
   writeFileSync(join(protocol, 'wire.lock.json'), lockText(locked))
-  assert.deepEqual(run(protocol, root, false).breaches, [])
+  assert.deepEqual(run(protocol, root, false, noDocs).breaches, [])
   return { root, protocol }
 }
 
@@ -346,7 +350,7 @@ test('checkListsEachBreach', () => {
   const notes = join(protocol, 'capabilities', 'notes.json')
   writeFileSync(notes, readFileSync(notes, 'utf8').replace('"value": 80', '"value": 60'))
   const before = snapshot(root)
-  const result = run(protocol, root, true)
+  const result = run(protocol, root, true, noDocs)
   assert.deepEqual(result.breaches, [
     'notes: notes.write\'s arg title takes less than it did',
     'notes: its wire changed, so its version needs to go from 2 to 3',
@@ -360,7 +364,7 @@ test('plainGenerateWritesNothingOnABreach', () => {
   const { root, protocol } = generated()
   dropSlackUser(protocol)
   const before = snapshot(root)
-  const result = run(protocol, root, false)
+  const result = run(protocol, root, false, noDocs)
   assert.deepEqual(result.breaches, ['slack: the call slack.user is gone'])
   assert.deepEqual(result.written, [])
   assert.deepEqual(snapshot(root), before)

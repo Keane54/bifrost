@@ -1187,6 +1187,34 @@ const badCases: BadCase[] = [
     message: 'holds U+2026, where the docs need plain ASCII',
   },
   {
+    name: 'a character outside ASCII in a message the docs show',
+    change: files => {
+      core(files).refusals['module-off'].message =
+        `This module has been turned off${String.fromCodePoint(0x2026)}`
+    },
+    file: 'core.json',
+    path: 'refusals["module-off"].message',
+    message: 'holds U+2026, where the docs need plain ASCII, so give the refusal a "table" text',
+  },
+  {
+    name: 'an Args cell naming an arg the call doesn\'t have',
+    change: files => {
+      storage(files).calls['storage.set'].table.args = '`key`, `value` (`null` removes), `ttl`'
+    },
+    file: 'capabilities/storage.json',
+    path: 'calls["storage.set"].table.args',
+    message: 'names `ttl`, which isn\'t an arg of this call',
+  },
+  {
+    name: 'an Args cell leaving out an arg the call has',
+    change: files => {
+      storage(files).calls['storage.set'].table.args = ['`key`, and a value', '(`null` removes)']
+    },
+    file: 'capabilities/storage.json',
+    path: 'calls["storage.set"].table.args',
+    message: 'leaves out `value`, an arg of this call',
+  },
+  {
     name: 'a cap that isn\'t a pair',
     change: files => {
       notes(files).caps[0] = ['Note writes per module']

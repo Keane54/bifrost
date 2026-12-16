@@ -10,7 +10,13 @@ import { dirname, join, relative } from 'node:path'
 import { loadSpecs, SpecError } from './check.ts'
 import { docsPath } from './emit-docs.ts'
 import { checkLock, lockText, nextLock, readLock } from './lock.ts'
-import { checkOutput, generatedFolders, outputs } from './outputs.ts'
+import { checkOutput, generatedFolders, OutputError, outputs } from './outputs.ts'
+
+export interface RunOptions {
+  // The repo has no modules.md, as a test's own repo often hasn't, so the run writes no tables.
+  // Without it a missing doc is an error, so the real repo's tables can't go unchecked.
+  noDocs?: boolean
+}
 
 export interface RunResult {
   // How many specs core.json lists.
@@ -27,8 +33,13 @@ export interface RunResult {
 
 // Runs the generator for the protocol folder, whose outputs land under repo. Throws SpecError for
 // a spec that doesn't pass or a lock that's missing or broken, and OutputError for an output that
-// doesn't fit.
-export function run(protocol: string, repo: string, check: boolean): RunResult {
+// doesn't fit or a modules.md that isn't there.
+export function run(
+  protocol: string,
+  repo: string,
+  check: boolean,
+  options: RunOptions = {},
+): RunResult {
   const specs = loadSpecs(protocol)
   const lockPath = join(protocol, 'wire.lock.json')
   // A missing lock isn't an empty one, or deleting it would let any change through.
@@ -47,7 +58,11 @@ export function run(protocol: string, repo: string, check: boolean): RunResult {
   if (result.breaches.length > 0) return result
 
   const docsFile = join(repo, docsPath)
-  const files = outputs(specs, existsSync(docsFile) ? readFileSync(docsFile, 'utf8') : undefined)
+  if (options.noDocs !== true && !existsSync(docsFile)) {
+    throw new OutputError(`${docsPath}: isn't there, so put it back, as the generator writes ` +
+      'its tables into it')
+  }
+  const files = outputs(specs, options.noDocs === true ? undefined : readFileSync(docsFile, 'utf8'))
   const lockFile = relative(repo, lockPath)
   const text = lockText(nextLock(specs))
   checkOutput(lockFile, text)

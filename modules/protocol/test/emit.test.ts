@@ -23,12 +23,16 @@ import { lockText, nextLock } from '../src/lock.ts'
 import { camel, pascal } from '../src/model.ts'
 import { checkOutput, OutputError, outputs } from '../src/outputs.ts'
 import { run } from '../src/run.ts'
+import type { RunOptions } from '../src/run.ts'
 import type { Json, Spec } from '../src/spec.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const golden = join(import.meta.dirname, 'golden')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-emit-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
+
+// A test's own repo has no modules.md, so its runs write no tables.
+const noDocs: RunOptions = { noDocs: true }
 
 const files = outputs(loadSpecs(good))
 
@@ -287,10 +291,10 @@ function snapshot(root: string): Map<string, string> {
 
 test('checkWritesNothingAndListsEachStaleFile', () => {
   const { root, protocol } = repo()
-  const first = run(protocol, root, false)
+  const first = run(protocol, root, false, noDocs)
   assert.deepEqual(first.breaches, [])
   assert.equal(first.written.length, files.size)
-  assert.deepEqual(run(protocol, root, true).stale, [])
+  assert.deepEqual(run(protocol, root, true, noDocs).stale, [])
 
   const model = 'Packages/Bifrost/Sources/Heimdall/Model/Capabilities'
   const client = 'modules/framework/src/client/generated'
@@ -302,7 +306,7 @@ test('checkWritesNothingAndListsEachStaleFile', () => {
   writeFileSync(join(root, model, 'CapabilitySeam.swift'), 'by hand\n')
   const before = snapshot(root)
 
-  const result = run(protocol, root, true)
+  const result = run(protocol, root, true, noDocs)
   assert.deepEqual(result.stale, [
     `${model}/Gone.generated.swift`,
     `${model}/Slack.generated.swift`,
@@ -314,8 +318,8 @@ test('checkWritesNothingAndListsEachStaleFile', () => {
   assert.deepEqual(snapshot(root), before)
 
   // The plain run puts it all right, and leaves the hand-written file alone.
-  const fixed = run(protocol, root, false)
+  const fixed = run(protocol, root, false, noDocs)
   assert.deepEqual(fixed.removed, [`${model}/Gone.generated.swift`, `${client}/gone.ts`].sort())
-  assert.deepEqual(run(protocol, root, true).stale, [])
+  assert.deepEqual(run(protocol, root, true, noDocs).stale, [])
   assert.equal(readFileSync(join(root, model, 'CapabilitySeam.swift'), 'utf8'), 'by hand\n')
 })

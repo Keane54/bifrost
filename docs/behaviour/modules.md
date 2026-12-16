@@ -1282,7 +1282,7 @@ Calls have caps of their own, which come from the capability specs in `modules/p
 | A notification | A title of 1 to 80 units on one line, a body of up to 300 with LF allowed |
 | A module job | A prompt of 1 to 8,000 units that isn't blank, an input of up to 24,000 |
 | Module jobs | 50 a day unless set (1 to 500), 1 at a time for each module and 2 in all, 10 min to wait and 2 min to run, 1 MiB of output |
-| Module jobs for all modules | 200 a day unless set (1 to 1,000) (since jobs 2) |
+| Module jobs for all modules | 200 a day unless set (1 to 1,000, since jobs 2) |
 | A Discuss request | A title of 1 to 80 units, up to 8 cards of a label up to 40 and a text of 1 to 4,000, one open at a time, 5 s after a cancel, doubled for each cancel in a row up to 5 min |
 | Discuss session ids remembered | The newest 1,000, two for each start |
 

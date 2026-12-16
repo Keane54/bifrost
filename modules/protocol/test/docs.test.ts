@@ -3,7 +3,15 @@
 // so, that the doc's own text outside the markers comes back as it was, and that the docs keys
 // never move the wire lock. Node runs this file as it is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -125,7 +133,7 @@ test('theTablesMatchTodaysText', () => {
     cap('A notification'),
     cap('A module job'),
     cap('Module jobs'),
-    '| Module jobs for all modules | 200 a day unless set (1 to 1,000) (since jobs 2) |',
+    '| Module jobs for all modules | 200 a day unless set (1 to 1,000, since jobs 2) |',
     cap('A Discuss request'),
     cap('Discuss session ids remembered'),
   ])
@@ -159,6 +167,11 @@ test('aRowAddedAfterVersion1SaysSince', () => {
     '`parent`, optional `topic`, optional `pinned` (since notes 2) | `null` |')
   assert.equal(row(changed['call-caps'], 'A notes list'),
     '| A notes list | 1 to 50 notes, and 200 rows in all |')
+
+  // A value that ends in brackets takes the since inside them rather than a second pair.
+  notes.caps = [['A notes list', '{noteListDefault} notes unless asked ({noteList})']]
+  assert.equal(row(docsTables(specs)['call-caps'], 'A notes list'),
+    '| A notes list | 30 notes unless asked (1 to 50, since notes 2) |')
 })
 
 // A repo folder of its own with the good fixture as its protocol package and the lock it makes.
@@ -238,14 +251,36 @@ test('aMarkerThatsMissingTwiceOrBackwardsIsAnError', () => {
 })
 
 test('aCharacterOutsideASCIIInATableIsAnError', () => {
-  // The checker holds the docs keys to ASCII, so a refusal's message is the one way in.
+  // A refusal's message the checker would refuse, which a spec loaded without it can still give.
+  // The line is the refusals table's opening marker in the doc on disk, which the calls table
+  // filled above it doesn't move.
   const specs = loadSpecs(good)
-  const line = (outputs(specs, markers).get(docsPath) ?? '').split('\n')
-    .findIndex(text => text.startsWith('| `module-off` |')) + 1
+  const line = markers.split('\n').indexOf(openMarker('refusals')) + 1
+  assert.equal(line, 4)
   specs.core.refusals['module-off'].message = 'This module has been turned off\u2026'
   assert.throws(() => outputs(specs, markers), (error: unknown) =>
-    error instanceof OutputError && error.message === `${docsPath}:${line}: the line holds a ` +
-      'character outside ASCII, which the spec\'s text needs to say in plain ASCII')
+    error instanceof OutputError && error.message === `${docsPath}:${line}: the refusals table ` +
+      'after this marker would get a row holding a character outside ASCII, which the spec\'s ' +
+      'text needs to say in plain ASCII: | `module-off` | This module has been turned off\\u2026 |')
+})
+
+test('aRealRunNeedsModulesMd', () => {
+  // A repo with no modules.md fails, with --check or without, and writes nothing, so deleting or
+  // moving the doc can't leave its tables unchecked. Only a run that says the repo has none, as a
+  // test's own repo does, goes on without it.
+  const { root, protocol } = repo()
+  const message = `${docsPath}: isn't there, so put it back, as the generator writes its ` +
+    'tables into it'
+  for (const check of [true, false]) {
+    assert.throws(() => run(protocol, root, check), (error: unknown) =>
+      error instanceof OutputError && error.message === message)
+  }
+  assert.deepEqual(readdirSync(root), ['modules'])
+  const result = run(protocol, root, false, { noDocs: true })
+  assert.deepEqual(result.breaches, [])
+  assert.ok(result.written.length > 0)
+  assert.ok(!result.written.includes(docsPath))
+  assert.deepEqual(run(protocol, root, true, { noDocs: true }).stale, [])
 })
 
 test('aLimitIsWrittenAsTheDocsWriteIt', () => {
