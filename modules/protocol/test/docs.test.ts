@@ -1,0 +1,267 @@
+// Tests the docs tables the generator writes into docs/behaviour/modules.md: that the real specs
+// give the tables the doc had by hand, that something added after a spec's first version says
+// so, that the doc's own text outside the markers comes back as it was, and that the docs keys
+// never move the wire lock. Node runs this file as it is: node --test 'test/*.test.ts'
+import assert from 'node:assert/strict'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+
+import { loadSpecs } from '../src/check.ts'
+import { closeMarker, docsPath, docsTables, limitText, openMarker } from '../src/emit-docs.ts'
+import type { TableName } from '../src/emit-docs.ts'
+import { checkLock, lockText, nextLock } from '../src/lock.ts'
+import { OutputError, outputs } from '../src/outputs.ts'
+import { run } from '../src/run.ts'
+import type { Spec } from '../src/spec.ts'
+
+const protocol = join(import.meta.dirname, '..')
+const good = join(import.meta.dirname, 'fixtures', 'good')
+const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-docs-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+
+const names: TableName[] = ['calls', 'refusals', 'call-caps']
+
+// The tables as modules.md had them by hand before the generator wrote them.
+const todaysCalls = [
+  '| Call | Needs | Args (only these keys) | Answer |',
+  '| --- | --- | --- | --- |',
+  '| `storage.get` | nothing | `key` | The value, or `null` |',
+  '| `storage.set` | nothing | `key`, `value` (`null` removes) | `null` |',
+  '| `notify` | `notify` | `title`, optional `body` | `null`, also when Notifications are off ' +
+    'in Settings |',
+  '| `sessions.list` | `read-sessions` | none | Rows of `branch`, `folder`, `name`, `state` |',
+  '| `usage.get` | `read-usage` | none | `fiveHour`, `sevenDay`, `source`, `updatedAt`, or ' +
+    '`null` |',
+  '| `serviceStatus.get` | `read-service-status` | none | A row for each service, with its ' +
+    'incidents |',
+  '| `llm.job` | `llm-jobs` | `prompt`, optional `input`, optional `json` | `{text}`, or ' +
+    '`{json}` for a JSON job |',
+  '| `discuss.request` | `discuss` | `title`, optional `cards` | `null` at once |',
+  '| `slack.channels` | `slack-read` | none | `[{id, name}]`, the chosen channels Slack still ' +
+    'has, in the order you chose them |',
+  '| `slack.history` | `slack-read`, the channel chosen | `channel`, optional `limit` | ' +
+    '`{messages, fetchedAt, pending}`, newest first |',
+  '| `slack.thread` | `slack-read`, the channel chosen | `channel`, `ts` | `{messages, ' +
+    'fetchedAt, pending}`, the parent then its replies |',
+  '| `slack.user` | `slack-read` | `id` | `{id, name}`, or `null` |',
+]
+
+const todaysRefusals = [
+  '| Code | Message |',
+  '| --- | --- |',
+  '| `module-off` | This module has been turned off or removed. |',
+  '| `not-allowed` | This module doesn\'t have the permission this call needs. |',
+  '| `unknown-call` | Bifrost doesn\'t know this call. |',
+  '| `bad-input` | This call\'s args aren\'t in the shape it needs. |',
+  '| `too-fast` | This module is making calls too quickly, so wait a moment and try again. |',
+  '| `storage-full` | This module\'s storage can\'t go over 1 MB. |',
+  '| `call-failed` | Bifrost couldn\'t finish this call, so try again later. |',
+  '| `job-cap-reached` | This module has used all its module jobs for today. |',
+  '| `job-cancelled` | This module job was cancelled before it finished. |',
+  '| `job-timed-out` | This module job took longer than 2 minutes, so Bifrost stopped it. |',
+  '| `job-failed` | This module job didn\'t give an answer. |',
+  '| `job-not-json` | This module job\'s answer wasn\'t one JSON value. |',
+  '| `discuss-open` | Bifrost is already showing a request, so wait until it\'s closed. |',
+  '| `discuss-too-soon` | Wait a moment before you ask again. |',
+  '| `no-sample-data` | sample-data.json has no answer for this call. |',
+  '| `slack-not-connected` | Slack isn\'t connected, so ask the user to connect it in Settings ' +
+    '> Modules. |',
+  '| `channel-not-chosen` | The user hasn\'t chosen this channel for this module. |',
+  '| `not-available-yet` | Only a build with no call services gives this one, which no build ' +
+    'with a host does. |',
+]
+
+// The call rows of the Caps table, which had the host's rows around them.
+const todaysCallCaps = [
+  '| Calls per module | A bucket of 100 that refills at 100 a second, refused with `too-fast` ' +
+    'past it |',
+  '| Storage sets per module | A bucket of 10 that refills at 10 a second |',
+  '| Notifications per module | A bucket of 10, with one back every 6 s |',
+  '| Storage | 1 MiB of encoded values, keys of 1 to 64 characters, a write waits 1 s for each ' +
+    '64 KiB, up to 16 s |',
+  '| A notification | A title of 1 to 80 units on one line, a body of up to 300 with LF allowed ' +
+    '|',
+  '| A module job | A prompt of 1 to 8,000 units that isn\'t blank, an input of up to 24,000 |',
+  '| Module jobs | 50 a day unless set (1 to 500), 1 at a time for each module and 2 in all, 10 ' +
+    'min to wait and 2 min to run, 1 MiB of output |',
+  '| A Discuss request | A title of 1 to 80 units, up to 8 cards of a label up to 40 and a text ' +
+    'of 1 to 4,000, one open at a time, 5 s after a cancel, doubled for each cancel in a row up ' +
+    'to 5 min |',
+  '| Discuss session ids remembered | The newest 1,000, two for each start |',
+]
+
+// The row of a table whose first cell is first, which has to be there.
+function row(rows: string[], first: string): string {
+  const found = rows.find(line => line.startsWith(`| ${first} |`))
+  assert.ok(found !== undefined, `there's no row for ${first}`)
+  return found
+}
+
+test('theTablesMatchTodaysText', () => {
+  const tables = docsTables(loadSpecs(protocol))
+  assert.deepEqual(tables.calls, todaysCalls)
+
+  // The rows follow refusalOrder, as CallRefusal does, so not-available-yet comes before
+  // no-sample-data rather than last, and bifrost-job-cap-reached came with jobs 2.
+  const code = (name: string) => row(todaysRefusals, `\`${name}\``)
+  const refusals = todaysRefusals.filter(line => line !== code('not-available-yet'))
+  refusals.splice(refusals.indexOf(code('no-sample-data')), 0, code('not-available-yet'))
+  refusals.splice(refusals.indexOf(code('job-cap-reached')) + 1, 0,
+    '| `bifrost-job-cap-reached` | Daily module job cap reached. (since jobs 2) |')
+  assert.deepEqual(tables.refusals, refusals)
+
+  // The call rows left the Caps table for one of their own, with core.json's first and then each
+  // spec's together, and the cap for all modules came with jobs 2.
+  const cap = (name: string) => row(todaysCallCaps, name)
+  assert.deepEqual(tables['call-caps'], [
+    '| Cap | Value |',
+    '| --- | --- |',
+    cap('Calls per module'),
+    cap('Storage sets per module'),
+    cap('Storage'),
+    cap('Notifications per module'),
+    cap('A notification'),
+    cap('A module job'),
+    cap('Module jobs'),
+    '| Module jobs for all modules | 200 a day unless set (1 to 1,000) (since jobs 2) |',
+    cap('A Discuss request'),
+    cap('Discuss session ids remembered'),
+  ])
+})
+
+test('aRowAddedAfterVersion1SaysSince', () => {
+  // notes is at version 2 in the fixture, and its note-locked code, its list call and a cap whose
+  // limits all came with version 2 say so, while nothing from version 1 does. The list call's
+  // limit came with the call, so its Args cell doesn't say it again.
+  const tables = docsTables(loadSpecs(good))
+  assert.equal(row(tables.refusals, '`note-locked`'),
+    '| `note-locked` | This note is locked, so it can\'t change. (since notes 2) |')
+  assert.equal(row(tables.calls, '`notes.list`'),
+    '| `notes.list` | `notes-read` | optional `limit` | The notes, newest first (since notes 2) |')
+  assert.equal(row(tables['call-caps'], 'A notes list'),
+    '| A notes list | 1 to 50 notes, and 30 when limit is left out (since notes 2) |')
+  const added = ['| `note-locked` |', '| `notes.list` |', '| A notes list |']
+  for (const line of names.flatMap(name => tables[name])) {
+    if (!added.some(start => line.startsWith(start))) assert.doesNotMatch(line, /\(since /)
+  }
+
+  // An arg added after its call says so in the Args cell, and a cap that also names a limit from
+  // version 1 doesn't, as it was there before.
+  const specs = loadSpecs(good)
+  const notes = specs.specs.find(spec => spec.capability === 'notes') as Spec
+  notes.calls['notes.write'].args.pinned = { type: 'bool', default: false, since: 2 }
+  notes.caps = [['A notes list', '{noteList} notes, and {noteRows} rows in all']]
+  const changed = docsTables(specs)
+  assert.equal(row(changed.calls, '`notes.write`'),
+    '| `notes.write` | `notes-read` | `title`, optional `body`, optional `cards`, optional ' +
+    '`parent`, optional `topic`, optional `pinned` (since notes 2) | `null` |')
+  assert.equal(row(changed['call-caps'], 'A notes list'),
+    '| A notes list | 1 to 50 notes, and 200 rows in all |')
+})
+
+// A repo folder of its own with the good fixture as its protocol package and the lock it makes.
+function repo(): { root: string; protocol: string } {
+  const root = mkdtempSync(join(scratch, 'repo-'))
+  const protocol = join(root, 'modules', 'protocol')
+  cpSync(good, protocol, { recursive: true })
+  writeFileSync(join(protocol, 'wire.lock.json'), lockText(nextLock(loadSpecs(good))))
+  return { root, protocol }
+}
+
+test('textOutsideTheMarkersIsLeftAlone', () => {
+  const { root, protocol } = repo()
+  // Text by hand around and between the tables, with what the generator would refuse in its own
+  // output: a character outside ASCII, a long line and a table it doesn't own.
+  const parts = [
+    `# Modules\n\nBy hand, with an ellipsis (\u2026) and a line that's ${'long '.repeat(30)}\n\n`,
+    '\n\nText between two tables.\n\n',
+    '\n\n| Cap | Value |\n| --- | --- |\n| A row by hand | 1 |\n\n',
+    '\n\nThe end, with no line feed after it',
+  ]
+  const stale = ['| stale | row |', '', 'more\n\n\nlines']
+  const doc = (inside: (name: TableName, place: number) => string) =>
+    parts[0] + names.map((name, place) =>
+      `${openMarker(name)}\n${inside(name, place)}\n${closeMarker(name)}${parts[place + 1]}`,
+    ).join('')
+  const path = join(root, docsPath)
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, doc((_, place) => stale[place]))
+  const before = readFileSync(path, 'utf8')
+
+  assert.ok(run(protocol, root, true).stale.includes(docsPath))
+  assert.equal(readFileSync(path, 'utf8'), before)
+
+  assert.ok(run(protocol, root, false).written.includes(docsPath))
+  const tables = docsTables(loadSpecs(good))
+  assert.equal(readFileSync(path, 'utf8'), doc(name => `\n${tables[name].join('\n')}\n`))
+  assert.deepEqual(run(protocol, root, true).stale, [])
+})
+
+test('docsKeysDontTouchTheLock', () => {
+  const specs = loadSpecs(good)
+  const changed = structuredClone(specs)
+  for (const refusal of Object.values(changed.core.refusals)) refusal.table = 'Another text.'
+  changed.core.caps = [['Another cap', 'Another value']]
+  for (const spec of changed.specs) {
+    for (const call of Object.values(spec.calls)) {
+      call.table = { answer: 'Another answer', args: ['Other', 'args'] }
+    }
+    for (const refusal of Object.values(spec.refusals)) refusal.table = ['Another', 'text.']
+    spec.caps = [[`A ${spec.capability} cap`, '{callBurst} of them']]
+  }
+  for (const name of names) assert.notDeepEqual(docsTables(changed)[name], docsTables(specs)[name])
+  assert.deepEqual(checkLock(nextLock(specs), changed), [])
+  assert.equal(lockText(nextLock(changed)), lockText(nextLock(specs)))
+})
+
+// Each marker on a line of its own, with nothing between them yet.
+const markers = names.map(name => `${openMarker(name)}\n${closeMarker(name)}`).join('\n\n')
+
+test('aMarkerThatsMissingTwiceOrBackwardsIsAnError', () => {
+  const specs = loadSpecs(good)
+  assert.ok(outputs(specs, markers).has(docsPath))
+  const broken: [TableName, string][] = [
+    ['refusals', markers.replace(`${openMarker('refusals')}\n`, '')],
+    ['calls', `${markers}\n${openMarker('calls')}\n`],
+    ['call-caps', markers.replace(`${openMarker('call-caps')}\n${closeMarker('call-caps')}`,
+      `${closeMarker('call-caps')}\n${openMarker('call-caps')}`)],
+    ['calls', markers.replace(openMarker('calls'), ` ${openMarker('calls')}`)],
+  ]
+  for (const [name, doc] of broken) {
+    const message = `${docsPath}: needs one line "${openMarker(name)}" and one ` +
+      `"${closeMarker(name)}" after it, for the table the generator writes there`
+    assert.throws(() => outputs(specs, doc), (error: unknown) =>
+      error instanceof OutputError && error.message === message)
+  }
+})
+
+test('aCharacterOutsideASCIIInATableIsAnError', () => {
+  // The checker holds the docs keys to ASCII, so a refusal's message is the one way in.
+  const specs = loadSpecs(good)
+  const line = (outputs(specs, markers).get(docsPath) ?? '').split('\n')
+    .findIndex(text => text.startsWith('| `module-off` |')) + 1
+  specs.core.refusals['module-off'].message = 'This module has been turned off\u2026'
+  assert.throws(() => outputs(specs, markers), (error: unknown) =>
+    error instanceof OutputError && error.message === `${docsPath}:${line}: the line holds a ` +
+      'character outside ASCII, which the spec\'s text needs to say in plain ASCII')
+})
+
+test('aLimitIsWrittenAsTheDocsWriteIt', () => {
+  const cases: [Parameters<typeof limitText>[0], string][] = [
+    [{ seconds: 6 }, '6 s'],
+    [{ seconds: 59 }, '59 s'],
+    [{ seconds: 60 }, '1 min'],
+    [{ seconds: 90 }, '90 s'],
+    [{ seconds: 600 }, '10 min'],
+    [{ value: 65536, unit: 'bytes' }, '64 KiB'],
+    [{ value: 1048576, unit: 'bytes' }, '1 MiB'],
+    [{ value: 1536, unit: 'bytes' }, '1,536 bytes'],
+    [{ value: 8000 }, '8,000'],
+    [{ value: 30 }, '30'],
+    [{ range: [1, 1000] }, '1 to 1,000'],
+    [{ range: [1024, 2048], unit: 'bytes' }, '1 KiB to 2 KiB'],
+  ]
+  for (const [limit, text] of cases) assert.equal(limitText(limit), text, JSON.stringify(limit))
+})

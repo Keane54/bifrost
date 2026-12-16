@@ -1,7 +1,10 @@
 // Every file the generator writes, by its path from the repo's root. Nothing is written for a
 // capability core.json doesn't list, so with no specs listed nothing is written at all. Each file
 // is checked as it's made: an output line over 100 columns, or one holding anything outside ASCII,
-// fails generation naming the file and the line, rather than landing for check_rules to find.
+// fails generation naming the file and the line, rather than landing for check_rules to find. The
+// docs are the one file the generator only writes part of, so only their tables are held to ASCII,
+// and a table row can be as long as it needs, as Markdown can't wrap one.
+import { docsPath, filledDocs } from './emit-docs.ts'
 import { swiftCapabilities, swiftCapability, swiftExamples, swiftFacades } from './emit-swift.ts'
 import { tsClient, tsTesting } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
@@ -30,7 +33,9 @@ export const generatedFolders: readonly GeneratedFolder[] = [
 
 export class OutputError extends Error {}
 
-export function outputs(specs: Specs): Map<string, string> {
+// docs is the text of docs/behaviour/modules.md as it is now, whose tables are filled in from the
+// specs, and a repo without the file, such as a test's own, gets no docs.
+export function outputs(specs: Specs, docs?: string): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
   const [model, tests, client, testing] = generatedFolders.map(each => each.folder)
@@ -44,6 +49,14 @@ export function outputs(specs: Specs): Map<string, string> {
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   files.set(`${tests}/CapabilityFacades.generated.swift`, swiftFacades(specs))
   for (const [path, text] of files) checkOutput(path, text)
+  if (docs !== undefined) {
+    const filled = filledDocs(docs, specs)
+    if ('problem' in filled) {
+      const at = filled.line === undefined ? '' : `:${filled.line}`
+      throw new OutputError(`${docsPath}${at}: ${filled.problem}`)
+    }
+    files.set(docsPath, filled.text)
+  }
   return files
 }
 

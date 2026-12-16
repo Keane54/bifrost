@@ -56,12 +56,14 @@
       "answer": { "list": "Session", "most": 200 }, "fit": "sessions",
       "doc": ["Your sessions, newest activity first, up to 200 of them and never one Discuss",
               "started. A list too long for one answer comes back cut short rather than refused."],
+      "table": { "answer": "Rows of `branch`, `folder`, `name`, `state`" },
       "sample": { "shape": { "list": "Session" } }
     },
     "usage.get": {
       "client": "usage()", "permission": "read-usage", "args": {},
       "answer": { "nullable": "Usage" },
       "doc": ["Your plan usage, or null until Bifrost has read any."],
+      "table": { "answer": "`fiveHour`, `sevenDay`, `source`, `updatedAt`, or `null`" },
       "sample": { "shape": { "nullable": "Usage" } }
     },
     "serviceStatus.get": {
@@ -69,6 +71,7 @@
       "answer": { "list": "ServiceStatus" },
       "doc": ["A row for each service Bifrost checks, with its incidents, as the Service status",
               "panel last saw them."],
+      "table": { "answer": "A row for each service, with its incidents" },
       "sample": { "shape": { "list": "ServiceStatus" } }
     }
   },

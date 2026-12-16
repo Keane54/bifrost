@@ -17,11 +17,13 @@
       "client": "cards({ filter })", "args": { "filter": { "type": "json", "default": null } },
       "answer": { "list": "BoardCard" },
       "doc": ["The cards on the board, top first, which a module can pass any filter to."],
+      "table": { "answer": "The cards, top first" },
       "sample": { "shape": { "list": "BoardCard" } }
     },
     "board.size": {
       "client": "size()", "args": {}, "answer": { "nullable": { "int": [0, 500] } },
       "doc": ["How many cards the board holds, or null before Bifrost has read it."],
+      "table": { "answer": "How many cards, or `null`" },
       "sample": { "shape": { "nullable": { "int": [0, 500] } } }
     }
   },

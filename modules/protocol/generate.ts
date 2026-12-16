@@ -1,7 +1,8 @@
 // Checks core.json and every capability spec it lists against wire.lock.json, then writes the
-// Swift, the TypeScript and the lock they describe. A change that would break a module that's
-// already installed writes nothing and fails, with --check or without. --check writes nothing
-// either way and fails listing each file that's stale, which check.sh's capabilities step runs.
+// Swift, the TypeScript, the tables in docs/behaviour/modules.md and the lock they describe. A
+// change that would break a module that's already installed writes nothing and fails, with
+// --check or without. --check writes nothing either way and fails listing each file that's stale,
+// which check.sh's capabilities step runs.
 //
 // Usage: node modules/protocol/generate.ts [--check]
 import { join } from 'node:path'

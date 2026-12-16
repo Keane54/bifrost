@@ -110,6 +110,8 @@ const unknownKeys: [string, string, string, (files: Files) => Record<string, unk
     files => slack(files).types.SlackMessage.fields.text],
   ['capabilities/slack.json', 'calls["slack.history"].colour', 'a call',
     files => slack(files).calls['slack.history']],
+  ['capabilities/slack.json', 'calls["slack.history"].table.colour', 'a table',
+    files => slack(files).calls['slack.history'].table],
   ['capabilities/slack.json', 'calls["slack.history"].args.limit.colour', 'an int form',
     files => slack(files).calls['slack.history'].args.limit],
   ['capabilities/slack.json', 'calls["slack.history"].sample.colour', 'a sample',
@@ -1127,6 +1129,107 @@ const badCases: BadCase[] = [
     file: 'capabilities/notes.json',
     path: 'calls["notes.write"].args.title',
     message: 'kept text is cut to fit, so it can\'t be in what a module sends',
+  },
+
+  // The docs keys, which the docs show in their tables as they are.
+  {
+    name: 'a call with no table',
+    change: files => {
+      delete storage(files).calls['storage.get'].table
+    },
+    file: 'capabilities/storage.json',
+    path: 'calls["storage.get"]',
+    message: 'a call needs "table"',
+  },
+  {
+    name: 'a table with no answer',
+    change: files => {
+      slack(files).calls['slack.user'].table = { args: '`id`' }
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.user"].table',
+    message: 'a table needs "answer"',
+  },
+  {
+    name: 'a table cell that\'s an empty list',
+    change: files => {
+      slack(files).calls['slack.user'].table.answer = []
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.user"].table.answer',
+    message: 'needs to be a string that isn\'t empty, or a list of them',
+  },
+  {
+    name: 'a bar in a table cell',
+    change: files => {
+      slack(files).calls['slack.user'].table.args = ['`id`', '| more']
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.user"].table.args',
+    message: 'holds a |, which would end its cell in the docs\' table',
+  },
+  {
+    name: 'a bar in a message the docs show',
+    change: files => {
+      storage(files).refusals['storage-full'].message = 'Full | stop.'
+    },
+    file: 'capabilities/storage.json',
+    path: 'refusals["storage-full"].message',
+    message: 'holds a |, which would end its cell in the docs\' table',
+  },
+  {
+    name: 'a character outside ASCII in a refusal\'s table text',
+    change: files => {
+      core(files).refusals['not-available-yet'].table = `Not yet${String.fromCodePoint(0x2026)}`
+    },
+    file: 'core.json',
+    path: 'refusals["not-available-yet"].table',
+    message: 'holds U+2026, where the docs need plain ASCII',
+  },
+  {
+    name: 'a cap that isn\'t a pair',
+    change: files => {
+      notes(files).caps[0] = ['Note writes per module']
+    },
+    file: 'capabilities/notes.json',
+    path: 'caps[0]',
+    message: 'needs to be a cap and its value, as [cap, value]',
+  },
+  {
+    name: 'a cap naming a limit that isn\'t there',
+    change: files => {
+      notes(files).caps[1][1] = '{noteLists} notes'
+    },
+    file: 'capabilities/notes.json',
+    path: 'caps[1][1]',
+    message: '"{noteLists}" isn\'t a limit of this spec or core.json',
+  },
+  {
+    name: 'a cap in core.json naming a spec\'s limit',
+    change: files => {
+      core(files).caps[0][1] = 'A bucket of {setBurst}'
+    },
+    file: 'core.json',
+    path: 'caps[0][1]',
+    message: '"{setBurst}" isn\'t a limit of this spec or core.json',
+  },
+  {
+    name: 'a brace in a cap that isn\'t around a limit',
+    change: files => {
+      notes(files).caps[1][1] = ['{noteList} notes {', 'or so']
+    },
+    file: 'capabilities/notes.json',
+    path: 'caps[1][1]',
+    message: 'can only hold { and } around the name of a limit',
+  },
+  {
+    name: 'a cap two specs give',
+    change: files => {
+      storage(files).caps.push(['A notes list', 'Some'])
+    },
+    file: 'capabilities/notes.json',
+    path: 'caps[1][0]',
+    message: '"A notes list" is already a cap in capabilities/storage.json',
   },
 ]
 

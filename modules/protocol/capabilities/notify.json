@@ -13,6 +13,11 @@
     "notifyRefill": { "seconds": 6 }
   },
   "buckets": { "notifications": { "burst": "notifyBurst", "refillEvery": "notifyRefill" } },
+  "caps": [
+    ["Notifications per module", "A bucket of {notifyBurst}, with one back every {notifyRefill}"],
+    ["A notification", ["A title of 1 to {notifyTitle} units on one line, a body of up to",
+      "{notifyBody} with LF allowed"]]
+  ],
   "calls": {
     "notify": {
       "client": "notify(title, body)",
@@ -24,6 +29,7 @@
       "bucket": "notifications",
       "doc": ["Shows a notification with a title on one line and a body that can have line",
               "breaks. It answers null when Notifications are off in Settings too."],
+      "table": { "answer": "`null`, also when Notifications are off in Settings" },
       "sample": { "custom": true }
     }
   },

@@ -130,12 +130,14 @@ export type Bucket = { burst: string; perSecond: string } | { burst: string; ref
 
 // A code a call can be refused with, the message the author reads and the day the user approved
 // it. swift names its Swift case where that isn't the code in camel case, as job-not-json's
-// jobNotJSON, and a permission's swift does the same.
+// jobNotJSON, and a permission's swift does the same. table is what the docs' refusal table shows
+// in place of the message, for a code whose message doesn't say when it comes.
 export interface Refusal {
   approved: string
   message: string
   since?: number
   swift?: string
+  table?: DocText
 }
 
 export interface Permission {
@@ -178,12 +180,13 @@ export interface Sample {
 // needs none, which every call in a spec with no permissions has to say. Only in a spec with
 // exactly one permission can a call leave it out, and it then needs that one. filterAnswer: false
 // skips the secret filter, which only storage.get may do, and fit names the hand-written function
-// that cuts a big answer to fit.
+// that cuts a big answer to fit. table is the call's row in the docs' Calls table.
 export interface Call {
   client: string
   args: Record<string, Arg>
   answer: ValueForm
   doc: string[]
+  table: CallTable
   sample?: Sample
   bucket?: string
   permission?: string | null
@@ -191,6 +194,22 @@ export interface Call {
   fit?: string
   since?: number
 }
+
+// Text the docs show in a table cell, as a string or, when it's too long for a line of the spec,
+// a list of lines the docs join with a space.
+export type DocText = string | string[]
+
+// What the docs' Calls table shows for a call that its args and answer can't say on their own:
+// the Answer cell, and the Args cell where the generated list of keys isn't enough, as for
+// storage.set's "(null removes)".
+export interface CallTable {
+  answer: DocText
+  args?: DocText
+}
+
+// A row of the docs' Call caps table: the cap, and its value as text where {limitName} stands for
+// the limit's value as the docs write it, such as "1 MiB" or "10 min".
+export type CapRow = [string, DocText]
 
 // One call in sample mode with the named sample (or an empty one) and the spec's permissions,
 // unless grants says otherwise, and what it gives: an answer or a refusal's code.
@@ -218,11 +237,14 @@ export interface Spec {
   calls: Record<string, Call>
   samples: Record<string, { [key: string]: Json }>
   examples: Example[]
+  // Only the docs read caps, so a spec with none can leave it out.
+  caps?: CapRow[]
 }
 
 // capabilities orders the specs, and so the calls and the approval's permissions. refusalOrder is
 // today's order of CallRefusal, with any code it leaves out following in capability order.
-// hostRefusals are the host's own codes, which Heimdall never gives.
+// hostRefusals are the host's own codes, which Heimdall never gives, and caps are the rows of the
+// router's own call caps.
 export interface Core {
   capabilities: string[]
   refusalOrder: string[]
@@ -230,6 +252,7 @@ export interface Core {
   hostRefusals: string[]
   limits: Record<string, Limit>
   buckets: Record<string, Bucket>
+  caps?: CapRow[]
 }
 
 // core.json and its specs, in the order core.json lists them.

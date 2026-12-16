@@ -755,6 +755,8 @@ that you allowed its permission, the args and their caps, that you chose the Sla
 reads, and the set or notification cap. The host checks the line size and how many calls wait
 before any of that.
 
+<!-- generated:calls -->
+
 | Call | Needs | Args (only these keys) | Answer |
 | --- | --- | --- | --- |
 | `storage.get` | nothing | `key` | The value, or `null` |
@@ -769,6 +771,8 @@ before any of that.
 | `slack.history` | `slack-read`, the channel chosen | `channel`, optional `limit` | `{messages, fetchedAt, pending}`, newest first |
 | `slack.thread` | `slack-read`, the channel chosen | `channel`, `ts` | `{messages, fetchedAt, pending}`, the parent then its replies |
 | `slack.user` | `slack-read` | `id` | `{id, name}`, or `null` |
+
+<!-- /generated:calls -->
 
 - The session list has at most 200 rows, newest activity first, and never a session Discuss
   started. `state` is `working`, `needs-you`, `error`, `idle` or `parked`, and `branch` can be
@@ -797,6 +801,8 @@ before any of that.
 
 A call Heimdall turns down gets one of these codes (`CallRefusal`), which an author can rely on:
 
+<!-- generated:refusals -->
+
 | Code | Message |
 | --- | --- |
 | `module-off` | This module has been turned off or removed. |
@@ -807,16 +813,19 @@ A call Heimdall turns down gets one of these codes (`CallRefusal`), which an aut
 | `storage-full` | This module's storage can't go over 1 MB. |
 | `call-failed` | Bifrost couldn't finish this call, so try again later. |
 | `job-cap-reached` | This module has used all its module jobs for today. |
+| `bifrost-job-cap-reached` | Daily module job cap reached. (since jobs 2) |
 | `job-cancelled` | This module job was cancelled before it finished. |
 | `job-timed-out` | This module job took longer than 2 minutes, so Bifrost stopped it. |
 | `job-failed` | This module job didn't give an answer. |
 | `job-not-json` | This module job's answer wasn't one JSON value. |
 | `discuss-open` | Bifrost is already showing a request, so wait until it's closed. |
 | `discuss-too-soon` | Wait a moment before you ask again. |
+| `not-available-yet` | Only a build with no call services gives this one, which no build with a host does. |
 | `no-sample-data` | sample-data.json has no answer for this call. |
 | `slack-not-connected` | Slack isn't connected, so ask the user to connect it in Settings > Modules. |
 | `channel-not-chosen` | The user hasn't chosen this channel for this module. |
-| `not-available-yet` | Only a build with no call services gives this one, which no build with a host does. |
+
+<!-- /generated:refusals -->
 
 Slack's own failures reach the module as `call-failed`, with the method and Slack's error code in
 the Event log only. The host's own refusals, `too-many-calls`, `call-too-large`, `bad-call` and
@@ -1253,20 +1262,31 @@ marks.
 | The hello | 5 s |
 | A second pause after a Resume | Within 2 minutes stops the module |
 | The host's stderr kept for the log | The last 8 KiB |
-| Calls per module | A bucket of 100 that refills at 100 a second, refused with `too-fast` past it |
-| Storage sets per module | A bucket of 10 that refills at 10 a second |
-| Notifications per module | A bucket of 10, with one back every 6 s |
-| Storage | 1 MiB of encoded values, keys of 1 to 64 characters, a write waits 1 s for each 64 KiB, up to 16 s |
-| A notification | A title of 1 to 80 units on one line, a body of up to 300 with LF allowed |
-| A module job | A prompt of 1 to 8,000 units that isn't blank, an input of up to 24,000 |
-| Module jobs | 50 a day unless set (1 to 500), 1 at a time for each module and 2 in all, 10 min to wait and 2 min to run, 1 MiB of output |
-| A Discuss request | A title of 1 to 80 units, up to 8 cards of a label up to 40 and a text of 1 to 4,000, one open at a time, 5 s after a cancel, doubled for each cancel in a row up to 5 min |
-| Discuss session ids remembered | The newest 1,000, two for each start |
 | Combining marks | At most 4 on one character in a manifest's name, titles and reasons and a call's titles, labels, card texts and notification body |
 | Text in the whole tree | 400,000 units across every string, text nodes and props |
 | A second backlog overflow | Within 5 s of the first pauses the module |
 | Batches waiting for a frame | 2 MiB of the lines they came in (about 20 MB read), past which they're dropped and the panels draw again from a snapshot |
 | `bifrost-module.json` | 1 MiB |
+
+Calls have caps of their own, which come from the capability specs in `modules/protocol`
+(`CallLimits.standard` in Heimdall):
+
+<!-- generated:call-caps -->
+
+| Cap | Value |
+| --- | --- |
+| Calls per module | A bucket of 100 that refills at 100 a second, refused with `too-fast` past it |
+| Storage sets per module | A bucket of 10 that refills at 10 a second |
+| Storage | 1 MiB of encoded values, keys of 1 to 64 characters, a write waits 1 s for each 64 KiB, up to 16 s |
+| Notifications per module | A bucket of 10, with one back every 6 s |
+| A notification | A title of 1 to 80 units on one line, a body of up to 300 with LF allowed |
+| A module job | A prompt of 1 to 8,000 units that isn't blank, an input of up to 24,000 |
+| Module jobs | 50 a day unless set (1 to 500), 1 at a time for each module and 2 in all, 10 min to wait and 2 min to run, 1 MiB of output |
+| Module jobs for all modules | 200 a day unless set (1 to 1,000) (since jobs 2) |
+| A Discuss request | A title of 1 to 80 units, up to 8 cards of a label up to 40 and a text of 1 to 4,000, one open at a time, 5 s after a cancel, doubled for each cancel in a row up to 5 min |
+| Discuss session ids remembered | The newest 1,000, two for each start |
+
+<!-- /generated:call-caps -->
 
 Installs, updates and the author's tools have caps of their own (`InstallLimits.standard`):
 

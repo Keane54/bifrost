@@ -272,16 +272,17 @@ const placeOptions: Record<Place, readonly string[]> = {
   inner: [],
 }
 
-const coreKeys = ['capabilities', 'refusalOrder', 'refusals', 'hostRefusals', 'limits', 'buckets']
+const coreNeeds = ['capabilities', 'refusalOrder', 'refusals', 'hostRefusals', 'limits', 'buckets']
+const coreKeys = [...coreNeeds, 'caps']
 const specKeys = [
   'capability', 'version', 'doc', 'permissions', 'formats', 'enums', 'limits', 'buckets',
-  'refusals', 'types', 'calls', 'samples', 'examples',
+  'refusals', 'types', 'calls', 'samples', 'examples', 'caps',
 ]
 const permissionKeys = ['tier', 'approved', 'title', 'target', 'swift']
 const targetKeys = ['kind', 'format', 'most', 'chosenBy', 'refusal']
 const callKeys = [
-  'client', 'args', 'answer', 'doc', 'sample', 'bucket', 'permission', 'filterAnswer', 'fit',
-  'since',
+  'client', 'args', 'answer', 'doc', 'table', 'sample', 'bucket', 'permission', 'filterAnswer',
+  'fit', 'since',
 ]
 const exampleKeys = ['name', 'call', 'args', 'sample', 'grants', 'answer', 'refused']
 
@@ -349,6 +350,7 @@ function fillSpec(raw: Obj): Spec {
     calls: raw.calls ?? {},
     samples: raw.samples ?? {},
     examples: raw.examples ?? [],
+    caps: raw.caps ?? [],
   } as Spec
 }
 
@@ -444,7 +446,7 @@ interface CoreParts {
 }
 
 function checkCore(check: FileCheck, core: Obj, define: Define): CoreParts {
-  check.object([], core, 'core.json', coreKeys, coreKeys)
+  check.object([], core, 'core.json', coreKeys, coreNeeds)
   const capabilities = codes(check, core, 'capabilities', 'spec')
   const hostRefusals = codes(check, core, 'hostRefusals', 'refusal', (code, path) => {
     define(check, 'refusal', 'refusal', code, path)
@@ -457,6 +459,7 @@ function checkCore(check: FileCheck, core: Obj, define: Define): CoreParts {
   scope.limits = checkLimits(scope, core.limits, define)
   scope.refusals = checkRefusals(scope, core.refusals, define)
   checkBuckets(scope, core.buckets, define)
+  checkCaps(scope, core.caps, define)
   texts(check, core, [], () => false)
   return { capabilities, hostRefusals, limits: scope.limits, refusals: scope.refusals }
 }
@@ -557,13 +560,16 @@ function checkRefusals(scope: Scope, value: unknown, define: Define): Set<string
     const path = ['refusals', code]
     refusals.add(code)
     define(check, 'refusal', 'refusal', code, path)
-    const keys = withSince(scope, ['approved', 'message', 'swift'])
+    const keys = withSince(scope, ['approved', 'message', 'swift', 'table'])
     const refusal = check.object(path, raw, 'a refusal', keys, ['approved', 'message'])
     if (refusal === undefined) continue
     swiftCase(check, path, code, refusal, 'refusalCase', 'refusal\'s Swift case', define)
     check.date([...path, 'approved'], refusal.approved)
     check.string([...path, 'message'], refusal.message)
     since(scope, [...path, 'since'], refusal.since)
+    // The docs' refusal table shows the table text where there is one, and the message otherwise.
+    if (has(refusal, 'table')) cellText(check, [...path, 'table'], refusal.table)
+    else noBar(check, [...path, 'message'], refusal.message)
   }
   return refusals
 }
@@ -626,6 +632,67 @@ function limitNamed(scope: Scope, path: Path, value: unknown, kind: LimitKind) {
   return limit
 }
 
+// The rows the docs' Call caps table shows for a spec, or for core.json: each a cap and its value,
+// where {limitName} stands for a limit of the spec or core.json, so the docs can't drift from it.
+// No two files give a cap of the same name, as the table would then show it twice.
+function checkCaps(scope: Scope, rows: unknown, define: Define): void {
+  const { check } = scope
+  if (rows === undefined) return
+  if (!Array.isArray(rows)) {
+    check.fail(['caps'], 'needs to be a list of rows, each [cap, value]')
+    return
+  }
+  rows.forEach((row: unknown, place) => {
+    const path = ['caps', place]
+    if (!Array.isArray(row) || row.length !== 2) {
+      check.fail(path, 'needs to be a cap and its value, as [cap, value]')
+      return
+    }
+    const [cap, value] = row as unknown[]
+    check.string([...path, 0], cap)
+    if (typeof cap === 'string' && cap !== '') {
+      cellText(check, [...path, 0], cap)
+      define(check, 'cap', 'cap', cap, [...path, 0])
+    }
+    const text = cellText(check, [...path, 1], value)
+    if (text === undefined) return
+    for (const [, name] of text.matchAll(/\{([^{}]*)\}/g)) {
+      if (!scope.limits.has(name)) {
+        check.fail([...path, 1], `"{${name}}" isn't a limit of this spec or core.json`)
+      }
+    }
+    if (/[{}]/.test(text.replace(/\{[^{}]*\}/g, ''))) {
+      check.fail([...path, 1], 'can only hold { and } around the name of a limit')
+    }
+  })
+}
+
+// Text the docs show in a table cell as it is: a string, or a list of lines they join with a
+// space, as a cell can be longer than a line of the spec. A | would end the cell, and anything
+// outside ASCII would be the one character in the generated tables that isn't, so neither can be
+// in it. A hidden character is reported by the check on every text already.
+function cellText(check: FileCheck, path: Path, value: unknown): string | undefined {
+  const lines = Array.isArray(value) && value.length > 0 ? value : [value]
+  if (!lines.every(line => typeof line === 'string' && line !== '')) {
+    check.fail(path, 'needs to be a string that isn\'t empty, or a list of them')
+    return undefined
+  }
+  const text = lines.join(' ')
+  noBar(check, path, text)
+  const outside = [...text].find(char => (char.codePointAt(0) ?? 0) > 0x7f &&
+    !isHidden(char.codePointAt(0) ?? 0))
+  if (outside !== undefined) {
+    check.fail(path, `holds ${codePoint(outside)}, where the docs need plain ASCII`)
+  }
+  return text
+}
+
+function noBar(check: FileCheck, path: Path, value: unknown): void {
+  if (typeof value === 'string' && value.includes('|')) {
+    check.fail(path, 'holds a |, which would end its cell in the docs\' table')
+  }
+}
+
 type UnknownCalls = { check: FileCheck; path: Path; name: string }[]
 
 function checkSpec(
@@ -646,6 +713,7 @@ function checkSpec(
   if (has(spec, 'doc')) check.doc(['doc'], spec.doc)
   scope.limits = new Map([...core.limits, ...checkLimits(scope, spec.limits, define)])
   scope.refusals = new Set([...core.refusals, ...checkRefusals(scope, spec.refusals, define)])
+  checkCaps(scope, spec.caps, define)
   forms(scope, spec, define)
 
   const permissions = check.entries(['permissions'], spec.permissions, 'permission', names.kebab)
@@ -918,7 +986,8 @@ function checkTarget(scope: Scope, path: Path, raw: unknown): void {
 // Checks a call, and gives the key its sample takes in a sample set when it has a sample.
 function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string | undefined {
   const { check } = scope
-  const call = check.object(path, raw, 'a call', callKeys, ['client', 'args', 'answer', 'doc'])
+  const required = ['client', 'args', 'answer', 'doc', 'table']
+  const call = check.object(path, raw, 'a call', callKeys, required)
   if (call === undefined) return undefined
   if (has(call, 'client')) check.string([...path, 'client'], call.client)
   if (typeof call.client === 'string' && call.client !== '' && isObject(call.args)) {
@@ -940,6 +1009,16 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
   if (targeted.length > 1) check.fail([...path, 'args'], 'only one arg of a call can have a target')
   if (has(call, 'answer')) checkForm(scope, [...path, 'answer'], call.answer, 'answer')
   if (has(call, 'doc')) check.doc([...path, 'doc'], call.doc)
+  if (has(call, 'table')) {
+    const table = check.object([...path, 'table'], call.table, 'a table', ['answer', 'args'],
+      ['answer'])
+    if (table !== undefined && has(table, 'answer')) {
+      cellText(check, [...path, 'table', 'answer'], table.answer)
+    }
+    if (table !== undefined && has(table, 'args')) {
+      cellText(check, [...path, 'table', 'args'], table.args)
+    }
+  }
   if (has(call, 'bucket') && !scope.buckets.has(call.bucket as string)) {
     check.fail([...path, 'bucket'], `${shown(call.bucket)} isn't a bucket of this spec`)
   }

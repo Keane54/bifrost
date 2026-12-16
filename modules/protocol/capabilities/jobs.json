@@ -24,6 +24,14 @@
     "jobRun": { "seconds": 120 },
     "jobOutputBytes": { "value": 1048576, "unit": "bytes" }
   },
+  "caps": [
+    ["A module job", ["A prompt of 1 to {jobPrompt} units that isn't blank, an input of up to",
+      "{jobInput}"]],
+    ["Module jobs", ["{dailyCap} a day unless set ({dailyCapRange}), {jobsPerModule} at a time",
+      "for each module and {jobsInAll} in all, {jobWait} to wait and {jobRun} to run,",
+      "{jobOutputBytes} of output"]],
+    ["Module jobs for all modules", "{dailyCapInAll} a day unless set ({dailyCapInAllRange})"]
+  ],
   "refusals": {
     "job-cap-reached": { "approved": "2026-12-01",
       "message": "This module has used all its module jobs for today." },
@@ -61,6 +69,7 @@
       "doc": ["Runs a job on prompt, with any input in a block of its own, and answers its text,",
               "or one JSON value with json. Hidden characters are taken out of both before",
               "they're measured, and a prompt with nothing left to show is bad-input."],
+      "table": { "answer": "`{text}`, or `{json}` for a JSON job" },
       "sample": { "custom": true }
     }
   },

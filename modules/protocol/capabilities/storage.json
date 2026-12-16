@@ -17,11 +17,17 @@
     "storage-full": { "approved": "2026-12-01",
       "message": "This module's storage can't go over 1 MB." }
   },
+  "caps": [
+    ["Storage sets per module", "A bucket of {setBurst} that refills at {setsPerSecond} a second"],
+    ["Storage", ["{storageBytes} of encoded values, keys of {storageKey} characters, a write",
+      "waits {storageWriteEvery} for each {storageWriteStep}, up to {storageWriteMost}"]]
+  ],
   "calls": {
     "storage.get": {
       "client": "get(key)", "permission": null, "args": { "key": "key" }, "answer": "json",
       "filterAnswer": false,
       "doc": ["The value stored under key, or null when there's none."],
+      "table": { "answer": "The value, or `null`" },
       "sample": { "shape": { "map": { "key": "key", "value": "json" } }, "custom": true,
                   "at": "storage" }
     },
@@ -30,6 +36,7 @@
       "args": { "key": "key", "value": "json" }, "answer": "null",
       "bucket": "sets",
       "doc": ["Stores value under key, and a null value removes the key."],
+      "table": { "answer": "`null`", "args": "`key`, `value` (`null` removes)" },
       "sample": { "custom": true, "at": "storage" }
     }
   },

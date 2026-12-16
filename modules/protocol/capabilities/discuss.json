@@ -17,6 +17,13 @@
     "discussCooldownMost": { "seconds": 300 },
     "discussSessions": { "value": 1000 }
   },
+  "caps": [
+    ["A Discuss request", ["A title of 1 to {discussTitle} units, up to {discussCards} cards of a",
+      "label up to {discussLabel} and a text of 1 to {discussText}, one open at a time,",
+      "{discussCooldown} after a cancel, doubled for each cancel in a row up to",
+      "{discussCooldownMost}"]],
+    ["Discuss session ids remembered", "The newest {discussSessions}, two for each start"]
+  ],
   "refusals": {
     "discuss-open": { "approved": "2026-12-01",
       "message": "Bifrost is already showing a request, so wait until it's closed." },
@@ -44,6 +51,7 @@
       "doc": ["Shows a request with a title on one line and up to eight cards the user can copy",
               "from. It answers null as soon as Bifrost has it, before the user does anything, and",
               "a module whose request the user cancelled waits a while before it can ask again."],
+      "table": { "answer": "`null` at once" },
       "sample": { "custom": true }
     }
   },

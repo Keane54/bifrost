@@ -25,6 +25,10 @@
     "noteViews": { "range": [0, 1000000] }
   },
   "buckets": { "noteWrites": { "burst": "noteBurst", "refillEvery": "noteRefill" } },
+  "caps": [
+    ["Note writes per module", "A bucket of {noteBurst}, with one back every {noteRefill}"],
+    ["A notes list", "{noteList} notes, and {noteListDefault} when limit is left out"]
+  ],
   "refusals": {
     "note-locked": { "approved": "2026-12-16", "since": 2,
       "message": "This note is locked, so it can't change." }
@@ -50,6 +54,7 @@
       "args": { "limit": { "int": "noteList", "default": "noteListDefault", "since": 2 } },
       "answer": { "list": "Note", "most": "noteRows", "unique": "id" },
       "doc": ["The notes, newest first, up to limit of them."],
+      "table": { "answer": "The notes, newest first" },
       "sample": { "shape": { "list": "Note" } }
     },
     "notes.write": {
@@ -64,6 +69,7 @@
       },
       "answer": "null",
       "doc": ["Writes a note with a title on one line, a body and up to eight cards."],
+      "table": { "answer": "`null`" },
       "sample": { "custom": true }
     },
     "notes.tidy": {
@@ -76,6 +82,7 @@
       },
       "answer": { "oneOf": ["NoteText", "NoteJSON"] },
       "doc": ["Tidies the notes in a state, and answers in text or, with json, one JSON value."],
+      "table": { "answer": "`{text}`, or `{json}` with `json`" },
       "sample": { "shape": { "nullable": "string" }, "custom": true }
     }
   },

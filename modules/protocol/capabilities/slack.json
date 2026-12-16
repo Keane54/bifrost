@@ -46,6 +46,8 @@
     "slack.channels": {
       "client": "channels()", "args": {}, "answer": { "list": "SlackChannel" },
       "doc": ["The chosen channels Slack still has, in the order the user chose them."],
+      "table": { "answer":
+        "`[{id, name}]`, the chosen channels Slack still has, in the order you chose them" },
       "sample": { "shape": { "list": "SlackChannel", "most": 20, "unique": "id" }, "custom": true }
     },
     "slack.history": {
@@ -53,6 +55,7 @@
       "args": { "channel": { "format": "channel", "target": "slack-read" },
                 "limit": { "int": "slackHistory", "default": "slackHistoryDefault" } },
       "doc": ["The channel's newest messages, newest first, up to limit of them."],
+      "table": { "answer": "`{messages, fetchedAt, pending}`, newest first" },
       "sample": { "shape": { "map": { "key": "channel", "value": { "list": "SlackMessage" } } },
                   "custom": true }
     },
@@ -61,12 +64,14 @@
       "args": { "channel": { "format": "channel", "target": "slack-read" }, "ts": "ts" },
       "doc": ["A thread by its parent's ts: the parent, then its replies oldest first. A parent",
               "Bifrost hasn't seen in the channel's history is bad-input."],
+      "table": { "answer": "`{messages, fetchedAt, pending}`, the parent then its replies" },
       "sample": { "shape": { "map": { "key": "channel/ts", "value": { "list": "SlackMessage" } } },
                   "custom": true }
     },
     "slack.user": {
       "client": "user(id)", "args": { "id": "user" }, "answer": { "nullable": "SlackUser" },
       "doc": ["The name of someone who wrote or was mentioned in a chosen channel, or null."],
+      "table": { "answer": "`{id, name}`, or `null`" },
       "sample": { "shape": { "map": { "key": "user", "value": { "kept": 80, "trim": true } } },
                   "custom": true }
     }

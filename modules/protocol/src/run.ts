@@ -2,11 +2,13 @@
 // own. The lock goes first: a change that breaks it writes nothing at all, with --check or
 // without, so a red check can't be turned green by running the generator. Otherwise the plain run
 // writes every output that's stale, and the lock, and removes any file in a generated folder the
-// outputs no longer list, while --check writes nothing and lists each file that's stale.
+// outputs no longer list, while --check writes nothing and lists each file that's stale. The docs'
+// tables are read from and written back into docs/behaviour/modules.md, whose other text stays.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 
 import { loadSpecs, SpecError } from './check.ts'
+import { docsPath } from './emit-docs.ts'
 import { checkLock, lockText, nextLock, readLock } from './lock.ts'
 import { checkOutput, generatedFolders, outputs } from './outputs.ts'
 
@@ -44,7 +46,8 @@ export function run(protocol: string, repo: string, check: boolean): RunResult {
   }
   if (result.breaches.length > 0) return result
 
-  const files = outputs(specs)
+  const docsFile = join(repo, docsPath)
+  const files = outputs(specs, existsSync(docsFile) ? readFileSync(docsFile, 'utf8') : undefined)
   const lockFile = relative(repo, lockPath)
   const text = lockText(nextLock(specs))
   checkOutput(lockFile, text)
