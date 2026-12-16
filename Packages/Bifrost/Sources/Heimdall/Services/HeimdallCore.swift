@@ -711,7 +711,8 @@ package final class HeimdallCore {
             permissions: manifest.permissions, new: new, kind: kind,
             jobs: jobs ? JobTerms(manifest.suggests, standardCap: limits.dailyCap) : nil,
             version: versioned ? manifest.version.text : nil, fromVersion: update?.from,
-            notes: update?.notes, slackConnected: reads ? isSlackConnected : nil)
+            notes: update?.notes, slackConnected: reads ? isSlackConnected : nil,
+            fromName: update?.fromName)
     }
 
     // Puts the module's channel picker on the desk, ticked with the channels it reads now, unless

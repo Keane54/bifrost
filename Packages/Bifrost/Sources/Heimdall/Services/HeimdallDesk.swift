@@ -12,7 +12,8 @@ import Observation
 // to a module with no channels chosen, so the panel says what comes after it, and is nil
 // otherwise, as no channel picker follows then. An install and an update carry
 // the version they'd put in, and an update the version it replaces and the release's notes,
-// already cleaned and cut.
+// already cleaned and cut. name is what the new manifest calls the module, and an update's
+// fromName is what the user installed it as, which differs when the release renames it.
 package struct ApprovalRequest: Sendable, Equatable {
     package enum Kind: Sendable, Equatable {
         // A Load, or a Reload whose folder now holds another id, which is a new module.
@@ -39,6 +40,7 @@ package struct ApprovalRequest: Sendable, Equatable {
     package var fromVersion: String? = nil
     package var notes: String? = nil
     package var slackConnected: Bool? = nil
+    package var fromName: String? = nil
 
     // An install always shows, so the user sees the module's name, version and source before
     // anything of it runs, and so does every update (user decisions, 2026-12-07). Otherwise a
@@ -53,15 +55,18 @@ package struct ApprovalRequest: Sendable, Equatable {
     }
 }
 
-// What an update's approval shows besides the new version: the version it replaces and the
-// release's notes.
+// What an update's approval shows besides the new version: the version it replaces, the
+// release's notes and the name the module was installed as, so the heading names the module the
+// user knows even when the release renames it.
 package struct UpdateInfo: Sendable, Equatable {
     package let from: String
     package let notes: String
+    package let fromName: String?
 
-    package init(from: String, notes: String) {
+    package init(from: String, notes: String, fromName: String? = nil) {
         self.from = from
         self.notes = notes
+        self.fromName = fromName
     }
 }
 

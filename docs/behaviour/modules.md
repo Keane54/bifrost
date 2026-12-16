@@ -347,7 +347,8 @@ plain text in a small box that scrolls and clips, so a markdown link shows as it
 "This release has no notes." for none, as a folder install always has. Under the notes it says "It
 asks for nothing new.", or "\<name\> now asks for more. The new permissions are marked." with the
 new ones first, marked New, and the list of what a module can never do. The buttons are Not now and
-Update.
+Update. A release can rename the module, so the heading names it as you installed it, and one that
+does says "This version renames it to \<new name\>." above the intro.
 
 After Update the tag has to point where it did before the question, so a tag moved in the meantime
 puts nothing in. Then the new version's folder is written and the record saves it as current, with

@@ -56,13 +56,23 @@ struct ApprovalView: View {
     }
 
     // The heading asks what the buttons answer: an install names the module, and an update the
-    // version it'd put in.
+    // version it'd put in. An update names the module as the user installed it, since a release
+    // can rename it to something they've never seen.
     static func heading(_ approval: ApprovalRequest) -> String {
         switch approval.kind {
         case .load, .reload, .switchedOn: "Allow \(approval.name)?"
         case .install: "Install \(approval.name)?"
-        case .update: "Update \(approval.name) to \(approval.version ?? "")?"
+        case .update: "Update \(approval.fromName ?? approval.name) to \(approval.version ?? "")?"
         }
+    }
+
+    // The line under an update's heading when the release renames the module, which gives the
+    // new name, or nil when it keeps the one it was installed as. The user approved the text on
+    // 2026-12-16.
+    static func renamed(_ approval: ApprovalRequest) -> String? {
+        guard approval.kind == .update, let from = approval.fromName, from != approval.name
+        else { return nil }
+        return "This version renames it to \(approval.name)."
     }
 
     // The two buttons, the one that says no first.
@@ -168,10 +178,11 @@ struct ApprovalView: View {
     }
 }
 
-// Everything in an approval above its buttons. An update shows the release's notes under its
-// intro, then whether it asks for more. The permissions and the never list show whenever there's
-// a permission to list, so an install asking for none, or an update asking for nothing new, has
-// neither.
+// Everything in an approval above its buttons. An update that renames the module says so before
+// its intro, in a line clipped like every other that holds a module's name, and shows the
+// release's notes under its intro, then whether it asks for more. The permissions and the never
+// list show whenever there's a permission to list, so an install asking for none, or an update
+// asking for nothing new, has neither.
 @MainActor
 struct ApprovalDetails: View {
     let approval: ApprovalRequest
@@ -187,6 +198,9 @@ struct ApprovalDetails: View {
                 style: style
             ) {
                 TierBadge(text: approval.tier.badge, style: style)
+            }
+            if let renamed = ApprovalView.renamed(approval) {
+                ModuleLine(text: renamed)
             }
             ApprovalIntro(approval: approval, source: source)
             if approval.kind == .update {

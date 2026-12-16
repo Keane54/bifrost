@@ -386,8 +386,10 @@ package final class InstalledModules {
         let entry = ModuleEntry(
             manifest: manifest, folder: "", codeSha256: prepared.files.codeSha256,
             manifestSha256: prepared.files.manifestSha256, origin: .installed(module.source))
-        let outcome = await core.ask(
-            entry, kind: .update, update: UpdateInfo(from: old.text, notes: prepared.notes))
+        // The approval names the module as the user installed it, as the release may rename it.
+        let info = UpdateInfo(
+            from: old.text, notes: prepared.notes, fromName: module.manifest.name)
+        let outcome = await core.ask(entry, kind: .update, update: info)
         guard installed(id) == module else { return .cancelled }
         switch outcome {
         case .allowed:
