@@ -41,21 +41,32 @@ export function docsTables(specs: Specs): DocsTables {
 
 // The doc with each table put between its markers, with a blank line either side so every
 // Markdown reader ends the table before the closing marker. A marker that's missing or there
-// twice is a problem, as is anything outside ASCII in a table, which can only come from a
-// refusal's message, as the checker holds the docs keys to ASCII. That problem's line is the
-// table's opening marker in the doc as it is on disk, as the row itself isn't there yet.
+// twice is a problem, and so is another table's marker between a pair, nested or crossing it, as
+// filling that table would take the marker out and leave the next table nowhere to go, which
+// would write a damaged doc over any hand edits. Anything outside ASCII in a table is a problem
+// too, which can only come from a refusal's message, as the checker holds the docs keys to ASCII,
+// and its line is the table's opening marker in the doc as it is on disk, as the row itself isn't
+// there yet.
 export function filledDocs(
   text: string,
   specs: Specs,
 ): { text: string } | { problem: string; line?: number } {
   const tables = docsTables(specs)
   const onDisk = text.split('\n')
+  const markerLines = new Set(names.flatMap(name => [openMarker(name), closeMarker(name)]))
   for (const name of names) {
     const open = onDisk.flatMap((line, place) => (line === openMarker(name) ? [place] : []))
     const close = onDisk.flatMap((line, place) => (line === closeMarker(name) ? [place] : []))
     if (open.length !== 1 || close.length !== 1 || close[0] < open[0]) {
       return { problem: `needs one line "${openMarker(name)}" and one ` +
         `"${closeMarker(name)}" after it, for the table the generator writes there` }
+    }
+    const stray = onDisk.findIndex((line, place) =>
+      place > open[0] && place < close[0] && markerLines.has(line))
+    if (stray !== -1) {
+      return { problem: `"${onDisk[stray]}" is between the ${name} table's markers, so ` +
+        'filling that table would take it out: give each table its own pair, outside the others',
+        line: stray + 1 }
     }
     const outside = tables[name].find(line => /[^\x00-\x7f]/.test(line))
     if (outside !== undefined) {

@@ -232,7 +232,7 @@ test('docsKeysDontTouchTheLock', () => {
 // Each marker on a line of its own, with nothing between them yet.
 const markers = names.map(name => `${openMarker(name)}\n${closeMarker(name)}`).join('\n\n')
 
-test('aMarkerThatsMissingTwiceOrBackwardsIsAnError', () => {
+test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
   const specs = loadSpecs(good)
   assert.ok(outputs(specs, markers).has(docsPath))
   const broken: [TableName, string][] = [
@@ -245,6 +245,25 @@ test('aMarkerThatsMissingTwiceOrBackwardsIsAnError', () => {
   for (const [name, doc] of broken) {
     const message = `${docsPath}: needs one line "${openMarker(name)}" and one ` +
       `"${closeMarker(name)}" after it, for the table the generator writes there`
+    assert.throws(() => outputs(specs, doc), (error: unknown) =>
+      error instanceof OutputError && error.message === message)
+  }
+
+  // A pair inside another table's pair, or crossing it, has each marker there once and in order,
+  // but filling the outer table would take the inner markers out and leave nowhere to put the
+  // next table, so it's refused at the first stray marker line, before anything is filled.
+  const pair = (name: TableName) => `${openMarker(name)}\n${closeMarker(name)}`
+  const overlapping: [TableName, number, string, string][] = [
+    ['calls', 2, openMarker('refusals'),
+      `${openMarker('calls')}\n${pair('refusals')}\n${closeMarker('calls')}\n\n` +
+        pair('call-caps')],
+    ['refusals', 5, openMarker('call-caps'),
+      `${pair('calls')}\n\n${openMarker('refusals')}\n${openMarker('call-caps')}\n` +
+        `${closeMarker('refusals')}\n${closeMarker('call-caps')}`],
+  ]
+  for (const [name, line, stray, doc] of overlapping) {
+    const message = `${docsPath}:${line}: "${stray}" is between the ${name} table's markers, ` +
+      'so filling that table would take it out: give each table its own pair, outside the others'
     assert.throws(() => outputs(specs, doc), (error: unknown) =>
       error instanceof OutputError && error.message === message)
   }
