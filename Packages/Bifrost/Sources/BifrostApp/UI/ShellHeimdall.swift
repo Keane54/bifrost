@@ -654,6 +654,7 @@ extension Shell {
         case .channels: .channels
         case .link, .linkRefused: .link
         case .discuss: .discuss
+        case .clearData: .clearData
         }
     }
 

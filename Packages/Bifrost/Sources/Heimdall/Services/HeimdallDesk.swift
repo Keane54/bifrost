@@ -119,10 +119,30 @@ package struct LinkAsk: Sendable, Equatable {
     }
 }
 
+// Heimdall's offer to clear what a module has stored, which only Heimdall puts up, after the user
+// turned the module's permission off or disconnected Slack while it had stored something. It
+// names the module and where it came from, as the panel shows under the heading, and the
+// permission it lost.
+package struct ClearDataAsk: Sendable, Equatable {
+    package let module: String
+    package let moduleName: String
+    package let source: String
+    package let permission: ModulePermission
+
+    package init(
+        module: String, moduleName: String, source: String, permission: ModulePermission
+    ) {
+        self.module = module
+        self.moduleName = moduleName
+        self.source = source
+        self.permission = permission
+    }
+}
+
 // The one thing Heimdall's panel shows. The view hands id back with each click, so a click that
 // lands after its item has gone does nothing, even when the next item looks the same. A link is
-// the confirm of a SourceLink press, and linkRefused says a link wasn't opened, as it looked like
-// it held a secret.
+// the confirm of a SourceLink press, linkRefused says a link wasn't opened, as it looked like it
+// held a secret, and clearData is the offer to clear a module's stored data.
 package struct DeskItem: Sendable, Equatable, Identifiable {
     package enum Kind: Sendable, Equatable {
         case approval(ApprovalRequest)
@@ -130,13 +150,14 @@ package struct DeskItem: Sendable, Equatable, Identifiable {
         case channels(ChannelPick)
         case link(LinkAsk)
         case linkRefused(moduleName: String)
+        case clearData(ClearDataAsk)
     }
 
     // The items drop takes off the desk by module. Approvals never go that way, as they're
     // questions for the user, and nor does a refused link's notice, which holds nothing of the
     // module's but its name.
     package enum Droppable: Sendable, Equatable {
-        case discuss, channels, link
+        case discuss, channels, link, clearData
     }
 
     package let id: Int
@@ -162,9 +183,9 @@ package enum DiscussStart: Sendable, Equatable {
     case nothingOpen
 }
 
-// Holds what Heimdall's panel shows, one item at a time. Approvals and channel pickers queue and
-// each one answers the code that asked, and a module's Discuss request, a link confirm and a
-// refused link's notice only come when nothing else shows or waits.
+// Holds what Heimdall's panel shows, one item at a time. Approvals, channel pickers and offers to
+// clear a module's data queue and each one answers the code that asked, and a module's Discuss
+// request, a link confirm and a refused link's notice only come when nothing else shows or waits.
 // The panel opens when the first item arrives and closes once the last one's gone, and current
 // moves on before close is called, so the panelClosed that comes back finds nothing to answer.
 //
@@ -183,6 +204,8 @@ package final class HeimdallDesk {
         [:]
     // The code waiting on each channel picker.
     @ObservationIgnored private var pickers: [Int: CheckedContinuation<[String]?, Never>] = [:]
+    // The code waiting on each offer to clear a module's data.
+    @ObservationIgnored private var clearers: [Int: CheckedContinuation<Bool, Never>] = [:]
     // What runs when the user presses Open link in each link confirm.
     @ObservationIgnored private var linkOpens: [Int: @MainActor (LinkAsk) -> Void] = [:]
     @ObservationIgnored private var nextID = 0
@@ -309,6 +332,33 @@ package final class HeimdallDesk {
         endPick(item, channels)
     }
 
+    // MARK: Clear offers
+
+    // Offers to clear the module's stored data, or queues the offer behind what shows, as an
+    // approval does, and gives true only for the user's Clear data. Keep, a close of the panel,
+    // an offer Bifrost took off the desk and a cancel of the asking task all give false, so
+    // nothing's cleared without the user's click.
+    package func offerClear(_ ask: ClearDataAsk) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        nextID += 1
+        let id = nextID
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (clearer: CheckedContinuation<Bool, Never>) in
+                clearers[id] = clearer
+                add(DeskItem(id: id, kind: .clearData(ask)))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.endClear(id, false) }
+        }
+    }
+
+    // Clear data with true, or Keep with false, in the offer the user clicked in, if it's still
+    // the one that shows.
+    package func answerClear(_ clear: Bool, item: DeskItem.ID) {
+        guard let current, current.id == item, case .clearData = current.kind else { return }
+        endClear(item, clear)
+    }
+
     // MARK: Links
 
     // Shows the confirm for the user's press of a module's SourceLink, but only while nothing
@@ -344,7 +394,7 @@ package final class HeimdallDesk {
             if open { opens?(ask) }
         case .linkRefused:
             remove(item)
-        case .approval, .discuss, .channels:
+        case .approval, .discuss, .channels, .clearData:
             return
         }
     }
@@ -434,11 +484,12 @@ package final class HeimdallDesk {
         remove(item)
     }
 
-    // Takes the module's Discuss request, channel picker and link confirm off the desk, or only
-    // the one named, as when its discuss, slack-read or open-links permission is turned off, and
-    // all of them as Bifrost forgets it. That isn't the user's cancel, so the module doesn't have
-    // to wait, a picker taken off gives nil and a link confirm opens nothing. Its approvals stay,
-    // as they're questions for the user rather than its own asks.
+    // Takes the module's Discuss request, channel picker, link confirm and offer to clear its data
+    // off the desk, or only the one named, as when its discuss, slack-read or open-links
+    // permission is turned off or slack-read comes back on, and all of them as Bifrost forgets
+    // it. That isn't the user's cancel, so the module doesn't have to wait, a picker taken off
+    // gives nil, a link confirm opens nothing and an offer clears nothing. Its approvals stay, as
+    // they're questions for the user rather than its own asks.
     package func drop(module: String, only: DeskItem.Droppable? = nil) {
         let takes = { (kind: DeskItem.Droppable) in only == nil || only == kind }
         for item in items {
@@ -451,6 +502,8 @@ package final class HeimdallDesk {
                 if pick.module == module, takes(.channels) { endPick(item.id, nil) }
             case .link(let ask):
                 if ask.module == module, takes(.link) { remove(item.id) }
+            case .clearData(let ask):
+                if ask.module == module, takes(.clearData) { endClear(item.id, false) }
             }
         }
     }
@@ -468,15 +521,15 @@ package final class HeimdallDesk {
         }
     }
 
-    // Cancels the approvals and takes off the Discuss requests, channel pickers and link confirms
-    // that Developer mode going off ends, showing or queued, so their askers hear No or nil: every
-    // Load's, as no module can load while it's off and a Load's id isn't listed until it's
-    // allowed, and the Reload and switch approvals, Discuss requests, pickers and link confirms of
-    // the dev modules named. A refused link's notice stays until the user's OK. None of
-    // it is the user's answer, so no module has to wait after it and a Reload doesn't say its
-    // permissions were denied. An install's or an update's approval stays, and so does anything
-    // of an installed module, as installed modules run whatever Developer mode is (user
-    // decision, 2026-12-07).
+    // Cancels the approvals and takes off the Discuss requests, channel pickers, link confirms and
+    // offers to clear data that Developer mode going off ends, showing or queued, so their askers
+    // hear No, nil or Keep: every Load's, as no module can load while it's off and a Load's id
+    // isn't listed until it's allowed, and the Reload and switch approvals, Discuss requests,
+    // pickers, link confirms and clear offers of the dev modules named. A refused link's notice
+    // stays until the user's OK. None of it is the user's answer, so no module has to wait after
+    // it and a Reload doesn't say its permissions were denied. An install's or an update's
+    // approval stays, and so does anything of an installed module, as installed modules run
+    // whatever Developer mode is (user decision, 2026-12-07).
     package func clear(modules: Set<String>) {
         for item in items {
             switch item.kind {
@@ -495,6 +548,8 @@ package final class HeimdallDesk {
                 if modules.contains(ask.module) { remove(item.id) }
             case .linkRefused:
                 break
+            case .clearData(let ask):
+                if modules.contains(ask.module) { endClear(item.id, false) }
             }
         }
     }
@@ -502,8 +557,9 @@ package final class HeimdallDesk {
     // MARK: The panel
 
     // The user closed Heimdall's panel: every approval, showing or queued, is answered No, every
-    // channel picker and link confirm is cancelled and so is a Discuss request, and a refused
-    // link's notice goes. The panel's already gone, so close isn't called.
+    // channel picker and link confirm is cancelled and so is a Discuss request, every offer to
+    // clear data keeps the data, and a refused link's notice goes. The panel's already gone, so
+    // close isn't called.
     package func panelClosed() {
         let gone = items
         items = []
@@ -514,6 +570,7 @@ package final class HeimdallDesk {
             case .approval: askers.removeValue(forKey: item.id)?.resume(returning: .denied)
             case .discuss(let ask): noteCancel(of: ask.module)
             case .channels: pickers.removeValue(forKey: item.id)?.resume(returning: nil)
+            case .clearData: clearers.removeValue(forKey: item.id)?.resume(returning: false)
             case .link, .linkRefused: break
             }
         }
@@ -550,6 +607,12 @@ package final class HeimdallDesk {
         guard let picker = pickers.removeValue(forKey: id) else { return }
         remove(id)
         picker.resume(returning: channels)
+    }
+
+    private func endClear(_ id: Int, _ clear: Bool) {
+        guard let clearer = clearers.removeValue(forKey: id) else { return }
+        remove(id)
+        clearer.resume(returning: clear)
     }
 
     private func remove(_ id: Int) {

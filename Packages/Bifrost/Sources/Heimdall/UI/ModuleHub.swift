@@ -166,6 +166,8 @@ package final class ModuleHub {
         core?.onChannelsChanged = { [weak self] id, channels in
             self?.tellSlack(id, channels, chosen: true)
         }
+        core?.onClearing = { [weak self] in self?.endForClear($0) ?? false }
+        core?.onCleared = { [weak self] id, ran in self?.startAfterClear(id, ran: ran) }
         Task { [weak self] in
             let store = await opening.value
             self?.opened(store)
@@ -356,6 +358,22 @@ package final class ModuleHub {
         guard let module = entry(id), !module.isDev, let session = sessions[id] else { return }
         end(session)
         start(session)
+    }
+
+    // The user's Clear data in Heimdall's panel is about to clear the module's storage, so a run
+    // that's going, or still starting, ends now, the first half of a Reload's restart: from this
+    // turn its calls are off and it can't write back what it holds in memory. True when one was.
+    func endForClear(_ id: String) -> Bool {
+        guard let session = sessions[id], session.run != nil else { return false }
+        end(session)
+        return true
+    }
+
+    // The data has gone, so a module whose run ended for the clear starts again, the second half
+    // of the restart, as long as a panel of it is still open and nothing has started it since.
+    func startAfterClear(_ id: String, ran: Bool) {
+        guard ran, let session = sessions[id] else { return }
+        startIfIdle(session)
     }
 
     // Takes the module off its list, stops it, closes its panels and forgets everything Bifrost

@@ -15,6 +15,10 @@ import Observation
 // A service checks the module's grant again from the in-memory record in the same main-actor
 // turn as its side effect, so a permission switched off while a call waited lets nothing
 // through.
+//
+// When slack-read goes off, or Slack disconnects, and the storage service finds the module has
+// stored something, the core asks the user in Heimdall's panel whether to clear it. Only the
+// user's Clear data clears it, and a module can neither put the offer up nor answer it.
 @MainActor
 @Observable
 package final class HeimdallCore {
@@ -66,6 +70,15 @@ package final class HeimdallCore {
     // Each module's channel picker while it's on the desk, so a second Choose channels… while it
     // shows hands back the same one rather than queueing another.
     @ObservationIgnored private var choosing: [String: Task<Void, Never>] = [:]
+    // Each module's offer to clear its data, from the moment it goes on the desk until the user's
+    // Keep or the end of the clear, so a module only ever has one.
+    @ObservationIgnored private var clearing: [String: Task<Void, Never>] = [:]
+    // Runs as the user's Clear data starts, which the hub sets: it ends the module's run if one's
+    // going, so the module can't write back what it holds in memory, and says whether one was.
+    @ObservationIgnored package var onClearing: @MainActor (String) -> Bool = { _ in false }
+    // Runs once the module's data has gone, with whether its run was ended for it, which the hub
+    // sets to start it again, as Reload does.
+    @ObservationIgnored package var onCleared: @MainActor (String, Bool) -> Void = { _, _ in }
     // Runs when what a module can read in Slack changes, with the module and every channel it
     // gained or lost: a Save in the picker, and slack-read turned off or back on. The hub sends
     // the module an update with them that says the user changed them, so it draws the channels
@@ -246,6 +259,7 @@ package final class HeimdallCore {
         self.opening = opening
         me.core = self
         slackService.onLost = { me.core?.tellRevoked($0, modules: $1) }
+        storage.offer = { me.core?.offerClear($0, after: $1) }
         Task { [weak self] in
             let store = await opening.value
             self?.opened(store)
@@ -657,6 +671,45 @@ package final class HeimdallCore {
 
     func serviceStatus() -> [ServiceSummary] { links.serviceStatus() }
 
+    // MARK: Clearing a module's data
+
+    // The storage service found the module has stored something after it lost the permission, so
+    // the offer to clear it goes on the desk, in this turn, with the module's name and where it
+    // came from. It only goes for a module that's listed and not being forgotten, with no offer
+    // already, while the reason still holds: the switch is still off, or Slack still isn't
+    // connected. Turning slack-read back on takes it off again, and a reconnect leaves it, as the
+    // data's still there. Only the user's Clear data clears anything.
+    func offerClear(_ id: String, after permission: ModulePermission) {
+        guard clearing[id] == nil, !stopped, forgetting[id] == nil, let module = listed(id),
+            !granted(permission, to: module) || !isSlackConnected
+        else { return }
+        let ask = ClearDataAsk(
+            module: id, moduleName: module.manifest.name, source: module.source,
+            permission: permission)
+        let offering = Task.immediate { [self] in
+            if await desk.offerClear(ask) { await clearData(of: id) }
+            clearing[id] = nil
+        }
+        clearing[id] = offering
+    }
+
+    // Waits until every offer to clear data has been answered and its clear, if any, has ended.
+    func waitForClears() async {
+        while let offering = clearing.values.first { await offering.value }
+    }
+
+    // The user's Clear data. A running module ends first, so it can't write back what it still
+    // holds in memory, then its storage is cleared, the Event log says so, and a module that was
+    // running starts again. Nothing happens for a module that's been removed or is being
+    // forgotten meanwhile, or once Bifrost is quitting.
+    private func clearData(of id: String) async {
+        guard !stopped, forgetting[id] == nil, listed(id) != nil else { return }
+        let ran = onClearing(id)
+        await storageService.clear(module: id)
+        log("\(id): stored data cleared.")
+        onCleared(id, ran)
+    }
+
     // MARK: Private
 
     // The approval for the module's manifest, with the terms of its jobs when it asks for them,
@@ -801,7 +854,9 @@ package final class HeimdallCore {
     // The Allow of llm-jobs allows the job terms the approval showed too, and the Allow of
     // open-links the hosts it showed, so hosts from before the switch went off never come back.
     // slack-read back on reads the channels it kept, and the module hears so, or with none
-    // chosen the picker comes up, as the approval said it would.
+    // chosen the picker comes up, as the approval said it would. It also takes the offer to clear
+    // the module's data off the desk, and calls off a check for one, as the user wants the module
+    // reading again.
     private func turnOn(_ permission: ModulePermission, module id: String) async {
         let store = await openedStore()
         guard let module = listed(id) ?? modules[id], canAsk(module.origin), !stopped else {
@@ -824,6 +879,8 @@ package final class HeimdallCore {
         }
         if permission == .jobsAuto { jobsService.refresh(id) }
         if permission == .slackRead {
+            desk.drop(module: id, only: .clearData)
+            storageService.dropOffer(module: id)
             let chosen = store.record(id).channels
             if chosen.isEmpty { startPicking(now) } else { tell(id, chosen) }
         }

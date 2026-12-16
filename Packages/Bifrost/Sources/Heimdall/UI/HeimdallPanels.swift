@@ -73,14 +73,15 @@ package struct ChannelPickerLinks {
 }
 
 // The body of Heimdall's own panel, which shows the one approval, channel picker, Discuss
-// request, link confirm or refused link's notice the desk holds, or says nothing's waiting. Every
-// click hands back the id of the item it was drawn for, so a click that lands after its item has
-// gone does nothing, even when the next item looks the same. An answer that comes too soon after
-// its approval, picker or link confirm first showed is ignored too, so the second click of a
-// double-click on Allow can't answer the approval, save the picker or open the link that comes
-// up under it. Closing the panel releases the body, which tells the desk, and the desk answers
-// No to its approvals, cancels its pickers, link confirms and a Discuss request, but a start
-// that's already under way goes on.
+// request, link confirm, refused link's notice or offer to clear a module's data the desk holds,
+// or says nothing's waiting. Every click hands back the id of the item it was drawn for, so a
+// click that lands after its item has gone does nothing, even when the next item looks the same.
+// An answer that comes too soon after its approval, picker, link confirm or clear offer first
+// showed is ignored too, so the second click of a double-click on Allow can't answer the
+// approval, save the picker, open the link or clear the data that comes up under it. Closing the
+// panel releases the body, which tells the desk, and the desk answers No to its approvals,
+// cancels its pickers, link confirms and a Discuss request and keeps the data its clear offers
+// were about, but a start that's already under way goes on.
 @MainActor
 @Observable
 package final class HeimdallPanels: PanelBodiesPart {
@@ -169,6 +170,16 @@ package final class HeimdallPanels: PanelBodiesPart {
     package func answerLink(_ open: Bool, item: DeskItem.ID) {
         guard hasSettled(item) else { return }
         desk.answerLink(open, item: item)
+    }
+
+    // MARK: Clear offers
+
+    // Clear data with true or Keep with false in an offer to clear a module's data, once it has
+    // shown for settle, so the second click of a double-click can't clear the data of a module
+    // whose offer comes up under it.
+    package func answerClear(_ clear: Bool, item: DeskItem.ID) {
+        guard hasSettled(item) else { return }
+        desk.answerClear(clear, item: item)
     }
 
     // MARK: Channel pickers
