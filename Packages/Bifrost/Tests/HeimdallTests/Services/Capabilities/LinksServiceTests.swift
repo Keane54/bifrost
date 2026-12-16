@@ -120,13 +120,16 @@ struct LinksServiceTests {
                 "https://example.com/a",
                 "\(SlackFixtures.teamURL)archives/\(SlackFixtures.channel)/p\(stamp)",
             ])
+        // Sorted rather than a set, so a line written twice fails.
         #expect(
-            Set(rig.lines) == [
-                "demo: opened a link to example.com.",
-                "demo: opened a Slack message in \(SlackFixtures.channel).",
-                "demo: asked to open a link to other.example.",
-                "demo: a link to example.com wasn't opened, as it held what looks like a secret.",
-            ])
+            rig.lines.sorted()
+                == [
+                    "demo: opened a link to example.com.",
+                    "demo: opened a Slack message in \(SlackFixtures.channel).",
+                    "demo: asked to open a link to other.example.",
+                    "demo: a link to example.com wasn't opened, as it held what looks like a "
+                        + "secret.",
+                ].sorted())
     }
 
     // The user's Open link in a confirm that went up while the module held open-links opens
