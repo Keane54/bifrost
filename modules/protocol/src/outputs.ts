@@ -1,0 +1,63 @@
+// Every file the generator writes, by its path from the repo's root. Nothing is written for a
+// capability core.json doesn't list, so with no specs listed nothing is written at all. Each file
+// is checked as it's made: an output line over 100 columns, or one holding anything outside ASCII,
+// fails generation naming the file and the line, rather than landing for check_rules to find.
+import { swiftCapabilities, swiftCapability, swiftExamples, swiftFacades } from './emit-swift.ts'
+import { tsClient, tsTesting } from './emit-ts.ts'
+import { lineMost } from './layout.ts'
+import { models } from './model.ts'
+import type { Specs } from './spec.ts'
+
+// A folder the generator owns files in, and how to tell its files from hand-written ones beside
+// them.
+interface GeneratedFolder {
+  folder: string
+  isGenerated: (name: string) => boolean
+}
+
+export const generatedFolders: readonly GeneratedFolder[] = [
+  {
+    folder: 'Packages/Bifrost/Sources/Heimdall/Model/Capabilities',
+    isGenerated: name => name.endsWith('.generated.swift'),
+  },
+  {
+    folder: 'Packages/Bifrost/Tests/HeimdallTests/Model',
+    isGenerated: name => name.endsWith('.generated.swift'),
+  },
+  { folder: 'modules/framework/src/client/generated', isGenerated: name => name.endsWith('.ts') },
+  { folder: 'modules/framework/src/testing/generated', isGenerated: name => name.endsWith('.ts') },
+]
+
+export class OutputError extends Error {}
+
+export function outputs(specs: Specs): Map<string, string> {
+  const files = new Map<string, string>()
+  if (specs.specs.length === 0) return files
+  const [model, tests, client, testing] = generatedFolders.map(each => each.folder)
+  for (const capability of models(specs)) {
+    const name = capability.spec.capability
+    files.set(`${model}/${capability.pascal}.generated.swift`, swiftCapability(capability))
+    files.set(`${client}/${name}.ts`, tsClient(capability))
+    files.set(`${testing}/${name}.ts`, tsTesting(capability))
+  }
+  files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs))
+  files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
+  files.set(`${tests}/CapabilityFacades.generated.swift`, swiftFacades(specs))
+  for (const [path, text] of files) checkOutput(path, text)
+  return files
+}
+
+// Throws when a line of the file is over 100 columns or holds anything outside ASCII.
+export function checkOutput(path: string, text: string): void {
+  text.split('\n').forEach((line, place) => {
+    if (line.length > lineMost) {
+      throw new OutputError(`${path}:${place + 1}: the line is ${line.length} columns, over ` +
+        `the ${lineMost} a line can have`)
+    }
+    const outside = /[^\x00-\x7f]/.exec(line)
+    if (outside !== null) {
+      throw new OutputError(`${path}:${place + 1}: the line holds a character outside ASCII, ` +
+        'which needs to be an escape')
+    }
+  })
+}

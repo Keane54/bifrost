@@ -1,5 +1,5 @@
 {
-  "capabilities": ["storage", "notes", "slack"],
+  "capabilities": ["storage", "notes", "slack", "board"],
   "refusalOrder": [
     "module-off",
     "not-allowed",

@@ -328,6 +328,11 @@ run_step forbidden python3 -I scripts/check_forbidden.py Packages App
 # Node 24 or later runs the mod's TypeScript as it is, so the test of the Live details mod needs no
 # build and no packages.
 run_step live-mod node --test scripts/test-live-mod.ts
+# The capability specs in modules/protocol against what's generated from them: it fails when a
+# generated Swift or TypeScript file, or wire.lock.json, isn't what the specs make, and when a spec
+# change would break a module that's already installed. It writes nothing, and Node runs the
+# generator as it is, so it needs nothing installed.
+run_step capabilities node modules/protocol/generate.ts --check
 # The module workspace's build, type check and tests: the framework, the scaffold, the host check's
 # test module and the workspace's own tests of the Release and host check workflows.
 run_step modules-install modules_install

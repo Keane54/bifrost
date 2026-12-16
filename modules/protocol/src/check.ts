@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { parseClient } from './model.ts'
 import { parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
 import { primitives } from './spec.ts'
@@ -642,6 +643,7 @@ function checkSpec(
 
   const calls = check.entries(['calls'], spec.calls, 'call', names.call)
   const sampleKeys = new Set<string>()
+  const clientNames = new Map<string, string>()
   for (const [callName, raw] of calls) {
     const path = ['calls', callName]
     define(check, 'call', 'call', callName, path)
@@ -650,6 +652,14 @@ function checkSpec(
     }
     const key = checkCall(scope, path, callName, raw)
     if (key !== undefined) sampleKeys.add(key)
+    // Each call's client name is its function and its Swift case, so no two can share one.
+    const client = isObject(raw) && typeof raw.client === 'string' ? parseClient(raw.client) : ''
+    if (typeof client === 'string') continue
+    const other = clientNames.get(client.name)
+    if (other !== undefined) {
+      check.fail([...path, 'client'], `"${client.name}" is already the client name of "${other}"`)
+    }
+    clientNames.set(client.name, callName)
   }
 
   const sampleNames = new Set<string>()
@@ -712,6 +722,16 @@ function checkValues(scope: Scope, spec: Obj): void {
           report(['samples', sample, key], shape, value, 'read')
         }
       }
+    }
+  }
+  // A default is read as if the module had sent it, so it has to pass its arg's form. An int's can
+  // name a value limit.
+  for (const [name, call] of Object.entries(calls)) {
+    for (const [arg, form] of Object.entries(call.args as Record<string, unknown>)) {
+      if (!isObject(form) || !has(form, 'default')) continue
+      const given = form.default
+      const value = typeof given === 'string' && has(form, 'int') ? forms.values.get(given) : given
+      report(['calls', name, 'args', arg, 'default'], form as unknown as ValueForm, value, 'read')
     }
   }
   for (const [place, example] of ((spec.examples ?? []) as Obj[]).entries()) {
@@ -834,6 +854,9 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
   const call = check.object(path, raw, 'a call', callKeys, ['client', 'args', 'answer', 'doc'])
   if (call === undefined) return undefined
   if (has(call, 'client')) check.string([...path, 'client'], call.client)
+  if (typeof call.client === 'string' && call.client !== '' && isObject(call.args)) {
+    checkClient(check, [...path, 'client'], call.client, call.args)
+  }
   for (const [arg, form] of check.entries([...path, 'args'], call.args, 'arg', names.lower)) {
     checkForm(scope, [...path, 'args', arg], form, 'arg')
   }
@@ -878,6 +901,39 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
   return undefined
 }
 
+// A call's client signature, name(arg, arg, { arg, arg }), names every arg once. An arg that's
+// needed can't come after one that can be left out, as a TypeScript parameter can't, and the
+// { } group goes last.
+function checkClient(check: FileCheck, path: Path, client: string, args: Obj): void {
+  const signature = parseClient(client)
+  if (typeof signature === 'string') {
+    check.fail(path, signature)
+    return
+  }
+  const named = [...signature.positional, ...(signature.options ?? [])]
+  const seen = new Set<string>()
+  for (const name of named) {
+    if (seen.has(name)) check.fail(path, `names "${name}" twice`)
+    else if (!has(args, name)) check.fail(path, `"${name}" isn't an arg of the call`)
+    seen.add(name)
+  }
+  for (const arg of Object.keys(args)) {
+    if (!seen.has(arg)) check.fail(path, `leaves out the arg "${arg}"`)
+  }
+  const canBeLeftOut = (name: string) => {
+    const arg = args[name]
+    return isObject(arg) && (has(arg, 'default') || arg.optional === true)
+  }
+  let optional: string | undefined
+  for (const name of signature.positional) {
+    if (optional !== undefined && has(args, name) && !canBeLeftOut(name)) {
+      check.fail(path, `"${name}" is needed, so it can't come after "${optional}", which can be ` +
+        'left out')
+    }
+    if (canBeLeftOut(name)) optional ??= name
+  }
+}
+
 // Checks a form and says what it turned out to be.
 function checkForm(scope: Scope, path: Path, value: unknown, place: Place): Resolved {
   const { check } = scope
@@ -895,6 +951,10 @@ function checkForm(scope: Scope, path: Path, value: unknown, place: Place): Reso
     return undefined
   }
   const form = present[0]
+  if (form === 'oneOf' && place !== 'answer') {
+    check.fail(path, 'a oneOf can only be a call\'s whole answer')
+    return undefined
+  }
   const keys = [form, ...formOptions[form], ...placeOptions[place]]
   check.object(path, value, `${form === 'int' ? 'an' : 'a'} ${form} form`, keys)
   const resolved = formOf(scope, path, form, value)
@@ -1037,6 +1097,9 @@ function argOptions(scope: Scope, path: Path, value: Obj, form: Resolved): void 
   const list = isObject(value.nullable) ? value.nullable : value
   if (has(list, 'list') && !has(list, 'most')) check.fail(path, 'a list an arg takes needs "most"')
   check.boolean([...path, 'optional'], value.optional)
+  if (value.optional === true && form?.kind === 'nullable') {
+    check.fail(path, 'an arg can\'t be optional and nullable at once, so give it "default": null')
+  }
   if (has(value, 'default')) {
     if (has(value, 'optional')) check.fail(path, 'an arg with a default is already optional')
     const problem = noRepeats(check, [...path, 'default'], value.default)

@@ -170,11 +170,12 @@ export interface Sample {
   at?: 'storage'
 }
 
-// client is the call's TypeScript signature. permission is the one the call needs, or null for a
-// call that needs none, which every call in a spec with no permissions has to say. Only in a spec
-// with exactly one permission can a call leave it out, and it then needs that one.
-// filterAnswer: false skips the secret filter, which only storage.get may do, and fit names the
-// hand-written function that cuts a big answer to fit.
+// client is the call's TypeScript signature, name(arg, arg, { arg, arg }), which names every arg
+// once with any { } group last. permission is the one the call needs, or null for a call that
+// needs none, which every call in a spec with no permissions has to say. Only in a spec with
+// exactly one permission can a call leave it out, and it then needs that one. filterAnswer: false
+// skips the secret filter, which only storage.get may do, and fit names the hand-written function
+// that cuts a big answer to fit.
 export interface Call {
   client: string
   args: Record<string, Arg>

@@ -1,0 +1,77 @@
+// What node modules/protocol/generate.ts does, as a function a test can point at a folder of its
+// own. The lock goes first: a change that breaks it writes nothing at all, with --check or
+// without, so a red check can't be turned green by running the generator. Otherwise the plain run
+// writes every output that's stale, and the lock, and removes any file in a generated folder the
+// outputs no longer list, while --check writes nothing and lists each file that's stale.
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+
+import { loadSpecs } from './check.ts'
+import { checkLock, lockText, nextLock, readLock } from './lock.ts'
+import { checkOutput, generatedFolders, outputs } from './outputs.ts'
+
+export interface RunResult {
+  // How many specs core.json lists.
+  specs: number
+  // Each way the specs break the lock. When there's any, nothing was written.
+  breaches: string[]
+  // The outputs that aren't on disk as the specs make them, and the generated files nothing
+  // makes any more, by path from the repo's root.
+  stale: string[]
+  // What the plain run wrote and removed.
+  written: string[]
+  removed: string[]
+}
+
+// Runs the generator for the protocol folder, whose outputs land under repo. Throws SpecError for
+// a spec that doesn't pass, and OutputError for an output that doesn't fit.
+export function run(protocol: string, repo: string, check: boolean): RunResult {
+  const specs = loadSpecs(protocol)
+  const lockPath = join(protocol, 'wire.lock.json')
+  const lock = existsSync(lockPath)
+    ? readLock(readFileSync(lockPath, 'utf8'))
+    : { capabilities: {} }
+  const result: RunResult = {
+    specs: specs.specs.length,
+    breaches: checkLock(lock, specs),
+    stale: [],
+    written: [],
+    removed: [],
+  }
+  if (result.breaches.length > 0) return result
+
+  const files = outputs(specs)
+  const lockFile = relative(repo, lockPath)
+  const text = lockText(nextLock(specs))
+  checkOutput(lockFile, text)
+  files.set(lockFile, text)
+
+  for (const [path, content] of files) {
+    const full = join(repo, path)
+    if (!existsSync(full) || readFileSync(full, 'utf8') !== content) result.stale.push(path)
+  }
+  const orphans = generatedFolders.flatMap(({ folder, isGenerated }) => {
+    const full = join(repo, folder)
+    if (!existsSync(full)) return []
+    return readdirSync(full)
+      .filter(name => isGenerated(name) && !files.has(`${folder}/${name}`))
+      .map(name => `${folder}/${name}`)
+  })
+  result.stale.push(...orphans)
+  result.stale.sort()
+  if (check) return result
+
+  for (const path of result.stale) {
+    const full = join(repo, path)
+    const content = files.get(path)
+    if (content === undefined) {
+      rmSync(full)
+      result.removed.push(path)
+    } else {
+      mkdirSync(dirname(full), { recursive: true })
+      writeFileSync(full, content)
+      result.written.push(path)
+    }
+  }
+  return result
+}

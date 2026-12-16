@@ -1,0 +1,282 @@
+// A checked spec read into the shape the emitters and the wire lock work from: every form
+// resolved to what it is, each call's permission, client signature and Swift case settled, and
+// names worked out once. It assumes loadSpecs has passed the spec, so it trusts what it reads.
+import type { Arg, Call, Core, Field, Json, Limit, Spec, Specs, ValueForm } from './spec.ts'
+
+// What a form is, with every name it uses resolved.
+export type Form =
+  | { kind: 'json' | 'bool' | 'string' | 'time' | 'null' }
+  | { kind: 'format'; name: string }
+  | { kind: 'enum'; name: string }
+  | { kind: 'type'; name: string }
+  | { kind: 'int'; range: readonly [number, number] | string }
+  | { kind: 'text'; limit: string; min: number; lines: string }
+  | { kind: 'clean'; limit: string; lines: boolean; notBlank: boolean }
+  | { kind: 'kept'; most: number; trim: boolean; lines: boolean; ellipsis: boolean }
+  | { kind: 'list'; item: Form; most?: number | string; unique?: string }
+  | { kind: 'nullable'; inner: Form }
+  | { kind: 'oneOf'; types: string[] }
+  | { kind: 'map'; keys: string[]; value: Form }
+
+export interface ArgModel {
+  name: string
+  form: Form
+  // A default as the spec gives it, where an int's can name a value limit.
+  default?: Json
+  optional: boolean
+  target?: string
+}
+
+// A call's TypeScript signature: name(arg, arg, { arg, arg }).
+export interface ClientSignature {
+  name: string
+  positional: string[]
+  options?: string[]
+}
+
+export interface CallModel {
+  wire: string
+  client: ClientSignature
+  args: ArgModel[]
+  answer: Form
+  permission: string | null
+  bucket?: string
+  filterAnswer: boolean
+  fit?: string
+  sample?: { shape?: Form; custom: boolean; at?: string }
+  doc: string[]
+}
+
+export interface TypeModel {
+  name: string
+  swift: string
+  fields: { name: string; form: Form }[]
+  doc: string[]
+}
+
+export interface CapabilityModel {
+  spec: Spec
+  core: Core
+  // The spec's name in Pascal case for Swift and camel case for TypeScript.
+  pascal: string
+  camel: string
+  calls: CallModel[]
+  types: TypeModel[]
+  // Every limit the spec can name: core.json's and its own.
+  limits: Map<string, Limit>
+  // The spec's own refusals in core.json's order, then any it leaves out in the spec's order.
+  refusals: string[]
+}
+
+export function capabilityModel(spec: Spec, core: Core): CapabilityModel {
+  const limits = new Map<string, Limit>([
+    ...Object.entries(core.limits),
+    ...Object.entries(spec.limits),
+  ])
+  const only = Object.keys(spec.permissions)
+  const calls = Object.entries(spec.calls).map(([wire, call]) => callModel(spec, wire, call, only))
+  const types = Object.entries(spec.types).map(([name, type]) => ({
+    name,
+    swift: type.swift ?? name,
+    fields: Object.entries(type.fields).map(([field, form]) => ({
+      name: field,
+      form: resolve(spec, form),
+    })),
+    doc: type.doc ?? [],
+  }))
+  const own = Object.keys(spec.refusals)
+  const ordered = core.refusalOrder.filter(code => own.includes(code))
+  return {
+    spec,
+    core,
+    pascal: pascal(spec.capability),
+    camel: camel(spec.capability),
+    calls,
+    types,
+    limits,
+    refusals: [...ordered, ...own.filter(code => !ordered.includes(code))],
+  }
+}
+
+export function models(specs: Specs): CapabilityModel[] {
+  return specs.specs.map(spec => capabilityModel(spec, specs.core))
+}
+
+function callModel(spec: Spec, wire: string, call: Call, permissions: string[]): CallModel {
+  const client = parseClient(call.client)
+  if (typeof client === 'string') throw new Error(`${wire}: ${client}`)
+  const sample = call.sample
+  return {
+    wire,
+    client,
+    args: Object.entries(call.args).map(([name, arg]) => argModel(spec, name, arg)),
+    answer: resolve(spec, call.answer),
+    permission: call.permission === undefined ? permissions[0] ?? null : call.permission,
+    bucket: call.bucket,
+    filterAnswer: call.filterAnswer !== false,
+    fit: call.fit,
+    sample: sample === undefined ? undefined : {
+      shape: sample.shape === undefined ? undefined : resolve(spec, sample.shape),
+      custom: sample.custom === true,
+      at: sample.at,
+    },
+    doc: call.doc,
+  }
+}
+
+function argModel(spec: Spec, name: string, arg: Arg): ArgModel {
+  if (typeof arg === 'string') return { name, form: resolve(spec, arg), optional: false }
+  const model: ArgModel = { name, form: resolve(spec, arg), optional: arg.optional === true }
+  if (Object.hasOwn(arg, 'default')) model.default = arg.default
+  if (arg.target !== undefined) model.target = arg.target
+  return model
+}
+
+// An arg that can be left out, with a default or without.
+export const isOptional = (arg: ArgModel) => arg.optional || Object.hasOwn(arg, 'default')
+
+// The form a spec's value form is, with names resolved against the spec.
+export function resolve(spec: Spec, form: ValueForm | Field | Arg): Form {
+  if (typeof form === 'string') return named(spec, form)
+  const object = form as unknown as Record<string, unknown>
+  if ('format' in object) return { kind: 'format', name: object.format as string }
+  if ('type' in object) return named(spec, object.type as string)
+  if ('int' in object) return { kind: 'int', range: object.int as [number, number] | string }
+  if ('text' in object) {
+    return {
+      kind: 'text',
+      limit: object.text as string,
+      min: typeof object.min === 'number' ? object.min : 1,
+      lines: typeof object.lines === 'string' ? object.lines : '',
+    }
+  }
+  if ('clean' in object) {
+    return {
+      kind: 'clean',
+      limit: object.clean as string,
+      lines: object.lines === true,
+      notBlank: object.notBlank === true,
+    }
+  }
+  if ('kept' in object) {
+    return {
+      kind: 'kept',
+      most: object.kept as number,
+      trim: object.trim === true,
+      lines: object.lines === true,
+      ellipsis: object.ellipsis === true,
+    }
+  }
+  if ('list' in object) {
+    const list: Form = { kind: 'list', item: resolve(spec, object.list as ValueForm) }
+    if (object.most !== undefined) list.most = object.most as number | string
+    if (object.unique !== undefined) list.unique = object.unique as string
+    return list
+  }
+  if ('nullable' in object) {
+    return { kind: 'nullable', inner: resolve(spec, object.nullable as ValueForm) }
+  }
+  if ('oneOf' in object) return { kind: 'oneOf', types: object.oneOf as string[] }
+  const map = object.map as { key: string; value: ValueForm }
+  return { kind: 'map', keys: map.key.split('/'), value: resolve(spec, map.value) }
+}
+
+function named(spec: Spec, name: string): Form {
+  switch (name) {
+    case 'json':
+    case 'bool':
+    case 'string':
+    case 'time':
+    case 'null':
+      return { kind: name }
+  }
+  if (Object.hasOwn(spec.formats, name)) return { kind: 'format', name }
+  if (Object.hasOwn(spec.enums, name)) return { kind: 'enum', name }
+  return { kind: 'type', name }
+}
+
+// Reads a call's client signature, name(arg, arg, { arg, arg }), or says what's wrong with it.
+// Spaces can go anywhere between the parts.
+export function parseClient(client: string): ClientSignature | string {
+  const whole = /^\s*([a-z][A-Za-z0-9]*)\s*\(([^()]*)\)\s*$/.exec(client)
+  if (whole === null) return 'needs to be a name and its args, such as history(channel, { limit })'
+  const [, name, inside] = whole
+  const signature: ClientSignature = { name, positional: [] }
+  const group = /^(.*?)\{([^{}]*)\}\s*$/.exec(inside)
+  const plain = group === null ? inside : group[1].replace(/,\s*$/, '')
+  const names = (text: string) => text.split(',').map(part => part.trim())
+  const ident = /^[a-z][A-Za-z0-9]*$/
+  if (plain.trim() !== '') {
+    signature.positional = names(plain)
+    if (!signature.positional.every(part => ident.test(part))) {
+      return 'its args need to be names with commas between, and any { } group last'
+    }
+  }
+  if (group !== null) {
+    if (group[1].trim() !== '' && !/,\s*$/.test(group[1])) {
+      return 'its { } group needs a comma before it'
+    }
+    signature.options = names(group[2])
+    if (!signature.options.every(part => ident.test(part))) {
+      return 'its { } group needs to hold names with commas between'
+    }
+  }
+  return signature
+}
+
+// Every arg of a call in the order its client signature takes them.
+export const clientOrder = (call: CallModel) =>
+  [...call.client.positional, ...(call.client.options ?? [])].map(
+    name => call.args.find(arg => arg.name === name) as ArgModel,
+  )
+
+export function pascal(name: string): string {
+  return name.split(/[-.]/).map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('')
+}
+
+export function camel(name: string): string {
+  const whole = pascal(name)
+  return whole.charAt(0).toLowerCase() + whole.slice(1)
+}
+
+// The types a form uses, directly or through a list, nullable, map or oneOf.
+export function typesIn(form: Form): string[] {
+  switch (form.kind) {
+    case 'type':
+      return [form.name]
+    case 'oneOf':
+      return form.types
+    case 'list':
+      return typesIn(form.item)
+    case 'nullable':
+      return typesIn(form.inner)
+    case 'map':
+      return typesIn(form.value)
+    default:
+      return []
+  }
+}
+
+// The limits a form names.
+export function limitsIn(form: Form): string[] {
+  switch (form.kind) {
+    case 'int':
+      return typeof form.range === 'string' ? [form.range] : []
+    case 'text':
+    case 'clean':
+      return [form.limit]
+    case 'list':
+      return [...(typeof form.most === 'string' ? [form.most] : []), ...limitsIn(form.item)]
+    case 'nullable':
+      return limitsIn(form.inner)
+    case 'map':
+      return limitsIn(form.value)
+    default:
+      return []
+  }
+}
+
+// The name of a call's answer when it's a oneOf, which has no name in the spec: its case in Pascal
+// case with Answer after it, as llm.job's JobAnswer.
+export const oneOfName = (call: CallModel) =>
+  `${call.client.name.charAt(0).toUpperCase()}${call.client.name.slice(1)}Answer`

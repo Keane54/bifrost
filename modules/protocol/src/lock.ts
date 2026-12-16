@@ -1,0 +1,439 @@
+// The wire lock, which keeps the promise that a spec edit can't break a module that's already
+// installed. wire.lock.json holds, for each capability, its version, a SHA-256 of everything about
+// it a module could notice, and the surface a change is compared on: its calls with their
+// permissions, args and answers, its types' fields, its enums, formats, refusal codes and
+// permissions, and the limits its args are bounded by.
+//
+// A change that narrows what a module can rely on is refused at any version: a call, arg, answer
+// field, type, format, enum value, permission or refusal code that goes, an arg that's needed now
+// or takes less than it did, a changed pattern or default, or an answer or field of another shape.
+// Anything else that changes the fingerprint, such as a new call, an optional arg, a field or a
+// refusal's message, needs the version to go up by exactly one. Docs and examples change nothing.
+import { createHash } from 'node:crypto'
+
+import { capabilityModel, isOptional, limitsIn, typesIn } from './model.ts'
+import type { ArgModel, CapabilityModel, Form } from './model.ts'
+import type { Core, Json, Limit, Spec, Specs } from './spec.ts'
+
+export const generatedBy = 'node modules/protocol/generate.ts'
+
+export interface Lock {
+  generatedBy?: string
+  capabilities: Record<string, LockEntry>
+}
+
+export interface LockEntry {
+  version: number
+  sha256: string
+  surface: Surface
+}
+
+interface ArgSurface {
+  form: Json
+  required: boolean
+  default?: Json
+  target?: string
+}
+
+interface CallSurface {
+  permission: string | null
+  args: Record<string, ArgSurface>
+  answer: Json
+}
+
+export interface Surface {
+  calls: Record<string, CallSurface>
+  types: Record<string, Record<string, Json>>
+  enums: Record<string, string[]>
+  formats: Record<string, string>
+  refusals: string[]
+  permissions: string[]
+  // Each limit an arg, a default or a format's count names: a number, or a range's ends.
+  limits: Record<string, number | [number, number]>
+}
+
+const emptyCore: Core = {
+  capabilities: [],
+  refusalOrder: [],
+  refusals: {},
+  hostRefusals: [],
+  limits: {},
+  buckets: {},
+}
+
+// A form as the surface keeps it, with the names of its limits as they are.
+function formJson(form: Form): Json {
+  switch (form.kind) {
+    case 'json':
+    case 'bool':
+    case 'string':
+    case 'time':
+    case 'null':
+      return form.kind
+    case 'format':
+      return { format: form.name }
+    case 'enum':
+      return { enum: form.name }
+    case 'type':
+      return { type: form.name }
+    case 'int':
+      return { int: typeof form.range === 'string' ? form.range : [...form.range] }
+    case 'text':
+      return { text: form.limit, min: form.min, lines: form.lines }
+    case 'clean':
+      return { clean: form.limit, lines: form.lines, notBlank: form.notBlank }
+    case 'kept':
+      return { kept: form.most, trim: form.trim, lines: form.lines, ellipsis: form.ellipsis }
+    case 'list':
+      return { list: formJson(form.item), most: form.most ?? null, unique: form.unique ?? null }
+    case 'nullable':
+      return { nullable: formJson(form.inner) }
+    case 'oneOf':
+      return { oneOf: form.types }
+    case 'map':
+      return { map: { keys: form.keys, value: formJson(form.value) } }
+  }
+}
+
+function argJson(arg: ArgModel): ArgSurface {
+  const surface: ArgSurface = { form: formJson(arg.form), required: !isOptional(arg) }
+  if (Object.hasOwn(arg, 'default')) surface.default = arg.default as Json
+  if (arg.target !== undefined) surface.target = arg.target
+  return surface
+}
+
+const limitJson = (limit: Limit): number | [number, number] =>
+  'range' in limit ? [...limit.range] : 'value' in limit ? limit.value : limit.seconds
+
+// The surface a change is compared on.
+export function surface(spec: Spec, core: Core = emptyCore): Surface {
+  const model = capabilityModel(spec, core)
+  const limits: Record<string, number | [number, number]> = {}
+  const name = (limit: string) => {
+    const found = model.limits.get(limit)
+    if (found !== undefined) limits[limit] = limitJson(found)
+  }
+  const calls: Record<string, CallSurface> = {}
+  for (const call of model.calls) {
+    const args: Record<string, ArgSurface> = {}
+    for (const arg of call.args) {
+      args[arg.name] = argJson(arg)
+      limitsIn(arg.form).forEach(name)
+      if (typeof arg.default === 'string' && arg.form.kind === 'int') name(arg.default)
+    }
+    calls[call.wire] = { permission: call.permission, args, answer: formJson(call.answer) }
+  }
+  for (const pattern of Object.values(spec.formats)) {
+    for (const [, limit] of pattern.matchAll(/\{([a-z][A-Za-z0-9]*)\}/g)) name(limit)
+  }
+  return {
+    calls,
+    types: Object.fromEntries(model.types.map(type => [
+      type.name,
+      Object.fromEntries(type.fields.map(field => [field.name, formJson(field.form)])),
+    ])),
+    enums: { ...spec.enums },
+    formats: { ...spec.formats },
+    refusals: model.refusals,
+    permissions: Object.keys(spec.permissions),
+    limits,
+  }
+}
+
+// Everything about a spec a module could notice, which the fingerprint is taken over: the
+// surface, every limit and bucket, each refusal's message, each permission's tier and target,
+// and each call's bucket, secret filter, fit and sample. Docs, examples and since aren't in it.
+function wireParts(spec: Spec, core: Core): Json {
+  const model = capabilityModel(spec, core)
+  return {
+    surface: surface(spec, core) as unknown as Json,
+    limits: Object.fromEntries(Object.entries(spec.limits).map(([name, limit]) =>
+      [name, limitJson(limit)])),
+    buckets: spec.buckets as unknown as Json,
+    refusals: Object.fromEntries(Object.entries(spec.refusals).map(([code, refusal]) =>
+      [code, refusal.message])),
+    permissions: Object.fromEntries(Object.entries(spec.permissions).map(([id, permission]) =>
+      [id, { tier: permission.tier, target: (permission.target ?? null) as Json }])),
+    calls: Object.fromEntries(model.calls.map(call => [call.wire, {
+      bucket: call.bucket ?? null,
+      filterAnswer: call.filterAnswer,
+      fit: call.fit ?? null,
+      sample: call.sample === undefined
+        ? null
+        : {
+          shape: call.sample.shape === undefined ? null : formJson(call.sample.shape),
+          custom: call.sample.custom,
+          at: call.sample.at ?? null,
+        },
+    }])),
+  }
+}
+
+// JSON with every object's keys sorted, so the same parts always give the same text.
+function canonical(value: Json): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (value !== null && typeof value === 'object') {
+    const keys = Object.keys(value).sort()
+    return `{${keys.map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+// The SHA-256 of the spec's wire-facing parts.
+export function fingerprint(spec: Spec, core: Core = emptyCore): string {
+  return createHash('sha256').update(canonical(wireParts(spec, core))).digest('hex')
+}
+
+// Each way the specs break the lock, as a line naming the capability.
+export function checkLock(lock: Lock, specs: Specs): string[] {
+  const breaches: string[] = []
+  const listed = new Set(specs.specs.map(spec => spec.capability))
+  for (const name of Object.keys(lock.capabilities)) {
+    if (!listed.has(name)) {
+      breaches.push(`${name}: core.json doesn't list it any more, so every call it had is gone`)
+    }
+  }
+  for (const spec of specs.specs) {
+    const entry = lock.capabilities[spec.capability]
+    const name = spec.capability
+    if (entry === undefined) {
+      if (spec.version !== 1) {
+        breaches.push(`${name}: a new spec starts at version 1, not ${spec.version}`)
+      }
+      continue
+    }
+    const now = surface(spec, specs.core)
+    for (const line of narrowing(entry.surface, now, capabilityModel(spec, specs.core))) {
+      breaches.push(`${name}: ${line}`)
+    }
+    const changed = fingerprint(spec, specs.core) !== entry.sha256
+    if (changed && spec.version === entry.version) {
+      breaches.push(`${name}: its wire changed, so its version needs to go from ${entry.version} ` +
+        `to ${entry.version + 1}`)
+    } else if (changed && spec.version !== entry.version + 1) {
+      breaches.push(`${name}: its version went from ${entry.version} to ${spec.version}, where ` +
+        'it can only go up by one')
+    } else if (!changed && spec.version !== entry.version) {
+      breaches.push(`${name}: its version went from ${entry.version} to ${spec.version}, but ` +
+        'its wire didn\'t change')
+    }
+  }
+  return breaches
+}
+
+// The lock with every spec in it as it is now, which only makes sense once checkLock finds nothing
+// wrong with the lock it replaces.
+export function nextLock(specs: Specs): Lock {
+  const capabilities: Record<string, LockEntry> = {}
+  for (const spec of specs.specs) {
+    capabilities[spec.capability] = {
+      version: spec.version,
+      sha256: fingerprint(spec, specs.core),
+      surface: surface(spec, specs.core),
+    }
+  }
+  return { generatedBy, capabilities }
+}
+
+export function lockText(lock: Lock): string {
+  return `${JSON.stringify({ generatedBy, capabilities: lock.capabilities }, null, 2)}\n`
+}
+
+export function readLock(text: string): Lock {
+  const value = JSON.parse(text) as Partial<Lock>
+  return { generatedBy: value.generatedBy, capabilities: value.capabilities ?? {} }
+}
+
+// What the new surface takes away from the old.
+function narrowing(old: Surface, now: Surface, model: CapabilityModel): string[] {
+  const lines: string[] = []
+  const gone = <T>(from: Record<string, T> | string[], to: Record<string, T> | string[]) =>
+    (Array.isArray(from) ? from : Object.keys(from)).filter(key =>
+      !(Array.isArray(to) ? to.includes(key) : Object.hasOwn(to, key)))
+
+  for (const call of gone(old.calls, now.calls)) lines.push(`the call ${call} is gone`)
+  for (const type of gone(old.types, now.types)) lines.push(`the type ${type} is gone`)
+  for (const format of gone(old.formats, now.formats)) lines.push(`the format ${format} is gone`)
+  for (const code of gone(old.refusals, now.refusals)) lines.push(`the refusal ${code} is gone`)
+  for (const id of gone(old.permissions, now.permissions)) {
+    lines.push(`the permission ${id} is gone`)
+  }
+  for (const [name, values] of Object.entries(old.enums)) {
+    const kept = now.enums[name]
+    if (kept === undefined) lines.push(`the enum ${name} is gone`)
+    else for (const value of values.filter(each => !kept.includes(each))) {
+      lines.push(`the enum ${name} lost the value ${value}`)
+    }
+  }
+  for (const [format, pattern] of Object.entries(old.formats)) {
+    const kept = now.formats[format]
+    if (kept !== undefined && resolvePattern(kept, now) !== resolvePattern(pattern, old)) {
+      lines.push(`the format ${format}'s pattern changed`)
+    }
+  }
+
+  // A type an arg takes can't gain a field either, as a module that sends one without it would
+  // be refused.
+  const argTypes = new Set(model.calls.flatMap(call =>
+    call.args.flatMap(arg => reachable(typesIn(arg.form), model))))
+  for (const [type, fields] of Object.entries(old.types)) {
+    const kept = now.types[type]
+    if (kept === undefined) continue
+    for (const field of gone(fields, kept)) lines.push(`${type}'s field ${field} is gone`)
+    for (const [field, form] of Object.entries(fields)) {
+      if (Object.hasOwn(kept, field) && canonical(kept[field]) !== canonical(form)) {
+        lines.push(`${type}'s field ${field} has another shape now`)
+      }
+    }
+    if (argTypes.has(type)) {
+      for (const field of gone(kept, fields)) {
+        lines.push(`${type}'s new field ${field} would refuse what modules send without it`)
+      }
+    }
+  }
+
+  for (const [call, before] of Object.entries(old.calls)) {
+    const after = now.calls[call]
+    if (after === undefined) continue
+    if (before.permission !== after.permission) {
+      lines.push(`${call} needs ${after.permission ?? 'no permission'} now, not ` +
+        `${before.permission ?? 'none'}`)
+    }
+    if (canonical(before.answer) !== canonical(after.answer)) {
+      lines.push(`${call}'s answer has another shape now`)
+    }
+    for (const arg of gone(before.args, after.args)) lines.push(`${call}'s arg ${arg} is gone`)
+    for (const [arg, was] of Object.entries(after.args)) {
+      const had = before.args[arg]
+      if (had === undefined) {
+        if (was.required) lines.push(`${call}'s new arg ${arg} is needed, so old calls fail`)
+        continue
+      }
+      lines.push(...argNarrowing(`${call}'s arg ${arg}`, had, was, old, now))
+    }
+  }
+  return lines
+}
+
+function argNarrowing(
+  what: string,
+  before: ArgSurface,
+  after: ArgSurface,
+  old: Surface,
+  now: Surface,
+): string[] {
+  const lines: string[] = []
+  if (after.required && !before.required) {
+    lines.push(`${what} is needed now, where it could be left out`)
+  }
+  // An arg that's needed now has lost its default too, which the line above already says.
+  if (Object.hasOwn(before, 'default') && !after.required &&
+    canonical(resolveDefault(before, old)) !== canonical(resolveDefault(after, now))) {
+    lines.push(`${what} has another default`)
+  }
+  if (after.target !== undefined && after.target !== before.target) {
+    lines.push(`${what} has to be one of ${after.target}'s chosen targets now`)
+  }
+  if (!widens(before.form, old, after.form, now)) lines.push(`${what} takes less than it did`)
+  return lines
+}
+
+const resolveDefault = (arg: ArgSurface, surface: Surface): Json => {
+  const given = arg.default ?? null
+  if (typeof given === 'string' && isObjectJson(arg.form) && Object.hasOwn(arg.form, 'int')) {
+    return surface.limits[given] ?? given
+  }
+  return given
+}
+
+const isObjectJson = (value: Json): value is { [key: string]: Json } =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+// A number limit or literal as a number, or a range limit or literal as its ends.
+function resolved(value: Json, surface: Surface): Json {
+  return typeof value === 'string' ? surface.limits[value] ?? value : value
+}
+
+// A pattern with each count that names a limit spelt as that limit's range.
+function resolvePattern(pattern: string, surface: Surface): string {
+  return pattern.replace(/\{([a-z][A-Za-z0-9]*)\}/g, (whole, limit: string) => {
+    const range = surface.limits[limit]
+    return Array.isArray(range) ? `{${range[0]},${range[1]}}` : whole
+  })
+}
+
+// True when the new form takes everything the old one did, reading limits from each surface.
+function widens(before: Json, old: Surface, after: Json, now: Surface): boolean {
+  if (canonical(before) === canonical(after) &&
+    canonical(limitValues(before, old)) === canonical(limitValues(after, now))) {
+    return true
+  }
+  // Any JSON takes everything, and any string takes every string a narrower form did.
+  if (after === 'json') return true
+  const textual = ['format', 'enum', 'text', 'clean', 'kept']
+  if (after === 'string' && (before === 'string' ||
+    (isObjectJson(before) && textual.some(key => Object.hasOwn(before, key))))) {
+    return true
+  }
+  if (!isObjectJson(before) || !isObjectJson(after)) return false
+  if (Object.hasOwn(after, 'nullable') && !Object.hasOwn(before, 'nullable')) {
+    return widens(before, old, after.nullable, now)
+  }
+  if (Object.hasOwn(before, 'nullable') && Object.hasOwn(after, 'nullable')) {
+    return widens(before.nullable, old, after.nullable, now)
+  }
+  const number = (value: Json, surface: Surface) => resolved(value, surface)
+  if (Object.hasOwn(before, 'int') && Object.hasOwn(after, 'int')) {
+    const was = number(before.int, old)
+    const is = number(after.int, now)
+    return Array.isArray(was) && Array.isArray(is) &&
+      (is[0] as number) <= (was[0] as number) && (is[1] as number) >= (was[1] as number)
+  }
+  if (Object.hasOwn(before, 'text') && Object.hasOwn(after, 'text')) {
+    const was = number(before.text, old)
+    const is = number(after.text, now)
+    const lines = String(before.lines)
+    return typeof was === 'number' && typeof is === 'number' && is >= was &&
+      (after.min as number) <= (before.min as number) &&
+      [...lines].every(char => String(after.lines).includes(char))
+  }
+  if (Object.hasOwn(before, 'clean') && Object.hasOwn(after, 'clean')) {
+    const was = number(before.clean, old)
+    const is = number(after.clean, now)
+    return typeof was === 'number' && typeof is === 'number' && is >= was &&
+      before.lines === after.lines && (before.notBlank === true || after.notBlank !== true)
+  }
+  if (Object.hasOwn(before, 'list') && Object.hasOwn(after, 'list')) {
+    const was = before.most === null ? null : number(before.most, old)
+    const is = after.most === null ? null : number(after.most, now)
+    const most = is === null || (was !== null && (is as number) >= (was as number))
+    const unique = after.unique === null || after.unique === before.unique
+    return most && unique && widens(before.list, old, after.list, now)
+  }
+  return false
+}
+
+// The values of the limits a form names, so two forms that name the same limit still differ
+// when the limit does.
+function limitValues(form: Json, surface: Surface): Json {
+  if (typeof form === 'string') return surface.limits[form] ?? null
+  if (Array.isArray(form)) return form.map(item => limitValues(item, surface))
+  if (isObjectJson(form)) {
+    return Object.fromEntries(Object.entries(form).map(([key, item]) =>
+      [key, limitValues(item, surface)]))
+  }
+  return null
+}
+
+// The types reachable from these, through the fields of each.
+function reachable(names: string[], model: CapabilityModel): string[] {
+  const seen = new Set<string>()
+  const visit = (name: string) => {
+    if (seen.has(name)) return
+    seen.add(name)
+    const type = model.types.find(each => each.name === name)
+    for (const field of type?.fields ?? []) typesIn(field.form).forEach(visit)
+  }
+  names.forEach(visit)
+  return [...seen]
+}

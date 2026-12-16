@@ -1,0 +1,217 @@
+// Tests the emitters against committed golden copies of what they write for the good fixture,
+// whose four specs use every form between them, and the generator's check mode against a repo
+// folder of its own. A golden copy changes only on purpose: run the file with UPDATE_GOLDEN=1 to
+// rewrite them, then read the diff. Node runs this file as it is: node --test 'test/*.test.ts'
+import assert from 'node:assert/strict'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { after, test } from 'node:test'
+
+import { loadSpecs } from '../src/check.ts'
+import { lockText, nextLock } from '../src/lock.ts'
+import { checkOutput, OutputError, outputs } from '../src/outputs.ts'
+import { run } from '../src/run.ts'
+
+const good = join(import.meta.dirname, 'fixtures', 'good')
+const golden = join(import.meta.dirname, 'golden')
+const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-emit-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+
+const files = outputs(loadSpecs(good))
+
+// The golden copy's name for an output: its file name, with the TypeScript ones saying which
+// half of the framework they're for.
+function goldenName(path: string): string {
+  const name = path.split('/').at(-1) ?? path
+  if (path.includes('/client/generated/')) return `client-${name}.golden`
+  if (path.includes('/testing/generated/')) return `testing-${name}.golden`
+  return `${name}.golden`
+}
+
+if (process.env.UPDATE_GOLDEN === '1') {
+  rmSync(golden, { recursive: true, force: true })
+  mkdirSync(golden, { recursive: true })
+  for (const [path, text] of files) writeFileSync(join(golden, goldenName(path)), text)
+}
+
+// Compares each output the filter picks with its golden copy, and says which it compared, so a
+// filter that picks nothing can't pass.
+function matchGolden(pick: (path: string) => boolean): string[] {
+  const picked = [...files.keys()].filter(pick).sort()
+  for (const path of picked) {
+    const want = readFileSync(join(golden, goldenName(path)), 'utf8')
+    assert.equal(files.get(path), want, `${path} differs from its golden copy`)
+  }
+  return picked.map(goldenName)
+}
+
+const swiftSource = (path: string) =>
+  path.startsWith('Packages/Bifrost/Sources/') && path.endsWith('.generated.swift')
+
+test('aFixtureSpecGivesTheCommittedSwift', () => {
+  assert.deepEqual(matchGolden(swiftSource), [
+    'Board.generated.swift.golden',
+    'Capabilities.generated.swift.golden',
+    'Notes.generated.swift.golden',
+    'Slack.generated.swift.golden',
+    'Storage.generated.swift.golden',
+  ])
+})
+
+test('aFixtureSpecGivesTheCommittedTypeScript', () => {
+  const picked = matchGolden(path => path.startsWith('modules/framework/src/'))
+  assert.deepEqual(picked, [
+    'client-board.ts.golden',
+    'client-notes.ts.golden',
+    'client-slack.ts.golden',
+    'client-storage.ts.golden',
+    'testing-board.ts.golden',
+    'testing-notes.ts.golden',
+    'testing-slack.ts.golden',
+    'testing-storage.ts.golden',
+  ])
+})
+
+test('aFixtureSpecGivesTheCommittedExamples', () => {
+  assert.deepEqual(matchGolden(path => path.endsWith('/CapabilityExamples.generated.swift')),
+    ['CapabilityExamples.generated.swift.golden'])
+})
+
+test('aFixtureSpecGivesTheCommittedFacades', () => {
+  assert.deepEqual(matchGolden(path => path.endsWith('/CapabilityFacades.generated.swift')),
+    ['CapabilityFacades.generated.swift.golden'])
+})
+
+test('everyGoldenCopyIsAnOutput', () => {
+  const made = new Set([...files.keys()].map(goldenName))
+  for (const name of readdirSync(golden)) assert.ok(made.has(name), `${name} is left over`)
+})
+
+// The golden Swift with its comments and string literals taken out, so only code is searched.
+function swiftCode(): string[] {
+  return readdirSync(golden).filter(name => name.endsWith('.swift.golden')).map(name =>
+    readFileSync(join(golden, name), 'utf8')
+      .replace(/"(?:\\.|[^"\\])*"/g, '""')
+      .replace(/\/\/.*$/gm, ''))
+}
+
+test('noLineIsOver100Columns', () => {
+  for (const name of readdirSync(golden)) {
+    readFileSync(join(golden, name), 'utf8').split('\n').forEach((line, place) => {
+      assert.ok(line.length <= 100, `${name}:${place + 1} is ${line.length} columns`)
+    })
+  }
+})
+
+test('noForceUnwrapOrAny', () => {
+  const code = swiftCode()
+  assert.equal(code.length, 7)
+  for (const text of code) {
+    // A ! straight after a name, ) or ], other than in !=, is a force unwrap, as are try! and as!.
+    assert.doesNotMatch(text, /[\w)\]]!(?!=)/)
+    assert.doesNotMatch(text, /\bAny\b/)
+  }
+})
+
+test('noOutputHoldsALiteralCharacterOutsideASCII', () => {
+  for (const [path, text] of files) assert.doesNotMatch(text, /[^\x00-\x7f]/, path)
+  // The fixture's look-alike name and hidden key come out as escapes.
+  const examples = files.get('Packages/Bifrost/Tests/HeimdallTests/Model/' +
+    'CapabilityExamples.generated.swift') ?? ''
+  assert.match(examples, /call: "storage\.get\\u\{200B\}"/)
+  assert.match(examples, /\.string\("the\\u\{200B\}me"\)/)
+})
+
+test('aLineOver100ColumnsFailsGenerationNamingTheFileAndLine', () => {
+  assert.throws(() => checkOutput('some/file.ts', `fine\n${'x'.repeat(101)}\n`), (error: unknown) =>
+    error instanceof OutputError &&
+    error.message === 'some/file.ts:2: the line is 101 columns, over the 100 a line can have')
+})
+
+test('onlyStorageGetSkipsTheFilter', () => {
+  const swift = [...files].filter(([path]) => swiftSource(path)).map(([, text]) => text)
+  const skips = swift.flatMap(text => [...text.matchAll(/case (\.[\w, .]+): false/g)])
+  assert.deepEqual(skips.map(match => match[1]), ['.get'])
+  assert.match(files.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
+    'Storage.generated.swift') ?? '', /case \.get: false\n\s+case \.set: true/)
+})
+
+test('aFormatIsMatchedOverBytesNotARegex', () => {
+  const slack = readFileSync(join(golden, 'Slack.generated.swift.golden'), 'utf8')
+  assert.match(slack, /rest\.take\(8\.\.\.12, of: \["A"\.\.\."Z", "0"\.\.\."9"\]\)/)
+  assert.doesNotMatch(swiftCode().join('\n'), /Regex|wholeMatch|#\//)
+})
+
+test('noSpecsListedWritesNothing', () => {
+  const specs = loadSpecs(good)
+  assert.deepEqual([...outputs({ core: { ...specs.core, capabilities: [] }, specs: [] })], [])
+})
+
+// A repo folder of its own with the good fixture as its protocol package. The lock starts with
+// the fixture in it, as notes is at version 2 and a new spec has to start at 1.
+function repo(): { root: string; protocol: string } {
+  const root = mkdtempSync(join(scratch, 'repo-'))
+  const protocol = join(root, 'modules', 'protocol')
+  cpSync(good, protocol, { recursive: true })
+  writeFileSync(join(protocol, 'wire.lock.json'),
+    lockText(nextLock(loadSpecs(good))))
+  return { root, protocol }
+}
+
+// Every file under the folder, by path from it, with its text.
+function snapshot(root: string): Map<string, string> {
+  const found = new Map<string, string>()
+  const walk = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const full = join(folder, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else found.set(relative(root, full), readFileSync(full, 'utf8'))
+    }
+  }
+  walk(root)
+  return found
+}
+
+test('checkWritesNothingAndListsEachStaleFile', () => {
+  const { root, protocol } = repo()
+  const first = run(protocol, root, false)
+  assert.deepEqual(first.breaches, [])
+  assert.equal(first.written.length, files.size)
+  assert.deepEqual(run(protocol, root, true).stale, [])
+
+  const model = 'Packages/Bifrost/Sources/Heimdall/Model/Capabilities'
+  const client = 'modules/framework/src/client/generated'
+  writeFileSync(join(root, model, 'Slack.generated.swift'), 'edited by hand\n')
+  rmSync(join(root, client, 'notes.ts'))
+  writeFileSync(join(root, model, 'Gone.generated.swift'), 'an old spec\n')
+  writeFileSync(join(root, client, 'gone.ts'), 'an old spec\n')
+  // A hand-written file beside the generated ones isn't the generator's to list.
+  writeFileSync(join(root, model, 'CapabilitySeam.swift'), 'by hand\n')
+  const before = snapshot(root)
+
+  const result = run(protocol, root, true)
+  assert.deepEqual(result.stale, [
+    `${model}/Gone.generated.swift`,
+    `${model}/Slack.generated.swift`,
+    `${client}/gone.ts`,
+    `${client}/notes.ts`,
+  ].sort())
+  assert.deepEqual(result.written, [])
+  assert.deepEqual(result.removed, [])
+  assert.deepEqual(snapshot(root), before)
+
+  // The plain run puts it all right, and leaves the hand-written file alone.
+  const fixed = run(protocol, root, false)
+  assert.deepEqual(fixed.removed, [`${model}/Gone.generated.swift`, `${client}/gone.ts`].sort())
+  assert.deepEqual(run(protocol, root, true).stale, [])
+  assert.equal(readFileSync(join(root, model, 'CapabilitySeam.swift'), 'utf8'), 'by hand\n')
+})

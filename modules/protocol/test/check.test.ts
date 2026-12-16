@@ -1,8 +1,8 @@
-// Tests the spec checker. The good fixture (a storage spec as Task 3 describes it, the design's
-// slack.json with the examples it needs, and a notes spec for the forms those two don't use)
-// passes, and each bad case changes one thing in a copy of it, written to a folder of its own, and
-// names every problem that change gives, so a case can't pass on the back of another problem or
-// hide one it causes. Node runs this file as it is:
+// Tests the spec checker. The good fixture passes: a storage spec as Task 3 describes it, the
+// design's slack.json with the examples it needs, a notes spec for the forms those two don't use,
+// and a board spec whose samples are all the file's values. Each bad case changes one thing in a
+// copy of it, written to a folder of its own, and names every problem that change gives, so a case
+// can't pass on the back of another problem or hide one it causes. Node runs this file as it is:
 // node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -259,6 +259,8 @@ const badCases: BadCase[] = [
         message: 'a call needs an example that answers' },
       { file: 'capabilities/slack.json', path: 'calls["storage.set"]',
         message: 'a call needs an example that\'s refused' },
+      { file: 'capabilities/slack.json', path: 'calls["storage.set"].client',
+        message: '"user" is already the client name of "slack.user"' },
     ],
   },
   {
@@ -536,7 +538,7 @@ const badCases: BadCase[] = [
       core(files).capabilities.push('links')
     },
     file: 'core.json',
-    path: 'capabilities[3]',
+    path: 'capabilities[4]',
     message: 'there\'s no capabilities/links.json',
   },
   {
@@ -927,6 +929,95 @@ const badCases: BadCase[] = [
     path: 'examples[2].args.channel',
     message: 'needs to be a string of the format "channel"',
   },
+  // A call's client signature: name(arg, arg, { arg, arg }), naming every arg once (R34).
+  {
+    name: 'a client that isn\'t a name and its args',
+    change: files => {
+      slack(files).calls['slack.channels'].client = 'channels'
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.channels"].client',
+    message: 'needs to be a name and its args, such as history(channel, { limit })',
+  },
+  {
+    name: 'a client that names an arg twice',
+    change: files => {
+      slack(files).calls['slack.thread'].client = 'thread(channel, channel)'
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.thread"].client',
+    message: 'names "channel" twice',
+    more: [{
+      file: 'capabilities/slack.json',
+      path: 'calls["slack.thread"].client',
+      message: 'leaves out the arg "ts"',
+    }],
+  },
+  {
+    name: 'a client that names an arg the call doesn\'t have',
+    change: files => {
+      slack(files).calls['slack.user'].client = 'user(id, team)'
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.user"].client',
+    message: '"team" isn\'t an arg of the call',
+  },
+  {
+    name: 'a needed arg after one that can be left out',
+    change: files => {
+      notes(files).calls['notes.write'].client = 'write(body, title, { cards, parent })'
+    },
+    file: 'capabilities/notes.json',
+    path: 'calls["notes.write"].client',
+    message: '"title" is needed, so it can\'t come after "body", which can be left out',
+  },
+  {
+    name: 'a { } group with no comma before it',
+    change: files => {
+      slack(files).calls['slack.history'].client = 'history(channel { limit })'
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.history"].client',
+    message: 'its { } group needs a comma before it',
+  },
+  {
+    name: 'two calls with one client name',
+    change: files => {
+      slack(files).calls['slack.thread'].client = 'history(channel, ts)'
+    },
+    file: 'capabilities/slack.json',
+    path: 'calls["slack.thread"].client',
+    message: '"history" is already the client name of "slack.history"',
+  },
+
+  // What the emitters rely on.
+  {
+    name: 'an arg that\'s optional and nullable at once',
+    change: files => {
+      notes(files).calls['notes.write'].args.parent = { nullable: 'noteId', optional: true }
+    },
+    file: 'capabilities/notes.json',
+    path: 'calls["notes.write"].args.parent',
+    message: 'an arg can\'t be optional and nullable at once, so give it "default": null',
+  },
+  {
+    name: 'a oneOf anywhere but a call\'s whole answer',
+    change: files => {
+      slack(files).types.SlackPage.fields.pending = { oneOf: ['SlackUser', 'SlackChannel'] }
+    },
+    file: 'capabilities/slack.json',
+    path: 'types.SlackPage.fields.pending',
+    message: 'a oneOf can only be a call\'s whole answer',
+  },
+  {
+    name: 'a default its arg\'s form refuses',
+    change: files => {
+      notes(files).calls['notes.write'].args.body.default = `body${zeroWidth}`
+    },
+    file: 'capabilities/notes.json',
+    path: 'calls["notes.write"].args.body.default',
+    message: 'holds U+200B, which this text can\'t hold',
+  },
   {
     name: 'an example answer of the wrong whole number',
     change: files => {
@@ -940,8 +1031,8 @@ const badCases: BadCase[] = [
 
 test('aGoodFixturePasses', () => {
   const { core, specs } = loadSpecs(good)
-  assert.deepEqual(core.capabilities, ['storage', 'notes', 'slack'])
-  assert.deepEqual(specs.map(spec => spec.capability), ['storage', 'notes', 'slack'])
+  assert.deepEqual(core.capabilities, ['storage', 'notes', 'slack', 'board'])
+  assert.deepEqual(specs.map(spec => spec.capability), ['storage', 'notes', 'slack', 'board'])
   // A section a spec leaves out loads as an empty one.
   assert.deepEqual(specs[0].permissions, {})
   assert.deepEqual(specs[0].enums, {})
