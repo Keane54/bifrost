@@ -542,11 +542,11 @@ package final class ModuleHub {
     }
 
     // A press of the module's DiscussButton. It goes straight to Heimdall and never through the
-    // module, and the core reads the grant again in the same turn as it hands the request to the
-    // desk, which refuses it while anything else shows.
+    // module, and the discuss service reads the grant again in the same turn as it hands the
+    // request to the desk, which refuses it while anything else shows.
     package func discuss(_ request: DiscussRequest, from id: String) {
         guard canDiscuss(id), let module = entry(id) else { return }
-        core?.discussFromButton(request, module: module)
+        core?.discussService.fromButton(request, module: module)
     }
 
     // True while a press of the module's SourceLink to the target can do anything: the module is

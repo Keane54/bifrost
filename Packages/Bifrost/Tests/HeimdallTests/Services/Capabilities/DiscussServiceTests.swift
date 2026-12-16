@@ -229,7 +229,7 @@ struct DiscussServiceTests {
 
         core.setPermission(.discuss, on: false, module: "ideas")
         #expect(core.desk.current == nil)
-        core.discussFromButton(DiscussRequest(title: "Again", cards: []), module: module)
+        core.discussService.fromButton(DiscussRequest(title: "Again", cards: []), module: module)
         #expect(core.desk.current == nil)
     }
 

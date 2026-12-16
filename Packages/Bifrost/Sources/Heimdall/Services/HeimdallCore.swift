@@ -541,12 +541,6 @@ package final class HeimdallCore {
         slackService.isConnected
     }
 
-    // A press of the module's DiscussButton, from the discuss service, which the hub reaches
-    // here until discuss's step 8 part.
-    package func discussFromButton(_ request: DiscussRequest, module: ModuleEntry) {
-        discussService.fromButton(request, module: module)
-    }
-
     // MARK: Links
 
     // True while a press of the module's SourceLink to the target would do anything, from the links
@@ -924,12 +918,9 @@ private struct CoreServices: ModuleServices {
     // joins the queue.
     @MainActor var jobs: any JobsCalls { core.jobsService }
 
-    // A Discuss request goes through its generated glue to the core's discuss service, which
-    // reads discuss in the same turn as it hands the request to the desk.
-    @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal> {
-        await DiscussCall.discuss(title: request.title, cards: request.cards)
-            .serve(with: core.discussService, for: calling()).map { _ in () }
-    }
+    // Discuss's call goes to the core's discuss service, which reads discuss in the same turn as
+    // it hands the request to the desk.
+    @MainActor var discuss: any DiscussCalls { core.discussService }
 
     // MARK: Slack
 

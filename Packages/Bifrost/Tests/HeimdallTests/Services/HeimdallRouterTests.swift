@@ -85,9 +85,7 @@ private final class FakeServices: ModuleServices {
 
     @MainActor var jobs: any JobsCalls { FakeJobs(self) }
 
-    @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal> {
-        record("discuss \(request.title)") { $0.discussAnswer }
-    }
+    @MainActor var discuss: any DiscussCalls { FakeDiscuss(self) }
 
     func hasChannel(_ id: String) async -> Bool {
         record("hasChannel \(id)") { $0.chosen.contains(id) }
@@ -194,6 +192,22 @@ private final class FakeJobs: JobsCalls {
         services.record("job \(prompt)") { s in
             s.jobAnswer.flatMap { JobAnswer(wire: $0).map { .success($0) } ?? .failure(.jobFailed) }
         }
+    }
+}
+
+// Discuss's call, recorded with the rest.
+@MainActor
+private final class FakeDiscuss: DiscussCalls {
+    private let services: FakeServices
+
+    init(_ services: FakeServices) {
+        self.services = services
+    }
+
+    func discuss(title: String, cards: [DiscussCard], for module: CallingModule) async
+        -> Result<Void, CallRefusal>
+    {
+        services.record("discuss \(title)") { $0.discussAnswer }
     }
 }
 

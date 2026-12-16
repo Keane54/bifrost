@@ -10,7 +10,7 @@ package enum ModuleCall: Sendable, Equatable {
     case notify(NotifyCall)
     case bifrostData(BifrostDataCall)
     case jobs(JobsCall)
-    case discuss(DiscussRequest)
+    case discuss(DiscussCall)
     // The Slack calls, each for the channels the user chose for the module. Every id is checked
     // against Slack's own form by slack.json's parse, so a direct message's id is bad-input and
     // never gets as far as the check that the channel was chosen.
@@ -105,11 +105,9 @@ package enum ModuleCall: Sendable, Equatable {
             else { return nil }
             return .jobs(call)
         case .discuss:
-            guard
-                case .success(.discuss(let title, let cards)) = DiscussCall.parse(
-                    .discuss, args: args, limits: limits)
+            guard case .success(let call) = DiscussCall.parse(.discuss, args: args, limits: limits)
             else { return nil }
-            return .discuss(DiscussRequest(title: title, cards: cards))
+            return .discuss(call)
         case .slackChannels:
             guard case .success = SlackCall.parse(.channels, args: args, limits: limits)
             else { return nil }
@@ -152,9 +150,9 @@ package struct JobRequest: Sendable, Equatable {
 }
 
 // What a module asks Discuss to show: a title and the cards the user can copy from. The call and
-// a press of the DiscussButton block both come through discuss.json's generated checks, the press
-// through parse and the block's cards prop through cards, and nothing else builds a request
-// outside the tests, so the card rules live in the spec alone.
+// a press of the DiscussButton block both come through discuss.json's generated checks, the call
+// through DiscussCall and the press through parse, with the block's cards prop through cards, and
+// nothing else builds a request outside the tests, so the card rules live in the spec alone.
 package struct DiscussRequest: Sendable, Equatable {
     package let title: String
     package let cards: [DiscussCard]

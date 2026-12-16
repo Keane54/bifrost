@@ -26,7 +26,7 @@ package protocol ModuleServices: Sendable {
     @MainActor var notify: any NotifyCalls { get }
     @MainActor var bifrostData: any BifrostDataCalls { get }
     @MainActor var jobs: any JobsCalls { get }
-    @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal>
+    @MainActor var discuss: any DiscussCalls { get }
     @MainActor func slackChannels() async -> Result<WireValue, CallRefusal>
     @MainActor func slackHistory(_ channel: String, limit: Int) async
         -> Result<WireValue, CallRefusal>
@@ -119,8 +119,8 @@ package final class HeimdallRouter: CallRouter {
             return await call.serve(with: services.bifrostData, for: services.calling())
         case .jobs(let call):
             return await call.serve(with: services.jobs, for: services.calling())
-        case .discuss(let request):
-            return await services.discuss(request).map { WireValue.null }
+        case .discuss(let call):
+            return await call.serve(with: services.discuss, for: services.calling())
         case .slackChannels:
             return await services.slackChannels()
         case .slackHistory(let channel, let limit):

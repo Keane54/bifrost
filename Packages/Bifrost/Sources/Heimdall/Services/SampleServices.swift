@@ -22,7 +22,9 @@ package struct SampleServices: ModuleServices {
     package let bifrostData: any BifrostDataCalls
     // A job answers at once with the file's text for a text job and its JSON for a JSON one.
     package let jobs: any JobsCalls
-    private let discussRequests: DiscussSamples
+    // A Discuss request only goes to the Event log, and one that comes before discussCooldown has
+    // passed since the last is refused.
+    package let discuss: any DiscussCalls
     private let slack: SlackSamples
     private let on: @MainActor @Sendable () -> Bool
 
@@ -49,7 +51,7 @@ package struct SampleServices: ModuleServices {
             sessions: data.sessions?.map(\.answer), usage: data.usage,
             serviceStatus: data.serviceStatus)
         jobs = JobsSamples(text: data.jobText, json: data.jobJSON)
-        discussRequests = DiscussSamples(clock: clock, wait: limits.discussCooldown, log: log)
+        discuss = DiscussSamples(clock: clock, wait: limits.discussCooldown, log: log)
         slack = SlackSamples(
             channels: data.slackChannels, history: data.slackHistory,
             threads: data.slackThreads, users: data.slackUsers)
@@ -60,13 +62,6 @@ package struct SampleServices: ModuleServices {
 
     package func has(_ permission: ModulePermission) async -> Bool {
         manifest.permissions.contains { $0.permission == permission }
-    }
-
-    // A Discuss request goes through its generated glue to its sample, which only logs it, and
-    // refuses one that comes before discussCooldown has passed since the last.
-    @MainActor package func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal> {
-        await DiscussCall.discuss(title: request.title, cards: request.cards)
-            .serve(with: discussRequests, for: calling()).map { _ in () }
     }
 
     package func hasChannel(_ id: String) async -> Bool {
