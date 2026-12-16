@@ -101,20 +101,23 @@ package struct ClaudeRunner: Sendable {
     // QoS class claude starts at. extraEnvironment goes on top of the child env after its clean,
     // so a run can set a CLAUDE_CODE_ variable the clean would otherwise take out. ownsGroup
     // starts claude in a process group of its own, which every kill reaches, so nothing it starts
-    // outlives the run (Command.ownsGroup).
+    // outlives the run (Command.ownsGroup). started hears claude's pid once it runs
+    // (CommandRunner.run(_:started:)).
     package func run(
         _ arguments: [String], directory: String? = nil, timeout: Duration = .seconds(10),
         killSignal: KillSignal = .kill,
         terminateGrace: Duration? = Command.defaultTerminateGrace, waitsForEnd: Bool = false,
         outputLimit: Int = 1_048_576, input: Data? = nil, priority: QualityOfService? = nil,
-        extraEnvironment: [String: String] = [:], ownsGroup: Bool = false
+        extraEnvironment: [String: String] = [:], ownsGroup: Bool = false,
+        started: (@Sendable (pid_t) -> Void)? = nil
     ) async -> ExecResult {
         let env = environment.merging(extraEnvironment) { _, extra in extra }
-        return await runner.run(
-            Command(
-                path, arguments, directory: directory, environment: env, timeout: timeout,
-                killSignal: killSignal, terminateGrace: terminateGrace, outputLimit: outputLimit,
-                input: input, waitsForEnd: waitsForEnd, priority: priority, ownsGroup: ownsGroup))
+        let command = Command(
+            path, arguments, directory: directory, environment: env, timeout: timeout,
+            killSignal: killSignal, terminateGrace: terminateGrace, outputLimit: outputLimit,
+            input: input, waitsForEnd: waitsForEnd, priority: priority, ownsGroup: ownsGroup)
+        guard let started else { return await runner.run(command) }
+        return await runner.run(command, started: started)
     }
 }
 

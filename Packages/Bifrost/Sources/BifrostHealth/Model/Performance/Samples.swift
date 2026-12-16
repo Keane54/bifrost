@@ -1,3 +1,4 @@
+import BifrostFoundation
 import Foundation
 
 // The samples of the Performance monitor (docs/behaviour/health.md, "Performance"): the use of
@@ -61,18 +62,40 @@ package struct TableRead: Sendable {
     }
 }
 
-// The use of Bifrost at one tick: the process of the app and its chat terminals. A chat terminal
-// is a terminal process of the PTY manager: the attach of a chat window or a hidden attach of the
-// session input.
+// The use of Bifrost at one tick: the process of the app and its chat terminals, and apart from
+// them the processes Bifrost runs for modules. A chat terminal is a terminal process of the PTY
+// manager: the attach of a chat window or a hidden attach of the session input.
 package struct BifrostUse: Sendable, Equatable {
     package var app: Use
     package var terminals: Use
     package var terminalCount: Int
     // The memory of the largest chat terminal, or 0 with no chat terminal.
     package var largestTerminal: UInt64
+    // The module hosts and job CLIs, each with everything under it, as a session counts. They
+    // stay out of the total and every check until the numbers show they belong there (user
+    // decision, 2026-12-16).
+    package var modules: Use = .zero
+    package var moduleCount = 0
+    package var jobCount = 0
+    // The host with the most memory, or nil with no host.
+    package var largestModule: ModuleProcessUse? = nil
 
     // The app and its chat terminals together.
     package var total: Use { app + terminals }
+
+    // The panel's module row shows only while a module or a job runs.
+    package var showsModules: Bool { moduleCount + jobCount > 0 }
+}
+
+// A module host's name and its memory in bytes, for the panel's "Largest" line.
+package struct ModuleProcessUse: Sendable, Equatable {
+    package var name: String
+    package var memory: UInt64
+
+    package init(name: String, memory: UInt64) {
+        self.name = name
+        self.memory = memory
+    }
 }
 
 // The use of Bifrost at one tick of the timeline.
@@ -105,11 +128,13 @@ package struct SampleHistory: Sendable {
 
     package var newest: Sample? { samples.last }
 
-    // Add the use of the app and the chat terminals at the read. The CPU needs an earlier read,
-    // so the first read and the first read after a gap only start the CPU: they add no sample. A
-    // read with no app process adds no sample either. A chat terminal with no earlier CPU time
-    // counts 0 % CPU.
-    package mutating func add(_ read: TableRead, app: pid_t, terminals: [pid_t]) {
+    // Add the use of the app, the chat terminals and the module processes at the read. The CPU
+    // needs an earlier read, so the first read and the first read after a gap only start the CPU:
+    // they add no sample. A read with no app process adds no sample either. A chat terminal or a
+    // module process with no earlier CPU time counts 0 % CPU.
+    package mutating func add(
+        _ read: TableRead, app: pid_t, terminals: [pid_t], modules: [ModuleProcess] = []
+    ) {
         defer { lastRead = read }
         guard let earlier = lastRead, read.at - earlier.at <= Self.gap else {
             samples = []
@@ -126,6 +151,7 @@ package struct SampleHistory: Sendable {
             use.terminals = use.terminals + Use(memory: memory, cpu: cpu)
             use.largestTerminal = max(use.largestTerminal, memory)
         }
+        if !modules.isEmpty { use.addModules(modules, in: read, since: earlier) }
         samples.append(Sample(at: read.at, use: use, span: read.at - earlier.at))
         // Keep the newest sample before the hour: it shows that the samples cover the full hour.
         let start = read.at - Self.growthSpan
@@ -176,5 +202,43 @@ package struct SampleHistory: Sendable {
     // The samples of the trend line: the last 10 minutes.
     package func trend(at now: Duration) -> [Sample] {
         samples.filter { $0.at >= now - Self.trendSpan }
+    }
+}
+
+extension BifrostUse {
+    // Each module process with all its child processes, as a session counts its tree, so a hook a
+    // job's CLI starts counts with the job. A process that ended before the read counts for
+    // nothing, and a pid counts once.
+    fileprivate mutating func addModules(
+        _ processes: [ModuleProcess], in read: TableRead, since earlier: TableRead
+    ) {
+        var children: [pid_t: [pid_t]] = [:]
+        for process in read.processes.values {
+            children[process.parent, default: []].append(process.pid)
+        }
+        var counted: Set<pid_t> = []
+        for module in processes
+        where read.processes[module.pid] != nil && !counted.contains(module.pid) {
+            var use = Use.zero
+            var stack = [module.pid]
+            while let pid = stack.popLast() {
+                guard counted.insert(pid).inserted, let process = read.processes[pid] else {
+                    continue
+                }
+                let cpu = read.cpu(of: pid, since: earlier) ?? 0
+                use = use + Use(memory: process.footprint, cpu: cpu)
+                stack += children[pid] ?? []
+            }
+            modules = modules + use
+            switch module.kind {
+            case .host:
+                moduleCount += 1
+                if use.memory > largestModule?.memory ?? 0 {
+                    largestModule = ModuleProcessUse(name: module.name, memory: use.memory)
+                }
+            case .job:
+                jobCount += 1
+            }
+        }
     }
 }

@@ -20,6 +20,8 @@ package struct AppReading: Sendable {
     package var terminals: [TerminalProcess]
     // The sessions whose chat panel is open in the window.
     package var chatPanels: Set<SessionID>
+    // The module hosts and job CLIs that ran at the time of the read.
+    package var modules: [ModuleProcess] = []
     // The use of the Claude sessions, or nil when the read of the table failed (no app process).
     package var sessions: SessionsUse?
 }
@@ -50,8 +52,9 @@ package struct SessionsUse: Sendable, Equatable {
 }
 
 // The sources of the use of Bifrost and of the Claude sessions (docs/behaviour/health.md,
-// "Performance"). The app gives the PTYs of the PTY manager, the rows of the registry and the open
-// chat panels. One read of the process table gives the processes.
+// "Performance"). The app gives the PTYs of the PTY manager, the rows of the registry, the open
+// chat panels and the processes it runs for modules. One read of the process table gives the
+// processes.
 package struct AppUsage: Sendable {
     // The sessions with their own row in the panel. The others go in the group "more".
     package static let topCount = 3
@@ -62,32 +65,38 @@ package struct AppUsage: Sendable {
     private let terminals: @MainActor () -> [TerminalProcess]
     private let rows: @MainActor () -> [SessionRow]
     private let chatPanels: @MainActor () -> Set<SessionID>
+    private let modules: @MainActor () -> [ModuleProcess]
 
     package init(
         processes: any ProcessSampling = ProcessTable(), app: pid_t = getpid(),
         terminals: @escaping @MainActor () -> [TerminalProcess],
         rows: @escaping @MainActor () -> [SessionRow],
-        chatPanels: @escaping @MainActor () -> Set<SessionID>
+        chatPanels: @escaping @MainActor () -> Set<SessionID>,
+        modules: @escaping @MainActor () -> [ModuleProcess] = { [] }
     ) {
         self.processes = processes
         self.app = app
         self.terminals = terminals
         self.rows = rows
         self.chatPanels = chatPanels
+        self.modules = modules
     }
 
     // The sources of the app at this time, then one read of the process table at the time of the
     // timeline. The read, the grouping of the table and the use of the sessions (since the
-    // earlier read) run off the main actor.
+    // earlier read) run off the main actor. The module processes are Bifrost's own, so they never
+    // count towards a session, even a job's CLI that the registry lists as one.
     @MainActor package func read(at time: Duration, since earlier: TableRead?) async -> AppReading {
         let terminals = terminals()
         let rows = rows()
         let chatPanels = chatPanels()
-        let own = Set(terminals.map(\.pid) + [app])
+        let modules = modules()
+        let own = Set(terminals.map(\.pid) + modules.map(\.pid) + [app])
         let (table, sessions) = await Self.measure(
             processes, rows: rows, own: own, app: app, at: time, since: earlier)
         return AppReading(
-            table: table, terminals: terminals, chatPanels: chatPanels, sessions: sessions)
+            table: table, terminals: terminals, chatPanels: chatPanels, modules: modules,
+            sessions: sessions)
     }
 
     @concurrent private static func measure(
@@ -100,11 +109,11 @@ package struct AppUsage: Sendable {
     }
 
     // The use of each session: the process of its row and all the child processes of that
-    // process. The processes of Bifrost (own: the app and its chat terminals) and their child
-    // processes count for no session. A process counts one time: a session that started inside
-    // another session keeps its own processes, because the smaller tree takes its processes
-    // first. A row with no pid, or with a process that is not in the table, has no use. The CPU
-    // of a process with no earlier CPU time is 0.
+    // process. The processes of Bifrost (own: the app, its chat terminals and its module
+    // processes) and their child processes count for no session. A process counts one time: a
+    // session that started inside another session keeps its own processes, because the smaller
+    // tree takes its processes first. A row with no pid, or with a process that is not in the
+    // table, has no use. The CPU of a process with no earlier CPU time is 0.
     package static func sessions(
         _ rows: [SessionRow], in read: TableRead, since earlier: TableRead?, own: Set<pid_t>
     ) -> SessionsUse {

@@ -2,6 +2,7 @@ import BifrostFoundation
 import BifrostModuleHostCore
 import BifrostSessions
 import Foundation
+import Synchronization
 
 // Module jobs behind jobs.json's call. The queue, ModuleJobs, decides when each job runs and
 // JobRun runs it with Bifrost's CLI in the module's own folder under the job root. A job needs
@@ -15,6 +16,7 @@ package final class JobsService: JobsCalls {
     // The queue, which the core's jobs still hands out until jobs' step 8 part.
     package let queue: ModuleJobs
     private let root: URL
+    private let running: RunningJobs
 
     // clock times a job's wait for its turn. policy gives nil for a module the queue shouldn't
     // know, which refuses its jobs, count records that one of the module's jobs started, in its
@@ -27,13 +29,17 @@ package final class JobsService: JobsCalls {
         log: @escaping @Sendable (String) -> Void
     ) {
         self.root = root
+        let running = RunningJobs()
+        self.running = running
         queue = ModuleJobs(
             limits: limits, clock: clock, policy: policy, count: count,
-            run: { [links] request, module, model in
+            run: { [links, running] request, module, model in
                 guard let claude = await links.claude() else { return .failure(.jobFailed) }
-                return await JobsService.runJob(
-                    request, module: module, model: model, claude: claude, root: root,
-                    limits: limits, secrets: links.secrets, log: log)
+                return await running.follow(module: module) { started in
+                    await JobsService.runJob(
+                        request, module: module, model: model, claude: claude, root: root,
+                        limits: limits, secrets: links.secrets, started: started, log: log)
+                }
             })
     }
 
@@ -62,6 +68,12 @@ package final class JobsService: JobsCalls {
     // on do.
     package func refresh(_ module: String) {
         queue.refresh(module)
+    }
+
+    // The CLI of every job that runs now, for the Performance panel. Each has its module's id for
+    // its name, and the hub puts the module's own name in.
+    package func processes() -> [ModuleProcess] {
+        running.processes
     }
 
     // Takes the job root away with whatever the last quit left in it, which the core does before
@@ -112,10 +124,11 @@ package final class JobsService: JobsCalls {
     private static func runJob(
         _ request: JobRequest, module: String, model: ModelChoice, claude: ClaudeRunner,
         root: URL, limits: CallLimits, secrets: @Sendable () -> [String],
-        log: @escaping @Sendable (String) -> Void
+        started: @escaping @Sendable (pid_t) -> Void, log: @escaping @Sendable (String) -> Void
     ) async -> Result<WireValue, CallRefusal> {
         let run = JobRun(claude: claude, root: root, limits: limits) { log("\(module): \($0)") }
-        return await run.run(request, module: module, model: model, secrets: secrets())
+        return await run.run(
+            request, module: module, model: model, secrets: secrets(), started: started)
     }
 
     // Takes a folder away with whatever it holds. A link in its place goes as a link.
@@ -125,5 +138,39 @@ package final class JobsService: JobsCalls {
         var info = stat()
         guard lstat(path, &info) == 0 else { return }
         try? FileManager.default.removeItem(atPath: path)
+    }
+}
+
+// The CLIs of the module jobs that run now. A run's CLI joins once it's started and leaves as the
+// run ends, on whatever thread the run is on, so the list has a lock of its own rather than the
+// main actor, and a CLI can never be left on it.
+final class RunningJobs: Sendable {
+    private struct State {
+        var next = 0
+        var runs: [Int: ModuleProcess] = [:]
+    }
+
+    private let state = Mutex(State())
+
+    // The CLIs in the order their runs began.
+    var processes: [ModuleProcess] {
+        state.withLock { s in s.runs.sorted { $0.key < $1.key }.map(\.value) }
+    }
+
+    // Runs the job, handing it what its CLI's start calls with the pid, and takes the CLI off the
+    // list when the run's done.
+    func follow<Value: Sendable>(
+        module: String, _ run: (@escaping @Sendable (pid_t) -> Void) async -> Value
+    ) async -> Value {
+        let key = state.withLock { s in
+            s.next += 1
+            return s.next
+        }
+        defer { state.withLock { _ = $0.runs.removeValue(forKey: key) } }
+        return await run { [self] pid in
+            state.withLock {
+                $0.runs[key] = ModuleProcess(pid: pid, module: module, name: module, kind: .job)
+            }
+        }
     }
 }

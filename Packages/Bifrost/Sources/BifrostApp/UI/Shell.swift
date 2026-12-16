@@ -445,9 +445,13 @@ public final class Shell {
                 clipboard: clipboard, look: look),
             clock: services.clock, now: services.now)
         self.dailyUpdate = dailyUpdate
+        // The panel lists the module hub's processes, and the hub comes after these parts.
+        weak var moduleHub: ModuleHub?
         let performance = PerformanceParts(
             plan: services.performancePlan,
-            environment: PerformanceEnvironment(services, layout: layout, uiState: uiStore),
+            environment: PerformanceEnvironment(
+                services, layout: layout, uiState: uiStore,
+                modules: { moduleHub?.moduleProcesses() ?? [] }),
             style: { PanelStyle(metrics: metrics(), transparency: look.panelTransparency) },
             clock: services.clock)
         self.performance = performance
@@ -505,6 +509,7 @@ public final class Shell {
             ticker: DisplayLinkTicker(window: { shellWindow }), log: { moduleLog.yield($0) },
             core: core, installed: installed, watcher: core.map { _ in moduleParts.watcher() })
         self.modules = modules
+        moduleHub = modules
         let style = { @MainActor in
             PanelStyle(metrics: metrics(), transparency: look.panelTransparency)
         }

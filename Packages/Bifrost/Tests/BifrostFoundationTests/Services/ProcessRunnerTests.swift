@@ -53,6 +53,13 @@ private func isGone(_ pid: pid_t) -> Bool {
 // child nothing killed is still there when the wait ends.
 private let childGoes = Duration.seconds(30)
 
+// A runner that only has run(_:), as the tests' fakes do, so it gets run(_:started:)'s default.
+private struct OnlyRun: CommandRunner {
+    func run(_ command: Command) async -> ExecResult {
+        ExecResult(.exited(0), stdout: "ran")
+    }
+}
+
 @Suite("process runner", .testTimeLimit, .tags(.realProcess))
 struct ProcessRunnerTests {
     // The tests start real programs.
@@ -684,5 +691,38 @@ struct ProcessRunnerTests {
             let result = await run(Command("/bin/echo", ["hi"], timeout: ends, ownsGroup: true))
             #expect(result == ExecResult(.exited(0), stdout: "hi\n"))
         }
+    }
+
+    // started hears the pid the program itself prints, once, and a program that can't start
+    // gives it nothing.
+    @Test func startedGivesThePidOnce() async {
+        let pids = Recorder<pid_t>()
+        let result = await ProcessRunner().run(
+            Command("/bin/sh", ["-c", "echo $$"], timeout: ends), started: { pids.record($0) })
+        #expect(result.end == .exited(0))
+        #expect(pids.values.map { "\($0)\n" } == [result.stdout])
+        let none = Recorder<pid_t>()
+        let missing = await ProcessRunner().run(
+            Command("/bin/no-such-program", [], timeout: ends), started: { none.record($0) })
+        #expect(missing.end == .notStarted)
+        #expect(none.values.isEmpty)
+    }
+
+    // R17: ClaudeRunner holds its runner as any CommandRunner, so the real runner's own form has
+    // to be the one a call through the existential reaches. A runner with only run(_:) still runs
+    // the command and has no pid to give.
+    @Test func startedComesThroughAnyCommandRunner() async {
+        let runner: any CommandRunner = ProcessRunner()
+        let pids = Recorder<pid_t>()
+        let result = await runner.run(
+            Command("/bin/sh", ["-c", "echo $$"], timeout: ends), started: { pids.record($0) })
+        #expect(result.end == .exited(0))
+        #expect(pids.values.map { "\($0)\n" } == [result.stdout])
+        let plain: any CommandRunner = OnlyRun()
+        let none = Recorder<pid_t>()
+        let answer = await plain.run(
+            Command("/bin/sh", ["-c", "exit 0"], timeout: ends), started: { none.record($0) })
+        #expect(answer.stdout == "ran")
+        #expect(none.values.isEmpty)
     }
 }

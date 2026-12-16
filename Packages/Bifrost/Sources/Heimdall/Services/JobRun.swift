@@ -28,8 +28,10 @@ package struct JobRun: Sendable {
 
     // A cancel ends the run with SIGKILL to the CLI's whole process group, and the answer waits
     // until the CLI has gone, so a module whose last panel closed never leaves one behind.
+    // started hears the CLI's pid once it runs, which the Performance panel lists.
     @concurrent package func run(
-        _ request: JobRequest, module: String, model: ModelChoice, secrets: [String]
+        _ request: JobRequest, module: String, model: ModelChoice, secrets: [String],
+        started: @escaping @Sendable (pid_t) -> Void = { _ in }
     ) async -> Result<WireValue, CallRefusal> {
         guard Self.isFolderName(module) else { return .failure(.jobFailed) }
         let folder = root.appending(path: module, directoryHint: .notDirectory)
@@ -50,7 +52,7 @@ package struct JobRun: Sendable {
             timeout: limits.jobRun, killSignal: .kill, waitsForEnd: true,
             outputLimit: limits.jobOutputBytes,
             input: Data(JobArgs.text(request, secrets: secrets).utf8), priority: .utility,
-            extraEnvironment: JobArgs.environment, ownsGroup: true)
+            extraEnvironment: JobArgs.environment, ownsGroup: true, started: started)
         // The answer still counts if the folder won't empty now, and the next job empties it
         // again before it starts.
         do throws(FileError) {

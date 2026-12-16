@@ -126,12 +126,24 @@ package struct ExecResult: Sendable, Equatable {
 // Runs a command. A test gives a fake.
 package protocol CommandRunner: Sendable {
     func run(_ command: Command) async -> ExecResult
+    // The same run, with started hearing the program's pid once it runs, so a caller can follow
+    // the process while it does, as the Performance panel follows a module job's CLI. It's a
+    // requirement so the real runner's own form is the one a caller holding any CommandRunner
+    // reaches.
+    func run(_ command: Command, started: @escaping @Sendable (pid_t) -> Void) async -> ExecResult
 }
 
 extension CommandRunner {
     // The short form for a command with no input, no env and no folder.
     package func run(_ file: String, _ args: [String], timeout: Duration) async -> ExecResult {
         await run(Command(file, args, timeout: timeout))
+    }
+
+    // A runner with no real process, such as a test's fake, has no pid to give.
+    package func run(_ command: Command, started: @escaping @Sendable (pid_t) -> Void) async
+        -> ExecResult
+    {
+        await run(command)
     }
 }
 
@@ -177,7 +189,20 @@ package struct ProcessRunner: CommandRunner {
     package init(clock: any Clock<Duration>) { self.clock = clock }
 
     @concurrent package func run(_ command: Command) async -> ExecResult {
-        let execution = Execution(command, clock: clock)
+        await execute(command, started: nil)
+    }
+
+    // started hears the pid once the program runs, and never for a program that didn't start.
+    @concurrent package func run(
+        _ command: Command, started: @escaping @Sendable (pid_t) -> Void
+    ) async -> ExecResult {
+        await execute(command, started: started)
+    }
+
+    @concurrent private func execute(
+        _ command: Command, started: (@Sendable (pid_t) -> Void)?
+    ) async -> ExecResult {
+        let execution = Execution(command, clock: clock, started: started)
         return await withTaskExecutorPreference(BlockingExecutor.shared) {
             await withTaskCancellationHandler {
                 await execution.run()
@@ -257,16 +282,18 @@ final class Execution: Sendable {
     private let command: Command
     private let clock: any Clock<Duration>
     private let onStdout: (@Sendable (Data) -> Void)?
+    private let started: (@Sendable (pid_t) -> Void)?
     private let state = Mutex(State())
     private let queue = DispatchQueue(label: "bifrost.process")
 
     init(
         _ command: Command, clock: any Clock<Duration>,
-        onStdout: (@Sendable (Data) -> Void)? = nil
+        onStdout: (@Sendable (Data) -> Void)? = nil, started: (@Sendable (pid_t) -> Void)? = nil
     ) {
         self.command = command
         self.clock = clock
         self.onStdout = onStdout
+        self.started = started
     }
 
     // True when the runner stopped the program: a timeout, the output limit, a cancel or a
@@ -351,6 +378,9 @@ final class Execution: Sendable {
         }
         for reader in stopped { reader.close(flags: .stop) }
         unused?.close(flags: .stop)
+        // The program ran, even if it's ended by now, so started hears its pid, outside the lock.
+        // One the runner killed for not leading its group ends notStarted, so it never ran.
+        if let started, !state.withLock({ $0.groupRefused }) { started(process.processIdentifier) }
         await withDiscardingTaskGroup { group in
             group.addTask { [self, timeout = command.timeout] in
                 do {

@@ -238,6 +238,7 @@ private struct BifrostDetails: View {
                 ) {
                     usageRow("App", use.app)
                     usageRow(PerformanceText.terminals(use.terminalCount), use.terminals)
+                    if use.showsModules { moduleRows(use) }
                     GridRow {
                         Text("Frame rate").foregroundStyle(style.dim)
                         Text(PerformanceText.frameRate(section.frameRate))
@@ -262,6 +263,23 @@ private struct BifrostDetails: View {
             Text(HealthText.memory(use.memory)).gridColumnAlignment(.trailing)
             Text(PerformanceText.percent(use.cpu)).foregroundStyle(style.dim)
                 .gridColumnAlignment(.trailing)
+        }
+    }
+
+    // The module hosts and job CLIs together, with the largest host and the count of jobs on
+    // dim lines under them. They aren't in the section's total (user decision, 2026-12-16).
+    @ViewBuilder private func moduleRows(_ use: BifrostUse) -> some View {
+        usageRow(PerformanceText.modules(use.moduleCount), use.modules)
+        if let largest = use.largestModule {
+            noteRow(PerformanceText.largest(largest))
+        }
+        if use.jobCount > 0 { noteRow(PerformanceText.moduleJobs(use.jobCount)) }
+    }
+
+    private func noteRow(_ text: String) -> some View {
+        GridRow {
+            Text(text).foregroundStyle(style.dim).lineLimit(1).truncationMode(.tail)
+                .gridCellColumns(3)
         }
     }
 }

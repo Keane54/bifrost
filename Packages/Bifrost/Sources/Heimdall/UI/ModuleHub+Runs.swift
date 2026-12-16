@@ -292,4 +292,24 @@ extension ModuleHub {
             }
         }
     }
+
+    // The processes Bifrost runs for modules now, for the Performance panel: the host of each
+    // module that's running, sample mode included, then the CLI of each job that runs, each under
+    // its module's name. A host leaves the list once its run has ended.
+    package func moduleProcesses() -> [ModuleProcess] {
+        let hosts = sessions.keys.sorted().compactMap { id -> ModuleProcess? in
+            guard let pid = sessions[id]?.runtime?.pid else { return nil }
+            return ModuleProcess(pid: pid, module: id, name: processName(of: id), kind: .host)
+        }
+        let jobs = (core?.jobsService.processes() ?? []).map { job in
+            ModuleProcess(
+                pid: job.pid, module: job.module, name: processName(of: job.module), kind: .job)
+        }
+        return hosts + jobs
+    }
+
+    // The name the module shows, or its id once it's no longer listed.
+    private func processName(of id: String) -> String {
+        entry(id)?.manifest.name ?? id
+    }
 }
