@@ -359,6 +359,164 @@
           "discussText": 4000
         }
       }
+    },
+    "slack": {
+      "version": 1,
+      "sha256": "a32b066c2ad5b02052f831d5cda8399e5500ee1b827729e874a6376ba010e3b5",
+      "surface": {
+        "calls": {
+          "slack.channels": {
+            "permission": "slack-read",
+            "args": {},
+            "answer": {
+              "list": {
+                "type": "SlackChannel"
+              },
+              "most": null,
+              "unique": null
+            }
+          },
+          "slack.history": {
+            "permission": "slack-read",
+            "args": {
+              "channel": {
+                "form": {
+                  "format": "channel"
+                },
+                "required": true,
+                "target": "slack-read"
+              },
+              "limit": {
+                "form": {
+                  "int": "slackHistory"
+                },
+                "required": false,
+                "default": "slackHistoryDefault"
+              }
+            },
+            "answer": {
+              "type": "SlackPage"
+            }
+          },
+          "slack.thread": {
+            "permission": "slack-read",
+            "args": {
+              "channel": {
+                "form": {
+                  "format": "channel"
+                },
+                "required": true,
+                "target": "slack-read"
+              },
+              "ts": {
+                "form": {
+                  "format": "ts"
+                },
+                "required": true
+              }
+            },
+            "answer": {
+              "type": "SlackPage"
+            }
+          },
+          "slack.user": {
+            "permission": "slack-read",
+            "args": {
+              "id": {
+                "form": {
+                  "format": "user"
+                },
+                "required": true
+              }
+            },
+            "answer": {
+              "nullable": {
+                "type": "SlackUser"
+              }
+            }
+          }
+        },
+        "types": {
+          "SlackChannel": {
+            "id": {
+              "format": "channel"
+            },
+            "name": {
+              "kept": 80,
+              "trim": true,
+              "lines": false,
+              "ellipsis": false
+            }
+          },
+          "SlackMessage": {
+            "ts": {
+              "format": "ts"
+            },
+            "user": {
+              "nullable": {
+                "format": "user"
+              }
+            },
+            "text": {
+              "kept": 4000,
+              "trim": false,
+              "lines": true,
+              "ellipsis": true
+            },
+            "threadTs": {
+              "nullable": {
+                "format": "ts"
+              }
+            },
+            "replies": {
+              "int": [
+                0,
+                1000000
+              ]
+            },
+            "edited": "bool"
+          },
+          "SlackPage": {
+            "messages": {
+              "list": {
+                "type": "SlackMessage"
+              },
+              "most": null,
+              "unique": null
+            },
+            "fetchedAt": {
+              "nullable": "time"
+            },
+            "pending": "bool"
+          },
+          "SlackUser": {
+            "id": {
+              "format": "user"
+            },
+            "name": "string"
+          }
+        },
+        "enums": {},
+        "formats": {
+          "channel": "C[A-Z0-9]{8,12}",
+          "user": "[UW][A-Z0-9]{8,12}",
+          "ts": "[0-9]{10}\\.[0-9]{6}"
+        },
+        "refusals": [
+          "slack-not-connected",
+          "channel-not-chosen"
+        ],
+        "permissions": [
+          "slack-read"
+        ],
+        "limits": {
+          "slackHistory": [
+            1,
+            50
+          ],
+          "slackHistoryDefault": 30
+        }
+      }
     }
   }
 }

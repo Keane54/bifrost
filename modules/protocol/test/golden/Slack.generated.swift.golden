@@ -85,8 +85,7 @@ package enum SlackCall: Sendable, Equatable {
             guard let fields = objectFields(args, only: ["channel", "limit"]),
                 let channel = SlackFormats.channel(fields["channel"]),
                 let limit = wireWhole(
-                    fields["limit"] ?? .number(Double(limits.slackHistoryDefault)),
-                    in: limits.slackHistory)
+                    fields["limit"], in: limits.slackHistory, orLeftOut: limits.slackHistoryDefault)
             else { return .failure(.badInput) }
             return .success(.history(channel: channel, limit: limit))
         case .thread:

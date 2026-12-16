@@ -158,7 +158,7 @@ package final class ModuleHub {
             guard let self else { return false }
             return origin != .dev || self.developerOn == true
         }
-        core?.onSlackUpdate = { [weak self] in self?.slackUpdated($0, connection: $1) }
+        core?.slackService.onUpdate = { [weak self] in self?.slackUpdated($0, connection: $1) }
         core?.onChannelsChanged = { [weak self] id, channels in
             self?.tellSlack(id, channels, chosen: true)
         }

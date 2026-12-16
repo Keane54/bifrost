@@ -31,19 +31,14 @@ package final class HeimdallCore {
     package var jobs: ModuleJobs { jobsService.queue }
     // Modules' Discuss requests and DiscussButton presses, which it hands the desk.
     package let discussService: DiscussService
-    // Slack's account, in a build that can connect it.
-    package let slack: SlackParts?
+    // Slack's connection, the reader and the channel names Settings shows.
+    package let slackService: SlackService
+    // Slack's account and reader, in a build that can connect it, from the slack service, which
+    // the shell's test port and the tests still reach here.
+    package var slack: SlackParts? { slackService.parts }
 
     // Goes up on every change to a record, so a view that reads one redraws when it changes.
     private var changes = 0
-    // The names of the modules' chosen channels this run, for Settings, by id, from the list a
-    // picker loaded. They live in memory only, as names are never stored, and go when Slack
-    // disconnects or signs out.
-    private var channelNames: [String: String] = [:]
-    // True from the moment a Disconnect or a sign-out starts until the next connect. The account
-    // still says it's connected while it revokes the tokens at Slack, but nothing should read
-    // Slack or keep a name from it by then.
-    private var slackGoing = false
 
     @ObservationIgnored private let links: HeimdallLinks
     // The caps on every module's calls, which a sample mode run's router keeps as well.
@@ -69,9 +64,6 @@ package final class HeimdallCore {
     // Each module's channel picker while it's on the desk, so a second Choose channels… while it
     // shows hands back the same one rather than queueing another.
     @ObservationIgnored private var choosing: [String: Task<Void, Never>] = [:]
-    // The newest channel list a picker loaded, kept only while a picker's on the desk and Slack's
-    // connected, so a Save can give Settings the names of the channels the user ticked.
-    @ObservationIgnored private var pickerList: [SlackChannel] = []
     // Runs when what a module can read in Slack changes, with the module and every channel it
     // gained or lost: a Save in the picker, and slack-read turned off or back on. The hub sends
     // the module an update with them that says the user changed them, so it draws the channels
@@ -80,21 +72,17 @@ package final class HeimdallCore {
     @ObservationIgnored package var onChannelsChanged: @MainActor (String, [String]) -> Void = {
         _, _ in
     }
-    // Runs with the channels whose messages the reader has seen change, and with every channel
-    // any module reads right after Slack connects and once a Disconnect or a sign-out has
-    // dropped what the reader held, so each module asks again and hears what it can read now.
-    // connection is true for those two, as the framework's hooks ask again then even after a
-    // read that failed. The hub sets it and sends each running module that reads one of them an
-    // update.
-    @ObservationIgnored package var onSlackUpdate:
-        @MainActor (_ channels: [String], _ connection: Bool) -> Void = { _, _ in }
-    // The Event log lines of Slack reads, at most one a minute for each module, part and target.
+    // The slack service's update hook, which the tests still set here until slack's step 8
+    // part.
+    package var onSlackUpdate: @MainActor (_ channels: [String], _ connection: Bool) -> Void {
+        get { slackService.onUpdate }
+        set { slackService.onUpdate = newValue }
+    }
+    // The Event log lines of Slack reads and links, at most one a minute for each module, part
+    // and target.
     @ObservationIgnored private var permissiveLog = PermissiveLog()
     @ObservationIgnored private let log: @Sendable (String) -> Void
     @ObservationIgnored private let timeline: Timeline
-    // The newest work handed to the reader (toReader), which waits for the work before it, so it
-    // all reaches the reader in turn and a Slack call can wait for it.
-    @ObservationIgnored private var readerWork: Task<Void, Never>?
     // The links handed to the browser that haven't come back yet, by a number of their own, so
     // waitForBrowser can tell when each has written its line.
     @ObservationIgnored private var browsing: [Int: Task<Void, Never>] = [:]
@@ -121,7 +109,6 @@ package final class HeimdallCore {
         let modulesFolder = supportFolder.appending(path: "Modules", directoryHint: .isDirectory)
         self.links = links
         self.limits = limits
-        self.slack = slack
         self.clock = clock
         self.log = log
         timeline = Timeline(clock)
@@ -201,42 +188,39 @@ package final class HeimdallCore {
                 core.lastSave = store.addDiscussSession(id)
             })
         discussService = discuss
-        lifecycle = [storage, notify, data, jobs, discuss]
+        // Slack reads the channels each record chose, and tells the core when a Disconnect or a
+        // sign-out has taken away what every module with slack-read could read. Every channel
+        // any record has chosen hears of a change of connection, whether its slack-read is on or
+        // not, as the hub only tells a module that holds it.
+        let slackService = SlackService(
+            parts: slack, channels: { me.core?.channels(of: $0) ?? [] },
+            readers: {
+                guard let store = me.core?.store else { return [] }
+                return store.records.keys.sorted().filter {
+                    store.record($0).grants.allowed.contains(.slackRead)
+                }
+            },
+            everyChannel: {
+                guard let store = me.core?.store else { return [] }
+                var all: [String] = []
+                for id in store.records.keys.sorted() {
+                    for channel in store.record(id).channels where !all.contains(channel) {
+                        all.append(channel)
+                    }
+                }
+                return all
+            },
+            picking: { me.core.map { Array($0.choosing.keys) } ?? [] },
+            permissive: { me.core?.notePermissive($0, module: $1, target: $2) })
+        self.slackService = slackService
+        lifecycle = [storage, notify, data, jobs, discuss, slackService]
         let opening = Task {
             await jobs.emptyRoot()
             return await HeimdallStore.open(folder: supportFolder)
         }
         self.opening = opening
         me.core = self
-        // From the start of a Disconnect or a sign-out Slack counts as gone, and once the reader
-        // has dropped what it held the core forgets the channel names Settings shows and the list
-        // a picker loaded, and every module that reads Slack hears so. The next connect makes
-        // Slack count again, and every module that reads Slack hears that too. Each chains what
-        // the shell set before, the reader's forgetAll among them.
-        if let account = slack?.account {
-            let before = account.onDisconnect
-            account.onDisconnect = {
-                me.core?.slackGoing = true
-                await before()
-                me.core?.channelNames = [:]
-                me.core?.pickerList = []
-                me.core?.tellEverySlackModule()
-            }
-            let connected = account.onConnect
-            account.onConnect = {
-                connected()
-                me.core?.slackGoing = false
-                me.core?.tellEverySlackModule()
-            }
-        }
-        // The reader calls its handler on its own actor, so the update hops to the main actor.
-        if let reader = slack?.reader {
-            Task {
-                await reader.setOnUpdate { channels in
-                    Task { @MainActor in me.core?.onSlackUpdate(channels, false) }
-                }
-            }
-        }
+        slackService.onLost = { me.core?.tellRevoked($0, modules: $1) }
         Task { [weak self] in
             let store = await opening.value
             self?.opened(store)
@@ -252,6 +236,7 @@ package final class HeimdallCore {
         for entry: ModuleEntry, isOn: @escaping @MainActor @Sendable () -> Bool
     ) -> any CallRouter {
         modules[entry.id] = entry
+        slackService.runStarted(entry.id)
         let services = CoreServices(
             core: self, module: entry, on: isOn, readSecrets: links.secrets)
         return HeimdallRouter(services: services, limits: limits, clock: clock)
@@ -412,8 +397,9 @@ package final class HeimdallCore {
 
     // A Settings switch. Off takes the permission away at once, ends the module's jobs for
     // llm-jobs, its Discuss request for discuss, its channel picker and the reader's queued
-    // fetches for slack-read and its link confirm for open-links, and leaves the record's channels
-    // and hosts, so slack-read turned back on reads the same channels. On asks first, with the
+    // fetches for slack-read, telling the module its channels changed once the reader has its
+    // stop, and its link confirm for open-links, and leaves the record's channels and hosts, so
+    // slack-read turned back on reads the same channels. On asks first, with the
     // permission marked New, and only Allow turns it back on, as only the user's Allow in
     // Heimdall's panel ever gives a module a permission. llm-jobs-auto turned on lets a waiting
     // job start at once. A second On for the same switch while it still asks gives back the ask
@@ -426,15 +412,13 @@ package final class HeimdallCore {
             change(id) { $0.grants.set(permission, on: false) }
             switch permission {
             case .discuss: desk.drop(module: id, only: .discuss)
-            case .slackRead:
-                desk.drop(module: id, only: .channels)
-                toReader { await $0.moduleStopped(id) }
-                tell(id, channels(of: id))
+            case .slackRead: desk.drop(module: id, only: .channels)
             case .openLinks: desk.drop(module: id, only: .link)
             case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto:
                 break
             }
             tellRevoked(permission, modules: [id])
+            if permission == .slackRead { tell(id, channels(of: id)) }
             return Task {}
         }
         let key = SwitchOn(module: id, permission: permission)
@@ -477,7 +461,7 @@ package final class HeimdallCore {
             guard before != chosen else { return }
             update(id) { $0.channels = chosen }
             let lost = before.filter { !chosen.contains($0) }
-            if !lost.isEmpty { toReader { await $0.moduleLeft(id, channels: lost) } }
+            slackService.moduleLeft(id, channels: lost)
             tell(id, chosen + lost)
         }
     }
@@ -499,45 +483,25 @@ package final class HeimdallCore {
         return startPicking(module)
     }
 
-    // Every public channel in the workspace for Heimdall's picker, or notConnected while Slack
-    // isn't connected, in which case the reader isn't asked. While a picker's on the desk the
-    // list is kept for its Save, and Settings gets the names of the channels each module with a
-    // picker up already reads, so a picker cancelled after a relaunch still names them. A list
-    // that lands once a Disconnect or a sign-out has started keeps nothing.
+    // Every public channel in the workspace for Heimdall's picker, from the slack service, which
+    // keeps the list while a picker's on the desk.
     package func publicChannels() async -> Result<[SlackChannel], SlackProblem> {
-        guard isSlackConnected, let reader = slack?.reader else { return .failure(.notConnected) }
-        let result = await reader.publicChannels()
-        guard case .success(let list) = result else { return result }
-        guard isSlackConnected else { return .failure(.notConnected) }
-        if !choosing.isEmpty {
-            pickerList = list
-            let chosen = Set(choosing.keys.flatMap(channels(of:)))
-            noteChannelNames(list.filter { chosen.contains($0.id) })
-        }
-        return result
+        await slackService.publicChannels()
     }
 
-    // The channel's name for Settings while Slack's connected, once a picker's list or a
-    // module's own channel list (noteChannelNames) has given it this run, or nil. Names are
-    // never stored, so after a relaunch Settings shows the ids until one of those brings them
-    // back.
+    // The channel's name for Settings while Slack's connected, from the slack service.
     package func channelName(_ id: String) -> String? {
-        isSlackConnected ? channelNames[id] : nil
+        slackService.channelName(id)
     }
 
-    // Keeps the channels' names in memory for Settings, while Slack's connected, so a name that
-    // comes in once a Disconnect or a sign-out has started isn't kept past it.
+    // Keeps the channels' names in memory for Settings, in the slack service.
     func noteChannelNames(_ channels: [SlackChannel]) {
-        guard isSlackConnected else { return }
-        for channel in channels { channelNames[channel.id] = channel.name }
+        slackService.noteChannelNames(channels)
     }
 
-    // True while Bifrost holds a working Slack connection. One that Slack signed out needs a
-    // Connect first, as a build with no account does, and one whose Disconnect or sign-out has
-    // started has gone already.
+    // True while Bifrost holds a working Slack connection, from the slack service.
     package var isSlackConnected: Bool {
-        guard !slackGoing, case .connected? = slack?.account.state else { return false }
-        return true
+        slackService.isConnected
     }
 
     // A press of the module's DiscussButton, from the discuss service, which the hub reaches
@@ -678,27 +642,21 @@ package final class HeimdallCore {
     }
 
     // A module's run has ended, so each service hears so, which ends its jobs, running or
-    // waiting, and the reader drops the fetches only it was waiting for and lets go of what only
-    // it read. The hub calls it as each run ends.
+    // waiting, and has the reader drop the fetches only it was waiting for and let go of what
+    // only it read. The hub calls it as each run ends.
     func runEnded(_ id: String) {
         for service in lifecycle { service.runEnded(module: id) }
-        moduleStopped(id)
     }
 
-    // The reader's half of a run's end, which runEnded calls.
+    // Hands the reader the module's stop through the slack service, which the tests still reach
+    // here until slack's step 8 part.
     func moduleStopped(_ id: String) {
-        toReader { await $0.moduleStopped(id) }
+        slackService.moduleStopped(id)
     }
 
-    // Hands the reader the work after everything handed to it before, as stops and channels a
-    // module lost have to reach it in turn and ahead of the Slack calls that come after them.
+    // Hands the reader the work after everything handed to it before, through the slack service.
     func toReader(_ work: @escaping @Sendable (SlackReader) async -> Void) {
-        guard let reader = slack?.reader else { return }
-        let previous = readerWork
-        readerWork = Task {
-            await previous?.value
-            await work(reader)
-        }
+        slackService.toReader(work)
     }
 
     // Waits until every link handed to the browser so far has come back from it, and written its
@@ -707,11 +665,9 @@ package final class HeimdallCore {
         while let open = browsing.values.first { await open.value }
     }
 
-    // Waits until everything handed to the reader so far has reached it, so a Slack call that
-    // comes after a run ended, the next run's first among them, or after an untick, can't be
-    // overtaken by it.
+    // Waits until everything handed to the reader so far has reached it, from the slack service.
     func waitForReader() async {
-        await readerWork?.value
+        await slackService.waitForReader()
     }
 
     // The module's storage, from its service.
@@ -778,8 +734,7 @@ package final class HeimdallCore {
         let picking = Task.immediate { [self] in
             let picked = await desk.pick(pick)
             choosing[id] = nil
-            let list = pickerList
-            if choosing.isEmpty { pickerList = [] }
+            let list = slackService.pickerList(keeping: !choosing.isEmpty)
             guard let picked, !stopped, forgetting[id] == nil, canAsk(module.origin),
                 let now = listed(id) ?? modules[id], granted(.slackRead, to: now)
             else { return }
@@ -840,20 +795,6 @@ package final class HeimdallCore {
     private func tell(_ id: String, _ channels: [String]) {
         guard !channels.isEmpty else { return }
         onChannelsChanged(id, channels)
-    }
-
-    // Tells every module that reads Slack about all its channels, as Slack has connected or
-    // gone, by handing the hub every channel any module has chosen as a change of connection.
-    private func tellEverySlackModule() {
-        guard let store else { return }
-        var all: [String] = []
-        for id in store.records.keys.sorted() {
-            for channel in store.record(id).channels where !all.contains(channel) {
-                all.append(channel)
-            }
-        }
-        guard !all.isEmpty else { return }
-        onSlackUpdate(all, true)
     }
 
     // Applies the changes made before the store opened, in order, in the same turn as the store
@@ -1046,138 +987,31 @@ private struct CoreServices: ModuleServices {
 
     // MARK: Slack
 
-    // Each Slack call waits for what's been handed to the reader before it (the stops of runs
-    // that have ended and the channels a module lost), then checks in the same turn as it asks
-    // the reader that the module may read Slack now. Once the reader has answered and the answer
-    // is built, it checks again as the last thing the service does before handing it over, in
-    // that same turn, so a channel unticked, slack-read turned off or a Disconnect started while
-    // the reader worked lets nothing through. The router still awaits secrets() and filters the
-    // answer after that, and the runtime sends it, so a change in those last moments can't stop
-    // an answer that had already passed. Slack not being connected, or having signed Bifrost
-    // out, is slack-not-connected, a thread the reader hasn't seen is bad-input, a read the
-    // reader dropped as the module left the channel is channel-not-chosen, even when the user
-    // ticked it again meanwhile, one it dropped as the run stopped is module-off, and anything
-    // else is call-failed, with the method and Slack's code in the Event log only, as the reader
-    // writes it. A read that's handed over writes its Permissive line.
+    // Each Slack call goes to the core's slack service, which waits for what's been handed to the
+    // reader before it, checks that the module may read Slack in the same turn as it asks the
+    // reader, and checks again in the same turn as it hands the answer over. A page comes back
+    // already cut to fit the host's line, off the main actor, so it goes to the router as it is
+    // until slack's step 8 part.
 
     @MainActor func slackChannels() async -> Result<WireValue, CallRefusal> {
-        await core.waitForReader()
-        let reader: SlackReader
-        switch slackReader() {
-        case .success(let ready): reader = ready
-        case .failure(let refusal): return .failure(refusal)
-        }
-        let result = await reader.names(core.channels(of: id), for: id)
-        // A channel unticked while the names were looked up isn't the module's any more.
-        let chosen = Set(core.channels(of: id))
-        let found = result.map { list in list.filter { chosen.contains($0.id) } }
-            .mapError(Self.namesRefusal)
-        let answer = handOver(found.map { WireValue.array($0.map(\.wire)) }, part: .channels)
-        if case .success(let channels) = found, case .success = answer {
-            core.noteChannelNames(channels)
-        }
-        return answer
+        await core.slackService.channels(for: calling()).map { .array($0.map(\.wire)) }
     }
 
     @MainActor func slackHistory(_ channel: String, limit: Int) async
         -> Result<WireValue, CallRefusal>
     {
-        await core.waitForReader()
-        let reader: SlackReader
-        switch slackReader(for: channel) {
-        case .success(let ready): reader = ready
-        case .failure(let refusal): return .failure(refusal)
-        }
-        let answer: Result<WireValue, CallRefusal>
-        switch await reader.history(channel, limit: limit, for: id) {
-        case .success(let page): answer = .success(await Self.fitted(page, thread: false))
-        case .failure(let problem): answer = .failure(Self.refusal(problem))
-        }
-        return handOver(answer, channel: channel, part: .history, target: channel)
+        await core.slackService.history(channel: channel, limit: limit, for: calling())
+            .map(\.wire)
     }
 
     @MainActor func slackThread(_ channel: String, ts: String) async
         -> Result<WireValue, CallRefusal>
     {
-        await core.waitForReader()
-        let reader: SlackReader
-        switch slackReader(for: channel) {
-        case .success(let ready): reader = ready
-        case .failure(let refusal): return .failure(refusal)
-        }
-        let answer: Result<WireValue, CallRefusal>
-        switch await reader.thread(channel, ts: ts, for: id) {
-        case .success(let page): answer = .success(await Self.fitted(page, thread: true))
-        case .failure(let problem): answer = .failure(Self.refusal(problem))
-        }
-        return handOver(answer, channel: channel, part: .thread, target: channel)
+        await core.slackService.thread(channel: channel, ts: ts, for: calling()).map(\.wire)
     }
 
     @MainActor func slackUser(_ user: String) async -> Result<WireValue, CallRefusal> {
-        await core.waitForReader()
-        let reader: SlackReader
-        switch slackReader() {
-        case .success(let ready): reader = ready
-        case .failure(let refusal): return .failure(refusal)
-        }
-        let found = await reader.user(user, for: id).mapError(Self.refusal)
-        let answer = found.map { name in
-            name.map { WireValue.object(["id": .string(user), "name": .string($0)]) } ?? .null
-        }
-        return handOver(answer, part: .user)
-    }
-
-    // The answer, when the module may still read Slack and the channel, if any, as this last
-    // check runs in the same turn as the answer goes back, with the Permissive line of a read
-    // that's handed over. Otherwise the refusal the module would get now.
-    @MainActor private func handOver(
-        _ answer: Result<WireValue, CallRefusal>, channel: String? = nil, part: PermissivePart,
-        target: String = ""
-    ) -> Result<WireValue, CallRefusal> {
-        if case .failure(let refusal) = slackReader(for: channel) { return .failure(refusal) }
-        if case .success = answer { core.notePermissive(part, module: id, target: target) }
-        return answer
-    }
-
-    // The reader, when the module may read Slack now: it's on, it holds slack-read, it chose the
-    // channel when the call reads one, and Slack's connected. slack-read goes first, as a module
-    // keeps its channels while the switch is off.
-    @MainActor private func slackReader(for channel: String? = nil)
-        -> Result<SlackReader, CallRefusal>
-    {
-        guard isOn() else { return .failure(.moduleOff) }
-        guard core.granted(.slackRead, to: module) else { return .failure(.notAllowed) }
-        if let channel, !core.channels(of: id).contains(channel) {
-            return .failure(.channelNotChosen)
-        }
-        guard core.isSlackConnected, let reader = core.slack?.reader else {
-            return .failure(.slackNotConnected)
-        }
-        return .success(reader)
-    }
-
-    // Names that didn't come within the reader's wait are Bifrost waiting its turn, not Slack
-    // failing, and the lookups go on, so the module hears too-fast and its next ask has them,
-    // rather than call-failed, which the framework takes as the end of the read until Refresh.
-    private static func namesRefusal(_ problem: SlackProblem) -> CallRefusal {
-        if case .rateLimited = problem { return .tooFast }
-        return refusal(problem)
-    }
-
-    private static func refusal(_ problem: SlackProblem) -> CallRefusal {
-        switch problem {
-        case .notConnected, .needsConnect: .slackNotConnected
-        case .notSeen: .badInput
-        case .channelLeft: .channelNotChosen
-        case .moduleStopped: .moduleOff
-        case .offline, .rateLimited, .slack, .badAnswer, .keychain: .callFailed
-        }
-    }
-
-    // The page measures each message as it goes, so it's fitted off the main actor.
-    @concurrent
-    private static func fitted(_ page: SlackPage, thread: Bool) async -> WireValue {
-        page.fitted(thread: thread)
+        await core.slackService.user(id: user, for: calling()).map { $0?.wire ?? .null }
     }
 
     func secrets() async -> [String] { readSecrets() }

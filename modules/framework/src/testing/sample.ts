@@ -9,24 +9,16 @@
 // The channels the sample's slack.channels lists are the ones the module counts as having chosen,
 // unless the run names others, and a page was never read from Slack, so its fetchedAt is null and
 // it's never pending. Bifrost would never send a sample run an update.
-import { Buffer } from 'node:buffer'
-
 import type { PermissionId } from '../build/manifest.ts'
-import {
-  checkSampleData,
-  sampleChannels,
-  sampleHistory,
-  sampleThreads,
-  sampleUsers,
-  threadKey,
-} from '../build/sample-data.ts'
+import { checkSampleData } from '../build/sample-data.ts'
 import { BifrostCallError } from '../client/calls.ts'
-import type { Json, SlackMessage } from '../client/calls.ts'
+import type { Json } from '../client/calls.ts'
 import { channelOf, parseCall } from './call-args.ts'
 import { bifrostDataSampleAnswers } from './generated/bifrost-data.ts'
 import { discussSampleAnswers } from './samples/discuss.ts'
 import { jobsSampleAnswers } from './samples/jobs.ts'
 import { notifySampleAnswers } from './samples/notify.ts'
+import { slackSampleAnswers } from './samples/slack.ts'
 import { storageSampleAnswers } from './samples/storage.ts'
 
 // Somewhere for an answer to write a line to the run's log, as Bifrost writes one to its Event
@@ -107,23 +99,13 @@ export function sampleAnswers(sample: unknown): Answer {
   const bifrostData = bifrostDataSampleAnswers(calls)
   const jobs = jobsSampleAnswers(calls)
   const discuss = discussSampleAnswers()
-  // Slack's answers as Bifrost reads them, or null when the sample has none.
-  const slack = <T>(key: string, read: (value: unknown) => T | null): T | null =>
-    Object.hasOwn(calls, key) ? read(calls[key]) : null
-  const channels = slack('slack.channels', sampleChannels)
-  const history = slack('slack.history', sampleHistory)
-  const threads = slack('slack.thread', sampleThreads)
-  const users = slack('slack.user', sampleUsers)
-
-  // The messages under the key, or no-sample-data when the sample has none for it.
-  const messages = (from: Record<string, SlackMessage[]> | null, key: string) =>
-    from !== null && Object.hasOwn(from, key) ? (from[key] ?? []) : refuse('no-sample-data')
+  const slack = slackSampleAnswers(calls)
 
   return (name, args, context) => {
     const call = parseCall(name, args)
     if (call === 'unknown-call' || call === 'bad-input') refuse(call)
     // The channels the user chose: the run's, when it names them, or the sample's own.
-    const chosen = context?.slackChannels ?? channels?.map(channel => channel.id) ?? []
+    const chosen = context?.slackChannels ?? slack.channels ?? []
     const channel = channelOf(call)
     if (channel !== null && !chosen.includes(channel)) refuse('channel-not-chosen')
     switch (call.name) {
@@ -143,57 +125,18 @@ export function sampleAnswers(sample: unknown): Answer {
       // A request only goes to the log, and waits discussWait after the last one.
       case 'discuss.request':
         return discuss(call, context)
-      // The chosen channels the sample lists, in the order they were chosen, as Bifrost gives the
-      // chosen channels Slack still has.
-      case 'slack.channels': {
-        if (channels === null) refuse('no-sample-data')
-        const named = (id: string) => channels.filter(channel => channel.id === id)
-        return chosen.flatMap(named).map(({ id, name }) => ({ id, name }))
-      }
+      // Slack's answers come from the sample as Bifrost reads it, each page cut to fit the
+      // host's line, and a user the sample doesn't name is null.
+      case 'slack.channels':
       case 'slack.history':
-        return fitted(messages(history, call.channel).slice(0, call.limit), false)
       case 'slack.thread':
-        return fitted(messages(threads, threadKey(call.channel, call.ts)), true)
       case 'slack.user': {
-        if (users === null) refuse('no-sample-data')
-        return Object.hasOwn(users, call.id) ? { id: call.id, name: users[call.id] ?? '' } : null
+        const answer = slack.answer(call, chosen)
+        return answer === undefined ? refuse('no-sample-data') : answer
       }
     }
   }
 }
 
-// The most bytes a Slack page's answer takes: the host's 64 KiB line, less a KiB for the rest of
-// the result line (SlackPage.answerBytes).
-export const answerBytes = 64 * 1024 - 1_024
-
-const wire = (message: SlackMessage): Json => ({ ...message })
-
-// The page as Bifrost gives it, cut to answerBytes (SlackPage.fitted), as 50 messages of 4,000
-// units can be far over the host's line. A channel's page keeps the newest messages that fit. A
-// thread's keeps its parent and then the newest replies that fit, oldest first as ever.
-function fitted(messages: readonly SlackMessage[], thread: boolean): Json {
-  const page = (kept: readonly SlackMessage[]): Json => ({
-    fetchedAt: null,
-    messages: kept.map(wire),
-    pending: false,
-  })
-  let size = bytes(page([]))
-  const kept: SlackMessage[] = []
-  const fits = (message: SlackMessage) => {
-    const more = bytes(wire(message)) + (kept.length === 0 ? 0 : 1)
-    if (size + more > answerBytes) return false
-    size += more
-    kept.push(message)
-    return true
-  }
-  const [parent, ...replies] = messages
-  if (!thread || parent === undefined) {
-    for (const message of messages) if (!fits(message)) break
-    return page(kept)
-  }
-  if (!fits(parent)) return page([])
-  for (const reply of replies.reverse()) if (!fits(reply)) break
-  return page([parent, ...kept.slice(1).reverse()])
-}
-
-const bytes = (value: Json) => Buffer.byteLength(JSON.stringify(value), 'utf8')
+// The most bytes a Slack page's answer takes (SlackPage.answerBytes).
+export { answerBytes } from './samples/slack.ts'

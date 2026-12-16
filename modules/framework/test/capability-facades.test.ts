@@ -15,6 +15,7 @@ import { bifrostDataLimits, bifrostDataRefusalCodes } from '../src/client/genera
 import { discussLimits, discussRefusalCodes } from '../src/client/generated/discuss.ts'
 import { jobsLimits, jobsRefusalCodes } from '../src/client/generated/jobs.ts'
 import { notifyLimits, notifyRefusalCodes } from '../src/client/generated/notify.ts'
+import { slackLimits, slackRefusalCodes } from '../src/client/generated/slack.ts'
 import { storageLimits, storageRefusalCodes } from '../src/client/generated/storage.ts'
 import {
   bifrostDataCallPermissions,
@@ -23,6 +24,7 @@ import {
 import { discussCallPermissions, discussRefusalTexts } from '../src/testing/generated/discuss.ts'
 import { jobsCallPermissions, jobsRefusalTexts } from '../src/testing/generated/jobs.ts'
 import { notifyCallPermissions, notifyRefusalTexts } from '../src/testing/generated/notify.ts'
+import { slackCallPermissions, slackRefusalTexts } from '../src/testing/generated/slack.ts'
 import { storageCallPermissions, storageRefusalTexts } from '../src/testing/generated/storage.ts'
 import { callPermissions, refusalTexts } from '../src/testing/sample.ts'
 import { findLet, readSwift } from './swift-source.ts'
@@ -63,6 +65,13 @@ const generated = [
     codes: discussRefusalCodes,
     texts: discussRefusalTexts,
     permissions: discussCallPermissions,
+  },
+  {
+    capability: 'slack',
+    limits: slackLimits,
+    codes: slackRefusalCodes,
+    texts: slackRefusalTexts,
+    permissions: slackCallPermissions,
   },
 ]
 

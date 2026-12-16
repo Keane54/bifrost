@@ -97,7 +97,7 @@ private struct Bed {
         Task { await reader.history(asked, limit: 30, for: asker) }
     }
 
-    func calls(_ method: SlackMethod = .conversationsHistory) -> [SlackCall] {
+    func calls(_ method: SlackMethod = .conversationsHistory) -> [SlackWebCall] {
         web.calls(method)
     }
 

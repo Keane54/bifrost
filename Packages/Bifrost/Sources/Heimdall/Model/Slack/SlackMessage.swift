@@ -3,21 +3,15 @@ import BifrostModuleHostCore
 import BifrostSessions
 import Foundation
 
-// What the reader takes from Slack's answers and hands a module. Slack's text is untrusted, so a
-// message keeps only what the module's answer has room for: its ts, its user's id when it's one of
-// Slack's, its text cleaned of anything that could change how it reads and cut to textUnits, the
-// thread it's in, how many replies it has and whether it was edited. Joins, leaves, topic,
-// purpose, name and pin messages aren't messages anyone wrote, so they're left out.
+// What the reader takes from Slack's answers and hands a module. slack.json's generated types give
+// the shapes, their wire and how a sample file's answer is read back; this builds them from
+// Slack's own answers. Slack's text is untrusted, so a message keeps only what the module's answer
+// has room for: its ts, its user's id when it's one of Slack's, its text cleaned of anything that
+// could change how it reads and cut to textUnits, the thread it's in, how many replies it has and
+// whether it was edited. Joins, leaves, topic, purpose, name and pin messages aren't messages
+// anyone wrote, so they're left out.
 
-// One message, as slack.history and slack.thread give it to a module.
-package struct SlackMessage: Sendable, Equatable {
-    package let ts: String
-    package let user: String?
-    package let text: String
-    package let threadTs: String?
-    package let replies: Int
-    package let edited: Bool
-
+extension SlackMessage {
     // The most UTF-16 units one message's text keeps, "…" included.
     package static let textUnits = 4_000
     // The subtypes Slack gives the messages it writes itself, which never reach a module.
@@ -25,57 +19,6 @@ package struct SlackMessage: Sendable, Equatable {
         "channel_join", "channel_leave", "channel_topic", "channel_purpose", "channel_name",
         "pinned_item", "unpinned_item",
     ]
-
-    package init(
-        ts: String, user: String?, text: String, threadTs: String?, replies: Int, edited: Bool
-    ) {
-        self.ts = ts
-        self.user = user
-        self.text = text
-        self.threadTs = threadTs
-        self.replies = replies
-        self.edited = edited
-    }
-
-    package var wire: WireValue {
-        .object([
-            "edited": .bool(edited), "replies": .number(Double(replies)), "text": .string(text),
-            "threadTs": threadTs.map(WireValue.string) ?? .null, "ts": .string(ts),
-            "user": user.map(WireValue.string) ?? .null,
-        ])
-    }
-
-    // A message read back from the shape wire gives it, which is how a sample file gives a
-    // module the messages a real read would: exactly wire's keys, ids of Slack's own form and a
-    // whole count, or nil. The text is cleaned and cut as Slack's is.
-    package init?(wire: WireValue) {
-        guard case .object(let fields) = wire, Set(fields.keys) == Self.wireKeys,
-            case .string(let ts)? = fields["ts"], SlackIDs.isTimestamp(ts),
-            let user = Self.nullableID(fields["user"], SlackIDs.isUser),
-            case .string(let text)? = fields["text"],
-            let thread = Self.nullableID(fields["threadTs"], SlackIDs.isTimestamp),
-            case .number(let count)? = fields["replies"], isWhole(count, in: 0...1_000_000),
-            case .bool(let edited)? = fields["edited"]
-        else { return nil }
-        self.init(
-            ts: ts, user: user, text: Self.clean(text), threadTs: thread, replies: Int(count),
-            edited: edited)
-    }
-
-    private static let wireKeys: Set<String> = [
-        "edited", "replies", "text", "threadTs", "ts", "user",
-    ]
-
-    // .some(nil) for null, .some(the id) for an id the check takes, and nil for anything else.
-    private static func nullableID(_ value: WireValue?, _ isValid: (String) -> Bool)
-        -> String??
-    {
-        switch value {
-        case .null?: .some(nil)
-        case .string(let id)? where isValid(id): .some(id)
-        default: nil
-        }
-    }
 
     // A message from one object of Slack's messages list, or nil for one that's left out or that
     // has no ts of Slack's form. An id that isn't a user's, a thread ts that isn't a ts and a
@@ -97,7 +40,7 @@ package struct SlackMessage: Sendable, Equatable {
     }
 
     // The text with every unsafe character gone but the tab and LF (cleanText), cut to
-    // textUnits with "…" at the end when it's longer.
+    // textUnits with "…" at the end when it's longer, as slack.json's kept text is.
     static func clean(_ text: String) -> String {
         let clean = cleanText(text, lines: true)
         guard clean.utf16.count > textUnits else { return clean }
@@ -113,27 +56,7 @@ package struct SlackMessage: Sendable, Equatable {
     }
 }
 
-// What a module gets from slack.history or slack.thread: the messages, when Bifrost last read
-// them from Slack in whole milliseconds since 1970 (null before the first read), and whether a
-// read for them is waiting or running.
-package struct SlackPage: Sendable, Equatable {
-    package let messages: [SlackMessage]
-    package let fetchedAt: Int?
-    package let pending: Bool
-
-    package init(messages: [SlackMessage], fetchedAt: Int?, pending: Bool) {
-        self.messages = messages
-        self.fetchedAt = fetchedAt
-        self.pending = pending
-    }
-
-    package var wire: WireValue {
-        .object([
-            "fetchedAt": fetchedAt.map { .number(Double($0)) } ?? .null,
-            "messages": .array(messages.map(\.wire)), "pending": .bool(pending),
-        ])
-    }
-
+extension SlackPage {
     // The most bytes an answer takes: the host's line cap, less a KiB for the rest of the result
     // line, as sessions.list's. The secret filter that runs after only makes text shorter.
     package static let answerBytes = HostLimits.lineBytes - 1_024
@@ -144,11 +67,16 @@ package struct SlackPage: Sendable, Equatable {
     // keeps the parent and then the newest replies that fit, oldest first as ever. A page can
     // then hold fewer messages than the module asked for.
     package func fitted(thread: Bool = false) -> WireValue {
+        cut(thread: thread).wire
+    }
+
+    // The page fitted keeps, as a page, so the slack service can cut it before its last check.
+    package func cut(thread: Bool = false) -> SlackPage {
         let empty = SlackPage(messages: [], fetchedAt: fetchedAt, pending: pending)
         // The page with no messages, brackets included, then each message and the comma before
         // every one but the first.
         guard var bytes = try? JSONFile.encode(empty.wire, form: .compact).count else {
-            return empty.wire
+            return empty
         }
         var kept: [SlackMessage] = []
         func fits(_ message: SlackMessage) -> Bool {
@@ -162,7 +90,7 @@ package struct SlackPage: Sendable, Equatable {
             return true
         }
         if thread, let parent = messages.first {
-            guard fits(parent) else { return empty.wire }
+            guard fits(parent) else { return empty }
             for reply in messages.dropFirst().reversed() {
                 guard fits(reply) else { break }
             }
@@ -172,40 +100,13 @@ package struct SlackPage: Sendable, Equatable {
                 guard fits(message) else { break }
             }
         }
-        return SlackPage(messages: kept, fetchedAt: fetchedAt, pending: pending).wire
+        return SlackPage(messages: kept, fetchedAt: fetchedAt, pending: pending)
     }
 }
 
-// A public channel, by its id and its name without the #.
-package struct SlackChannel: Sendable, Equatable {
-    package let id: String
-    package let name: String
-
+extension SlackChannel {
     // Slack's own cap on a channel's name.
     package static let nameUnits = 80
-
-    package init(id: String, name: String) {
-        self.id = id
-        self.name = name
-    }
-
-    // As slack.channels gives it.
-    package var wire: WireValue {
-        .object(["id": .string(id), "name": .string(name)])
-    }
-
-    // A channel read back from the shape wire gives it, as a sample file gives one: exactly an
-    // id of a public channel's form and a name, cleaned, on one line and cut as Slack's are, that
-    // isn't empty, or nil.
-    package init?(wire: WireValue) {
-        guard case .object(let fields) = wire, Set(fields.keys) == ["id", "name"],
-            case .string(let id)? = fields["id"], SlackIDs.isChannel(id),
-            case .string(let given)? = fields["name"]
-        else { return nil }
-        let name = FieldText.cut(cleanText(given).trimmed()[...], to: Self.nameUnits)
-        guard !name.isEmpty else { return nil }
-        self.init(id: id, name: name)
-    }
 
     // The flags of a channel that isn't public. Each has to be missing or false.
     static let notPublic = ["is_private", "is_im", "is_mpim", "is_group"]

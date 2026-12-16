@@ -21,6 +21,7 @@ private let specCalls: [String: [String]] = [
     "bifrost-data": BifrostDataCall.Name.allCases.map(\.rawValue),
     "jobs": JobsCall.Name.allCases.map(\.rawValue),
     "discuss": DiscussCall.Name.allCases.map(\.rawValue),
+    "slack": SlackCall.Name.allCases.map(\.rawValue),
 ]
 
 @MainActor

@@ -161,4 +161,26 @@ struct CapabilityFacadesTests {
         #expect(ModulePermission.discuss.rawValue == "discuss")
         #expect(ModuleCall.permission(forName: "discuss.request") == .discuss)
     }
+
+    @Test func slackMatchesItsSpec() {
+        #expect(CallLimits.standard.slackHistory == 1...50)
+        #expect(CallLimits.standard.slackHistoryDefault == 30)
+        #expect(
+            CallRefusal(rawValue: "slack-not-connected")?.message
+                == "Slack isn't connected, so ask the user to connect it in Settings > Modules.")
+        #expect(CallRefusal.slackNotConnected.rawValue == "slack-not-connected")
+        #expect(
+            CallRefusal(rawValue: "channel-not-chosen")?.message
+                == "The user hasn't chosen this channel for this module.")
+        #expect(CallRefusal.channelNotChosen.rawValue == "channel-not-chosen")
+        #expect(ModulePermission(rawValue: "slack-read")?.tier == .permissive)
+        #expect(
+            ModulePermission(rawValue: "slack-read")?.title
+                == "Read messages in the public Slack channels you choose")
+        #expect(ModulePermission.slackRead.rawValue == "slack-read")
+        #expect(ModuleCall.permission(forName: "slack.channels") == .slackRead)
+        #expect(ModuleCall.permission(forName: "slack.history") == .slackRead)
+        #expect(ModuleCall.permission(forName: "slack.thread") == .slackRead)
+        #expect(ModuleCall.permission(forName: "slack.user") == .slackRead)
+    }
 }

@@ -13,6 +13,8 @@ import { parseJobsCall } from './generated/jobs.ts'
 import type { JobsParsedCall } from './generated/jobs.ts'
 import { parseNotifyCall } from './generated/notify.ts'
 import type { NotifyParsedCall } from './generated/notify.ts'
+import { parseSlackCall, slackFormats } from './generated/slack.ts'
+import type { SlackParsedCall } from './generated/slack.ts'
 import { parseStorageCall, storageFormats } from './generated/storage.ts'
 import type { StorageParsedCall } from './generated/storage.ts'
 
@@ -23,20 +25,15 @@ export type ParsedCall =
   | BifrostDataParsedCall
   | JobsParsedCall
   | DiscussParsedCall
-  | { readonly name: 'slack.channels' }
-  | { readonly name: 'slack.history'; readonly channel: string; readonly limit: number }
-  | { readonly name: 'slack.thread'; readonly channel: string; readonly ts: string }
-  | { readonly name: 'slack.user'; readonly id: string }
+  | SlackParsedCall
 
-// The shapes of Slack's ids (SlackIDs.swift). A channel is C and 8 to 12 capital letters or
-// digits, which leaves out direct messages (D) and group messages (G), a user is U or W and the
-// same, and a message's ts is 10 digits, a dot and 6 digits.
+// The shapes of Slack's ids, slack.json's formats (SlackIDs.swift). A channel is C and 8 to 12
+// capital letters or digits, which leaves out direct messages (D) and group messages (G), a user
+// is U or W and the same, and a message's ts is 10 digits, a dot and 6 digits.
 export const slackIDs = Object.freeze({
-  isChannel: (id: unknown): id is string =>
-    typeof id === 'string' && /^C[A-Z0-9]{8,12}$/.test(id),
-  isUser: (id: unknown): id is string => typeof id === 'string' && /^[UW][A-Z0-9]{8,12}$/.test(id),
-  isTimestamp: (ts: unknown): ts is string =>
-    typeof ts === 'string' && /^[0-9]{10}\.[0-9]{6}$/.test(ts),
+  isChannel: slackFormats.isChannel,
+  isUser: slackFormats.isUser,
+  isTimestamp: slackFormats.isTs,
 })
 
 // The channel a Slack call reads, which Bifrost checks the user chose for the module before
@@ -47,11 +44,10 @@ export function channelOf(call: ParsedCall): string | null {
 
 export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call' | 'bad-input' {
   switch (name) {
-    // Storage's, notify's, the data calls, a job and a Discuss request are read by their
-    // generated parse (StorageCall.parse, NotifyCall.parse, BifrostDataCall.parse, JobsCall.parse
-    // and DiscussCall.parse), which takes a null that's there as a value, so notify's null body is
-    // bad-input as in Bifrost. A job's prompt and input are the one text that's cleaned rather
-    // than turned down, and the caps and the blank check read the cleaned text.
+    // Every call is read by its capability's generated parse (StorageCall.parse and the rest),
+    // which takes a null that's there as a value, so notify's null body and slack.history's null
+    // limit are bad-input as in Bifrost. A job's prompt and input are the one text that's cleaned
+    // rather than turned down, and the caps and the blank check read the cleaned text.
     case 'storage.get':
     case 'storage.set':
       return parseStorageCall(name, args)
@@ -66,29 +62,10 @@ export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call'
     case 'discuss.request':
       return parseDiscussCall(name, args)
     case 'slack.channels':
-      return objectFields(args, []) === null ? 'bad-input' : { name }
-    // limit is a whole number from 1 to slackHistory, and slackHistoryDefault when it's left out.
-    // A null limit isn't left out, so it's bad-input, as in Bifrost.
-    case 'slack.history': {
-      const fields = objectFields(args, ['channel', 'limit'])
-      if (fields === null) return 'bad-input'
-      const channel = fields.channel
-      const limit = Object.hasOwn(fields, 'limit') ? fields.limit : limits.slackHistoryDefault
-      if (!slackIDs.isChannel(channel) || typeof limit !== 'number') return 'bad-input'
-      if (!Number.isInteger(limit) || limit < 1 || limit > limits.slackHistory) return 'bad-input'
-      return { name, channel, limit }
-    }
-    case 'slack.thread': {
-      const fields = objectFields(args, ['channel', 'ts'])
-      const channel = fields?.channel
-      const ts = fields?.ts
-      if (!slackIDs.isChannel(channel) || !slackIDs.isTimestamp(ts)) return 'bad-input'
-      return { name, channel, ts }
-    }
-    case 'slack.user': {
-      const id = objectFields(args, ['id'])?.id
-      return slackIDs.isUser(id) ? { name, id } : 'bad-input'
-    }
+    case 'slack.history':
+    case 'slack.thread':
+    case 'slack.user':
+      return parseSlackCall(name, args)
     default:
       return 'unknown-call'
   }
@@ -142,15 +119,6 @@ export function callText(
     if (isHidden(code) && !allowed.includes(code)) return null
   }
   return hasStackedMarks(value) ? null : value
-}
-
-// The object's fields when every key is one of these, and null for anything else, so a misspelt
-// optional key is turned down rather than quietly doing nothing.
-function objectFields(value: unknown, keys: readonly string[]): Record<string, Json> | null {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
-  return Object.keys(value).every(key => keys.includes(key))
-    ? (value as Record<string, Json>)
-    : null
 }
 
 // A storage key holds 1 to storageKey of a-z, 0-9, ".", "_" and "-", as storage.json's key

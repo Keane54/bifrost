@@ -73,7 +73,7 @@ package enum NotesCall: Sendable, Equatable {
         case .list:
             guard let fields = objectFields(args, only: ["limit"]),
                 let limit = wireWhole(
-                    fields["limit"] ?? .number(Double(limits.noteListDefault)), in: limits.noteList)
+                    fields["limit"], in: limits.noteList, orLeftOut: limits.noteListDefault)
             else { return .failure(.badInput) }
             return .success(.list(limit: limit))
         case .write:

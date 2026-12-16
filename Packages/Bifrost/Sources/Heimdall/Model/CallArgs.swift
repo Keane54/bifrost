@@ -54,6 +54,13 @@ func wireWhole(_ value: WireValue?, in range: ClosedRange<Int>) -> Int? {
     return Int(number)
 }
 
+// The same for an arg whose default is a limit, which it takes as it is when it's left out, as
+// slack.history's limit always has.
+func wireWhole(_ value: WireValue?, in range: ClosedRange<Int>, orLeftOut fallback: Int) -> Int? {
+    guard let value else { return fallback }
+    return wireWhole(value, in: range)
+}
+
 // A time in whole milliseconds since 1970, up to the largest whole number a module's JavaScript
 // holds exactly.
 func wireTime(_ value: WireValue?) -> Int? {

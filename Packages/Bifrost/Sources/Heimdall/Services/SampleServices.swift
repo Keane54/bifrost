@@ -19,6 +19,7 @@ package struct SampleServices: ModuleServices {
     private let bifrostData: BifrostDataSamples
     private let jobs: JobsSamples
     private let discussRequests: DiscussSamples
+    private let slack: SlackSamples
     private let on: @MainActor @Sendable () -> Bool
 
     // The clock and limits time the wait between two Discuss requests, as the desk's do.
@@ -37,6 +38,9 @@ package struct SampleServices: ModuleServices {
             serviceStatus: data.serviceStatus)
         jobs = JobsSamples(text: data.jobText, json: data.jobJSON)
         discussRequests = DiscussSamples(clock: clock, wait: limits.discussCooldown, log: log)
+        slack = SlackSamples(
+            channels: data.slackChannels, history: data.slackHistory,
+            threads: data.slackThreads, users: data.slackUsers)
         on = isOn
     }
 
@@ -100,29 +104,26 @@ package struct SampleServices: ModuleServices {
         data.slackChannels?.contains { $0.id == id } ?? false
     }
 
+    // The Slack calls go through their generated glue to their sample, which answers from the
+    // file, and the glue cuts a page to fit the host's line off the main actor, as a real page is.
     @MainActor package func slackChannels() async -> Result<WireValue, CallRefusal> {
-        Self.answer(data.slackChannels).map { .array($0.map(\.wire)) }
+        await SlackCall.channels.serve(with: slack, for: calling())
     }
 
     @MainActor package func slackHistory(_ channel: String, limit: Int) async
         -> Result<WireValue, CallRefusal>
     {
-        guard let messages = data.slackHistory?[channel] else { return .failure(.noSampleData) }
-        return .success(await Self.page(Array(messages.prefix(limit)), thread: false))
+        await SlackCall.history(channel: channel, limit: limit).serve(with: slack, for: calling())
     }
 
     @MainActor package func slackThread(_ channel: String, ts: String) async
         -> Result<WireValue, CallRefusal>
     {
-        let key = SampleData.threadKey(channel: channel, ts: ts)
-        guard let messages = data.slackThreads?[key] else { return .failure(.noSampleData) }
-        return .success(await Self.page(messages, thread: true))
+        await SlackCall.thread(channel: channel, ts: ts).serve(with: slack, for: calling())
     }
 
     @MainActor package func slackUser(_ id: String) async -> Result<WireValue, CallRefusal> {
-        Self.answer(data.slackUsers).map { users in
-            users[id].map { .object(["id": .string(id), "name": .string($0)]) } ?? .null
-        }
+        await SlackCall.user(id: id).serve(with: slack, for: calling())
     }
 
     // None of Bifrost's secrets ever reach a sample run, so there's nothing to mask.
@@ -145,11 +146,5 @@ package struct SampleServices: ModuleServices {
     private static func answer<T>(_ answer: T?) -> Result<T, CallRefusal> {
         guard let answer else { return .failure(.noSampleData) }
         return .success(answer)
-    }
-
-    // A page fitted to the host's line, measured off the main actor.
-    @concurrent
-    private static func page(_ messages: [SlackMessage], thread: Bool) async -> WireValue {
-        SlackPage(messages: messages, fetchedAt: nil, pending: false).fitted(thread: thread)
     }
 }

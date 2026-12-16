@@ -45,7 +45,7 @@ extension HeimdallCoreTests {
                     ObjectIdentifier(core.storageService), ObjectIdentifier(core.notifyService),
                     ObjectIdentifier(core.bifrostDataService),
                     ObjectIdentifier(core.jobsService), ObjectIdentifier(core.discussService),
-                    ObjectIdentifier(hearing),
+                    ObjectIdentifier(core.slackService), ObjectIdentifier(hearing),
                 ])
 
         core.runEnded("demo")

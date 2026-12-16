@@ -528,20 +528,22 @@ class CapabilitySwift {
   }
 
   // An arg read from the fields: its default when it's left out, and nil inside for an optional
-  // arg with no default.
+  // arg with no default. A whole number whose default is a limit takes that limit as it is when
+  // it's left out, rather than through the range check, as the limits a test lowers can put the
+  // range below the default.
   private argRead(arg: ArgModel, call: CallModel): string {
     const field = `fields[${swiftString(arg.name)}]`
     if (arg.optional) return `optionalArg(${field}, ${this.reader(arg.form, call)})`
     if (!Object.hasOwn(arg, 'default')) return this.read(arg.form, field, call)
+    if (arg.form.kind === 'int' && typeof arg.default === 'string') {
+      return `wireWhole(${field}, in: ${this.range(arg.form.range)}, orLeftOut: ` +
+        `limits.${arg.default})`
+    }
     return this.read(arg.form, `${field} ?? ${this.defaultValue(arg)}`, call)
   }
 
   private defaultValue(arg: ArgModel): string {
-    const given = arg.default as Json
-    if (typeof given === 'string' && arg.form.kind === 'int') {
-      return `.number(Double(limits.${given}))`
-    }
-    return wireLiteral(given)
+    return wireLiteral(arg.default as Json)
   }
 
   private serve(): string[] {

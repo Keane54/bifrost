@@ -1,5 +1,5 @@
 {
-  "capabilities": ["storage", "notify", "bifrost-data", "jobs", "discuss"],
+  "capabilities": ["storage", "notify", "bifrost-data", "jobs", "discuss", "slack"],
   "refusalOrder": [
     "module-off",
     "not-allowed",
@@ -17,7 +17,9 @@
     "discuss-open",
     "discuss-too-soon",
     "not-available-yet",
-    "no-sample-data"
+    "no-sample-data",
+    "slack-not-connected",
+    "channel-not-chosen"
   ],
   "refusals": {
     "module-off": {

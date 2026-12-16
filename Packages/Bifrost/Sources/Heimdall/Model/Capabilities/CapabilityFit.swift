@@ -11,4 +11,16 @@ package enum CapabilityFit {
     package static func sessions(_ rows: [Session]) async -> WireValue {
         SessionSummary.fitted(rows)
     }
+
+    // slack.history's page, keeping the newest messages that fit.
+    @concurrent
+    package static func history(_ page: SlackPage) async -> WireValue {
+        page.fitted(thread: false)
+    }
+
+    // slack.thread's page, keeping the parent and then the newest replies that fit.
+    @concurrent
+    package static func thread(_ page: SlackPage) async -> WireValue {
+        page.fitted(thread: true)
+    }
 }

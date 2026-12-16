@@ -7,6 +7,7 @@ import { discussCalls } from './generated/discuss.ts'
 import { jobsCalls } from './generated/jobs.ts'
 import type { JobAnswer } from './generated/jobs.ts'
 import { notifyCalls } from './generated/notify.ts'
+import { slackCalls } from './generated/slack.ts'
 import { storageCalls } from './generated/storage.ts'
 
 // The answers of the calls that read Bifrost's data, which bifrost-data.json describes.
@@ -24,6 +25,12 @@ export type { JobAnswer } from './generated/jobs.ts'
 // A card the user can copy from when Bifrost shows a Discuss request, which discuss.json
 // describes. It never goes with their prompt.
 export type { DiscussCard } from './generated/discuss.ts'
+// What the Slack calls give, which slack.json describes: a public channel the user chose, one
+// message, whose text is in Slack's own markup for slackText to read, and a page of them. A page
+// can hold fewer messages than were asked for, as Bifrost keeps each answer under the host's size
+// cap, and pending can last a minute or more, as every Bifrost in a workspace shares Slack's
+// budget.
+export type { SlackChannel, SlackMessage, SlackPage } from './generated/slack.ts'
 
 // Any value a call can carry, as JSON.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -109,36 +116,6 @@ export interface JobRequest {
   readonly json?: boolean
 }
 
-// A public Slack channel the user chose for the module, by its id and its name without the #.
-export interface SlackChannel {
-  readonly id: string
-  readonly name: string
-}
-
-// One message. ts is its id in the channel, such as 1765101600.000100, user is its author's id or
-// null for a message with no user, and threadTs is the ts of the thread it's in, which a thread's
-// parent has too, or null outside a thread. text is in Slack's own markup, which slackText reads,
-// with hidden characters taken out and cut at 4,000 UTF-16 units.
-export interface SlackMessage {
-  readonly ts: string
-  readonly user: string | null
-  readonly text: string
-  readonly threadTs: string | null
-  readonly replies: number
-  readonly edited: boolean
-}
-
-// What slack.history and slack.thread give: the messages, fetchedAt for when Bifrost last read them
-// from Slack (null before the first read and in sample mode), and pending while a read for them
-// waits or runs. A page can hold fewer messages than were asked for, as Bifrost keeps each answer
-// under the host's size cap, and pending can last a minute or more, as every Bifrost in a
-// workspace shares Slack's budget.
-export interface SlackPage {
-  readonly messages: SlackMessage[]
-  readonly fetchedAt: number | null
-  readonly pending: boolean
-}
-
 // A Slack message for a SourceLink to open: its channel, its ts and, for a reply, the ts of the
 // thread it's in. A null thread counts as none, so a message's threadTs can go in as it is.
 export interface SlackRef {
@@ -203,19 +180,5 @@ export const bifrost = Object.freeze({
   discuss: discussCalls(call).discuss,
   // Each needs slack-read and reads only the channels the user chose for the module, so any other
   // channel is refused with channel-not-chosen.
-  slack: Object.freeze({
-    // The chosen channels Slack still has, in the order the user chose them.
-    channels: (): Promise<SlackChannel[]> => call('slack.channels'),
-    // The channel's newest messages, newest first, up to limit of them.
-    history: (channel: string, options?: { limit?: number }): Promise<SlackPage> =>
-      call('slack.history', { channel, limit: options?.limit }),
-    // A thread by its parent's ts: the parent, then its replies oldest first. Bifrost only reads a
-    // thread whose parent it has seen in the channel's history, and refuses any other with
-    // bad-input.
-    thread: (channel: string, ts: string): Promise<SlackPage> =>
-      call('slack.thread', { channel, ts }),
-    // The name of someone who wrote or was mentioned in a chosen channel, or null.
-    user: (id: string): Promise<{ readonly id: string; readonly name: string } | null> =>
-      call('slack.user', { id }),
-  }),
+  slack: slackCalls(call),
 })

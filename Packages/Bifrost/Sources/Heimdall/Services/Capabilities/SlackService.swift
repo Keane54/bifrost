@@ -1,0 +1,376 @@
+import BifrostFoundation
+import BifrostModuleHostCore
+import Foundation
+import Observation
+
+// Slack behind slack.json's calls: Bifrost's one connection, the reader that reads the channels
+// the user chose for each module, the names Settings shows and the list a channel picker loaded.
+// The core keeps the records, the desk and the picker, and gives the service the channels each
+// module chose, the modules that hold slack-read and the throttled Event log lines of their reads.
+//
+// Each call waits for what's been handed to the reader before it (the stops of runs that have
+// ended and the channels a module lost), then checks in the same turn as it asks the reader that
+// the module may read Slack now: it's on, it holds slack-read, it chose the channel when the call
+// reads one, and Slack's connected, in that order. Once the reader has answered and a page is cut
+// to fit the host's line, it checks again as the last thing it does before handing the answer
+// over, in that same turn, so a channel unticked, slack-read turned off or a Disconnect started
+// while the reader worked lets nothing through. The router still waits for Bifrost's secrets and
+// filters the answer after that, and the runtime sends it, so a change in those last moments can't
+// stop an answer that had already passed. Slack not being connected, or having signed
+// Bifrost out, is slack-not-connected, a thread the reader hasn't seen is bad-input, a read the
+// reader dropped as the module left the channel is channel-not-chosen, even when the user ticked
+// it again meanwhile, one it dropped as the run stopped is module-off, and anything else is
+// call-failed, with the method and Slack's code in the Event log only, as the reader writes it. A
+// read that's handed over writes its Permissive line.
+//
+// A run's end and slack-read turned off hand the reader the module's stop, and a Disconnect or a
+// sign-out tells the core every module that held slack-read has lost it, once the reader has
+// dropped everything it held.
+@MainActor
+@Observable
+package final class SlackService: SlackCalls {
+    // Slack's account and reader, in a build that can connect it.
+    @ObservationIgnored package let parts: SlackParts?
+    // Runs with the channels whose messages the reader has seen change, and with every channel
+    // any module reads right after Slack connects and once a Disconnect or a sign-out has dropped
+    // what the reader held, so each module asks again and hears what it can read now. connection
+    // is true for those two, as the framework's hooks ask again then even after a read that
+    // failed. The hub sets it and sends each running module that reads one of them an update.
+    @ObservationIgnored package var onUpdate:
+        @MainActor (_ channels: [String], _ connection: Bool) -> Void = { _, _ in }
+    // Runs with every module that held slack-read once a Disconnect or a sign-out has dropped what
+    // the reader held, as each has lost what it could read. The core sets it to tell its services.
+    @ObservationIgnored package var onLost: @MainActor (ModulePermission, [String]) -> Void = {
+        _, _ in
+    }
+
+    // The names of the modules' chosen channels this run, for Settings, by id, from the list a
+    // picker loaded or a module's own channel list. They live in memory only, as names are never
+    // stored, and go when Slack disconnects or signs out.
+    private var names: [String: String] = [:]
+    // True from the moment a Disconnect or a sign-out starts until the next connect. The account
+    // still says it's connected while it revokes the tokens at Slack, but nothing should read
+    // Slack or keep a name from it by then.
+    private var going = false
+
+    @ObservationIgnored private let chosen: @MainActor (String) -> [String]
+    @ObservationIgnored private let readers: @MainActor () -> [String]
+    @ObservationIgnored private let everyChannel: @MainActor () -> [String]
+    @ObservationIgnored private let picking: @MainActor () -> [String]
+    @ObservationIgnored private let permissive: @MainActor (PermissivePart, String, String) -> Void
+    // The newest channel list a picker loaded, kept only while a picker's on the desk and Slack's
+    // connected, so a Save can give Settings the names of the channels the user ticked.
+    @ObservationIgnored private var pickerList: [SlackChannel] = []
+    // The newest work handed to the reader, which waits for the work before it, so it all reaches
+    // the reader in turn and a Slack call can wait for it.
+    @ObservationIgnored private var readerWork: Task<Void, Never>?
+    // The modules with a run whose end the reader hasn't heard yet, so a second end of the same
+    // run, as a Remove of a running module sends, hands it nothing.
+    @ObservationIgnored private var running: Set<String> = []
+    // True while a Disconnect tells the core what each module lost. The reader has just dropped
+    // everything, so the revoke that comes back hands it no stop.
+    @ObservationIgnored private var losingAll = false
+
+    // channels gives the channels the user chose for a module, readers the modules whose record
+    // holds slack-read, everyChannel every channel any record has chosen, whether its slack-read
+    // is on or not, and picking the modules whose channel picker is on the desk. permissive writes
+    // a read's Event log line, at most one a minute for each module, part and target.
+    package init(
+        parts: SlackParts?, channels: @escaping @MainActor (String) -> [String],
+        readers: @escaping @MainActor () -> [String],
+        everyChannel: @escaping @MainActor () -> [String],
+        picking: @escaping @MainActor () -> [String],
+        permissive: @escaping @MainActor (PermissivePart, String, String) -> Void
+    ) {
+        self.parts = parts
+        chosen = channels
+        self.readers = readers
+        self.everyChannel = everyChannel
+        self.picking = picking
+        self.permissive = permissive
+        let me = ServiceRef()
+        // From the start of a Disconnect or a sign-out Slack counts as gone, and once the reader
+        // has dropped what it held the names and the picker's list go too and every module that
+        // reads Slack hears so. The next connect makes Slack count again, and every module that
+        // reads Slack hears that too. Each chains what the shell set before, the reader's
+        // forgetAll among them.
+        if let account = parts?.account {
+            let before = account.onDisconnect
+            account.onDisconnect = {
+                me.service?.going = true
+                await before()
+                me.service?.gone()
+            }
+            let connected = account.onConnect
+            account.onConnect = {
+                connected()
+                me.service?.going = false
+                me.service?.tellEveryModule()
+            }
+        }
+        me.service = self
+        // The reader calls its handler on its own actor, so the update hops to the main actor.
+        if let reader = parts?.reader {
+            Task {
+                await reader.setOnUpdate { channels in
+                    Task { @MainActor in me.service?.onUpdate(channels, false) }
+                }
+            }
+        }
+    }
+
+    // MARK: Calls
+
+    package func channels(for module: CallingModule) async -> Result<[SlackChannel], CallRefusal> {
+        await waitForReader()
+        let reader: SlackReader
+        switch ready(module) {
+        case .success(let ready): reader = ready
+        case .failure(let refusal): return .failure(refusal)
+        }
+        let result = await reader.names(chosen(module.id), for: module.id)
+        // A channel unticked while the names were looked up isn't the module's any more.
+        let now = Set(chosen(module.id))
+        let found = result.map { list in list.filter { now.contains($0.id) } }
+            .mapError(Self.namesRefusal)
+        let answer = handOver(found, module, part: .channels)
+        if case .success(let list) = answer { noteChannelNames(list) }
+        return answer
+    }
+
+    package func history(channel: String, limit: Int, for module: CallingModule) async
+        -> Result<SlackPage, CallRefusal>
+    {
+        await waitForReader()
+        let reader: SlackReader
+        switch ready(module, channel: channel) {
+        case .success(let ready): reader = ready
+        case .failure(let refusal): return .failure(refusal)
+        }
+        let answer: Result<SlackPage, CallRefusal>
+        switch await reader.history(channel, limit: limit, for: module.id) {
+        case .success(let page): answer = .success(await Self.cut(page, thread: false))
+        case .failure(let problem): answer = .failure(Self.refusal(problem))
+        }
+        return handOver(answer, module, channel: channel, part: .history, target: channel)
+    }
+
+    package func thread(channel: String, ts: String, for module: CallingModule) async
+        -> Result<SlackPage, CallRefusal>
+    {
+        await waitForReader()
+        let reader: SlackReader
+        switch ready(module, channel: channel) {
+        case .success(let ready): reader = ready
+        case .failure(let refusal): return .failure(refusal)
+        }
+        let answer: Result<SlackPage, CallRefusal>
+        switch await reader.thread(channel, ts: ts, for: module.id) {
+        case .success(let page): answer = .success(await Self.cut(page, thread: true))
+        case .failure(let problem): answer = .failure(Self.refusal(problem))
+        }
+        return handOver(answer, module, channel: channel, part: .thread, target: channel)
+    }
+
+    package func user(id: String, for module: CallingModule) async
+        -> Result<SlackUser?, CallRefusal>
+    {
+        await waitForReader()
+        let reader: SlackReader
+        switch ready(module) {
+        case .success(let ready): reader = ready
+        case .failure(let refusal): return .failure(refusal)
+        }
+        let found = await reader.user(id, for: module.id).mapError(Self.refusal)
+        let answer = found.map { name in name.map { SlackUser(id: id, name: $0) } }
+        return handOver(answer, module, part: .user)
+    }
+
+    // MARK: The connection, names and the picker's list
+
+    // True while Bifrost holds a working Slack connection. One that Slack signed out needs a
+    // Connect first, as a build with no account does, and one whose Disconnect or sign-out has
+    // started has gone already.
+    package var isConnected: Bool {
+        guard !going, case .connected? = parts?.account.state else { return false }
+        return true
+    }
+
+    // The channel's name for Settings while Slack's connected, once a picker's list or a module's
+    // own channel list has given it this run, or nil. Names are never stored, so after a relaunch
+    // Settings shows the ids until one of those brings them back.
+    package func channelName(_ id: String) -> String? {
+        isConnected ? names[id] : nil
+    }
+
+    // Keeps the channels' names in memory for Settings, while Slack's connected, so a name that
+    // comes in once a Disconnect or a sign-out has started isn't kept past it.
+    func noteChannelNames(_ list: [SlackChannel]) {
+        guard isConnected else { return }
+        for channel in list { names[channel.id] = channel.name }
+    }
+
+    // Every public channel in the workspace for Heimdall's picker, or notConnected while Slack
+    // isn't connected, in which case the reader isn't asked. While a picker's on the desk the
+    // list is kept for its Save, and Settings gets the names of the channels each module with a
+    // picker up already reads, so a picker cancelled after a relaunch still names them. A list
+    // that lands once a Disconnect or a sign-out has started keeps nothing.
+    package func publicChannels() async -> Result<[SlackChannel], SlackProblem> {
+        guard isConnected, let reader = parts?.reader else { return .failure(.notConnected) }
+        let result = await reader.publicChannels()
+        guard case .success(let list) = result else { return result }
+        guard isConnected else { return .failure(.notConnected) }
+        let pickers = picking()
+        if !pickers.isEmpty {
+            pickerList = list
+            let read = Set(pickers.flatMap(chosen))
+            noteChannelNames(list.filter { read.contains($0.id) })
+        }
+        return result
+    }
+
+    // The newest list a picker loaded, for a Save to name the channels the user ticked. Once no
+    // picker is left on the desk the list goes.
+    func pickerList(keeping: Bool) -> [SlackChannel] {
+        let list = pickerList
+        if !keeping { pickerList = [] }
+        return list
+    }
+
+    // MARK: The reader
+
+    // A run of the module has started, so its end hands the reader the module's stop.
+    func runStarted(_ module: String) {
+        running.insert(module)
+    }
+
+    // Hands the reader the module's stop, after everything handed to it before: its waiting
+    // fetches go unless another module asked for them, and what only it read goes a minute later.
+    func moduleStopped(_ module: String) {
+        toReader { await $0.moduleStopped(module) }
+    }
+
+    // Hands the reader the channels the module lost, after everything handed to it before, so it
+    // lets go of them and can't look up who wrote there any more.
+    func moduleLeft(_ module: String, channels lost: [String]) {
+        guard !lost.isEmpty else { return }
+        toReader { await $0.moduleLeft(module, channels: lost) }
+    }
+
+    // Hands the reader the work after everything handed to it before, as stops and channels a
+    // module lost have to reach it in turn and ahead of the Slack calls that come after them.
+    func toReader(_ work: @escaping @Sendable (SlackReader) async -> Void) {
+        guard let reader = parts?.reader else { return }
+        let previous = readerWork
+        readerWork = Task {
+            await previous?.value
+            await work(reader)
+        }
+    }
+
+    // Waits until everything handed to the reader so far has reached it, so a Slack call that
+    // comes after a run ended, the next run's first among them, or after an untick, can't be
+    // overtaken by it.
+    func waitForReader() async {
+        await readerWork?.value
+    }
+
+    // MARK: Lifecycle
+
+    // The run's end stops the reader working for the module, and a second end of the same run,
+    // as a Remove of a running module sends, finds nothing to stop.
+    package func runEnded(module: String) {
+        guard running.remove(module) != nil else { return }
+        moduleStopped(module)
+    }
+
+    // slack-read turned off stops the reader working for the module, as a run's end does.
+    package func revoked(_ permission: ModulePermission, module: String) {
+        guard permission == .slackRead, !losingAll else { return }
+        moduleStopped(module)
+    }
+
+    // MARK: Private
+
+    // The reader, when the module may read Slack now: it's on, it holds slack-read, it chose the
+    // channel when the call reads one, and Slack's connected. slack-read goes first, as a module
+    // keeps its channels while the switch is off.
+    private func ready(_ module: CallingModule, channel: String? = nil)
+        -> Result<SlackReader, CallRefusal>
+    {
+        guard module.isOn() else { return .failure(.moduleOff) }
+        guard module.allows(.slackRead) else { return .failure(.notAllowed) }
+        if let channel, !chosen(module.id).contains(channel) {
+            return .failure(.channelNotChosen)
+        }
+        guard isConnected, let reader = parts?.reader else { return .failure(.slackNotConnected) }
+        return .success(reader)
+    }
+
+    // The answer, when the module may still read Slack and the channel, if any, as this last
+    // check runs in the same turn as the answer goes back, with the Permissive line of a read
+    // that's handed over. Otherwise the refusal the module would get now.
+    private func handOver<Answer>(
+        _ answer: Result<Answer, CallRefusal>, _ module: CallingModule, channel: String? = nil,
+        part: PermissivePart, target: String = ""
+    ) -> Result<Answer, CallRefusal> {
+        if case .failure(let refusal) = ready(module, channel: channel) { return .failure(refusal) }
+        if case .success = answer { permissive(part, module.id, target) }
+        return answer
+    }
+
+    // A Disconnect or a sign-out has dropped what the reader held: the names and the picker's list
+    // go, every module that reads Slack hears so, and every module that held slack-read has lost
+    // what it could read.
+    private func gone() {
+        names = [:]
+        pickerList = []
+        tellEveryModule()
+        let lost = readers()
+        guard !lost.isEmpty else { return }
+        losingAll = true
+        onLost(.slackRead, lost)
+        losingAll = false
+    }
+
+    // Tells every module that reads Slack about all its channels, as Slack has connected or gone,
+    // by handing the hub every channel any module has chosen as a change of connection.
+    private func tellEveryModule() {
+        let all = everyChannel()
+        guard !all.isEmpty else { return }
+        onUpdate(all, true)
+    }
+
+    // Names that didn't come within the reader's wait are Bifrost waiting its turn, not Slack
+    // failing, and the lookups go on, so the module hears too-fast and its next ask has them,
+    // rather than call-failed, which the framework takes as the end of the read until Refresh.
+    private static func namesRefusal(_ problem: SlackProblem) -> CallRefusal {
+        if case .rateLimited = problem { return .tooFast }
+        return refusal(problem)
+    }
+
+    private static func refusal(_ problem: SlackProblem) -> CallRefusal {
+        switch problem {
+        case .notConnected, .needsConnect: .slackNotConnected
+        case .notSeen: .badInput
+        case .channelLeft: .channelNotChosen
+        case .moduleStopped: .moduleOff
+        case .offline, .rateLimited, .slack, .badAnswer, .keychain: .callFailed
+        }
+    }
+
+    // The page as fitted cuts it, before the last check, as it measures each message as it goes,
+    // off the main actor. The generated serve fits it again for the router at slack's step 8
+    // part, which keeps every message of a page that already fits.
+    @concurrent
+    private static func cut(_ page: SlackPage, thread: Bool) async -> SlackPage {
+        page.cut(thread: thread)
+    }
+}
+
+// Lets the init hand the account and the reader closures that reach the service, which only
+// exists once every stored property is set.
+@MainActor
+private final class ServiceRef {
+    weak var service: SlackService?
+}

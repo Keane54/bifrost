@@ -143,4 +143,19 @@ extension HeimdallCoreTests {
         #expect(rig.core.desk.current == nil)
         #expect(rig.links.seen.values.count { $0 == "openHeimdall" } == opened)
     }
+
+    // A Slack read whose grant goes as it's served is not-allowed, as it always has been, rather
+    // than slack-not-connected, which a core with no Slack would give a module that still held
+    // slack-read.
+    @Test func aSlackReadThatLosesItsGrantAsItsServedIsNotAllowed() async throws {
+        let rig = try ServicesRig()
+        defer { rig.remove() }
+        let demo = rig.module(asks: [.slackRead])
+        let router = try await rig.router(for: demo, losing: .slackRead)
+        rig.core.setChannels(["C0123ABCD"], module: demo.id)
+        let args = WireValue.object(["channel": .string("C0123ABCD")])
+        let answer = await router.answer(name: "slack.history", args: args)
+        #expect(answer == CallRefusal.notAllowed.outcome)
+        #expect(!rig.core.granted(.slackRead, to: demo))
+    }
 }

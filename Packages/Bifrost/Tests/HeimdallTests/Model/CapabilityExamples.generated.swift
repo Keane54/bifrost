@@ -25,7 +25,7 @@ struct CapabilityExample: Sendable {
 
 // Every example of every spec core.json lists, in its order.
 enum CapabilityExamples {
-    static let all: [CapabilityExample] = storage + notify + bifrostData + jobs + discuss
+    static let all: [CapabilityExample] = storage + notify + bifrostData + jobs + discuss + slack
 
     private static let storage: [CapabilityExample] = [
         CapabilityExample(
@@ -898,5 +898,288 @@ enum CapabilityExamples {
             sampleData: nil,
             grants: [],
             outcome: .refused("not-allowed")),
+    ]
+
+    private static let slack: [CapabilityExample] = [
+        CapabilityExample(
+            capability: "slack", name: nil, call: "slack.history",
+            args: .object(["channel": .string("C0123ABCD"), "limit": .number(1)]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "slack.channels": .array([
+                        .object(["id": .string("C0123ABCD"), "name": .string("team-chat")]),
+                    ]),
+                    "slack.history": .object([
+                        "C0123ABCD": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.thread": .object([
+                        "C0123ABCD/1765101600.000100": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.user": .object(["U0123ABCD": .string("user-a")]),
+                ]),
+            ]),
+            grants: [.slackRead],
+            outcome: .answer(.object([
+                "fetchedAt": .null,
+                "pending": .bool(false),
+                "messages": .array([
+                    .object([
+                        "ts": .string("1765101600.000100"),
+                        "user": .string("U0123ABCD"),
+                        "text": .string("Hello"),
+                        "threadTs": .null,
+                        "replies": .number(0),
+                        "edited": .bool(false),
+                    ]),
+                ]),
+            ]))),
+        CapabilityExample(
+            capability: "slack", name: nil, call: "slack.history",
+            args: .object(["channel": .string("C0123ABCD"), "limit": .null]),
+            sampleData: nil,
+            grants: [.slackRead],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "slack", name: nil, call: "slack.history",
+            args: .object(["channel": .string("C0999ZZZZ")]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "slack.channels": .array([
+                        .object(["id": .string("C0123ABCD"), "name": .string("team-chat")]),
+                    ]),
+                    "slack.history": .object([
+                        "C0123ABCD": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.thread": .object([
+                        "C0123ABCD/1765101600.000100": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.user": .object(["U0123ABCD": .string("user-a")]),
+                ]),
+            ]),
+            grants: [.slackRead],
+            outcome: .refused("channel-not-chosen")),
+        CapabilityExample(
+            capability: "slack", name: nil, call: "slack.user",
+            args: .object(["id": .string("U0999ZZZZ")]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "slack.channels": .array([
+                        .object(["id": .string("C0123ABCD"), "name": .string("team-chat")]),
+                    ]),
+                    "slack.history": .object([
+                        "C0123ABCD": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.thread": .object([
+                        "C0123ABCD/1765101600.000100": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.user": .object(["U0123ABCD": .string("user-a")]),
+                ]),
+            ]),
+            grants: [.slackRead],
+            outcome: .answer(.null)),
+        CapabilityExample(
+            capability: "slack", name: nil, call: "slack.channels",
+            args: .object([:]),
+            sampleData: nil,
+            grants: [],
+            outcome: .refused("not-allowed")),
+        CapabilityExample(
+            capability: "slack", name: nil, call: "slack.channels",
+            args: .object([:]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "slack.channels": .array([
+                        .object(["id": .string("C0123ABCD"), "name": .string("team-chat")]),
+                    ]),
+                    "slack.history": .object([
+                        "C0123ABCD": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.thread": .object([
+                        "C0123ABCD/1765101600.000100": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.user": .object(["U0123ABCD": .string("user-a")]),
+                ]),
+            ]),
+            grants: [.slackRead],
+            outcome: .answer(.array([
+                .object(["id": .string("C0123ABCD"), "name": .string("team-chat")]),
+            ]))),
+        CapabilityExample(
+            capability: "slack", name: nil, call: "slack.thread",
+            args: .object(["channel": .string("C0123ABCD"), "ts": .string("1765101600.000100")]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "slack.channels": .array([
+                        .object(["id": .string("C0123ABCD"), "name": .string("team-chat")]),
+                    ]),
+                    "slack.history": .object([
+                        "C0123ABCD": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.thread": .object([
+                        "C0123ABCD/1765101600.000100": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.user": .object(["U0123ABCD": .string("user-a")]),
+                ]),
+            ]),
+            grants: [.slackRead],
+            outcome: .answer(.object([
+                "fetchedAt": .null,
+                "pending": .bool(false),
+                "messages": .array([
+                    .object([
+                        "ts": .string("1765101600.000100"),
+                        "user": .string("U0123ABCD"),
+                        "text": .string("Hello"),
+                        "threadTs": .null,
+                        "replies": .number(0),
+                        "edited": .bool(false),
+                    ]),
+                ]),
+            ]))),
+        CapabilityExample(
+            capability: "slack", name: nil, call: "slack.thread",
+            args: .object(["channel": .string("C0123ABCD"), "ts": .string("1765101600")]),
+            sampleData: nil,
+            grants: [.slackRead],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "slack", name: nil, call: "slack.user",
+            args: .object(["id": .string("U0123ABCD")]),
+            sampleData: .object([
+                "version": .number(1),
+                "calls": .object([
+                    "slack.channels": .array([
+                        .object(["id": .string("C0123ABCD"), "name": .string("team-chat")]),
+                    ]),
+                    "slack.history": .object([
+                        "C0123ABCD": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.thread": .object([
+                        "C0123ABCD/1765101600.000100": .array([
+                            .object([
+                                "ts": .string("1765101600.000100"),
+                                "user": .string("U0123ABCD"),
+                                "text": .string("Hello"),
+                                "threadTs": .null,
+                                "replies": .number(0),
+                                "edited": .bool(false),
+                            ]),
+                        ]),
+                    ]),
+                    "slack.user": .object(["U0123ABCD": .string("user-a")]),
+                ]),
+            ]),
+            grants: [.slackRead],
+            outcome: .answer(.object(["id": .string("U0123ABCD"), "name": .string("user-a")]))),
+        CapabilityExample(
+            capability: "slack", name: "aKelvinSignIsntAK", call: "slack.user",
+            args: .object(["id": .string("U0123ABC\u{212A}")]),
+            sampleData: nil,
+            grants: [.slackRead],
+            outcome: .refused("bad-input")),
     ]
 }
