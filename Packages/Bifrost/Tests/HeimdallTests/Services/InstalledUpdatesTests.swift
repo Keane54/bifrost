@@ -903,6 +903,55 @@ struct InstalledUpdatesTests {
         #expect(await rig.saved() == ["demo"])
     }
 
+    // 1C M1: a quit that comes while an update's record is saving waits for the new permission
+    // the user allowed with it, so heimdall.json holds it once the wait is over.
+    @Test func aQuitWhileAnUpdateSavesKeepsItsGrants() async throws {
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let rig = try InstallRig(steps: gate.steps)
+        defer { rig.remove() }
+        // The install's own save goes straight through.
+        gate.open()
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
+        let newer = moduleBytes("1.3.0", asks: [.notify, .readSessions])
+        try scriptRelease(rig.host, tag: "v1.3.0", files: newer)
+        let update = rig.updating()
+        _ = try #require(await rig.approval())
+        #expect(rig.answer(true))
+        #expect(await gate.waitUntilWriting())
+        let quit = await rig.quitting()
+        gate.openAll()
+        await ended(quit)
+        #expect(rig.core.record("demo").grants.allowed == [.notify, .readSessions])
+        #expect(await rig.savedGrants("demo") == [.notify, .readSessions])
+        #expect(await ended(update) == nil)
+    }
+
+    // The same for going back to a version that asks for a permission the newer one dropped.
+    @Test func aQuitWhileGoingBackSavesKeepsItsGrants() async throws {
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let rig = try InstallRig(steps: gate.steps)
+        defer { rig.remove() }
+        // The install's and the update's own saves go straight through.
+        gate.open()
+        gate.open()
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify, .readSessions])) == nil)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0", asks: [.notify]))
+        #expect(await rig.answering(rig.updating()) == nil)
+        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        let back = rig.goingBack()
+        _ = try #require(await rig.approval())
+        #expect(rig.answer(true))
+        #expect(await gate.waitUntilWriting())
+        let quit = await rig.quitting()
+        gate.openAll()
+        await ended(quit)
+        #expect(rig.core.record("demo").grants.allowed == [.notify, .readSessions])
+        #expect(await rig.savedGrants("demo") == [.notify, .readSessions])
+        #expect(await ended(back) == nil)
+    }
+
     // R21: the record keeps the newest approved tags by the versions they name, not by text.
     @Test func theRecordKeepsTheNewestTags() async throws {
         var limits = InstallLimits.standard

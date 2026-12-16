@@ -143,6 +143,25 @@ final class InstallRig {
         await installed.waitForWrites()
         return await InstalledModuleStore.open(folder: support).modules.map(\.id)
     }
+
+    // Starts waitForWrites as a quit does, and only comes back once the quit is waiting in it,
+    // so a test that then lets a held save through knows the quit was there first.
+    func quitting() async -> Task<Void, Never> {
+        let started = TestSignal()
+        let installed = installed
+        let quit = Task {
+            started.send()
+            await installed.waitForWrites()
+        }
+        await started.wait(for: "the quit's start")
+        return quit
+    }
+
+    // The permissions a fresh open of heimdall.json finds the module allowed, with nothing
+    // waited for first.
+    func savedGrants(_ id: String) async -> Set<ModulePermission> {
+        await HeimdallStore.open(folder: support).record(id).grants.allowed
+    }
 }
 
 // A module's two files, checked, as an install from a GitHub release or a folder has them. A
@@ -521,6 +540,26 @@ struct InstalledModulesTests {
         #expect(rig.core.record("demo").grants.allowed == [.notify])
         #expect(!rig.installedFolders.isEmpty)
         #expect(await rig.saved() == ["demo"])
+    }
+
+    // 1C M1: a quit that comes while an install's record is saving waits for the grants that
+    // follow it as well, so once the wait is over heimdall.json holds what the user allowed and
+    // the module doesn't come back with its permissions off.
+    @Test func aQuitWhileAnInstallSavesKeepsItsGrants() async throws {
+        let gate = WriteGate()
+        defer { gate.openAll() }
+        let rig = try InstallRig(steps: gate.steps)
+        defer { rig.remove() }
+        let install = rig.installing(try prepared(asks: [.notify]))
+        _ = try #require(await rig.approval())
+        #expect(rig.answer(true))
+        #expect(await gate.waitUntilWriting())
+        let quit = await rig.quitting()
+        gate.openAll()
+        await ended(quit)
+        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        #expect(await rig.savedGrants("demo") == [.notify])
+        #expect(await ended(install) == nil)
     }
 
     // A Remove whose record is still saving keeps the id claimed until Heimdall has forgotten

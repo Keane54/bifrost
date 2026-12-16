@@ -61,6 +61,10 @@ package final class InstalledModules {
     @ObservationIgnored private var removals: [String: Int] = [:]
     // The newest save of the record, which waitForWrites waits for.
     @ObservationIgnored private var lastSave: Task<Void, Never>?
+    // Each new record still saving, by id, together with what follows once the file holds it,
+    // which for an install, an update or a going back is the module's grants. waitForWrites waits
+    // for these, so a quit can't fall between the record reaching the disk and the grants.
+    @ObservationIgnored private var commits: [String: Task<Void, Never>] = [:]
     // The checks under way, which a second Check for updates waits for rather than starting its
     // own, and whether one asked for another round meanwhile, which runs once this one ends.
     @ObservationIgnored private var checking: Task<Void, Never>?
@@ -209,8 +213,13 @@ package final class InstalledModules {
                 codeSha256: prepared.files.codeSha256, folder: folder, installedAt: Self.now()),
             previous: nil, tags: Self.tags(prepared))
         // The store holds the module while it saves, so nothing else can take the id, but the
-        // list only shows it once the file names it.
-        guard await saveRecord(store.modules + [module], for: id, in: store) else {
+        // list only shows it, and the module only gets what the user allowed, once the file
+        // names it.
+        let saved = await saveRecord(store.modules + [module], for: id, in: store) { [self] in
+            modules = store.modules
+            core.allow(entry)
+        }
+        guard saved else {
             // The file doesn't name the module, so it comes off the store's list again and gets
             // nothing. Its version folder is left to the next open's tidy, which goes by what the
             // file names.
@@ -218,8 +227,6 @@ package final class InstalledModules {
             modules = store.modules
             return .couldntSave
         }
-        modules = store.modules
-        core.allow(entry)
         log("\(id): Installed \(manifest.version.text) from \(prepared.source.shown).")
         changed(.added(id))
         return nil
@@ -264,10 +271,12 @@ package final class InstalledModules {
         return true
     }
 
-    // Waits until every Remove has finished, installed.json holds the newest record and
-    // Heimdall's store holds the grants an install gave, so a quit keeps them.
+    // Waits until every Remove has finished, every install, update or going back whose record
+    // was saving has given the module its grants, installed.json holds the newest record and
+    // Heimdall's store holds those grants, so a quit keeps them.
     package func waitForWrites() async {
         for task in removing.values { await task.value }
+        for task in commits.values { await task.value }
         await lastSave?.value
         await core.waitForWrites()
     }
@@ -415,10 +424,9 @@ package final class InstalledModules {
                 manifestSha256: prepared.files.manifestSha256,
                 codeSha256: prepared.files.codeSha256, folder: folder, installedAt: Self.now()),
             previous: module.current, tags: newest(tags))
-        guard await swapRecord(module, for: updated, in: store) else {
+        guard await swapRecord(module, for: updated, in: store, allowing: entry) else {
             return failed(.couldntSave, module)
         }
-        core.allow(entry)
         updates[id] = .upToDate
         log("\(id): Updated from \(old.text) to \(manifest.version.text).")
         changed(.replaced(id))
@@ -464,8 +472,9 @@ package final class InstalledModules {
         let back = InstalledModule(
             id: id, manifest: files.manifest, source: module.source, repoID: module.repoID,
             current: previous, previous: module.current, tags: module.tags)
-        guard await swapRecord(module, for: back, in: store) else { return .couldntSave }
-        core.allow(entry)
+        guard await swapRecord(module, for: back, in: store, allowing: entry) else {
+            return .couldntSave
+        }
         updates[id] = offered(after: back, left: module.current.version)
         log("\(id): Went back to \(previous.version.text).")
         changed(.replaced(id))
@@ -699,21 +708,25 @@ package final class InstalledModules {
         return .retry(refusal, offer: offer)
     }
 
-    // Saves the record with the module's new form in place of the old, and shows it once the
-    // file holds it. A save that fails puts the old form back on the store's list, as the file
-    // still names it, and leaves the new version's folder to the next open's tidy, as an install
-    // leaves its own.
+    // Saves the record with the module's new form in place of the old, and once the file holds
+    // it shows it and gives the module what the user allowed in entry, when there's one. A save
+    // that fails puts the old form back on the store's list, as the file still names it, and
+    // leaves the new version's folder to the next open's tidy, as an install leaves its own.
     private func swapRecord(
-        _ old: InstalledModule, for new: InstalledModule, in store: InstalledModuleStore
+        _ old: InstalledModule, for new: InstalledModule, in store: InstalledModuleStore,
+        allowing entry: ModuleEntry? = nil
     ) async -> Bool {
         let list = store.modules.map { $0.id == old.id ? new : $0 }
-        guard await saveRecord(list, for: old.id, in: store) else {
+        let saved = await saveRecord(list, for: old.id, in: store) { [self] in
+            modules = modules.map { $0.id == old.id ? new : $0 }
+            if let entry { core.allow(entry) }
+        }
+        guard saved else {
             save(store.modules.map { $0.id == old.id ? old : $0 }, in: store)
             // Another operation may have copied the unsaved form while the save ran.
             modules = modules.map { $0.id == old.id ? old : $0 }
             return false
         }
-        modules = modules.map { $0.id == old.id ? new : $0 }
         return true
     }
 
@@ -789,13 +802,26 @@ package final class InstalledModules {
     }
 
     // Saves the list holding the module's new record and gives whether the file holds it, with
-    // the id marked as saving meanwhile so a Remove leaves it alone.
+    // the id marked as saving meanwhile so a Remove leaves it alone. landed runs as soon as the
+    // file holds it, in the same turn as the save ends, and the two make the id's commit, which
+    // waitForWrites waits for, so a quit can't keep the record and lose the grants landed gives.
+    // The id stays marked until the caller has the result, so a Remove can't come in between.
     private func saveRecord(
-        _ list: [InstalledModule], for id: String, in store: InstalledModuleStore
+        _ list: [InstalledModule], for id: String, in store: InstalledModuleStore,
+        landed: @escaping @MainActor () -> Void = {}
     ) async -> Bool {
         saving.insert(id)
         defer { saving.remove(id) }
-        return await save(list, in: store).value
+        let written = save(list, in: store)
+        let work = Task {
+            let saved = await written.value
+            if saved { landed() }
+            return saved
+        }
+        let commit = Task { _ = await work.value }
+        commits[id] = commit
+        defer { if commits[id] == commit { commits[id] = nil } }
+        return await work.value
     }
 
     // Puts a module whose Remove didn't save back where it was on the list.
