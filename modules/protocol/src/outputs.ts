@@ -5,7 +5,7 @@
 // docs are the one file the generator only writes part of, so only their tables are held to ASCII,
 // and a table row can be as long as it needs, as Markdown can't wrap one.
 import { docsPath, filledDocs } from './emit-docs.ts'
-import { swiftCapabilities, swiftCapability, swiftExamples, swiftFacades } from './emit-swift.ts'
+import { swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.ts'
 import { tsClient, tsTesting } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
 import { models } from './model.ts'
@@ -47,7 +47,6 @@ export function outputs(specs: Specs, docs?: string): Map<string, string> {
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs))
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
-  files.set(`${tests}/CapabilityFacades.generated.swift`, swiftFacades(specs))
   for (const [path, text] of files) checkOutput(path, text)
   if (docs !== undefined) {
     const filled = filledDocs(docs, specs)

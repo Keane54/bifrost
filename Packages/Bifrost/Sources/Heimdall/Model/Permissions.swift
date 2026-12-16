@@ -1,49 +1,9 @@
 import BifrostSessions
 
-// What a module can ask for in bifrost-module.json, in the order the approval and Settings list
-// them. Storage and the module's own panels need no permission. The two that reach past Bifrost,
-// reading Slack and opening links in the browser, are Permissive, and each has a target the user
-// picks or sees: the channels they choose for slack-read, and the hosts open-links names.
-package enum ModulePermission: String, CaseIterable, Codable, Sendable, Comparable {
-    case notify
-    case readSessions = "read-sessions"
-    case readUsage = "read-usage"
-    case readServiceStatus = "read-service-status"
-    case jobs = "llm-jobs"
-    // Lets a module start its jobs without a Refresh, so it only counts alongside jobs.
-    case jobsAuto = "llm-jobs-auto"
-    case discuss
-    case slackRead = "slack-read"
-    case openLinks = "open-links"
-
-    package var tier: ModuleTier {
-        switch self {
-        case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto, .discuss:
-            .standard
-        case .slackRead, .openLinks:
-            .permissive
-        }
-    }
-
-    // The texts the user approved with the mockup on 2026-12-01, and the Permissive ones with the
-    // plan on 2026-12-09.
-    package var title: String {
-        switch self {
-        case .notify: "Show notifications"
-        case .readSessions: "See your session list: names, states, folders and branches"
-        case .readUsage: "See your plan usage"
-        case .readServiceStatus: "See the service status Bifrost checks"
-        case .jobs:
-            "Send text to an AI model for short jobs. It can't use the web, files or tools."
-        case .jobsAuto: "Run module jobs without waiting for you to press Refresh"
-        case .discuss: "Suggest sessions for you to start"
-        case .slackRead: "Read messages in the public Slack channels you choose"
-        case .openLinks: "Open links in your browser"
-        }
-    }
-
-    // An enum with raw values gets no Comparable of its own, so it sorts in the order of the cases
-    // above, which is the order the approval lists them.
+// ModulePermission's cases, tiers and titles come from the specs, in Capabilities.generated.swift.
+// An enum with raw values gets no Comparable of its own, so it sorts in the order of its cases,
+// which is the order the approval lists them.
+extension ModulePermission: Comparable {
     package static func < (lhs: Self, rhs: Self) -> Bool { lhs.place < rhs.place }
 
     private var place: Int { Self.allCases.firstIndex(of: self) ?? 0 }

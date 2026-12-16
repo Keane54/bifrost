@@ -7,7 +7,7 @@
 // columns.
 import { aOrAn, comment, fit, grouped } from './layout.ts'
 import {
-  camel, capabilityModel, hasKeptText, limitsIn, oneOfName, permissionCase, refusalCase, typesIn,
+  camel, hasKeptText, limitsIn, models, oneOfName, permissionCase, refusalCase, sampleKey, typesIn,
 } from './model.ts'
 import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
 import { parsePattern } from './pattern.ts'
@@ -40,15 +40,27 @@ export function swiftCapability(model: CapabilityModel): string {
   return new CapabilitySwift(model).file()
 }
 
-// The file every spec shares: the rate buckets a call can take from.
+// The file every spec shares: the rate buckets a call can take from, the caps on every call, the
+// codes a call can be refused with, the permissions a module can ask for and the keys
+// sample-data.json takes.
 export function swiftCapabilities(specs: Specs): string {
+  const parts = [
+    header('core.json and every spec it lists'),
+    bucketLines(specs),
+    limitLines(specs),
+    refusalLines(specs),
+    permissionLines(specs),
+    envelopeLines(specs),
+  ]
+  return `${parts.map(part => part.join('\n')).join('\n\n')}\n`
+}
+
+function bucketLines(specs: Specs): string[] {
   const buckets = [
     ...Object.entries(specs.core.buckets),
     ...specs.specs.flatMap(spec => Object.entries(spec.buckets)),
   ]
-  const lines = [
-    ...header('core.json and every spec it lists'),
-    '',
+  return [
     '// The rate buckets a call can take from: calls, which every call takes from first, and the',
     '// ones each spec gives its calls on top of that.',
     'package enum CallBucket: Sendable, CaseIterable {',
@@ -69,7 +81,191 @@ export function swiftCapabilities(specs: Specs): string {
     '    }',
     '}',
   ]
-  return `${lines.join('\n')}\n`
+}
+
+// CallLimits, with core.json's limits first and then each spec's, and standard as the one let of
+// that name in the file, written with literals only, so the framework's tests can read it.
+function limitLines(specs: Specs): string[] {
+  const groups = [
+    { source: 'core.json', limits: Object.entries(specs.core.limits) },
+    ...specs.specs.map(spec => ({
+      source: `${spec.capability}.json`,
+      limits: Object.entries(spec.limits),
+    })),
+  ].filter(group => group.limits.length > 0)
+  const lines = [
+    ...comment(['The caps Heimdall keeps on a module\'s calls, under the names the specs give ' +
+      'them. Every module gets standard, and the fields are vars so a test can lower one. Text ' +
+      'caps count UTF-16 units, a range is every value a setting or an arg can take, and a ' +
+      'time is a Duration.'], ''),
+    'package struct CallLimits: Sendable, Equatable {',
+  ]
+  groups.forEach((group, place) => {
+    if (place > 0) lines.push('')
+    lines.push(`    // From ${group.source}.`)
+    for (const [name, limit] of group.limits) {
+      lines.push(`    package var ${name}: ${limitType(limit)}`)
+    }
+  })
+  const values = groups.flatMap(group => group.limits).map(([name, limit], place, all) =>
+    `${name}: ${limitLiteral(limit)}${place === all.length - 1 ? ')' : ''}`)
+  lines.push('', '    package static let standard = CallLimits(', ...packed(values, '        '),
+    '}')
+  return lines
+}
+
+function limitType(limit: Limit): string {
+  if ('value' in limit) return 'Int'
+  if ('range' in limit) return 'ClosedRange<Int>'
+  return 'Duration'
+}
+
+function limitLiteral(limit: Limit): string {
+  if ('value' in limit) return grouped(limit.value)
+  if ('range' in limit) return `${grouped(limit.range[0])}...${grouped(limit.range[1])}`
+  return `.seconds(${grouped(limit.seconds)})`
+}
+
+// Every refusal core.json and the specs define, in core.json's refusalOrder, with any it leaves out
+// after it in the specs' order, each with its Swift case and message.
+export function refusalList(specs: Specs): { code: string; swift: string; message: string }[] {
+  const defined = new Map<string, { swift: string; message: string }>()
+  for (const [code, refusal] of Object.entries(specs.core.refusals)) {
+    defined.set(code, { swift: refusal.swift ?? camel(code), message: refusal.message })
+  }
+  for (const spec of specs.specs) {
+    for (const [code, refusal] of Object.entries(spec.refusals)) {
+      defined.set(code, { swift: refusalCase(spec, specs.core, code), message: refusal.message })
+    }
+  }
+  const ordered = specs.core.refusalOrder.filter(code => defined.has(code))
+  const codes = [...ordered, ...[...defined.keys()].filter(code => !ordered.includes(code))]
+  return codes.map(code => ({ code, ...(defined.get(code) as { swift: string; message: string }) }))
+}
+
+function refusalLines(specs: Specs): string[] {
+  const refusals = refusalList(specs)
+  return [
+    ...comment(['Why Heimdall turned a module\'s call down, in core.json\'s refusal order. The ' +
+      'codes are stable, so an author can branch on them, and the message is for the author ' +
+      'reading their console. The host\'s own refusals aren\'t here, as Heimdall never gives ' +
+      'them, and code and outcome are in CapabilitySeam.swift.'], ''),
+    'package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {',
+    ...refusals.map(each => caseLine(each.swift, each.code)),
+    '',
+    '    // The texts the user approved, each on the day its spec gives.',
+    '    package var message: String {',
+    '        switch self {',
+    ...refusals.flatMap(each => textCase(each.swift, each.message)),
+    '        }',
+    '    }',
+    '}',
+  ]
+}
+
+// Every permission of every spec, in core.json's order of the specs, with its Swift case.
+export function permissionList(specs: Specs): { id: string; swift: string; tier: string;
+  title: string }[] {
+  return specs.specs.flatMap(spec => Object.entries(spec.permissions).map(([id, permission]) => ({
+    id,
+    swift: permissionCase(spec, id),
+    tier: permission.tier,
+    title: permission.title,
+  })))
+}
+
+function permissionLines(specs: Specs): string[] {
+  const permissions = permissionList(specs)
+  const tiers = ['standard', 'permissive'].map(tier =>
+    [tier, permissions.filter(each => each.tier === tier).map(each => `.${each.swift}`)] as const)
+    .filter(([, cases]) => cases.length > 0)
+  return [
+    ...comment(['What a module can ask for in bifrost-module.json, in the order the approval and ' +
+      'Settings list them, which is core.json\'s order of the specs. Comparable and ModuleTier ' +
+      'are in Permissions.swift.'], ''),
+    'package enum ModulePermission: String, CaseIterable, Codable, Sendable {',
+    ...permissions.map(each => caseLine(each.swift, each.id)),
+    '',
+    '    // Standard, or Permissive for one that reaches past Bifrost, as its spec says.',
+    '    package var tier: ModuleTier {',
+    '        switch self {',
+    ...tiers.flatMap(([tier, cases]) => {
+      const whole = `        case ${cases.join(', ')}: .${tier}`
+      if (whole.length <= 100) return [whole]
+      return [...caseList(cases, '        '), `            .${tier}`]
+    }),
+    '        }',
+    '    }',
+    '',
+    '    // The titles the user approved, each on the day its spec gives.',
+    '    package var title: String {',
+    '        switch self {',
+    ...permissions.flatMap(each => textCase(each.swift, each.title)),
+    '        }',
+    '    }',
+    '}',
+  ]
+}
+
+// The keys sample-data.json takes, which SampleData refuses any other of.
+function envelopeLines(specs: Specs): string[] {
+  const tops = new Set<string>()
+  const calls: string[] = []
+  for (const model of models(specs)) {
+    for (const call of model.calls) {
+      const key = sampleKey(model.spec, call)
+      if (key === undefined) continue
+      if ('at' in key) tops.add(key.at)
+      else calls.push(key.call)
+    }
+  }
+  const setLines = (name: string, keys: string[]) => {
+    const one = `    static let ${name}: Set<String> = [${keys.map(swiftString).join(', ')}]`
+    if (one.length <= 100) return [one]
+    const items = keys.map(swiftString)
+    return [`    static let ${name}: Set<String> = [`,
+      ...packed(items, '        ').map((line, place, all) =>
+        (place === all.length - 1 ? `${line},` : line)),
+      '    ]']
+  }
+  return [
+    ...comment(['The keys sample-data.json takes: version, calls and any sample that sits at ' +
+      'the top of the file, and under calls each call whose answer the file gives. Any other key ' +
+      'is refused, so a typo fails rather than being ignored.'], ''),
+    'extension SampleData {',
+    ...setLines('topKeys', ['version', ...tops, 'calls']),
+    ...setLines('callKeys', calls),
+    '}',
+  ]
+}
+
+// A case of a String enum, with its raw value when that isn't the case's name.
+function caseLine(name: string, raw: string): string {
+  return name === raw ? `    case ${name}` : `    case ${name} = ${swiftString(raw)}`
+}
+
+// A case of a switch of strings, with the text on the line after when the two don't fit on one.
+function textCase(name: string, text: string): string[] {
+  const whole = `        case .${name}: ${swiftString(text)}`
+  if (whole.length <= 100) return [whole]
+  return [`        case .${name}:`, ...fit(swiftString(text), '            ', 'swift')]
+}
+
+// The cases of a switch's case packed onto lines at indent, the colon after the last.
+function caseList(cases: string[], indent: string): string[] {
+  const lines: string[] = []
+  let line = `${indent}case`
+  cases.forEach((item, place) => {
+    const text = place < cases.length - 1 ? `${item},` : `${item}:`
+    if (line.trim() !== 'case' && line.length + 1 + text.length > 100) {
+      lines.push(line)
+      line = `${indent}    ${text}`
+    } else {
+      line = `${line} ${text}`
+    }
+  })
+  lines.push(line)
+  return lines
 }
 
 class CapabilitySwift {
@@ -787,9 +983,13 @@ class CapabilitySwift {
   }
 
   // The calls with a sample shape, each read from sample-data.json as Bifrost reads it.
+  // A sample at the top of the file isn't a call's answer, and SampleData reads it by hand, as
+  // storage's drops its nulls and holds the storage cap, so only the answers under calls get a
+  // reader here.
   private sampleData(): string {
     const { spec, calls } = this.model
-    const shaped = calls.filter(call => call.sample?.shape !== undefined)
+    const shaped = calls.filter(call =>
+      call.sample?.shape !== undefined && call.sample.at === undefined)
     if (shaped.length === 0) return ''
     const lines = [
       ...comment([`The answers sample-data.json holds for ${spec.capability}.json's calls, each ` +
@@ -798,11 +998,8 @@ class CapabilitySwift {
     ]
     shaped.forEach((call, place) => {
       const shape = call.sample?.shape as Form
-      const where = call.sample?.at === undefined
-        ? `under calls["${call.wire}"]`
-        : `at the top of the file under "${call.sample.at}"`
       if (place > 0) lines.push('')
-      lines.push(`    // The answer to ${call.wire}, kept ${where}.`)
+      lines.push(`    // The answer to ${call.wire}, kept under calls["${call.wire}"].`)
       const limits = this.needsLimits(shape) ? ', limits: CallLimits' : ''
       lines.push(...fit(`package static func ${ident(call.client.name)}(_ value: WireValue` +
         `${limits}) -> ${this.type(shape, call)}? {`, '    ', 'swift'))
@@ -1055,90 +1252,3 @@ export function envelope(spec: Spec, sample: string): Json {
   if (Object.keys(calls).length > 0) file.calls = calls
   return file
 }
-
-// HeimdallTests' CapabilityFacades.generated.swift: one test for core.json and one for each spec,
-// pinning today's hand-written facades to them until each capability's step 8 part.
-export function swiftFacades(specs: Specs): string {
-  const lines = [
-    ...header('core.json and every spec it lists'),
-    '',
-    'import Testing',
-    '',
-    '@testable import Heimdall',
-    '',
-    ...comment(['Pins the hand-written CallLimits, CallRefusal, ModulePermission and ModuleCall ' +
-      'to the specs, so a spec that drifts from today\'s facades fails here, until each ' +
-      'capability\'s step 8 part generates them instead.'], ''),
-    '@Suite("Capability facades")',
-    'struct CapabilityFacadesTests {',
-  ]
-  const tests: { name: string; checks: string[] }[] = [{
-    name: 'core',
-    checks: [
-      ...Object.entries(specs.core.limits).map(([name, limit]) => limitCheck(name, limit)),
-      ...Object.entries(specs.core.refusals).flatMap(([code, refusal]) => [
-        `#expect(CallRefusal(rawValue: ${swiftString(code)})?.message == ` +
-          `${swiftString(refusal.message)})`,
-        `#expect(CallRefusal.${refusal.swift ?? camel(code)}.rawValue == ${swiftString(code)})`,
-      ]),
-    ],
-  }]
-  for (const spec of specs.specs) {
-    const model = capabilityModel(spec, specs.core)
-    tests.push({
-      name: camel(spec.capability),
-      checks: [
-        ...Object.entries(spec.limits).map(([name, limit]) => limitCheck(name, limit)),
-        ...Object.entries(spec.refusals).flatMap(([code, refusal]) => [
-          `#expect(CallRefusal(rawValue: ${swiftString(code)})?.message == ` +
-            `${swiftString(refusal.message)})`,
-          `#expect(CallRefusal.${refusalCase(spec, specs.core, code)}.rawValue == ` +
-            `${swiftString(code)})`,
-        ]),
-        ...Object.entries(spec.permissions).flatMap(([id, permission]) => [
-          `#expect(ModulePermission(rawValue: ${swiftString(id)})?.tier == .${permission.tier})`,
-          `#expect(ModulePermission(rawValue: ${swiftString(id)})?.title == ` +
-            `${swiftString(permission.title)})`,
-          `#expect(ModulePermission.${permissionCase(spec, id)}.rawValue == ${swiftString(id)})`,
-        ]),
-        ...model.calls.map(call => {
-          const value = call.permission === null
-            ? '.some(nil)'
-            : `.${permissionCase(spec, call.permission)}`
-          return `#expect(ModuleCall.permission(forName: ${swiftString(call.wire)}) == ${value})`
-        }),
-      ],
-    })
-  }
-  tests.forEach((test, place) => {
-    if (place > 0) lines.push('')
-    lines.push(`    @Test func ${test.name}MatchesItsSpec() {`)
-    for (const check of test.checks) lines.push(...expectLines(check, '        '))
-    lines.push('    }')
-  })
-  lines.push('}')
-  return `${lines.join('\n')}\n`
-}
-
-function limitCheck(name: string, limit: Limit): string {
-  const value = 'value' in limit
-    ? grouped(limit.value)
-    : 'range' in limit
-      ? `${grouped(limit.range[0])}...${grouped(limit.range[1])}`
-      : `.seconds(${grouped(limit.seconds)})`
-  return `#expect(CallLimits.standard.${name} == ${value})`
-}
-
-// An #expect laid out over lines when it's too long: the two sides of its == on lines of their
-// own, and a long string split with +.
-function expectLines(check: string, indent: string): string[] {
-  if (indent.length + check.length <= 100) return [indent + check]
-  const inner = check.slice('#expect('.length, -1)
-  const at = inner.indexOf(' == ')
-  const left = inner.slice(0, at)
-  const right = inner.slice(at + 4)
-  const deeper = `${indent}    `
-  const rightLines = fit(`== ${right})`, `${deeper}    `, 'swift')
-  return [`${indent}#expect(`, `${deeper}${left}`, ...rightLines]
-}
-

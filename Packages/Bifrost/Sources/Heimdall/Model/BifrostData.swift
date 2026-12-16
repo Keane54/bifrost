@@ -59,11 +59,6 @@ package struct SessionSummary: Sendable, Equatable {
             branch: row.branch, lastActivity: lastActivity)
     }
 
-    // The answer to sessions.list, newest first and fitted.
-    package static func list(_ sessions: [SessionSummary]) -> WireValue {
-        fitted(newestFirst(sessions).map(\.answer))
-    }
-
     // The newest activity first. Rows with the same time keep the order of their ids, so the same
     // sessions always give the same list.
     package static func newestFirst(_ sessions: [SessionSummary]) -> [SessionSummary] {

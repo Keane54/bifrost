@@ -250,6 +250,20 @@ export function refusalCase(spec: Spec, core: Core, code: string): string {
   return (spec.refusals[code] ?? core.refusals[code])?.swift ?? camel(code)
 }
 
+// Where a call's answer sits in sample-data.json: at the top of the file under its sample's at,
+// under calls by its wire name, or nowhere. The file holds a call's answer when its sample has a
+// shape, or when it's custom and one of the spec's samples gives it a value, as llm.job's does. A
+// custom sample that none gives a value, such as notify's, which only logs, reads nothing from
+// the file, so Bifrost refuses that call's name there as a key it doesn't know.
+export function sampleKey(spec: Spec, call: CallModel): { at: string } | { call: string } |
+  undefined {
+  const sample = call.sample
+  if (sample === undefined) return undefined
+  if (sample.at !== undefined) return { at: sample.at }
+  const given = Object.values(spec.samples).some(values => Object.hasOwn(values, call.wire))
+  return sample.shape !== undefined || given ? { call: call.wire } : undefined
+}
+
 // The types a form uses, directly or through a list, nullable, map or oneOf.
 export function typesIn(form: Form): string[] {
   switch (form.kind) {

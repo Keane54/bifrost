@@ -14,9 +14,8 @@ private let everything: [ModulePermission] = [
     .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .discuss,
 ]
 
-private let session = SessionSummary(
-    id: "sample-0", shortId: nil, name: "Fix the page", state: .working, folder: "/tmp/site",
-    branch: "main", lastActivity: 1)
+private let session = Session(
+    name: "Fix the page", state: "working", folder: "/tmp/site", branch: "main")
 private let usage = UsageSummary(
     source: "account", updatedAt: 5, fiveHour: UsageWindow(usedPercent: 42, resetsAt: nil),
     sevenDay: nil)

@@ -35,6 +35,8 @@ import {
 } from './swift-source.ts'
 
 const repo = join(import.meta.dirname, '..', '..', '..')
+// Where the generator writes CallLimits, CallRefusal and ModulePermission.
+const capabilitiesPath = 'Heimdall/Model/Capabilities/Capabilities.generated.swift'
 const manifest = { panels: [{ id: 'main' }, { id: 'detail' }] }
 
 // The ids of the Panels a run shows.
@@ -713,7 +715,7 @@ test('badArgsAreTurnedDownBeforeAnAnswerHearsThem', async () => {
 test('theCallsMatchHeimdall', () => {
   const moduleCall = readSwift('Heimdall/Model/ModuleCall.swift')
   const wire = new Map(readCases(moduleCall, 'Name').map(({ name, value }) => [name, value]))
-  const permissionSwift = readSwift('Heimdall/Model/Permissions.swift')
+  const permissionSwift = readSwift(capabilitiesPath)
   const raw = new Map(
     readCases(permissionSwift, 'ModulePermission').map(({ name, value }) => [name, value]),
   )
@@ -1120,7 +1122,7 @@ test('thePreludeIsTheHosts', () => {
 
 // The numbers and texts the sample answers and the call checks share with Bifrost.
 test('theSampleAnswersKeepBifrostsCapsAndTexts', () => {
-  const callLimits = readFields(readSwift('Heimdall/Model/CallLimits.swift'), 'standard').fields
+  const callLimits = readFields(readSwift(capabilitiesPath), 'standard').fields
   const cooldown = callLimits.get('discussCooldown')
   assert.ok(cooldown instanceof SwiftCase && cooldown.name === 'seconds')
   assert.equal(discussWait, Number(cooldown.args?.[0]?.value) * 1_000)
@@ -1148,12 +1150,12 @@ test('theSampleAnswersKeepBifrostsCapsAndTexts', () => {
   const callArgs = readSwift('Heimdall/Model/CallArgs.swift')
   assert.equal(maxMarksPerCharacter, findLet(callArgs, 'maxMarksPerCharacter'))
 
-  const refusals = readSwift('Heimdall/Model/CallRefusal.swift')
+  const refusals = readSwift(capabilitiesPath)
   const codes = new Map(readCases(refusals, 'CallRefusal').map(({ name, value }) => [value, name]))
   // A message can sit on the line after its case, when the two together would be too long.
   const pattern = /case \.(\w+):\s*"([^"\\]*)"/g
   const texts = new Map(
-    matchesBetween(refusals, 'var message', 'var outcome', pattern, 'the messages').map(found => [
+    matchesBetween(refusals, 'var message', '\n}\n', pattern, 'the messages').map(found => [
       found[1],
       found[2],
     ]),
@@ -1176,7 +1178,7 @@ test('theSampleAnswersKeepBifrostsCapsAndTexts', () => {
 
 // RefusalCode names the host's own four codes and every code of CallRefusal, and nothing else.
 test('theRefusalCodesMatchHeimdall', () => {
-  const swift = readCases(readSwift('Heimdall/Model/CallRefusal.swift'), 'CallRefusal')
+  const swift = readCases(readSwift(capabilitiesPath), 'CallRefusal')
   const host = ['too-many-calls', 'call-too-large', 'bad-call', 'bad-answer']
   assert.deepEqual([...refusalCodes].sort(), [...host, ...swift.map(each => each.value)].sort())
 })

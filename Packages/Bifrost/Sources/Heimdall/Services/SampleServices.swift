@@ -48,7 +48,7 @@ package struct SampleServices: ModuleServices {
         self.storage = StorageSamples(storage)
         notify = NotifySamples(log: log)
         bifrostData = BifrostDataSamples(
-            sessions: data.sessions?.map(\.answer), usage: data.usage,
+            sessions: data.sessions, usage: data.usage,
             serviceStatus: data.serviceStatus)
         jobs = JobsSamples(text: data.jobText, json: data.jobJSON)
         discuss = DiscussSamples(clock: clock, wait: limits.discussCooldown, log: log)

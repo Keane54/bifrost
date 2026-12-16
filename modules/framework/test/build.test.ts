@@ -228,20 +228,10 @@ function installLimits() {
 
 test('theSampleDataRulesMatchHeimdall', () => {
   const sorted = (list: readonly string[]) => [...list].sort()
-  assert.deepEqual(sorted(sampleRules.topKeys), sorted(readStrings(sampleSwift, 'topKeys')))
-  const names = [
-    'sessionsList',
-    'usageGet',
-    'serviceStatusGet',
-    'llmJob',
-    'slackChannelsKey',
-    'slackHistoryKey',
-    'slackThreadKey',
-    'slackUserKey',
-  ]
-  const environment = Object.fromEntries(names.map(name => [name, findLet(sampleSwift, name)]))
-  const callKeys = readStrings(sampleSwift, 'callKeys', environment)
-  assert.deepEqual(sorted(sampleRules.callKeys), sorted(callKeys))
+  // The keys SampleData takes are generated from the specs, beside the other aggregates.
+  const envelope = readSwift('Heimdall/Model/Capabilities/Capabilities.generated.swift')
+  assert.deepEqual(sorted(sampleRules.topKeys), sorted(readStrings(envelope, 'topKeys')))
+  assert.deepEqual(sorted(sampleRules.callKeys), sorted(readStrings(envelope, 'callKeys')))
   assert.equal(sampleRules.pathLength, findLet(sampleSwift, 'pathLength'))
   // The Slack sample check takes these from slack.json: the most channels slack.channels can
   // list, and the caps on a channel's name and a message's text.

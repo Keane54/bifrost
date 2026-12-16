@@ -56,14 +56,12 @@ struct SampleDataTests {
             ])
         #expect(
             sample.sessions == [
-                SessionSummary(
-                    id: "sample-0", shortId: nil, name: "Fix the page", state: .working,
-                    folder: "/tmp/site", branch: "main", lastActivity: 2),
-                SessionSummary(
-                    id: "sample-1", shortId: nil, name: "Notes", state: .needsYou,
-                    folder: "/tmp/notes", branch: nil, lastActivity: 1),
+                Session(
+                    name: "Fix the page", state: "working", folder: "/tmp/site", branch: "main"),
+                Session(name: "Notes", state: "needs-you", folder: "/tmp/notes", branch: nil),
             ])
-        let rows = SessionSummary.list(try #require(sample.sessions))
+        // The rows go out in the file's order, through the cut every session list takes.
+        let rows = SessionSummary.fitted(try #require(sample.sessions))
         #expect(rows == .array(try #require(sample.sessions).map(\.wire)))
         #expect(
             sample.usage

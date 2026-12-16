@@ -24,7 +24,7 @@ import type { Environment, SwiftFile } from './swift-source.ts'
 
 const blocksSwift = readSwift('Heimdall/Model/Blocks.swift')
 const moduleLimitsSwift = readSwift('Heimdall/Model/ModuleLimits.swift')
-const callLimitsSwift = readSwift('Heimdall/Model/CallLimits.swift')
+const callLimitsSwift = readSwift('Heimdall/Model/Capabilities/Capabilities.generated.swift')
 const wireSwift = readSwift('Heimdall/Model/Wire.swift')
 const rulesSwift = readSwift('BifrostSessions/Model/Rules.swift')
 

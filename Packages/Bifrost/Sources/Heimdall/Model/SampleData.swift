@@ -16,7 +16,7 @@ import Foundation
 // id. A user the file doesn't name is null, as one Slack doesn't know is.
 package struct SampleData: Sendable, Equatable {
     package var storage: [String: WireValue]
-    package var sessions: [SessionSummary]?
+    package var sessions: [Session]?
     package var usage: UsageSummary??
     package var serviceStatus: [ServiceSummary]?
     package var jobText: String?
@@ -28,25 +28,11 @@ package struct SampleData: Sendable, Equatable {
 
     package static let fileName = "sample-data.json"
 
-    // The keys at the top of the file and in calls.
-    private static let topKeys: Set<String> = ["version", "storage", "calls"]
-    private static let callKeys: Set<String> = [
-        sessionsList, usageGet, serviceStatusGet, llmJob, slackChannelsKey, slackHistoryKey,
-        slackThreadKey, slackUserKey,
-    ]
-    private static let sessionsList = "sessions.list"
-    private static let usageGet = "usage.get"
-    private static let serviceStatusGet = "serviceStatus.get"
-    private static let llmJob = "llm.job"
-    private static let slackChannelsKey = "slack.channels"
-    private static let slackHistoryKey = "slack.history"
-    private static let slackThreadKey = "slack.thread"
-    private static let slackUserKey = "slack.user"
     // The longest a key's path gets in a refusal, in scalars, as in a manifest's.
     private static let pathLength = 60
 
     package init(
-        storage: [String: WireValue] = [:], sessions: [SessionSummary]? = nil,
+        storage: [String: WireValue] = [:], sessions: [Session]? = nil,
         usage: UsageSummary?? = nil, serviceStatus: [ServiceSummary]? = nil,
         jobText: String? = nil, jobJSON: WireValue? = nil, slackChannels: [SlackChannel]? = nil,
         slackHistory: [String: [SlackMessage]]? = nil,
@@ -93,21 +79,29 @@ package struct SampleData: Sendable, Equatable {
                 calls = object
             }
             var sample = SampleData(storage: try Self.storage(fields["storage"], limits: limits))
-            sample.sessions = try answer(calls, sessionsList, Self.sessions)
-            sample.usage = try answer(calls, usageGet, Self.usage)
-            sample.serviceStatus = try answer(calls, serviceStatusGet, Self.services)
-            if let answers = try answer(calls, llmJob, Self.job) {
+            sample.sessions = try answer(calls, BifrostDataCall.Name.sessions) {
+                BifrostDataSampleData.sessions($0)
+            }
+            sample.usage = try answer(calls, BifrostDataCall.Name.usage) {
+                BifrostDataSampleData.usage($0)
+            }
+            sample.serviceStatus = try answer(calls, BifrostDataCall.Name.serviceStatus) {
+                BifrostDataSampleData.serviceStatus($0)
+            }
+            if let answers = try answer(calls, JobsCall.Name.job, Self.job) {
                 sample.jobText = answers.text
                 sample.jobJSON = answers.json
             }
-            sample.slackChannels = try answer(calls, slackChannelsKey, Self.channels)
-            sample.slackHistory = try answer(calls, slackHistoryKey) {
-                Self.messages($0, keyedBy: SlackIDs.isChannel)
+            sample.slackChannels = try answer(calls, SlackCall.Name.channels) {
+                SlackSampleData.channels($0)
             }
-            sample.slackThreads = try answer(calls, slackThreadKey) {
-                Self.messages($0, keyedBy: Self.isThreadKey)
+            sample.slackHistory = try answer(calls, SlackCall.Name.history) {
+                SlackSampleData.history($0)
             }
-            sample.slackUsers = try answer(calls, slackUserKey, Self.users)
+            sample.slackThreads = try answer(calls, SlackCall.Name.thread) {
+                SlackSampleData.thread($0)
+            }
+            sample.slackUsers = try answer(calls, SlackCall.Name.user) { SlackSampleData.user($0) }
             return .success(sample)
         } catch {
             return .failure(error)
@@ -129,11 +123,11 @@ package struct SampleData: Sendable, Equatable {
 
     // The call's answer read with read, nil when the file has none, or badAnswer naming the call
     // when read can't take it.
-    private static func answer<T>(
-        _ calls: [String: WireValue], _ name: String, _ read: (WireValue) -> T?
+    private static func answer<Name: RawRepresentable<String>, T>(
+        _ calls: [String: WireValue], _ name: Name, _ read: (WireValue) -> T?
     ) throws(SampleRefusal) -> T? {
-        guard let value = calls[name] else { return nil }
-        guard let answer = read(value) else { throw .badAnswer(name) }
+        guard let value = calls[name.rawValue] else { return nil }
+        guard let answer = read(value) else { throw .badAnswer(name.rawValue) }
         return answer
     }
 
@@ -143,7 +137,7 @@ package struct SampleData: Sendable, Equatable {
     {
         guard let value else { return [:] }
         guard case .object(let fields) = value else { throw .badAnswer("storage") }
-        if let key = fields.keys.filter({ !ModuleCall.isStorageKey($0, limits: limits) }).min() {
+        if let key = fields.keys.filter({ !StorageFormats.isKey($0, limits: limits) }).min() {
             throw .badAnswer(shown("storage.", key))
         }
         let values = fields.filter { $0.value != .null }
@@ -151,28 +145,6 @@ package struct SampleData: Sendable, Equatable {
             size <= limits.storageBytes
         else { throw .badAnswer("storage") }
         return values
-    }
-
-    // Each row as sessions.list gives it. A row's id is sample-<index>, and its activity time
-    // falls with each row, so the list keeps the file's order.
-    private static func sessions(_ value: WireValue) -> [SessionSummary]? {
-        guard case .array(let rows) = value else { return nil }
-        let sessions = rows.enumerated().compactMap { index, row in
-            SessionSummary(wire: row, id: "sample-\(index)", lastActivity: rows.count - index)
-        }
-        return sessions.count == rows.count ? sessions : nil
-    }
-
-    // usage.get's answer, where null is the answer before Bifrost has read any usage.
-    private static func usage(_ value: WireValue) -> UsageSummary?? {
-        guard value != .null else { return .some(nil) }
-        return UsageSummary(wire: value).map { .some($0) }
-    }
-
-    private static func services(_ value: WireValue) -> [ServiceSummary]? {
-        guard case .array(let items) = value else { return nil }
-        let read = items.compactMap(ServiceSummary.init(wire:))
-        return read.count == items.count ? read : nil
     }
 
     // A job's answers, {"text": …} for a text job and {"json": …} for a JSON one, at least one of
@@ -184,55 +156,6 @@ package struct SampleData: Sendable, Equatable {
         guard let given = fields["text"] else { return (nil, fields["json"]) }
         guard case .string(let text) = given else { return nil }
         return (text, fields["json"])
-    }
-
-    // At most the 20 channels a module can have chosen, each once, as the real call gives them.
-    private static func channels(_ value: WireValue) -> [SlackChannel]? {
-        guard case .array(let items) = value, items.count <= ModuleRecord.mostChannels else {
-            return nil
-        }
-        let read = items.compactMap(SlackChannel.init(wire:))
-        guard read.count == items.count, Set(read.map(\.id)).count == read.count else {
-            return nil
-        }
-        return read
-    }
-
-    // An object whose every key the check takes, each holding an array of messages in the shape
-    // slack.history and slack.thread give them.
-    private static func messages(_ value: WireValue, keyedBy isKey: (String) -> Bool)
-        -> [String: [SlackMessage]]?
-    {
-        guard case .object(let fields) = value, fields.keys.allSatisfy(isKey) else { return nil }
-        var read: [String: [SlackMessage]] = [:]
-        for (key, list) in fields {
-            guard case .array(let items) = list else { return nil }
-            let messages = items.compactMap(SlackMessage.init(wire:))
-            guard messages.count == items.count else { return nil }
-            read[key] = messages
-        }
-        return read
-    }
-
-    // C…/ts: a channel id and a message's ts with one slash between.
-    private static func isThreadKey(_ key: String) -> Bool {
-        let parts = key.split(separator: "/", omittingEmptySubsequences: false)
-        return parts.count == 2 && SlackIDs.isChannel(String(parts[0]))
-            && SlackIDs.isTimestamp(String(parts[1]))
-    }
-
-    // Each user's name keyed by their id, cleaned, on one line and cut as Slack's names are, and
-    // never empty.
-    private static func users(_ value: WireValue) -> [String: String]? {
-        guard case .object(let fields) = value else { return nil }
-        var read: [String: String] = [:]
-        for (id, given) in fields {
-            guard SlackIDs.isUser(id), case .string(let text) = given else { return nil }
-            let name = FieldText.cut(cleanText(text).trimmed()[...], to: SlackChannel.nameUnits)
-            guard !name.isEmpty else { return nil }
-            read[id] = name
-        }
-        return read
     }
 }
 

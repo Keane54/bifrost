@@ -94,11 +94,6 @@ test('aFixtureSpecGivesTheCommittedExamples', () => {
     ['CapabilityExamples.generated.swift.golden'])
 })
 
-test('aFixtureSpecGivesTheCommittedFacades', () => {
-  assert.deepEqual(matchGolden(path => path.endsWith('/CapabilityFacades.generated.swift')),
-    ['CapabilityFacades.generated.swift.golden'])
-})
-
 test('everyGoldenCopyIsAnOutput', () => {
   const made = new Set([...files.keys()].map(goldenName))
   for (const name of readdirSync(golden)) assert.ok(made.has(name), `${name} is left over`)
@@ -122,7 +117,7 @@ test('noLineIsOver100Columns', () => {
 
 test('noForceUnwrapOrAny', () => {
   const code = swiftCode()
-  assert.equal(code.length, 7)
+  assert.equal(code.length, 6)
   for (const text of code) {
     // A ! straight after a name, ) or ], other than in !=, is a force unwrap, as are try! and as!.
     assert.doesNotMatch(text, /[\w)\]]!(?!=)/)

@@ -122,12 +122,3 @@ package enum StorageFormats {
         return text
     }
 }
-
-// The answers sample-data.json holds for storage.json's calls, each read as Bifrost reads the real
-// answer, or nil when it isn't that shape.
-package enum StorageSampleData {
-    // The answer to storage.get, kept at the top of the file under "storage".
-    package static func get(_ value: WireValue, limits: CallLimits) -> [String: WireValue]? {
-        wireMap(value, keys: { StorageFormats.isKey($0, limits: limits) }, { $0 })
-    }
-}

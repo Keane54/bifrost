@@ -18,3 +18,166 @@ package enum CallBucket: Sendable, CaseIterable {
         }
     }
 }
+
+// The caps Heimdall keeps on a module's calls, under the names the specs give them. Every module
+// gets standard, and the fields are vars so a test can lower one. Text caps count UTF-16 units, a
+// range is every value a setting or an arg can take, and a time is a Duration.
+package struct CallLimits: Sendable, Equatable {
+    // From core.json.
+    package var callBurst: Int
+    package var callsPerSecond: Int
+
+    // From storage.json.
+    package var storageBytes: Int
+    package var storageKey: ClosedRange<Int>
+    package var storageWriteEvery: Duration
+    package var storageWriteStep: Int
+    package var storageWriteMost: Duration
+    package var setBurst: Int
+    package var setsPerSecond: Int
+
+    // From notify.json.
+    package var notifyTitle: Int
+    package var notifyBody: Int
+    package var notifyBurst: Int
+    package var notifyRefill: Duration
+
+    // From jobs.json.
+    package var jobPrompt: Int
+    package var jobInput: Int
+    package var dailyCap: Int
+    package var dailyCapRange: ClosedRange<Int>
+    package var dailyCapInAll: Int
+    package var dailyCapInAllRange: ClosedRange<Int>
+    package var jobsPerModule: Int
+    package var jobsInAll: Int
+    package var jobWait: Duration
+    package var jobRun: Duration
+    package var jobOutputBytes: Int
+
+    // From discuss.json.
+    package var discussTitle: Int
+    package var discussCards: Int
+    package var discussLabel: Int
+    package var discussText: Int
+    package var discussCooldown: Duration
+    package var discussCooldownMost: Duration
+    package var discussSessions: Int
+
+    // From slack.json.
+    package var slackHistory: ClosedRange<Int>
+    package var slackHistoryDefault: Int
+
+    package static let standard = CallLimits(
+        callBurst: 100, callsPerSecond: 100, storageBytes: 1_048_576, storageKey: 1...64,
+        storageWriteEvery: .seconds(1), storageWriteStep: 65_536, storageWriteMost: .seconds(16),
+        setBurst: 10, setsPerSecond: 10, notifyTitle: 80, notifyBody: 300, notifyBurst: 10,
+        notifyRefill: .seconds(6), jobPrompt: 8_000, jobInput: 24_000, dailyCap: 50,
+        dailyCapRange: 1...500, dailyCapInAll: 200, dailyCapInAllRange: 1...1_000, jobsPerModule: 1,
+        jobsInAll: 2, jobWait: .seconds(600), jobRun: .seconds(120), jobOutputBytes: 1_048_576,
+        discussTitle: 80, discussCards: 8, discussLabel: 40, discussText: 4_000,
+        discussCooldown: .seconds(5), discussCooldownMost: .seconds(300), discussSessions: 1_000,
+        slackHistory: 1...50, slackHistoryDefault: 30)
+}
+
+// Why Heimdall turned a module's call down, in core.json's refusal order. The codes are stable, so
+// an author can branch on them, and the message is for the author reading their console. The host's
+// own refusals aren't here, as Heimdall never gives them, and code and outcome are in
+// CapabilitySeam.swift.
+package enum CallRefusal: String, Error, Sendable, Equatable, CaseIterable {
+    case moduleOff = "module-off"
+    case notAllowed = "not-allowed"
+    case unknownCall = "unknown-call"
+    case badInput = "bad-input"
+    case tooFast = "too-fast"
+    case storageFull = "storage-full"
+    case callFailed = "call-failed"
+    case jobCapReached = "job-cap-reached"
+    case bifrostJobCapReached = "bifrost-job-cap-reached"
+    case jobCancelled = "job-cancelled"
+    case jobTimedOut = "job-timed-out"
+    case jobFailed = "job-failed"
+    case jobNotJSON = "job-not-json"
+    case discussOpen = "discuss-open"
+    case discussTooSoon = "discuss-too-soon"
+    case notAvailableYet = "not-available-yet"
+    case noSampleData = "no-sample-data"
+    case slackNotConnected = "slack-not-connected"
+    case channelNotChosen = "channel-not-chosen"
+
+    // The texts the user approved, each on the day its spec gives.
+    package var message: String {
+        switch self {
+        case .moduleOff: "This module has been turned off or removed."
+        case .notAllowed: "This module doesn't have the permission this call needs."
+        case .unknownCall: "Bifrost doesn't know this call."
+        case .badInput: "This call's args aren't in the shape it needs."
+        case .tooFast: "This module is making calls too quickly, so wait a moment and try again."
+        case .storageFull: "This module's storage can't go over 1 MB."
+        case .callFailed: "Bifrost couldn't finish this call, so try again later."
+        case .jobCapReached: "This module has used all its module jobs for today."
+        case .bifrostJobCapReached: "Daily module job cap reached."
+        case .jobCancelled: "This module job was cancelled before it finished."
+        case .jobTimedOut: "This module job took longer than 2 minutes, so Bifrost stopped it."
+        case .jobFailed: "This module job didn't give an answer."
+        case .jobNotJSON: "This module job's answer wasn't one JSON value."
+        case .discussOpen: "Bifrost is already showing a request, so wait until it's closed."
+        case .discussTooSoon: "Wait a moment before you ask again."
+        case .notAvailableYet: "This call isn't available in this version of Bifrost."
+        case .noSampleData: "sample-data.json has no answer for this call."
+        case .slackNotConnected:
+            "Slack isn't connected, so ask the user to connect it in Settings > Modules."
+        case .channelNotChosen: "The user hasn't chosen this channel for this module."
+        }
+    }
+}
+
+// What a module can ask for in bifrost-module.json, in the order the approval and Settings list
+// them, which is core.json's order of the specs. Comparable and ModuleTier are in
+// Permissions.swift.
+package enum ModulePermission: String, CaseIterable, Codable, Sendable {
+    case notify
+    case readSessions = "read-sessions"
+    case readUsage = "read-usage"
+    case readServiceStatus = "read-service-status"
+    case jobs = "llm-jobs"
+    case jobsAuto = "llm-jobs-auto"
+    case discuss
+    case slackRead = "slack-read"
+    case openLinks = "open-links"
+
+    // Standard, or Permissive for one that reaches past Bifrost, as its spec says.
+    package var tier: ModuleTier {
+        switch self {
+        case .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .jobsAuto, .discuss:
+            .standard
+        case .slackRead, .openLinks: .permissive
+        }
+    }
+
+    // The titles the user approved, each on the day its spec gives.
+    package var title: String {
+        switch self {
+        case .notify: "Show notifications"
+        case .readSessions: "See your session list: names, states, folders and branches"
+        case .readUsage: "See your plan usage"
+        case .readServiceStatus: "See the service status Bifrost checks"
+        case .jobs: "Send text to an AI model for short jobs. It can't use the web, files or tools."
+        case .jobsAuto: "Run module jobs without waiting for you to press Refresh"
+        case .discuss: "Suggest sessions for you to start"
+        case .slackRead: "Read messages in the public Slack channels you choose"
+        case .openLinks: "Open links in your browser"
+        }
+    }
+}
+
+// The keys sample-data.json takes: version, calls and any sample that sits at the top of the file,
+// and under calls each call whose answer the file gives. Any other key is refused, so a typo fails
+// rather than being ignored.
+extension SampleData {
+    static let topKeys: Set<String> = ["version", "storage", "calls"]
+    static let callKeys: Set<String> = [
+        "sessions.list", "usage.get", "serviceStatus.get", "llm.job", "slack.channels",
+        "slack.history", "slack.thread", "slack.user",
+    ]
+}

@@ -52,7 +52,8 @@ test('theManifestRulesMatchHeimdall', () => {
   for (const name of ['quotes', 'blankLetters', 'dashes'] as const) {
     assert.deepEqual(sorted(manifestRules[name]), sorted(readStrings(manifestSwift, name)), name)
   }
-  const permissions = readCases(readSwift('Heimdall/Model/Permissions.swift'), 'ModulePermission')
+  const capabilities = readSwift('Heimdall/Model/Capabilities/Capabilities.generated.swift')
+  const permissions = readCases(capabilities, 'ModulePermission')
   assert.deepEqual(
     [...permissionIds],
     permissions.map(each => each.value),
@@ -64,7 +65,7 @@ test('theManifestRulesMatchHeimdall', () => {
     choices.map(each => each.value).filter(value => value !== ''),
   )
 
-  const callLimits = readFields(readSwift('Heimdall/Model/CallLimits.swift'), 'standard')
+  const callLimits = readFields(capabilities, 'standard')
   const CallLimits = new SwiftFields(new Map([['standard', callLimits]]))
   assert.deepEqual(manifestRules.dailyCaps, range('dailyCaps', { CallLimits }))
   for (const name of [

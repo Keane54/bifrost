@@ -43,3 +43,11 @@ package struct CallTarget: Sendable, Equatable {
     package let value: String
     package let refusal: CallRefusal
 }
+
+// The parts of CallRefusal that aren't in a spec, as the generator writes its cases and messages.
+extension CallRefusal {
+    package var code: String { rawValue }
+
+    // What the module gets back in place of an answer.
+    package var outcome: CallOutcome { .refused(code: code, message: message) }
+}

@@ -885,8 +885,9 @@ of the services, so nothing it calls can reach a real one.
 
 For now the router still reaches the services through the hand-written `ModuleCall` and
 `ModuleServices`, which the core's `CoreServices` and the hub's `SampleServices` implement by
-handing each call to the right service or sample, and `CallLimits`, `CallRefusal` and
-`ModulePermission` stay hand-written too, with generated tests that pin them to the specs.
+handing each call to the right service or sample. `CallLimits`, `CallRefusal`'s codes and messages,
+`ModulePermission`'s ids, tiers and titles and the keys sample-data.json takes are generated from
+the specs.
 
 ### Storage
 

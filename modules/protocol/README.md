@@ -48,10 +48,9 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 
 | File | What's in it |
 | --- | --- |
-| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and the checks of its sample data. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
-| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | `CallBucket`, every rate bucket a call can take from |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and the readers of the answers its calls take under `calls` in sample-data.json. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; and the keys sample-data.json takes |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
-| `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityFacades.generated.swift` | A test for each spec that pins the hand-written `CallLimits`, `CallRefusal`, `ModulePermission` and `ModuleCall` to it |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read in `limits`, the refusal codes, and the call functions `bifrost` is built from |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and the sample checks, plus the sample answers of a spec whose answers are the file's values |
 | `modules/protocol/wire.lock.json` | The versions and fingerprints |
@@ -66,8 +65,10 @@ Markdown can't wrap one. The generated Swift has no `Any` and no force unwrap an
 
 What a spec can't say stays hand-written beside it: the primitives the generated parse calls
 (`Heimdall/Model/CallArgs.swift` and the framework's `call-args.ts` and `text.ts`), the seam between
-the router and the services (`CapabilitySeam.swift`), the cuts that make a big answer fit the
-host's line (`CapabilityFit.swift`), each service and each custom sample answer.
+the router and the services (`CapabilitySeam.swift`, which also gives `CallRefusal` its `code` and
+`outcome`), the order permissions sort in and the tiers' badges (`Permissions.swift`), the cuts
+that make a big answer fit the host's line (`CapabilityFit.swift`), each service and each custom
+sample answer.
 
 ## The spec format
 
@@ -143,7 +144,10 @@ A call's `sample` gives the `shape` its answer takes in sample-data.json, `"cust
 hand-written code answers it (`<Name>Samples.swift` in Swift and `testing/samples/<name>.ts` in the
 framework), and `"at": "storage"` for storage, whose sample sits at the file's top level rather
 than under `calls`. Without `custom`, the file's value is the answer as it is, and both sides
-generate it.
+generate it. sample-data.json holds a call's answer under `calls` when its sample has a `shape`, or
+when it's custom and one of the spec's `samples` gives it a value, as `llm.job`'s do, and those
+call names and the `at` keys are the only keys Bifrost takes in the file. A custom sample none gives
+a value, such as notify's, which only logs, reads nothing from the file.
 
 An example runs one call in sample mode, with the sample it names, or an empty one, and the spec's
 permissions unless `grants` says otherwise, and gives either an `answer` or the code it's
