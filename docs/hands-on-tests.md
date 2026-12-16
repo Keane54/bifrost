@@ -1734,33 +1734,34 @@ Channel digest, into `modules/host-check/dist-slack`.
 - [ ] Click Disconnect. Channel digest should say it couldn't list the channels, with
   `slack-not-connected`, and the Event log should say "Slack: disconnected." with no line about a
   revoke that failed. Slack keeps Bifrost in the workspace's installed apps, as other people there
-  may use it too, and only your own sign-in ends.
+  may use it too, and only your own sign-in ends. Heimdall's panel also offers to clear what
+  Channel digest stored, which the checks further down try, so click Keep for now.
 - [ ] Once a release with Slack is out, try the released Bifrost: Connect Slack should come back
   through `bifrost://`, the Event log should have no line about the login keychain, and Install from
   folder… in Settings > Modules should install a module.
 
 These checks try the cap on every module's jobs together, the offer to clear what a module stored,
-the module row in the Performance panel and an update that renames a module. Channel digest keeps
-nothing in its storage, so it never gets the offer, and the Heimdall demo, which keeps its count
-there, takes its place. Connect Slack again if it isn't connected, add
-`{ "id": "slack-read", "reason": "Reads Slack for a test." }` to the permissions in
-`modules/host-check/demo-module.json` and run `pnpm --dir modules/host-check build`. Remove the
-demo if it's loaded or installed, then Install from folder… `dist-demo`, click Install and choose
-`#team-chat` in the picker that follows.
+the module row in the Performance panel and an update that renames a module. Channel digest,
+installed above, keeps the channel it last showed in its storage, so it's the module that gets the
+offer. Connect Slack again if it isn't connected. Remove the Heimdall demo if it's loaded or
+installed, then Install from folder… `dist-demo` and click Install.
 
 - [ ] Open Settings > Modules. "Daily jobs for all modules" should sit between the installed
   modules and Developer mode and look like the rows around it, with its cap field on the right and
   "0 of 200 used today", or however many jobs modules have started today, under it in dim text.
   Run a job in the demo: once it starts, the line should go up by one.
-- [ ] Press "Add one" in the demo a few times, then, with its panel still open, turn off "Read
-  messages in the public Slack channels you choose" in its row. Heimdall's panel should offer
-  "Clear Heimdall demo's stored data?" with "heimdall-demo · " and the folder under the heading,
-  then "Heimdall demo may have saved messages from Slack. Clearing deletes everything it stored,
-  settings included." and the buttons Keep and Clear data. Click Clear data: the demo should start
-  again with its count at 0, and the Event log should say "heimdall-demo: stored data cleared."
-- [ ] Turn the Slack switch back on and click Allow, press "Add one" again, then click Disconnect.
-  The same offer should show for the demo. Connect Slack again: the offer should still be there,
-  and Keep should leave the count as it was.
+- [ ] With Choose channels… on Channel digest's row, add a second channel, such as `#general`. Open
+  Channel digest, pick the channel it isn't showing in its menu, then turn off its "Read messages
+  in the public Slack channels you choose" switch. Heimdall's panel should offer "Clear Channel
+  digest's stored data?" with "slack-demo · " and the folder under the heading, then "Channel
+  digest may have saved messages from Slack. Clearing deletes everything it stored, settings
+  included." and the buttons Keep and Clear data. Click Clear data: Channel digest should start
+  again and say "Couldn't list the channels (not-allowed).", and the Event log should say
+  "slack-demo: stored data cleared." Turn the switch back on and click Allow: it should show its
+  first channel again, not the one you picked.
+- [ ] Pick the other channel again, then click Disconnect: the same offer should show for Channel
+  digest. Connect Slack again and the offer should still be there. Click Keep, then close Channel
+  digest and open it from its row: it should open on the channel you picked.
 - [ ] Open the Host check from its row as well, with Developer mode on, and run a job in the demo
   that takes a while, such as "Write 500 words about the sea". While it runs, the Bifrost section
   of Performance > Details should show "Modules (2)" with its memory and CPU, a dim "Largest:" line
