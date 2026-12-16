@@ -20,11 +20,11 @@ struct SwiftTermShadersTests {
     // A class of the test bundle, to find the bundle.
     private final class BundleMark {}
 
-    // The functions that the Metal renderer of SwiftTerm 1.99.3 needs in a library.
+    // The functions that the Metal renderer of SwiftTerm 1.99.6 needs in a library.
     private static let functions = [
         "terminal_text_vertex", "terminal_cell_text_vertex", "terminal_text_fragment",
         "terminal_text_fragment_gray", "terminal_color_vertex", "terminal_cell_color_vertex",
-        "terminal_color_fragment",
+        "terminal_color_fragment", "terminal_text_fragment_gray_linear",
     ]
 
     // The copy, split into its header (the first comment lines) and the text below the blank

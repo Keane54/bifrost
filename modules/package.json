@@ -16,8 +16,8 @@
     "seed-offline": "node scripts/seed-offline.ts"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
-    "@types/react": "19.3.0",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
     "typescript": "7.0.2"
   }
 }
