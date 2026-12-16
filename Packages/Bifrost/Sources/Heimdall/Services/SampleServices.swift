@@ -1,7 +1,6 @@
 import BifrostFoundation
 import BifrostModuleHostCore
 import Foundation
-import Synchronization
 
 // What a dev module's calls reach while Use sample data is on: the answers in its sample file
 // and a storage in memory, and nothing else. It holds no link to Bifrost's sessions, usage,
@@ -19,9 +18,8 @@ package struct SampleServices: ModuleServices {
     private let notifications: NotifySamples
     private let bifrostData: BifrostDataSamples
     private let jobs: JobsSamples
+    private let discussRequests: DiscussSamples
     private let on: @MainActor @Sendable () -> Bool
-    private let log: @Sendable (String) -> Void
-    private let discussWait: DiscussWait
 
     // The clock and limits time the wait between two Discuss requests, as the desk's do.
     package init(
@@ -38,9 +36,8 @@ package struct SampleServices: ModuleServices {
             sessions: data.sessions?.map(\.answer), usage: data.usage,
             serviceStatus: data.serviceStatus)
         jobs = JobsSamples(text: data.jobText, json: data.jobJSON)
+        discussRequests = DiscussSamples(clock: clock, wait: limits.discussCooldown, log: log)
         on = isOn
-        self.log = log
-        discussWait = DiscussWait(timeline: Timeline(clock), wait: limits.discussCooldown)
     }
 
     @MainActor package func isOn() -> Bool { on() }
@@ -92,13 +89,11 @@ package struct SampleServices: ModuleServices {
             .serve(with: jobs, for: calling())
     }
 
-    // The router gives Discuss no rate cap, as the desk holds a module to one request at a time,
-    // so each request here waits discussCooldown after the last, as the desk makes a module wait
-    // after a cancel. A module that asks in a loop then can't flood the Event log.
+    // A Discuss request goes through its generated glue to its sample, which only logs it, and
+    // refuses one that comes before discussCooldown has passed since the last.
     @MainActor package func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal> {
-        guard discussWait.take() else { return .failure(.discussTooSoon) }
-        log("Sample data: a Discuss request, \(request.title)")
-        return .success(())
+        await DiscussCall.discuss(title: request.title, cards: request.cards)
+            .serve(with: discussRequests, for: calling()).map { _ in () }
     }
 
     package func hasChannel(_ id: String) async -> Bool {
@@ -156,27 +151,5 @@ package struct SampleServices: ModuleServices {
     @concurrent
     private static func page(_ messages: [SlackMessage], thread: Bool) async -> WireValue {
         SlackPage(messages: messages, fetchedAt: nil, pending: false).fitted(thread: thread)
-    }
-}
-
-// When a sample run's last Discuss request went, so the next one waits its turn.
-private final class DiscussWait: Sendable {
-    private let timeline: Timeline
-    private let wait: Duration
-    private let last = Mutex<Duration?>(nil)
-
-    init(timeline: Timeline, wait: Duration) {
-        self.timeline = timeline
-        self.wait = wait
-    }
-
-    // True when the wait since the last request is over, which starts it again.
-    func take() -> Bool {
-        let now = timeline.now()
-        return last.withLock { last in
-            if let at = last, now - at < wait { return false }
-            last = now
-            return true
-        }
     }
 }

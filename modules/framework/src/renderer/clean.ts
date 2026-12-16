@@ -12,9 +12,9 @@ type Props = Record<string, unknown>
 
 // Whether each string field of a DiscussButton card, and of a Segmented or Select option, keeps
 // LF and tab. PropRule has no shape for either, so they're written out here: a card as
-// DiscussRequest.cards takes it, with a label on one line and a text that can hold lines, and an
-// option as the options check in Blocks.swift takes it, with its value and label on one line. A
-// test holds both to that Swift.
+// discuss.json's DiscussCard takes it, with a label on one line and a text that can hold lines, and
+// an option as the options check in Blocks.swift takes it, with its value and label on one line.
+// Tests hold the first to the spec and the second to that Swift.
 export const cardLines: Readonly<Record<string, boolean>> = Object.freeze({
   label: false,
   text: true,

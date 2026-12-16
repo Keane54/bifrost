@@ -127,4 +127,20 @@ extension HeimdallCoreTests {
         #expect(!rig.links.seen.values.contains("claude"))
         #expect(rig.core.record(demo.id).jobsToday == 0)
     }
+
+    // A Discuss request whose grant goes as it's served is not-allowed, as it always has been,
+    // and nothing reaches the desk, so Heimdall's panel doesn't even open.
+    @Test func aDiscussThatLosesItsGrantAsItsServedIsNotAllowed() async throws {
+        let rig = try ServicesRig()
+        defer { rig.remove() }
+        let demo = rig.module(asks: [.discuss])
+        let router = try await rig.router(for: demo, losing: .discuss)
+        let opened = rig.links.seen.values.count { $0 == "openHeimdall" }
+        let args = WireValue.object(["title": .string("Look")])
+        let answer = await router.answer(name: "discuss.request", args: args)
+        #expect(answer == CallRefusal.notAllowed.outcome)
+        #expect(!rig.core.granted(.discuss, to: demo))
+        #expect(rig.core.desk.current == nil)
+        #expect(rig.links.seen.values.count { $0 == "openHeimdall" } == opened)
+    }
 }

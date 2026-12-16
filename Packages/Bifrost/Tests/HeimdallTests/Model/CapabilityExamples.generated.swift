@@ -25,7 +25,7 @@ struct CapabilityExample: Sendable {
 
 // Every example of every spec core.json lists, in its order.
 enum CapabilityExamples {
-    static let all: [CapabilityExample] = storage + notify + bifrostData + jobs
+    static let all: [CapabilityExample] = storage + notify + bifrostData + jobs + discuss
 
     private static let storage: [CapabilityExample] = [
         CapabilityExample(
@@ -821,6 +821,81 @@ enum CapabilityExamples {
                     ]),
                 ]),
             ]),
+            grants: [],
+            outcome: .refused("not-allowed")),
+    ]
+
+    private static let discuss: [CapabilityExample] = [
+        CapabilityExample(
+            capability: "discuss", name: "aRequestWithCardsIsTaken", call: "discuss.request",
+            args: .object([
+                "title": .string("Look at this"),
+                "cards": .array([
+                    .object(["label": .string("Finding"), "text": .string("Line one\n\tLine two")]),
+                ]),
+            ]),
+            sampleData: nil,
+            grants: [.discuss],
+            outcome: .answer(.null)),
+        CapabilityExample(
+            capability: "discuss", name: "aRequestWithNoCardsIsTaken", call: "discuss.request",
+            args: .object(["title": .string("Look")]),
+            sampleData: nil,
+            grants: [.discuss],
+            outcome: .answer(.null)),
+        CapabilityExample(
+            capability: "discuss", name: "nineCardsAreBadInput", call: "discuss.request",
+            args: .object([
+                "title": .string("Look"),
+                "cards": .array([
+                    .object(["label": .string("1"), "text": .string("a")]),
+                    .object(["label": .string("2"), "text": .string("b")]),
+                    .object(["label": .string("3"), "text": .string("c")]),
+                    .object(["label": .string("4"), "text": .string("d")]),
+                    .object(["label": .string("5"), "text": .string("e")]),
+                    .object(["label": .string("6"), "text": .string("f")]),
+                    .object(["label": .string("7"), "text": .string("g")]),
+                    .object(["label": .string("8"), "text": .string("h")]),
+                    .object(["label": .string("9"), "text": .string("i")]),
+                ]),
+            ]),
+            sampleData: nil,
+            grants: [.discuss],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "discuss", name: "aCardWithAnExtraKeyIsBadInput", call: "discuss.request",
+            args: .object([
+                "title": .string("Look"),
+                "cards": .array([
+                    .object([
+                        "label": .string("Finding"),
+                        "text": .string("Look"),
+                        "colour": .string("red"),
+                    ]),
+                ]),
+            ]),
+            sampleData: nil,
+            grants: [.discuss],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "discuss", name: "aLabelWithATabIsBadInput", call: "discuss.request",
+            args: .object([
+                "title": .string("Look"),
+                "cards": .array([.object(["label": .string("One\ttwo"), "text": .string("Look")])]),
+            ]),
+            sampleData: nil,
+            grants: [.discuss],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "discuss", name: "nullCardsAreBadInput", call: "discuss.request",
+            args: .object(["title": .string("Look"), "cards": .null]),
+            sampleData: nil,
+            grants: [.discuss],
+            outcome: .refused("bad-input")),
+        CapabilityExample(
+            capability: "discuss", name: "withoutTheGrantItsNotAllowed", call: "discuss.request",
+            args: .object(["title": .string("Look")]),
+            sampleData: nil,
             grants: [],
             outcome: .refused("not-allowed")),
     ]

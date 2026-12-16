@@ -87,8 +87,8 @@ package enum ModuleCall: Sendable, Equatable {
 
     private static func call(_ name: Name, args: WireValue, limits: CallLimits) -> ModuleCall? {
         switch name {
-        // Storage's, notify's, the data calls and a job are read by their generated parse, whose
-        // only refusal is bad-input.
+        // Storage's, notify's, the data calls, a job and a Discuss request are read by their
+        // generated parse, whose only refusal is bad-input.
         case .storageGet:
             guard case .success(.get(let key)) = StorageCall.parse(.get, args: args, limits: limits)
             else { return nil }
@@ -124,10 +124,11 @@ package enum ModuleCall: Sendable, Equatable {
             else { return nil }
             return .job(JobRequest(prompt: prompt, input: input, json: json))
         case .discuss:
-            guard let fields = objectFields(args, only: ["title", "cards"]) else { return nil }
-            return DiscussRequest.parse(
-                title: fields["title"], cards: fields["cards"], limits: limits
-            ).map(ModuleCall.discuss)
+            guard
+                case .success(.discuss(let title, let cards)) = DiscussCall.parse(
+                    .discuss, args: args, limits: limits)
+            else { return nil }
+            return .discuss(DiscussRequest(title: title, cards: cards))
         case .slackChannels:
             return objectFields(args, only: []).map { _ in ModuleCall.slackChannels }
         case .slackHistory:
@@ -180,44 +181,34 @@ package struct JobRequest: Sendable, Equatable {
 }
 
 // What a module asks Discuss to show: a title and the cards the user can copy from. The call and
-// the DiscussButton block's cards prop both come through parse and cards, and nothing else builds
-// a request or a card outside the tests, so the card rules live in one place.
+// a press of the DiscussButton block both come through discuss.json's generated checks, the press
+// through parse and the block's cards prop through cards, and nothing else builds a request
+// outside the tests, so the card rules live in the spec alone.
 package struct DiscussRequest: Sendable, Equatable {
     package let title: String
     package let cards: [DiscussCard]
 
-    // A title on one line, and cards as cards(_:limits:) takes them.
+    // A DiscussButton's title and cards, read exactly as the call's args are, either left out
+    // when it's nil.
     package static func parse(title: WireValue?, cards: WireValue?, limits: CallLimits)
         -> DiscussRequest?
     {
-        guard let title = callText(title, 1...limits.discussTitle),
-            let cards = Self.cards(cards, limits: limits)
+        var args: [String: WireValue] = [:]
+        args["title"] = title
+        args["cards"] = cards
+        guard
+            case .success(.discuss(let title, let cards)) = DiscussCall.parse(
+                .discuss, args: .object(args), limits: limits)
         else { return nil }
         return DiscussRequest(title: title, cards: cards)
     }
 
-    // No cards when they're left out, otherwise an array of up to discussCards objects that each
-    // hold exactly a label on one line and a text where LF and tab can go, neither empty and each
-    // within its cap. Anything else, null included, is nil.
+    // No cards when they're left out, otherwise up to discussCards cards, each as DiscussCard's
+    // generated check takes it: exactly a label on one line and a text where LF and tab can go,
+    // neither empty and each within its cap. Anything else, null included, is nil.
     package static func cards(_ value: WireValue?, limits: CallLimits) -> [DiscussCard]? {
-        guard let value else { return [] }
-        guard case .array(let items) = value, items.count <= limits.discussCards else {
-            return nil
+        wireList(value ?? .array([]), most: limits.discussCards) {
+            DiscussCard(wire: $0, limits: limits)
         }
-        var cards: [DiscussCard] = []
-        for item in items {
-            guard let fields = objectFields(item, only: ["label", "text"]),
-                let label = callText(fields["label"], 1...limits.discussLabel),
-                let text = callText(fields["text"], 1...limits.discussText, allowing: ["\n", "\t"])
-            else { return nil }
-            cards.append(DiscussCard(label: label, text: text))
-        }
-        return cards
     }
-}
-
-// One card of a Discuss request. The user can copy from it, but it never goes with their prompt.
-package struct DiscussCard: Sendable, Equatable {
-    package let label: String
-    package let text: String
 }

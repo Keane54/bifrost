@@ -7,6 +7,8 @@ import type { DiscussCard, Json } from '../client/calls.ts'
 import { isHidden } from '../text.ts'
 import { parseBifrostDataCall } from './generated/bifrost-data.ts'
 import type { BifrostDataParsedCall } from './generated/bifrost-data.ts'
+import { parseDiscussCall } from './generated/discuss.ts'
+import type { DiscussParsedCall } from './generated/discuss.ts'
 import { parseJobsCall } from './generated/jobs.ts'
 import type { JobsParsedCall } from './generated/jobs.ts'
 import { parseNotifyCall } from './generated/notify.ts'
@@ -14,16 +16,13 @@ import type { NotifyParsedCall } from './generated/notify.ts'
 import { parseStorageCall, storageFormats } from './generated/storage.ts'
 import type { StorageParsedCall } from './generated/storage.ts'
 
-const LF = 0x0a
-const TAB = 0x09
-
 // A call as Bifrost reads it, with a job's text already cleaned.
 export type ParsedCall =
   | StorageParsedCall
   | NotifyParsedCall
   | BifrostDataParsedCall
   | JobsParsedCall
-  | { readonly name: 'discuss.request'; readonly title: string; readonly cards: DiscussCard[] }
+  | DiscussParsedCall
   | { readonly name: 'slack.channels' }
   | { readonly name: 'slack.history'; readonly channel: string; readonly limit: number }
   | { readonly name: 'slack.thread'; readonly channel: string; readonly ts: string }
@@ -48,11 +47,11 @@ export function channelOf(call: ParsedCall): string | null {
 
 export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call' | 'bad-input' {
   switch (name) {
-    // Storage's, notify's, the data calls and a job are read by their generated parse
-    // (StorageCall.parse, NotifyCall.parse, BifrostDataCall.parse and JobsCall.parse), which takes
-    // a null that's there as a value, so notify's null body is bad-input as in Bifrost. A job's
-    // prompt and input are the one text that's cleaned rather than turned down, and the caps and
-    // the blank check read the cleaned text.
+    // Storage's, notify's, the data calls, a job and a Discuss request are read by their
+    // generated parse (StorageCall.parse, NotifyCall.parse, BifrostDataCall.parse, JobsCall.parse
+    // and DiscussCall.parse), which takes a null that's there as a value, so notify's null body is
+    // bad-input as in Bifrost. A job's prompt and input are the one text that's cleaned rather
+    // than turned down, and the caps and the blank check read the cleaned text.
     case 'storage.get':
     case 'storage.set':
       return parseStorageCall(name, args)
@@ -64,12 +63,8 @@ export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call'
       return parseBifrostDataCall(name, args)
     case 'llm.job':
       return parseJobsCall(name, args)
-    case 'discuss.request': {
-      const fields = objectFields(args, ['title', 'cards'])
-      const title = callText(fields?.title, 1, limits.discussTitle)
-      const cards = fields === null ? null : discussCards(fields.cards)
-      return title === null || cards === null ? 'bad-input' : { name, title, cards }
-    }
+    case 'discuss.request':
+      return parseDiscussCall(name, args)
     case 'slack.channels':
       return objectFields(args, []) === null ? 'bad-input' : { name }
     // limit is a whole number from 1 to slackHistory, and slackHistoryDefault when it's left out.
@@ -99,21 +94,16 @@ export function parseCall(name: string, args: Json): ParsedCall | 'unknown-call'
   }
 }
 
-// A Discuss request's cards: none when they're left out, and otherwise up to discussCards objects
-// that each hold exactly a label on one line and a text where LF and tab can go, neither empty and
-// each within its cap. Anything else, null included, is null (DiscussRequest.cards).
+// A Discuss request's cards, as discuss.json's generated check takes them in the call
+// (DiscussRequest.cards): none when they're left out, and otherwise up to discussCards cards that
+// each hold exactly a label on one line and a text where LF and tab can go, neither empty and each
+// within its cap. Anything else, null included, is null. They're read through the call's own parse
+// with a title it always takes, so a DiscussButton's cards can't drift from a call's.
 export function discussCards(value: unknown): DiscussCard[] | null {
-  if (value === undefined) return []
-  if (!Array.isArray(value) || value.length > limits.discussCards) return null
-  const cards: DiscussCard[] = []
-  for (const item of value) {
-    const fields = objectFields(item, ['label', 'text'])
-    const label = callText(fields?.label, 1, limits.discussLabel)
-    const text = callText(fields?.text, 1, limits.discussText, [LF, TAB])
-    if (label === null || text === null) return null
-    cards.push({ label, text })
-  }
-  return cards
+  const args: { [key: string]: Json } = { title: 'Discuss' }
+  if (value !== undefined) args.cards = value as Json
+  const call = parseDiscussCall('discuss.request', args)
+  return typeof call === 'string' ? null : call.cards
 }
 
 // The most combining marks (Mn and Me) one character can carry in a text a module gives Bifrost to

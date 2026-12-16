@@ -297,6 +297,68 @@
           "jobInput": 24000
         }
       }
+    },
+    "discuss": {
+      "version": 1,
+      "sha256": "9eb97ae2652e2af48b3c8a3341dc0f08c6e67e96d76b9a6e4604db897948dd5b",
+      "surface": {
+        "calls": {
+          "discuss.request": {
+            "permission": "discuss",
+            "args": {
+              "title": {
+                "form": {
+                  "text": "discussTitle",
+                  "min": 1,
+                  "lines": ""
+                },
+                "required": true
+              },
+              "cards": {
+                "form": {
+                  "list": {
+                    "type": "DiscussCard"
+                  },
+                  "most": "discussCards",
+                  "unique": null
+                },
+                "required": false,
+                "default": []
+              }
+            },
+            "answer": "null"
+          }
+        },
+        "types": {
+          "DiscussCard": {
+            "label": {
+              "text": "discussLabel",
+              "min": 1,
+              "lines": ""
+            },
+            "text": {
+              "text": "discussText",
+              "min": 1,
+              "lines": "\n\t"
+            }
+          }
+        },
+        "enums": {},
+        "formats": {},
+        "refusals": [
+          "discuss-open",
+          "discuss-too-soon"
+        ],
+        "permissions": [
+          "discuss"
+        ],
+        "limits": {
+          "discussTitle": 80,
+          "discussCards": 8,
+          "discussLabel": 40,
+          "discussText": 4000
+        }
+      }
     }
   }
 }

@@ -139,4 +139,26 @@ struct CapabilityFacadesTests {
         #expect(ModulePermission.jobsAuto.rawValue == "llm-jobs-auto")
         #expect(ModuleCall.permission(forName: "llm.job") == .jobs)
     }
+
+    @Test func discussMatchesItsSpec() {
+        #expect(CallLimits.standard.discussTitle == 80)
+        #expect(CallLimits.standard.discussCards == 8)
+        #expect(CallLimits.standard.discussLabel == 40)
+        #expect(CallLimits.standard.discussText == 4_000)
+        #expect(CallLimits.standard.discussCooldown == .seconds(5))
+        #expect(CallLimits.standard.discussCooldownMost == .seconds(300))
+        #expect(CallLimits.standard.discussSessions == 1_000)
+        #expect(
+            CallRefusal(rawValue: "discuss-open")?.message
+                == "Bifrost is already showing a request, so wait until it's closed.")
+        #expect(CallRefusal.discussOpen.rawValue == "discuss-open")
+        #expect(
+            CallRefusal(rawValue: "discuss-too-soon")?.message
+                == "Wait a moment before you ask again.")
+        #expect(CallRefusal.discussTooSoon.rawValue == "discuss-too-soon")
+        #expect(ModulePermission(rawValue: "discuss")?.tier == .standard)
+        #expect(ModulePermission(rawValue: "discuss")?.title == "Suggest sessions for you to start")
+        #expect(ModulePermission.discuss.rawValue == "discuss")
+        #expect(ModuleCall.permission(forName: "discuss.request") == .discuss)
+    }
 }

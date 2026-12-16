@@ -24,6 +24,7 @@ import { BifrostCallError } from '../client/calls.ts'
 import type { Json, SlackMessage } from '../client/calls.ts'
 import { channelOf, parseCall } from './call-args.ts'
 import { bifrostDataSampleAnswers } from './generated/bifrost-data.ts'
+import { discussSampleAnswers } from './samples/discuss.ts'
 import { jobsSampleAnswers } from './samples/jobs.ts'
 import { notifySampleAnswers } from './samples/notify.ts'
 import { storageSampleAnswers } from './samples/storage.ts'
@@ -89,7 +90,7 @@ export function permissionFor(name: string): PermissionId | null {
 
 // A sample run waits this long after one Discuss request before it takes the next, in ms
 // (CallLimits.standard.discussCooldown).
-export const discussWait = 5_000
+export { discussWait } from './samples/discuss.ts'
 
 type JsonObject = { [key: string]: Json }
 
@@ -105,7 +106,7 @@ export function sampleAnswers(sample: unknown): Answer {
   const notify = notifySampleAnswers()
   const bifrostData = bifrostDataSampleAnswers(calls)
   const jobs = jobsSampleAnswers(calls)
-  let lastDiscuss: number | null = null
+  const discuss = discussSampleAnswers()
   // Slack's answers as Bifrost reads them, or null when the sample has none.
   const slack = <T>(key: string, read: (value: unknown) => T | null): T | null =>
     Object.hasOwn(calls, key) ? read(calls[key]) : null
@@ -139,13 +140,9 @@ export function sampleAnswers(sample: unknown): Answer {
       // A text job and a JSON job each want their own answer, and a null JSON answer is one.
       case 'llm.job':
         return jobs(call) ?? refuse('no-sample-data')
-      case 'discuss.request': {
-        const now = Date.now()
-        if (lastDiscuss !== null && now - lastDiscuss < discussWait) refuse('discuss-too-soon')
-        lastDiscuss = now
-        context?.log(`Sample data: a Discuss request, ${call.title}`)
-        return null
-      }
+      // A request only goes to the log, and waits discussWait after the last one.
+      case 'discuss.request':
+        return discuss(call, context)
       // The chosen channels the sample lists, in the order they were chosen, as Bifrost gives the
       // chosen channels Slack still has.
       case 'slack.channels': {

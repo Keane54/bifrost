@@ -42,8 +42,9 @@ package enum PropType: Sendable, Equatable {
     case options(ClosedRange<Int>)
     // A function of the module's, which comes as {"$fn": n}.
     case handler
-    // A Discuss request's cards, as DiscussRequest.cards takes them under the standard call
-    // caps, so a DiscussButton holds only cards a press can open.
+    // A Discuss request's cards, as discuss.json's generated card check takes them
+    // (DiscussRequest.cards) under the standard call caps, so a DiscussButton holds only cards a
+    // press can open, and only cards the call would take.
     case cards
     // A web link that Heimdall's link rule takes (LinkRule.web).
     case link
@@ -212,8 +213,8 @@ extension PropType {
             else { throw refused }
         case (.cards, .array(let items)):
             guard DiscussRequest.cards(value, limits: .standard) == nil else { break }
-            // The card rules are DiscussRequest's alone. Cards it refuses are looked through for
-            // a hidden character first, as one of those refuses the node in any prop.
+            // The card rules are discuss.json's alone. Cards they refuse are looked through for a
+            // hidden character first, as one of those refuses the node in any prop.
             for case .object(let fields) in items {
                 for case .string(let text) in fields.values {
                     try checkText(

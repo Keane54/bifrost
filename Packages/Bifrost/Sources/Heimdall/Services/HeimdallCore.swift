@@ -29,6 +29,8 @@ package final class HeimdallCore {
     package let jobsService: JobsService
     // The job queue, which tests still reach here until jobs' step 8 part.
     package var jobs: ModuleJobs { jobsService.queue }
+    // Modules' Discuss requests and DiscussButton presses, which it hands the desk.
+    package let discussService: DiscussService
     // Slack's account, in a build that can connect it.
     package let slack: SlackParts?
 
@@ -161,23 +163,45 @@ package final class HeimdallCore {
             },
             log: log)
         jobsService = jobs
-        lifecycle = [storage, notify, data, jobs]
-        // A module's own folder is its author's, and a CLAUDE.md, settings or hooks there would
-        // steer a session, so Discuss refuses every module's folder as well as module data.
-        desk = HeimdallDesk(
+        // Discuss refuses module data and every module's own folder, which the discuss service
+        // gives.
+        let desk = HeimdallDesk(
             limits: limits, clock: clock,
             roots: { [modulesFolder, jobsRoot] in
-                [modulesFolder, jobsRoot] + (me.core?.moduleFolders() ?? [])
+                [modulesFolder, jobsRoot] + (me.core?.discussService.moduleFolders() ?? [])
             },
             // The row id a start gives is kept as well as the short id, so the row hides by
             // either.
             startSession: { [links] spec, launched in
                 let result = await links.startSession(spec, launched)
-                if case .success(let row) = result { me.core?.recordDiscuss(row) }
+                if case .success(let row) = result { me.core?.discussService.recordSession(row) }
                 return result
             },
-            recordSession: { me.core?.recordDiscuss($0) },
+            recordSession: { me.core?.discussService.recordSession($0) },
             open: links.openHeimdall, close: links.closeHeimdall)
+        self.desk = desk
+        // Every listed module's folder, and the folder of each module a router was made for, so
+        // a module that's still running counts as well. A press reads discuss as the record has
+        // it now, and a module that's being forgotten has none. A session is kept by its id in
+        // heimdall.json, which is open by then, as a request only reaches the desk through the
+        // discuss grant, and nothing's granted before it opens.
+        let discuss = DiscussService(
+            desk: desk,
+            folders: {
+                guard let core = me.core else { return [] }
+                return Set(core.listedFolders() + core.modules.values.map(\.folder)).sorted()
+                    .map { URL(filePath: $0, directoryHint: .isDirectory) }
+            },
+            granted: { module in
+                guard let core = me.core, core.forgetting[module.id] == nil else { return false }
+                return core.granted(.discuss, to: module)
+            },
+            addSession: { id in
+                guard let core = me.core, let store = core.store else { return }
+                core.lastSave = store.addDiscussSession(id)
+            })
+        discussService = discuss
+        lifecycle = [storage, notify, data, jobs, discuss]
         let opening = Task {
             await jobs.emptyRoot()
             return await HeimdallStore.open(folder: supportFolder)
@@ -516,18 +540,10 @@ package final class HeimdallCore {
         return true
     }
 
-    // A press of the module's DiscussButton, which goes straight to the desk and never through
-    // the module. It needs the discuss grant, like the call, and only the user's press gets
-    // here, so it skips the cooldown after a cancel. A desk that's busy still refuses it, and
-    // then the press does nothing.
+    // A press of the module's DiscussButton, from the discuss service, which the hub reaches
+    // here until discuss's step 8 part.
     package func discussFromButton(_ request: DiscussRequest, module: ModuleEntry) {
-        let id = module.id
-        guard !stopped, forgetting[id] == nil, granted(.discuss, to: module) else { return }
-        _ = desk.discuss(
-            DiscussAsk(
-                module: id, moduleName: module.manifest.name, source: module.source,
-                request: request),
-            pressed: true)
+        discussService.fromButton(request, module: module)
     }
 
     // MARK: Links
@@ -840,13 +856,6 @@ package final class HeimdallCore {
         onSlackUpdate(all, true)
     }
 
-    // The folders Discuss refuses besides module data: every listed module's, and the folder of
-    // each module a router was made for, so a module that's still running counts as well.
-    private func moduleFolders() -> [URL] {
-        Set(listedFolders() + modules.values.map(\.folder)).sorted()
-            .map { URL(filePath: $0, directoryHint: .isDirectory) }
-    }
-
     // Applies the changes made before the store opened, in order, in the same turn as the store
     // becomes readable, so has() and record() never see it without them.
     private func opened(_ store: HeimdallStore) {
@@ -934,13 +943,6 @@ package final class HeimdallCore {
             let chosen = store.record(id).channels
             if chosen.isEmpty { startPicking(now) } else { tell(id, chosen) }
         }
-    }
-
-    // A Discuss session, kept by its short id. A request only reaches the desk through the
-    // discuss grant, which needs heimdall.json open, so the store is there.
-    private func recordDiscuss(_ shortID: String) {
-        guard let store else { return }
-        lastSave = store.addDiscussSession(shortID)
     }
 }
 
@@ -1035,12 +1037,11 @@ private struct CoreServices: ModuleServices {
             .serve(with: core.jobsService, for: calling())
     }
 
+    // A Discuss request goes through its generated glue to the core's discuss service, which
+    // reads discuss in the same turn as it hands the request to the desk.
     @MainActor func discuss(_ request: DiscussRequest) async -> Result<Void, CallRefusal> {
-        guard allows(.discuss) else { return .failure(.notAllowed) }
-        return core.desk.discuss(
-            DiscussAsk(
-                module: id, moduleName: module.manifest.name, source: module.source,
-                request: request))
+        await DiscussCall.discuss(title: request.title, cards: request.cards)
+            .serve(with: core.discussService, for: calling()).map { _ in () }
     }
 
     // MARK: Slack

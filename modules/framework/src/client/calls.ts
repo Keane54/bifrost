@@ -3,6 +3,7 @@
 // the host or Bifrost turns it down. Bifrost checks every call and every cap again whatever the
 // module sends, so nothing here adds a power or relies on a check of its own.
 import { bifrostDataCalls } from './generated/bifrost-data.ts'
+import { discussCalls } from './generated/discuss.ts'
 import { jobsCalls } from './generated/jobs.ts'
 import type { JobAnswer } from './generated/jobs.ts'
 import { notifyCalls } from './generated/notify.ts'
@@ -20,6 +21,9 @@ export type {
 } from './generated/bifrost-data.ts'
 // A job's answer, which jobs.json describes.
 export type { JobAnswer } from './generated/jobs.ts'
+// A card the user can copy from when Bifrost shows a Discuss request, which discuss.json
+// describes. It never goes with their prompt.
+export type { DiscussCard } from './generated/discuss.ts'
 
 // Any value a call can carry, as JSON.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -105,13 +109,6 @@ export interface JobRequest {
   readonly json?: boolean
 }
 
-// A card the user can copy from when Bifrost shows a Discuss request. It never goes with their
-// prompt.
-export interface DiscussCard {
-  readonly label: string
-  readonly text: string
-}
-
 // A public Slack channel the user chose for the module, by its id and its name without the #.
 export interface SlackChannel {
   readonly id: string
@@ -176,8 +173,6 @@ async function call<T>(name: string, given: Record<string, Json | undefined> = {
   }
 }
 
-const done = () => undefined
-
 const bifrostData = bifrostDataCalls(call)
 const jobs = jobsCalls(call)
 
@@ -205,8 +200,7 @@ export const bifrost = Object.freeze({
   // Needs llm-jobs. A job waits for the user's Refresh unless the module also has llm-jobs-auto.
   job,
   // Needs discuss. It resolves as soon as Bifrost has the request, before the user answers.
-  discuss: (title: string, cards?: DiscussCard[]): Promise<void> =>
-    call('discuss.request', { title, cards: cards as Json | undefined }).then(done),
+  discuss: discussCalls(call).discuss,
   // Each needs slack-read and reads only the channels the user chose for the module, so any other
   // channel is refused with channel-not-chosen.
   slack: Object.freeze({

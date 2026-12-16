@@ -1,8 +1,10 @@
 // Tests that the renderer takes hidden characters out of everything it sends, by each block's rule,
 // so a session name, a job's answer or a field's text with one in it never pauses the module.
 // Each test draws into a root of its own, and the shapes of a card and an option, which the block
-// rules don't hold, are read from Heimdall's own Swift.
+// rules don't hold, are read from discuss.json and from Heimdall's own Swift.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import React from 'react'
@@ -212,47 +214,27 @@ test('aProtoKeyGoesOnToTheHost', () => {
   assert.equal(Object.getPrototypeOf(options[0]), Object.prototype)
 })
 
-const moduleCallSwift = readSwift('Heimdall/Model/ModuleCall.swift')
 const blocksSwift = readSwift('Heimdall/Model/Blocks.swift')
 
-// Whether the list of scalars a Swift check allows, such as ["\n", "\t"], lets lines in. Any other
-// list is something this test doesn't know how to read.
-function allowsLines(allowing: string | undefined): boolean {
-  if (allowing === undefined) return false
-  const scalars = allowing.split(',').map(scalar => scalar.trim())
-  assert.deepEqual(scalars.sort(), ['"\\n"', '"\\t"'], `allowing: [${allowing}]`)
+// Whether a card field's lines in the spec, such as "\n\t", lets lines in. Any other list is
+// something this test doesn't know how to read.
+function keepsLines(lines: string | undefined): boolean {
+  if (lines === undefined) return false
+  assert.deepEqual([...lines].sort(), ['\t', '\n'], `lines: ${JSON.stringify(lines)}`)
   return true
 }
 
-// A card's label is on one line and its text can hold lines, as DiscussRequest.cards checks
-// them, each against its own cap, CallLimits.discussLabel and CallLimits.discussText.
-test('aCardIsCleanedAsDiscussRequestCardsTakesIt', () => {
-  const [start, end] = ['static func cards(', 'return cards']
-  const [keys, ...more] = matchesBetween(
-    moduleCallSwift,
-    start,
-    end,
-    /objectFields\(item, only: \[([^\]]*)\]\)/g,
-    "the card's keys",
-  )
-  assert.equal(more.length, 0, 'one objectFields in DiscussRequest.cards')
-  const names = (keys?.[1] ?? '').split(',').map(key => key.trim().replace(/^"|"$/g, ''))
-  assert.deepEqual(names.sort(), Object.keys(cardLines).sort())
-
-  const checks = matchesBetween(
-    moduleCallSwift,
-    start,
-    end,
-    /callText\(fields\["(\w+)"\], 1\.\.\.limits\.(\w+)(?:, allowing: \[([^\]]*)\])?\)/g,
-    "the card's checks",
-  )
-  const read = Object.fromEntries(
-    checks.map(([, key, cap, allowing]) => [key, { cap, lines: allowsLines(allowing) }]),
-  )
-  assert.deepEqual(read, {
-    label: { cap: 'discussLabel', lines: cardLines.label },
-    text: { cap: 'discussText', lines: cardLines.text },
-  })
+// A card's label is on one line and its text can hold lines, as discuss.json's DiscussCard takes
+// them, which the call and a DiscussButton's cards both check against, and a card holds nothing
+// else.
+test('aCardIsCleanedAsDiscussJsonTakesIt', () => {
+  const file = join(import.meta.dirname, '..', '..', 'protocol', 'capabilities', 'discuss.json')
+  const spec = JSON.parse(readFileSync(file, 'utf8')) as {
+    types: { DiscussCard: { fields: Record<string, { lines?: string }> } }
+  }
+  const fields = Object.entries(spec.types.DiscussCard.fields)
+  const read = Object.fromEntries(fields.map(([key, form]) => [key, keepsLines(form.lines)]))
+  assert.deepEqual(read, { ...cardLines })
 })
 
 // An option's value and label are both on one line, as the options check in PropType.check takes

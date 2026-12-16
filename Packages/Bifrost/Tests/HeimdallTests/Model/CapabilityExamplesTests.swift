@@ -20,6 +20,7 @@ private let specCalls: [String: [String]] = [
     "notify": NotifyCall.Name.allCases.map(\.rawValue),
     "bifrost-data": BifrostDataCall.Name.allCases.map(\.rawValue),
     "jobs": JobsCall.Name.allCases.map(\.rawValue),
+    "discuss": DiscussCall.Name.allCases.map(\.rawValue),
 ]
 
 @MainActor

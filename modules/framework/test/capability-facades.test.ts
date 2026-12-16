@@ -12,6 +12,7 @@ import { test } from 'node:test'
 import { loadSpecs } from '../../protocol/src/check.ts'
 import { limits, refusalCodes } from '../src/client/calls.ts'
 import { bifrostDataLimits, bifrostDataRefusalCodes } from '../src/client/generated/bifrost-data.ts'
+import { discussLimits, discussRefusalCodes } from '../src/client/generated/discuss.ts'
 import { jobsLimits, jobsRefusalCodes } from '../src/client/generated/jobs.ts'
 import { notifyLimits, notifyRefusalCodes } from '../src/client/generated/notify.ts'
 import { storageLimits, storageRefusalCodes } from '../src/client/generated/storage.ts'
@@ -19,6 +20,7 @@ import {
   bifrostDataCallPermissions,
   bifrostDataRefusalTexts,
 } from '../src/testing/generated/bifrost-data.ts'
+import { discussCallPermissions, discussRefusalTexts } from '../src/testing/generated/discuss.ts'
 import { jobsCallPermissions, jobsRefusalTexts } from '../src/testing/generated/jobs.ts'
 import { notifyCallPermissions, notifyRefusalTexts } from '../src/testing/generated/notify.ts'
 import { storageCallPermissions, storageRefusalTexts } from '../src/testing/generated/storage.ts'
@@ -54,6 +56,13 @@ const generated = [
     codes: jobsRefusalCodes,
     texts: jobsRefusalTexts,
     permissions: jobsCallPermissions,
+  },
+  {
+    capability: 'discuss',
+    limits: discussLimits,
+    codes: discussRefusalCodes,
+    texts: discussRefusalTexts,
+    permissions: discussCallPermissions,
   },
 ]
 
