@@ -14,13 +14,16 @@ import Synchronization
 // The three reads can refuse, which only sample data does, when its file has no answer for one.
 // hasChannel says whether the user chose the Slack channel for the module, and each Slack call
 // gives its answer in the shape the module gets it, or its refusal.
+//
+// A capability that's moved onto its generated calls hands the router its service instead, and
+// calling gives the module as that service sees it, which the router asks for in the same turn
+// as it serves the call.
 package protocol ModuleServices: Sendable {
     @MainActor func isOn() -> Bool
     func has(_ permission: ModulePermission) async -> Bool
     func hasChannel(_ id: String) async -> Bool
-    @MainActor func storageGet(_ key: String) async -> WireValue
-    @MainActor func storageSet(_ key: String, _ value: WireValue) async
-        -> Result<Void, CallRefusal>
+    @MainActor func calling() -> CallingModule
+    @MainActor var storage: any StorageCalls { get }
     @MainActor func notify(title: String, body: String) async
     @MainActor func sessions() async -> Result<[SessionSummary], CallRefusal>
     @MainActor func usage() async -> Result<UsageSummary?, CallRefusal>
@@ -97,7 +100,7 @@ package final class HeimdallRouter: CallRouter {
         guard case .success(let value) = answer else { return answer }
         // storage.get gives back only what the module stored itself, so it skips the filter,
         // which guards Bifrost's own data and a job's text (user decision, 2026-12-01).
-        if case .storageGet = call { return answer }
+        if case .storage(let storage) = call, !storage.filtersAnswer { return answer }
         return .success(SecretFilter.filter(value, secrets: await services.secrets()))
     }
 
@@ -111,10 +114,8 @@ package final class HeimdallRouter: CallRouter {
     {
         guard !Task.isCancelled, services.isOn() else { return .failure(.moduleOff) }
         switch call {
-        case .storageGet(let key):
-            return .success(await services.storageGet(key))
-        case .storageSet(let key, let value):
-            return await services.storageSet(key, value).map { WireValue.null }
+        case .storage(let call):
+            return await call.serve(with: services.storage, for: services.calling())
         case .notify(let title, let body):
             await services.notify(title: title, body: body)
             return .success(.null)
@@ -153,11 +154,20 @@ package final class HeimdallRouter: CallRouter {
     // reads don't need one, as the reader holds each module to its own queue on Slack's budget.
     private static func bucket(for call: ModuleCall) -> WritableKeyPath<Buckets, RateBucket>? {
         switch call {
-        case .storageSet: \.sets
+        case .storage(let call): call.bucket.map(path)
         case .notify: \.notifications
-        case .storageGet, .sessionsList, .usageGet, .serviceStatusGet, .job, .discuss,
+        case .sessionsList, .usageGet, .serviceStatusGet, .job, .discuss,
             .slackChannels, .slackHistory, .slackThread, .slackUser:
             nil
+        }
+    }
+
+    // The router's own bucket for a call's generated one, as it keeps its buckets by name.
+    private static func path(_ bucket: CallBucket) -> WritableKeyPath<Buckets, RateBucket> {
+        switch bucket {
+        case .calls: \.calls
+        case .sets: \.sets
+        case .notifications: \.notifications
         }
     }
 

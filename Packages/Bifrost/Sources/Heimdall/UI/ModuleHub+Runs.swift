@@ -167,7 +167,7 @@ extension ModuleHub {
             let services = SampleServices(
                 manifest: module.manifest, data: sample,
                 storage: SampleStorage(sample.storage, limits: callLimits), limits: callLimits,
-                clock: clock, isOn: isOn, log: { log("\(id): \($0)") })
+                clock: clock, isOn: isOn, log: { log("\(id): \($0)") }, entry: module)
             router = HeimdallRouter(services: services, limits: callLimits, clock: clock)
         } else {
             router = core?.router(for: module, isOn: isOn) ?? UnavailableCalls()

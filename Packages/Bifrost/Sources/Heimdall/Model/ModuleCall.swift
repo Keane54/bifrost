@@ -6,9 +6,7 @@ import BifrostSessions
 // unknown keys included, are bad-input, so an author's typo fails rather than doing something
 // close to what they meant.
 package enum ModuleCall: Sendable, Equatable {
-    case storageGet(key: String)
-    // A null value removes the key.
-    case storageSet(key: String, value: WireValue)
+    case storage(StorageCall)
     case notify(title: String, body: String)
     case sessionsList
     case usageGet
@@ -90,16 +88,11 @@ package enum ModuleCall: Sendable, Equatable {
         // Every call is read by its capability's generated parse, whose only refusal is
         // bad-input. A Slack id is matched by its format's UTF-8 bytes, so a look-alike is
         // bad-input too.
-        case .storageGet:
-            guard case .success(.get(let key)) = StorageCall.parse(.get, args: args, limits: limits)
+        case .storageGet, .storageSet:
+            guard let storage = StorageCall.Name(exactly: name.rawValue),
+                case .success(let call) = StorageCall.parse(storage, args: args, limits: limits)
             else { return nil }
-            return .storageGet(key: key)
-        case .storageSet:
-            guard
-                case .success(.set(let key, let value)) = StorageCall.parse(
-                    .set, args: args, limits: limits)
-            else { return nil }
-            return .storageSet(key: key, value: value)
+            return .storage(call)
         case .notify:
             guard
                 case .success(.notify(let title, let body)) = NotifyCall.parse(

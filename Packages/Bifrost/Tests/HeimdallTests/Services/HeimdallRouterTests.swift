@@ -15,6 +15,13 @@ private let token = "ghp_" + String(repeating: "A", count: 36)
 private let secret = "literal-secret-1"
 private let done = WireValue.object(["text": .string("done")])
 
+// The module every call comes from, which the fake hands each capability's service.
+private let demo = ModuleEntry(
+    manifest: ModuleManifest(
+        id: "demo", name: "Demo", framework: 1, panels: [ModulePanel(id: "main", title: "Demo")],
+        permissions: []),
+    folder: "/tmp/demo", codeSha256: "", manifestSha256: nil, origin: .dev)
+
 // Records each thing the router asks, in order: "isOn", "has <permission>", the service with its
 // main argument, and "secrets". Every permission is allowed unless a test says otherwise.
 private final class FakeServices: ModuleServices {
@@ -48,7 +55,7 @@ private final class FakeServices: ModuleServices {
         state.withLock { edit(&$0) }
     }
 
-    private func record<T: Sendable>(_ event: String, _ read: (inout State) -> T) -> T {
+    fileprivate func record<T: Sendable>(_ event: String, _ read: (inout State) -> T) -> T {
         let (value, cancel) = state.withLock { s in
             s.events.append(event)
             let value = read(&s)
@@ -65,18 +72,12 @@ private final class FakeServices: ModuleServices {
         record("has \(permission.rawValue)") { $0.allowed.contains(permission) }
     }
 
-    @MainActor func storageGet(_ key: String) async -> WireValue {
-        record("storage.get \(key)") { $0.stored[key] ?? .null }
+    // A fixed module, as the router only hands it on.
+    @MainActor func calling() -> CallingModule {
+        CallingModule(entry: demo, isOn: { true }, allows: { _ in true })
     }
 
-    @MainActor func storageSet(_ key: String, _ value: WireValue) async
-        -> Result<Void, CallRefusal>
-    {
-        record("storage.set \(key)") { s in
-            if case .success = s.setAnswer { s.stored[key] = value }
-            return s.setAnswer
-        }
-    }
+    @MainActor var storage: any StorageCalls { FakeStorage(self) }
 
     @MainActor func notify(title: String, body: String) async {
         record("notify \(title)") { _ in () }
@@ -127,6 +128,29 @@ private final class FakeServices: ModuleServices {
     }
 
     func secrets() async -> [String] { record("secrets") { $0.secrets } }
+}
+
+// Storage's calls, recorded with the rest.
+@MainActor
+private final class FakeStorage: StorageCalls {
+    private let services: FakeServices
+
+    init(_ services: FakeServices) {
+        self.services = services
+    }
+
+    func get(key: String, for module: CallingModule) async -> Result<WireValue, CallRefusal> {
+        services.record("storage.get \(key)") { .success($0.stored[key] ?? .null) }
+    }
+
+    func set(key: String, value: WireValue, for module: CallingModule) async
+        -> Result<Void, CallRefusal>
+    {
+        services.record("storage.set \(key)") { s in
+            if case .success = s.setAnswer { s.stored[key] = value }
+            return s.setAnswer
+        }
+    }
 }
 
 private struct Rig {

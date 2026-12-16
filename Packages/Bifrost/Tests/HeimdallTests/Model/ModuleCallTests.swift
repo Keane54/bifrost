@@ -29,12 +29,6 @@ struct ModuleCallTests {
     @Test func eachCallParses() throws {
         let card = DiscussCard(label: "Finding", text: "Line one\n\tLine two")
         let rows: [(String, String, ModuleCall)] = [
-            ("storage.get", #"{"key":"notes.v1_a-b"}"#, .storageGet(key: "notes.v1_a-b")),
-            (
-                "storage.set", #"{"key":"a","value":[1,"b"]}"#,
-                .storageSet(key: "a", value: .array([.number(1), .string("b")]))
-            ),
-            ("storage.set", #"{"key":"a","value":null}"#, .storageSet(key: "a", value: .null)),
             ("notify", #"{"title":"Hello"}"#, .notify(title: "Hello", body: "")),
             (
                 "notify", #"{"title":"Hello","body":"One\nTwo"}"#,
@@ -137,12 +131,10 @@ struct ModuleCallTests {
     // object, as the module of a call only ever comes from the runtime that received it.
     @Test func extraKeysAreRefused() throws {
         let rows: [(String, String)] = [
-            ("storage.get", #"{"key":"a","module":"b"}"#),
             ("sessions.list", #"{"x":1}"#),
             ("usage.get", #"{"module":"b"}"#),
             ("llm.job", #"{"prompt":"Sum up","model":"opus"}"#),
             ("notify", #"{"title":"Hello","subtitle":"Hi"}"#),
-            ("storage.set", #"{"key":"a","value":1,"module":"b"}"#),
             ("serviceStatus.get", #"{"x":1}"#),
             ("discuss.request", #"{"title":"Look","module":"b"}"#),
             ("sessions.list", "[]"),
@@ -168,14 +160,6 @@ struct ModuleCallTests {
         let nineCards = Array(repeating: #"{"label":"L","text":"T"}"#, count: 9)
             .joined(separator: ",")
         let rows: [(String, String)] = [
-            ("storage.get", #"{"key":"\#(repeated(65))"}"#),
-            ("storage.get", #"{"key":"a/b"}"#),
-            ("storage.get", #"{"key":""}"#),
-            ("storage.get", #"{"key":"Notes"}"#),
-            ("storage.get", #"{"key":5}"#),
-            ("storage.get", "{}"),
-            ("storage.set", #"{"key":"\#(repeated(65))","value":1}"#),
-            ("storage.set", #"{"key":"a"}"#),
             ("notify", #"{"title":"\#(repeated(81))"}"#),
             ("notify", #"{"title":"One\nTwo"}"#),
             ("notify", #"{"title":"Hello\u202e"}"#),
@@ -226,7 +210,6 @@ struct ModuleCallTests {
             repeating: #"{"label":"\#(repeated(40))","text":"\#(repeated(4_000))"}"#, count: 8
         ).joined(separator: ",")
         let rows: [(String, String)] = [
-            ("storage.get", #"{"key":"\#(repeated(64))"}"#),
             ("notify", #"{"title":"\#(repeated(80))","body":"\#(repeated(300))"}"#),
             ("llm.job", #"{"prompt":"\#(repeated(8_000))","input":"\#(repeated(24_000))"}"#),
             ("discuss.request", #"{"title":"\#(repeated(80))","cards":[\#(eightCards)]}"#),

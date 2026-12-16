@@ -141,8 +141,10 @@ struct FakeJobClaude {
     }
 }
 
+// A core on real stores in a test folder of its own, which the capability services' tests use
+// too, for the tests of what left the core for each service.
 @MainActor
-private struct CoreRig {
+struct CoreRig {
     let folder: TemporaryFolder
     let clock = ManualClock()
     let links = LinkCalls()
@@ -463,20 +465,6 @@ struct HeimdallCoreTests {
         #expect(rig.received(#"{"id":1,"type":"result","value":null}"#))
     }
 
-    @Test func aCallCantReachAnotherModulesStorage() async throws {
-        let rig = try CoreRig()
-        defer { rig.remove() }
-        let alpha = rig.core.router(for: rig.module("alpha"), isOn: { true })
-        let beta = rig.core.router(for: rig.module("beta"), isOn: { true })
-        for (router, value) in [(alpha, 1.0), (beta, 2.0)] {
-            let set = await rig.call(
-                router, "storage.set", ["key": .string("k"), "value": .number(value)])
-            #expect(set == .value(.null))
-        }
-        #expect(await rig.call(alpha, "storage.get", ["key": .string("k")]) == .value(.number(1)))
-        #expect(await rig.call(beta, "storage.get", ["key": .string("k")]) == .value(.number(2)))
-    }
-
     // A session Discuss started is known by its short id from its launch, so its row never
     // shows, whatever its row id turns out to be.
     @Test func discussSessionsArentListed() async throws {
@@ -699,27 +687,6 @@ struct HeimdallCoreTests {
         #expect(rig.core.desk.current == nil)
         await ended(switched)
         #expect(rig.core.record("demo") == ModuleRecord())
-    }
-
-    // A storage call that comes while the module's forgotten waits for the forget, then gets
-    // nothing unless the module's on again, and an on module finds its old values gone.
-    @Test func aStorageCallDuringAForgetWaitsForIt() async throws {
-        let rig = try CoreRig()
-        defer { rig.remove() }
-        let alpha = rig.core.router(for: rig.module("alpha"), isOn: { true })
-        let set = await rig.call(alpha, "storage.set", ["key": .string("k"), "value": .number(1)])
-        #expect(set == .value(.null))
-        await rig.core.waitForWrites()
-        let folder = try #require(
-            ModuleStorage.folder(for: "alpha", in: CoreRig.support(of: rig.folder)))
-        #expect(fileExists(folder.appending(path: "storage.json").path(percentEncoded: false)))
-        let core = rig.core
-        let forget = core.startForget("alpha")
-        let off = Task { await core.storage(for: "alpha", while: { false }) == nil }
-        #expect(await ended(off))
-        await ended(forget)
-        #expect(!fileExists(folder.path(percentEncoded: false)))
-        #expect(await rig.call(alpha, "storage.get", ["key": .string("k")]) == .value(.null))
     }
 
     @Test func turningDiscussOffDropsItsRequest() async throws {

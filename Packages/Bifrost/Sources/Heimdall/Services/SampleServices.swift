@@ -13,8 +13,9 @@ import Foundation
 // never read from Slack, so its fetchedAt is null.
 package struct SampleServices: ModuleServices {
     private let manifest: ModuleManifest
+    private let entry: ModuleEntry
     private let data: SampleData
-    private let storage: StorageSamples
+    package let storage: any StorageCalls
     private let notifications: NotifySamples
     private let bifrostData: BifrostDataSamples
     private let jobs: JobsSamples
@@ -22,14 +23,22 @@ package struct SampleServices: ModuleServices {
     private let slack: SlackSamples
     private let on: @MainActor @Sendable () -> Bool
 
-    // The clock and limits time the wait between two Discuss requests, as the desk's do.
+    // The clock and limits time the wait between two Discuss requests, as the desk's do. The hub
+    // hands over the run's own entry, so a sample sees the module as the real service would.
+    // Without one, as in the tests, the entry carries only the manifest, which is enough, as a
+    // sample run is always a dev module's and no sample reads its folder or hashes.
     package init(
         manifest: ModuleManifest, data: SampleData, storage: SampleStorage,
         limits: CallLimits, clock: any Clock<Duration>,
         isOn: @escaping @MainActor @Sendable () -> Bool,
-        log: @escaping @Sendable (String) -> Void
+        log: @escaping @Sendable (String) -> Void, entry: ModuleEntry? = nil
     ) {
         self.manifest = manifest
+        self.entry =
+            entry
+            ?? ModuleEntry(
+                manifest: manifest, folder: "", codeSha256: "", manifestSha256: nil, origin: .dev,
+                sampleData: true)
         self.data = data
         self.storage = StorageSamples(storage)
         notifications = NotifySamples(log: log)
@@ -48,21 +57,6 @@ package struct SampleServices: ModuleServices {
 
     package func has(_ permission: ModulePermission) async -> Bool {
         manifest.permissions.contains { $0.permission == permission }
-    }
-
-    // Storage goes through its generated glue to the run's storage in memory, and a get that
-    // could fail answers null, as ModuleServices has it.
-    @MainActor package func storageGet(_ key: String) async -> WireValue {
-        let answer = await StorageCall.get(key: key).serve(with: storage, for: calling())
-        guard case .success(let value) = answer else { return .null }
-        return value
-    }
-
-    @MainActor package func storageSet(_ key: String, _ value: WireValue) async
-        -> Result<Void, CallRefusal>
-    {
-        await StorageCall.set(key: key, value: value).serve(with: storage, for: calling())
-            .map { _ in () }
     }
 
     // A notification goes through its generated glue to its sample, which only logs it.
@@ -129,14 +123,10 @@ package struct SampleServices: ModuleServices {
     // None of Bifrost's secrets ever reach a sample run, so there's nothing to mask.
     package func secrets() async -> [String] { [] }
 
-    // The module as a sample's answer sees it. A sample run is always a dev module's, and no
-    // sample reads its folder or hashes, so the entry carries only the manifest. It allows what
-    // the manifest asks for while the run's on, as a sample run's calls get.
-    @MainActor private func calling() -> CallingModule {
-        let entry = ModuleEntry(
-            manifest: manifest, folder: "", codeSha256: "", manifestSha256: nil, origin: .dev,
-            sampleData: true)
-        return CallingModule(
+    // The module as a sample's answer sees it, which allows what the manifest asks for while the
+    // run's on, as a sample run's calls get.
+    @MainActor package func calling() -> CallingModule {
+        CallingModule(
             entry: entry, isOn: { on() },
             allows: { permission in
                 on() && manifest.permissions.contains { $0.permission == permission }

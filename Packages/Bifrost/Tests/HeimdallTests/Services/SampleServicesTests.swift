@@ -81,11 +81,9 @@ private let jsonJob: [String: WireValue] = ["prompt": .string("Sum up"), "json":
 struct SampleServicesTests {
     @Test func answersComeFromTheFile() async {
         let data = SampleData(
-            storage: ["count": .number(3)], sessions: [session], usage: .some(usage),
-            serviceStatus: [service], jobText: "A sample answer.",
-            jobJSON: .object(["items": .array([.number(1)])]))
+            sessions: [session], usage: .some(usage), serviceStatus: [service],
+            jobText: "A sample answer.", jobJSON: .object(["items": .array([.number(1)])]))
         let rig = SampleRig(data: data)
-        #expect(await rig.call("storage.get", ["key": .string("count")]) == .value(.number(3)))
         #expect(await rig.call("sessions.list") == .value(.array([session.wire])))
         #expect(await rig.call("usage.get") == .value(usage.wire))
         #expect(await rig.call("serviceStatus.get") == .value(.array([service.wire])))
@@ -102,7 +100,7 @@ struct SampleServicesTests {
     }
 
     // Sample mode gives what the manifest asks for and nothing more, so a call it doesn't ask
-    // for is refused as the real router would, while storage needs no permission.
+    // for is refused as the real router would.
     @Test func callsTheManifestDoesntAskForAreRefused() async {
         let data = SampleData(
             sessions: [session], usage: .some(usage), serviceStatus: [service], jobText: "Hi")
@@ -114,7 +112,6 @@ struct SampleServicesTests {
         #expect(await rig.call("serviceStatus.get") == refused)
         #expect(await rig.call("llm.job", textJob) == refused)
         #expect(await rig.call("discuss.request", ["title": .string("Look")]) == refused)
-        #expect(await rig.call("storage.get", ["key": .string("k")]) == .value(.null))
         #expect(rig.log.values.isEmpty)
     }
 
@@ -190,34 +187,6 @@ struct SampleServicesTests {
             asks: [.slackRead], data: SampleData(slackHistory: ["C0123ABCD": [parent]]))
         let history: [String: WireValue] = ["channel": .string("C0123ABCD")]
         #expect(await unlisted.call("slack.history", history) == notChosen)
-    }
-
-    // A set lands in memory for the rest of the run and keeps the real storage's cap, and a new
-    // storage made from the file, as the next run's is, starts from the file again.
-    @Test func storageStaysInMemory() async {
-        var limits = CallLimits.standard
-        limits.storageBytes = 30
-        let data = SampleData(storage: ["count": .number(3)])
-        let rig = SampleRig(data: data, limits: limits)
-        let count: [String: WireValue] = ["key": .string("count")]
-        #expect(
-            await rig.call("storage.set", ["key": .string("count"), "value": .number(4)])
-                == .value(.null))
-        #expect(await rig.call("storage.get", count) == .value(.number(4)))
-        // {"count":4,"note":"0123456789"} is 31 bytes, one over the cap.
-        let note: [String: WireValue] = ["key": .string("note"), "value": .string("0123456789")]
-        #expect(await rig.call("storage.set", note) == CallRefusal.storageFull.outcome)
-        #expect(await rig.call("storage.get", ["key": .string("note")]) == .value(.null))
-        // Taking the count out makes room, as null removes a key.
-        #expect(
-            await rig.call("storage.set", ["key": .string("count"), "value": .null])
-                == .value(.null))
-        #expect(await rig.call("storage.set", note) == .value(.null))
-        #expect(await rig.call("storage.get", count) == .value(.null))
-
-        let next = SampleStorage(data.storage, limits: limits)
-        #expect(next.get("count") == .number(3))
-        #expect(next.get("note") == .null)
     }
 
     // Neither reaches anyone: each gives the module null and leaves one line in the Event log.

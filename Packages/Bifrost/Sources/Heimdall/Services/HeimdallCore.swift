@@ -650,11 +650,6 @@ package final class HeimdallCore {
         await slackService.waitForReader()
     }
 
-    // The module's storage, from its service.
-    func storage(for id: String, while isOn: @MainActor () -> Bool) async -> ModuleStorage? {
-        await storageService.storage(for: id, while: { isOn() })
-    }
-
     // A notification from the module, straight to its service's send with no grant check, which
     // the shell's tests use until notify's step 8 part.
     func notify(from module: ModuleEntry, title: String, body: String) {
@@ -927,26 +922,12 @@ private struct CoreServices: ModuleServices {
 
     // The module as its capability services see it, which reads the grant again whenever a
     // service asks.
-    @MainActor private func calling() -> CallingModule {
+    @MainActor func calling() -> CallingModule {
         CallingModule(entry: module, isOn: { isOn() }, allows: { allows($0) })
     }
 
-    // Storage goes through its generated glue to the core's storage service. A get answers null
-    // whatever happens, as ModuleServices has it, so a failure, which the service never gives,
-    // would be null too.
-    @MainActor func storageGet(_ key: String) async -> WireValue {
-        let answer = await StorageCall.get(key: key)
-            .serve(with: core.storageService, for: calling())
-        guard case .success(let value) = answer else { return .null }
-        return value
-    }
-
-    @MainActor func storageSet(_ key: String, _ value: WireValue) async
-        -> Result<Void, CallRefusal>
-    {
-        await StorageCall.set(key: key, value: value)
-            .serve(with: core.storageService, for: calling()).map { _ in () }
-    }
+    // Storage's calls go to the core's storage service, whose get never fails.
+    @MainActor var storage: any StorageCalls { core.storageService }
 
     // A notification goes through its generated glue to the core's notify service, which never
     // fails, so the module gets null either way.
