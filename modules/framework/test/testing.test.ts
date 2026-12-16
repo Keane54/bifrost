@@ -710,33 +710,36 @@ test('badArgsAreTurnedDownBeforeAnAnswerHearsThem', async () => {
   assert.deepEqual(answered, [])
 })
 
-// Every call Bifrost knows, by its wire name, needs the permission ModuleCall.Name.permission
-// gives it.
+// Every call Bifrost knows, by its wire name, needs the permission its capability's generated
+// permission(of:) gives it.
 test('theCallsMatchHeimdall', () => {
-  const moduleCall = readSwift('Heimdall/Model/ModuleCall.swift')
-  const wire = new Map(readCases(moduleCall, 'Name').map(({ name, value }) => [name, value]))
-  const permissionSwift = readSwift(capabilitiesPath)
   const raw = new Map(
-    readCases(permissionSwift, 'ModulePermission').map(({ name, value }) => [name, value]),
+    readCases(readSwift(capabilitiesPath), 'ModulePermission').map(({ name, value }) => [
+      name,
+      value,
+    ]),
   )
   const pattern = /case ((?:\.\w+, )*\.\w+): (nil|\.\w+)/g
-  const found = matchesBetween(
-    moduleCall,
-    'var permission: ModulePermission? {',
-    'package static func permission',
-    pattern,
-    'the permission of each call',
-  )
   const fromSwift: Record<string, string | null> = {}
-  for (const [, cases = '', permission = ''] of found) {
-    for (const each of cases.split(', ')) {
-      const name = wire.get(each.slice(1))
-      assert.ok(name !== undefined, each)
-      fromSwift[name] = permission === 'nil' ? null : (raw.get(permission.slice(1)) ?? permission)
+  const names: string[] = []
+  for (const capability of ['Storage', 'Notify', 'BifrostData', 'Jobs', 'Discuss', 'Slack']) {
+    const file = readSwift(`Heimdall/Model/Capabilities/${capability}.generated.swift`)
+    const wire = new Map(readCases(file, 'Name').map(({ name, value }) => [name, value]))
+    names.push(...wire.values())
+    const start = 'static func permission(of name: Name) -> ModulePermission? {'
+    const found = matchesBetween(file, start, '\n    }\n', pattern)
+    // A capability whose calls all need nothing answers nil with no switch.
+    if (found.length === 0) for (const name of wire.values()) fromSwift[name] = null
+    for (const [, cases = '', permission = ''] of found) {
+      for (const each of cases.split(', ')) {
+        const name = wire.get(each.slice(1))
+        assert.ok(name !== undefined, each)
+        fromSwift[name] = permission === 'nil' ? null : (raw.get(permission.slice(1)) ?? permission)
+      }
     }
   }
   assert.deepEqual({ ...callPermissions }, fromSwift)
-  assert.deepEqual(Object.keys(fromSwift).sort(), [...wire.values()].sort())
+  assert.deepEqual(Object.keys(fromSwift).sort(), [...names].sort())
   assert.equal(permissionFor('constructor'), null)
   assert.equal(permissionFor('llm.job'), 'llm-jobs')
 })

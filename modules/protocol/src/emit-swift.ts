@@ -41,18 +41,126 @@ export function swiftCapability(model: CapabilityModel): string {
 }
 
 // The file every spec shares: the rate buckets a call can take from, the caps on every call, the
-// codes a call can be refused with, the permissions a module can ask for and the keys
-// sample-data.json takes.
+// codes a call can be refused with, the permissions a module can ask for, the keys
+// sample-data.json takes, every call as its capability's, and every capability's service.
 export function swiftCapabilities(specs: Specs): string {
+  const all = models(specs)
   const parts = [
-    header('core.json and every spec it lists'),
+    [...header('core.json and every spec it lists'), '', 'import BifrostModuleHostCore'],
     bucketLines(specs),
     limitLines(specs),
     refusalLines(specs),
     permissionLines(specs),
     envelopeLines(specs),
+    moduleCallLines(all),
+    servicesLines(all),
   ]
   return `${parts.map(part => part.join('\n')).join('\n\n')}\n`
+}
+
+// ModuleCall, one case for each spec with calls holding that spec's call, which is all the router
+// knows of a call: its permission by name, its parse, its target, bucket and filter, and the serve
+// that hands it to its capability's service.
+function moduleCallLines(all: CapabilityModel[]): string[] {
+  const called = all.filter(model => model.calls.length > 0)
+  const eachCase = (what: (model: CapabilityModel) => string) => called.map(model =>
+    `        case .${model.camel}(let call): ${what(model)}`)
+  const lines = [
+    ...comment(['A call a module made, once its name and args have passed the checks, as the ' +
+      'call of its capability. parse is the only way in from the wire: a name Bifrost ' +
+      'doesn\'t know is unknown-call, matched byte for byte, and args of any other shape, an ' +
+      'unknown key included, are bad-input, so an author\'s typo fails rather than doing ' +
+      'something close to what they meant.'], ''),
+    'package enum ModuleCall: Sendable, Equatable {',
+    ...called.map(model => `    case ${model.camel}(${model.pascal}Call)`),
+    '',
+    '    // The permission a call needs: nil for a name Bifrost doesn\'t know, and .some(nil) ' +
+      'for a',
+    '    // call that needs none.',
+    '    package static func permission(forName name: String) -> ModulePermission?? {',
+  ]
+  for (const model of called) {
+    lines.push(`        if let found = ${model.pascal}Call.Name(exactly: name) {`,
+      `            return .some(${model.pascal}Call.permission(of: found))`,
+      '        }')
+  }
+  lines.push(
+    '        return nil',
+    '    }',
+    '',
+    '    package static func parse(name: String, args: WireValue, limits: CallLimits)',
+    '        -> Result<ModuleCall, CallRefusal>',
+    '    {',
+  )
+  for (const model of called) {
+    lines.push(`        if let found = ${model.pascal}Call.Name(exactly: name) {`,
+      ...fit(`return ${model.pascal}Call.parse(found, args: args, limits: limits)` +
+        `.map(ModuleCall.${model.camel})`, '            ', 'swift'),
+      '        }')
+  }
+  lines.push(
+    '        return .failure(.unknownCall)',
+    '    }',
+    '',
+    '    // The chosen target the call reads, which the router checks the user chose for the ' +
+      'module',
+    '    // before anything else happens to the call.',
+    '    package var target: CallTarget? {',
+    '        switch self {',
+    ...eachCase(() => 'call.target'),
+    '        }',
+    '    }',
+    '',
+    '    // The rate bucket the call takes from on top of the call cap, if it has one.',
+    '    package var bucket: CallBucket? {',
+    '        switch self {',
+    ...eachCase(() => 'call.bucket'),
+    '        }',
+    '    }',
+    '',
+    '    // Whether the answer goes through the secret filter, which only storage.get skips.',
+    '    package var filtersAnswer: Bool {',
+    '        switch self {',
+    ...eachCase(() => 'call.filtersAnswer'),
+    '        }',
+    '    }',
+    '',
+    '    // Hands the call to its capability\'s service and encodes the answer. Nothing awaits ' +
+      'before',
+    '    // the service starts, so it runs in the same main-actor turn as the router\'s last ' +
+      'check.',
+    '    @MainActor',
+    '    package func serve(with services: CapabilityServices, module: CallingModule) async',
+    '        -> Result<WireValue, CallRefusal>',
+    '    {',
+    '        switch self {',
+  )
+  for (const model of called) {
+    lines.push(`        case .${model.camel}(let call):`,
+      ...fit(`return await call.serve(with: services.${model.camel}, for: module)`,
+        '            ', 'swift'))
+  }
+  lines.push('        }', '    }', '}')
+  return lines
+}
+
+// CapabilityServices, one service for every spec, links.json's too, though it has no calls.
+function servicesLines(all: CapabilityModel[]): string[] {
+  const params = all.map(model => `${model.camel}: any ${model.pascal}Calls`)
+  const lines = [
+    ...comment(['Every capability\'s service, which the router hands each call to: the core\'s ' +
+      'services for a real run, or a sample run\'s samples, which hold no link to a real one. A ' +
+      'spec with no calls, such as links.json, still has its service here, so each set says ' +
+      'what it holds for every capability.'], ''),
+    'package struct CapabilityServices: Sendable {',
+    ...params.map(param => `    package let ${param}`),
+    '',
+  ]
+  const signature = `    package init(${params.join(', ')}) {`
+  if (signature.length <= 100) lines.push(signature)
+  else lines.push('    package init(', ...packed(params, '        '), '    ) {')
+  lines.push(...all.map(model => `        self.${model.camel} = ${model.camel}`), '    }', '}')
+  return lines
 }
 
 function bucketLines(specs: Specs): string[] {

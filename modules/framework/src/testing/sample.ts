@@ -1,11 +1,11 @@
-// Answers a module's calls the way Bifrost does while Use sample data is on (SampleServices.swift),
-// so a test can run a module against its own sample-data.json. Storage lives in memory, starting
-// from the sample's values and keeping the real storage's cap, a notification and a Discuss request
-// only go to the log, and the calls that read Bifrost's data get the sample's answer, a session
-// list cut to the rows Bifrost would give, or are turned down with no-sample-data. Each call is
-// read first as Bifrost reads it, so args it would turn down are turned down here too. runModule
-// checks the module's permissions before a call gets here, as Bifrost does, and Bifrost also
-// checks how fast it calls, which these answers don't.
+// Answers a module's calls the way Bifrost does while Use sample data is on (CallPolicy.sample and
+// CapabilityServices.samples), so a test can run a module against its own sample-data.json. Storage
+// lives in memory, starting from the sample's values and keeping the real storage's cap, a
+// notification and a Discuss request only go to the log, and the calls that read Bifrost's data get
+// the sample's answer, a session list cut to the rows Bifrost would give, or are turned down with
+// no-sample-data. Each call is read first as Bifrost reads it, so args it would turn down are
+// turned down here too. runModule checks the module's permissions before a call gets here, as
+// Bifrost does, and Bifrost also checks how fast it calls, which these answers don't.
 //
 // The channels the sample's slack.channels lists are the ones the module counts as having chosen,
 // unless the run names others, and a page was never read from Slack, so its fetchedAt is null and

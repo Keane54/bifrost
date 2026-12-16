@@ -9,8 +9,8 @@ package final class JobsSamples: JobsCalls {
     private let json: WireValue?
 
     // json is nil when the file gives none, and .null when it gives null, which is an answer, as
-    // a real JSON job's can be. Nonisolated, so SampleServices, which isn't on the main actor, can
-    // make it.
+    // a real JSON job's can be. Nonisolated, so a sample run's services, which aren't made on the
+    // main actor, can make it.
     package nonisolated init(text: String?, json: WireValue?) {
         self.text = text
         self.json = json

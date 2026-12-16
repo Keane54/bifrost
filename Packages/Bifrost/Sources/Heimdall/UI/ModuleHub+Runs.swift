@@ -141,8 +141,9 @@ extension ModuleHub {
     // Event log says which module it came from. Its calls go to Heimdall's core while the run is
     // the module's current one, and an event goes to the host as the user typed it, as handing
     // that text to the module is what a field is for (user decision, 2026-12-01). A run in sample
-    // mode gets a router of its own over the sample file and a fresh storage in memory, and the
-    // core never makes one for it, so none of its calls can reach a real service. The runtime
+    // mode gets a router of its own, with the sample policy and the samples over the sample file
+    // and a fresh storage in memory, and the core never makes one for it, so none of its calls
+    // can reach a real service. The runtime
     // gets the open panels before it runs, so the module hears them straight after its code, in
     // sample mode as well, and panelOpened and panelClosed tell it of each change from then on.
     private func makeRuntime(
@@ -164,11 +165,11 @@ extension ModuleHub {
         }
         let router: any CallRouter
         if let sample {
-            let services = SampleServices(
-                manifest: module.manifest, data: sample,
-                storage: SampleStorage(sample.storage, limits: callLimits), limits: callLimits,
-                clock: clock, isOn: isOn, log: { log("\(id): \($0)") }, entry: module)
-            router = HeimdallRouter(services: services, limits: callLimits, clock: clock)
+            router = HeimdallRouter(
+                policy: .sample(manifest: module.manifest, data: sample, entry: module, isOn: isOn),
+                services: .samples(
+                    data: sample, limits: callLimits, clock: clock, log: { log("\(id): \($0)") }),
+                limits: callLimits, clock: clock)
         } else {
             router = core?.router(for: module, isOn: isOn) ?? UnavailableCalls()
         }

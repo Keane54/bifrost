@@ -5,7 +5,7 @@
 package final class NotifySamples: NotifyCalls {
     private let log: @Sendable (String) -> Void
 
-    // Nonisolated, so SampleServices, which isn't on the main actor, can make it.
+    // Nonisolated, so a sample run's services, which aren't made on the main actor, can make it.
     package nonisolated init(log: @escaping @Sendable (String) -> Void) {
         self.log = log
     }

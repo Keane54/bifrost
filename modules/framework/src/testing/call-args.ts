@@ -1,4 +1,4 @@
-// Bifrost's checks of a call's name and args (ModuleCall.parse in ModuleCall.swift), so the sample
+// Bifrost's checks of a call's name and args (the generated ModuleCall.parse), so the sample
 // answers turn a call down where Bifrost would, and the batch checker takes a DiscussButton's
 // cards exactly as a Discuss request does. A name Bifrost doesn't know is unknown-call, and args of
 // any other shape, a key it doesn't know included, are bad-input.

@@ -16,7 +16,7 @@ package final class SlackSamples: SlackCalls {
     private let userNames: [String: String]?
 
     // The file's answers as SampleData read them, each nil when the file gives none. Nonisolated,
-    // so SampleServices, which isn't on the main actor, can make it.
+    // so a sample run's services, which aren't made on the main actor, can make it.
     package nonisolated init(
         channels: [SlackChannel]?, history: [String: [SlackMessage]]?,
         threads: [String: [SlackMessage]]?, users: [String: String]?

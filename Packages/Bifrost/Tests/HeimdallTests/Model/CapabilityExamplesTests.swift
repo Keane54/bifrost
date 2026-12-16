@@ -6,10 +6,9 @@ import Testing
 
 @testable import Heimdall
 
-// Replays every example the capability specs give through Heimdall's own router over the sample
-// services, as a module's call in sample mode would go, so the specs are held to what Bifrost
-// answers today. Until a capability's code moves behind its spec, a failure here means the spec is
-// wrong rather than the code. capability-examples.test.ts replays the same examples through the
+// Replays every example the capability specs give through Heimdall's own generic router over a
+// sample run's policy and samples, as a module's call in sample mode goes, so the specs are held
+// to what Bifrost answers. capability-examples.test.ts replays the same examples through the
 // framework's harness.
 
 // Every call of every spec core.json lists, by its capability, as the generated code names them.
@@ -63,10 +62,10 @@ struct CapabilityExamplesTests {
         }
     }
 
-    // The router still builds its own buckets for sets and notifications until it takes them from
-    // CallBucket, so this holds the two together meanwhile: eleven of each call go at once, then
-    // more as the clock moves on, and each call is too-fast exactly when the generated bucket the
-    // test takes from alongside it has nothing left.
+    // The router keeps a bucket for each CallBucket, so this holds the router's to the generated
+    // ones: eleven of each call go at once, then more as the clock moves on, and each call is
+    // too-fast exactly when the generated bucket the test takes from alongside it has nothing
+    // left.
     @Test func theGeneratedBucketsAnswerAsTheRoutersOwn() async {
         let clock = ManualClock()
         let router = sampleRouter(grants: [.notify], clock: clock)
@@ -108,7 +107,8 @@ struct CapabilityExamplesTests {
         return await router.answer(name: example.call, args: example.args)
     }
 
-    // A router over the sample services of a module whose manifest asks for grants.
+    // The generic router over a sample run's policy and samples, for a module whose manifest asks
+    // for grants.
     private func sampleRouter(
         grants: [ModulePermission], data: SampleData = SampleData(), clock: ManualClock
     ) -> HeimdallRouter {
@@ -116,11 +116,10 @@ struct CapabilityExamplesTests {
             id: "demo-module", name: "Demo", framework: 1,
             panels: [ModulePanel(id: "main", title: "Demo")],
             permissions: grants.map { PermissionRequest(permission: $0, reason: "To try it.") })
-        let services = SampleServices(
-            manifest: manifest, data: data,
-            storage: SampleStorage(data.storage, limits: .standard), limits: .standard,
-            clock: clock, isOn: { true }, log: { _ in })
-        return HeimdallRouter(services: services, limits: .standard, clock: clock)
+        return HeimdallRouter(
+            policy: .sample(manifest: manifest, data: data, isOn: { true }),
+            services: .samples(data: data, limits: .standard, clock: clock, log: { _ in }),
+            limits: .standard, clock: clock)
     }
 
     private func shown(_ example: CapabilityExample) -> String {

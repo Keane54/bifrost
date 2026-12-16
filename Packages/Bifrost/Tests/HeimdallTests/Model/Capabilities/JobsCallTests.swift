@@ -89,8 +89,9 @@ struct JobsCallTests {
     }
 
     // F2: a job's text is cleaned rather than shown, so a character carrying more than four
-    // combining marks is left alone.
-    @Test func aCharacterPiledWithMarksIsRefused() throws {
+    // combining marks is left alone. It's the job row of ModuleCallTests'
+    // aCharacterPiledWithMarksIsRefused, which every other capability's text refuses.
+    @Test func aCharacterPiledWithMarksIsLeftInAJob() throws {
         let five = "a" + repeated(5, #"\u0316"#)
         let piled = "a" + repeated(5, "\u{0316}")
         #expect(try parse("llm.job", #"{"prompt":"\#(five)"}"#) == .success(job(piled)))

@@ -4,8 +4,8 @@ import Testing
 
 @testable import Heimdall
 
-// The calls a module can make, with their names and args checked against the caps before
-// anything runs.
+// The calls a module can make, by their names, before anything runs. Each capability's own args
+// and caps are in its XCallTests, beside its spec.
 
 // The args from their JSON, the way a call line carries them.
 private func args(_ json: String) throws -> WireValue {
@@ -16,30 +16,8 @@ private func parse(_ name: String, _ json: String) throws -> Result<ModuleCall, 
     ModuleCall.parse(name: name, args: try args(json), limits: .standard)
 }
 
-private func repeated(_ count: Int, _ unit: String = "a") -> String {
-    String(repeating: unit, count: count)
-}
-
 @Suite("Module calls")
 struct ModuleCallTests {
-    @Test func eachCallParses() throws {
-        let rows: [(String, String, ModuleCall)] = [
-        ]
-        for (name, json, call) in rows {
-            #expect(try parse(name, json) == .success(call), "\(name) \(json)")
-        }
-    }
-
-    // A key Bifrost doesn't know is refused rather than skipped, as the module of a call only
-    // ever comes from the runtime that received it.
-    @Test func extraKeysAreRefused() throws {
-        let rows: [(String, String)] = [
-        ]
-        for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json)")
-        }
-    }
-
     @Test func callNamesMatchExactly() throws {
         let names = [
             "Storage.get", "storage.get ", "storage.GET", "storage.get\u{200B}", "", "claude.job",
@@ -48,32 +26,6 @@ struct ModuleCallTests {
         for name in names {
             #expect(try parse(name, #"{"key":"a"}"#) == .failure(.unknownCall), "\(name)")
             #expect(ModuleCall.permission(forName: name) == nil, "\(name)")
-        }
-    }
-
-    @Test func eachBadArgIsRefused() throws {
-        let rows: [(String, String)] = [
-        ]
-        for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(name) \(json.prefix(80))")
-        }
-    }
-
-    // The edges of each cap pass.
-    @Test func eachCapItselfFits() throws {
-        let rows: [(String, String)] = [
-        ]
-        for (name, json) in rows {
-            #expect(try parse(name, json).map { _ in true } == .success(true), "\(name)")
-        }
-    }
-
-    // F2: a title with a character carrying more than four combining marks is refused.
-    @Test func aCharacterPiledWithMarksIsRefused() throws {
-        let rows: [(String, String)] = [
-        ]
-        for (name, json) in rows {
-            #expect(try parse(name, json) == .failure(.badInput), "\(json)")
         }
     }
 
@@ -86,7 +38,11 @@ struct ModuleCallTests {
             ("slack.history", .slackRead), ("slack.thread", .slackRead),
             ("slack.user", .slackRead),
         ]
-        #expect(ModuleCall.Name.allCases.map(\.rawValue) == rows.map { $0.0 })
+        let names =
+            StorageCall.Name.allCases.map(\.rawValue) + NotifyCall.Name.allCases.map(\.rawValue)
+            + BifrostDataCall.Name.allCases.map(\.rawValue) + JobsCall.Name.allCases.map(\.rawValue)
+            + DiscussCall.Name.allCases.map(\.rawValue) + SlackCall.Name.allCases.map(\.rawValue)
+        #expect(names == rows.map { $0.0 })
         for (name, permission) in rows {
             #expect(ModuleCall.permission(forName: name) == .some(permission), "\(name)")
         }

@@ -49,7 +49,7 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | File | What's in it |
 | --- | --- |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and the readers of the answers its calls take under `calls` in sample-data.json. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
-| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; and the keys sample-data.json takes |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; and `CapabilityServices`, which holds a service for every capability |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read in `limits`, the refusal codes, and the call functions `bifrost` is built from |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and the sample checks, plus the sample answers of a spec whose answers are the file's values |
@@ -189,15 +189,16 @@ of the generator writes the parse, the protocol method the service has to implem
 types, the client function, the harness's parse and checks, the examples, the docs' Calls table
 and the lock, and the compiler won't build until both the service and the sample answer the call.
 
-For now the hand-written facades from before the specs still sit in front of the generated code, so
-the new call also needs its case, wire name, permission and parse in
-`Heimdall/Model/ModuleCall.swift`, its place in the router's `serve` and `bucket(for:)` and a
-method on `ModuleServices` in `HeimdallRouter.swift`, with its forward in `HeimdallCore.swift`'s
-`CoreServices`, in `SampleServices.swift` and in the router test's fake. On the framework's side it
-needs its name in `parseCall` in `testing/call-args.ts`, in `callPermissions` and `sampleAnswers`
-in `testing/sample.ts`, and in `bifrost` in `client/calls.ts` where that capability's calls are
+Heimdall needs nothing else: the router reads every call through the generated `ModuleCall`, asks
+the run's `CallPolicy` about it and hands it to the capability's service in `CapabilityServices`,
+so it knows no call by name, and the router test's fakes take the new method like any service.
+The framework's side still lists its calls by hand for now, so the call also needs its name in
+`parseCall` in `testing/call-args.ts`, in `callPermissions` and `sampleAnswers` in
+`testing/sample.ts`, and in `bifrost` in `client/calls.ts` where that capability's calls are
 listed one by one.
 
 A brand new capability needs a spec, its place in `core.json`'s list (and any new refusal code in
 `refusalOrder`), a service that the core makes and adds to its lifecycle, and a sample, generated
-or hand-written.
+or hand-written. `CapabilityServices` gets a field for it from the spec, so the compiler won't
+build until the core's `services` and `CapabilityServices.samples` hand it its service and its
+sample.

@@ -15,8 +15,8 @@ package final class DiscussSamples: DiscussCalls {
     // When the last request went, on the timeline.
     private var last: Duration?
 
-    // The clock and wait time the gap between two requests, as the desk's do. Nonisolated, so
-    // SampleServices, which isn't on the main actor, can make it.
+    // The clock and wait time the gap between two requests, as the desk's do. Nonisolated, so a
+    // sample run's services, which aren't made on the main actor, can make it.
     package nonisolated init(
         clock: any Clock<Duration>, wait: Duration, log: @escaping @Sendable (String) -> Void
     ) {

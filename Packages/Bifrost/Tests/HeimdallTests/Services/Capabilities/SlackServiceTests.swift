@@ -32,7 +32,7 @@ private func demoEntry() -> ModuleEntry {
 }
 
 // The module as the router hands it over: on while the run's switch is, and holding slack-read
-// while both switches are on, as CoreServices reads the grant.
+// while both switches are on, as the core's policy reads the grant.
 @MainActor
 private func demo(_ switches: Switches = Switches()) -> CallingModule {
     CallingModule(

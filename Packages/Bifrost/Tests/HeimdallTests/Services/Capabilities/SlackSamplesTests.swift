@@ -5,9 +5,10 @@ import Testing
 
 @testable import Heimdall
 
-// Slack in a sample mode run, through Heimdall's own router over SampleServices, so every check
-// the real one makes still runs, the channel check among them, with a manual clock for the caps.
-// Nothing here can reach Slack, as a sample's answers only come from its file.
+// Slack in a sample mode run, through Heimdall's own router over a sample run's policy and
+// samples, so every check the real one makes still runs, the channel check among them, with a
+// manual clock for the caps. Nothing here can reach Slack, as a sample's answers only come from
+// its file.
 
 @MainActor
 private struct SampleRig {
@@ -23,10 +24,9 @@ private struct SampleRig {
         let log = Recorder<String>()
         self.log = log
         router = HeimdallRouter(
-            services: SampleServices(
-                manifest: manifest, data: data,
-                storage: SampleStorage(data.storage, limits: .standard), limits: .standard,
-                clock: clock, isOn: { true }, log: { log.record($0) }),
+            policy: .sample(manifest: manifest, data: data, isOn: { true }),
+            services: .samples(
+                data: data, limits: .standard, clock: clock, log: { log.record($0) }),
             limits: .standard, clock: clock)
     }
 

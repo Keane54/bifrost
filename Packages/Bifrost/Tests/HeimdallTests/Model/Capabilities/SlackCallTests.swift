@@ -89,10 +89,11 @@ struct SlackCallTests {
         }
         let channel = "C0123ABCD"
         let ts = "1733740000.000100"
-        #expect(ModuleCall.slack(.history(channel: channel, limit: 30)).channel == channel)
-        #expect(ModuleCall.slack(.thread(channel: channel, ts: ts)).channel == channel)
-        #expect(ModuleCall.slack(.channels).channel == nil)
-        #expect(ModuleCall.slack(.user(id: "U0123ABCD")).channel == nil)
-        #expect(try parse("sessions.list", "{}").get().channel == nil)
+        let chosen = CallTarget(permission: .slackRead, value: channel, refusal: .channelNotChosen)
+        #expect(ModuleCall.slack(.history(channel: channel, limit: 30)).target == chosen)
+        #expect(ModuleCall.slack(.thread(channel: channel, ts: ts)).target == chosen)
+        #expect(ModuleCall.slack(.channels).target == nil)
+        #expect(ModuleCall.slack(.user(id: "U0123ABCD")).target == nil)
+        #expect(try parse("sessions.list", "{}").get().target == nil)
     }
 }

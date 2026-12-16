@@ -21,7 +21,7 @@ private final class Switches {
 }
 
 // The module as the router hands it over: on while the run's switch is, and holding a permission
-// while that's on too, as CoreServices reads the grant.
+// while that's on too, as the core's policy reads the grant.
 @MainActor
 private func demo(_ switches: Switches = Switches()) -> CallingModule {
     let manifest = ModuleManifest(

@@ -5,9 +5,9 @@ import Testing
 
 @testable import Heimdall
 
-// Discuss in a sample mode run, through Heimdall's own router over SampleServices, so every check
-// the real one makes still runs, with a manual clock for the wait after a request. Nothing here
-// can reach the desk, as a sample's request only goes to the log.
+// Discuss in a sample mode run, through Heimdall's own router over a sample run's policy and
+// samples, so every check the real one makes still runs, with a manual clock for the wait after a
+// request. Nothing here can reach the desk, as a sample's request only goes to the log.
 
 private let everything: [ModulePermission] = [
     .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .discuss,
@@ -27,10 +27,9 @@ private struct SampleRig {
         let log = Recorder<String>()
         self.log = log
         router = HeimdallRouter(
-            services: SampleServices(
-                manifest: manifest, data: data,
-                storage: SampleStorage(data.storage, limits: .standard), limits: .standard,
-                clock: clock, isOn: { true }, log: { log.record($0) }),
+            policy: .sample(manifest: manifest, data: data, isOn: { true }),
+            services: .samples(
+                data: data, limits: .standard, clock: clock, log: { log.record($0) }),
             limits: .standard, clock: clock)
     }
 

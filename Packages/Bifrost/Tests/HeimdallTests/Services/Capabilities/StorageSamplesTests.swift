@@ -5,9 +5,9 @@ import Testing
 
 @testable import Heimdall
 
-// Storage in a sample mode run, through Heimdall's own router over SampleServices, so every check
-// the real one makes still runs, with a manual clock for the caps. Nothing here can reach a real
-// store, as the run's storage only lives in memory.
+// Storage in a sample mode run, through Heimdall's own router over a sample run's policy and
+// samples, so every check the real one makes still runs, with a manual clock for the caps.
+// Nothing here can reach a real store, as the run's storage only lives in memory.
 
 private let everything: [ModulePermission] = [
     .notify, .readSessions, .readUsage, .readServiceStatus, .jobs, .discuss,
@@ -30,10 +30,8 @@ private struct SampleRig {
         let log = Recorder<String>()
         self.log = log
         router = HeimdallRouter(
-            services: SampleServices(
-                manifest: manifest, data: data,
-                storage: SampleStorage(data.storage, limits: limits), limits: limits,
-                clock: clock, isOn: { true }, log: { log.record($0) }),
+            policy: .sample(manifest: manifest, data: data, isOn: { true }),
+            services: .samples(data: data, limits: limits, clock: clock, log: { log.record($0) }),
             limits: limits, clock: clock)
     }
 

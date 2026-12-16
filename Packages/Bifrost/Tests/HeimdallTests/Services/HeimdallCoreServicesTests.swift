@@ -6,11 +6,10 @@ import Testing
 
 @testable import Heimdall
 
-// The core's services as a module's router reaches them, in HeimdallCoreTests' suite. It's a file
-// of its own so the suite's own file stays as it was until each capability's step 8 part. Each
-// test turns a permission off in the very turn the router hands its call to the core, after every
-// check the router makes, so only the grant the core reads through CoreServices.calling() as the
-// service acts can stop it.
+// The core's services as a module's router reaches them, in HeimdallCoreTests' suite. Each test
+// turns a permission off in the very turn the router hands its call to the service, after every
+// check the router makes, so only the grant the service reads through the module its policy's
+// calling gives it, as the service acts, can stop it.
 
 // The run's switch as the router asks it. It stays on, and the second ask turns the permission off,
 // as the router asks once as a call comes in and again in the turn it serves it.

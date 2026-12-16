@@ -257,17 +257,44 @@ package final class HeimdallCore {
 
     // MARK: Calls
 
-    // A router for one run of the module. isOn is true while the module is listed and may run,
-    // which a dev module only may while Developer mode is on, and the run is still the module's
-    // current one.
+    // A router for one run of the module, over the core's own services. isOn is true while the
+    // module is listed and may run, which a dev module only may while Developer mode is on, and
+    // the run is still the module's current one.
     package func router(
         for entry: ModuleEntry, isOn: @escaping @MainActor @Sendable () -> Bool
     ) -> any CallRouter {
         modules[entry.id] = entry
         slackService.runStarted(entry.id)
-        let services = CoreServices(
-            core: self, module: entry, on: isOn, readSecrets: links.secrets)
-        return HeimdallRouter(services: services, limits: limits, clock: clock)
+        return HeimdallRouter(
+            policy: callPolicy(for: entry, isOn: isOn), services: services, limits: limits,
+            clock: clock)
+    }
+
+    // The core's service for each capability, which every real run's router hands its calls to.
+    var services: CapabilityServices {
+        CapabilityServices(
+            storage: storageService, notify: notifyService, bifrostData: bifrostDataService,
+            jobs: jobsService, discuss: discussService, slack: slackService, links: linksService)
+    }
+
+    // What one real run of the module may do. The module is on while Bifrost isn't quitting and
+    // the run's own isOn holds, a grant and a chosen target are read once heimdall.json is open,
+    // and the module a service sees reads its grant from the record again whenever the service
+    // asks, so a switch turned off while a call waits stops it.
+    func callPolicy(
+        for entry: ModuleEntry, isOn: @escaping @MainActor @Sendable () -> Bool
+    ) -> CallPolicy {
+        let on: @MainActor @Sendable () -> Bool = { [self] in isRunning && isOn() }
+        let secrets = links.secrets
+        return CallPolicy(
+            isOn: on,
+            has: { [self] in await has($0, in: entry) },
+            hasTarget: { [self] in await hasTarget($0, in: entry) },
+            secrets: { secrets() },
+            calling: { [self] in
+                CallingModule(
+                    entry: entry, isOn: { on() }, allows: { on() && self.granted($0, to: entry) })
+            })
     }
 
     // MARK: Approvals and records
@@ -571,6 +598,16 @@ package final class HeimdallCore {
         await openedStore().record(module.id).channels.contains(channel)
     }
 
+    // True when the user chose the target for the module. Only slack-read has targets the user
+    // chooses, its channels, so a target of any other permission is never chosen and its call is
+    // refused.
+    func hasTarget(_ target: CallTarget, in module: ModuleEntry) async -> Bool {
+        switch target.permission {
+        case .slackRead: await hasChannel(target.value, in: module)
+        default: false
+        }
+    }
+
     // Writes the Event log line of a Permissive read, unless the same module, part and target
     // had one in the last minute.
     func notePermissive(_ part: PermissivePart, module: String, target: String = "") {
@@ -815,64 +852,4 @@ private final class CoreRef {
 private struct SwitchOn: Hashable {
     let module: String
     let permission: ModulePermission
-}
-
-// The services of one module's router. Each one checks that the module is still on and still
-// holds the call's permission in the same main-actor turn as it starts its work, and starts that
-// work before its first await.
-private struct CoreServices: ModuleServices {
-    let core: HeimdallCore
-    let module: ModuleEntry
-    let on: @MainActor @Sendable () -> Bool
-    let readSecrets: @Sendable () -> [String]
-
-    private var id: String { module.id }
-
-    @MainActor func isOn() -> Bool { core.isRunning && on() }
-
-    func has(_ permission: ModulePermission) async -> Bool {
-        await core.has(permission, in: module)
-    }
-
-    func hasChannel(_ id: String) async -> Bool {
-        await core.hasChannel(id, in: module)
-    }
-
-    @MainActor private func allows(_ permission: ModulePermission) -> Bool {
-        isOn() && core.granted(permission, to: module)
-    }
-
-    // The module as its capability services see it, which reads the grant again whenever a
-    // service asks.
-    @MainActor func calling() -> CallingModule {
-        CallingModule(entry: module, isOn: { isOn() }, allows: { allows($0) })
-    }
-
-    // Storage's calls go to the core's storage service, whose get never fails.
-    @MainActor var storage: any StorageCalls { core.storageService }
-
-    // A notification goes to the core's notify service, which never fails, so the module gets
-    // null either way.
-    @MainActor var notify: any NotifyCalls { core.notifyService }
-
-    // The data calls go to the core's bifrost-data service, which waits out a Discuss start
-    // that's under way before it reads the rows, and gives them newest first for the generated
-    // glue to cut off the main actor.
-    @MainActor var bifrostData: any BifrostDataCalls { core.bifrostDataService }
-
-    // A job goes to the core's jobs service, which reads llm-jobs in the same turn as the job
-    // joins the queue.
-    @MainActor var jobs: any JobsCalls { core.jobsService }
-
-    // Discuss's call goes to the core's discuss service, which reads discuss in the same turn as
-    // it hands the request to the desk.
-    @MainActor var discuss: any DiscussCalls { core.discussService }
-
-    // Slack's calls go to the core's slack service, which waits for what's been handed to the
-    // reader before it, checks that the module may read Slack in the same turn as it asks the
-    // reader, cuts a page to fit the host's line off the main actor, and checks again as the last
-    // thing it does, in the same turn as it hands the answer over.
-    @MainActor var slack: any SlackCalls { core.slackService }
-
-    func secrets() async -> [String] { readSecrets() }
 }

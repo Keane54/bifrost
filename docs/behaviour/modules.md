@@ -883,11 +883,14 @@ Slack reader its stop, how a Remove closes and deletes its storage, and how a qu
 and waits for each storage to write its newest values. A run in sample mode gets samples in place
 of the services, so nothing it calls can reach a real one.
 
-For now the router still reaches the services through the hand-written `ModuleCall` and
-`ModuleServices`, which the core's `CoreServices` and the hub's `SampleServices` implement by
-handing each call to the right service or sample. `CallLimits`, `CallRefusal`'s codes and messages,
-`ModulePermission`'s ids, tiers and titles and the keys sample-data.json takes are generated from
-the specs.
+The router knows no call by name. It asks the run's `CallPolicy`, which the core makes for a real
+run and the hub for a sample run, whether the module's on, whether you allowed the permission a
+call needs and chose the target it reads, such as a Slack channel, and which of Bifrost's secrets
+to mask in the answer. The generated `ModuleCall` reads the call and hands it to its capability's
+service in a `CapabilityServices`, which holds the core's services for a real run and samples for
+a sample run, so a sample run's set has nothing real to reach. `CallLimits`, `CallRefusal`'s codes
+and messages, `ModulePermission`'s ids, tiers and titles and the keys sample-data.json takes are
+generated from the specs too.
 
 ### Storage
 

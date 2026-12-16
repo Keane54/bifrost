@@ -111,7 +111,7 @@ private final class Switches {
 }
 
 // The module as the router hands it over: on while the run's switch is, and holding llm-jobs
-// while that's on too, as CoreServices reads the grant.
+// while that's on too, as the core's policy reads the grant.
 @MainActor
 private func module(_ id: String, _ switches: Switches = Switches()) -> CallingModule {
     let manifest = ModuleManifest(

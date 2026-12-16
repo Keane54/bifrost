@@ -8,8 +8,8 @@ import Testing
 
 @testable import Heimdall
 
-// The router over a fake set of services that records every call it gets, with a manual clock
-// for the caps. Nothing here reaches a real store, session or job.
+// The generic router over a fake policy and a fake set of services that record every call they
+// get, with a manual clock for the caps. Nothing here reaches a real store, session or job.
 
 private let token = "ghp_" + String(repeating: "A", count: 36)
 private let secret = "literal-secret-1"
@@ -22,9 +22,11 @@ private let demo = ModuleEntry(
         permissions: []),
     folder: "/tmp/demo", codeSha256: "", manifestSha256: nil, origin: .dev)
 
-// Records each thing the router asks, in order: "isOn", "has <permission>", the service with its
-// main argument, and "secrets". Every permission is allowed unless a test says otherwise.
-private final class FakeServices: ModuleServices {
+// Records each thing the router asks, in order: "isOn", "has <permission>", "hasChannel <id>" for
+// a chosen target, the service with its main argument, and "secrets". Every permission is allowed
+// unless a test says otherwise. It gives the router a policy and a set of services that record
+// here.
+private final class FakeServices: Sendable {
     struct State {
         var on = true
         var allowed = Set(ModulePermission.allCases)
@@ -70,34 +72,27 @@ private final class FakeServices: ModuleServices {
         return value
     }
 
-    @MainActor func isOn() -> Bool { record("isOn") { $0.on } }
-
-    func has(_ permission: ModulePermission) async -> Bool {
-        record("has \(permission.rawValue)") { $0.allowed.contains(permission) }
+    // The run's policy. The only target a call has is a Slack channel, and the module the
+    // services see is a fixed one, as the router only hands it on.
+    var policy: CallPolicy {
+        CallPolicy(
+            isOn: { self.record("isOn") { $0.on } },
+            has: { permission in
+                self.record("has \(permission.rawValue)") { $0.allowed.contains(permission) }
+            },
+            hasTarget: { target in
+                self.record("hasChannel \(target.value)") { $0.chosen.contains(target.value) }
+            },
+            secrets: { self.record("secrets") { $0.secrets } },
+            calling: { CallingModule(entry: demo, isOn: { true }, allows: { _ in true }) })
     }
 
-    // A fixed module, as the router only hands it on.
-    @MainActor func calling() -> CallingModule {
-        CallingModule(entry: demo, isOn: { true }, allows: { _ in true })
+    var services: CapabilityServices {
+        CapabilityServices(
+            storage: FakeStorage(self), notify: FakeNotify(self),
+            bifrostData: FakeBifrostData(self), jobs: FakeJobs(self), discuss: FakeDiscuss(self),
+            slack: FakeSlack(self), links: LinksSamples())
     }
-
-    @MainActor var storage: any StorageCalls { FakeStorage(self) }
-
-    @MainActor var notify: any NotifyCalls { FakeNotify(self) }
-
-    @MainActor var bifrostData: any BifrostDataCalls { FakeBifrostData(self) }
-
-    @MainActor var jobs: any JobsCalls { FakeJobs(self) }
-
-    @MainActor var discuss: any DiscussCalls { FakeDiscuss(self) }
-
-    func hasChannel(_ id: String) async -> Bool {
-        record("hasChannel \(id)") { $0.chosen.contains(id) }
-    }
-
-    @MainActor var slack: any SlackCalls { FakeSlack(self) }
-
-    func secrets() async -> [String] { record("secrets") { $0.secrets } }
 }
 
 // Storage's calls, recorded with the rest.
@@ -105,7 +100,7 @@ private final class FakeServices: ModuleServices {
 private final class FakeStorage: StorageCalls {
     private let services: FakeServices
 
-    init(_ services: FakeServices) {
+    nonisolated init(_ services: FakeServices) {
         self.services = services
     }
 
@@ -128,7 +123,7 @@ private final class FakeStorage: StorageCalls {
 private final class FakeNotify: NotifyCalls {
     private let services: FakeServices
 
-    init(_ services: FakeServices) {
+    nonisolated init(_ services: FakeServices) {
         self.services = services
     }
 
@@ -145,7 +140,7 @@ private final class FakeNotify: NotifyCalls {
 private final class FakeBifrostData: BifrostDataCalls {
     private let services: FakeServices
 
-    init(_ services: FakeServices) {
+    nonisolated init(_ services: FakeServices) {
         self.services = services
     }
 
@@ -168,7 +163,7 @@ private final class FakeBifrostData: BifrostDataCalls {
 private final class FakeJobs: JobsCalls {
     private let services: FakeServices
 
-    init(_ services: FakeServices) {
+    nonisolated init(_ services: FakeServices) {
         self.services = services
     }
 
@@ -186,7 +181,7 @@ private final class FakeJobs: JobsCalls {
 private final class FakeDiscuss: DiscussCalls {
     private let services: FakeServices
 
-    init(_ services: FakeServices) {
+    nonisolated init(_ services: FakeServices) {
         self.services = services
     }
 
@@ -202,7 +197,7 @@ private final class FakeDiscuss: DiscussCalls {
 private final class FakeSlack: SlackCalls {
     private let services: FakeServices
 
-    init(_ services: FakeServices) {
+    nonisolated init(_ services: FakeServices) {
         self.services = services
     }
 
@@ -240,8 +235,9 @@ private struct Rig {
     let services = FakeServices()
     let router: HeimdallRouter
 
-    init() {
-        router = HeimdallRouter(services: services, limits: .standard, clock: clock)
+    init(limits: CallLimits = .standard) {
+        router = HeimdallRouter(
+            policy: services.policy, services: services.services, limits: limits, clock: clock)
     }
 
     func call(_ name: String, _ args: [String: WireValue] = [:]) async -> CallOutcome {
@@ -297,6 +293,115 @@ struct HeimdallRouterTests {
             }
             #expect(await rig.call(row.name, ["title": .number(5)]) == refused(row.refusal))
             #expect(rig.services.events == row.events, "\(row.refusal)")
+        }
+    }
+
+    // The whole chain, one row for each place a call can be refused, each with a call and a state
+    // that would fail every check after that place too: the module off, nothing allowed, no
+    // channel chosen and Slack not connected, unless the row needs a check before it to pass. So
+    // each refusal can only come from its own check, and the services see exactly the checks
+    // before it, in order. The last row passes them all and goes through the filter.
+    @Test func theRouterKeepsItsCheckOrder() async {
+        struct Row {
+            let name: String
+            let args: [String: WireValue]
+            let limits: CallLimits
+            let edit: (inout FakeServices.State) -> Void
+            let outcome: CallOutcome
+            let events: [String]
+        }
+        func doomed(_ state: inout FakeServices.State) {
+            state.on = false
+            state.allowed = []
+            state.chosen = []
+            state.slackRefusal = .slackNotConnected
+            state.secrets = [secret]
+        }
+        var noCalls = CallLimits.standard
+        noCalls.callBurst = 0
+        var noNotes = CallLimits.standard
+        noNotes.notifyBurst = 0
+        let bad: [String: WireValue] = ["channel": .string("D0123ABCD")]
+        let good: [String: WireValue] = ["channel": .string(channelID)]
+        let chose = "hasChannel \(channelID)"
+        let asked = ["isOn", "has slack-read"]
+        let empty = SlackPage(messages: [], fetchedAt: nil, pending: false)
+        let rows = [
+            Row(
+                name: "no.such.call", args: [:], limits: noCalls, edit: { doomed(&$0) },
+                outcome: refused(.tooFast), events: []),
+            Row(
+                name: "no.such.call", args: [:], limits: .standard, edit: { doomed(&$0) },
+                outcome: refused(.moduleOff), events: ["isOn"]),
+            Row(
+                name: "no.such.call", args: [:], limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                }, outcome: refused(.unknownCall), events: ["isOn"]),
+            Row(
+                name: "slack.history", args: bad, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                }, outcome: refused(.notAllowed), events: asked),
+            Row(
+                name: "slack.history", args: bad, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.slackRead]
+                }, outcome: refused(.badInput), events: asked),
+            Row(
+                name: "slack.history", args: good, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.slackRead]
+                    $0.offAfter = chose
+                }, outcome: refused(.channelNotChosen), events: asked + [chose]),
+            Row(
+                name: "notify", args: notifyArgs, limits: noNotes,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.notify]
+                    $0.offAfter = "has notify"
+                }, outcome: refused(.tooFast), events: ["isOn", "has notify"]),
+            Row(
+                name: "slack.history", args: good, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.slackRead]
+                    $0.chosen = [channelID]
+                    $0.offAfter = chose
+                }, outcome: refused(.moduleOff), events: asked + [chose, "isOn"]),
+            Row(
+                name: "slack.history", args: good, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.slackRead]
+                    $0.chosen = [channelID]
+                }, outcome: refused(.slackNotConnected),
+                events: asked + [chose, "isOn", "slackHistory \(channelID) 30"]),
+            Row(
+                name: "slack.history", args: good, limits: .standard,
+                edit: {
+                    doomed(&$0)
+                    $0.on = true
+                    $0.allowed = [.slackRead]
+                    $0.chosen = [channelID]
+                    $0.slackRefusal = nil
+                }, outcome: .value(empty.wire),
+                events: asked + [chose, "isOn", "slackHistory \(channelID) 30", "secrets"]),
+        ]
+        for (place, row) in rows.enumerated() {
+            let rig = Rig(limits: row.limits)
+            rig.services.change(row.edit)
+            #expect(await rig.call(row.name, row.args) == row.outcome, "row \(place)")
+            #expect(rig.services.events == row.events, "row \(place)")
         }
     }
 

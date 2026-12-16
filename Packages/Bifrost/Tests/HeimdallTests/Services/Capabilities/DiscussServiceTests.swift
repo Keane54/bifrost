@@ -29,7 +29,7 @@ private func ideasEntry() -> ModuleEntry {
 }
 
 // The module as the router hands it over: on while the run's switch is, and holding discuss while
-// both switches are on, as CoreServices reads the grant.
+// both switches are on, as the core's policy reads the grant.
 @MainActor
 private func ideas(_ switches: Switches = Switches()) -> CallingModule {
     CallingModule(
