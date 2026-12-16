@@ -73,12 +73,14 @@ package struct SlackSignIn: Sendable, Equatable, Redacted {
 
     // What a URL at Bifrost's scheme says about this sign-in, or nil when it isn't this
     // sign-in's callback: another scheme, host or path, a port or a user, no state, a state that
-    // isn't this one's, a parameter given twice, or a code that can't be one.
+    // isn't this one's, a parameter given twice, or a code that can't be one. A browser can hand
+    // the callback over with a lone / as its path, so that counts as no path.
     package func callback(_ url: URL) -> SignInCallback? {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
             let ours = URLComponents(string: redirect),
             parts.scheme?.lowercased() == ours.scheme?.lowercased(),
-            parts.host?.lowercased() == ours.host?.lowercased(), parts.path.isEmpty,
+            parts.host?.lowercased() == ours.host?.lowercased(),
+            parts.path.isEmpty || parts.path == "/",
             parts.port == nil, parts.user == nil, parts.password == nil
         else { return nil }
         let items = parts.queryItems ?? []

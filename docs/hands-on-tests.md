@@ -1732,7 +1732,9 @@ Channel digest, into `modules/host-check/dist-slack`.
 - [ ] Click "Open in Slack" on a message: Slack should open on that message without asking. Click
   "About this demo": Heimdall's panel should ask "Open this link?" with the whole URL.
 - [ ] Click Disconnect. Channel digest should say it couldn't list the channels, with
-  `slack-not-connected`, and Bifrost should be gone from the workspace's authorised apps in Slack.
+  `slack-not-connected`, and the Event log should say "Slack: disconnected." with no line about a
+  revoke that failed. Slack keeps Bifrost in the workspace's installed apps, as other people there
+  may use it too, and only your own sign-in ends.
 - [ ] Once a release with Slack is out, try the released Bifrost: Connect Slack should come back
   through `bifrost://`, the Event log should have no line about the login keychain, and Install from
   folder… in Settings > Modules should install a module.

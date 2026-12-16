@@ -113,6 +113,10 @@ struct SlackSignInTests {
         let sign = signIn()
         let url = callback("code=test-code-1&state=\(sign.state)")
         #expect(sign.callback(url) == .code("test-code-1"))
+        // A browser can add a lone / as the path when it hands the link over.
+        let slash = callback(
+            "code=test-code-1&state=\(sign.state)", base: "bifrost-dev://slack-auth/")
+        #expect(sign.callback(slash) == .code("test-code-1"))
     }
 
     @Test func aCallbackWithAnotherStateIsIgnored() {
