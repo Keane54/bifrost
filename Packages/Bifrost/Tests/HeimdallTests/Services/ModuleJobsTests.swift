@@ -360,6 +360,25 @@ struct ModuleJobsTests {
         #expect(h.runs.calls.count == 1)
     }
 
+    // A count no real day reaches, as a hand-edited file could hold, reads as a cap that's
+    // reached once the waiting jobs are added to it, rather than overflowing, for the module's
+    // own count and the count for all modules.
+    @Test func aCountAtIntsTopIsACapReached() async {
+        let h = Harness()
+        h.allow("a", auto: false)
+        h.allow("b", auto: false)
+        let waiting = h.submit("a")
+        await h.clock.waitForSleepers(1)
+        h.policies.usedInAll = .max
+        #expect(await ended(h.submit("b")) == .failure(.bifrostJobCapReached))
+        h.policies.usedInAll = 0
+        h.policies.policies["a"]?.usedToday = .max
+        #expect(await ended(h.submit("a")) == .failure(.jobCapReached))
+        h.jobs.cancel("a")
+        #expect(await ended(waiting) == .failure(.jobCancelled))
+        #expect(h.policies.counted.isEmpty)
+    }
+
     @Test func oneJobPerModuleAndTwoInAll() async {
         let h = Harness()
         for module in ["a", "b", "c"] { h.allow(module, auto: true) }

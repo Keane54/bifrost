@@ -89,10 +89,10 @@ package final class ModuleJobs {
         guard let policy = policy(module), policy.allowed else { return .failure(.notAllowed) }
         // A job that's started is already in usedToday, so only the ones still waiting are added:
         // the module's own against its cap, then every module's against the cap for all modules.
-        guard policy.usedToday + queued(module) < policy.cap else {
+        guard Self.adding(policy.usedToday, queued(module)) < policy.cap else {
             return .failure(.jobCapReached)
         }
-        guard policy.usedTodayInAll + queued(nil) < policy.capInAll else {
+        guard Self.adding(policy.usedTodayInAll, queued(nil)) < policy.capInAll else {
             return .failure(.bifrostJobCapReached)
         }
         nextID += 1
@@ -233,6 +233,13 @@ package final class ModuleJobs {
     // Jobs that haven't started yet, in all or for one module.
     private func queued(_ module: String?) -> Int {
         jobs.count { $0.run == nil && (module == nil || $0.module == module) }
+    }
+
+    // A count with the waiting jobs added, which stops at Int's top rather than overflowing, so a
+    // hand-edited count only reads as a cap that's reached.
+    private static func adding(_ count: Int, _ waiting: Int) -> Int {
+        let (sum, overflowed) = count.addingReportingOverflow(waiting)
+        return overflowed ? .max : sum
     }
 
     // MARK: Ending

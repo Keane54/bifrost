@@ -844,18 +844,15 @@ private struct CapField: View {
 
 // The daily cap on every module's jobs together, in the look of a Settings row: its label in the
 // strong text colour with the cap's field at the right, and how many jobs every module has
-// started today under it. It shows with the whole section, as the search finds the section's
-// rows by the labels ModulesRow lists.
+// started today under it. The search finds it by its label.
 private struct JobsInAllRow: View {
-    static let row = SettingsRowID(.modules, .wholeSection("jobsInAll"))
-
     let section: ModulesSection
     let style: PanelStyle
 
     var body: some View {
-        if section.model.isShown(Self.row) {
+        if section.model.isShown(.modules(.jobsInAll)) {
             let (section, inAll) = (section, section.jobsInAll)
-            let label = ModulesRows.dailyJobsInAllLabel
+            let label = ModulesRow.jobsInAll.rawValue
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: style.points(12)) {
                     Text(label)
@@ -880,6 +877,7 @@ private struct JobsInAllRow: View {
                     .accessibilityHidden(true)
             }
             .accessibilityElement(children: .contain)
+            .preference(key: SettingRowLabels.self, value: [label])
         }
     }
 }

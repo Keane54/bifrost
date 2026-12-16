@@ -90,10 +90,9 @@ package enum ModulesRows {
         "\(used) of \(cap) today"
     }
 
-    // The daily cap on every module's jobs together, with how many they've started today under
-    // it, from the plan's texts the user approved on 2026-12-16. Its field takes the same range
-    // as Heimdall.
-    package static let dailyJobsInAllLabel = "Daily jobs for all modules"
+    // The daily cap on every module's jobs together, whose label is ModulesRow.jobsInAll, with
+    // how many they've started today under it, from the plan's texts the user approved on
+    // 2026-12-16. Its field takes the same range as Heimdall.
     package static let dailyCapsInAll = 1...1000
 
     package static func jobsInAll(used: Int, cap: Int) -> String {

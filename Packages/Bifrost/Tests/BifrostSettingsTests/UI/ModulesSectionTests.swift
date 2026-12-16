@@ -19,6 +19,12 @@ import Testing
 // front, and the tests read it through its accessibility elements, which SwiftUI only builds while
 // accessibility is on in the environment.
 
+// Every row's label in the section's order, as they show with no search and as the search reads
+// them.
+private let everyRow = [
+    "Slack", "Installed modules", "Daily jobs for all modules", "Developer mode",
+]
+
 // A change the section asked the module system for: the module's id and the value it set.
 private struct Change<Value: Equatable>: Equatable {
     let module: String
@@ -301,7 +307,7 @@ struct ModulesSectionTests {
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
         #expect(section.moduleRows.isEmpty)
-        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.developerModeHint) }
@@ -325,7 +331,7 @@ struct ModulesSectionTests {
         p.model.showTab(.modules)
         try await p.store.edit { $0.developerMode = true }
         let section = ModulesSection(model: p.model)
-        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.emptyList) }
@@ -417,9 +423,7 @@ struct ModulesSectionTests {
         #expect(p.model.content == .noMatch("No settings match \"developer\"."))
         let fake = FakeModules()
         p.model.links = SettingsLinks(modules: fake.links)
-        #expect(
-            p.model.index.first { $0.id == .modules }?.rows.map(\.id)
-                == ["Slack", "Installed modules", "Developer mode"])
+        #expect(p.model.index.first { $0.id == .modules }?.rows.map(\.id) == everyRow)
         let hit = SearchHit(id: .modules, title: "Modules", whole: false, rows: ["Developer mode"])
         #expect(p.model.hits?.first { $0.id == .modules } == hit)
         #expect(await shownLabels(ModulesSection(model: p.model)) == ["Developer mode"])
@@ -697,9 +701,8 @@ struct ModulesSectionTests {
     // The daily cap for all modules shows under the installed modules whether Developer mode is
     // on or off, with how many jobs every module has started today under it, and follows the
     // module system as both change. Its field sets a whole number from 1 to 1000 when its edit
-    // ends, ignores anything else or the cap it already has, then shows the saved cap again. It
-    // shows with the whole section, so a search for a row's label leaves it out, and it adds no
-    // row to the search.
+    // ends, ignores anything else or the cap it already has, then shows the saved cap again. The
+    // search finds it by its label, and a search for another row's label leaves it out.
     @Test func theSettingsRowShowsUsedOfCap() async throws {
         #expect(ModulesRows.jobsInAll(used: 3, cap: 200) == "3 of 200 used today")
         #expect(ModulesRows.dailyCapsInAll == 1...1000)
@@ -719,8 +722,8 @@ struct ModulesSectionTests {
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows("3 of 200 used today") }
-        #expect(shown.shows(ModulesRows.dailyJobsInAllLabel))
-        let field = try #require(shown.field(ModulesRows.dailyJobsInAllLabel))
+        #expect(shown.shows(ModulesRow.jobsInAll.rawValue))
+        let field = try #require(shown.field(ModulesRow.jobsInAll.rawValue))
         #expect(field.stringValue == "200")
         for text in ["0", "1001", "-3", "2.5", "ten", "", "200"] {
             shown.type(text, into: field)
@@ -739,12 +742,19 @@ struct ModulesSectionTests {
         try await p.store.edit { $0.developerMode = true }
         await shown.wait { shown.shows(ModulesRows.loadButton) }
         #expect(shown.shows("4 of 300 used today"))
-        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == everyRow)
         p.model.query = "developer"
-        await shown.wait { !shown.shows(ModulesRows.dailyJobsInAllLabel) }
+        await shown.wait { !shown.shows(ModulesRow.jobsInAll.rawValue) }
         #expect(!shown.shows("4 of 300 used today"))
         p.model.query = "modules"
         await shown.wait { shown.shows("4 of 300 used today") }
+        p.model.query = "daily jobs"
+        let hit = SearchHit(
+            id: .modules, title: "Modules", whole: false, rows: ["Daily jobs for all modules"])
+        #expect(p.model.hits?.first { $0.id == .modules } == hit)
+        await shown.wait { !shown.shows(ModulesRows.loadButton) }
+        #expect(shown.shows("4 of 300 used today"))
+        #expect(await shownLabels(section) == ["Daily jobs for all modules"])
     }
 
     // A build with no host it can run shows why in place of the later text: a Bifrost Dev build
@@ -865,7 +875,7 @@ struct ModulesSectionTests {
         p.model.showTab(.modules)
         let section = ModulesSection(model: p.model)
         #expect(section.available && !section.developerMode)
-        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == everyRow)
         let shown = ShownModules(p.model)
         defer { shown.close() }
         await shown.wait { shown.shows(ModulesRows.installedEmpty) }
@@ -884,7 +894,7 @@ struct ModulesSectionTests {
         try await p.store.edit { $0.developerMode = true }
         await shown.wait { shown.shows(ModulesRows.loadButton) }
         #expect(shown.shows("Notes") && shown.shows(ModulesRows.emptyList))
-        #expect(await shownLabels(section) == ["Slack", "Installed modules", "Developer mode"])
+        #expect(await shownLabels(section) == everyRow)
     }
 
     // A build with no module host keeps the later text alone: no installed modules, no buttons,

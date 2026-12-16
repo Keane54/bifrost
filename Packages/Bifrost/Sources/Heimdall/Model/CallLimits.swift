@@ -39,6 +39,7 @@ package struct CallLimits: Sendable, Equatable {
     // How many jobs can run at once, for one module and in all, how long one can wait for its
     // turn and then run, and the most stdout it can give.
     package var jobsPerModule: Int
+    // The places for running jobs, not heimdall.json's jobsInAll, which is the day's count.
     package var jobsInAll: Int
     package var jobWait: Duration
     package var jobRun: Duration

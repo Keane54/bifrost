@@ -4,6 +4,10 @@ import Foundation
 // The jobs every module together started on day, a yyyy-MM-dd date. heimdall.json keeps it apart
 // from the records, so a Remove doesn't give a module's jobs back for the day.
 package struct JobsInAll: Codable, Sendable, Equatable {
+    // Far past any cap Settings takes, so only a hand-edited file holds a count above it, which
+    // is read as bad rather than left to overflow when the next job is added to it.
+    static let most = 1_000_000
+
     package var day: String
     package var count: Int
 
@@ -107,7 +111,7 @@ extension HeimdallFile {
         }
         if Self.holdsValue(container, .jobsInAll) {
             if let counted = try? container.decode(JobsInAll.self, forKey: .jobsInAll),
-                counted.count >= 0
+                (0...JobsInAll.most).contains(counted.count)
             {
                 jobsInAll = counted
             } else {
@@ -149,7 +153,8 @@ package final class HeimdallStore {
     package private(set) var discussSessions: [String]
     // The cap on every module's jobs together that the user set, or nil for the standard.
     package private(set) var dailyCapInAll: Int?
-    // The jobs every module together started on the day it names, or nil before the first.
+    // The jobs every module together started on the day it names, or nil before the first. It's
+    // a count, not CallLimits.jobsInAll, the places for jobs that run at once.
     package private(set) var jobsInAll: JobsInAll?
     // The top-level fields of the file that this app doesn't know. Each save writes them back.
     private let unknown: UnknownFields
@@ -227,10 +232,12 @@ package final class HeimdallStore {
     }
 
     // Counts a job that started on the day, at once, so the next start in the same turn sees it,
-    // and saves it. The first of a new day starts the count again.
+    // and saves it. The first of a new day starts the count again, and a count at Int's top stays
+    // there rather than overflowing.
     @discardableResult
     package func countJobInAll(on day: String) -> Task<Void, Never> {
-        jobsInAll = JobsInAll(day: day, count: usedInAll(on: day) + 1)
+        let (count, overflowed) = usedInAll(on: day).addingReportingOverflow(1)
+        jobsInAll = JobsInAll(day: day, count: overflowed ? .max : count)
         return save()
     }
 

@@ -227,13 +227,16 @@ struct HeimdallStoreTests {
         #expect(await openStore(support).usedInAll(on: "2026-12-02") == 1)
     }
 
-    // A cap Settings wouldn't take, or a count that isn't a day with a whole number from 0, goes
-    // on its own and is logged, so the records stay and the file reads as the standard cap with
-    // no jobs counted. The ends of the range and a count of 0 are taken.
+    // A cap Settings wouldn't take, or a count that isn't a day with a whole number from 0 to a
+    // million, goes on its own and is logged, so the records stay and the file reads as the
+    // standard cap with no jobs counted, and a hand-edited count can't overflow later. The ends of
+    // the range and the counts at either end are taken.
     @Test func aBadCapOrCountInAllGoesAlone() async throws {
         let bad = [
             ("0", #"{"count":-1,"day":"2026-12-01"}"#), ("1001", #"{"count":3}"#),
             (#""200""#, "5"), ("2.5", #"{"count":"3","day":"2026-12-01"}"#),
+            ("-5", #"{"count":1000001,"day":"2026-12-01"}"#),
+            ("2000", #"{"count":\#(Int.max),"day":"2026-12-01"}"#),
         ]
         for (cap, count) in bad {
             let support = try TemporaryFolder()
@@ -248,7 +251,7 @@ struct HeimdallStoreTests {
             let path = file.path(percentEncoded: false)
             #expect(log.values == [.defaulted(file: path, keys: ["dailyCapInAll", "jobsInAll"])])
         }
-        for (cap, count) in [(1, 0), (1_000, 7)] {
+        for (cap, count) in [(1, 0), (1_000, 7), (200, 1_000_000)] {
             let support = try TemporaryFolder()
             defer { support.remove() }
             let counted = #"{"count":\#(count),"day":"2026-12-01"}"#
@@ -258,5 +261,18 @@ struct HeimdallStoreTests {
             #expect(store.dailyCapInAll == cap)
             #expect(store.jobsInAll == JobsInAll(day: "2026-12-01", count: count))
         }
+    }
+
+    // A file from before the cap for all modules has neither key, which isn't bad: it reads as
+    // the standard cap with no jobs counted, logs nothing and keeps its records.
+    @Test func anOldFileHasNoCapOrCountInAll() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        try writeStore(support, #"{"modules":{"good":{"jobsToday":2}},"version":1}"#)
+        let log = Recorder<StoreEvent>()
+        let store = await openStore(support, log: log)
+        #expect(store.dailyCapInAll == nil && store.jobsInAll == nil)
+        #expect(store.records == ["good": ModuleRecord(jobsToday: 2)])
+        #expect(log.values.isEmpty)
     }
 }
