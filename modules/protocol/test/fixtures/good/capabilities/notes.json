@@ -65,11 +65,12 @@
       "sample": { "custom": true }
     },
     "notes.tidy": {
-      "client": "tidy({ prompt, json, state })", "permission": "notes-tidy",
+      "client": "tidy({ prompt, json, state, topic })", "permission": "notes-tidy",
       "args": {
         "prompt": { "clean": "notePrompt", "lines": true, "notBlank": true },
         "json": { "type": "bool", "default": false },
-        "state": { "type": "NoteState", "default": "draft" }
+        "state": { "type": "NoteState", "default": "draft" },
+        "topic": { "clean": "noteTopic", "optional": true }
       },
       "answer": { "oneOf": ["NoteText", "NoteJSON"] },
       "doc": ["Tidies the notes in a state, and answers in text or, with json, one JSON value."],

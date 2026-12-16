@@ -11,7 +11,7 @@ package enum NotesCall: Sendable, Equatable {
     // Writes a note with a title on one line, a body and up to eight cards.
     case write(title: String, body: String, cards: [NoteCard], parent: String?, topic: String?)
     // Tidies the notes in a state, and answers in text or, with json, one JSON value.
-    case tidy(prompt: String, json: Bool, state: String)
+    case tidy(prompt: String, json: Bool, state: String, topic: String?)
 
     // The wire names, each matched byte for byte rather than with String's ==, which takes
     // canonically equivalent text as equal, so only the exact name is a call.
@@ -93,14 +93,16 @@ package enum NotesCall: Sendable, Equatable {
             return .success(
                 .write(title: title, body: body, cards: cards, parent: parent, topic: topic))
         case .tidy:
-            guard let fields = objectFields(args, only: ["prompt", "json", "state"]),
+            guard let fields = objectFields(args, only: ["prompt", "json", "state", "topic"]),
                 let prompt = cleanedText(
                     fields["prompt"], most: limits.notePrompt, lines: true, notBlank: true),
                 let json = wireBool(fields["json"] ?? .bool(false)),
                 let state = wireString(
-                    fields["state"] ?? .string("draft"), in: NotesEnums.noteState)
+                    fields["state"] ?? .string("draft"), in: NotesEnums.noteState),
+                let topic = optionalArg(
+                    fields["topic"], { cleanedText($0, most: limits.noteTopic) })
             else { return .failure(.badInput) }
-            return .success(.tidy(prompt: prompt, json: json, state: state))
+            return .success(.tidy(prompt: prompt, json: json, state: state, topic: topic))
         }
     }
 
@@ -120,9 +122,9 @@ package enum NotesCall: Sendable, Equatable {
             return await service.write(
                 title: title, body: body, cards: cards, parent: parent, topic: topic,
                 for: module).map { WireValue.null }
-        case .tidy(let prompt, let json, let state):
+        case .tidy(let prompt, let json, let state, let topic):
             return await service.tidy(
-                prompt: prompt, json: json, state: state, for: module).map(\.wire)
+                prompt: prompt, json: json, state: state, topic: topic, for: module).map(\.wire)
         }
     }
 }
@@ -135,8 +137,9 @@ package enum NotesCall: Sendable, Equatable {
         title: String, body: String, cards: [NoteCard], parent: String?, topic: String?,
         for module: CallingModule
     ) async -> Result<Void, CallRefusal>
-    func tidy(prompt: String, json: Bool, state: String, for module: CallingModule) async
-        -> Result<TidyAnswer, CallRefusal>
+    func tidy(
+        prompt: String, json: Bool, state: String, topic: String?, for module: CallingModule
+    ) async -> Result<TidyAnswer, CallRefusal>
 }
 
 // One note, with its body cut at 4,000 units.

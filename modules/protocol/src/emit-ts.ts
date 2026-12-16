@@ -216,10 +216,17 @@ function clientCall(call: CallModel): string[] {
     `${local(arg.name, clientNames)}${isOptional(arg) ? '?' : ''}: ` +
     tsType(arg.form))
   const group = options.every(isOptional) ? 'options' : 'request'
+  // Each param on a line of its own when they don't fit on one, and the { } group's members on
+  // lines of their own as well when the group still doesn't, as fit only breaks at commas.
+  const paramLines = params.flatMap(param => fit(`${param},`, '      ', 'ts'))
   if (call.client.options !== undefined) {
     const members = options.map(arg =>
       `readonly ${arg.name}${isOptional(arg) ? '?' : ''}: ${tsType(arg.form)}`)
-    params.push(`${group}${group === 'options' ? '?' : ''}: { ${members.join('; ')} }`)
+    const head = `${group}${group === 'options' ? '?' : ''}: {`
+    const line = `${head} ${members.join('; ')} }`
+    params.push(line)
+    if (6 + line.length + 1 <= 100) paramLines.push(`      ${line},`)
+    else paramLines.push(`      ${head}`, ...members.map(member => `        ${member}`), '      },')
   }
   const sent = order.map(arg => {
     const from = positional.includes(arg)
@@ -234,7 +241,11 @@ function clientCall(call: CallModel): string[] {
   const whole = `${call.client.name}: (${params.join(', ')}): Promise<${answer}> =>`
   const body = `call(${tsString(call.wire)}${args})${then},`
   if (4 + whole.length + 1 + body.length <= 100) return [`    ${whole} ${body}`]
-  return [...fit(whole, '    ', 'ts'), ...fit(body, '      ', 'ts')]
+  if (4 + whole.length <= 100 || params.length === 0) {
+    return [...fit(whole, '    ', 'ts'), ...fit(body, '      ', 'ts')]
+  }
+  return [`    ${call.client.name}: (`, ...paramLines,
+    ...fit(`): Promise<${answer}> =>`, '    ', 'ts'), ...fit(body, '      ', 'ts')]
 }
 
 // testing/generated/<name>.ts.

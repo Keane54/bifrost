@@ -21,6 +21,7 @@ export type NotesParsedCall =
       readonly prompt: string
       readonly json: boolean
       readonly state: NoteState
+      readonly topic: string | null
     }
 
 // The formats of notes.json, each a whole match of its pattern.
@@ -80,13 +81,21 @@ export function parseNotesCall(
       return { name: 'notes.write', title, body, cards, parent, topic }
     }
     case 'notes.tidy': {
-      const fields = objectFields(args, ['prompt', 'json', 'state'])
+      const fields = objectFields(args, ['prompt', 'json', 'state', 'topic'])
       if (fields === undefined) return 'bad-input'
       const prompt = cleaned(fields.prompt, 8_000, true, true)
       const jsonArg = bool(given(fields, 'json', false))
       const state = oneOf(given(fields, 'state', 'draft'), ['draft', 'needs-you', 'done'] as const)
-      if (prompt === undefined || jsonArg === undefined || state === undefined) return 'bad-input'
-      return { name: 'notes.tidy', prompt, json: jsonArg, state }
+      const topic = optional(fields, 'topic', (item: unknown) => cleaned(item, 40, false, false))
+      if (
+        prompt === undefined ||
+        jsonArg === undefined ||
+        state === undefined ||
+        topic === undefined
+      ) {
+        return 'bad-input'
+      }
+      return { name: 'notes.tidy', prompt, json: jsonArg, state, topic }
     }
     default:
       return 'unknown-call'

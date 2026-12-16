@@ -80,8 +80,16 @@ export function notesCalls(
       ).then(done),
     // Tidies the notes in a state, and answers in text or, with json, one JSON value.
     tidy: (
-      request: { readonly prompt: string; readonly json?: boolean; readonly state?: NoteState },
+      request: {
+        readonly prompt: string
+        readonly json?: boolean
+        readonly state?: NoteState
+        readonly topic?: string
+      },
     ): Promise<TidyAnswer> =>
-      call('notes.tidy', { prompt: request.prompt, json: request.json, state: request.state }),
+      call(
+        'notes.tidy',
+        { prompt: request.prompt, json: request.json, state: request.state, topic: request.topic },
+      ),
   })
 }
