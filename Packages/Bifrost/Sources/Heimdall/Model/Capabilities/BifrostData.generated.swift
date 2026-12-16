@@ -134,8 +134,7 @@ package struct Session: Sendable, Equatable {
     }
 
     // A Session read from its wire form, as a module sends it in a call's args or a sample file
-    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
-    // text cleaned and cut as Bifrost cuts it, or nil.
+    // gives it in place of a real answer: exactly its keys, each of its shape, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["name", "state", "folder", "branch"]),
             let name = wireString(fields["name"]),
@@ -166,8 +165,7 @@ package struct UsageWindow: Sendable, Equatable {
     }
 
     // A UsageWindow read from its wire form, as a module sends it in a call's args or a sample file
-    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
-    // text cleaned and cut as Bifrost cuts it, or nil.
+    // gives it in place of a real answer: exactly its keys, each of its shape, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["usedPercent", "resetsAt"]),
             let usedPercent = wireWhole(fields["usedPercent"], in: 0...100),
@@ -202,8 +200,7 @@ package struct UsageSummary: Sendable, Equatable {
     }
 
     // A UsageSummary read from its wire form, as a module sends it in a call's args or a sample
-    // file gives it in place of a real answer: exactly its keys, each of its shape, with an
-    // answer's text cleaned and cut as Bifrost cuts it, or nil.
+    // file gives it in place of a real answer: exactly its keys, each of its shape, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["source", "updatedAt", "fiveHour", "sevenDay"]),
             let source = wireString(fields["source"], in: BifrostDataEnums.usageSource),
@@ -239,8 +236,7 @@ package struct IncidentSummary: Sendable, Equatable {
     }
 
     // An IncidentSummary read from its wire form, as a module sends it in a call's args or a sample
-    // file gives it in place of a real answer: exactly its keys, each of its shape, with an
-    // answer's text cleaned and cut as Bifrost cuts it, or nil.
+    // file gives it in place of a real answer: exactly its keys, each of its shape, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["name", "impact", "status", "startedAt"]),
             let name = wireString(fields["name"]),
@@ -289,8 +285,7 @@ package struct ServiceSummary: Sendable, Equatable {
     }
 
     // A ServiceSummary read from its wire form, as a module sends it in a call's args or a sample
-    // file gives it in place of a real answer: exactly its keys, each of its shape, with an
-    // answer's text cleaned and cut as Bifrost cuts it, or nil.
+    // file gives it in place of a real answer: exactly its keys, each of its shape, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, Self.wireKeys),
             let id = wireString(fields["id"]),

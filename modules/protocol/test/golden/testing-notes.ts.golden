@@ -121,7 +121,7 @@ export function checkNotesSample(key: string, value: unknown): { readonly value:
 }
 
 // A NoteCard as Bifrost reads it from where it's given (NoteCard(wire:)): exactly its keys, each of
-// its shape, with text cleaned and cut.
+// its shape.
 function readNoteCard(value: unknown): NoteCard | undefined {
   const fields = exactFields(value, ['label', 'text'])
   if (fields === undefined) return undefined

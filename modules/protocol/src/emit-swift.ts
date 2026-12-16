@@ -6,7 +6,7 @@
 // (U+212A) for a K. Nothing generated uses Any or a force unwrap, and every line fits in 100
 // columns.
 import { aOrAn, comment, fit, grouped } from './layout.ts'
-import { camel, capabilityModel, limitsIn, oneOfName, typesIn } from './model.ts'
+import { camel, capabilityModel, hasKeptText, limitsIn, oneOfName, typesIn } from './model.ts'
 import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
 import { parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
@@ -620,6 +620,10 @@ class CapabilitySwift {
   private struct(type: TypeModel): string {
     const name = type.swift
     const limits = type.fields.some(field => this.needsLimits(field.form))
+    // Only kept text is cleaned and cut, so the comment says so only for a type that has some.
+    const cut = type.fields.some(field => hasKeptText(field.form))
+      ? ', with an answer\'s text cleaned and cut as Bifrost cuts it'
+      : ''
     const lines = [
       ...comment(type.doc, ''),
       `package struct ${name}: Sendable, Equatable {`,
@@ -648,7 +652,7 @@ class CapabilitySwift {
       '',
       ...comment([`${aOrAn(name)} read from its wire form, as a module sends it in a call's args ` +
         'or a sample file gives it in place of a real answer: exactly its keys, each of its ' +
-        'shape, with an answer\'s text cleaned and cut as Bifrost cuts it, or nil.'], '    '),
+        `shape${cut}, or nil.`], '    '),
       limits
         ? '    package init?(wire: WireValue, limits: CallLimits) {'
         : '    package init?(wire: WireValue) {',

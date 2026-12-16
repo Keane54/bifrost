@@ -257,6 +257,23 @@ export function typesIn(form: Form): string[] {
   }
 }
 
+// True when the form holds kept text, which Bifrost cleans and cuts, directly or through a list,
+// a nullable or a map, but not inside another type, whose own reader says so.
+export function hasKeptText(form: Form): boolean {
+  switch (form.kind) {
+    case 'kept':
+      return true
+    case 'list':
+      return hasKeptText(form.item)
+    case 'nullable':
+      return hasKeptText(form.inner)
+    case 'map':
+      return hasKeptText(form.value)
+    default:
+      return false
+  }
+}
+
 // The limits a form names.
 export function limitsIn(form: Form): string[] {
   switch (form.kind) {

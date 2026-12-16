@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { loadSpecs } from '../../protocol/src/check.ts'
 import { limits, refusalCodes } from '../src/client/calls.ts'
 import { bifrostDataLimits, bifrostDataRefusalCodes } from '../src/client/generated/bifrost-data.ts'
 import { notifyLimits, notifyRefusalCodes } from '../src/client/generated/notify.ts'
@@ -20,6 +21,7 @@ import {
 import { notifyCallPermissions, notifyRefusalTexts } from '../src/testing/generated/notify.ts'
 import { storageCallPermissions, storageRefusalTexts } from '../src/testing/generated/storage.ts'
 import { callPermissions, refusalTexts } from '../src/testing/sample.ts'
+import { findLet, readSwift } from './swift-source.ts'
 
 // What the generator wrote for each spec core.json lists.
 const generated = [
@@ -93,4 +95,25 @@ test('eachCallNeedsTodaysPermission', () => {
       assert.equal(permission, callPermissions[call as keyof typeof callPermissions], call)
     }
   }
+})
+
+// The most rows a list answer can hold is the cut Heimdall makes to it, which for sessions.list is
+// SessionSummary.listRows, so raising either one alone fails here. Every answer with a most of its
+// own has to be in cuts, so a new one can't go unpinned.
+test('eachListsMostIsHeimdallsCut', () => {
+  const cuts: Record<string, unknown> = {
+    'sessions.list': findLet(readSwift('Heimdall/Model/BifrostData.swift'), 'listRows'),
+  }
+  const pinned: string[] = []
+  for (const spec of loadSpecs(join(repo, 'modules', 'protocol')).specs) {
+    for (const [name, call] of Object.entries(spec.calls)) {
+      const answer = call.answer
+      if (typeof answer !== 'object' || !('list' in answer)) continue
+      if (typeof answer.most !== 'number') continue
+      assert.ok(Object.hasOwn(cuts, name), `${name} has no cut to pin its most to`)
+      assert.equal(answer.most, cuts[name], name)
+      pinned.push(name)
+    }
+  }
+  assert.deepEqual(pinned, Object.keys(cuts))
 })

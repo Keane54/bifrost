@@ -225,8 +225,7 @@ package struct NoteCard: Sendable, Equatable {
     }
 
     // A NoteCard read from its wire form, as a module sends it in a call's args or a sample file
-    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
-    // text cleaned and cut as Bifrost cuts it, or nil.
+    // gives it in place of a real answer: exactly its keys, each of its shape, or nil.
     package init?(wire: WireValue, limits: CallLimits) {
         guard let fields = exactFields(wire, ["label", "text"]),
             let label = callText(fields["label"], 1...limits.noteLabel),
@@ -250,8 +249,7 @@ package struct NoteText: Sendable, Equatable {
     }
 
     // A NoteText read from its wire form, as a module sends it in a call's args or a sample file
-    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
-    // text cleaned and cut as Bifrost cuts it, or nil.
+    // gives it in place of a real answer: exactly its keys, each of its shape, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["text"]),
             let text = wireString(fields["text"])
@@ -274,8 +272,7 @@ package struct NoteJSON: Sendable, Equatable {
     }
 
     // A NoteJSON read from its wire form, as a module sends it in a call's args or a sample file
-    // gives it in place of a real answer: exactly its keys, each of its shape, with an answer's
-    // text cleaned and cut as Bifrost cuts it, or nil.
+    // gives it in place of a real answer: exactly its keys, each of its shape, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["json"]),
             let json = fields["json"]

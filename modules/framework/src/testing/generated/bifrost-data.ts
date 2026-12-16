@@ -87,7 +87,7 @@ export function bifrostDataSampleAnswers(
 }
 
 // A Session as Bifrost reads it from where it's given (Session(wire:)): exactly its keys, each of
-// its shape, with text cleaned and cut.
+// its shape.
 function readSession(value: unknown): Session | undefined {
   const fields = exactFields(value, ['name', 'state', 'folder', 'branch'])
   if (fields === undefined) return undefined
@@ -107,7 +107,7 @@ function readSession(value: unknown): Session | undefined {
 }
 
 // A Usage as Bifrost reads it from where it's given (UsageSummary(wire:)): exactly its keys, each
-// of its shape, with text cleaned and cut.
+// of its shape.
 function readUsage(value: unknown): Usage | undefined {
   const fields = exactFields(value, ['source', 'updatedAt', 'fiveHour', 'sevenDay'])
   if (fields === undefined) return undefined
@@ -127,7 +127,7 @@ function readUsage(value: unknown): Usage | undefined {
 }
 
 // A ServiceStatus as Bifrost reads it from where it's given (ServiceSummary(wire:)): exactly its
-// keys, each of its shape, with text cleaned and cut.
+// keys, each of its shape.
 function readServiceStatus(value: unknown): ServiceStatus | undefined {
   const fields = exactFields(value, ['id', 'name', 'level', 'since', 'checkedAt', 'incidents'])
   if (fields === undefined) return undefined
@@ -154,7 +154,7 @@ function readServiceStatus(value: unknown): ServiceStatus | undefined {
 }
 
 // A UsageWindow as Bifrost reads it from where it's given (UsageWindow(wire:)): exactly its keys,
-// each of its shape, with text cleaned and cut.
+// each of its shape.
 function readUsageWindow(value: unknown): UsageWindow | undefined {
   const fields = exactFields(value, ['usedPercent', 'resetsAt'])
   if (fields === undefined) return undefined
@@ -165,7 +165,7 @@ function readUsageWindow(value: unknown): UsageWindow | undefined {
 }
 
 // An Incident as Bifrost reads it from where it's given (IncidentSummary(wire:)): exactly its keys,
-// each of its shape, with text cleaned and cut.
+// each of its shape.
 function readIncident(value: unknown): Incident | undefined {
   const fields = exactFields(value, ['name', 'impact', 'status', 'startedAt'])
   if (fields === undefined) return undefined

@@ -6,7 +6,7 @@
 // are all the file's values, the sample answers. Nothing here is a check that counts at run time,
 // as Bifrost checks every call again.
 import { aOrAn, comment, fit, grouped } from './layout.ts'
-import { clientOrder, isOptional, oneOfName, typesIn } from './model.ts'
+import { clientOrder, hasKeptText, isOptional, oneOfName, typesIn } from './model.ts'
 import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
 import { countRange, parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
@@ -624,10 +624,13 @@ class TestingTS {
     if (type === undefined) throw new TSError(`${name} isn't a type of the spec`)
     this.uses.helpers.add('exactFields')
     const keys = `[${type.fields.map(field => tsString(field.name)).join(', ')}]`
+    // Only kept text is cleaned and cut, so the comment says so only for a type that has some.
+    const cut = type.fields.some(field => hasKeptText(field.form))
+      ? ', with text cleaned and cut'
+      : ''
     const lines = [
       ...comment([`${aOrAn(name)} as Bifrost reads it from where it's given ` +
-        `(${type.swift}(wire:)): exactly its keys, each of its shape, with text cleaned and cut.`],
-      ''),
+        `(${type.swift}(wire:)): exactly its keys, each of its shape${cut}.`], ''),
       `function read${name}(value: unknown): ${name} | undefined {`,
       ...fit(`const fields = exactFields(value, ${keys})`, '  ', 'ts'),
       '  if (fields === undefined) return undefined',
