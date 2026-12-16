@@ -19,13 +19,15 @@
   },
   "calls": {
     "storage.get": {
-      "client": "get(key)", "args": { "key": "key" }, "answer": "json", "filterAnswer": false,
+      "client": "get(key)", "permission": null, "args": { "key": "key" }, "answer": "json",
+      "filterAnswer": false,
       "doc": ["The value stored under key, or null when there's none."],
       "sample": { "shape": { "map": { "key": "key", "value": "json" } }, "custom": true,
                   "at": "storage" }
     },
     "storage.set": {
-      "client": "set(key, value)", "args": { "key": "key", "value": "json" }, "answer": "null",
+      "client": "set(key, value)", "permission": null,
+      "args": { "key": "key", "value": "json" }, "answer": "null",
       "bucket": "sets",
       "doc": ["Stores value under key, and a null value removes the key."],
       "sample": { "custom": true, "at": "storage" }

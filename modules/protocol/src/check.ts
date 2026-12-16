@@ -6,8 +6,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { parsePattern } from './pattern.ts'
+import type { PatternAtom } from './pattern.ts'
 import { primitives } from './spec.ts'
-import type { Core, Spec, Specs } from './spec.ts'
+import type { Core, Field, Spec, Specs, ValueForm } from './spec.ts'
+import { codePoint, isHidden, valueProblem } from './values.ts'
+import type { Forms, Way } from './values.ts'
 
 export interface Problem {
   file: string
@@ -71,8 +74,14 @@ const names = {
 
 // The host refuses a call name over 64 characters before Heimdall sees it.
 const callNameMost = 64
+// A $repeat can repeat its string up to repeatMost times, and make up to repeatMost UTF-16 units.
 const repeatMost = 100_000
 const emDash = '\u2014'
+
+// The codes an example can be refused with before Heimdall reads its args, and bad-input, whose
+// args are wrong on purpose, so those are the examples whose args aren't checked against the
+// call's forms.
+const beforeArgs = new Set(['module-off', 'unknown-call', 'not-allowed', 'bad-input'])
 
 // One file's checks, which add their problems to the shared list.
 class FileCheck {
@@ -86,6 +95,11 @@ class FileCheck {
 
   fail(path: Path, message: string): void {
     this.problems.push({ file: this.file, path: pathText(path), message })
+  }
+
+  // How many problems this file has so far.
+  count(): number {
+    return this.problems.filter(problem => problem.file === this.file).length
   }
 
   // The object at path, once its unknown and missing keys are reported, or undefined when it
@@ -205,6 +219,9 @@ interface Scope {
   enums: Map<string, string[]>
   types: Map<string, string[]>
   buckets: Set<string>
+  // What the value checks read once everything above has passed.
+  atoms: Map<string, PatternAtom[]>
+  fields: Map<string, Record<string, Field>>
 }
 
 // What a form turned out to be, so a default, a target or a list's unique field can be checked
@@ -355,7 +372,59 @@ function readJSON(root: string, check: FileCheck): Obj | undefined {
     check.fail([], 'needs to be a JSON object')
     return undefined
   }
+  for (const path of repeatedKeys(text)) {
+    check.fail(path, 'is in its object twice, and JSON.parse would keep only the last')
+  }
   return value
+}
+
+// Where a key comes again in an object of JSON text that has parsed, as JSON.parse keeps only
+// the last and a spec could define one name twice in one file without anything noticing. It
+// walks the text once, keeping each open object's keys and each open array's place.
+function repeatedKeys(text: string): Path[] {
+  interface Open {
+    path: Path
+    keys?: Set<string>
+    key?: string
+    wantsKey: boolean
+    place: number
+  }
+  const found: Path[] = []
+  const open: Open[] = []
+  // The path of the value that starts next, inside whatever is open.
+  const next = (): Path => {
+    const top = open.at(-1)
+    if (top === undefined) return []
+    return top.keys === undefined ? [...top.path, top.place] : [...top.path, top.key ?? '']
+  }
+  let at = 0
+  while (at < text.length) {
+    const char = text[at]
+    if (char === '"') {
+      let end = at + 1
+      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1
+      const top = open.at(-1)
+      if (top?.keys !== undefined && top.wantsKey) {
+        const key = JSON.parse(text.slice(at, end + 1)) as string
+        if (top.keys.has(key)) found.push([...top.path, key])
+        top.keys.add(key)
+        top.key = key
+        top.wantsKey = false
+      }
+      at = end + 1
+      continue
+    }
+    if (char === '{') open.push({ path: next(), keys: new Set(), wantsKey: true, place: 0 })
+    else if (char === '[') open.push({ path: next(), wantsKey: false, place: 0 })
+    else if (char === '}' || char === ']') open.pop()
+    else if (char === ',') {
+      const top = open.at(-1)
+      if (top?.keys !== undefined) top.wantsKey = true
+      else if (top !== undefined) top.place += 1
+    }
+    at += 1
+  }
+  return found
 }
 
 // What a spec's checks need from core.json.
@@ -380,7 +449,7 @@ function checkCore(check: FileCheck, core: Obj, define: Define): CoreParts {
   scope.limits = checkLimits(scope, core.limits, define)
   scope.refusals = checkRefusals(scope, core.refusals, define)
   checkBuckets(scope, core.buckets, define)
-  emDashes(check, core, [], () => false)
+  texts(check, core, [], () => false)
   return { capabilities, hostRefusals, limits: scope.limits, refusals: scope.refusals }
 }
 
@@ -423,6 +492,8 @@ function emptyScope(check: FileCheck, version: number): Scope {
     enums: new Map(),
     types: new Map(),
     buckets: new Set(),
+    atoms: new Map(),
+    fields: new Map(),
   }
 }
 
@@ -539,6 +610,7 @@ function checkSpec(
   define: Define,
   unknownCalls: UnknownCalls,
 ): void {
+  const before = check.count()
   check.object([], spec, 'a spec', specKeys, ['capability', 'version', 'doc'])
   if (has(spec, 'capability') && spec.capability !== name) {
     check.fail(['capability'], `needs to be "${name}", the spec's file name`)
@@ -599,10 +671,85 @@ function checkSpec(
   const callNames = new Set(calls.map(([callName]) => callName))
   checkExamples(scope, spec.examples, callNames, sampleNames, unknownCalls)
 
-  emDashes(check, spec, [], path =>
+  texts(check, spec, [], path =>
     path[0] === 'samples' ||
-    (path[0] === 'examples' && path.length === 3 && (path[2] === 'args' || path[2] === 'answer')) ||
+    (path[0] === 'examples' && path.length === 3 &&
+      (path[2] === 'args' || path[2] === 'answer' || path[2] === 'call')) ||
     (path[0] === 'calls' && path.length === 5 && path[2] === 'args' && path[4] === 'default'),
+  )
+
+  // The values are only read against their forms once the forms themselves have passed, so a
+  // broken form isn't reported a second time through every value that uses it.
+  if (check.count() === before) checkValues(scope, spec)
+}
+
+// Checks each sample value against its call's sample shape, and each example's answer against
+// its call's answer. An example's args are checked against the call's args unless it's refused
+// before Heimdall reads them, or with bad-input, as those args are wrong on purpose.
+function checkValues(scope: Scope, spec: Obj): void {
+  const { check } = scope
+  const forms: Forms = {
+    formats: scope.atoms,
+    enums: scope.enums,
+    types: scope.fields,
+    values: new Map(
+      [...scope.limits].flatMap(([name, limit]) =>
+        limit.value === undefined ? [] : [[name, limit.value] as const]),
+    ),
+    ranges: rangeLimits(scope),
+  }
+  const report = (path: Path, form: ValueForm, value: unknown, way: Way) => {
+    const problem = valueProblem(forms, form, value, way)
+    if (problem !== undefined) check.fail([...path, ...problem.at], problem.message)
+  }
+  const calls = (spec.calls ?? {}) as Record<string, Obj>
+  for (const [sample, values] of Object.entries((spec.samples ?? {}) as Record<string, Obj>)) {
+    for (const [key, value] of Object.entries(values)) {
+      for (const call of Object.values(calls)) {
+        const shape = (call.sample as Obj | undefined)?.shape as ValueForm | undefined
+        const at = (call.sample as Obj | undefined)?.at
+        if (shape !== undefined && (at === key || calls[key] === call)) {
+          report(['samples', sample, key], shape, value, 'read')
+        }
+      }
+    }
+  }
+  for (const [place, example] of ((spec.examples ?? []) as Obj[]).entries()) {
+    const call = calls[example.call as string]
+    if (call === undefined) continue
+    const path = ['examples', place]
+    if (has(example, 'answer')) {
+      report([...path, 'answer'], call.answer as ValueForm, expanded(example.answer), 'given')
+    }
+    if (has(example, 'refused') && beforeArgs.has(example.refused as string)) continue
+    const args = expanded(example.args) as Obj
+    const argForms = call.args as Record<string, ValueForm & Obj>
+    for (const key of Object.keys(args)) {
+      if (!has(argForms, key)) check.fail([...path, 'args', key], 'isn\'t an arg of the call')
+    }
+    for (const [arg, form] of Object.entries(argForms)) {
+      if (has(args, arg)) {
+        report([...path, 'args', arg], form, args[arg], 'read')
+      } else if (!(isObject(form) && (has(form, 'default') || form.optional === true))) {
+        check.fail([...path, 'args'], `needs "${arg}", as the call has no default for it`)
+      }
+    }
+  }
+}
+
+// The value with each {"$repeat": s, "times": n} spelt out as the string it stands for.
+function expanded(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(expanded)
+  if (!isObject(value)) return value
+  if (has(value, '$repeat')) return String(value.$repeat).repeat(value.times as number)
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, expanded(item)]))
+}
+
+// The range limits a pattern's count or an int can name, with their ends.
+function rangeLimits(scope: Scope): Map<string, [number, number]> {
+  return new Map(
+    [...scope.limits].flatMap(([name, limit]) =>
+      limit.range === undefined ? [] : [[name, limit.range] as const]),
   )
 }
 
@@ -610,9 +757,7 @@ function checkSpec(
 // name is read before any form is checked, so a type can use one defined after it.
 function forms(scope: Scope, spec: Obj, define: Define): void {
   const { check } = scope
-  const rangeLimits = new Set(
-    [...scope.limits].filter(([, limit]) => limit.kind === 'range').map(([limit]) => limit),
-  )
+  const ranges = rangeLimits(scope)
   for (const [format, pattern] of check.entries(['formats'], spec.formats, 'format', names.lower)) {
     const path = ['formats', format]
     scope.formats.add(format)
@@ -620,9 +765,10 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
     if (isPrimitive(format) || format === 'null') {
       check.fail(path, `"${format}" is a primitive, so a format can't take it`)
     }
-    const read = typeof pattern === 'string' ? parsePattern(pattern, rangeLimits) : undefined
+    const read = typeof pattern === 'string' ? parsePattern(pattern, ranges) : undefined
     if (read === undefined) check.fail(path, 'needs to be a pattern')
     else if ('problem' in read) check.fail(path, `isn't in the safe grammar: ${read.problem}`)
+    else scope.atoms.set(format, read.atoms)
   }
 
   for (const [enumName, values] of check.entries(['enums'], spec.enums, 'enum', names.upper)) {
@@ -639,7 +785,9 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
 
   const types = check.entries(['types'], spec.types, 'type', names.upper)
   for (const [typeName, raw] of types) {
-    scope.types.set(typeName, isObject(raw) && isObject(raw.fields) ? Object.keys(raw.fields) : [])
+    const fields = isObject(raw) && isObject(raw.fields) ? raw.fields : {}
+    scope.types.set(typeName, Object.keys(fields))
+    scope.fields.set(typeName, fields as Record<string, Field>)
     define(check, 'form', 'type', typeName, ['types', typeName])
   }
   for (const [typeName, raw] of types) {
@@ -694,11 +842,15 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
   if (has(call, 'bucket') && !scope.buckets.has(call.bucket as string)) {
     check.fail([...path, 'bucket'], `${shown(call.bucket)} isn't a bucket of this spec`)
   }
+  // A call that needs no permission says so with null, so a spec that lost its permissions by
+  // mistake can't make its calls open. Only in a spec with one can a call leave it out to take it.
   if (has(call, 'permission')) {
-    if (!scope.permissions.has(call.permission as string)) {
+    if (call.permission !== null && !scope.permissions.has(call.permission as string)) {
       check.fail([...path, 'permission'],
         `${shown(call.permission)} isn't a permission of this spec`)
     }
+  } else if (scope.permissions.size === 0) {
+    check.fail(path, 'a call needs "permission": null in a spec with no permissions')
   } else if (scope.permissions.size > 1) {
     check.fail(path, 'a call needs "permission" in a spec with more than one')
   }
@@ -881,6 +1033,9 @@ function oneOf(scope: Scope, path: Path, value: unknown): void {
 
 function argOptions(scope: Scope, path: Path, value: Obj, form: Resolved): void {
   const { check } = scope
+  // A list a module sends has a limit of its own, rather than leaning on the host's cap on args.
+  const list = isObject(value.nullable) ? value.nullable : value
+  if (has(list, 'list') && !has(list, 'most')) check.fail(path, 'a list an arg takes needs "most"')
   check.boolean([...path, 'optional'], value.optional)
   if (has(value, 'default')) {
     if (has(value, 'optional')) check.fail(path, 'an arg with a default is already optional')
@@ -905,7 +1060,8 @@ function argOptions(scope: Scope, path: Path, value: Obj, form: Resolved): void 
     check.fail([...path, 'target'], `"${id}"'s target needs a refusal for a call outside it`)
   }
   const format = target.format
-  if (typeof format === 'string' && (form?.kind !== 'format' || form.name !== format)) {
+  const broken = form === undefined
+  if (typeof format === 'string' && !broken && (form.kind !== 'format' || form.name !== format)) {
     check.fail(path, `an arg with "${id}" as its target needs to be its format, "${format}"`)
   }
 }
@@ -1046,7 +1202,11 @@ function repeats(check: FileCheck, path: Path, value: unknown): void {
   } else if (isObject(value) && has(value, '$repeat')) {
     check.object(path, value, 'a $repeat', ['$repeat', 'times'], ['times'])
     check.string([...path, '$repeat'], value.$repeat)
-    check.integer([...path, 'times'], value.times, 1, repeatMost)
+    const times = check.integer([...path, 'times'], value.times, 1, repeatMost)
+    const repeated = typeof value.$repeat === 'string' ? value.$repeat.length : 0
+    if (times !== undefined && repeated * times > repeatMost) {
+      check.fail(path, `a $repeat can make at most ${repeatMost} UTF-16 units`)
+    }
   } else if (isObject(value)) {
     for (const [key, item] of Object.entries(value)) repeats(check, [...path, key], item)
   }
@@ -1064,16 +1224,32 @@ function noRepeats(check: FileCheck, path: Path, value: unknown): boolean {
   return items.map(([key, item]) => noRepeats(check, [...path, key], item)).includes(true)
 }
 
-// No text in a spec holds an em dash, apart from the values a module sends or gets, which can
-// hold anything.
-function emDashes(check: FileCheck, value: unknown, path: Path, skip: (path: Path) => boolean) {
+// No text in a spec, and no key, holds an em dash or a hidden or bidi character (isUnsafeInText
+// in Bifrost), apart from the values a module sends or gets, which can hold anything, and a text
+// form's lines, which name the LF and tab it takes. The raw text is ASCII already, so this is
+// what a \u escape could still slip in, such as U+202E turning the rest of a title around.
+function texts(check: FileCheck, value: unknown, path: Path, skip: (path: Path) => boolean) {
   if (skip(path)) return
   if (typeof value === 'string') {
-    if (value.includes(emDash)) check.fail(path, 'holds an em dash, which no text here uses')
+    textProblem(check, path, value, path.at(-1) === 'lines', '')
   } else if (Array.isArray(value)) {
-    value.forEach((item, place) => emDashes(check, item, [...path, place], skip))
+    value.forEach((item, place) => texts(check, item, [...path, place], skip))
   } else if (isObject(value)) {
-    for (const [key, item] of Object.entries(value)) emDashes(check, item, [...path, key], skip)
+    for (const [key, item] of Object.entries(value)) {
+      if (skip([...path, key])) continue
+      textProblem(check, [...path, key], key, false, 'its name ')
+      texts(check, item, [...path, key], skip)
+    }
+  }
+}
+
+function textProblem(check: FileCheck, path: Path, text: string, lines: boolean, what: string) {
+  if (text.includes(emDash)) check.fail(path, `${what}holds an em dash, which no text here uses`)
+  const hidden = [...text].find(char =>
+    isHidden(char.codePointAt(0) ?? 0) && !(lines && (char === '\n' || char === '\t')))
+  if (hidden !== undefined) {
+    check.fail(path, `${what}holds ${codePoint(hidden)}, a hidden or bidi character, which no ` +
+      'text here can hold')
   }
 }
 
