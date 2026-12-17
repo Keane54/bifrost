@@ -400,7 +400,7 @@ function whyNotStarted(
   if (!isObject(manifest) || !Object.hasOwn(manifest, 'requires')) return null
   if (inventory === 'none') {
     const line = new ManifestError('unknownKey', 'requires').message
-    return { line, error: `The module never started, as Bifrost turned down its manifest: ${line}` }
+    return { line, error: `Module couldn't start. ${line}` }
   }
   const requires = checkRequires(manifest.requires)
   if (host === null) return null
@@ -408,11 +408,10 @@ function whyNotStarted(
   if (unmet.length === 0) return null
   const { id, version } = manifest
   if (typeof id !== 'string' || typeof version !== 'string') {
-    const why = "Bifrost can't meet the manifest's requires, and the manifest has no id and version"
-    throw new Error(`${why} to name it by in the Event log line`)
+    throw new Error('The manifest needs an id and version for the Event log.')
   }
   const line = incompatibleLine(id, version, unmet)
-  return { line, error: `The module never started, as Bifrost can't meet its requires: ${line}` }
+  return { line, error: `Module couldn't start. ${line}` }
 }
 
 // True when the host takes every arg key the call has, or when the run plays no inventory, which

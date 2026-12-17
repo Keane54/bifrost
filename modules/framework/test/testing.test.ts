@@ -1271,13 +1271,13 @@ test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
   assert.deepEqual(notesAt(second), fixtureCatalogue.inventory)
 
   // The catalogue can't say what a capability it doesn't know, or a later revision, would have.
-  const unknownName = { message: 'This framework has no capability called "github"' }
+  const unknownName = { message: 'Unknown capability "github".' }
   // @ts-expect-error github isn't a capability this framework knows
   assert.throws(() => inventoryAt({ github: 1 }), unknownName)
   for (const revision of [0, -1, 1.5, Number.NaN]) {
     assert.throws(() => inventoryAt({ slack: revision }), /slack needs a revision that's a whole/)
   }
-  const later = { message: 'This framework only knows slack up to revision 1, not 2' }
+  const later = { message: "Can't simulate slack revision 2. This SDK supports up to revision 1." }
   assert.throws(() => inventoryAt({ slack: 2 }), later)
 })
 
@@ -1370,25 +1370,24 @@ test('aModuleWhoseRequiresIsntMetNeverStarts', async () => {
   assert.deepEqual(met.logs, ['started', 'pressed'])
 
   // Each way of using a run that never started throws why, find included.
-  const neverStarted = async (run: ModuleRun, line: string, why: string) => {
+  const neverStarted = async (run: ModuleRun, line: string) => {
     await run.settle()
     assert.deepEqual(run.logs, [line])
     assert.deepEqual([run.batches, run.calls, run.refusals, run.tree()], [[], [], [], []])
-    const thrown = { message: `The module never started, as Bifrost ${why}: ${line}` }
+    const thrown = { message: `Module couldn't start. ${line}` }
     assert.throws(() => run.find('Button'), thrown)
     assert.throws(() => run.press(go), thrown)
     assert.throws(() => run.edit(go, 'text'), thrown)
     assert.throws(() => run.signal('refresh', null), thrown)
   }
-  const cantMeet = "can't meet its requires"
   const refused = runModule(code, { manifest: requiring({ slack: 2, storage: 1 }) })
   const line = 'finder 1.5.0 incompatible. Requires slack@2 (available: 1).'
-  await neverStarted(refused, line, cantMeet)
+  await neverStarted(refused, line)
   const older = runModule(code, {
     manifest: requiring({ slack: 1 }),
     inventory: inventoryAt({ storage: 1 }),
   })
-  await neverStarted(older, 'finder 1.5.0 incompatible. Requires slack@1 (unavailable).', cantMeet)
+  await neverStarted(older, 'finder 1.5.0 incompatible. Requires slack@1 (unavailable).')
 
   // A Bifrost from before the inventory turns the key down before it reads what's in it, and
   // starts a module whose manifest has none.
@@ -1397,7 +1396,7 @@ test('aModuleWhoseRequiresIsntMetNeverStarts', async () => {
   const anyShape: Json[] = [{ slack: 1 }, {}]
   for (const requires of anyShape) {
     const before = runModule(code, { manifest: requiring(requires), inventory: 'none' })
-    await neverStarted(before, unknownKey, 'turned down its manifest')
+    await neverStarted(before, unknownKey)
   }
   const without = runModule(code, { manifest: finder, inventory: 'none' })
   assert.deepEqual(without.logs, ['started'])
@@ -1425,7 +1424,7 @@ test('aModuleWhoseRequiresIsntMetNeverStarts', async () => {
     assert.throws(run, { name, message, refusal: which }, JSON.stringify(requires))
   }
   const nameless = { ...manifest, requires: { slack: 2 } }
-  const named = /and the manifest has no id and version to name it by in the Event log line$/
+  const named = { message: 'The manifest needs an id and version for the Event log.' }
   assert.throws(() => runModule(code, { manifest: nameless }), named)
 })
 
