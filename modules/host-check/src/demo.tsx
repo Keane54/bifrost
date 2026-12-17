@@ -34,6 +34,7 @@ import type {
   SessionState,
   UsageWindow,
 } from '@bifrost-modules/module-framework'
+import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 
 // The package doesn't export its text helpers, so the demo takes cleanText from the source.
@@ -138,7 +139,7 @@ const ROWS = 10
 
 function Sessions({ round }: { round: number }) {
   const { value, error } = useRead(bifrost.sessions, round)
-  let body
+  let body: ReactNode
   if (error !== null) body = <Refusal error={error} />
   else if (value === null) body = <Loading label="Loading your sessions" />
   else if (value.length === 0) body = <EmptyState title="No sessions yet" icon="list" />
@@ -169,7 +170,7 @@ const percent = (window: UsageWindow | null) =>
 
 function PlanUsage({ round }: { round: number }) {
   const { value, loading, error } = useRead(bifrost.usage, round)
-  let body
+  let body: ReactNode
   if (error !== null) body = <Refusal error={error} />
   else if (value === null && loading) body = <Loading label="Loading your usage" />
   else if (value === null) body = <EmptyState title="No usage yet" icon="gauge" />
@@ -196,7 +197,7 @@ const LEVELS: Record<ServiceLevel, [string, Tone]> = {
 
 function Status({ round }: { round: number }) {
   const { value, error } = useRead(bifrost.serviceStatus, round)
-  let body
+  let body: ReactNode
   if (error !== null) body = <Refusal error={error} />
   else if (value === null) body = <Loading label="Loading the status" />
   else if (value.length === 0) body = <EmptyState title="Nothing checked yet" icon="activity" />

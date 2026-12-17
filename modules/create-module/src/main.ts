@@ -24,14 +24,10 @@ function ownVersion(): string {
   return version
 }
 
-async function main(args: string[]): Promise<number> {
-  if (isTooOld(process.versions.node)) {
-    console.error(`create-module needs Node 24.2 or later, and this is ${process.versions.node}.`)
-    return 1
-  }
-  let parsed
+// The arguments as parseArgs reads them, or null for ones it can't read, such as an unknown flag.
+function parse(args: string[]) {
   try {
-    parsed = parseArgs({
+    return parseArgs({
       args,
       allowPositionals: true,
       options: {
@@ -41,6 +37,17 @@ async function main(args: string[]): Promise<number> {
       },
     })
   } catch {
+    return null
+  }
+}
+
+async function main(args: string[]): Promise<number> {
+  if (isTooOld(process.versions.node)) {
+    console.error(`create-module needs Node 24.2 or later, and this is ${process.versions.node}.`)
+    return 1
+  }
+  const parsed = parse(args)
+  if (parsed === null) {
     console.error(usage)
     return 2
   }

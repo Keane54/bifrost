@@ -1176,7 +1176,7 @@ function answerEnums(surface: Surface): Set<string> {
     if (Object.hasOwn(form, 'nullable')) visit(form.nullable)
     if (isObjectJson(form.map)) visit(form.map.value)
   }
-  Object.values(surface.calls).forEach(call => visit(call.answer))
+  for (const call of Object.values(surface.calls)) visit(call.answer)
   return found
 }
 

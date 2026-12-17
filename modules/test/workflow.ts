@@ -46,8 +46,12 @@ export function readJobs(text: string): Map<string, string> {
   let current: string[] | undefined
   for (const line of lines.slice(lines.indexOf('jobs:') + 1)) {
     const key = /^ {2}([\w-]+):$/.exec(line)?.[1]
-    if (key !== undefined) jobs.set(key, (current = []))
-    else current?.push(line)
+    if (key !== undefined) {
+      current = []
+      jobs.set(key, current)
+    } else {
+      current?.push(line)
+    }
   }
   return new Map([...jobs].map(([key, body]) => [key, body.join('\n')]))
 }

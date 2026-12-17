@@ -74,7 +74,7 @@ export function filledDocs(
         'filling that table would take it out: give each table its own pair, outside the others',
         line: stray + 1 }
     }
-    const outside = tables[name].find(line => /[^\x00-\x7f]/.test(line))
+    const outside = tables[name].find(line => /[\x80-\uffff]/.test(line))
     if (outside !== undefined) {
       return { problem: `the ${name} table after this marker would get a row holding a ` +
         `character outside ASCII, which the spec's text needs to say in plain ASCII: ` +
@@ -96,7 +96,7 @@ const row = (...cells: string[]) => `| ${cells.join(' | ')} |`
 
 // A row as an error shows it, with anything outside ASCII as a \u escape, so a hidden character
 // shows too.
-const escaped = (line: string) => line.replace(/[^\x00-\x7f]/g, char =>
+const escaped = (line: string) => line.replace(/[\x80-\uffff]/g, char =>
   `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
 
 const joined = (text: DocText) => (typeof text === 'string' ? text : text.join(' '))

@@ -36,7 +36,7 @@ function goodFiles(): Files {
 
 // JSON with anything outside ASCII as an escape, as a spec has to hold it.
 const ascii = (text: string) =>
-  text.replace(/[^\x00-\x7f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  text.replace(/[\x80-\uffff]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
 
 let folders = 0
 
@@ -84,7 +84,7 @@ interface BadCase {
 
 // What the checker says about the first character outside ASCII in a file's raw text.
 function rawProblem(text: string): string {
-  const at = text.search(/[^\x00-\x7f]/)
+  const at = text.search(/[\x80-\uffff]/)
   const before = text.slice(0, at).split('\n')
   const code = (text.codePointAt(at) ?? 0).toString(16).toUpperCase().padStart(4, '0')
   return `holds U+${code} at line ${before.length}, column ${(before.at(-1) ?? '').length + 1}, ` +
@@ -1534,9 +1534,9 @@ test('theGrammarRefusesAPatternWithTwoWaysToMatch', () => {
   assert.equal(problem('a{1,1001}'),
     '{1,1001} isn\'t a count from a lowest to a highest of 1 to 1000')
   assert.equal(problem('a{bigRange}'), '{bigRange} needs to reach a highest of 1 to 1000')
-  for (const escape of ['\\-', '\\<', '\\/', '\\!', '\\_']) {
-    assert.equal(problem(`a${escape}`),
-      `"${escape}" isn't taken, as only a regex's special characters can be escaped`)
+  for (const escaped of ['\\-', '\\<', '\\/', '\\!', '\\_']) {
+    assert.equal(problem(`a${escaped}`),
+      `"${escaped}" isn't taken, as only a regex's special characters can be escaped`)
   }
   assert.equal(problem('[a\\_]'),
     '"\\_" isn\'t taken, as only a regex\'s special characters and "-" can be escaped')
