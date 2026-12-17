@@ -130,6 +130,12 @@ export function project(t: Pick<TestContext, 'after'>, changes: ProjectChanges =
     }
     symlinkSync(join(modules, name), join(root, 'node_modules', name))
   }
+  // pnpm add names a dependency in the module's package.json too.
+  if ((changes.leaky ?? []).length > 0) {
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    manifest.dependencies = Object.fromEntries((changes.leaky ?? []).map(name => [name, '1.0.0']))
+    writeFileSync(join(root, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+  }
   edit(root, changes)
   return root
 }

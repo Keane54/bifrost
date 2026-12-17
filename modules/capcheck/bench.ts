@@ -8,7 +8,9 @@
 //   - checks and derived previews in a warm process;
 //   - the second check a // @ts-expect-error in the module brings with it;
 //   - a long run of checks and previews, with the process's memory and children as it goes, and
-//     memory after close, with the compiler's process gone.
+//     memory after close, with the compiler's process gone;
+//   - for the N26 spike, the widening search on top of a check, which node --expose-gc bench.ts
+//     [runs] widening measures on its own.
 //
 // Each round runs the two projects in turn, swapping which goes first, so neither always pays for
 // the disk cache the other warms. Every run's exit code and output are checked, so a run that
@@ -29,7 +31,14 @@ import { CompilerSession } from '../framework/src/build/compiler/adapter.ts'
 import { clientDeclarations } from '../framework/src/build/compiler/declarations.ts'
 import { ModuleCompiler } from '../framework/src/build/compiler/index.ts'
 import { minimumsFor } from '../framework/src/build/compiler/requirements.ts'
-import { catalogue, project, sdk } from '../framework/test/module-compiler-fixture.ts'
+import {
+  catalogue,
+  extendingTsconfig,
+  moduleConfig,
+  project,
+  sdk,
+} from '../framework/test/module-compiler-fixture.ts'
+import type { ProjectChanges } from '../framework/test/module-compiler-fixture.ts'
 
 const runs = Math.max(2, Number(process.argv[2] ?? 5))
 const cycles = 100
@@ -217,7 +226,71 @@ async function warm(root: string, count: number) {
   return { checks, previews }
 }
 
+// Spike for N26: what the widening search costs on top of a check, each in a session of its own,
+// as a build's one check would have it. The projects extend the module config, with the stand-in
+// React and with its real types, and then import each leaky package, which is the only time the
+// search reads the files' references. The search keeps what it read of TypeScript's lib files
+// for the life of the process, so the first run is shown on its own.
+function wideningCost(): void {
+  const allowed = JSON.parse(readFileSync(moduleConfig, 'utf8')).compilerOptions.lib as string[]
+  const extending = (changes: ProjectChanges = {}) => project({ after }, {
+    slack: 3,
+    ...changes,
+    files: { 'tsconfig.json': extendingTsconfig, ...changes.files },
+  })
+  const leaked = (name: 'leaky-lib' | 'leaky-node') => extending({
+    leaky: [name],
+    files: { 'src/leak.ts': `import type {} from '${name}'\n` },
+  })
+  const realReact = extending()
+  withRealReact(realReact)
+  const projects = [
+    { label: 'the module config', root: extending() },
+    { label: 'with real React types', root: realReact },
+    { label: 'importing leaky-lib', root: leaked('leaky-lib') },
+    { label: 'importing leaky-node', root: leaked('leaky-node') },
+  ]
+  console.log('The widening search, each run in a session of its own:')
+  for (const { label, root } of projects) {
+    const tsconfig = join(root, 'tsconfig.json')
+    const files = { root, tsconfig, entry: join(root, 'src', 'module.tsx') }
+    const declarations = clientDeclarations(catalogue, sdk, minimumsFor({ slack: 3 }, catalogue))
+    const check: number[] = []
+    const search: number[] = []
+    const again: number[] = []
+    let found = 0
+    for (let run = 0; run < runs; run++) {
+      const session = CompilerSession.open(root)
+      try {
+        session.load(files, sdk)
+        let started = performance.now()
+        session.baseline(declarations.text)
+        session.diagnostics()
+        check.push(performance.now() - started)
+        started = performance.now()
+        found = session.widening(allowed).length
+        search.push(performance.now() - started)
+        started = performance.now()
+        session.widening(allowed)
+        again.push(performance.now() - started)
+      } finally {
+        session.close()
+      }
+    }
+    const later = (values: number[]) => ms(values.slice(1))
+    console.log(`  ${label}: ${found} found; first run: check ${check[0]?.toFixed(0)} ms, ` +
+      `search ${search[0]?.toFixed(0)} ms; later runs, median: check ${later(check)}, ` +
+      `search ${later(search)}, the same search again in the session ${later(again)}`)
+  }
+}
+
 try {
+  // The widening search on its own, which cleans up first, as exit skips the finally below.
+  if (process.argv[3] === 'widening') {
+    wideningCost()
+    for (const cleanup of cleanups) cleanup()
+    process.exit(0)
+  }
   const projects = [
     { label: 'fixture', root: project({ after }) },
     { label: 'fixture with real React types', root: project({ after }) },
