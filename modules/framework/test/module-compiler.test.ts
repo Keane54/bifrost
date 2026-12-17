@@ -870,6 +870,47 @@ test('theProjectThatIncludesTheEntryIsTheOneChecked', async t => {
   }
 })
 
+// A module that has been built with tsc -b may have the settings read a referenced project's
+// declarations in place of its source. The compiler's program has to read the source whatever the
+// settings say, or the project's calls would be left out of the check without a word.
+test('aReferencedProjectsSourceIsReadWhateverTheSettingsSay', async t => {
+  const fixture = join(import.meta.dirname, 'module-compiler', 'project')
+  const own = JSON.parse(readFileSync(join(fixture, 'tsconfig.json'), 'utf8'))
+  const main = readFileSync(join(fixture, 'src', 'module.tsx'), 'utf8')
+  const built = {
+    composite: true,
+    noEmit: false,
+    emitDeclarationOnly: true,
+    outDir: 'out/lib',
+    rootDir: '.',
+  }
+  const root = project(t, {
+    files: {
+      'tsconfig.json': JSON.stringify({
+        ...own,
+        compilerOptions: { ...own.compilerOptions, disableSourceOfProjectReferenceRedirect: true },
+        exclude: ['src/lib'],
+        references: [{ path: './tsconfig.lib.json' }],
+      }),
+      'tsconfig.lib.json': JSON.stringify({
+        ...own,
+        compilerOptions: { ...own.compilerOptions, ...built },
+        include: ['src/lib'],
+      }),
+      'src/lib/helper.ts': "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
+        "export function helper() {\n  return bifrost.slack.search('lib')\n}\n",
+      'out/lib/src/lib/helper.d.ts': 'export declare function helper(): Promise<unknown>\n',
+      'src/module.tsx': `${main}\nimport { helper } from './lib/helper'\nexport const h = helper\n`,
+    },
+  })
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(result.diagnostics.map(each => [each.code, each.file]), [
+    ['BF-CAP-004', 'src/lib/helper.ts'],
+    ['BF-CAP-001', 'src/module.tsx'],
+    ['TS2322', 'src/module.tsx'],
+  ])
+})
+
 // At Slack 3 the replaced client says what the SDK's own file does, so every diagnostic is the one
 // a plain tsc gives for the project's own settings.
 test('theOrdinaryDiagnosticsAreTheOnesTscGives', async t => {

@@ -319,10 +319,17 @@ export class CompilerSession {
   #read(files: ProjectFiles, sdk: SdkBinding): Loaded {
     const { tsconfig, config } = this.#owner(files)
     // noCheck only says not to check the types, which is the one thing this is for, so it's always
-    // off here. strictNullChecks is left as the project has it, as turning it on would add errors
-    // all over code the project's own tsc passes, so the module compiler reports that instead.
-    // TypeScript 7 is strict when the settings don't say, and extends is already folded in.
-    const options = { ...config.options, noCheck: false }
+    // off here. So is disableSourceOfProjectReferenceRedirect, which the program does honour: it
+    // would put a built referenced project's declarations in place of its source, and the calls in
+    // it would go unchecked without a word. strictNullChecks is left as the project has it, as
+    // turning it on would add errors all over code the project's own tsc passes, so the module
+    // compiler reports that instead. TypeScript 7 is strict when the settings don't say, and
+    // extends is already folded in.
+    const options = {
+      ...config.options,
+      noCheck: false,
+      disableSourceOfProjectReferenceRedirect: false,
+    }
     const nullChecks = config.options.strictNullChecks ?? config.options.strict ?? true
     // The entry is checked even when the tsconfig's include leaves it out, as it's what gets built.
     const rootFiles = config.fileNames.some(name => name === files.entry)
