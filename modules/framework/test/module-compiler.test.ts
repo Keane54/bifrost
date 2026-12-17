@@ -65,6 +65,10 @@ const unrelated: ModuleDiagnostic = {
   message: "Type 'string' is not assignable to type 'number'.",
 }
 
+// The files a session loads for a project made from the fixture.
+const filesOf = (root: string) =>
+  ({ root, tsconfig: join(root, 'tsconfig.json'), entry: join(root, 'src', 'module.tsx') })
+
 function compiler(t: TestContext): ModuleCompiler {
   const made = new ModuleCompiler({ catalogue, sdk })
   t.after(() => made.close())
@@ -589,8 +593,7 @@ test('theSessionReleasesEverySnapshotItDerives', t => {
     clientDeclarations(catalogue, sdk, minimumsFor({ slack }, catalogue)).text
   const session = CompilerSession.open(root)
   try {
-    session.load({ root, tsconfig: join(root, 'tsconfig.json'), entry: join(root, 'src', 'module.tsx') },
-      sdk)
+    session.load(filesOf(root), sdk)
     session.baseline(declarations(2))
     assert.equal(session.diagnostics().diagnostics.length, hiddenCalls.length)
     assert.equal(session.derive(declarations(3)).diagnostics.length, unusedDirective.length)
@@ -671,9 +674,10 @@ test('aCopyIsKnownByTheRealFolderOfItsNamedPackage', async t => {
     JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, ...options } })
   const old = "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
     "export function old() {\n  return bifrost.slack.search('old')\n}\n"
-  // The project with src/legacy/old.ts reaching the SDK, or a copy of it, through a link of its own.
+  // The project with src/legacy/old.ts reaching the SDK, or a copy of it, through its own link.
   const linked = (options: Record<string, unknown>, copy?: (folder: string) => void) => {
-    const root = project(t, { files: { 'src/legacy/old.ts': old, 'tsconfig.json': settings(options) } })
+    const files = { 'src/legacy/old.ts': old, 'tsconfig.json': settings(options) }
+    const root = project(t, { files })
     let target = join(root, '..', 'store', 'sdk')
     if (copy !== undefined) {
       const made = `${target}-copy`
@@ -982,8 +986,7 @@ test('aBuildInfoOnDiskIsNeitherReadNorWritten', async t => {
   // The session's constructor is private, so this goes round it to hand the compiler these reads.
   const session: CompilerSession = Reflect.construct(CompilerSession, [new API({ cwd: root, fs })])
   try {
-    session.load({ root, tsconfig: join(root, 'tsconfig.json'), entry: join(root, 'src', 'module.tsx') },
-      sdk)
+    session.load(filesOf(root), sdk)
     session.baseline(declarations(2))
     session.derive(declarations(3))
   } finally {
@@ -1064,8 +1067,7 @@ test('anSdkImportThatResolvesElsewhereIsRefused', t => {
   writeFileSync(join(sdkFolder, 'lib', 'other.d.ts'), "export * from './index.js'\n")
   const session = CompilerSession.open(root)
   try {
-    session.load({ root, tsconfig: join(root, 'tsconfig.json'), entry: join(root, 'src', 'module.tsx') },
-      sdk)
+    session.load(filesOf(root), sdk)
     const manifest = join(sdkFolder, 'package.json')
     const saved = JSON.parse(readFileSync(manifest, 'utf8'))
     writeFileSync(manifest, JSON.stringify({ ...saved, exports: { '.': './lib/other.d.ts' } }))

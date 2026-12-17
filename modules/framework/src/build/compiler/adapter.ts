@@ -475,9 +475,10 @@ export class CompilerSession {
         const inside = expected === undefined ? undefined : relative(expected, real)
         const spelled = inside !== undefined && name.endsWith(`${sep}${inside}`)
           ? name.slice(0, -inside.length - 1) : name
+        const [at, settings] = [spelled, tsconfig].map(file => fromRoot(files.root, file))
         throw new ModuleCompilerError(
-          `${specifier} is reached at ${fromRoot(files.root, spelled)} too, where the check ` +
-            `can't replace its client. Turn off preserveSymlinks in ${fromRoot(files.root, tsconfig)}.`,
+          `${specifier} is reached at ${at} too, where the check can't replace its client. ` +
+            `Turn off preserveSymlinks in ${settings}.`,
         )
       }
       const found = packages.of(real)

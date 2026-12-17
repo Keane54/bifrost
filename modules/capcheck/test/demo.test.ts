@@ -147,8 +147,10 @@ test('anUncheckedFileNamesTheProjectsInvolved', t => {
     'project', 'tsconfig.json')
   const own = JSON.parse(readFileSync(fixture, 'utf8'))
   const built = { composite: true, noEmit: false, emitDeclarationOnly: true }
-  const settings = (options: Record<string, unknown>, more: Record<string, unknown>) =>
-    JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, ...built, ...options }, ...more })
+  const settings = (options: Record<string, unknown>, more: Record<string, unknown>) => {
+    const compilerOptions = { ...own.compilerOptions, ...built, ...options }
+    return JSON.stringify({ ...own, compilerOptions, ...more })
+  }
   const root = project(t, {
     files: {
       'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './tsconfig.app.json' }] }),
