@@ -77,9 +77,10 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and a reader for each sample answer with a `shape`, which sample-data.json keeps under `calls`. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; `CapabilityServices`, which holds a service for every capability; and `HostInventory.current`, what this build implements, with each capability at the lock's revision and each call's arg keys, the value the catalogue holds as its inventory |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
-| `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from |
+| `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from. A call that came after the framework baseline is only there when the host's inventory lists it (see "The baseline and the client") |
 | `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's revision and permissions, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
+| `modules/framework/src/client/generated/baseline.ts` | What the SDK knows before it reads a host's inventory: `CapabilityName`, every capability a module can ask `bifrost.host` about, the inventory schema it reads, and the framework baseline in the inventory's shape, which it assumes for a host that sends none |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
 | `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, the keys sample-data.json takes, and `hostInventory`, which is the catalogue's |
 | `modules/protocol/wire.lock.json` | The core's and each spec's revision, fingerprint, surface, policy and the revision that brought each item |
@@ -468,6 +469,22 @@ puts together by hand, so `bifrost.sessions` sends `sessions.list` and `bifrost.
 harness's `hostInventory` to `wire.lock.json`, each call and arg at the revision the lock says
 brought it, and Heimdall's `HostInventoryTests` holds `HostInventory.current` to the catalogue's
 inventory, the lock and the router's generated calls.
+
+## The baseline and the client
+
+The framework baseline is what every Bifrost a module can run on has, by each capability's
+revision. Until the release table records the first release with the module host, the generator
+takes the lock's own revisions for it, so nothing today is above it and every call on `bifrost` is
+direct. A call whose capability brought it after the baseline is emitted behind a presence check:
+each `<name>Calls(call, support)` spreads it in only when `support.has(wire)` says the host lists
+it, so the key isn't there at all otherwise and TypeScript types the member as optional. The
+framework's `client/support.ts` reads the inventory from `__bifrostEnvironment` once, assumes
+`baseline.ts` when there's none or its schema is one it doesn't know, and gives `bifrost.host`
+its `revision()`. The client reads `baseline.ts` and never the catalogue, so a module's bundle
+carries nothing meant for tooling. The emitter tests make the goldens against a baseline with the
+fixture's notes at 1, so `client-notes.ts.golden` shows a call above it, and the framework's
+`test/fixtures/generated` holds copies of that file and `client-baseline.ts.golden`, which its
+client tests and types check run.
 
 ## What a new call costs
 

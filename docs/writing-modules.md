@@ -243,6 +243,22 @@ Bifrost's raw signals, for when a hook doesn't fit. "Calls" in
 [`behaviour/modules.md`](behaviour/modules.md) lists every call, what it needs and what each
 refusal code means.
 
+Every call so far is in the framework baseline, which every Bifrost that runs modules has, so each
+one is always on `bifrost`. A call that comes in a later Bifrost, say a `bifrost.slack.search`,
+will only be there when the Bifrost running your module has it, and its type says it might not
+be, so test for it and fall back:
+
+```ts
+const search = bifrost.slack.search
+const found = search ? await search(query) : searchLoadedMessages(query)
+```
+
+Whether a call is there says nothing about what the user allowed, so one you've tested for can
+still be refused with `not-allowed`. A hook over a call that isn't there makes no call and reports
+`not-available-yet` in its `error`. `bifrost.host.revision(capability)` gives the revision of a
+capability the Bifrost running your module has, such as `bifrost.host.revision('slack')`, or
+`undefined` when it doesn't have that capability.
+
 ### Typing useStorage
 
 A stored value takes its type from `initial`, widened, so `useStorage('note', '')` saves any

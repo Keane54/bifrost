@@ -43,7 +43,8 @@ const lockIn = (folder: string): Lock =>
 const goodLock = lockIn(good)
 const goodReleases = loadReleases(good)
 
-// The tables as modules.md had them by hand before the generator wrote them.
+// The tables as modules.md had them by hand before the generator wrote them, apart from
+// not-available-yet's row, which has said since that a hook gives it too.
 const todaysCalls = [
   '| Call | Needs | Args (only these keys) | Answer |',
   '| --- | --- | --- | --- |',
@@ -89,8 +90,9 @@ const todaysRefusals = [
   '| `slack-not-connected` | Slack isn\'t connected, so ask the user to connect it in Settings ' +
     '> Modules. |',
   '| `channel-not-chosen` | The user hasn\'t chosen this channel for this module. |',
-  '| `not-available-yet` | Only a build with no call services gives this one, which no build ' +
-    'with a host does. |',
+  '| `not-available-yet` | A hook gives this one, without making the call, for a call this ' +
+    'Bifrost doesn\'t have. Bifrost itself only sends it from a build with no call services, ' +
+    'which no build with a host is. |',
 ]
 
 // The call rows of the Caps table, which had the host's rows around them.
