@@ -58,18 +58,22 @@ function text(each: ModuleDiagnostic): string {
   }
   if (each.code === 'BF-CAP-004') {
     const { project, tsconfig } = each
-    const [why, fix] = {
-      'ts-nocheck': ['it has // @ts-nocheck', 'Remove // @ts-nocheck.'],
+    // A referenced project's remedy already says why, so its first line doesn't repeat it.
+    const [lead, fix] = {
+      'ts-nocheck': [
+        "Capability calls in this file aren't checked: it has // @ts-nocheck.",
+        'Remove // @ts-nocheck.',
+      ],
       checkJs: [
-        'checkJs is off',
+        "Capability calls in this file aren't checked: checkJs is off.",
         `Set "checkJs": true in ${tsconfig}, or add // @ts-check to the file.`,
       ],
       references: [
-        'a referenced project holds it',
+        "Capability calls in this file weren't checked.",
         `This file belongs to ${project}. Configure ${tsconfig} to check it directly.`,
       ],
     }[each.reason]
-    return [where, `Capability calls in this file aren't checked: ${why}.`, `  ${fix}`].join('\n')
+    return [where, lead, `  ${fix}`].join('\n')
   }
   if (each.code !== 'BF-CAP-001') return `${where}\n${each.message}`
   const title = catalogue.capabilities.find(({ name }) => name === each.capability)?.title ?? ''
