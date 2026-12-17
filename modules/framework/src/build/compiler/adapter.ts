@@ -11,7 +11,9 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import {
   getCombinedNodeFlags,
+  getLeadingCommentRanges,
   getTokenAtPosition,
+  getTrailingCommentRanges,
   isBindingElement,
   isElementAccessExpression,
   isIdentifier,
@@ -72,7 +74,12 @@ export interface FoundDiagnostic {
   // is possibly 'undefined'", which it gives beside the call's own when it works out the type of a
   // declaration from the call, so it can go with the call's.
   readonly twin?: true
+  // Set on a call a // @ts-ignore or // @ts-expect-error hid from TypeScript, to the directive
+  // that hid it.
+  readonly suppressedBy?: Directive
 }
+
+export type Directive = 'ts-ignore' | 'ts-expect-error'
 
 // A module file the type check doesn't look at, by its full path: one that turns checking off
 // with // @ts-nocheck, JavaScript the settings don't check, or a file a referenced project holds,
@@ -148,6 +155,8 @@ interface Project {
 interface Baseline {
   readonly snapshot: Snapshot
   readonly program: Program<SyntheticProjectId>
+  // The client declarations the program was made with.
+  readonly declarations: string
   // Every file the program read, with its size and time, or its content's hash for the module's
   // own files, to tell whether the project on disk has moved on.
   readonly stamps: string
@@ -213,14 +222,19 @@ export class CompilerSession {
       ],
     })
     const [program] = snapshot.operation.createdPrograms
-    this.#baseline = { snapshot, program, stamps: stampsOf(program, loaded.files.root) }
+    this.#baseline = {
+      snapshot,
+      program,
+      declarations,
+      stamps: stampsOf(program, loaded.files.root),
+    }
     this.#confirmSdk(program, declarations)
   }
 
   // The baseline's diagnostics.
   diagnostics(): Found {
     const baseline = this.#requireBaseline()
-    return this.#found(baseline.program)
+    return this.#found(baseline.snapshot, baseline.program, baseline.declarations)
   }
 
   // The project with other client declarations, checked in a snapshot derived from the baseline,
@@ -253,7 +267,7 @@ export class CompilerSession {
         throw new Error("Module compiler internal error: a derived program wasn't rebuilt.")
       }
       this.#confirmSdk(project.program, declarations)
-      return this.#found(project.program)
+      return this.#found(derived, project.program, declarations)
     } finally {
       derived.dispose()
     }
@@ -294,7 +308,9 @@ export class CompilerSession {
   }
 
   #requireBaseline(): Baseline {
-    if (this.#baseline === undefined) throw new Error('Module compiler internal error: no baseline.')
+    if (this.#baseline === undefined) {
+      throw new Error('Module compiler internal error: no baseline.')
+    }
     return this.#baseline
   }
 
@@ -323,7 +339,8 @@ export class CompilerSession {
       const client = join(dirname(resolved), sdk.clientDeclaration)
       if (!existsSync(client)) {
         const { specifier, clientDeclaration } = sdk
-        throw new ModuleCompilerError(`${specifier} has no ${clientDeclaration}. Update ${specifier}.`)
+        const text = `${specifier} has no ${clientDeclaration}. Update ${specifier}.`
+        throw new ModuleCompilerError(text)
       }
       found = { entry: resolved, client }
     }
@@ -362,7 +379,8 @@ export class CompilerSession {
     const found = visit(files.tsconfig, given)
     if (found !== undefined) return found
     if (given.fileNames.length === 0 && (given.projectReferences?.length ?? 0) > 0) {
-      const [tsconfig, entry] = [files.tsconfig, files.entry].map(file => fromRoot(files.root, file))
+      const [tsconfig, entry] = [files.tsconfig, files.entry]
+        .map(file => fromRoot(files.root, file))
       throw new ModuleCompilerError(
         `No project in ${tsconfig} includes ${entry}. ` +
           'Add it to the include of the project that builds it.',
@@ -456,11 +474,60 @@ export class CompilerSession {
     }
   }
 
-  #found(program: Program): Found {
+  #found(
+    snapshot: Snapshot,
+    program: Program<SyntheticProjectId>,
+    declarations: string,
+  ): Found {
     const loaded = this.#require()
+    const diagnostics = this.#collect(program)
     return {
-      diagnostics: this.#collect(program),
+      diagnostics: merged(diagnostics, this.#hidden(snapshot, program, declarations, diagnostics)),
       unchecked: uncheckedFiles(program, loaded),
+    }
+  }
+
+  // The SDK calls a // @ts-ignore or // @ts-expect-error hides: TypeScript drops the error the
+  // capability check rests on, but the call still fails on a host that lacks it. TypeScript can't
+  // be asked to leave its directives out, so when a module file has one, the program is checked a
+  // second time with the @ of each directive swapped for a space, which keeps every position where
+  // it was, and the SDK calls only that check finds are the hidden ones. Nothing else from it is
+  // used, so a directive goes on hiding every other error, as TypeScript intends, and a module
+  // without directives never pays for the second check.
+  #hidden(
+    snapshot: Snapshot,
+    program: Program<SyntheticProjectId>,
+    declarations: string,
+    found: readonly FoundDiagnostic[],
+  ): FoundDiagnostic[] {
+    const loaded = this.#require()
+    const files = directivesIn(program, loaded)
+    if (files.size === 0) return []
+    const client: [string, string][] = loaded.sdk === undefined ? []
+      : [[loaded.sdk.client, declarations]]
+    const texts = [...files].map(([name, { text }]): [string, string] => [name, text])
+    const plain = snapshot.update({
+      fileSystem: createFileSystemLayer([...client, ...texts]),
+      ensurePrograms: [program.id],
+    })
+    try {
+      const project = plain.getProject(program.id)
+      if (project === undefined || project.dirty) {
+        throw new Error("Module compiler internal error: a derived program wasn't rebuilt.")
+      }
+      this.#confirmSdk(project.program, declarations)
+      const seen = new Set(found.map(callOf))
+      const hidden: FoundDiagnostic[] = []
+      for (const each of this.#collect(project.program)) {
+        if (each.member === undefined || each.twin === true || seen.has(callOf(each))) continue
+        const directives = files.get(each.file ?? '')?.directives ?? []
+        const above = directives.filter(({ line }) => line < (each.line ?? 0)).at(-1)
+        const suppressedBy = (above ?? directives[0])?.kind
+        if (suppressedBy !== undefined) hidden.push({ ...each, suppressedBy })
+      }
+      return hidden
+    } finally {
+      plain.dispose()
     }
   }
 
@@ -603,6 +670,85 @@ function declaredIn(symbol: CompilerSymbol | undefined, clientKey: string): stri
 function position(file: SourceFile, offset: number): { line: number; column: number } {
   const { line, character } = file.getLineAndCharacterOfPosition(offset)
   return { line: line + 1, column: character + 1 }
+}
+
+// A call that reaches the client, by its file, member and place, which is the same in a program
+// whose directives were taken out, as that keeps every position.
+function callOf(found: FoundDiagnostic): string {
+  const { member } = found
+  return member === undefined ? ''
+    : `${found.file ?? ''}\0${member.key}\0${member.line}\0${member.column}`
+}
+
+// The hidden calls in among the others, each before the first diagnostic that comes after it in
+// TypeScript's order, by file and then by place.
+function merged(found: FoundDiagnostic[], hidden: FoundDiagnostic[]): FoundDiagnostic[] {
+  const all = [...found]
+  for (const each of hidden) {
+    const later = all.findIndex(other => comesAfter(other, each))
+    all.splice(later === -1 ? all.length : later, 0, each)
+  }
+  return all
+}
+
+function comesAfter(other: FoundDiagnostic, each: FoundDiagnostic): boolean {
+  const [a, b] = [other.file ?? '', each.file ?? '']
+  if (a !== b) return a > b
+  const [lineA, lineB] = [other.line ?? 0, each.line ?? 0]
+  return lineA > lineB || (lineA === lineB && (other.column ?? 0) > (each.column ?? 0))
+}
+
+// A module file's text with its directives taken out, and where they were.
+interface Directed {
+  readonly text: string
+  readonly directives: { readonly line: number; readonly kind: Directive }[]
+}
+
+// The module's own files whose comments hold a // @ts-ignore or // @ts-expect-error, each with
+// its text with the @ of each directive swapped for a space, and the directives by line. A
+// directive counts when it's in a comment with nothing but slashes, asterisks and spaces before
+// it on its line, which covers every form TypeScript reads; a mention in a string, or in the
+// middle of a comment, doesn't.
+function directivesIn(program: Program, loaded: Loaded): Map<string, Directed> {
+  const found = new Map<string, Directed>()
+  for (const name of program.getSourceFileNames()) {
+    const inside = relative(loaded.files.root, name)
+    if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
+    if (/\.d\.[cm]?ts$/.test(name) || !/\.[cm]?[jt]sx?$/.test(name)) continue
+    if (loaded.referenced.has(name)) continue
+    const file = program.getSourceFile(name)
+    if (file === undefined || !/@ts-(?:ignore|expect-error)/.test(file.text)) continue
+    let text = file.text
+    const directives: Directed['directives'] = []
+    for (const match of file.text.matchAll(/@ts-(ignore|expect-error)/g)) {
+      if (!isDirective(file, match.index)) continue
+      text = `${text.slice(0, match.index)} ${text.slice(match.index + 1)}`
+      const { line } = file.getLineAndCharacterOfPosition(match.index)
+      const kind = match[1] === 'ignore' ? 'ts-ignore' : 'ts-expect-error'
+      directives.push({ line: line + 1, kind })
+    }
+    if (directives.length > 0) found.set(name, { text, directives })
+  }
+  return found
+}
+
+// The comments around an offset are in the leading trivia of the node that starts after it, found
+// by walking up from the token there, as that token can be inside a JSDoc comment.
+function isDirective(file: SourceFile, at: number): boolean {
+  const { text } = file
+  let node = getTokenAtPosition(file, at)
+  while (node.parent !== undefined && !(node.pos <= at && at < node.getStart(file))) {
+    node = node.parent
+  }
+  const { pos } = node
+  const comments = [
+    ...(getTrailingCommentRanges(text, pos) ?? []),
+    ...(getLeadingCommentRanges(text, pos) ?? []),
+  ]
+  const comment = comments.find(range => range.pos <= at && at < range.end)
+  if (comment === undefined) return false
+  const start = Math.max(comment.pos, text.lastIndexOf('\n', at - 1) + 1)
+  return /^[/*\s]*$/.test(text.slice(start, at))
 }
 
 // The module's own files in the program, outside node_modules, that TypeScript doesn't check:

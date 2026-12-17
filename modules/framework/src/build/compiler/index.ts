@@ -19,7 +19,9 @@
 // unguarded optional call, which only comes with strictNullChecks, so a project that turns it off
 // gets BF-CAP-003 saying so, and never a clean result that looks as if the check ran. In the same
 // way a module file the check doesn't look at, one with // @ts-nocheck, JavaScript while checkJs is
-// off, or a file a referenced project holds, comes back as BF-CAP-004 naming it.
+// off, or a file a referenced project holds, comes back as BF-CAP-004 naming it, and a call a
+// // @ts-ignore or // @ts-expect-error hides from TypeScript is still BF-CAP-001, as it still
+// fails on an older host.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -69,6 +71,10 @@ export interface CapabilityDiagnostic {
   readonly manifest: string
   // Guard the call and choose a fallback, or require the newer revision.
   readonly fixes: readonly ['guard', 'raise-minimum']
+  // When a // @ts-ignore or // @ts-expect-error above the call hides TypeScript's error, which
+  // directive it is. The call still fails on an older host, so it's the same problem, and a fix
+  // that guards the call should take out a @ts-expect-error, which would then be unused.
+  readonly suppressedBy?: 'ts-ignore' | 'ts-expect-error'
 }
 
 // Any other diagnostic, as TypeScript gave it.
@@ -316,9 +322,12 @@ export class ModuleCompiler {
           introduced: operation.introduced,
           manifest: inputs.manifest,
           fixes: ['guard', 'raise-minimum'],
+          ...(found.suppressedBy === undefined ? {} : { suppressedBy: found.suppressedBy }),
         }
       }
     }
+    // Anything else a directive hides stays hidden, as the directive means it to.
+    if (found.suppressedBy !== undefined) return undefined
     return {
       code: `TS${found.code}`,
       category: found.category,

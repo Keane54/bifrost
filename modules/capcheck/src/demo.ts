@@ -24,9 +24,10 @@ export function asJSON({ diagnostics }: Diagnostics): object[] {
   return diagnostics.map(each => {
     const { code, file, line, column } = each
     if (each.code === 'BF-CAP-001') {
-      const { operation, minimum, introduced, manifest, fixes } = each
+      const { operation, minimum, introduced, manifest, fixes, suppressedBy } = each
       const capability = { operation, minimum, introduced, manifest, fixes }
-      return { schemaVersion: 1, code, file, line, column, ...capability }
+      const hidden = suppressedBy === undefined ? {} : { suppressedBy }
+      return { schemaVersion: 1, code, file, line, column, ...capability, ...hidden }
     }
     if (each.code === 'BF-CAP-003') {
       return { schemaVersion: 1, code, file, line, column, setting: each.setting }
@@ -57,7 +58,10 @@ function text(each: ModuleDiagnostic): string {
   if (each.code === 'BF-CAP-004') {
     const [why, fix] = {
       'ts-nocheck': ['it has // @ts-nocheck', 'Remove // @ts-nocheck.'],
-      checkJs: ['checkJs is off', 'Set "checkJs": true in tsconfig.json, or add // @ts-check to the file.'],
+      checkJs: [
+        'checkJs is off',
+        'Set "checkJs": true in tsconfig.json, or add // @ts-check to the file.',
+      ],
       references: [`${each.project} holds it`, "Move it into the module's own project."],
     }[each.reason]
     return [where, `Capability calls in this file aren't checked: ${why}.`, `  ${fix}`].join('\n')
@@ -71,6 +75,8 @@ function text(each: ModuleDiagnostic): string {
     `${each.operation} needs ${newer}. This module guarantees ${older}.`,
     `  Keep ${older} support by guarding ${call} and choosing a fallback.`,
     `  Require ${newer} to call it directly. Older hosts will reject this update.`,
+    ...(each.suppressedBy === undefined ? []
+      : [`  // @${each.suppressedBy} hides TypeScript's error here, not this one.`]),
   ].join('\n')
 }
 

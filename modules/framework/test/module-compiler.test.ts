@@ -126,7 +126,9 @@ test('aPreviewMatchesAFreshCheckOfTheSavedChangeAndAFailedOneLeavesNothing', asy
 
   await assert.rejects(
     service.simulate({ root }, { requires: { slack: 9 } }),
-    new ModuleCompilerError('Proposed change: requires.slack must be an integer from 1 to 3, not 9.'),
+    new ModuleCompilerError(
+      'Proposed change: requires.slack must be an integer from 1 to 3, not 9.',
+    ),
   )
   await assert.rejects(
     service.simulate({ root }, { requires: { teams: 1 } }),
@@ -159,7 +161,9 @@ test('aRefusedInputNamesItsSubjectAndValue', async t => {
   const asWritten = { slack: '3' } as unknown as Record<string, number>
   await assert.rejects(
     compiler(t).simulate({ root }, { requires: asWritten }),
-    new ModuleCompilerError('Proposed change: requires.slack must be an integer from 1 to 3, not "3".'),
+    new ModuleCompilerError(
+      'Proposed change: requires.slack must be an integer from 1 to 3, not "3".',
+    ),
   )
   rmSync(join(root, 'src', 'module.tsx'))
   await assert.rejects(
@@ -404,6 +408,64 @@ test('aCallsSecondPossiblyUndefinedErrorGoesIntoItsBfCap001', async t => {
   ])
 })
 
+// A // @ts-ignore or // @ts-expect-error above an unguarded call hides TypeScript's error, but the
+// call still fails on a host that lacks it, so it's still BF-CAP-001, saying which directive hid
+// it. Every other error a directive hides stays hidden, and a mention of a directive that isn't
+// one hides nothing, as TypeScript has it.
+const directives = [
+  "import { bifrost } from '@bifrost-modules/module-framework'",
+  '',
+  'export async function calls() {',
+  '  // @ts-ignore',
+  "  await bifrost.slack.search('ignored')",
+  '  // @ts-expect-error: older hosts lack it',
+  "  await bifrost.slack.search('expected')",
+  '  /* @ts-ignore */',
+  "  await bifrost.slack['search']('block')",
+  '  /** @ts-ignore */',
+  "  await bifrost.slack.search('doc')",
+  '  // @ts-expect-error',
+  "  const wrong: number = 'unrelated'",
+  "  const note = '// @ts-ignore'",
+  "  await bifrost.slack.search('after a string')",
+  '  // see @ts-ignore in the handbook',
+  "  await bifrost.slack.search('after a mention')",
+  '  return [wrong, note]',
+  '}',
+  '',
+  '// @ts-ignore',
+  "export const top = bifrost.slack.search('top')",
+  'export const view = <text>{/* @ts-ignore */}',
+  "  {bifrost.slack.search('jsx')}</text>",
+  '',
+]
+
+test('aCallADirectiveHidesFromTypeScriptIsStillBfCap001', async t => {
+  const root = project(t, { files: { 'src/module.tsx': directives.join('\n') } })
+  const at = (snippet: string) => directives.findIndex(line => line.includes(snippet)) + 1
+  const service = compiler(t)
+  const checked = await service.check({ root })
+  const found = checked.diagnostics.map(each =>
+    [each.code, each.line, 'suppressedBy' in each ? each.suppressedBy : undefined])
+  assert.deepEqual(found, [
+    ['BF-CAP-001', at("'ignored'"), 'ts-ignore'],
+    ['BF-CAP-001', at("'expected'"), 'ts-expect-error'],
+    ['BF-CAP-001', at("'block'"), 'ts-ignore'],
+    ['BF-CAP-001', at("'doc'"), 'ts-ignore'],
+    ['BF-CAP-001', at("'after a string'"), undefined],
+    ['BF-CAP-001', at("'after a mention'"), undefined],
+    ['BF-CAP-001', at("'top'"), 'ts-ignore'],
+    ['BF-CAP-001', at("'jsx'"), 'ts-ignore'],
+  ])
+  // With search guaranteed, the @ts-expect-error over it has nothing left to expect, which
+  // TypeScript reports, and the one over the unrelated error still hides it.
+  const raised = await service.simulate({ root }, { requires: { slack: 3 } })
+  assert.deepEqual(raised.diagnostics.map(each => [each.code, each.line]), [
+    ['TS2578', at('@ts-expect-error: older hosts')],
+  ])
+  assert.deepEqual(raised, await compiler(t).check({ root: applied(t, root, 3) }))
+})
+
 // A second copy of the SDK keeps its own client, where every call is there, so a file that
 // reaches one, through a nested node_modules or a path mapping under another name, would get its
 // calls through unchecked. The check refuses it rather than pass them. A copy with the same name
@@ -420,7 +482,8 @@ test('aSecondCopyOfTheSdkIsRefusedWhereverItsReached', async t => {
     const store = join(root, '..', 'store')
     cpSync(join(store, 'sdk'), join(store, 'sdk-copy'), { recursive: true })
     const manifest = join(store, 'sdk-copy', 'package.json')
-    writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), version }))
+    const saved = JSON.parse(readFileSync(manifest, 'utf8'))
+    writeFileSync(manifest, JSON.stringify({ ...saved, version }))
     return { root, store }
   }
   const nested = (version: string) => {
@@ -492,7 +555,10 @@ test('theProjectThatIncludesTheEntryIsTheOneChecked', async t => {
         { path: './tsconfig.app.json' },
       ],
     }),
-    'tsconfig.node.json': JSON.stringify({ compilerOptions: { ...built, strict: false }, files: [] }),
+    'tsconfig.node.json': JSON.stringify({
+      compilerOptions: { ...built, strict: false },
+      files: [],
+    }),
     'tsconfig.app.json': app,
   })
   const app = (options: Record<string, unknown> = {}) => settings({ ...built, ...options })
@@ -556,8 +622,8 @@ test('theProjectThatIncludesTheEntryIsTheOneChecked', async t => {
   }
   const service = compiler(t)
   assert.deepEqual((await service.check({ root: split })).diagnostics, [held, search(2), unrelated])
-  assert.deepEqual((await service.simulate({ root: split }, { requires: { slack: 3 } })).diagnostics,
-    [held, unrelated])
+  const raised = await service.simulate({ root: split }, { requires: { slack: 3 } })
+  assert.deepEqual(raised.diagnostics, [held, unrelated])
 })
 
 // At Slack 3 the replaced client says what the SDK's own file does, so every diagnostic is the one

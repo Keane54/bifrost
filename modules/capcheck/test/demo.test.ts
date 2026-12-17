@@ -138,6 +138,35 @@ test('aFileTypeScriptDoesntCheckIsNamedNotPassedOver', t => {
   )
 })
 
+test('aCallADirectiveHidesSaysSo', t => {
+  const root = project(t)
+  edit(root, {
+    files: {
+      'src/module.tsx': [
+        "import { bifrost } from '@bifrost-modules/module-framework'",
+        '',
+        'export async function find(query: string) {',
+        '  // @ts-expect-error',
+        '  return bifrost.slack.search(query)',
+        '}',
+        '',
+      ].join('\n'),
+    },
+  })
+  assert.equal(JSON.parse(run('--json', root).stdout)[0].suppressedBy, 'ts-expect-error')
+  assert.equal(
+    run(root).stdout,
+    [
+      'src/module.tsx:5:24  BF-CAP-001',
+      'slack.search needs Slack 3. This module guarantees Slack 2.',
+      '  Keep Slack 2 support by guarding search and choosing a fallback.',
+      '  Require Slack 3 to call it directly. Older hosts will reject this update.',
+      "  // @ts-expect-error hides TypeScript's error here, not this one.",
+      '',
+    ].join('\n'),
+  )
+})
+
 test('whatCantBeCheckedExitsTwoWithAnEmptyStdout', t => {
   for (const args of [[], ['--json'], ['a', 'b'], ['--preview', 'slack', 'x'], ['--nope', 'x']]) {
     const done = run(...args)
