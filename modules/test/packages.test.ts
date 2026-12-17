@@ -5,7 +5,15 @@
 // nothing at all.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -28,12 +36,14 @@ const env: NodeJS.ProcessEnv = {
 interface Packed {
   files: string[]
   manifest: Record<string, unknown>
+  // The text of every file under lib/, which is all the code npm runs.
+  lib: string
 }
 
 const packed: { framework?: Packed; create?: Packed } = {}
 let out = ''
 
-function read(tarball: string): Packed {
+function read(tarball: string, name: string): Packed {
   const files = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' })
     .split('\n')
     .filter(line => line !== '')
@@ -41,7 +51,12 @@ function read(tarball: string): Packed {
   const json = execFileSync('tar', ['-xzOf', tarball, 'package/package.json'], {
     encoding: 'utf8',
   })
-  return { files, manifest: JSON.parse(json) as Record<string, unknown> }
+  const folder = join(out, name)
+  mkdirSync(folder)
+  execFileSync('tar', ['-xzf', tarball, '-C', folder])
+  const lib = join(folder, 'package', 'lib')
+  const code = filesUnder(lib).map(path => readFileSync(join(lib, path), 'utf8'))
+  return { files, manifest: JSON.parse(json) as Record<string, unknown>, lib: code.join('\n') }
 }
 
 // A file an older build left in each package's lib/, which pack.ts has to clear before it packs.
@@ -65,8 +80,8 @@ before(() => {
   assert.deepEqual(more, [])
   assert.ok(framework?.endsWith('bifrost-modules-module-framework-0.0.0.tgz'), paths)
   assert.ok(create?.endsWith('bifrost-modules-create-module-0.0.0.tgz'), paths)
-  packed.framework = read(framework)
-  packed.create = read(create)
+  packed.framework = read(framework, 'framework')
+  packed.create = read(create, 'create-module')
 })
 
 after(() => {
@@ -204,4 +219,51 @@ test('bothPackagesArePublicAndUnlicensed', () => {
   }
   assert.deepEqual((packed.framework as Packed).manifest.files, ['lib', 'README.md'])
   assert.deepEqual((packed.create as Packed).manifest.files, ['lib', 'template', 'README.md'])
+})
+
+// The workspace tests with Vitest, which brings Vite, the coverage tools and their native parts,
+// all dev dependencies of the workspace alone. None of them may reach what a module installs or
+// runs: neither package depends on one, nothing the framework depends on brings one in, and no
+// code either package ships imports one.
+const testTool = /^(?:vitest|vite|@vitest\/.+|rolldown|@rolldown\/.+|lightningcss(?:-.+)?)$/
+
+// The package an import names, so @vitest/expect/dist is @vitest/expect and vite/client is vite.
+const packageOf = (specifier: string) =>
+  specifier
+    .split('/')
+    .slice(0, specifier.startsWith('@') ? 2 : 1)
+    .join('/')
+
+const toolsIn = (names: string[]) => names.filter(name => testTool.test(packageOf(name)))
+
+interface Tree {
+  [name: string]: { dependencies?: Tree }
+}
+
+// Every package in a tree pnpm list prints, however deep.
+const namesIn = (tree: Tree = {}): string[] =>
+  Object.entries(tree).flatMap(([name, { dependencies }]) => [name, ...namesIn(dependencies)])
+
+test('noTestToolReachesWhatNpmGets', () => {
+  for (const [name, { manifest, lib }] of Object.entries(packed) as [string, Packed][]) {
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+      const names = Object.keys((manifest[field] ?? {}) as Record<string, string>)
+      assert.deepEqual(toolsIn(names), [], `${name}: ${field}`)
+    }
+    const imports = /\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g
+    const imported = [...lib.matchAll(imports)].map(match => match[1] ?? '')
+    assert.ok(imported.includes('node:fs'), name)
+    assert.deepEqual(toolsIn(imported), [], name)
+  }
+  const list = ['list', '--prod', '--depth', 'Infinity', '--json']
+  const listed = execFileSync('pnpm', ['--filter', '@bifrost-modules/module-framework', ...list], {
+    cwd: workspace,
+    env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const [framework] = JSON.parse(listed) as { dependencies?: Tree }[]
+  const names = namesIn(framework?.dependencies)
+  assert.ok(names.includes('react-reconciler'), names.join(', '))
+  assert.deepEqual(toolsIn(names), [])
 })

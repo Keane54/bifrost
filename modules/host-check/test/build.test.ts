@@ -65,3 +65,16 @@ test('theDemoSampleDataParses', () => {
     assert.deepEqual(Object.keys(row).sort(), ['branch', 'folder', 'name', 'state'])
   }
 })
+
+// Vitest and Vite are the workspace's test tools, and the workspace's node_modules holds them, so
+// esbuild would bundle one into a module whose code imported it. None may reach the code Bifrost
+// runs, so none of their names may appear in a built module.js.
+test('noTestToolReachesAModuleBundle', () => {
+  for (const { folder } of MODULES) {
+    const code = readFileSync(join(import.meta.dirname, '..', folder, 'module.js'), 'utf8')
+    assert.ok(code.length > 0, folder)
+    // The name it found, rather than the whole bundle, which is what a failed match would print.
+    const found = /vitest|vite[/:]|rolldown|__vite_/i.exec(code)?.[0]
+    assert.equal(found, undefined, `${folder}/module.js holds ${found}`)
+  }
+})
