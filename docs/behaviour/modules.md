@@ -195,18 +195,21 @@ that's broken says so first, and only a good pair is held to the inventory.
 
 | When | It says | What stays |
 | --- | --- | --- |
-| Install or Load | Incompatible with this version of Bifrost., or \<capability\> support unavailable. when this build doesn't have a capability at all, named by its id | Nothing is asked or written |
+| Install or Load | Incompatible with this version of Bifrost. | Nothing is asked or written |
 | Update | \<new version\> is incompatible. Keeping \<installed version\>. | The installed version with its folder, record, permissions and data. The row keeps the refusal while that version is the one on offer, so the checks don't offer it again until Bifrost starts again |
 | Reload of a dev module | Incompatible with this version of Bifrost. on its row | The version that was loaded, which keeps running |
 | Go back | Previous version incompatible with Bifrost. | The version that runs |
 | A start, such as after going back to an older Bifrost | Incompatible with this version of Bifrost. in its panels and on its row, with no button | The module's record, so it runs again on a Bifrost that has what it needs. No host starts |
 
-Once Bifrost has a table of its releases and what each one ships, these name the first release that
-has everything the module needs instead, such as "Requires Bifrost 1.9.0 or later." and "1.5.0
-requires Bifrost 1.9.0. Keeping 1.4.2.", and they never tell you to update without one. The Event
-log gets one line with the detail each time, such as "finder: 1.5.0 needs slack revision 3 (this
-Bifrost has 2), github revision 1 (this Bifrost has none)." The stores never check `requires` when
-they open, so a record a later Bifrost saved stays through a downgrade.
+A module that needs a capability this build doesn't have at all gets the same text as one that needs
+a later revision, as this build doesn't know the capability's title and its raw name doesn't belong
+in the message. Once Bifrost has a table of its releases and what each one ships, these name the
+first release that has everything the module needs instead, such as "Requires Bifrost 1.9.0 or
+later." and "1.5.0 requires Bifrost 1.9.0. Keeping 1.4.2.", and they never tell you to update
+without one. The Event log gets one line with the detail each time, every unmet requirement in name
+order, such as "finder: 1.5.0 needs github revision 1 (this Bifrost has none), slack revision 3
+(this Bifrost has 2)." The stores never check `requires` when they open, so a record a later
+Bifrost saved stays through a downgrade.
 
 ## Installing a module
 
