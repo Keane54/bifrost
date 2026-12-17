@@ -660,8 +660,10 @@ That Bifrost turns down a call it hasn't got with `unknown-call`, and one that c
 framework baseline isn't on `bifrost` at all there, so your fallback runs without a call. If your
 manifest's `requires` asks for more than it has, the module never starts and `logs` holds the line
 Bifrost's Event log would get, such as
-`finder 1.5.0 incompatible. Requires slack@3 (available: 2).` Pass `inventory: 'none'` to play a
-Bifrost that sends no inventory, and your module's client assumes the baseline.
+`finder 1.5.0 incompatible. Requires slack@2 (available: 1).` Pass `inventory: 'none'` to play a
+Bifrost that sends no inventory, and your module's client assumes the baseline. That Bifrost
+doesn't know `requires` either, so a module whose manifest has one never starts there, and `logs`
+holds the text its Load turns the manifest down with.
 
 ### Where the harness differs from Bifrost
 

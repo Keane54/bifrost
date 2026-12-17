@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
+import { checkRequires, ManifestError } from '../src/build/manifest.ts'
 import { limits } from '../src/client/calls.ts'
 import { baseline } from '../src/client/generated/baseline.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
@@ -28,7 +29,7 @@ import {
   sampleAnswers,
 } from '../src/testing/index.ts'
 import type { Answer, Json, ModuleRun, Op, RunOptions } from '../src/testing/index.ts'
-import { inventoryFrom, playedHost, unmetOf } from '../src/testing/inventory.ts'
+import { incompatibleLine, inventoryFrom, playedHost, unmetOf } from '../src/testing/inventory.ts'
 import { answerBytes, discussWait, permissionFor, refusalTexts } from '../src/testing/sample.ts'
 import { bundle } from './bundle.ts'
 import { baseline as fixtureBaseline } from './fixtures/generated/baseline.ts'
@@ -1270,12 +1271,14 @@ test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
   assert.deepEqual(notesAt(second), fixtureCatalogue.inventory)
 
   // The catalogue can't say what a capability it doesn't know, or a later revision, would have.
+  const unknownName = { message: 'This framework has no capability called "github"' }
   // @ts-expect-error github isn't a capability this framework knows
-  assert.throws(() => inventoryAt({ github: 1 }), /no capability called "github"/)
+  assert.throws(() => inventoryAt({ github: 1 }), unknownName)
   for (const revision of [0, -1, 1.5, Number.NaN]) {
     assert.throws(() => inventoryAt({ slack: revision }), /slack needs a revision that's a whole/)
   }
-  assert.throws(() => inventoryAt({ slack: 2 }), /only knows slack up to revision 1, not 2/)
+  const later = { message: 'This framework only knows slack up to revision 1, not 2' }
+  assert.throws(() => inventoryAt({ slack: 2 }), later)
 })
 
 // The Bifrost a run plays answers only what its inventory lists. Its router reads the name first,
@@ -1347,7 +1350,8 @@ test('aRunAnswersOnlyWhatItsBifrostHas', async () => {
 
 // Heimdall holds a module's requires to its inventory before any of its code runs, and a module
 // it can't meet never starts: the run holds only the line Heimdall writes to the Event log, and
-// press, edit and signal throw. 'none' has no inventory to hold it to.
+// find, press, edit and signal throw with it. A Bifrost from before the inventory doesn't know the
+// requires key at all, so on 'none' a manifest with one never starts either, with its Load's text.
 test('aModuleWhoseRequiresIsntMetNeverStarts', async () => {
   const code = await bundle(`
     import { Button, Panels, render } from '../src/index.ts'
@@ -1358,40 +1362,77 @@ test('aModuleWhoseRequiresIsntMetNeverStarts', async () => {
   const finder = { ...manifest, id: 'finder', version: '1.5.0' }
   const requiring = (requires: Json) => ({ ...finder, requires })
 
-  const refused = runModule(code, { manifest: requiring({ slack: 2, storage: 1 }) })
-  await refused.settle()
-  assert.deepEqual(refused.logs, ['finder 1.5.0 incompatible. Requires slack@2 (available: 1).'])
-  assert.deepEqual([refused.batches, refused.calls, refused.refusals], [[], [], []])
-  assert.deepEqual(refused.tree(), [])
-  const never = /never started, as Bifrost can't meet its requires: finder 1\.5\.0 incompatible/
-  assert.throws(() => refused.signal('refresh', null), never)
-  assert.throws(() => refused.find('Button'), /There's no Button on screen/)
-
   const met = runModule(code, { manifest: requiring({ slack: 1 }) })
   await met.settle()
-  met.press(met.find('Button', 'Go'))
+  const go = met.find('Button', 'Go')
+  met.press(go)
   await met.settle()
   assert.deepEqual(met.logs, ['started', 'pressed'])
 
+  // Each way of using a run that never started throws why, find included.
+  const neverStarted = async (run: ModuleRun, line: string, why: string) => {
+    await run.settle()
+    assert.deepEqual(run.logs, [line])
+    assert.deepEqual([run.batches, run.calls, run.refusals, run.tree()], [[], [], [], []])
+    const thrown = { message: `The module never started, as Bifrost ${why}: ${line}` }
+    assert.throws(() => run.find('Button'), thrown)
+    assert.throws(() => run.press(go), thrown)
+    assert.throws(() => run.edit(go, 'text'), thrown)
+    assert.throws(() => run.signal('refresh', null), thrown)
+  }
+  const cantMeet = "can't meet its requires"
+  const refused = runModule(code, { manifest: requiring({ slack: 2, storage: 1 }) })
+  const line = 'finder 1.5.0 incompatible. Requires slack@2 (available: 1).'
+  await neverStarted(refused, line, cantMeet)
   const older = runModule(code, {
     manifest: requiring({ slack: 1 }),
     inventory: inventoryAt({ storage: 1 }),
   })
-  assert.deepEqual(older.logs, ['finder 1.5.0 incompatible. Requires slack@1 (unavailable).'])
-  const unchecked = runModule(code, { manifest: requiring({ slack: 9 }), inventory: 'none' })
-  assert.deepEqual(unchecked.logs, ['started'])
+  await neverStarted(older, 'finder 1.5.0 incompatible. Requires slack@1 (unavailable).', cantMeet)
 
-  // A requires that can't be one throws, and so does a refusal with nothing to name the module by.
-  for (const requires of [{ slack: '2' }, [], null, 'slack']) {
-    const shape = /requires isn't capabilities with revisions, so runModule can't tell/
-    assert.throws(() => runModule(code, { manifest: requiring(requires) }), shape)
+  // A Bifrost from before the inventory turns the key down before it reads what's in it, and
+  // starts a module whose manifest has none.
+  const unknownKey = new ManifestError('unknownKey', 'requires').message
+  assert.equal(unknownKey, "bifrost-module.json has a key Bifrost doesn't know: requires")
+  const anyShape: Json[] = [{ slack: 1 }, {}]
+  for (const requires of anyShape) {
+    const before = runModule(code, { manifest: requiring(requires), inventory: 'none' })
+    await neverStarted(before, unknownKey, 'turned down its manifest')
+  }
+  const without = runModule(code, { manifest: finder, inventory: 'none' })
+  assert.deepEqual(without.logs, ['started'])
+  // An inventory that isn't schema 1 holds requires to nothing.
+  const unknown = { ...hostInventory, schema: 2 }
+  const unread = runModule(code, { manifest: requiring({ slack: 9 }), inventory: unknown })
+  assert.deepEqual(unread.logs, ['started'])
+
+  // A requires Bifrost's Load would refuse throws a ManifestError with Bifrost's own text, as the
+  // build does, and so does one it can't meet when there's nothing to name the module by.
+  const badRevision = new ManifestError('badRequiresRevision', 'requires.slack')
+  const refusals: [Json, ManifestError][] = [
+    [{}, new ManifestError('badRequires')],
+    [[], new ManifestError('badRequires')],
+    [null, new ManifestError('badRequires')],
+    ['slack', new ManifestError('badRequires')],
+    [{ slack: '2' }, badRevision],
+    [{ slack: 0 }, badRevision],
+    [{ slack: 1.5 }, badRevision],
+    [{ Slack: 1 }, new ManifestError('badRequiresName', 'requires.Slack')],
+  ]
+  for (const [requires, error] of refusals) {
+    const { name, message, refusal: which } = error
+    const run = () => runModule(code, { manifest: requiring(requires) })
+    assert.throws(run, { name, message, refusal: which }, JSON.stringify(requires))
   }
   const nameless = { ...manifest, requires: { slack: 2 } }
-  assert.throws(() => runModule(code, { manifest: nameless }), /no id and version for the Event/)
+  const named = /and the manifest has no id and version to name it by in the Event log line$/
+  assert.throws(() => runModule(code, { manifest: nameless }), named)
 })
 
 // The case table Swift's HostInventoryTests reads too, so the harness and Heimdall agree on each
-// case's unmet list and on the Event log line of each one that's refused, word for word.
+// case's unmet list and on the Event log line of each one that's refused, word for word. The
+// Swift builds its manifest directly, so {} and the odd name are cases for the unmet list but not
+// for a whole run, which turns them down as Bifrost's Load does.
 test('theRequiresCheckFollowsTheSharedCases', async () => {
   const path = join(repo, 'modules/protocol/test/fixtures/requires-cases.json')
   const table = JSON.parse(readFileSync(path, 'utf8')) as {
@@ -1400,7 +1441,7 @@ test('theRequiresCheckFollowsTheSharedCases', async () => {
     cases: {
       name: string
       requires: Record<string, number>
-      unmet: unknown[]
+      unmet: Parameters<typeof incompatibleLine>[2]
       logLine: string[] | null
     }[]
   }
@@ -1408,19 +1449,41 @@ test('theRequiresCheckFollowsTheSharedCases', async () => {
   assert.ok(host !== null)
   assert.ok(table.cases.length >= 8)
   assert.ok(table.cases.filter(each => each.logLine !== null).length >= 4)
+  const turnedDown: string[] = []
   for (const each of table.cases) {
     assert.deepEqual(unmetOf(host, each.requires), each.unmet, each.name)
-    const requiring = { ...table.module, panels: [{ id: 'main' }], requires: each.requires }
-    const run = runModule("console.log('started')", {
-      manifest: requiring,
-      inventory: table.inventory,
-    })
-    await run.settle()
     // A long line is kept as pieces that join to it, as a JSON string can't wrap.
-    const line = each.logLine === null ? 'started' : each.logLine.join('')
-    assert.deepEqual(run.logs, [line], each.name)
+    const line = each.logLine === null ? null : each.logLine.join('')
+    if (line !== null) {
+      const { id, version } = table.module
+      assert.equal(incompatibleLine(id, version, each.unmet), line, each.name)
+    }
+    const requiring = { ...table.module, panels: [{ id: 'main' }], requires: each.requires }
+    const play = () =>
+      runModule("console.log('started')", { manifest: requiring, inventory: table.inventory })
+    const refusal = loadRefusalOf(each.requires)
+    if (refusal !== null) {
+      assert.throws(play, { name: 'ManifestError', message: refusal.message }, each.name)
+      turnedDown.push(each.name)
+      continue
+    }
+    const run = play()
+    await run.settle()
+    assert.deepEqual(run.logs, [line ?? 'started'], each.name)
   }
+  assert.deepEqual(turnedDown, ['nothing required', 'an odd name, made printable'])
 })
+
+// What Bifrost's Load turns a requires down with, or null when it takes it.
+function loadRefusalOf(requires: unknown): ManifestError | null {
+  try {
+    checkRequires(requires)
+    return null
+  } catch (error) {
+    if (error instanceof ManifestError) return error
+    throw error
+  }
+}
 
 // D2's fast matrix. Each operation is tried on a Bifrost at the revision before its capability had
 // it, the first that had it and the current one, with everything else current. A call in the

@@ -20,6 +20,7 @@ import vm from 'node:vm'
 
 import { maxWireID } from '../blocks/schema.ts'
 import type { BlockType } from '../blocks/schema.ts'
+import { checkRequires, ManifestError } from '../build/manifest.ts'
 import type { Json } from '../client/calls.ts'
 import type { CatalogueInventory } from '../client/generated/catalogue.ts'
 import type { SignalName } from '../client/signals.ts'
@@ -57,7 +58,8 @@ type ReadonlyJson =
 export interface RunOptions {
   // The module's bifrost-module.json as JSON.parse gives it. Only its panel ids, the ids of the
   // permissions it asks for and its requires are read, with its id and version for the Event log
-  // line when the requires isn't met.
+  // line when the requires isn't met. A requires Bifrost would refuse at Load throws a
+  // ManifestError with Bifrost's text, as the build does.
   manifest: unknown
   // Bifrost's side of the module's calls, sampleAnswers of an empty sample when left out.
   answer?: Answer
@@ -74,10 +76,12 @@ export interface RunOptions {
   // meet never starts: logs holds the line Bifrost's Event log gets, and none of the module's
   // code runs. A listed call the framework doesn't know goes to the answer unchecked.
   //
-  // 'none' plays a Bifrost from before the inventory: the module gets none, every call the
-  // framework knows is answered and requires isn't checked. An object that isn't schema 1, such as
-  // one a test hands the SDK to see it fall back, goes to the module as it is and plays the same
-  // way.
+  // 'none' plays a Bifrost from before the inventory: the module gets none and every call the
+  // framework knows is answered, but that Bifrost doesn't know the requires key either, so a
+  // module whose manifest has one never starts, and logs holds the text its Load turns the
+  // manifest down with. An object that isn't schema 1, such as one a test hands the SDK to see it
+  // fall back, goes to the module as it is, every call the framework knows is answered and
+  // requires isn't held to it.
   inventory?: 'none' | CatalogueInventory | { readonly [key: string]: ReadonlyJson }
   // The Slack channels the user chose for the module, by their ids. A Slack call for any other is
   // turned down with channel-not-chosen before the answer hears it, as Bifrost does, and the
@@ -93,11 +97,14 @@ export interface ModuleRun {
   // Every call that got past the host's caps to Bifrost, in the order the module made them.
   readonly calls: readonly { name: string; args: Json }[]
   // The module's console lines, the lines an answer logs, and a line for each error the module
-  // didn't catch, which Bifrost logs as Uncaught.
+  // didn't catch, which Bifrost logs as Uncaught. For a module that never started it holds only
+  // why: the Event log line for a requires Bifrost can't meet, or the text a Bifrost from before
+  // the inventory turns the manifest down with.
   readonly logs: readonly string[]
   // Why Heimdall would refuse a batch, in plain words. Bifrost pauses a module at its first
   // refused batch, so the run stops there too: later batches aren't checked, the tree stays as it
-  // was, and press, edit and signal throw. They throw for a module that never started too.
+  // was, and press, edit and signal throw. They throw for a module that never started too, and
+  // so does find, with why it never started.
   readonly refusals: readonly string[]
   // What Bifrost shows: the Panels at the root and everything in them, with hidden nodes left out.
   tree(): Shown[]
@@ -139,8 +146,8 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   const inventory = options.inventory ?? hostInventory
   // What the Bifrost the run plays has, or null when it plays one with no inventory to go by.
   const host = inventory === 'none' ? null : playedHost(inventory)
-  // The Event log line for a module whose requires that Bifrost can't meet, which never starts.
-  const unstarted = host === null ? null : incompatibility(options.manifest, host)
+  // Why that Bifrost wouldn't start the module, when it wouldn't.
+  const unstarted = whyNotStarted(options.manifest, inventory, host)
   const checker = new BatchChecker(panels)
   const batches: Op[][] = []
   // The batches Heimdall took, which are what it shows.
@@ -261,8 +268,8 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   // a module, never for running code you don't trust. V8 gives a new context WebAssembly,
   // SharedArrayBuffer and Atomics. The host turns WebAssembly off, as the check app proves, and a
   // module has no worker to share memory with, so all three go before the prelude runs, and a
-  // module that leans on one fails here first. A module Bifrost can't start gets none of this,
-  // as Bifrost spawns no host for it, and its Event log line is all the run has.
+  // module that leans on one fails here first. A module Bifrost won't start gets none of this, as
+  // Bifrost spawns no host for it, and the line saying why is all the run has.
   if (unstarted === null) {
     const sandbox = vm.createContext({}, { name: 'module' })
     const gone = ['WebAssembly', 'SharedArrayBuffer', 'Atomics']
@@ -276,14 +283,15 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     deliver(() => vm.runInContext(code, sandbox, { filename: 'module.js' }))
     deliver(() => hooks?.signal('panels', JSON.stringify(open)))
   } else {
-    log(unstarted)
+    log(unstarted.line)
   }
 
   const tree = () => replay(taken)
+  const started = () => {
+    if (unstarted !== null) throw new Error(unstarted.error)
+  }
   const running = () => {
-    if (unstarted !== null) {
-      throw new Error(`The module never started, as Bifrost can't meet its requires: ${unstarted}`)
-    }
+    started()
     if (paused !== null) {
       throw new Error(`The module is paused, as Bifrost refused one of its batches: ${paused}`)
     }
@@ -313,6 +321,7 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
     refusals,
     tree,
     find(type, match) {
+      started()
       const wanted = (node: ShownNode) =>
         node.type === type && (match === undefined || holds(node, match))
       const found = first(tree(), wanted)
@@ -378,24 +387,32 @@ function permissionsOf(manifest: unknown): string[] {
   })
 }
 
-// The line Bifrost's Event log gets for a module whose requires the host can't meet, which never
-// starts, or null when it can start. Heimdall holds the requires the manifest's parse took, and the
-// build checks its shape, so only a requires that can't be one throws here.
-function incompatibility(manifest: unknown, host: PlayedHost): string | null {
-  const requires = isObject(manifest) ? manifest.requires : undefined
-  if (requires === undefined) return null
-  if (!isObject(requires) || !Object.values(requires).every(value => typeof value === 'number')) {
-    const what = "The manifest's requires isn't capabilities with revisions"
-    throw new Error(`${what}, so runModule can't tell whether the module starts`)
+// Why Bifrost wouldn't start the module, as the line it writes and the error a run that never
+// started throws, or null when it would start it. A Bifrost from before the inventory doesn't know
+// the requires key, so its Load turns the manifest down. Any other reads requires as its Load does,
+// with checkRequires throwing Bifrost's own text for one it would refuse, and holds it to its
+// inventory before any of the module's code runs, unless the inventory isn't schema 1.
+function whyNotStarted(
+  manifest: unknown,
+  inventory: NonNullable<RunOptions['inventory']>,
+  host: PlayedHost | null,
+): { readonly line: string; readonly error: string } | null {
+  if (!isObject(manifest) || !Object.hasOwn(manifest, 'requires')) return null
+  if (inventory === 'none') {
+    const line = new ManifestError('unknownKey', 'requires').message
+    return { line, error: `The module never started, as Bifrost turned down its manifest: ${line}` }
   }
-  const unmet = unmetOf(host, requires as Record<string, number>)
+  const requires = checkRequires(manifest.requires)
+  if (host === null) return null
+  const unmet = unmetOf(host, requires)
   if (unmet.length === 0) return null
-  const { id, version } = manifest as Record<string, unknown>
+  const { id, version } = manifest
   if (typeof id !== 'string' || typeof version !== 'string') {
-    const why = "Bifrost can't meet the manifest's requires"
-    throw new Error(`${why}, and it has no id and version for the Event log line`)
+    const why = "Bifrost can't meet the manifest's requires, and the manifest has no id and version"
+    throw new Error(`${why} to name it by in the Event log line`)
   }
-  return incompatibleLine(id, version, unmet)
+  const line = incompatibleLine(id, version, unmet)
+  return { line, error: `The module never started, as Bifrost can't meet its requires: ${line}` }
 }
 
 // True when the host takes every arg key the call has, or when the run plays no inventory, which

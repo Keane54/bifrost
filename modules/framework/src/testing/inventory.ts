@@ -34,13 +34,13 @@ export function inventoryFrom(
     if (revision === undefined) continue
     const most = known.get(name)?.revision
     if (most === undefined) {
-      throw new Error(`The catalogue has no capability called ${JSON.stringify(name)}`)
+      throw new Error(`This framework has no capability called ${JSON.stringify(name)}`)
     }
     if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) {
       throw new Error(`${name} needs a revision that's a whole number from 1, not ${revision}`)
     }
     if (revision > most) {
-      throw new Error(`The catalogue only knows ${name} up to revision ${most}, not ${revision}`)
+      throw new Error(`This framework only knows ${name} up to revision ${most}, not ${revision}`)
     }
     given.set(name, revision)
   }
