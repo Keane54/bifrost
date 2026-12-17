@@ -96,7 +96,7 @@ function args(given: Record<string, Json | undefined>): Record<string, Json> {
 async function call<T>(name: string, given: Record<string, Json | undefined> = {}): Promise<T> {
   try {
     if (host.__bifrostCall === undefined) {
-      throw new Error(`There's no module host to send ${name} to.`)
+      throw new Error(`Can't send ${name}. The module host is unavailable.`)
     }
     return (await host.__bifrostCall(name, args(given))) as T
   } catch (error) {

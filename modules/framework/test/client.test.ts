@@ -167,6 +167,7 @@ test('aRefusalRejectsWithItsCode', async () => {
   await assert.rejects(lost, error => {
     assert.ok(error instanceof BifrostCallError)
     assert.equal(error.code, 'call-failed')
+    assert.equal(error.message, "Can't send sessions.list. The module host is unavailable.")
     return true
   })
 })
