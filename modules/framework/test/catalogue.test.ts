@@ -1,7 +1,10 @@
 // Tests the generated catalogue against the bifrost a module is handed, which client/calls.ts puts
-// together by hand: every call on bifrost is in the catalogue under its path, every path the
-// catalogue has is a function on bifrost, and calling one sends the catalogue's wire name with
-// exactly the args it lists, by position or in the call's { } group as it says. Then it holds the
+// together by hand, for a host whose inventory is the catalogue's own, so every call this build
+// has is there: every call on bifrost is in the catalogue under its path, every path the catalogue
+// has is a function on bifrost, and calling one sends the catalogue's wire name with exactly the
+// args it lists, by position or in the call's { } group as it says. With no inventory bifrost has
+// the baseline's calls and no others, and only a call with later options has withOptions. Then it
+// holds the
 // catalogue, its JSON copy and the harness to modules/protocol/wire.lock.json and to each other,
 // so a revision, a call, an arg or when one came can't differ between what the SDK, the tools and
 // the harness read, and the catalogue's release table to releases.json. Node runs this file as it
@@ -11,7 +14,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { bifrost } from '../src/client/calls.ts'
+import { bifrost, bifrostFor } from '../src/client/calls.ts'
+import { baseline } from '../src/client/generated/baseline.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import type {
   CatalogueCall,
@@ -19,6 +23,7 @@ import type {
   CatalogueInventory,
   CatalogueRelease,
 } from '../src/client/generated/catalogue.ts'
+import { readSupport } from '../src/client/support.ts'
 import { callPermissions, hostInventory, parseCall } from '../src/testing/generated/index.ts'
 
 type Call = (name: string, args: Record<string, unknown>) => Promise<unknown>
@@ -42,12 +47,36 @@ function functions(value: object, path = 'bifrost'): Map<string, SdkFunction> {
 
 const calls = Object.entries(catalogue.calls) as [string, CatalogueCall][]
 
-// bifrost's calls. host tells a module about the Bifrost it runs on rather than calling it, so it
-// isn't one.
-const { host: _host, ...bifrostCalls } = bifrost
+// bifrost's calls for a host that hands the module the inventory a build made from these specs
+// has, as Bifrost's code line does. host tells a module about the Bifrost it runs on rather than
+// calling it, so it isn't one.
+const { host: _host, ...bifrostCalls } = bifrostFor(readSupport({ inventory: catalogue.inventory }))
 
 test('everyFunctionOnBifrostIsInTheCatalogueAndNothingElse', () => {
   assert.deepEqual([...functions(bifrostCalls).keys()].sort(), calls.map(([path]) => path).sort())
+})
+
+// With no inventory, as in this process, bifrost has exactly the calls the framework baseline
+// has, so a call that came after it, generated or put together by hand, isn't there.
+test('withNoInventoryBifrostHasTheBaselinesCalls', () => {
+  const { host: _ownHost, ...baselineCalls } = bifrost
+  const listed = new Set(Object.values(baseline).flatMap(each => Object.keys(each.calls)))
+  const expected = calls.filter(([, call]) => listed.has(call.wire)).map(([path]) => path)
+  assert.deepEqual([...functions(baselineCalls).keys()].sort(), expected.sort())
+})
+
+// Only a call with an option that came after both it and the baseline has withOptions, and every
+// such call has it. No real call has one yet, so today none has it.
+test('onlyACallWithLaterOptionsHasWithOptions', () => {
+  const sdk = functions(bifrostCalls)
+  let gated = 0
+  for (const [path, call] of calls) {
+    const revision = baseline[call.capability]?.revision ?? 0
+    const later = call.args.some(arg => arg.since > Math.max(call.since, revision))
+    assert.equal('withOptions' in (sdk.get(path) ?? {}), later, path)
+    if (later) gated += 1
+  }
+  assert.equal(gated, 0)
 })
 
 test('theHandWrittenNamesMapToTheirWireNames', () => {

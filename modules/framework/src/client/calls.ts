@@ -11,6 +11,7 @@ import { notifyCalls } from './generated/notify.ts'
 import { slackCalls } from './generated/slack.ts'
 import { storageCalls } from './generated/storage.ts'
 import { hostFrom, support } from './support.ts'
+import type { Support } from './support.ts'
 
 // The answers of the calls that read Bifrost's data, which bifrost-data.json describes.
 export type {
@@ -109,40 +110,65 @@ export async function call<T>(
   }
 }
 
-const bifrostData = bifrostDataCalls(call, support)
-const jobs = jobsCalls(call, support)
-
-// The generated call, with overloads that say which answer a text job and a JSON job get.
-function job(request: JobRequest & { readonly json: true }): Promise<{ readonly json: Json }>
-function job(request: JobRequest & { readonly json?: false }): Promise<{ readonly text: string }>
-function job(request: JobRequest): Promise<JobAnswer>
-function job(request: JobRequest): Promise<JobAnswer> {
-  return jobs.job(request)
+// The member key of a generated factory's calls, made into the one bifrost hands out by wrap when
+// it's given, and spread onto bifrost only when the factory has it. So a member bifrost puts
+// together by hand is there exactly when its generated call is, and optional in its type when that
+// is, as the generated members are, and none can hand out a call the host lacks. index.ts doesn't
+// hand it to authors, but the tests try it on a fixture's calls.
+export function member<T extends object, K extends keyof T, V = T[K]>(
+  calls: T,
+  key: K,
+  wrap?: (made: Exclude<T[K], undefined>) => V,
+): { readonly [P in keyof Pick<T, K>]: V } {
+  const made = calls[key]
+  if (made === undefined) return {} as { readonly [P in keyof Pick<T, K>]: V }
+  const value = wrap === undefined ? made : wrap(made as Exclude<T[K], undefined>)
+  return { [key]: value } as { readonly [P in keyof Pick<T, K>]: V }
 }
 
-// Every call a module can make. Storage needs no permission; each of the others needs the one the
-// manifest asks for and the user allowed, or it's refused with not-allowed. Each is in the
-// framework baseline today, so each is always there. A call that comes after it will only be
-// there when the host has it, whatever the user allowed, so a module tests for it before calling.
-export const bifrost = Object.freeze({
-  // get gives the value stored under a key, or null, and set stores one, where null removes it.
-  storage: storageCalls(call, support),
-  // Needs notify. It resolves when Notifications are off in Settings too.
-  notify: notifyCalls(call, support).notify,
-  // Needs read-sessions.
-  sessions: bifrostData.sessions,
-  // Needs read-usage. null until Bifrost has read any usage.
-  usage: bifrostData.usage,
-  // Needs read-service-status.
-  serviceStatus: bifrostData.serviceStatus,
-  // Needs llm-jobs. A job waits for the user's Refresh unless the module also has llm-jobs-auto.
-  job,
-  // Needs discuss. It resolves as soon as Bifrost has the request, before the user answers.
-  discuss: discussCalls(call, support).discuss,
-  // Each needs slack-read and reads only the channels the user chose for the module, so any other
-  // channel is refused with channel-not-chosen.
-  slack: slackCalls(call, support),
-  // What the Bifrost the module runs on has: revision(capability) gives its revision of one, such
-  // as revision('slack'), or undefined when it doesn't have it.
-  host: hostFrom(support),
-})
+// The generated job, with overloads that say which answer a text job and a JSON job get.
+function typedJob(made: (request: JobRequest) => Promise<JobAnswer>) {
+  function job(request: JobRequest & { readonly json: true }): Promise<{ readonly json: Json }>
+  function job(request: JobRequest & { readonly json?: false }): Promise<{ readonly text: string }>
+  function job(request: JobRequest): Promise<JobAnswer>
+  function job(request: JobRequest): Promise<JobAnswer> {
+    return made(request)
+  }
+  return job
+}
+
+// Every call a module can make, as a host with the support given has it. Storage needs no
+// permission; each of the others needs the one the manifest asks for and the user allowed, or
+// it's refused with not-allowed. Each is in the framework baseline today, so each is always there.
+// A call that comes after it will only be there when the host has it, whatever the user allowed, so
+// a module tests for it before calling, and a member put together here is spread on in the same
+// way, through member. index.ts hands authors bifrost, made from the host they run on, and the
+// tests make it for any inventory.
+export function bifrostFor(read: Support) {
+  const bifrostData = bifrostDataCalls(call, read)
+  return Object.freeze({
+    // get gives the value stored under a key, or null, and set stores one, where null removes it.
+    storage: storageCalls(call, read),
+    // Needs notify. It resolves when Notifications are off in Settings too.
+    ...member(notifyCalls(call, read), 'notify'),
+    // Needs read-sessions.
+    ...member(bifrostData, 'sessions'),
+    // Needs read-usage. null until Bifrost has read any usage.
+    ...member(bifrostData, 'usage'),
+    // Needs read-service-status.
+    ...member(bifrostData, 'serviceStatus'),
+    // Needs llm-jobs. A job waits for the user's Refresh unless the module also has llm-jobs-auto.
+    ...member(jobsCalls(call, read), 'job', typedJob),
+    // Needs discuss. It resolves as soon as Bifrost has the request, before the user answers.
+    ...member(discussCalls(call, read), 'discuss'),
+    // Each needs slack-read and reads only the channels the user chose for the module, so any other
+    // channel is refused with channel-not-chosen.
+    slack: slackCalls(call, read),
+    // What the Bifrost the module runs on has: revision(capability) gives its revision of one, such
+    // as revision('slack'), or undefined when it doesn't have it.
+    host: hostFrom(read),
+  })
+}
+
+// Every call a module can make, on the Bifrost it runs on.
+export const bifrost = bifrostFor(support)

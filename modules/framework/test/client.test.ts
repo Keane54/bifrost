@@ -10,7 +10,7 @@ import type { TestContext } from 'node:test'
 
 import React from 'react'
 
-import { call } from '../src/client/calls.ts'
+import { call, member } from '../src/client/calls.ts'
 import { orAbsent } from '../src/client/hooks.ts'
 import {
   BifrostCallError,
@@ -1484,6 +1484,29 @@ test('aBundleHoldsNoCompilerOrCatalogueCode', async () => {
   const tooling = ['catalogueVersion', 'bifrost.slack.history', 'lockVersion', 'typescript',
     'useCaseSensitiveFileNames']
   for (const marker of tooling) assert.ok(!code.includes(marker), marker)
+})
+
+// A member bifrost puts together by hand, such as job with its overloads, is spread on only when
+// the generated call is there, as the generated members are, so it can't hand out a call the host
+// lacks. Every real one is in the baseline, so this tries it on the fixture's notes.list.
+test('aHandWrittenMemberIsThereExactlyWhenItsCallIs', async () => {
+  const calls = stand(() => [])
+  const wrap = (made: (options?: { readonly limit?: number }) => Promise<unknown>) =>
+    () => made({ limit: 5 })
+  const without = member(fixtureClient(environment(withoutList())).notes, 'list', wrap)
+  assert.equal('list' in without, false)
+  assert.deepEqual(Object.keys(without), [])
+  const withList = member(fixtureClient(environment(fullInventory)).notes, 'list', wrap)
+  assert.deepEqual(Object.keys(withList), ['list'])
+  await withList.list?.()
+  assert.deepEqual(calls, [['notes.list', { limit: 5 }]])
+  // One the baseline has is always there, and without wrap it's the generated call itself.
+  const { notes } = fixtureClient(environment(withoutList()))
+  assert.equal(member(notes, 'write').write, notes.write)
+  // bifrost's own hand-written members are each a function, with job's overloads over llm.job.
+  for (const key of ['notify', 'sessions', 'usage', 'serviceStatus', 'job', 'discuss'] as const) {
+    assert.equal(typeof bifrost[key], 'function', key)
+  }
 })
 
 // withOptions, on the protocol fixture's next step, whose slack.history takes cursor from slack 2
