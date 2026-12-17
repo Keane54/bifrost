@@ -513,8 +513,8 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
 })
 
 // A new module lints with the workspace's own rules, so a non-null assertion or an explicit any is
-// an error there too, and its config names the schema of the Biome it pins. Biome only lints, as
-// in the workspace, and the rest of the workspace's config is about its own files.
+// an error there too, and its config names the schema of the Biome it pins. It formats the way the
+// workspace does, and the rest of the workspace's config is about its own files.
 test('aNewModuleLintsAsTheWorkspaceDoes', async t => {
   const own = readJSON(join(workspace, 'biome.json'))
   assert.deepEqual(own.linter.rules.style, { noNonNullAssertion: 'error' })
@@ -523,7 +523,9 @@ test('aNewModuleLintsAsTheWorkspaceDoes', async t => {
   assert.deepEqual(readJSON(join(made.folder, 'biome.json')), {
     $schema: `https://biomejs.dev/schemas/${versions['@biomejs/biome']}/schema.json`,
     files: { includes: ['**/*.ts', '**/*.tsx'] },
-    formatter: { enabled: false },
+    formatter: own.formatter,
+    javascript: own.javascript,
+    json: { formatter: { enabled: false } },
     assist: { enabled: false },
     linter: own.linter,
   })

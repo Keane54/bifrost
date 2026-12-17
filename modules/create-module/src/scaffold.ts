@@ -409,15 +409,32 @@ function packageJSON(id: string, framework: string) {
 
 // The module's own Biome config, with the rules the module workspace lints with: Biome's
 // recommended set, with a non-null assertion and an explicit any as errors rather than the
-// warnings Biome makes them by default. It's written here rather than kept in the template, as a
-// biome.json in the template would be a second root config inside the workspace, which Biome
-// refuses, and this way its schema follows the pinned Biome. Only the linter's on, so Biome never
-// rewrites the module's code.
+// warnings Biome makes them by default. The formatter's on with the workspace's layout, so the
+// module's code starts out formatted and stays that way if its author runs `biome format`, with
+// its JSON files left as the scaffold writes them. It's written here rather than kept in the
+// template, as a biome.json in the template would be a second root config inside the workspace,
+// which Biome refuses, and this way its schema follows the pinned Biome.
 function biomeJSON() {
   return {
     $schema: `https://biomejs.dev/schemas/${versions['@biomejs/biome']}/schema.json`,
     files: { includes: ['**/*.ts', '**/*.tsx'] },
-    formatter: { enabled: false },
+    formatter: {
+      enabled: true,
+      indentStyle: 'space',
+      indentWidth: 2,
+      lineWidth: 100,
+      lineEnding: 'lf',
+    },
+    javascript: {
+      formatter: {
+        quoteStyle: 'single',
+        jsxQuoteStyle: 'double',
+        semicolons: 'asNeeded',
+        trailingCommas: 'all',
+        arrowParentheses: 'asNeeded',
+      },
+    },
+    json: { formatter: { enabled: false } },
     assist: { enabled: false },
     linter: {
       enabled: true,

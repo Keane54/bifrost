@@ -166,6 +166,8 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   // Each rule gets a probe file of its own, as a warning still prints its rule's name and the other
   // rule's error would fail the lint anyway.
   await run('pnpm', ['lint'], folder, env)
+  // The formatter's on, and the template it starts from is already in its layout.
+  await run('pnpm', ['exec', 'biome', 'format'], folder, env)
   const probes = [
     {
       rule: /lint\/style\/noNonNullAssertion/,

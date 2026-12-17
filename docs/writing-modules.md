@@ -124,8 +124,10 @@ a copy of `sample-data.json`. `dist` is the folder Bifrost loads. `pnpm test` bu
 every `test/*.test.ts` with Node, and `pnpm typecheck` runs `tsc`. `pnpm lint` runs Biome over the
 module's TypeScript with the rules in `biome.json`, which are Biome's recommended ones with a
 non-null assertion (`value!`) or an explicit `any` as an error rather than the warning Biome makes
-it by default. Biome only lints, so it never rewrites your code, and the release workflow doesn't
-run it, so it's yours to run when you like. Every version is pinned exactly,
+it by default. `pnpm lint` only checks, so it never rewrites your code. The formatter is on in
+`biome.json` with the layout the scaffold's code already has, so `pnpm exec biome format --write`
+tidies yours. The release workflow doesn't run either, so they're yours to run when you like.
+Every version is pinned exactly,
 the framework at the version of the scaffold you ran, so the module keeps building with what it was
 tested with until you change one, and the package is private, so it can't go to npm by accident.
 
@@ -736,7 +738,8 @@ framework (`framework`), the scaffold (`create-module`), the host check's test m
 TypeScript with the same rules a new module gets, and `scripts/check.sh` runs that as `biome ci`.
 It leaves out the generated files, which the generator's own check guards, and
 `framework/test/types.check.tsx`, whose odd-looking code is what the type tests are made of.
-Biome's formatter is off, as it'd rewrite a good deal of code that's laid out by hand. The
+Biome's formatter is on for everything except `modules/protocol`, which waits until the lanes
+working in it have joined, and `biome ci` checks it. The
 framework and the scaffold go to npm from Bifrost's Release workflow, as
 [`release.md`](release.md) explains.
 
