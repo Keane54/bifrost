@@ -1,21 +1,29 @@
 // What node modules/protocol/generate.ts does, as a function a test can point at a folder of its
-// own. The lock goes first: a change that breaks it writes nothing at all, with --check or
-// without, so a red check can't be turned green by running the generator. Otherwise the plain run
-// writes every output that's stale, and the lock, and removes any file in a generated folder the
-// outputs no longer list, while --check writes nothing and lists each file that's stale. The docs'
+// own. The plan goes first: plan.ts works out the next lock from the base's lock and the specs,
+// and a change that narrows what installed modules rely on writes nothing at all, with --check or
+// without, so a red check can't be turned green by running the generator. Otherwise every output
+// is made and checked as a set before anything is written, the lock included, which has to read
+// back. Then --check writes nothing and lists each file that's stale, while the plain run writes
+// each stale file through a temporary file beside it that's renamed into place once they're all
+// written, and removes any file in a generated folder the outputs no longer list. The docs'
 // tables are read from and written back into docs/behaviour/modules.md, whose other text stays.
 //
-// Given a base commit, the specs are checked against the lock that commit has, which the change
-// can't rewrite, and the checkout's lock only has to read and be what the specs make. When the
-// base has no lock, or there's no base, they're checked against the checkout's lock.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+// The base is wire.lock.json at a base commit, which the change can't rewrite, and the checkout's
+// lock is then just another output. Only the commit that brings the lock in has a base without
+// one, and that run, like one with no base at all, takes the checkout's lock as its base.
+import {
+  existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs'
+import { basename, dirname, join, relative } from 'node:path'
 
 import { readBase } from './base.ts'
 import { loadSpecs, SpecError } from './check.ts'
 import { docsPath } from './emit-docs.ts'
-import { checkLock, lockText, nextLock, readLock } from './lock.ts'
+import { lockText, readLock } from './lock.ts'
+import type { Lock } from './lock.ts'
 import { checkOutput, generatedFolders, OutputError, outputs } from './outputs.ts'
+import { planLock } from './plan.ts'
+import type { EntryPlan } from './plan.ts'
 
 export interface RunOptions {
   // The repo has no modules.md, as a test's own repo often hasn't, so the run writes no tables.
@@ -31,7 +39,10 @@ export interface RunResult {
   // The base commit the specs were checked against and whether it had a lock, or undefined when
   // there was no base, in which case, as with a base without a lock, the checkout's lock was used.
   base?: { ref: string; commit: string; hadLock: boolean }
-  // Each way the specs break the lock. When there's any, nothing was written.
+  // What the plan does to the core and each capability, against the base.
+  plan: EntryPlan[]
+  // Each way the specs narrow what installed modules rely on. When there's any, nothing was
+  // written.
   breaches: string[]
   // The outputs that aren't on disk as the specs make them, and the generated files nothing
   // makes any more, by path from the repo's root.
@@ -42,9 +53,8 @@ export interface RunResult {
 }
 
 // Runs the generator for the protocol folder, whose outputs land under repo. Throws SpecError for
-// a spec that doesn't pass or a lock that's missing or broken, the base's included, BaseError for
-// a base git can't find, and OutputError for an output that doesn't fit or a modules.md that isn't
-// there.
+// a spec that doesn't pass or a base lock that's missing or broken, BaseError for a base git
+// can't read, and OutputError for an output that doesn't fit or a modules.md that isn't there.
 export function run(
   protocol: string,
   repo: string,
@@ -53,25 +63,30 @@ export function run(
 ): RunResult {
   const specs = loadSpecs(protocol)
   const lockPath = join(protocol, 'wire.lock.json')
-  // A missing lock isn't an empty one, or deleting it would let any change through.
-  if (!existsSync(lockPath)) {
-    throw new SpecError([{ file: 'wire.lock.json', path: '', message: 'isn\'t there, so put ' +
-      'back the committed one rather than starting a new lock' }])
-  }
   const lockFile = relative(repo, lockPath)
-  let lock = readLock(readFileSync(lockPath, 'utf8'))
   let base: RunResult['base']
+  let baseLock: Lock | undefined
   if (options.base !== undefined) {
     const found = readBase(repo, options.base, lockFile)
     base = { ref: found.ref, commit: found.commit, hadLock: found.lock !== undefined }
     if (found.lock !== undefined) {
-      lock = readLock(found.lock, `${lockFile} at ${found.commit.slice(0, 12)}`)
+      baseLock = readLock(found.lock, `${lockFile} at ${found.commit.slice(0, 12)}`)
     }
   }
+  if (baseLock === undefined) {
+    // A missing lock isn't an empty one, or deleting it would let any change through.
+    if (!existsSync(lockPath)) {
+      throw new SpecError([{ file: 'wire.lock.json', path: '', message: 'isn\'t there, so put ' +
+        'back the committed one rather than starting a new lock' }])
+    }
+    baseLock = readLock(readFileSync(lockPath, 'utf8'))
+  }
+  const plan = planLock(baseLock, specs)
   const result: RunResult = {
     specs: specs.specs.length,
     base,
-    breaches: checkLock(lock, specs),
+    plan: plan.entries,
+    breaches: plan.breaches,
     stale: [],
     written: [],
     removed: [],
@@ -83,9 +98,11 @@ export function run(
     throw new OutputError(`${docsPath}: isn't there, so put it back, as the generator writes ` +
       'its tables into it')
   }
-  const files = outputs(specs, options.noDocs === true ? undefined : readFileSync(docsFile, 'utf8'))
-  const text = lockText(nextLock(specs))
+  const docs = options.noDocs === true ? undefined : readFileSync(docsFile, 'utf8')
+  const files = outputs(specs, plan.lock, docs)
+  const text = lockText(plan.lock)
   checkOutput(lockFile, text)
+  readLock(text, lockFile)
   files.set(lockFile, text)
 
   for (const [path, content] of files) {
@@ -103,17 +120,35 @@ export function run(
   result.stale.sort()
   if (check) return result
 
-  for (const path of result.stale) {
-    const full = join(repo, path)
+  const writes = result.stale.flatMap(path => {
     const content = files.get(path)
-    if (content === undefined) {
-      rmSync(full)
-      result.removed.push(path)
-    } else {
-      mkdirSync(dirname(full), { recursive: true })
-      writeFileSync(full, content)
-      result.written.push(path)
-    }
+    return content === undefined ? [] : [[path, content] as const]
+  })
+  writeAll(repo, writes)
+  result.written.push(...writes.map(([path]) => path))
+  for (const path of result.stale.filter(each => !files.has(each))) {
+    rmSync(join(repo, path))
+    result.removed.push(path)
   }
   return result
+}
+
+// Writes each file to a temporary file beside it, then renames them all into place, so a run
+// that fails partway leaves each file whole, either as it was or as it should be, and takes its
+// temporary files away with it.
+function writeAll(repo: string, files: readonly (readonly [string, string])[]): void {
+  const temps: [string, string][] = []
+  try {
+    for (const [path, content] of files) {
+      const full = join(repo, path)
+      mkdirSync(dirname(full), { recursive: true })
+      const temp = join(dirname(full), `.${basename(full)}.${process.pid}.tmp`)
+      temps.push([temp, full])
+      writeFileSync(temp, content)
+    }
+  } catch (error) {
+    for (const [temp] of temps) rmSync(temp, { force: true })
+    throw error
+  }
+  for (const [temp, full] of temps) renameSync(temp, full)
 }

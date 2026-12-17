@@ -1,6 +1,5 @@
 {
   "capability": "discuss",
-  "version": 1,
   "doc": ["Asks the user to start a session about something a module found. Heimdall's panel",
           "shows the request every time, and only the user's Start session starts one, with",
           "their own prompt and folder, so a module can never start a session itself."],

@@ -8,6 +8,7 @@ import { docsPath, filledDocs } from './emit-docs.ts'
 import { swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.ts'
 import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
+import type { Lock } from './lock.ts'
 import { models } from './model.ts'
 import type { Specs } from './spec.ts'
 
@@ -33,9 +34,10 @@ export const generatedFolders: readonly GeneratedFolder[] = [
 
 export class OutputError extends Error {}
 
-// docs is the text of docs/behaviour/modules.md as it is now, whose tables are filled in from the
-// specs, and a repo without the file, such as a test's own, gets no docs.
-export function outputs(specs: Specs, docs?: string): Map<string, string> {
+// lock is the one the generator writes for the specs, which says when each thing came. docs is
+// the text of docs/behaviour/modules.md as it is now, whose tables are filled in from the specs,
+// and a repo without the file, such as a test's own, gets no docs.
+export function outputs(specs: Specs, lock: Lock, docs?: string): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
   const [model, tests, client, testing] = generatedFolders.map(each => each.folder)
@@ -51,7 +53,7 @@ export function outputs(specs: Specs, docs?: string): Map<string, string> {
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   for (const [path, text] of files) checkOutput(path, text)
   if (docs !== undefined) {
-    const filled = filledDocs(docs, specs)
+    const filled = filledDocs(docs, specs, lock)
     if ('problem' in filled) {
       const at = filled.line === undefined ? '' : `:${filled.line}`
       throw new OutputError(`${docsPath}${at}: ${filled.problem}`)

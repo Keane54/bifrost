@@ -15,10 +15,10 @@ there covers how Heimdall's side fits around the generated code.
 
 | Path | What it holds |
 | --- | --- |
-| `core.json` | What the router owns: its version in the lock, the capabilities in order, which orders the calls and the permissions an approval lists, the order of the refusal codes, the core's own codes and messages, the host's four codes, and the cap on every call |
+| `core.json` | What the router owns: the capabilities in order, which orders the calls and the permissions an approval lists, the order of the refusal codes, the core's own codes and messages, the host's four codes, and the cap on every call |
 | `capabilities/<name>.json` | One capability's spec. `core.json` has to list it, and a spec it doesn't list is refused |
-| `wire.lock.json` | The core's and each capability's version and a fingerprint of everything a module could notice about it |
-| `generate.ts` and `src/` | The generator: the checker, the two emitters and the lock |
+| `wire.lock.json` | The core's and each capability's revision, a fingerprint of everything a module could notice about it, the surface a change is compared on and the revision that brought each item |
+| `generate.ts` and `src/` | The generator: the checker, the emitters, the lock and the plan that works out each revision |
 | `test/` | The checker's, the emitters' and the lock's tests, over the fixture specs in `test/fixtures` and the copies of what they generate in `test/golden` |
 
 ## The two commands
@@ -31,22 +31,29 @@ node modules/protocol/generate.ts           # check the specs, then write what's
 node modules/protocol/generate.ts --check   # check, and write nothing
 ```
 
-The plain run checks `core.json` and every spec, checks them against the lock, then writes each
-generated file that isn't what the specs make, updates the lock and removes any file in a generated
-folder that nothing makes any more. `--check` writes nothing and fails with each file that's stale,
-which is the `capabilities` step of `scripts/check.sh`, so CI fails when someone edits a spec and
-forgets to generate.
+Both check `core.json` and every spec, work out each revision against the lock at a base commit
+(see "Revisions and the lock") and print what the change does: for the core and each capability,
+its old and new revision and each item it adds with the revision it comes in, or what it takes
+away that's refused. Then the plain run makes every output, checks them as a set, and writes each
+generated file that isn't what the specs make, the lock among them, through a temporary file
+that's renamed into place once they're all written, and removes any file in a generated folder
+that nothing makes any more. `--check` writes nothing and fails with each file that's stale, which
+is the `capabilities` step of `scripts/check.sh`, so CI fails when someone edits a spec and forgets
+to generate.
 
 A spec with a problem fails both, with one line for each problem naming the file and the key path,
 such as `capabilities/slack.json: calls["slack.history"].args.limit: ...`, so one run shows them
-all. A change the lock refuses fails both too and writes nothing at all, even without `--check`, so
-a red check can't be turned green by running the generator.
+all. A change that takes something away from installed modules fails both too and writes nothing
+at all, even without `--check`, so a red check can't be turned green by running the generator.
 
-Both also take `--base <git ref>`, the commit whose `wire.lock.json` the specs are checked against
-(see "Versions and the lock"). CI hands it the PR's base commit, or the commit before the push.
-Without it a run uses `origin/main` where your branch left it, and each run starts by saying which
-lock it checked against, which is the checkout's own when there's no `origin/main` or the base is
-from before the lock. A base git can't find is an error, so fetch it first.
+Both also take `--base <git ref>`, the commit whose `wire.lock.json` is the base. CI hands it the
+PR's base commit, or the commit before the push, through `BIFROST_PROTOCOL_BASE`, and in CI the
+step fails without it rather than pick a base of its own. Without it a local run uses `origin/main`
+where your branch left it, and each run starts by saying which lock it took as the base, which is
+the checkout's own when there's no `origin/main` or the base is from before the lock. A base git
+can't find or can't read is an error, so fetch it first. A rerun of an old GitHub workflow keeps
+the commit and the base it first ran with, so once main moves on, a PR needs a new push, or Update
+branch, before it's checked against the new base.
 
 The package's own tests run with the rest of the workspace in `pnpm --dir modules test`.
 
@@ -61,7 +68,7 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
 | `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, and the keys sample-data.json takes |
-| `modules/protocol/wire.lock.json` | The core's and each spec's version, fingerprint and surface |
+| `modules/protocol/wire.lock.json` | The core's and each spec's revision, fingerprint, surface and the revision that brought each item |
 | `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows. The rest of the doc is its own and comes back exactly as it was |
 
 Each generated file starts with a line naming the spec and the command that made it, apart from
@@ -87,7 +94,6 @@ is the smallest that still has a bit of everything.
 | Key | What it holds |
 | --- | --- |
 | `capability` | The spec's name, the same as its file name |
-| `version` | A whole number from 1, which goes up by one with any change a module could notice (see "Versions and the lock") |
 | `doc` | What the capability is, as a list of lines, since the repo's 100 column rule applies to JSON and a JSON string can't wrap. Every call and type takes a `doc` the same way |
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
@@ -131,7 +137,7 @@ Values, in args, answers and fields, are one of these:
 | `{"nullable": T}` | T or `null` |
 | `{"oneOf": ["A", "B"]}` | One of several types, told apart by their keys |
 | `{"map": {"key": "channel/ts", "value": T}}` | An object keyed by a format, or by two joined with a slash |
-| `{"type": "<name>"}` | The bare name in an object, so it can take `default` or `since` |
+| `{"type": "<name>"}` | The bare name in an object, so an arg can give it a `default` |
 
 An arg can also say `optional`, a `default` it takes when it's left out, and `target`, the
 permission whose chosen targets it has to be one of. `null` is never the same as leaving an arg
@@ -143,9 +149,10 @@ taken: no `.`, `|`, `\d`, `*`, `+`, `?`, anchors or groups. A pattern also has t
 way, so an atom whose count can vary is never followed by one that takes the same character, which
 lets Swift match the bytes in one pass with no backtracking and still agree with JavaScript.
 
-`since` on a call, an arg, a field, a refusal or a limit says which version added it, from 2 up to
-the spec's version. `swift` on a type, a permission or a refusal names its Swift type or case where
-the spec's name would clash or doesn't camel-case to today's, such as `llm-jobs` as `jobs`.
+A spec has no version, and nothing in it says when something came: the lock holds both, and the
+checker refuses `version` or `since` anywhere in a spec or in `core.json` and says so. `swift` on a
+type, a permission or a refusal names its Swift type or case where the spec's name would clash or
+doesn't camel-case to today's, such as `llm-jobs` as `jobs`.
 
 Every name is unique across all the specs and `core.json`, and a reference only reaches into its
 own spec and `core.json`'s limits and refusals. The raw text of a spec is ASCII, with anything else
@@ -177,35 +184,44 @@ state. Both check that every call has an answer and a refusal, and the framework
 as many examples as the Swift lists, so the same call gives the same answer, or the same refusal in
 the same order of checks, in Bifrost and in an author's tests.
 
-## Versions and the lock
+## Revisions and the lock
 
-A module that's already installed has to keep working, so `wire.lock.json` holds the version of
-`core.json` and of each capability, a SHA-256 of everything about it a module could notice, and the
-surface a change is compared on. Docs, examples, `client`, `since` and `swift` names stay out of a
+A module that's already installed has to keep working, so `wire.lock.json` holds, for `core.json`
+and for each capability, its revision, a SHA-256 of everything about it a module could notice, the
+surface a change is compared on, and the revision that brought each item a module can notice: each
+call and each of its args, refusal code, enum value, type field, limit and permission, and the
+core's codes, limits and buckets. Docs, examples, `client` and `swift` names stay out of a
 capability's fingerprint. The core's covers its own refusal codes and their messages, the host's
 codes, its limits and its buckets, which hold the cap every module's calls run under, while the
 order of the specs and of the codes and the `caps` rows stay out of it, as the specs' own entries
 and the docs cover those.
 
-Some changes would break a module, and the generator refuses them at any version: a call, arg,
-answer field, type, format, enum value, permission or refusal code that goes; an arg that has to
-be there now; an arg that takes less than it did, such as a smaller range or text cap; a changed
+Nobody types a revision. The generator works each one out from the base's lock and the specs, so
+it's the same arithmetic every time: anything whose fingerprint is the base's keeps the base's
+revision, anything else goes up by exactly one from the base however many edits the branch makes,
+and a new capability starts at 1. Each item the base has keeps the revision the base gave it, and
+a new one comes in at the new revision, which is where the docs' "since" notes come from too. So
+running the generator again changes nothing, taking the whole change back gives the base's lock
+back byte for byte, and a branch that's behind is planned against where it left main.
+
+Some changes would break a module, and the generator refuses them whatever else changes: a call,
+arg, answer field, type, format, enum value, permission or refusal code that goes; an arg that has
+to be there now; an arg that takes less than it did, such as a smaller range or text cap; a changed
 pattern or default; or an answer of another shape, down to the value of a limit it names. In
 `core.json` that's a code of the core's or the host's that goes, or a limit or bucket that goes or
-allows less, such as a lower `callsPerSecond`. A change like that needs a new `framework` number in
-the manifest rather than a spec edit.
+allows less, such as a lower `callsPerSecond`. A spec that goes is refused too.
 
-Anything else that changes the fingerprint, such as a new call, an optional arg, a new field or
-refusal, a refusal's new message or a higher cap, needs the version to go up by exactly one, so a
-jump, or a bump with nothing changed, is refused too. A new spec starts at 1, and a spec that goes
-is refused. `core.json`'s `version` follows the same rule.
+The base is the lock at a base commit, the one `--base` names or `origin/main` where your branch
+left it, rather than the checkout's own, which a change could rewrite to match itself. The
+checkout's lock is just another output then, which the plain run writes and `--check` checks, so
+a history edited by hand there only makes it stale. A lock reads only when its history gives every
+item its surface has a revision from 1 to its entry's, and nothing else.
 
-The specs are checked against the lock at the base commit, the one `--base` names or `origin/main`
-where your branch left it, rather than against the checkout's own lock, which a change could
-rewrite to match itself. So however many changes a branch makes, a version that moves goes up by
-one from the base, and the checkout's lock only has to be what the specs make, which the plain run
-writes and `--check` checks. Only a base from before the lock has none, and then the checkout's
-lock is used, as it is when there's no `origin/main`.
+The lock was seeded on 16 December 2026 from the `version` and `since` the specs carried until
+then: the core and every capability at 1, apart from jobs at 2, whose revision 2 brought the
+`dailyCapInAll` and `dailyCapInAllRange` limits and the `bifrost-job-cap-reached` refusal. main had
+no lock before that, so only the commit that brings it in has a base without one, and that run,
+like one with no `origin/main`, takes the checkout's lock as its base.
 
 ## What a new call costs
 

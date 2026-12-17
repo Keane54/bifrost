@@ -91,6 +91,14 @@ const emDash = '\u2014'
 // call's forms.
 const beforeArgs = new Set(['module-off', 'unknown-call', 'not-allowed', 'bad-input'])
 
+// The keys a spec or core.json used to carry by hand, which the generated wire.lock.json holds
+// now, so a spec that still says one is told where it went.
+const lockHolds: Record<string, string> = {
+  version: 'wire.lock.json holds the revision, which the generator works out against the base',
+  since: 'wire.lock.json holds the revision that brought each item, which the generator works ' +
+    'out against the base',
+}
+
 // One file's checks, which add their problems to the shared list.
 class FileCheck {
   readonly file: string
@@ -124,7 +132,10 @@ class FileCheck {
       return undefined
     }
     for (const key of Object.keys(value)) {
-      if (!keys.includes(key)) this.fail([...path, key], `isn't a key ${what} takes`)
+      if (keys.includes(key)) continue
+      this.fail([...path, key], Object.hasOwn(lockHolds, key)
+        ? `isn't a key ${what} takes any more, as ${lockHolds[key]}`
+        : `isn't a key ${what} takes`)
     }
     for (const key of required) {
       if (!has(value, key)) this.fail(path, `${what} needs "${key}"`)
@@ -219,7 +230,6 @@ type Define = (check: FileCheck, space: string, what: string, name: string, path
 // refusals for a spec.
 interface Scope {
   check: FileCheck
-  version: number
   limits: Map<string, LimitInfo>
   refusals: Set<string>
   permissions: Map<string, Obj>
@@ -261,30 +271,28 @@ const formOptions: Record<FormKey, readonly string[]> = {
   map: [],
 }
 
-// Where a form sits decides what else its object can hold: an arg also takes how it's left out,
-// its target and since, a field takes since, and only an answer can be "null".
+// Where a form sits decides what else its object can hold: an arg also takes how it's left out
+// and its target, and only an answer can be "null".
 type Place = 'arg' | 'field' | 'answer' | 'inner'
 
 const placeOptions: Record<Place, readonly string[]> = {
-  arg: ['optional', 'default', 'target', 'since'],
-  field: ['since'],
+  arg: ['optional', 'default', 'target'],
+  field: [],
   answer: [],
   inner: [],
 }
 
-const coreNeeds = [
-  'version', 'capabilities', 'refusalOrder', 'refusals', 'hostRefusals', 'limits', 'buckets',
-]
+const coreNeeds = ['capabilities', 'refusalOrder', 'refusals', 'hostRefusals', 'limits', 'buckets']
 const coreKeys = [...coreNeeds, 'caps']
 const specKeys = [
-  'capability', 'version', 'doc', 'permissions', 'formats', 'enums', 'limits', 'buckets',
+  'capability', 'doc', 'permissions', 'formats', 'enums', 'limits', 'buckets',
   'refusals', 'types', 'calls', 'samples', 'examples', 'caps',
 ]
 const permissionKeys = ['tier', 'approved', 'title', 'target', 'swift']
 const targetKeys = ['kind', 'format', 'most', 'chosenBy', 'refusal']
 const callKeys = [
   'client', 'args', 'answer', 'doc', 'table', 'sample', 'bucket', 'permission', 'filterAnswer',
-  'fit', 'since',
+  'fit',
 ]
 const exampleKeys = ['name', 'call', 'args', 'sample', 'grants', 'answer', 'refused']
 
@@ -340,7 +348,6 @@ export function loadSpecs(root: string): Specs {
 function fillSpec(raw: Obj): Spec {
   return {
     capability: raw.capability,
-    version: raw.version,
     doc: raw.doc,
     permissions: raw.permissions ?? {},
     formats: raw.formats ?? {},
@@ -449,7 +456,6 @@ interface CoreParts {
 
 function checkCore(check: FileCheck, core: Obj, define: Define): CoreParts {
   check.object([], core, 'core.json', coreKeys, coreNeeds)
-  if (has(core, 'version')) check.integer(['version'], core.version, 1)
   const capabilities = codes(check, core, 'capabilities', 'spec')
   const hostRefusals = codes(check, core, 'hostRefusals', 'refusal', (code, path) => {
     define(check, 'refusal', 'refusal', code, path)
@@ -457,8 +463,7 @@ function checkCore(check: FileCheck, core: Obj, define: Define): CoreParts {
   if (has(core, 'refusalOrder') && !Array.isArray(core.refusalOrder)) {
     check.fail(['refusalOrder'], 'needs to be a list of refusal codes')
   }
-  // core.json's version is only the wire lock's, so nothing in it says since.
-  const scope = emptyScope(check, 0)
+  const scope = emptyScope(check)
   scope.limits = checkLimits(scope, core.limits, define)
   scope.refusals = checkRefusals(scope, core.refusals, define)
   checkBuckets(scope, core.buckets, define)
@@ -495,10 +500,9 @@ function codes(
   return list
 }
 
-function emptyScope(check: FileCheck, version: number): Scope {
+function emptyScope(check: FileCheck): Scope {
   return {
     check,
-    version,
     limits: new Map(),
     refusals: new Set(),
     permissions: new Map(),
@@ -510,9 +514,6 @@ function emptyScope(check: FileCheck, version: number): Scope {
     fields: new Map(),
   }
 }
-
-// The keys a definition takes, with since only where there's a version for it to name.
-const withSince = (scope: Scope, keys: string[]) => (scope.version > 0 ? [...keys, 'since'] : keys)
 
 function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, LimitInfo> {
   const { check } = scope
@@ -530,8 +531,7 @@ function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, 
       continue
     }
     const kind = kinds[0]
-    const options = withSince(scope, kind === 'seconds' ? ['client', 'doc'] :
-      ['client', 'unit', 'doc'])
+    const options = kind === 'seconds' ? ['client', 'doc'] : ['client', 'unit', 'doc']
     const limit = check.object(path, raw, `a ${kind} limit`, [kind, ...options])
     if (limit === undefined) continue
     check.boolean([...path, 'client'], limit.client)
@@ -539,7 +539,6 @@ function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, 
     if (has(limit, 'unit') && limit.unit !== 'bytes') {
       check.fail([...path, 'unit'], 'can only be "bytes"')
     }
-    since(scope, [...path, 'since'], limit.since)
     const range = limit.range
     if (kind !== 'range') {
       const number = check.integer([...path, kind], limit[kind], kind === 'seconds' ? 1 : 0)
@@ -565,13 +564,12 @@ function checkRefusals(scope: Scope, value: unknown, define: Define): Set<string
     const path = ['refusals', code]
     refusals.add(code)
     define(check, 'refusal', 'refusal', code, path)
-    const keys = withSince(scope, ['approved', 'message', 'swift', 'table'])
+    const keys = ['approved', 'message', 'swift', 'table']
     const refusal = check.object(path, raw, 'a refusal', keys, ['approved', 'message'])
     if (refusal === undefined) continue
     swiftCase(check, path, code, refusal, 'refusalCase', 'refusal\'s Swift case', define)
     check.date([...path, 'approved'], refusal.approved)
     check.string([...path, 'message'], refusal.message)
-    since(scope, [...path, 'since'], refusal.since)
     // The docs' refusal table shows the table text where there is one, and the message otherwise,
     // so a message the table shows is held to what a cell can hold.
     if (has(refusal, 'table')) {
@@ -619,14 +617,6 @@ function checkBuckets(scope: Scope, value: unknown, define: Define): void {
       limitNamed(scope, [...path, 'refillEvery'], bucket.refillEvery, 'seconds')
     }
   }
-}
-
-// since is the version that added something, so it runs from 2 to the spec's version.
-function since(scope: Scope, path: Path, value: unknown): void {
-  // core.json doesn't take the key at all, as its version is only the wire lock's.
-  if (value === undefined || scope.version === 0) return
-  if (scope.version < 2) scope.check.fail(path, 'only a spec past version 1 can say since')
-  else scope.check.integer(path, value, 2, scope.version)
 }
 
 function limitNamed(scope: Scope, path: Path, value: unknown, kind: LimitKind) {
@@ -739,12 +729,11 @@ function checkSpec(
   unknownCalls: UnknownCalls,
 ): void {
   const before = check.count()
-  check.object([], spec, 'a spec', specKeys, ['capability', 'version', 'doc'])
+  check.object([], spec, 'a spec', specKeys, ['capability', 'doc'])
   if (has(spec, 'capability') && spec.capability !== name) {
     check.fail(['capability'], `needs to be "${name}", the spec's file name`)
   }
-  const version = has(spec, 'version') ? check.integer(['version'], spec.version, 1) : undefined
-  const scope = emptyScope(check, version ?? 1)
+  const scope = emptyScope(check)
   if (has(spec, 'doc')) check.doc(['doc'], spec.doc)
   scope.limits = new Map([...core.limits, ...checkLimits(scope, spec.limits, define)])
   scope.refusals = new Set([...core.refusals, ...checkRefusals(scope, spec.refusals, define)])
@@ -1080,7 +1069,6 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
     }
   }
   if (has(call, 'fit')) check.name([...path, 'fit'], call.fit, names.lower, 'fit function')
-  since(scope, [...path, 'since'], call.since)
 
   if (!has(call, 'sample')) return undefined
   const at = [...path, 'sample']
@@ -1153,7 +1141,6 @@ function checkForm(scope: Scope, path: Path, value: unknown, place: Place): Reso
   const keys = [form, ...formOptions[form], ...placeOptions[place]]
   check.object(path, value, `${form === 'int' ? 'an' : 'a'} ${form} form`, keys)
   const resolved = formOf(scope, path, form, value)
-  if (place === 'arg' || place === 'field') since(scope, [...path, 'since'], value.since)
   if (place === 'arg') argOptions(scope, path, value, resolved)
   return resolved
 }

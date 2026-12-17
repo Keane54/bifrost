@@ -1,6 +1,5 @@
 {
   "capability": "board",
-  "version": 1,
   "doc": ["A board of cards a module reads, which sample mode answers straight from the file. It's",
           "a test spec for a capability whose every sample is the file's value as it is."],
   "permissions": {

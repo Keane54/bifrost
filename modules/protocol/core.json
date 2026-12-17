@@ -1,5 +1,4 @@
 {
-  "version": 1,
   "capabilities": ["storage", "notify", "bifrost-data", "jobs", "discuss", "slack", "links"],
   "refusalOrder": [
     "module-off",

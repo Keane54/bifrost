@@ -1,8 +1,8 @@
 {
   "generatedBy": "node modules/protocol/generate.ts",
-  "lockVersion": 1,
+  "lockVersion": 2,
   "core": {
-    "version": 1,
+    "revision": 1,
     "sha256": "960d1039f8581b7e367a7032263cc3855255985b4b3c37acba0d6256626d5725",
     "surface": {
       "refusals": [
@@ -35,11 +35,36 @@
           "perSecond": "callsPerSecond"
         }
       }
+    },
+    "introduced": {
+      "refusals": {
+        "module-off": 1,
+        "not-allowed": 1,
+        "unknown-call": 1,
+        "bad-input": 1,
+        "too-fast": 1,
+        "call-failed": 1,
+        "not-available-yet": 1,
+        "no-sample-data": 1
+      },
+      "hostRefusals": {
+        "too-many-calls": 1,
+        "call-too-large": 1,
+        "bad-call": 1,
+        "bad-answer": 1
+      },
+      "limits": {
+        "callBurst": 1,
+        "callsPerSecond": 1
+      },
+      "buckets": {
+        "calls": 1
+      }
     }
   },
   "capabilities": {
     "storage": {
-      "version": 1,
+      "revision": 1,
       "sha256": "4ab83fcf235a58d4dfb056da50511acc08e0d21afd4b9e8eb990491f95eac126",
       "surface": {
         "calls": {
@@ -87,10 +112,40 @@
             64
           ]
         }
+      },
+      "introduced": {
+        "calls": {
+          "storage.get": 1,
+          "storage.set": 1
+        },
+        "args": {
+          "storage.get": {
+            "key": 1
+          },
+          "storage.set": {
+            "key": 1,
+            "value": 1
+          }
+        },
+        "refusals": {
+          "storage-full": 1
+        },
+        "enums": {},
+        "fields": {},
+        "limits": {
+          "storageBytes": 1,
+          "storageKey": 1,
+          "storageWriteEvery": 1,
+          "storageWriteStep": 1,
+          "storageWriteMost": 1,
+          "setBurst": 1,
+          "setsPerSecond": 1
+        },
+        "permissions": {}
       }
     },
     "notify": {
-      "version": 1,
+      "revision": 1,
       "sha256": "38308cf4e47035302e19f78c08b7e67c36feda59be2f6d517226055e11fa5e31",
       "surface": {
         "calls": {
@@ -129,10 +184,33 @@
           "notifyTitle": 80,
           "notifyBody": 300
         }
+      },
+      "introduced": {
+        "calls": {
+          "notify": 1
+        },
+        "args": {
+          "notify": {
+            "title": 1,
+            "body": 1
+          }
+        },
+        "refusals": {},
+        "enums": {},
+        "fields": {},
+        "limits": {
+          "notifyTitle": 1,
+          "notifyBody": 1,
+          "notifyBurst": 1,
+          "notifyRefill": 1
+        },
+        "permissions": {
+          "notify": 1
+        }
       }
     },
     "bifrost-data": {
-      "version": 1,
+      "revision": 1,
       "sha256": "2baf35c70383e8a0c26e6ead460efcc12255ec3c24012fecb2f29dd6396659cf",
       "surface": {
         "calls": {
@@ -266,10 +344,78 @@
           "read-service-status"
         ],
         "limits": {}
+      },
+      "introduced": {
+        "calls": {
+          "sessions.list": 1,
+          "usage.get": 1,
+          "serviceStatus.get": 1
+        },
+        "args": {},
+        "refusals": {},
+        "enums": {
+          "SessionState": {
+            "working": 1,
+            "needs-you": 1,
+            "error": 1,
+            "idle": 1,
+            "parked": 1
+          },
+          "ServiceLevel": {
+            "none": 1,
+            "minor": 1,
+            "major": 1,
+            "critical": 1,
+            "maintenance": 1,
+            "unknown": 1
+          },
+          "UsageSource": {
+            "account": 1,
+            "session": 1
+          }
+        },
+        "fields": {
+          "Session": {
+            "name": 1,
+            "state": 1,
+            "folder": 1,
+            "branch": 1
+          },
+          "UsageWindow": {
+            "usedPercent": 1,
+            "resetsAt": 1
+          },
+          "Usage": {
+            "source": 1,
+            "updatedAt": 1,
+            "fiveHour": 1,
+            "sevenDay": 1
+          },
+          "Incident": {
+            "name": 1,
+            "impact": 1,
+            "status": 1,
+            "startedAt": 1
+          },
+          "ServiceStatus": {
+            "id": 1,
+            "name": 1,
+            "level": 1,
+            "since": 1,
+            "checkedAt": 1,
+            "incidents": 1
+          }
+        },
+        "limits": {},
+        "permissions": {
+          "read-sessions": 1,
+          "read-usage": 1,
+          "read-service-status": 1
+        }
       }
     },
     "jobs": {
-      "version": 2,
+      "revision": 2,
       "sha256": "6c42e8c7003808720440bab4a62a7e9058a58adb2b30ec4d5b0b416cfc1455dd",
       "surface": {
         "calls": {
@@ -333,10 +479,56 @@
           "jobPrompt": 8000,
           "jobInput": 24000
         }
+      },
+      "introduced": {
+        "calls": {
+          "llm.job": 1
+        },
+        "args": {
+          "llm.job": {
+            "prompt": 1,
+            "input": 1,
+            "json": 1
+          }
+        },
+        "refusals": {
+          "job-cap-reached": 1,
+          "bifrost-job-cap-reached": 2,
+          "job-cancelled": 1,
+          "job-timed-out": 1,
+          "job-failed": 1,
+          "job-not-json": 1
+        },
+        "enums": {},
+        "fields": {
+          "JobText": {
+            "text": 1
+          },
+          "JobJSON": {
+            "json": 1
+          }
+        },
+        "limits": {
+          "jobPrompt": 1,
+          "jobInput": 1,
+          "dailyCap": 1,
+          "dailyCapRange": 1,
+          "dailyCapInAll": 2,
+          "dailyCapInAllRange": 2,
+          "jobsPerModule": 1,
+          "jobsInAll": 1,
+          "jobWait": 1,
+          "jobRun": 1,
+          "jobOutputBytes": 1
+        },
+        "permissions": {
+          "llm-jobs": 1,
+          "llm-jobs-auto": 1
+        }
       }
     },
     "discuss": {
-      "version": 1,
+      "revision": 1,
       "sha256": "9eb97ae2652e2af48b3c8a3341dc0f08c6e67e96d76b9a6e4604db897948dd5b",
       "surface": {
         "calls": {
@@ -395,10 +587,44 @@
           "discussLabel": 40,
           "discussText": 4000
         }
+      },
+      "introduced": {
+        "calls": {
+          "discuss.request": 1
+        },
+        "args": {
+          "discuss.request": {
+            "title": 1,
+            "cards": 1
+          }
+        },
+        "refusals": {
+          "discuss-open": 1,
+          "discuss-too-soon": 1
+        },
+        "enums": {},
+        "fields": {
+          "DiscussCard": {
+            "label": 1,
+            "text": 1
+          }
+        },
+        "limits": {
+          "discussTitle": 1,
+          "discussCards": 1,
+          "discussLabel": 1,
+          "discussText": 1,
+          "discussCooldown": 1,
+          "discussCooldownMost": 1,
+          "discussSessions": 1
+        },
+        "permissions": {
+          "discuss": 1
+        }
       }
     },
     "slack": {
-      "version": 1,
+      "revision": 1,
       "sha256": "a32b066c2ad5b02052f831d5cda8399e5500ee1b827729e874a6376ba010e3b5",
       "surface": {
         "calls": {
@@ -553,10 +779,66 @@
           ],
           "slackHistoryDefault": 30
         }
+      },
+      "introduced": {
+        "calls": {
+          "slack.channels": 1,
+          "slack.history": 1,
+          "slack.thread": 1,
+          "slack.user": 1
+        },
+        "args": {
+          "slack.history": {
+            "channel": 1,
+            "limit": 1
+          },
+          "slack.thread": {
+            "channel": 1,
+            "ts": 1
+          },
+          "slack.user": {
+            "id": 1
+          }
+        },
+        "refusals": {
+          "slack-not-connected": 1,
+          "channel-not-chosen": 1
+        },
+        "enums": {},
+        "fields": {
+          "SlackChannel": {
+            "id": 1,
+            "name": 1
+          },
+          "SlackMessage": {
+            "ts": 1,
+            "user": 1,
+            "text": 1,
+            "threadTs": 1,
+            "replies": 1,
+            "edited": 1
+          },
+          "SlackPage": {
+            "messages": 1,
+            "fetchedAt": 1,
+            "pending": 1
+          },
+          "SlackUser": {
+            "id": 1,
+            "name": 1
+          }
+        },
+        "limits": {
+          "slackHistory": 1,
+          "slackHistoryDefault": 1
+        },
+        "permissions": {
+          "slack-read": 1
+        }
       }
     },
     "links": {
-      "version": 1,
+      "revision": 1,
       "sha256": "26775d10b9b55c01a397aae3512c0de467ea30659ff53ba71b694c3096e3fabd",
       "surface": {
         "calls": {},
@@ -568,6 +850,17 @@
           "open-links"
         ],
         "limits": {}
+      },
+      "introduced": {
+        "calls": {},
+        "args": {},
+        "refusals": {},
+        "enums": {},
+        "fields": {},
+        "limits": {},
+        "permissions": {
+          "open-links": 1
+        }
       }
     }
   }

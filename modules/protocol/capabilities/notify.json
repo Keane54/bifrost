@@ -1,6 +1,5 @@
 {
   "capability": "notify",
-  "version": 1,
   "doc": ["Shows a notification from a module, with the module's name in front of its title,",
           "while Settings has Notifications on."],
   "permissions": {

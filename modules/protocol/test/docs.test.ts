@@ -1,7 +1,8 @@
 // Tests the docs tables the generator writes into docs/behaviour/modules.md: that the real specs
-// give the tables the doc had by hand, that something added after a spec's first version says
-// so, that the doc's own text outside the markers comes back as it was, and that the docs keys
-// never move the wire lock. Node runs this file as it is: node --test 'test/*.test.ts'
+// give the tables the doc had by hand, that something that came after its capability's first
+// revision says so, as the lock's history has it, that the doc's own text outside the markers
+// comes back as it was, and that the docs keys never move the wire lock. Node runs this file as
+// it is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
 import {
   cpSync,
@@ -19,8 +20,10 @@ import { after, test } from 'node:test'
 import { loadSpecs } from '../src/check.ts'
 import { closeMarker, docsPath, docsTables, limitText, openMarker } from '../src/emit-docs.ts'
 import type { TableName } from '../src/emit-docs.ts'
-import { checkLock, lockText, nextLock } from '../src/lock.ts'
+import { lockText, readLock } from '../src/lock.ts'
+import type { Lock } from '../src/lock.ts'
 import { OutputError, outputs } from '../src/outputs.ts'
+import { planLock } from '../src/plan.ts'
 import { run } from '../src/run.ts'
 import type { Spec } from '../src/spec.ts'
 
@@ -30,6 +33,11 @@ const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-docs-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
 const names: TableName[] = ['calls', 'refusals', 'call-caps']
+
+const lockIn = (folder: string): Lock =>
+  readLock(readFileSync(join(folder, 'wire.lock.json'), 'utf8'))
+// The fixture's lock, which has notes at 2.
+const goodLock = lockIn(good)
 
 // The tables as modules.md had them by hand before the generator wrote them.
 const todaysCalls = [
@@ -108,7 +116,7 @@ function row(rows: string[], first: string): string {
 }
 
 test('theTablesMatchTodaysText', () => {
-  const tables = docsTables(loadSpecs(protocol))
+  const tables = docsTables(loadSpecs(protocol), lockIn(protocol))
   assert.deepEqual(tables.calls, todaysCalls)
 
   // The rows follow refusalOrder, as CallRefusal does, so not-available-yet comes before
@@ -139,11 +147,11 @@ test('theTablesMatchTodaysText', () => {
   ])
 })
 
-test('aRowAddedAfterVersion1SaysSince', () => {
-  // notes is at version 2 in the fixture, and its note-locked code, its list call and a cap whose
-  // limits all came with version 2 say so, while nothing from version 1 does. The list call's
-  // limit came with the call, so its Args cell doesn't say it again.
-  const tables = docsTables(loadSpecs(good))
+test('aRowAddedAfterRevision1SaysSince', () => {
+  // notes is at revision 2 in the fixture's lock, and its note-locked code, its list call and a
+  // cap whose limits all came with revision 2 say so, while nothing from revision 1 does. The
+  // list call's limit came with the call, so its Args cell doesn't say it again.
+  const tables = docsTables(loadSpecs(good), goodLock)
   assert.equal(row(tables.refusals, '`note-locked`'),
     '| `note-locked` | This note is locked, so it can\'t change. (since notes 2) |')
   assert.equal(row(tables.calls, '`notes.list`'),
@@ -155,31 +163,30 @@ test('aRowAddedAfterVersion1SaysSince', () => {
     if (!added.some(start => line.startsWith(start))) assert.doesNotMatch(line, /\(since /)
   }
 
-  // An arg added after its call says so in the Args cell, and a cap that also names a limit from
-  // version 1 doesn't, as it was there before.
+  // An arg added to an old call comes with the next revision, which the Args cell says, and a cap
+  // that also names a limit from revision 1 doesn't say when, as it was there before.
   const specs = loadSpecs(good)
   const notes = specs.specs.find(spec => spec.capability === 'notes') as Spec
-  notes.calls['notes.write'].args.pinned = { type: 'bool', default: false, since: 2 }
+  notes.calls['notes.write'].args.pinned = { type: 'bool', default: false }
   notes.caps = [['A notes list', '{noteList} notes, and {noteRows} rows in all']]
-  const changed = docsTables(specs)
+  const changed = docsTables(specs, planLock(goodLock, specs).lock)
   assert.equal(row(changed.calls, '`notes.write`'),
     '| `notes.write` | `notes-read` | `title`, optional `body`, optional `cards`, optional ' +
-    '`parent`, optional `topic`, optional `pinned` (since notes 2) | `null` |')
+    '`parent`, optional `topic`, optional `pinned` (since notes 3) | `null` |')
   assert.equal(row(changed['call-caps'], 'A notes list'),
     '| A notes list | 1 to 50 notes, and 200 rows in all |')
 
   // A value that ends in brackets takes the since inside them rather than a second pair.
   notes.caps = [['A notes list', '{noteListDefault} notes unless asked ({noteList})']]
-  assert.equal(row(docsTables(specs)['call-caps'], 'A notes list'),
+  assert.equal(row(docsTables(specs, goodLock)['call-caps'], 'A notes list'),
     '| A notes list | 30 notes unless asked (1 to 50, since notes 2) |')
 })
 
-// A repo folder of its own with the good fixture as its protocol package and the lock it makes.
+// A repo folder of its own with the good fixture, and its lock, as its protocol package.
 function repo(): { root: string; protocol: string } {
   const root = mkdtempSync(join(scratch, 'repo-'))
   const protocol = join(root, 'modules', 'protocol')
   cpSync(good, protocol, { recursive: true })
-  writeFileSync(join(protocol, 'wire.lock.json'), lockText(nextLock(loadSpecs(good))))
   return { root, protocol }
 }
 
@@ -207,7 +214,7 @@ test('textOutsideTheMarkersIsLeftAlone', () => {
   assert.equal(readFileSync(path, 'utf8'), before)
 
   assert.ok(run(protocol, root, false).written.includes(docsPath))
-  const tables = docsTables(loadSpecs(good))
+  const tables = docsTables(loadSpecs(good), goodLock)
   assert.equal(readFileSync(path, 'utf8'), doc(name => `\n${tables[name].join('\n')}\n`))
   assert.deepEqual(run(protocol, root, true).stale, [])
 })
@@ -224,9 +231,12 @@ test('docsKeysDontTouchTheLock', () => {
     for (const refusal of Object.values(spec.refusals)) refusal.table = ['Another', 'text.']
     spec.caps = [[`A ${spec.capability} cap`, '{callBurst} of them']]
   }
-  for (const name of names) assert.notDeepEqual(docsTables(changed)[name], docsTables(specs)[name])
-  assert.deepEqual(checkLock(nextLock(specs), changed), [])
-  assert.equal(lockText(nextLock(changed)), lockText(nextLock(specs)))
+  for (const name of names) {
+    assert.notDeepEqual(docsTables(changed, goodLock)[name], docsTables(specs, goodLock)[name])
+  }
+  const plan = planLock(goodLock, changed)
+  assert.deepEqual(plan.breaches, [])
+  assert.equal(lockText(plan.lock), lockText(goodLock))
 })
 
 // Each marker on a line of its own, with nothing between them yet.
@@ -234,7 +244,7 @@ const markers = names.map(name => `${openMarker(name)}\n${closeMarker(name)}`).j
 
 test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
   const specs = loadSpecs(good)
-  assert.ok(outputs(specs, markers).has(docsPath))
+  assert.ok(outputs(specs, goodLock, markers).has(docsPath))
   const broken: [TableName, string][] = [
     ['refusals', markers.replace(`${openMarker('refusals')}\n`, '')],
     ['calls', `${markers}\n${openMarker('calls')}\n`],
@@ -245,7 +255,7 @@ test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
   for (const [name, doc] of broken) {
     const message = `${docsPath}: needs one line "${openMarker(name)}" and one ` +
       `"${closeMarker(name)}" after it, for the table the generator writes there`
-    assert.throws(() => outputs(specs, doc), (error: unknown) =>
+    assert.throws(() => outputs(specs, goodLock, doc), (error: unknown) =>
       error instanceof OutputError && error.message === message)
   }
 
@@ -268,7 +278,7 @@ test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
   for (const [name, line, stray, doc] of overlapping) {
     const message = `${docsPath}:${line}: "${stray}" is between the ${name} table's markers, ` +
       'so filling that table would take it out: give each table its own pair, outside the others'
-    assert.throws(() => outputs(specs, doc), (error: unknown) =>
+    assert.throws(() => outputs(specs, goodLock, doc), (error: unknown) =>
       error instanceof OutputError && error.message === message)
   }
 })
@@ -281,7 +291,7 @@ test('aCharacterOutsideASCIIInATableIsAnError', () => {
   const line = markers.split('\n').indexOf(openMarker('refusals')) + 1
   assert.equal(line, 4)
   specs.core.refusals['module-off'].message = 'This module has been turned off\u2026'
-  assert.throws(() => outputs(specs, markers), (error: unknown) =>
+  assert.throws(() => outputs(specs, goodLock, markers), (error: unknown) =>
     error instanceof OutputError && error.message === `${docsPath}:${line}: the refusals table ` +
       'after this marker would get a row holding a character outside ASCII, which the spec\'s ' +
       'text needs to say in plain ASCII: | `module-off` | This module has been turned off\\u2026 |')

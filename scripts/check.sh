@@ -321,11 +321,16 @@ package_release() {
 }
 
 # The generator's check, against wire.lock.json as the commit in BIFROST_PROTOCOL_BASE has it
-# when that's set, as CI sets it to the PR's base or the commit before the push. Without it the
-# generator compares with origin/main where this branch left it.
+# when that's set, as CI sets it to the PR's base or the commit before the push. Without it a
+# local run compares with origin/main where this branch left it, but CI fails, as a base the
+# check picked for itself there could be the change's own lock.
 capabilities_check() {
     if [ -n "${BIFROST_PROTOCOL_BASE:-}" ]; then
         node modules/protocol/generate.ts --check --base "$BIFROST_PROTOCOL_BASE"
+    elif [ "${CI:-}" = true ]; then
+        echo "error: CI didn't set BIFROST_PROTOCOL_BASE, the commit whose wire.lock.json the" \
+            "specs are checked against" >&2
+        return 1
     else
         node modules/protocol/generate.ts --check
     fi

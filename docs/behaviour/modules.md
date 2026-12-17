@@ -862,14 +862,17 @@ Heimdall and an author's tests read a call's args by the same rules, though Bifr
 spec while it runs and Swift's check is still the only one that counts.
 `modules/protocol/README.md` covers the format, the commands and what a new call takes.
 
-The specs also make sure a module that's already installed keeps working. Each one has a version,
-as does `core.json`, and `modules/protocol/wire.lock.json` keeps a fingerprint of everything about
-each of them a module could notice, down to the core's refusal codes and the cap on every call. The
-generator refuses a change that would break a module, such as a call, an arg or a code that goes or
-a cap that gets smaller, at any version, and any other change a module could notice needs the
-version to go up by one. It checks against the lock as the base commit has it, so a change can't
-rewrite the lock to suit itself. `scripts/check.sh` runs it with `--check`, which also fails when a
-generated file is stale, and CI hands it the PR's base commit, or the commit before the push. Every
+The specs also make sure a module that's already installed keeps working.
+`modules/protocol/wire.lock.json` keeps, for `core.json` and each capability, a revision, a
+fingerprint of everything about it a module could notice, down to the core's refusal codes and the
+cap on every call, and the revision that brought each call, arg, code and the like, which is where
+this doc's "since" notes come from. Nobody types a revision: the generator works each one out
+against the lock as the base commit has it, so anything a module could notice that changed goes
+up by one from the base however many edits made it, and a change can't rewrite the lock to suit
+itself. It refuses a change that would break a module, such as a call, an arg or a code that goes
+or a cap that gets smaller, whatever else changes. `scripts/check.sh` runs it with `--check`, which
+also fails when a generated file is stale, and CI hands it the PR's base commit, or the commit
+before the push. Every
 example in a spec runs through Heimdall's router as a sample run (`CapabilityExamplesTests`) and
 through the framework's harness (`capability-examples.test.ts`), so both give the same answer, or
 the same refusal, for the same call.

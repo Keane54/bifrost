@@ -3,7 +3,8 @@
 // Everything outside the markers is the doc's own and comes back exactly as it was, so its text
 // can change by hand while the tables only change with the specs. What only the docs need comes
 // from the specs' table and caps keys, which the wire lock doesn't read, so rewording one of those
-// never needs a new version.
+// never needs a new revision, and when something came is the lock's, which the generator keeps.
+import type { Introduced, Lock } from './lock.ts'
 import { capabilityModel, isOptional } from './model.ts'
 import type { CallModel, CapabilityModel } from './model.ts'
 import type { CapRow, DocText, Limit, Refusal, Spec, Specs } from './spec.ts'
@@ -21,20 +22,24 @@ export type DocsTables = Record<TableName, string[]>
 export const openMarker = (name: TableName) => `<!-- generated:${name} -->`
 export const closeMarker = (name: TableName) => `<!-- /generated:${name} -->`
 
-export function docsTables(specs: Specs): DocsTables {
+// lock is the one the generator writes for the specs, whose history says when each thing came.
+export function docsTables(specs: Specs, lock: Lock): DocsTables {
   const models = specs.specs.map(spec => capabilityModel(spec, specs.core))
+  const history = (spec: Spec) => lock.capabilities[spec.capability].introduced
   return {
     calls: [
       '| Call | Needs | Args (only these keys) | Answer |',
       '| --- | --- | --- | --- |',
-      ...models.flatMap(model => model.calls.map(call => callRow(model, call))),
+      ...models.flatMap(model => model.calls.map(call =>
+        callRow(model, call, history(model.spec)))),
     ],
-    refusals: ['| Code | Message |', '| --- | --- |', ...refusalRows(specs)],
+    refusals: ['| Code | Message |', '| --- | --- |', ...refusalRows(specs, lock)],
     'call-caps': [
       '| Cap | Value |',
       '| --- | --- |',
       ...capRows(specs.core.caps ?? [], new Map(Object.entries(specs.core.limits))),
-      ...models.flatMap(model => capRows(model.spec.caps ?? [], model.limits, model.spec)),
+      ...models.flatMap(model => capRows(model.spec.caps ?? [], model.limits, model.spec,
+        history(model.spec))),
     ],
   }
 }
@@ -50,8 +55,9 @@ export function docsTables(specs: Specs): DocsTables {
 export function filledDocs(
   text: string,
   specs: Specs,
+  lock: Lock,
 ): { text: string } | { problem: string; line?: number } {
-  const tables = docsTables(specs)
+  const tables = docsTables(specs, lock)
   const onDisk = text.split('\n')
   const markerLines = new Set(names.flatMap(name => [openMarker(name), closeMarker(name)]))
   for (const name of names) {
@@ -95,19 +101,21 @@ const escaped = (line: string) => line.replace(/[^\x00-\x7f]/g, char =>
 
 const joined = (text: DocText) => (typeof text === 'string' ? text : text.join(' '))
 
-// What a cell ends with for something added after the spec's first version.
-const since = (spec: Spec | undefined, version: number | undefined) =>
-  (spec === undefined || version === undefined ? '' : ` (since ${spec.capability} ${version})`)
+// What a cell ends with for something that came after its capability's first revision.
+const since = (spec: Spec | undefined, revision: number | undefined) =>
+  (spec === undefined || revision === undefined || revision < 2 ? ''
+    : ` (since ${spec.capability} ${revision})`)
 
 // A call's row: its name, the permission it needs, its args unless the spec gives the cell, and
-// the spec's Answer cell, which says when the call came if it came after version 1.
-function callRow(model: CapabilityModel, call: CallModel): string {
+// the spec's Answer cell, which says when the call came if it came after revision 1.
+function callRow(model: CapabilityModel, call: CallModel, history: Introduced): string {
   const raw = model.spec.calls[call.wire]
+  const came = history.calls[call.wire]
   const args = raw.table.args === undefined
-    ? argsCell(model.spec, call, raw.since ?? 1)
+    ? argsCell(model.spec, call, came, history)
     : joined(raw.table.args)
   return row(`\`${call.wire}\``, needsCell(model, call), args,
-    `${joined(raw.table.answer)}${since(model.spec, raw.since)}`)
+    `${joined(raw.table.answer)}${since(model.spec, came)}`)
 }
 
 // The permission in backticks, or nothing, and for a call that reads one of the user's chosen
@@ -122,19 +130,18 @@ function needsCell(model: CapabilityModel, call: CallModel): string {
 
 // Each arg in the order the wire has them, saying which can be left out, and when an arg came if
 // that was after its call did.
-function argsCell(spec: Spec, call: CallModel, added: number): string {
+function argsCell(spec: Spec, call: CallModel, added: number, history: Introduced): string {
   if (call.args.length === 0) return 'none'
   return call.args.map(arg => {
-    const raw = spec.calls[call.wire].args[arg.name]
-    const argSince = typeof raw === 'string' ? undefined : raw.since
-    const later = argSince !== undefined && argSince > added ? since(spec, argSince) : ''
+    const came = history.args[call.wire]?.[arg.name] ?? added
+    const later = came > added ? since(spec, came) : ''
     return `${isOptional(arg) ? 'optional ' : ''}\`${arg.name}\`${later}`
   }).join(', ')
 }
 
 // A row for each code in refusalOrder, then any it leaves out in the order core.json and the specs
 // define them. A refusal's table text stands in for its message where it has one.
-function refusalRows(specs: Specs): string[] {
+function refusalRows(specs: Specs, lock: Lock): string[] {
   const defined = new Map<string, { refusal: Refusal; spec?: Spec }>(
     Object.entries(specs.core.refusals).map(([code, refusal]) => [code, { refusal }]),
   )
@@ -148,23 +155,28 @@ function refusalRows(specs: Specs): string[] {
   return [...order, ...rest].map(code => {
     const { refusal, spec } = defined.get(code) as { refusal: Refusal; spec?: Spec }
     const text = refusal.table === undefined ? refusal.message : joined(refusal.table)
-    return row(`\`${code}\``, `${text}${since(spec, refusal.since)}`)
+    const came = spec === undefined
+      ? undefined
+      : lock.capabilities[spec.capability].introduced.refusals[code]
+    return row(`\`${code}\``, `${text}${since(spec, came)}`)
   })
 }
 
-// The caps rows with each {limitName} filled in. A row whose every limit came after version 1
-// says when the first of them did, as the cap wasn't there before, inside the brackets a value
-// already ends with, so a row never ends in two.
-function capRows(rows: CapRow[], limits: Map<string, Limit>, spec?: Spec): string[] {
+// The caps rows with each {limitName} filled in. A row whose every limit is the spec's own and
+// came after revision 1 says when the first of them did, as the cap wasn't there before, inside
+// the brackets a value already ends with, so a row never ends in two. A limit of core.json's has
+// no revision of the capability's, so a row naming one was there from the start.
+function capRows(rows: CapRow[], limits: Map<string, Limit>, spec?: Spec,
+  history?: Introduced): string[] {
   return rows.map(([cap, value]) => {
     const text = joined(value)
-    const named = [...text.matchAll(/\{([^{}]*)\}/g)].map(([, name]) => limits.get(name) as Limit)
+    const named = [...text.matchAll(/\{([^{}]*)\}/g)].map(([, name]) => name)
     const filled = text.replace(/\{([^{}]*)\}/g, (_, name: string) =>
       limitText(limits.get(name) as Limit))
-    const added = named.map(limit => limit.since)
-    const first = added.length > 0 && added.every(version => version !== undefined)
-      ? Math.min(...(added as number[]))
-      : undefined
+    const added = named.map(name =>
+      (spec !== undefined && Object.hasOwn(spec.limits, name) ? history?.limits[name] : undefined))
+    const later = added.every(revision => revision !== undefined && revision > 1)
+    const first = added.length > 0 && later ? Math.min(...(added as number[])) : undefined
     const note = since(spec, first)
     if (note !== '' && filled.endsWith(')')) {
       return row(cap, `${filled.slice(0, -1)}, ${note.slice(' ('.length, -1)})`)

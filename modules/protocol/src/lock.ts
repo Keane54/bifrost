@@ -1,36 +1,36 @@
 // The wire lock, which keeps the promise that a spec edit can't break a module that's already
-// installed. wire.lock.json holds, for core.json and for each capability, its version, a SHA-256
-// of everything about it a module could notice, and the surface a change is compared on. A
+// installed. wire.lock.json holds, for core.json and for each capability, its revision, a SHA-256
+// of everything about it a module could notice, the surface a change is compared on, and the
+// revision that brought each item a module can notice: each call and each of its args, refusal
+// code, enum value, type field, limit and permission, and the core's codes, limits and buckets. A
 // capability's surface is its calls with their permissions, args and answers, its types' fields,
 // its enums, formats, refusal codes and permissions, and the value of every limit its args,
 // answers and types name. The core's is its own refusal codes, the host's codes, its limits and
 // its buckets, which hold the cap every module's calls run under, and its fingerprint takes in
 // each of its refusals' messages too.
 //
-// A change that narrows what a module can rely on is refused at any version: a call, arg, answer
-// field, type, format, enum value, permission or refusal code that goes, an arg that's needed now,
-// an arg or a field of a type only args take that takes less than it did, a changed pattern or
-// default, or an answer or a field of any other type of another shape, down to the value of a
-// limit it names. In the core, a code of its own or the host's that goes, and a limit or a bucket
-// that goes or allows less, are refused the same way.
-// Anything else that changes the fingerprint, such as a new call, an optional arg, a field or a
-// refusal's message, needs the version to go up by exactly one. Docs and examples change nothing.
+// A change that narrows what a module can rely on is refused whatever else changes: a call, arg,
+// answer field, type, format, enum value, permission or refusal code that goes, an arg that's
+// needed now, an arg or a field of a type only args take that takes less than it did, a changed
+// pattern or default, or an answer or a field of any other type of another shape, down to the
+// value of a limit it names. In the core, a code of its own or the host's that goes, and a limit
+// or a bucket that goes or allows less, are refused the same way.
 //
-// run.ts compares the specs with the lock at a base commit when it has one, so however many
-// changes a branch makes, a version that moves goes up by one from the base, and the checkout's
-// own lock only has to be what the specs make. Without one it compares them with the checkout's.
+// Nobody types a revision or a since: plan.ts works the next lock out from the lock at a base
+// commit and the specs, and this file holds what that lock is and how a change is compared.
 import { createHash } from 'node:crypto'
 
 import { pathText, SpecError } from './check.ts'
 import { capabilityModel, isOptional, limitsIn, typesIn } from './model.ts'
 import type { ArgModel, CapabilityModel, Form } from './model.ts'
-import type { Core, Json, Limit, Spec, Specs } from './spec.ts'
+import type { Core, Json, Limit, Spec } from './spec.ts'
 
 export const generatedBy = 'node modules/protocol/generate.ts'
 
 // The form of wire.lock.json this generator writes and reads. It goes up when the lock holds
-// something an older generator would misread, so a base in another form fails plainly.
-export const lockVersion = 1
+// something an older generator would misread, so a base in another form fails plainly. Form 2
+// took the revisions and the history of each item out of the specs and into the lock.
+export const lockVersion = 2
 
 export interface Lock {
   generatedBy?: string
@@ -40,15 +40,43 @@ export interface Lock {
 }
 
 export interface LockEntry {
-  version: number
+  revision: number
   sha256: string
   surface: Surface
+  introduced: Introduced
 }
 
 export interface CoreEntry {
-  version: number
+  revision: number
   sha256: string
   surface: CoreSurface
+  introduced: CoreIntroduced
+}
+
+// A revision by name, or by an owner's name and then the item's, such as a call's args by the
+// call.
+type Revisions = Record<string, number>
+type OwnedRevisions = Record<string, Revisions>
+
+// The revision of its own capability that brought each item a module can notice. An item keeps
+// it for good, so a field added to an old type keeps the revision that added it through every
+// later change.
+export interface Introduced {
+  calls: Revisions
+  args: OwnedRevisions
+  refusals: Revisions
+  enums: OwnedRevisions
+  fields: OwnedRevisions
+  limits: Revisions
+  permissions: Revisions
+}
+
+// The same for the core: its own codes, the host's, its limits and its buckets.
+export interface CoreIntroduced {
+  refusals: Revisions
+  hostRefusals: Revisions
+  limits: Revisions
+  buckets: Revisions
 }
 
 // A limit as core.json gives it, without what only the docs and the emitters read.
@@ -89,7 +117,6 @@ export interface Surface {
 }
 
 const emptyCore: Core = {
-  version: 1,
   capabilities: [],
   refusalOrder: [],
   refusals: {},
@@ -183,7 +210,7 @@ export function surface(spec: Spec, core: Core = emptyCore): Surface {
 
 // Everything about a spec a module could notice, which the fingerprint is taken over: the
 // surface, every limit and bucket, each refusal's message, each permission's tier and target,
-// and each call's bucket, secret filter, fit and sample. Docs, examples and since aren't in it.
+// and each call's bucket, secret filter, fit and sample. Docs and examples aren't in it.
 function wireParts(spec: Spec, core: Core): Json {
   const model = capabilityModel(spec, core)
   return {
@@ -253,80 +280,111 @@ export function coreFingerprint(core: Core): string {
   return createHash('sha256').update(canonical(parts)).digest('hex')
 }
 
-// What's wrong with an entry's version, given whether its wire changed since the lock.
-function versionBreach(
-  name: string,
-  locked: { version: number; sha256: string },
-  sha256: string,
-  version: number,
-): string[] {
-  const changed = sha256 !== locked.sha256
-  if (changed && version === locked.version) {
-    return [`${name}: its wire changed, so its version needs to go from ${locked.version} to ` +
-      `${locked.version + 1}`]
-  }
-  if (changed && version !== locked.version + 1) {
-    return [`${name}: its version went from ${locked.version} to ${version}, where it can only ` +
-      'go up by one']
-  }
-  if (!changed && version !== locked.version) {
-    return [`${name}: its version went from ${locked.version} to ${version}, but its wire didn't ` +
-      'change']
-  }
-  return []
-}
-
-// Each way the specs break the lock, as a line naming the core or the capability.
-export function checkLock(lock: Lock, specs: Specs): string[] {
-  const breaches: string[] = []
-  for (const line of coreNarrowing(lock.core.surface, coreSurface(specs.core))) {
-    breaches.push(`core: ${line}`)
-  }
-  breaches.push(...versionBreach('core', lock.core, coreFingerprint(specs.core),
-    specs.core.version))
-  const listed = new Set(specs.specs.map(spec => spec.capability))
-  for (const name of Object.keys(lock.capabilities)) {
-    if (!listed.has(name)) {
-      breaches.push(`${name}: core.json doesn't list it any more, so every call it had is gone`)
-    }
-  }
-  for (const spec of specs.specs) {
-    const entry = lock.capabilities[spec.capability]
-    const name = spec.capability
-    if (entry === undefined) {
-      if (spec.version !== 1) {
-        breaches.push(`${name}: a new spec starts at version 1, not ${spec.version}`)
-      }
-      continue
-    }
-    const now = surface(spec, specs.core)
-    for (const line of narrowing(entry.surface, now, capabilityModel(spec, specs.core))) {
-      breaches.push(`${name}: ${line}`)
-    }
-    breaches.push(...versionBreach(name, entry, fingerprint(spec, specs.core), spec.version))
-  }
-  return breaches
-}
-
-// The lock with every spec in it as it is now, which only makes sense once checkLock finds nothing
-// wrong with the lock it replaces.
-export function nextLock(specs: Specs): Lock {
-  const capabilities: Record<string, LockEntry> = {}
-  for (const spec of specs.specs) {
-    capabilities[spec.capability] = {
-      version: spec.version,
-      sha256: fingerprint(spec, specs.core),
-      surface: surface(spec, specs.core),
-    }
-  }
-  const core = { version: specs.core.version, sha256: coreFingerprint(specs.core),
-    surface: coreSurface(specs.core) }
-  return { generatedBy, lockVersion, core, capabilities }
-}
-
 export function lockText(lock: Lock): string {
   const { core, capabilities } = lock
   return `${JSON.stringify({ generatedBy, lockVersion, core, capabilities }, null, 2)}\n`
+}
+
+// An item a module can notice, by the member of Introduced or CoreIntroduced it sits under, the
+// owner it sits under there, such as an arg's call, and its name.
+export interface Item {
+  member: string
+  owner?: string
+  name: string
+}
+
+// The members whose items sit under an owner: an arg under its call, an enum's value under the
+// enum and a field under its type.
+const ownedMembers = new Set(['args', 'enums', 'fields'])
+
+export const emptyIntroduced = (): Introduced =>
+  ({ calls: {}, args: {}, refusals: {}, enums: {}, fields: {}, limits: {}, permissions: {} })
+
+export const emptyCoreIntroduced = (): CoreIntroduced =>
+  ({ refusals: {}, hostRefusals: {}, limits: {}, buckets: {} })
+
+// Every item of a capability in the order its surface has them, with limits naming each of the
+// spec's own limits, as the surface only holds the ones an arg, an answer or a type names.
+export function capabilityItems(surface: Surface, limits: string[]): Item[] {
+  const calls = Object.entries(surface.calls)
+  return [
+    ...calls.map(([call]) => ({ member: 'calls', name: call })),
+    ...calls.flatMap(([call, { args }]) =>
+      Object.keys(args).map(arg => ({ member: 'args', owner: call, name: arg }))),
+    ...surface.refusals.map(code => ({ member: 'refusals', name: code })),
+    ...Object.entries(surface.enums).flatMap(([name, values]) =>
+      values.map(value => ({ member: 'enums', owner: name, name: value }))),
+    ...Object.entries(surface.types).flatMap(([type, fields]) =>
+      Object.keys(fields).map(field => ({ member: 'fields', owner: type, name: field }))),
+    ...limits.map(limit => ({ member: 'limits', name: limit })),
+    ...surface.permissions.map(id => ({ member: 'permissions', name: id })),
+  ]
+}
+
+// Every item of the core: its own codes, the host's, its limits and its buckets.
+export function coreItems(surface: CoreSurface): Item[] {
+  return [
+    ...surface.refusals.map(code => ({ member: 'refusals', name: code })),
+    ...surface.hostRefusals.map(code => ({ member: 'hostRefusals', name: code })),
+    ...Object.keys(surface.limits).map(limit => ({ member: 'limits', name: limit })),
+    ...Object.keys(surface.buckets).map(bucket => ({ member: 'buckets', name: bucket })),
+  ]
+}
+
+type History = Introduced | CoreIntroduced
+type HistoryJson = Record<string, Record<string, number | Record<string, number>>>
+
+// The revision a history gives an item, or undefined when it has none.
+export function revisionOf(history: History, item: Item): number | undefined {
+  const member = (history as unknown as HistoryJson)[item.member] ?? {}
+  const holder = item.owner === undefined ? member : member[item.owner]
+  if (typeof holder !== 'object' || !Object.hasOwn(holder, item.name)) return undefined
+  const found = (holder as Record<string, unknown>)[item.name]
+  return typeof found === 'number' ? found : undefined
+}
+
+// The history of the items, each with the revision base gives it, or revision when base has none,
+// which makes the item new at that revision. The members and owners come in the items' order, so
+// the same items always write the same text.
+export function historyOf<T extends History>(empty: T, items: Item[], base: T | undefined,
+  revision: number): T {
+  const history = empty as unknown as HistoryJson
+  for (const item of items) {
+    const at = (base === undefined ? undefined : revisionOf(base, item)) ?? revision
+    const member = history[item.member]
+    if (item.owner === undefined) {
+      member[item.name] = at
+    } else {
+      const holder = (member[item.owner] ?? {}) as Record<string, number>
+      holder[item.name] = at
+      member[item.owner] = holder
+    }
+  }
+  return empty
+}
+
+// An item as the summary and the errors name it, such as "slack.history's arg limit".
+export function itemText(item: Item): string {
+  switch (item.member) {
+    case 'calls':
+      return `the call ${item.name}`
+    case 'args':
+      return `${item.owner}'s arg ${item.name}`
+    case 'refusals':
+      return `the refusal ${item.name}`
+    case 'hostRefusals':
+      return `the host's refusal ${item.name}`
+    case 'enums':
+      return `${item.owner}'s value ${item.name}`
+    case 'fields':
+      return `${item.owner}'s field ${item.name}`
+    case 'limits':
+      return `the limit ${item.name}`
+    case 'buckets':
+      return `the bucket ${item.name}`
+    default:
+      return `the permission ${item.name}`
+  }
 }
 
 const recordOf = (value: Json | undefined, each: (item: Json) => boolean): boolean =>
@@ -404,12 +462,17 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
     fail(['lockVersion'], `needs to be ${lockVersion}, the only form of the lock this generator ` +
       'reads')
   }
-  // An entry's version, fingerprint and surface, with each member of the surface as members says.
-  const entry = <T>(path: string[], raw: unknown, members: Members<T>) => {
+  // An entry's revision, fingerprint and surface, with each member of the surface as members
+  // says, and the history of its items under the names in history, which has to give each item
+  // its surface has a revision from 1 to the entry's, and nothing else. items gives those items
+  // from the surface, and unseen names the members the surface can't tell, such as a capability's
+  // limits, which only its history lists.
+  const entry = <T>(path: string[], raw: unknown, members: Members<T>, history: string[],
+    items: (surface: T) => Item[], unseen: string[] = []) => {
     const fields = raw as Partial<LockEntry>
     if (!isObjectJson(raw as Json)) fail(path, 'needs to be an object')
-    if (!Number.isSafeInteger(fields.version) || (fields.version ?? 0) < 1) {
-      fail([...path, 'version'], 'needs to be a whole number from 1')
+    if (!Number.isSafeInteger(fields.revision) || (fields.revision ?? 0) < 1) {
+      fail([...path, 'revision'], 'needs to be a whole number from 1')
     }
     if (typeof fields.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(fields.sha256)) {
       fail([...path, 'sha256'], 'needs to be a SHA-256 in lower-case hex')
@@ -421,10 +484,46 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
     for (const [member, [fits, what]] of Object.entries<Member>(members)) {
       if (!fits(surface[member])) fail([...path, 'surface', member], `needs to be ${what}`)
     }
+
+    const revision = fields.revision as number
+    const at = [...path, 'introduced']
+    const given = fields.introduced as unknown as Json
+    if (!isObjectJson(given)) return fail(at, 'needs to be an object')
+    const isRevision = (value: Json) =>
+      Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= revision
+    for (const member of history) {
+      const owned = ownedMembers.has(member)
+      const fits = owned ? recordOf(given[member], owner => recordOf(owner, isRevision))
+        : recordOf(given[member], isRevision)
+      if (!fits) {
+        fail([...at, member], `needs to be an object of revisions from 1 to ${revision}` +
+          (owned ? ', under the name of each item\'s owner' : ''))
+      }
+    }
+    for (const extra of Object.keys(given).filter(key => !history.includes(key))) {
+      fail([...at, extra], 'isn\'t a member the history has')
+    }
+    const expected = items(fields.surface as unknown as T)
+    for (const item of expected) {
+      if (revisionOf(given as unknown as History, item) === undefined) {
+        fail([...at, item.member], `has no revision for ${itemText(item)}, which the surface has`)
+      }
+    }
+    const keys = new Set(expected.map(itemKey))
+    for (const member of history.filter(name => !unseen.includes(name))) {
+      const extra = itemsIn(member, given[member] as { [key: string]: Json })
+        .find(item => !keys.has(itemKey(item)))
+      if (extra !== undefined) {
+        fail([...at, member], `has a revision for ${itemText(extra)}, which the surface doesn't ` +
+          'have')
+      }
+    }
+    return undefined
   }
-  entry(['core'], lock.core, coreMembers)
+  entry(['core'], lock.core, coreMembers, Object.keys(emptyCoreIntroduced()), coreItems)
   for (const [name, raw] of Object.entries(lock.capabilities)) {
-    entry(['capabilities', name], raw, surfaceMembers)
+    entry(['capabilities', name], raw, surfaceMembers, Object.keys(emptyIntroduced()),
+      surface => capabilityItems(surface, []), ['limits'])
   }
   return {
     generatedBy: lock.generatedBy,
@@ -434,9 +533,18 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
   }
 }
 
+const itemKey = (item: Item) => JSON.stringify([item.member, item.owner ?? null, item.name])
+
+// The items a member of a history names.
+function itemsIn(member: string, given: { [key: string]: Json }): Item[] {
+  if (!ownedMembers.has(member)) return Object.keys(given).map(name => ({ member, name }))
+  return Object.entries(given).flatMap(([owner, names]) =>
+    Object.keys(names as { [key: string]: Json }).map(name => ({ member, owner, name })))
+}
+
 // What the core's surface now takes away from the old: a code of its own or the host's that
 // goes, or a limit or a bucket that goes or allows less than it did.
-function coreNarrowing(old: CoreSurface, now: CoreSurface): string[] {
+export function coreNarrowing(old: CoreSurface, now: CoreSurface): string[] {
   const lines: string[] = []
   for (const code of old.refusals.filter(each => !now.refusals.includes(each))) {
     lines.push(`the refusal ${code} is gone`)
@@ -479,7 +587,7 @@ function allowsAsMuch(was: CoreLimit, is: CoreLimit): boolean {
 }
 
 // What the new surface takes away from the old.
-function narrowing(old: Surface, now: Surface, model: CapabilityModel): string[] {
+export function narrowing(old: Surface, now: Surface, model: CapabilityModel): string[] {
   const lines: string[] = []
   const gone = <T>(from: Record<string, T> | string[], to: Record<string, T> | string[]) =>
     (Array.isArray(from) ? from : Object.keys(from)).filter(key =>

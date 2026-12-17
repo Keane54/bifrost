@@ -30,8 +30,8 @@ export interface FormatForm {
   format: string
 }
 
-// The bare name in an object, so an arg or field that's a primitive, an enum or a type can take
-// a default or a since.
+// The bare name in an object, so an arg that's a primitive, an enum or a type can take a
+// default.
 export interface TypeForm {
   type: string
 }
@@ -88,27 +88,25 @@ export interface MapForm {
 }
 
 // What an arg adds to an object form: optional lets it be left out (null isn't left out),
-// default is its value when it is, target names the permission whose chosen targets it must be
-// one of, and since is the version that added it. A default for an int can name a value limit.
+// default is its value when it is, and target names the permission whose chosen targets it must
+// be one of. A default for an int can name a value limit.
 export interface ArgOptions {
   optional?: boolean
   default?: Json
   target?: string
-  since?: number
 }
 
 export type ObjectForm = Exclude<ValueForm, string>
 export type Arg = string | (ObjectForm & ArgOptions)
-export type Field = string | (ObjectForm & { since?: number })
+export type Field = string | ObjectForm
 
 // A limit keeps its CallLimits name. client puts it in the framework's limits, unit says the docs
-// show it as a size, since is the version that added it, and doc goes above it in CallLimits, and
-// in the framework's limits when it's there too, for a limit whose name doesn't say enough.
+// show it as a size, and doc goes above it in CallLimits, and in the framework's limits when it's
+// there too, for a limit whose name doesn't say enough.
 export type Limit = ValueLimit | RangeLimit | SecondsLimit
 
 interface LimitOptions {
   client?: boolean
-  since?: number
   doc?: string[]
 }
 
@@ -137,7 +135,6 @@ export type Bucket = { burst: string; perSecond: string } | { burst: string; ref
 export interface Refusal {
   approved: string
   message: string
-  since?: number
   swift?: string
   table?: DocText
 }
@@ -194,7 +191,6 @@ export interface Call {
   permission?: string | null
   filterAnswer?: false
   fit?: string
-  since?: number
 }
 
 // Text the docs show in a table cell, as a string or, when it's too long for a line of the spec,
@@ -225,9 +221,11 @@ interface ExampleBase {
 
 export type Example = (ExampleBase & { answer: Json }) | (ExampleBase & { refused: string })
 
+// A spec has no version and nothing in it says when it came: wire.lock.json holds each
+// capability's revision and the revision that brought each of its items, which the generator works
+// out against the base.
 export interface Spec {
   capability: string
-  version: number
   doc: string[]
   permissions: Record<string, Permission>
   formats: Record<string, string>
@@ -243,13 +241,11 @@ export interface Spec {
   caps?: CapRow[]
 }
 
-// version is the core's own in the wire lock, which goes up by one with any change to its codes,
-// messages, limits or buckets, as a spec's does. capabilities orders the specs, and so the calls
-// and the approval's permissions. refusalOrder is today's order of CallRefusal, with any code it
-// leaves out following in capability order. hostRefusals are the host's own codes, which Heimdall
-// never gives, and caps are the rows of the router's own call caps.
+// capabilities orders the specs, and so the calls and the approval's permissions. refusalOrder is
+// today's order of CallRefusal, with any code it leaves out following in capability order.
+// hostRefusals are the host's own codes, which Heimdall never gives, and caps are the rows of the
+// router's own call caps. The core's revision is in wire.lock.json too.
 export interface Core {
-  version: number
   capabilities: string[]
   refusalOrder: string[]
   refusals: Record<string, Refusal>

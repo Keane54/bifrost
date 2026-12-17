@@ -1,0 +1,714 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts",
+  "lockVersion": 2,
+  "core": {
+    "revision": 1,
+    "sha256": "960d1039f8581b7e367a7032263cc3855255985b4b3c37acba0d6256626d5725",
+    "surface": {
+      "refusals": [
+        "module-off",
+        "not-allowed",
+        "unknown-call",
+        "bad-input",
+        "too-fast",
+        "call-failed",
+        "not-available-yet",
+        "no-sample-data"
+      ],
+      "hostRefusals": [
+        "too-many-calls",
+        "call-too-large",
+        "bad-call",
+        "bad-answer"
+      ],
+      "limits": {
+        "callBurst": {
+          "value": 100
+        },
+        "callsPerSecond": {
+          "value": 100
+        }
+      },
+      "buckets": {
+        "calls": {
+          "burst": "callBurst",
+          "perSecond": "callsPerSecond"
+        }
+      }
+    },
+    "introduced": {
+      "refusals": {
+        "module-off": 1,
+        "not-allowed": 1,
+        "unknown-call": 1,
+        "bad-input": 1,
+        "too-fast": 1,
+        "call-failed": 1,
+        "not-available-yet": 1,
+        "no-sample-data": 1
+      },
+      "hostRefusals": {
+        "too-many-calls": 1,
+        "call-too-large": 1,
+        "bad-call": 1,
+        "bad-answer": 1
+      },
+      "limits": {
+        "callBurst": 1,
+        "callsPerSecond": 1
+      },
+      "buckets": {
+        "calls": 1
+      }
+    }
+  },
+  "capabilities": {
+    "storage": {
+      "revision": 1,
+      "sha256": "4ab83fcf235a58d4dfb056da50511acc08e0d21afd4b9e8eb990491f95eac126",
+      "surface": {
+        "calls": {
+          "storage.get": {
+            "permission": null,
+            "args": {
+              "key": {
+                "form": {
+                  "format": "key"
+                },
+                "required": true
+              }
+            },
+            "answer": "json"
+          },
+          "storage.set": {
+            "permission": null,
+            "args": {
+              "key": {
+                "form": {
+                  "format": "key"
+                },
+                "required": true
+              },
+              "value": {
+                "form": "json",
+                "required": true
+              }
+            },
+            "answer": "null"
+          }
+        },
+        "types": {},
+        "enums": {},
+        "formats": {
+          "key": "[a-z0-9._-]{storageKey}"
+        },
+        "refusals": [
+          "storage-full"
+        ],
+        "permissions": [],
+        "limits": {
+          "storageKey": [
+            1,
+            64
+          ]
+        }
+      },
+      "introduced": {
+        "calls": {
+          "storage.get": 1,
+          "storage.set": 1
+        },
+        "args": {
+          "storage.get": {
+            "key": 1
+          },
+          "storage.set": {
+            "key": 1,
+            "value": 1
+          }
+        },
+        "refusals": {
+          "storage-full": 1
+        },
+        "enums": {},
+        "fields": {},
+        "limits": {
+          "storageBytes": 1,
+          "storageKey": 1,
+          "storageWriteEvery": 1,
+          "storageWriteStep": 1,
+          "storageWriteMost": 1,
+          "setBurst": 1,
+          "setsPerSecond": 1
+        },
+        "permissions": {}
+      }
+    },
+    "notes": {
+      "revision": 2,
+      "sha256": "3c5a6e70caf6bfb540d85513aac2c6daf5753a34e26cd51f725e0f488ebb0421",
+      "surface": {
+        "calls": {
+          "notes.list": {
+            "permission": "notes-read",
+            "args": {
+              "limit": {
+                "form": {
+                  "int": "noteList"
+                },
+                "required": false,
+                "default": "noteListDefault"
+              }
+            },
+            "answer": {
+              "list": {
+                "type": "Note"
+              },
+              "most": "noteRows",
+              "unique": "id"
+            }
+          },
+          "notes.write": {
+            "permission": "notes-read",
+            "args": {
+              "title": {
+                "form": {
+                  "text": "noteTitle",
+                  "min": 1,
+                  "lines": ""
+                },
+                "required": true
+              },
+              "body": {
+                "form": {
+                  "text": "noteBody",
+                  "min": 0,
+                  "lines": "\n\t"
+                },
+                "required": false,
+                "default": ""
+              },
+              "cards": {
+                "form": {
+                  "list": {
+                    "type": "NoteCard"
+                  },
+                  "most": "noteCards",
+                  "unique": null
+                },
+                "required": false,
+                "default": []
+              },
+              "parent": {
+                "form": {
+                  "format": "noteId"
+                },
+                "required": false
+              },
+              "topic": {
+                "form": {
+                  "clean": "noteTopic",
+                  "lines": false,
+                  "notBlank": false
+                },
+                "required": false
+              }
+            },
+            "answer": "null"
+          },
+          "notes.tidy": {
+            "permission": "notes-tidy",
+            "args": {
+              "prompt": {
+                "form": {
+                  "clean": "notePrompt",
+                  "lines": true,
+                  "notBlank": true
+                },
+                "required": true
+              },
+              "json": {
+                "form": "bool",
+                "required": false,
+                "default": false
+              },
+              "state": {
+                "form": {
+                  "enum": "NoteState"
+                },
+                "required": false,
+                "default": "draft"
+              },
+              "topic": {
+                "form": {
+                  "clean": "noteTopic",
+                  "lines": false,
+                  "notBlank": false
+                },
+                "required": false
+              }
+            },
+            "answer": {
+              "oneOf": [
+                "NoteText",
+                "NoteJSON"
+              ]
+            }
+          }
+        },
+        "types": {
+          "Note": {
+            "id": {
+              "format": "noteId"
+            },
+            "state": {
+              "enum": "NoteState"
+            },
+            "title": {
+              "kept": 80,
+              "trim": true,
+              "lines": false,
+              "ellipsis": false
+            },
+            "body": {
+              "kept": 4000,
+              "trim": false,
+              "lines": true,
+              "ellipsis": true
+            },
+            "savedAt": "time",
+            "pinned": "bool",
+            "views": {
+              "int": "noteViews"
+            },
+            "parent": {
+              "nullable": {
+                "format": "noteId"
+              }
+            },
+            "tags": "json"
+          },
+          "NoteCard": {
+            "label": {
+              "text": "noteLabel",
+              "min": 1,
+              "lines": ""
+            },
+            "text": "string"
+          },
+          "NoteText": {
+            "text": "string"
+          },
+          "NoteJSON": {
+            "json": "json"
+          }
+        },
+        "enums": {
+          "NoteState": [
+            "draft",
+            "needs-you",
+            "done"
+          ]
+        },
+        "formats": {
+          "noteId": "N[0-9]{6}"
+        },
+        "refusals": [
+          "note-locked"
+        ],
+        "permissions": [
+          "notes-read",
+          "notes-tidy"
+        ],
+        "limits": {
+          "noteList": [
+            1,
+            50
+          ],
+          "noteListDefault": 30,
+          "noteRows": 200,
+          "noteTitle": 80,
+          "noteBody": 300,
+          "noteCards": 8,
+          "noteTopic": 40,
+          "notePrompt": 8000,
+          "noteViews": [
+            0,
+            1000000
+          ],
+          "noteLabel": 40
+        }
+      },
+      "introduced": {
+        "calls": {
+          "notes.list": 2,
+          "notes.write": 1,
+          "notes.tidy": 1
+        },
+        "args": {
+          "notes.list": {
+            "limit": 2
+          },
+          "notes.write": {
+            "title": 1,
+            "body": 1,
+            "cards": 1,
+            "parent": 1,
+            "topic": 1
+          },
+          "notes.tidy": {
+            "prompt": 1,
+            "json": 1,
+            "state": 1,
+            "topic": 1
+          }
+        },
+        "refusals": {
+          "note-locked": 2
+        },
+        "enums": {
+          "NoteState": {
+            "draft": 1,
+            "needs-you": 1,
+            "done": 1
+          }
+        },
+        "fields": {
+          "Note": {
+            "id": 1,
+            "state": 1,
+            "title": 1,
+            "body": 1,
+            "savedAt": 1,
+            "pinned": 1,
+            "views": 1,
+            "parent": 1,
+            "tags": 2
+          },
+          "NoteCard": {
+            "label": 1,
+            "text": 1
+          },
+          "NoteText": {
+            "text": 1
+          },
+          "NoteJSON": {
+            "json": 1
+          }
+        },
+        "limits": {
+          "noteTitle": 1,
+          "noteBody": 1,
+          "notePrompt": 1,
+          "noteCards": 1,
+          "noteLabel": 1,
+          "noteTopic": 1,
+          "noteBurst": 1,
+          "noteRefill": 1,
+          "noteList": 2,
+          "noteListDefault": 2,
+          "noteRows": 1,
+          "noteViews": 1
+        },
+        "permissions": {
+          "notes-read": 1,
+          "notes-tidy": 1
+        }
+      }
+    },
+    "slack": {
+      "revision": 1,
+      "sha256": "bceea64e482a93837daaeb1c65cc293edf1c5ab198eee0d666a688d48074118c",
+      "surface": {
+        "calls": {
+          "slack.channels": {
+            "permission": "slack-read",
+            "args": {},
+            "answer": {
+              "list": {
+                "type": "SlackChannel"
+              },
+              "most": null,
+              "unique": null
+            }
+          },
+          "slack.history": {
+            "permission": "slack-read",
+            "args": {
+              "channel": {
+                "form": {
+                  "format": "channel"
+                },
+                "required": true,
+                "target": "slack-read"
+              },
+              "limit": {
+                "form": {
+                  "int": "slackHistory"
+                },
+                "required": false,
+                "default": "slackHistoryDefault"
+              }
+            },
+            "answer": {
+              "type": "SlackPage"
+            }
+          },
+          "slack.thread": {
+            "permission": "slack-read",
+            "args": {
+              "channel": {
+                "form": {
+                  "format": "channel"
+                },
+                "required": true,
+                "target": "slack-read"
+              },
+              "ts": {
+                "form": {
+                  "format": "ts"
+                },
+                "required": true
+              }
+            },
+            "answer": {
+              "type": "SlackPage"
+            }
+          },
+          "slack.user": {
+            "permission": "slack-read",
+            "args": {
+              "id": {
+                "form": {
+                  "format": "user"
+                },
+                "required": true
+              }
+            },
+            "answer": {
+              "nullable": {
+                "type": "SlackUser"
+              }
+            }
+          }
+        },
+        "types": {
+          "SlackChannel": {
+            "id": {
+              "format": "channel"
+            },
+            "name": {
+              "kept": 80,
+              "trim": true,
+              "lines": false,
+              "ellipsis": false
+            }
+          },
+          "SlackMessage": {
+            "ts": {
+              "format": "ts"
+            },
+            "user": {
+              "nullable": {
+                "format": "user"
+              }
+            },
+            "text": {
+              "kept": 4000,
+              "trim": false,
+              "lines": true,
+              "ellipsis": true
+            },
+            "threadTs": {
+              "nullable": {
+                "format": "ts"
+              }
+            },
+            "replies": {
+              "int": [
+                0,
+                1000000
+              ]
+            },
+            "edited": "bool"
+          },
+          "SlackPage": {
+            "messages": {
+              "list": {
+                "type": "SlackMessage"
+              },
+              "most": null,
+              "unique": null
+            },
+            "fetchedAt": {
+              "nullable": "time"
+            },
+            "pending": "bool"
+          },
+          "SlackUser": {
+            "id": {
+              "format": "user"
+            },
+            "name": "string"
+          }
+        },
+        "enums": {},
+        "formats": {
+          "channel": "C[A-Z0-9]{8,12}",
+          "user": "[UW][A-Z0-9]{8,12}",
+          "ts": "[0-9]{10}\\.[0-9]{6}"
+        },
+        "refusals": [
+          "slack-not-connected",
+          "channel-not-chosen"
+        ],
+        "permissions": [
+          "slack-read"
+        ],
+        "limits": {
+          "slackHistory": [
+            1,
+            50
+          ],
+          "slackHistoryDefault": 30
+        }
+      },
+      "introduced": {
+        "calls": {
+          "slack.channels": 1,
+          "slack.history": 1,
+          "slack.thread": 1,
+          "slack.user": 1
+        },
+        "args": {
+          "slack.history": {
+            "channel": 1,
+            "limit": 1
+          },
+          "slack.thread": {
+            "channel": 1,
+            "ts": 1
+          },
+          "slack.user": {
+            "id": 1
+          }
+        },
+        "refusals": {
+          "slack-not-connected": 1,
+          "channel-not-chosen": 1
+        },
+        "enums": {},
+        "fields": {
+          "SlackChannel": {
+            "id": 1,
+            "name": 1
+          },
+          "SlackMessage": {
+            "ts": 1,
+            "user": 1,
+            "text": 1,
+            "threadTs": 1,
+            "replies": 1,
+            "edited": 1
+          },
+          "SlackPage": {
+            "messages": 1,
+            "fetchedAt": 1,
+            "pending": 1
+          },
+          "SlackUser": {
+            "id": 1,
+            "name": 1
+          }
+        },
+        "limits": {
+          "slackHistory": 1,
+          "slackHistoryDefault": 1
+        },
+        "permissions": {
+          "slack-read": 1
+        }
+      }
+    },
+    "board": {
+      "revision": 1,
+      "sha256": "3e775da77ea54d08e29e6b1370af5ee2136284463d956a05bdb5fea54a6273cc",
+      "surface": {
+        "calls": {
+          "board.cards": {
+            "permission": "board-read",
+            "args": {
+              "filter": {
+                "form": "json",
+                "required": false,
+                "default": null
+              }
+            },
+            "answer": {
+              "list": {
+                "type": "BoardCard"
+              },
+              "most": null,
+              "unique": null
+            }
+          },
+          "board.size": {
+            "permission": "board-read",
+            "args": {},
+            "answer": {
+              "nullable": {
+                "int": [
+                  0,
+                  500
+                ]
+              }
+            }
+          }
+        },
+        "types": {
+          "BoardCard": {
+            "title": {
+              "kept": 80,
+              "trim": true,
+              "lines": false,
+              "ellipsis": false
+            },
+            "movedAt": {
+              "nullable": "time"
+            }
+          }
+        },
+        "enums": {},
+        "formats": {},
+        "refusals": [],
+        "permissions": [
+          "board-read"
+        ],
+        "limits": {}
+      },
+      "introduced": {
+        "calls": {
+          "board.cards": 1,
+          "board.size": 1
+        },
+        "args": {
+          "board.cards": {
+            "filter": 1
+          }
+        },
+        "refusals": {},
+        "enums": {},
+        "fields": {
+          "BoardCard": {
+            "title": 1,
+            "movedAt": 1
+          }
+        },
+        "limits": {},
+        "permissions": {
+          "board-read": 1
+        }
+      }
+    }
+  }
+}

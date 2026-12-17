@@ -34,21 +34,31 @@ function commitOf(repo: string, ref: string): string | undefined {
 }
 
 // The lock at lockFile, a path from the repo's root, as the commit ref names has it. Throws
-// BaseError for a ref that doesn't name a commit here, as a base that can't be read mustn't
-// quietly turn into no base at all.
+// BaseError for a ref that doesn't name a commit here, and for any other trouble git has reading
+// it, such as a tree a shallow fetch left out, as a base that can't be read mustn't quietly turn
+// into a base without a lock, which would check the specs against the checkout's own.
 export function readBase(repo: string, ref: string, lockFile: string): Base {
   // A ref starting with a dash would reach git as an option.
   const commit = ref.startsWith('-') ? undefined : commitOf(repo, ref)
   if (commit === undefined) {
     throw new BaseError(`--base: "${ref}" isn't a commit git can find here, so fetch it first`)
   }
-  const path = `${commit}:./${lockFile}`
+  // ls-tree lists nothing and succeeds when the commit has no such file, and fails when git
+  // can't read the commit's tree at all.
+  let listed: string
   try {
-    git(repo, ['cat-file', '-e', path])
-  } catch {
-    return { ref, commit, lock: undefined }
+    listed = git(repo, ['ls-tree', '-z', '--full-tree', commit, '--', lockFile])
+  } catch (error) {
+    const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
+    throw new BaseError(`--base: git couldn't read ${lockFile} at ${commit.slice(0, 12)}` +
+      (said === '' ? '' : `: ${said}`))
   }
-  return { ref, commit, lock: git(repo, ['cat-file', 'blob', path]) }
+  if (listed === '') return { ref, commit, lock: undefined }
+  const [mode, type, object] = listed.split('\t')[0].split(' ')
+  if (type !== 'blob' || mode === '120000') {
+    throw new BaseError(`--base: ${lockFile} at ${commit.slice(0, 12)} isn't a file`)
+  }
+  return { ref, commit, lock: git(repo, ['cat-file', 'blob', object]) }
 }
 
 // The base a plain local run compares with when it isn't given one: origin/main where HEAD left

@@ -61,6 +61,10 @@ function problems(root: string): Problem[] {
   return []
 }
 
+// What the checker says about a since it finds, as wire.lock.json holds them now.
+const sinceHeld = 'wire.lock.json holds the revision that brought each item, which the ' +
+  'generator works out against the base'
+
 const core = (files: Files) => files['core.json']
 const storage = (files: Files) => files['capabilities/storage.json']
 const notes = (files: Files) => files['capabilities/notes.json']
@@ -648,51 +652,72 @@ const badCases: BadCase[] = [
     message: rawProblem(JSON.stringify(goodFiles()['capabilities/storage.json'], null, 2)),
   },
 
-  // since runs from 2 to the spec's version, and core.json has none.
+  // wire.lock.json holds the revisions and when each item came, so a spec that still says either
+  // is told where they went, as is core.json.
   {
-    name: 'since in a spec at version 1',
+    name: 'a version in a spec',
     change: files => {
-      slack(files).calls['slack.user'].since = 2
+      slack(files).version = 1
     },
     file: 'capabilities/slack.json',
-    path: 'calls["slack.user"].since',
-    message: 'only a spec past version 1 can say since',
+    path: 'version',
+    message: 'isn\'t a key a spec takes any more, as wire.lock.json holds the revision, which ' +
+      'the generator works out against the base',
   },
   {
-    name: 'since past the spec\'s version',
+    name: 'a version in core.json',
     change: files => {
-      notes(files).calls['notes.list'].since = 3
-    },
-    file: 'capabilities/notes.json',
-    path: 'calls["notes.list"].since',
-    message: 'needs to be a whole number from 2 to 2',
-  },
-  {
-    name: 'since of 1',
-    change: files => {
-      notes(files).limits.noteList.since = 1
-    },
-    file: 'capabilities/notes.json',
-    path: 'limits.noteList.since',
-    message: 'needs to be a whole number from 2 to 2',
-  },
-  {
-    name: 'core.json with no version',
-    change: files => {
-      delete core(files).version
-    },
-    file: 'core.json',
-    path: '',
-    message: 'core.json needs "version"',
-  },
-  {
-    name: 'core.json at version 0',
-    change: files => {
-      core(files).version = 0
+      core(files).version = 1
     },
     file: 'core.json',
     path: 'version',
-    message: 'needs to be a whole number from 1 or more',
+    message: 'isn\'t a key core.json takes any more, as wire.lock.json holds the revision, ' +
+      'which the generator works out against the base',
+  },
+  {
+    name: 'since on a call',
+    change: files => {
+      notes(files).calls['notes.list'].since = 2
+    },
+    file: 'capabilities/notes.json',
+    path: 'calls["notes.list"].since',
+    message: `isn't a key a call takes any more, as ${sinceHeld}`,
+  },
+  {
+    name: 'since on an arg',
+    change: files => {
+      notes(files).calls['notes.list'].args.limit.since = 2
+    },
+    file: 'capabilities/notes.json',
+    path: 'calls["notes.list"].args.limit.since',
+    message: `isn't a key an int form takes any more, as ${sinceHeld}`,
+  },
+  {
+    name: 'since on a field',
+    change: files => {
+      notes(files).types.Note.fields.tags.since = 2
+    },
+    file: 'capabilities/notes.json',
+    path: 'types.Note.fields.tags.since',
+    message: `isn't a key a type form takes any more, as ${sinceHeld}`,
+  },
+  {
+    name: 'since on a limit',
+    change: files => {
+      notes(files).limits.noteList.since = 2
+    },
+    file: 'capabilities/notes.json',
+    path: 'limits.noteList.since',
+    message: `isn't a key a range limit takes any more, as ${sinceHeld}`,
+  },
+  {
+    name: 'since on a refusal',
+    change: files => {
+      notes(files).refusals['note-locked'].since = 2
+    },
+    file: 'capabilities/notes.json',
+    path: 'refusals["note-locked"].since',
+    message: `isn't a key a refusal takes any more, as ${sinceHeld}`,
   },
   {
     name: 'since in core.json',
@@ -701,7 +726,7 @@ const badCases: BadCase[] = [
     },
     file: 'core.json',
     path: 'limits.callBurst.since',
-    message: 'isn\'t a key a value limit takes',
+    message: `isn't a key a value limit takes any more, as ${sinceHeld}`,
   },
 
   // A long string in an example.

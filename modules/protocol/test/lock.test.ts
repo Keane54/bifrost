@@ -1,19 +1,22 @@
-// Tests the wire lock: what it lets through, what it refuses at any version and what needs a new
-// one, for the specs and for core.json, and that a breach stops the generator writing anything,
-// with --check or without. Each case changes a copy of the good fixture's loaded specs, so it
-// tests the lock's rules rather than the checker's, while base.test.ts checks against a base
-// commit's lock. Node runs this file as it is: node --test 'test/*.test.ts'
+// Tests the wire lock and the plan the generator makes from it: the revision each change gets and
+// when each item came, what's refused whatever else changes, for the specs and for core.json,
+// that the lock's history has to match its surface, and that a breach stops the generator writing
+// anything, with --check or without. Each case changes a copy of the good fixture's loaded specs
+// and plans it against the fixture's own lock, so it tests the rules rather than the checker,
+// while base.test.ts plans against a base commit's lock. Node runs this file as it is:
+// node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { after, test } from 'node:test'
 
 import { loadSpecs, SpecError } from '../src/check.ts'
-import {
-  checkLock, coreFingerprint, fingerprint, lockText, nextLock, readLock,
-} from '../src/lock.ts'
+import { coreFingerprint, fingerprint, lockText, readLock } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
+import { planLock, summaryLines } from '../src/plan.ts'
 import { run } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
@@ -26,45 +29,114 @@ after(() => rmSync(scratch, { recursive: true, force: true }))
 const noDocs: RunOptions = { noDocs: true }
 
 const fresh = (): Specs => loadSpecs(good)
-// The lock as the fixture leaves it, which every case changes the specs against.
-const locked = nextLock(fresh())
-const empty: Lock = { ...locked, capabilities: {} }
+// The fixture's lock, which has notes at 2 and every other capability at 1, and which every case
+// plans its change against.
+const lockedText = readFileSync(join(good, 'wire.lock.json'), 'utf8')
+const locked: Lock = readLock(lockedText)
 
-// A copy of the fixture's specs with one changed, and optionally its version bumped by one.
-function changed(name: string, change: (spec: any) => void, bump = false): Specs {
-  const specs = structuredClone(fresh())
-  const spec = specs.specs.find(each => each.capability === name) as Spec
-  change(spec)
-  if (bump) spec.version += 1
+// A copy of the fixture's specs with one changed.
+function changed(name: string, change: (spec: any) => void, from: Specs = fresh()): Specs {
+  const specs = structuredClone(from)
+  change(specs.specs.find(each => each.capability === name) as Spec)
   return specs
 }
 
-test('aNewSpecStartsAt1', () => {
-  const atOne = structuredClone(fresh())
-  atOne.specs = atOne.specs.filter(spec => spec.version === 1)
-  assert.deepEqual(checkLock(empty, atOne), [])
-  // notes is at version 2 in the fixture, as it says since, so a lock without it refuses it.
-  const lock = structuredClone(locked)
-  delete lock.capabilities.notes
-  assert.deepEqual(checkLock(lock, fresh()), ['notes: a new spec starts at version 1, not 2'])
+const revisions = (lock: Lock) => Object.fromEntries([
+  ['core', lock.core.revision],
+  ...Object.entries(lock.capabilities).map(([name, entry]) => [name, entry.revision]),
+])
+
+test('theFixturesLockIsWhatItsSpecsMake', () => {
+  // Generating again from the same specs and the same base changes nothing, byte for byte.
+  const plan = planLock(locked, fresh())
+  assert.deepEqual(plan.breaches, [])
+  assert.equal(lockText(plan.lock), lockedText)
+  assert.equal(lockText(planLock(plan.lock, fresh()).lock), lockedText)
+  assert.deepEqual(revisions(plan.lock), { core: 1, storage: 1, notes: 2, slack: 1, board: 1 })
+  assert.ok(plan.entries.every(entry => entry.from === entry.to && entry.added.length === 0))
 })
 
-test('aWireChangeWithoutANewVersionIsRefused', () => {
+test('aNewSpecStartsAt1WithEveryItemAt1', () => {
+  const lock = structuredClone(locked)
+  delete lock.capabilities.notes
+  const plan = planLock(lock, fresh())
+  assert.deepEqual(plan.breaches, [])
+  assert.equal(plan.lock.capabilities.notes.revision, 1)
+  const notes = plan.entries.find(entry => entry.name === 'notes')
+  assert.equal(notes?.from, undefined)
+  assert.ok(notes?.added.some(({ item }) => item === 'the call notes.list'))
+  assert.ok(notes?.added.every(({ revision }) => revision === 1))
+  const history = JSON.stringify(plan.lock.capabilities.notes.introduced)
+  assert.deepEqual(new Set(history.match(/:\d+/g)), new Set([':1']))
+})
+
+test('aChangeGoesUpByOneFromTheBaseHoweverManyEditsMakeIt', () => {
   const slower = (spec: any) => {
     spec.limits.storageWriteEvery.seconds = 2
   }
-  assert.deepEqual(checkLock(locked, changed('storage', slower)), [
-    'storage: its wire changed, so its version needs to go from 1 to 2',
-  ])
-  assert.deepEqual(checkLock(locked, changed('storage', slower, true)), [])
-  // A version that jumps, or one that moves with no change, is refused too.
-  assert.deepEqual(checkLock(locked, changed('storage', spec => {
+  const once = planLock(locked, changed('storage', slower))
+  assert.deepEqual(once.breaches, [])
+  assert.deepEqual(revisions(once.lock), { core: 1, storage: 2, notes: 2, slack: 1, board: 1 })
+  assert.deepEqual(once.entries.find(entry => entry.name === 'storage'),
+    { name: 'storage', from: 1, to: 2, added: [], refused: [] })
+  // A second edit on the same branch is still one revision from the base, and so is planning
+  // again against the same base from the lock the first run wrote.
+  const twice = changed('storage', spec => {
     slower(spec)
-    spec.version = 3
-  })), ['storage: its version went from 1 to 3, where it can only go up by one'])
-  assert.deepEqual(checkLock(locked, changed('storage', () => {}, true)), [
-    'storage: its version went from 1 to 2, but its wire didn\'t change',
+    spec.limits.storageWriteMost.seconds = 12
+  })
+  assert.equal(planLock(locked, twice).lock.capabilities.storage.revision, 2)
+  assert.equal(lockText(planLock(locked, twice).lock), lockText(planLock(locked, twice).lock))
+  // Once the first change has landed, it's the base, and the next change goes on from it.
+  const landed = planLock(once.lock, changed('storage', spec => {
+    spec.limits.storageWriteMost.seconds = 12
+  }, changed('storage', slower)))
+  assert.equal(landed.lock.capabilities.storage.revision, 3)
+})
+
+test('takingEveryEditBackGivesTheBaseBack', () => {
+  const edited = changed('slack', spec => {
+    spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
+  })
+  assert.equal(planLock(locked, edited).lock.capabilities.slack.revision, 2)
+  const reverted = changed('slack', spec => {
+    delete spec.calls['slack.team']
+  }, edited)
+  assert.equal(lockText(planLock(locked, reverted).lock), lockedText)
+})
+
+test('newItemsComeWithTheNewRevisionAndOldOnesKeepTheirs', () => {
+  const plan = planLock(locked, changed('slack', spec => {
+    spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
+    spec.calls['slack.thread'].args.limit = { int: 'slackHistory', optional: true }
+    spec.calls['slack.thread'].client = 'thread(channel, ts, { limit })'
+    spec.types.SlackMessage.fields.pinned = 'bool'
+  }))
+  assert.deepEqual(plan.breaches, [])
+  const slack = plan.lock.capabilities.slack.introduced
+  assert.equal(plan.lock.capabilities.slack.revision, 2)
+  assert.equal(slack.calls['slack.team'], 2)
+  assert.equal(slack.calls['slack.history'], 1)
+  assert.deepEqual(slack.args['slack.thread'], { channel: 1, ts: 1, limit: 2 })
+  assert.equal(slack.fields.SlackMessage.pinned, 2)
+  assert.equal(slack.fields.SlackMessage.edited, 1)
+  assert.deepEqual(plan.entries.find(entry => entry.name === 'slack')?.added, [
+    { item: 'the call slack.team', revision: 2 },
+    { item: 'slack.thread\'s arg limit', revision: 2 },
+    { item: 'SlackMessage\'s field pinned', revision: 2 },
   ])
+
+  // notes is at 2, so an arg added to an old call comes in at 3, while what came at 2 stays at 2.
+  const notes = planLock(locked, changed('notes', spec => {
+    spec.calls['notes.write'].args.pinned = { type: 'bool', default: false }
+    spec.calls['notes.write'].client = 'write(title, body, { cards, parent, topic, pinned })'
+  })).lock.capabilities.notes
+  assert.equal(notes.revision, 3)
+  assert.equal(notes.introduced.args['notes.write'].pinned, 3)
+  assert.equal(notes.introduced.args['notes.write'].title, 1)
+  assert.equal(notes.introduced.calls['notes.list'], 2)
+  assert.equal(notes.introduced.fields.Note.tags, 2)
+  assert.equal(notes.introduced.limits.noteList, 2)
 })
 
 test('aDocChangeLeavesTheFingerprint', () => {
@@ -84,77 +156,75 @@ test('aDocChangeLeavesTheFingerprint', () => {
     for (const permission of Object.values(spec.permissions)) permission.title = 'Another title'
   }
   assert.deepEqual(specs.specs.map(spec => fingerprint(spec, specs.core)), before)
-  assert.deepEqual(checkLock(locked, specs), [])
+  const plan = planLock(locked, specs)
+  assert.deepEqual(plan.breaches, [])
+  assert.deepEqual(revisions(plan.lock), revisions(locked))
 })
 
-// Each narrowing case is refused both at the same version and with the version bumped.
-function refusedEitherWay(name: string, change: (spec: any) => void, wanted: string[]) {
-  const versioned = (spec: Spec) => `${name}: its wire changed, so its version needs to go from ` +
-    `${spec.version} to ${spec.version + 1}`
-  const same = checkLock(locked, changed(name, change))
-  const spec = fresh().specs.find(each => each.capability === name) as Spec
-  assert.deepEqual(same, [...wanted.map(line => `${name}: ${line}`), versioned(spec)])
-  assert.deepEqual(checkLock(locked, changed(name, change, true)),
-    wanted.map(line => `${name}: ${line}`))
+// Each narrowing is refused, and the plan lists it under its capability.
+function refused(name: string, change: (spec: any) => void, wanted: string[]) {
+  const plan = planLock(locked, changed(name, change))
+  assert.deepEqual(plan.breaches, wanted.map(line => `${name}: ${line}`))
+  assert.deepEqual(plan.entries.find(entry => entry.name === name)?.refused, wanted)
 }
 
 test('aCallArgFieldOrCodeThatGoesIsRefused', () => {
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     delete spec.calls['slack.user']
   }, ['the call slack.user is gone'])
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     delete spec.calls['slack.history'].args.limit
   }, ['slack.history\'s arg limit is gone'])
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     delete spec.types.SlackMessage.fields.edited
   }, ['SlackMessage\'s field edited is gone'])
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     delete spec.refusals['slack-not-connected']
   }, ['the refusal slack-not-connected is gone'])
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     spec.enums.NoteState = ['draft', 'done']
   }, ['the enum NoteState lost the value needs-you'])
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     delete spec.permissions['notes-tidy']
     spec.calls['notes.tidy'].permission = 'notes-read'
   }, ['the permission notes-tidy is gone', 'notes.tidy needs notes-read now, not notes-tidy'])
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     delete spec.types.SlackUser
     spec.calls['slack.user'].answer = 'json'
   }, ['the type SlackUser is gone', 'slack.user\'s answer has another shape now'])
 })
 
 test('anArgTurnedRequiredIsRefused', () => {
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     delete spec.calls['slack.history'].args.limit.default
   }, ['slack.history\'s arg limit is needed now, where it could be left out'])
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     spec.calls['notes.write'].args.colour = 'string'
   }, ['notes.write\'s new arg colour is needed, so old calls fail'])
   // A new field in a type an arg takes would refuse what modules send without it.
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     spec.types.NoteCard.fields.colour = 'string'
   }, ['NoteCard\'s new field colour would refuse what modules send without it'])
 })
 
 test('aSmallerRangeOrTextCapIsRefused', () => {
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     spec.limits.slackHistory.range = [1, 40]
   }, ['slack.history\'s arg limit takes less than it did'])
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     spec.limits.noteTitle.value = 60
   }, ['notes.write\'s arg title takes less than it did'])
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     spec.calls['notes.write'].args.body.min = 1
   }, ['notes.write\'s arg body takes less than it did'])
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     spec.limits.noteCards.value = 4
   }, ['notes.write\'s arg cards takes less than it did'])
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     spec.calls['slack.history'].args.limit.default = 20
   }, ['slack.history\'s arg limit has another default'])
   // An answer field of another shape, nullable included, is refused too.
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     spec.types.SlackMessage.fields.ts = { nullable: 'ts' }
   }, ['SlackMessage\'s field ts has another shape now'])
 })
@@ -162,40 +232,42 @@ test('aSmallerRangeOrTextCapIsRefused', () => {
 // A cap a module's arg meets through a type is still the arg's cap, so lowering it narrows the
 // call however the arg names the type.
 test('aSmallerCapInATypeAnArgTakesIsRefused', () => {
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     spec.limits.noteLabel.value = 30
   }, ['NoteCard\'s field label takes less than it did'])
-  // Raising it only takes more, so it passes with the next version.
-  assert.deepEqual(checkLock(locked, changed('notes', spec => {
+  // Raising it only takes more, so it goes on to the next revision.
+  const plan = planLock(locked, changed('notes', spec => {
     spec.limits.noteLabel.value = 60
-  }, true)), [])
+  }))
+  assert.deepEqual(plan.breaches, [])
+  assert.equal(plan.lock.capabilities.notes.revision, 3)
 })
 
 // A module reads an answer as it is, so any change to a cap an answer names, or a type only an
 // answer reaches, is another shape, whichever way the cap moves.
 test('aCapAnAnswerNamesKeepsItsValue', () => {
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     spec.limits.noteRows.value = 100
   }, ['notes.list\'s answer has another shape now'])
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     spec.limits.noteRows.value = 300
   }, ['notes.list\'s answer has another shape now'])
 })
 
 test('aCapInATypeOnlyAnAnswerReachesKeepsItsValue', () => {
-  refusedEitherWay('notes', spec => {
+  refused('notes', spec => {
     spec.limits.noteViews.range = [0, 2000000]
   }, ['Note\'s field views has another shape now'])
 })
 
 test('aChangedFormatIsRefused', () => {
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     spec.formats.user = '[U][A-Z0-9]{8,12}'
   }, ['the format user\'s pattern changed'])
-  refusedEitherWay('storage', spec => {
+  refused('storage', spec => {
     spec.limits.storageKey.range = [1, 32]
   }, ['the format key\'s pattern changed'])
-  refusedEitherWay('slack', spec => {
+  refused('slack', spec => {
     delete spec.formats.user
     spec.types.SlackMessage.fields.user = { nullable: 'ts' }
     spec.types.SlackUser.fields.id = 'ts'
@@ -208,40 +280,22 @@ test('aChangedFormatIsRefused', () => {
   ])
 })
 
-test('aNewCallWithTheNextVersionPasses', () => {
-  const add = (spec: any) => {
-    spec.calls['slack.team'] = {
-      client: 'team()', args: {}, answer: 'string', doc: ['The workspace\'s name.'],
-    }
-  }
-  assert.deepEqual(checkLock(locked, changed('slack', add)), [
-    'slack: its wire changed, so its version needs to go from 1 to 2',
-  ])
-  assert.deepEqual(checkLock(locked, changed('slack', add, true)), [])
-  // So do an optional arg, a field in an answer's type and a wider range, each with a new version.
-  assert.deepEqual(checkLock(locked, changed('slack', spec => {
-    spec.calls['slack.thread'].args.limit = { int: 'slackHistory', optional: true }
-    spec.types.SlackMessage.fields.pinned = 'bool'
-    spec.limits.slackHistory.range = [1, 100]
-  }, true)), [])
-})
-
-test('aWiderArgPasses', () => {
+test('aWiderArgTakesTheNextRevision', () => {
   // A format that gives way to any string, or any form to json, takes everything it did.
-  assert.deepEqual(checkLock(locked, changed('slack', spec => {
+  const plan = planLock(locked, changed('slack', spec => {
     spec.calls['slack.user'].args.id = 'string'
     spec.calls['slack.history'].args.channel = { type: 'json', target: 'slack-read' }
-  }, true)), [])
+  }))
+  assert.deepEqual(plan.breaches, [])
+  assert.equal(plan.lock.capabilities.slack.revision, 2)
 })
 
-test('aRefusalTextChangeNeedsANewVersion', () => {
-  const reword = (spec: any) => {
+test('aRefusalTextChangeTakesTheNextRevision', () => {
+  const plan = planLock(locked, changed('slack', spec => {
     spec.refusals['channel-not-chosen'].message = 'The user didn\'t choose this channel.'
-  }
-  assert.deepEqual(checkLock(locked, changed('slack', reword)), [
-    'slack: its wire changed, so its version needs to go from 1 to 2',
-  ])
-  assert.deepEqual(checkLock(locked, changed('slack', reword, true)), [])
+  }))
+  assert.deepEqual(plan.breaches, [])
+  assert.equal(plan.lock.capabilities.slack.revision, 2)
 })
 
 test('theSecretFilterIsInTheFingerprint', () => {
@@ -255,33 +309,30 @@ test('aSpecThatGoesIsRefused', () => {
   const specs = structuredClone(fresh())
   specs.specs = specs.specs.filter(spec => spec.capability !== 'board')
   specs.core.capabilities = specs.core.capabilities.filter(name => name !== 'board')
-  assert.deepEqual(checkLock(locked, specs), [
+  assert.deepEqual(planLock(locked, specs).breaches, [
     'board: core.json doesn\'t list it any more, so every call it had is gone',
   ])
 })
 
-// A copy of the specs with core.json changed, and optionally its version bumped by one.
-function coreChanged(change: (core: any) => void, bump = false, from: Specs = fresh()): Specs {
+// A copy of the specs with core.json changed.
+function coreChanged(change: (core: any) => void, from: Specs = fresh()): Specs {
   const specs = structuredClone(from)
   change(specs.core)
-  if (bump) specs.core.version += 1
   return specs
 }
 
-// Each narrowing of the core is refused both at the same version and with the version bumped.
-function coreRefusedEitherWay(change: (core: any) => void, wanted: string[], from = fresh()) {
-  const lock = nextLock(from)
-  const lines = wanted.map(line => `core: ${line}`)
-  assert.deepEqual(checkLock(lock, coreChanged(change, false, from)),
-    [...lines, 'core: its wire changed, so its version needs to go from 1 to 2'])
-  assert.deepEqual(checkLock(lock, coreChanged(change, true, from)), lines)
+// Each narrowing of the core is refused, planned against the lock the from specs make.
+function coreRefused(change: (core: any) => void, wanted: string[], from = fresh()) {
+  const base = planLock(locked, from).lock
+  assert.deepEqual(planLock(base, coreChanged(change, from)).breaches,
+    wanted.map(line => `core: ${line}`))
 }
 
 test('aCoreCodeThatGoesIsRefused', () => {
-  coreRefusedEitherWay(core => {
+  coreRefused(core => {
     delete core.refusals['too-fast']
   }, ['the refusal too-fast is gone'])
-  coreRefusedEitherWay(core => {
+  coreRefused(core => {
     core.hostRefusals = core.hostRefusals.filter((code: string) => code !== 'bad-call')
   }, ['the host\'s refusal bad-call is gone'])
 })
@@ -289,13 +340,13 @@ test('aCoreCodeThatGoesIsRefused', () => {
 // Every module's calls run under the core's bucket, so a lower cap on them breaks a module that
 // was fine with the old one.
 test('aCoreLimitThatGoesOrDropsIsRefused', () => {
-  coreRefusedEitherWay(core => {
+  coreRefused(core => {
     core.limits.callsPerSecond.value = 5
   }, [
     'the limit callsPerSecond allows less than it did',
     'the bucket calls allows less than it did',
   ])
-  coreRefusedEitherWay(core => {
+  coreRefused(core => {
     delete core.limits.callBurst
     core.limits.bigBurst = { value: 200 }
     core.buckets.calls.burst = 'bigBurst'
@@ -303,15 +354,15 @@ test('aCoreLimitThatGoesOrDropsIsRefused', () => {
 })
 
 test('aCoreBucketThatGoesOrAllowsLessIsRefused', () => {
-  coreRefusedEitherWay(core => {
+  coreRefused(core => {
     delete core.buckets.calls
   }, ['the bucket calls is gone'])
   // A bucket that takes from a lower limit allows less, though no limit it named changed.
-  coreRefusedEitherWay(core => {
+  coreRefused(core => {
     core.limits.slowCalls = { value: 5 }
     core.buckets.calls.perSecond = 'slowCalls'
   }, ['the bucket calls allows less than it did'])
-  coreRefusedEitherWay(core => {
+  coreRefused(core => {
     core.limits.callWait = { seconds: 1 }
     delete core.buckets.calls.perSecond
     core.buckets.calls.refillEvery = 'callWait'
@@ -324,21 +375,24 @@ test('aCoreRangeOrWaitThatAllowsLessIsRefused', () => {
     core.limits.callWait = { seconds: 2 }
     core.buckets.waits = { burst: 'callBurst', refillEvery: 'callWait' }
   })
-  coreRefusedEitherWay(core => {
+  coreRefused(core => {
     core.limits.callSize.range = [1, 50]
   }, ['the limit callSize allows less than it did'], from)
-  coreRefusedEitherWay(core => {
+  coreRefused(core => {
     core.limits.callWait.seconds = 4
   }, ['the limit callWait allows less than it did', 'the bucket waits allows less than it did'],
   from)
-  // A wider range and a shorter wait only allow more, so they pass with the next version.
-  assert.deepEqual(checkLock(nextLock(from), coreChanged(core => {
+  // A wider range and a shorter wait only allow more, so they go on to the next revision.
+  const base = planLock(locked, from).lock
+  const plan = planLock(base, coreChanged(core => {
     core.limits.callSize.range = [0, 200]
     core.limits.callWait.seconds = 1
-  }, true, from)), [])
+  }, from))
+  assert.deepEqual(plan.breaches, [])
+  assert.equal(plan.lock.core.revision, base.core.revision + 1)
 })
 
-test('aCoreChangeThatAllowsMoreNeedsTheNextVersion', () => {
+test('aCoreChangeThatAllowsMoreTakesTheNextRevision', () => {
   const changes: ((core: any) => void)[] = [
     core => {
       core.limits.callsPerSecond.value = 200
@@ -354,19 +408,13 @@ test('aCoreChangeThatAllowsMoreNeedsTheNextVersion', () => {
     },
   ]
   for (const change of changes) {
-    assert.deepEqual(checkLock(locked, coreChanged(change)), [
-      'core: its wire changed, so its version needs to go from 1 to 2',
-    ])
-    assert.deepEqual(checkLock(locked, coreChanged(change, true)), [])
+    const plan = planLock(locked, coreChanged(change))
+    assert.deepEqual(plan.breaches, [])
+    assert.equal(plan.lock.core.revision, 2)
   }
-  // A version that jumps, or one that moves with no change, is refused too.
-  assert.deepEqual(checkLock(locked, coreChanged(core => {
-    changes[0](core)
-    core.version = 3
-  })), ['core: its version went from 1 to 3, where it can only go up by one'])
-  assert.deepEqual(checkLock(locked, coreChanged(() => {}, true)), [
-    'core: its version went from 1 to 2, but its wire didn\'t change',
-  ])
+  const added = planLock(locked, coreChanged(changes[2])).lock.core.introduced
+  assert.equal(added.refusals['too-slow'], 2)
+  assert.equal(added.refusals['too-fast'], 1)
 })
 
 // The order of the specs and of the codes, the caps rows and what only the docs and the Swift
@@ -382,7 +430,35 @@ test('aCoreDocOrOrderChangeLeavesItsFingerprint', () => {
     core.refusals['not-available-yet'].table = 'Never.'
   })
   assert.equal(coreFingerprint(specs.core), locked.core.sha256)
-  assert.deepEqual(checkLock(locked, specs), [])
+  const plan = planLock(locked, specs)
+  assert.deepEqual(plan.breaches, [])
+  assert.equal(plan.lock.core.revision, 1)
+})
+
+test('theSummarySaysWhatEachRevisionGets', () => {
+  const lock = structuredClone(locked)
+  delete lock.capabilities.board
+  const specs = changed('slack', spec => {
+    spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
+  })
+  const lines = summaryLines(planLock(lock, changed('storage', spec => {
+    spec.limits.storageWriteEvery.seconds = 2
+  }, specs)).entries)
+  assert.deepEqual(lines.filter(line => !line.startsWith('  + ') || !line.includes('board')), [
+    'storage 1 -> 2',
+    '  nothing new, so something already there changed in a way modules can notice',
+    'slack 1 -> 2',
+    '  + the call slack.team (since slack 2)',
+    'board is new, at 1',
+    'Unchanged: core at 1, notes at 2',
+  ])
+  assert.ok(lines.includes('  + the call board.cards (since board 1)'), lines.join('\n'))
+  assert.deepEqual(summaryLines(planLock(locked, changed('slack', spec => {
+    delete spec.calls['slack.user']
+  })).entries).slice(0, 2), [
+    'slack is refused, as installed modules rely on what it takes away:',
+    '  - the call slack.user is gone',
+  ])
 })
 
 // A lock that's gone or broken is an error, never an empty lock, which would take any change.
@@ -400,19 +476,19 @@ test('aMissingOrBrokenLockIsAnError', () => {
   assert.throws(() => run(protocol, root, true, noDocs), SpecError)
   writeFileSync(path, '{"generatedBy": "x"}')
   fails('wire.lock.json: needs to be an object with the capabilities it locks')
-  const lock = JSON.parse(lockText(locked))
+  const lock = JSON.parse(lockedText)
   delete lock.capabilities.notes.sha256
   writeFileSync(path, JSON.stringify(lock))
   fails('wire.lock.json: capabilities.notes.sha256: needs to be a SHA-256 in lower-case hex')
-  lock.capabilities.notes = { version: 0, sha256: locked.capabilities.notes.sha256, surface: {} }
+  lock.capabilities.notes = { revision: 0, sha256: locked.capabilities.notes.sha256, surface: {} }
   writeFileSync(path, JSON.stringify(lock))
-  fails('wire.lock.json: capabilities.notes.version: needs to be a whole number from 1')
+  fails('wire.lock.json: capabilities.notes.revision: needs to be a whole number from 1')
   // A surface edited by hand names the member that's wrong, rather than crashing the comparison.
-  lock.capabilities.notes.version = 2
+  lock.capabilities.notes.revision = 2
   writeFileSync(path, JSON.stringify(lock))
   fails('wire.lock.json: capabilities.notes.surface.calls: needs to be an object of calls, each ' +
     'with its permission, args and answer')
-  const surface = JSON.parse(lockText(locked)).capabilities.slack.surface
+  const surface = JSON.parse(lockedText).capabilities.slack.surface
   delete surface.calls['slack.user'].args.id.form
   lock.capabilities.notes.surface = surface
   writeFileSync(path, JSON.stringify(lock))
@@ -428,25 +504,26 @@ test('aMissingOrBrokenLockIsAnError', () => {
   fails('wire.lock.json: capabilities.notes.surface.limits: needs to be an object of limits, ' +
     'each a number or a range\'s ends')
 
-  // The lock's own form and the core's entry are read the same way.
-  const whole = JSON.parse(lockText(locked))
+  // The lock's own form and the core's entry are read the same way, and a lock from before the
+  // history moved into it is another form.
+  const whole = JSON.parse(lockedText)
   delete whole.lockVersion
   writeFileSync(path, JSON.stringify(whole))
-  fails('wire.lock.json: lockVersion: needs to be 1, the only form of the lock this generator ' +
-    'reads')
-  whole.lockVersion = 2
-  writeFileSync(path, JSON.stringify(whole))
-  fails('wire.lock.json: lockVersion: needs to be 1, the only form of the lock this generator ' +
+  fails('wire.lock.json: lockVersion: needs to be 2, the only form of the lock this generator ' +
     'reads')
   whole.lockVersion = 1
+  writeFileSync(path, JSON.stringify(whole))
+  fails('wire.lock.json: lockVersion: needs to be 2, the only form of the lock this generator ' +
+    'reads')
+  whole.lockVersion = 2
   delete whole.core
   writeFileSync(path, JSON.stringify(whole))
   fails('wire.lock.json: core: needs to be an object')
-  whole.core = JSON.parse(lockText(locked)).core
-  whole.core.version = 0
+  whole.core = JSON.parse(lockedText).core
+  whole.core.revision = 0
   writeFileSync(path, JSON.stringify(whole))
-  fails('wire.lock.json: core.version: needs to be a whole number from 1')
-  whole.core.version = 1
+  fails('wire.lock.json: core.revision: needs to be a whole number from 1')
+  whole.core.revision = 1
   whole.core.surface.limits.callBurst = { value: 100, range: [1, 2] }
   writeFileSync(path, JSON.stringify(whole))
   fails('wire.lock.json: core.surface.limits: needs to be an object of limits, each ' +
@@ -458,21 +535,60 @@ test('aMissingOrBrokenLockIsAnError', () => {
     'limits it takes from')
 })
 
-test('theLockFileReadsBackAndFitsTheRepo', () => {
-  const text = lockText(locked)
-  assert.deepEqual(Object.keys(JSON.parse(text)),
-    ['generatedBy', 'lockVersion', 'core', 'capabilities'])
-  assert.deepEqual(readLock(text).capabilities, locked.capabilities)
-  assert.deepEqual(readLock(text).core, locked.core)
-  for (const line of text.split('\n')) assert.ok(line.length <= 100, line)
+// The history is the one record of when each item came, so a lock whose history doesn't give
+// every item its surface has a revision from 1 to the entry's, and nothing else, doesn't read.
+test('theHistoryHasToMatchTheSurface', () => {
+  const fails = (change: (lock: any) => void, message: string) => {
+    const lock = JSON.parse(lockedText)
+    change(lock)
+    assert.throws(() => readLock(JSON.stringify(lock)), (error: unknown) =>
+      error instanceof SpecError && error.message === `wire.lock.json: ${message}`)
+  }
+  fails(lock => {
+    delete lock.capabilities.notes.introduced.refusals['note-locked']
+  }, 'capabilities.notes.introduced.refusals: has no revision for the refusal note-locked, which ' +
+    'the surface has')
+  fails(lock => {
+    delete lock.capabilities.notes.introduced.args['notes.list']
+  }, 'capabilities.notes.introduced.args: has no revision for notes.list\'s arg limit, which the ' +
+    'surface has')
+  fails(lock => {
+    lock.capabilities.notes.introduced.calls['notes.gone'] = 1
+  }, 'capabilities.notes.introduced.calls: has a revision for the call notes.gone, which the ' +
+    'surface doesn\'t have')
+  fails(lock => {
+    lock.capabilities.notes.introduced.calls['notes.list'] = 3
+  }, 'capabilities.notes.introduced.calls: needs to be an object of revisions from 1 to 2')
+  fails(lock => {
+    lock.capabilities.slack.introduced.fields.SlackMessage = 1
+  }, 'capabilities.slack.introduced.fields: needs to be an object of revisions from 1 to 1, ' +
+    'under the name of each item\'s owner')
+  fails(lock => {
+    delete lock.capabilities.slack.introduced
+  }, 'capabilities.slack.introduced: needs to be an object')
+  fails(lock => {
+    lock.capabilities.slack.introduced.types = {}
+  }, 'capabilities.slack.introduced.types: isn\'t a member the history has')
+  fails(lock => {
+    delete lock.core.introduced.hostRefusals['bad-call']
+  }, 'core.introduced.hostRefusals: has no revision for the host\'s refusal bad-call, which the ' +
+    'surface has')
 })
 
-// A repo folder of its own with the good fixture as its protocol package, generated once.
+test('theLockFileReadsBackAndFitsTheRepo', () => {
+  assert.deepEqual(Object.keys(JSON.parse(lockedText)),
+    ['generatedBy', 'lockVersion', 'core', 'capabilities'])
+  assert.deepEqual(readLock(lockedText).capabilities, locked.capabilities)
+  assert.deepEqual(readLock(lockedText).core, locked.core)
+  for (const line of lockedText.split('\n')) assert.ok(line.length <= 100, line)
+})
+
+// A repo folder of its own with the good fixture, and its lock, as its protocol package,
+// generated once.
 function generated(): { root: string; protocol: string } {
   const root = mkdtempSync(join(scratch, 'repo-'))
   const protocol = join(root, 'modules', 'protocol')
   cpSync(good, protocol, { recursive: true })
-  writeFileSync(join(protocol, 'wire.lock.json'), lockText(locked))
   assert.deepEqual(run(protocol, root, false, noDocs).breaches, [])
   return { root, protocol }
 }
@@ -490,29 +606,32 @@ function snapshot(root: string): Map<string, string> {
   return found
 }
 
-// Drops slack.user from the copy's slack.json, with its examples, at the next version.
-function dropSlackUser(protocol: string) {
-  const path = join(protocol, 'capabilities', 'slack.json')
+// Changes one spec file in the copy, writing it back as ASCII as a spec has to be.
+function edit(protocol: string, name: string, change: (spec: any) => void) {
+  const path = join(protocol, 'capabilities', `${name}.json`)
   const spec = JSON.parse(readFileSync(path, 'utf8'))
+  change(spec)
+  writeFileSync(path, JSON.stringify(spec, null, 2).replace(/[^\x00-\x7f]/g, char =>
+    `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`))
+}
+
+// Drops slack.user from the copy's slack.json, with its sample and examples.
+function dropSlackUser(spec: any) {
   delete spec.calls['slack.user']
   delete spec.samples.demo['slack.user']
   spec.examples = spec.examples.filter((example: { call: string }) => example.call !== 'slack.user')
-  spec.version = 2
-  const ascii = JSON.stringify(spec, null, 2).replace(/[^\x00-\x7f]/g, char =>
-    `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
-  writeFileSync(path, ascii)
 }
 
 test('checkListsEachBreach', () => {
   const { root, protocol } = generated()
-  dropSlackUser(protocol)
-  const notes = join(protocol, 'capabilities', 'notes.json')
-  writeFileSync(notes, readFileSync(notes, 'utf8').replace('"value": 80', '"value": 60'))
+  edit(protocol, 'slack', dropSlackUser)
+  edit(protocol, 'notes', spec => {
+    spec.limits.noteTitle.value = 60
+  })
   const before = snapshot(root)
   const result = run(protocol, root, true, noDocs)
   assert.deepEqual(result.breaches, [
     'notes: notes.write\'s arg title takes less than it did',
-    'notes: its wire changed, so its version needs to go from 2 to 3',
     'slack: the call slack.user is gone',
   ])
   assert.deepEqual(result.stale, [])
@@ -521,10 +640,34 @@ test('checkListsEachBreach', () => {
 
 test('plainGenerateWritesNothingOnABreach', () => {
   const { root, protocol } = generated()
-  dropSlackUser(protocol)
+  edit(protocol, 'slack', dropSlackUser)
   const before = snapshot(root)
   const result = run(protocol, root, false, noDocs)
   assert.deepEqual(result.breaches, ['slack: the call slack.user is gone'])
   assert.deepEqual(result.written, [])
   assert.deepEqual(snapshot(root), before)
+})
+
+// Every file goes through a temporary file beside it that's renamed into place once they're all
+// written, so a write that fails partway leaves every file as it was and no temporary file behind.
+test('aPlainRunWritesWholeFilesOrNone', () => {
+  const { root, protocol } = generated()
+  edit(protocol, 'slack', spec => {
+    spec.limits.slackHistory.range = [1, 100]
+  })
+  const testing = join(root, 'modules', 'framework', 'src', 'testing', 'generated')
+  const before = snapshot(root)
+  chmodSync(testing, 0o555)
+  try {
+    assert.throws(() => run(protocol, root, false, noDocs), /EACCES|permission denied/i)
+  } finally {
+    chmodSync(testing, 0o755)
+  }
+  assert.deepEqual(snapshot(root), before)
+
+  const written = run(protocol, root, false, noDocs)
+  assert.ok(written.written.includes('modules/protocol/wire.lock.json'))
+  assert.ok(written.written.some(path => path.endsWith('/testing/generated/slack.ts')))
+  assert.ok(![...snapshot(root).keys()].some(path => path.endsWith('.tmp')))
+  assert.deepEqual(run(protocol, root, true, noDocs).stale, [])
 })

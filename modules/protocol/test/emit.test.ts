@@ -19,9 +19,10 @@ import { pathToFileURL } from 'node:url'
 
 import { loadSpecs } from '../src/check.ts'
 import { envelope } from '../src/emit-swift.ts'
-import { lockText, nextLock } from '../src/lock.ts'
+import { readLock } from '../src/lock.ts'
 import { camel, pascal } from '../src/model.ts'
 import { checkOutput, OutputError, outputs } from '../src/outputs.ts'
+import { planLock } from '../src/plan.ts'
 import { run } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
 import type { Json, Spec } from '../src/spec.ts'
@@ -34,7 +35,10 @@ after(() => rmSync(scratch, { recursive: true, force: true }))
 // A test's own repo has no modules.md, so its runs write no tables.
 const noDocs: RunOptions = { noDocs: true }
 
-const files = outputs(loadSpecs(good))
+// The fixture's lock, which has notes at 2.
+const goodLock = readLock(readFileSync(join(good, 'wire.lock.json'), 'utf8'))
+
+const files = outputs(loadSpecs(good), goodLock)
 
 // The golden copy's name for an output: its file name, with the TypeScript ones saying which
 // half of the framework they're for.
@@ -221,7 +225,9 @@ test('theGeneratedTypeScriptTakesEachExample', async () => {
 
 test('noSpecsListedWritesNothing', () => {
   const specs = loadSpecs(good)
-  assert.deepEqual([...outputs({ core: { ...specs.core, capabilities: [] }, specs: [] })], [])
+  const core = { ...specs.core, capabilities: [] }
+  const lock = planLock({ ...goodLock, capabilities: {} }, { core, specs: [] }).lock
+  assert.deepEqual([...outputs({ core, specs: [] }, lock)], [])
 })
 
 // A spec with no calls, as links.json is, gets no call enum, as Swift won't give an enum with no
@@ -232,7 +238,7 @@ test('noSpecsListedWritesNothing', () => {
 test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
   const core = loadSpecs(good).core
   const pins: Spec = {
-    capability: 'pins', version: 1, doc: ['Pins a module shows, which only the user opens.'],
+    capability: 'pins', doc: ['Pins a module shows, which only the user opens.'],
     permissions: {
       'open-pins': {
         tier: 'permissive', approved: '2026-12-16', title: 'Open pins',
@@ -242,7 +248,8 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     formats: {}, enums: {}, limits: {}, buckets: {}, refusals: {}, types: {}, calls: {},
     samples: {}, examples: [],
   }
-  const made = outputs({ core: { ...core, capabilities: ['pins'] }, specs: [pins] })
+  const specs = { core: { ...core, capabilities: ['pins'] }, specs: [pins] }
+  const made = outputs(specs, planLock({ ...goodLock, capabilities: {} }, specs).lock)
   const swift = made.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
     'Pins.generated.swift') ?? ''
   assert.doesNotMatch(swift, /enum /)
@@ -263,14 +270,11 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
   assert.ok(testing.includes(`\n${target.join('\n')}\n`), testing)
 })
 
-// A repo folder of its own with the good fixture as its protocol package. The lock starts with
-// the fixture in it, as notes is at version 2 and a new spec has to start at 1.
+// A repo folder of its own with the good fixture, and its lock, as its protocol package.
 function repo(): { root: string; protocol: string } {
   const root = mkdtempSync(join(scratch, 'repo-'))
   const protocol = join(root, 'modules', 'protocol')
   cpSync(good, protocol, { recursive: true })
-  writeFileSync(join(protocol, 'wire.lock.json'),
-    lockText(nextLock(loadSpecs(good))))
   return { root, protocol }
 }
 

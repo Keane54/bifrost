@@ -1,5 +1,4 @@
 {
-  "version": 1,
   "capabilities": ["storage", "notes", "slack", "board"],
   "refusalOrder": [
     "module-off",

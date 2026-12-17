@@ -1,6 +1,5 @@
 {
   "capability": "jobs",
-  "version": 2,
   "doc": ["Short jobs a module hands an AI model through Bifrost, which can't use the web, files",
           "or tools. A job waits for the user's Refresh unless the module also has",
           "llm-jobs-auto, then for its turn, and counts against the module's daily cap and",
@@ -16,8 +15,8 @@
     "jobInput": { "value": 24000, "client": true },
     "dailyCap": { "value": 50 },
     "dailyCapRange": { "range": [1, 500] },
-    "dailyCapInAll": { "value": 200, "since": 2 },
-    "dailyCapInAllRange": { "range": [1, 1000], "since": 2 },
+    "dailyCapInAll": { "value": 200 },
+    "dailyCapInAllRange": { "range": [1, 1000] },
     "jobsPerModule": { "value": 1 },
     "jobsInAll": { "value": 2, "doc": ["The places for running jobs at once in all, not",
       "heimdall.json's jobsInAll, which is the day's count."] },
@@ -36,7 +35,7 @@
   "refusals": {
     "job-cap-reached": { "approved": "2026-12-01",
       "message": "This module has used all its module jobs for today." },
-    "bifrost-job-cap-reached": { "approved": "2026-12-16", "since": 2,
+    "bifrost-job-cap-reached": { "approved": "2026-12-16",
       "message": "Daily module job cap reached." },
     "job-cancelled": { "approved": "2026-12-01",
       "message": "This module job was cancelled before it finished." },

@@ -1,6 +1,5 @@
 {
   "capability": "notes",
-  "version": 2,
   "doc": ["Notes a module keeps, and the jobs it runs over them. It's a test spec that uses",
           "every form the checker takes that storage and slack don't."],
   "permissions": {
@@ -19,8 +18,8 @@
     "noteTopic": { "value": 40 },
     "noteBurst": { "value": 10 },
     "noteRefill": { "seconds": 6 },
-    "noteList": { "range": [1, 50], "client": true, "since": 2 },
-    "noteListDefault": { "value": 30, "client": true, "since": 2 },
+    "noteList": { "range": [1, 50], "client": true },
+    "noteListDefault": { "value": 30, "client": true },
     "noteRows": { "value": 200, "doc": ["The most rows notes.list gives."] },
     "noteViews": { "range": [0, 1000000] }
   },
@@ -30,7 +29,7 @@
     ["A notes list", "{noteList} notes, and {noteListDefault} when limit is left out"]
   ],
   "refusals": {
-    "note-locked": { "approved": "2026-12-16", "since": 2,
+    "note-locked": { "approved": "2026-12-16",
       "message": "This note is locked, so it can't change." }
   },
   "types": {
@@ -41,7 +40,7 @@
         "id": "noteId", "state": "NoteState", "title": { "kept": 80, "trim": true },
         "body": { "kept": 4000, "lines": true, "ellipsis": true }, "savedAt": "time",
         "pinned": "bool", "views": { "int": "noteViews" }, "parent": { "nullable": "noteId" },
-        "tags": { "type": "json", "since": 2 }
+        "tags": { "type": "json" }
       }
     },
     "NoteCard": { "fields": { "label": { "text": "noteLabel" }, "text": "string" } },
@@ -50,8 +49,8 @@
   },
   "calls": {
     "notes.list": {
-      "client": "list({ limit })", "permission": "notes-read", "fit": "notes", "since": 2,
-      "args": { "limit": { "int": "noteList", "default": "noteListDefault", "since": 2 } },
+      "client": "list({ limit })", "permission": "notes-read", "fit": "notes",
+      "args": { "limit": { "int": "noteList", "default": "noteListDefault" } },
       "answer": { "list": "Note", "most": "noteRows", "unique": "id" },
       "doc": ["The notes, newest first, up to limit of them."],
       "table": { "answer": "The notes, newest first" },
