@@ -167,8 +167,10 @@ export function run(
     removed: [],
   }
   if (result.breaches.length > 0) return result
+  // Recording a row needs the tags here anyway, so then every row has to have its tag, which
+  // keeps a row no tag backs from riding in with it.
   result.releaseRefusals = tableProblems(table, plan.lock, baseTable,
-    tagReader(repo, lockFile, releasesName), lockFile)
+    tagReader(repo, lockFile, releasesName), options.record !== undefined)
   if (result.releaseRefusals.length > 0) return result
 
   const docsFile = join(repo, docsPath)

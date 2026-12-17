@@ -2,16 +2,19 @@
 // framework 1 baseline, the capability revisions every supported host has, and a row for each
 // Bifrost release that bundles the module host, with the core's and each capability's revision as
 // that release's wire.lock.json has them. Rows only ever come from --record-release, which reads
-// the tag's lock with git, and a row on the base never changes. The baseline is set by hand and
+// the tag's lock with git and puts the row in release order, so a release that was missed can
+// still get its row, and a row on the base never changes. The baseline is set by hand and
 // reviewed, like the lock's seed, as it's what the first release with the module host really
 // ships (user decision, 2026-12-17): it can change while the base has no row, never goes above the
 // lock, has to match the first row once there is one and stays as it is from then on. A tag
-// whose tree has no wire.lock.json came before the lock, when no Release build bundled the host,
-// so it needs no row.
+// whose tree has no wire.lock.json anywhere came before the lock, when no Release build bundled
+// the host, so it needs no row, but only before the first release that has one: a later one
+// without a lock is something to look into. The table is for the CLI and the docs, as a build
+// only knows the releases before it, so the app never names one (user decision, 2026-12-17).
 import { existsSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 
-import { fileAt, isShallow, tagCommit, tags } from './base.ts'
+import { fileAt, isShallow, protocolLocks, tagCommit, tags } from './base.ts'
 import { pathText, SpecError } from './check.ts'
 import type { Problem } from './check.ts'
 import { readLock } from './lock.ts'
@@ -95,7 +98,9 @@ export function readReleases(text: string, file = releasesName): Releases {
           revisions(['baselines', name], baseline)
         }
       }
-      if (!Object.hasOwn(baselines, framework)) fail(['baselines'], 'needs framework 1\'s')
+      if (!Object.hasOwn(baselines, framework)) {
+        fail(['baselines'], 'needs framework 1\'s baseline')
+      }
     } else if (baselines !== undefined) {
       fail(['baselines'], 'needs to be an object of baselines by framework')
     }
@@ -188,19 +193,50 @@ export function rowFromLock(version: string, text: string, where: string): Relea
   return { bifrost: version, core: core as number, capabilities }
 }
 
-// What a local tag says of a release: undefined when there's no such tag here, null when its tree
-// has no lock, so the release needs no row, and otherwise the row its lock gives.
-export type AtTag = (version: string) => ReleaseRow | null | undefined
+// What a release's tag says of its lock: the row the lock gives, with where the tag's tree keeps
+// it, which is an older path when the protocol folder has moved since; no wire.lock.json anywhere,
+// as before the module host; or locks it can't place, either in more than one protocol folder
+// (folders) or outside any.
+export type TagLock =
+  | { found: 'lock'; row: ReleaseRow; path: string }
+  | { found: 'none' }
+  | { found: 'unclear'; paths: string[]; folders: boolean }
 
-// Reads each release's tag here, with its lock at lockFile, a path from the repo's root. flag
-// starts any error git gives reading it, naming what asked.
+// What a local tag says of a release, or undefined when there's no such tag here.
+export type AtTag = (version: string) => TagLock | undefined
+
+// Why a tag's lock can't be placed, such as "v1.9.0 has a protocol folder at a and at b".
+function unclear(tag: string, found: { paths: string[]; folders: boolean }): string {
+  if (found.folders) {
+    return `${tag} has a protocol folder at ${found.paths.map(dirname).join(' and at ')}`
+  }
+  return `${tag} has ${found.paths.join(' and ')} but no protocol folder around it`
+}
+
+// Reads each release's tag here, once each: its lock at lockFile, a path from the repo's root,
+// or when the tag's tree has none there, the lock in its one protocol folder, wherever that was
+// then. flag starts any error git gives reading it, naming what asked.
 export function tagReader(repo: string, lockFile: string, flag: string): AtTag {
-  return version => {
+  const read = (version: string): TagLock | undefined => {
     const tag = tagOf(version)
     const commit = tagCommit(repo, tag)
     if (commit === undefined) return undefined
+    const lockAt = (path: string, text: string): TagLock =>
+      ({ found: 'lock', row: rowFromLock(version, text, `${path} at ${tag}`), path })
     const text = fileAt(repo, commit, lockFile, flag)
-    return text === undefined ? null : rowFromLock(version, text, `${lockFile} at ${tag}`)
+    if (text !== undefined) return lockAt(lockFile, text)
+    const { locks, folders } = protocolLocks(repo, commit, flag)
+    const [only] = folders
+    const moved = folders.length === 1 ? fileAt(repo, commit, only, flag) : undefined
+    if (moved !== undefined) return lockAt(only, moved)
+    if (folders.length > 1) return { found: 'unclear', paths: folders, folders: true }
+    if (locks.length > 0) return { found: 'unclear', paths: locks, folders: false }
+    return { found: 'none' }
+  }
+  const seen = new Map<string, TagLock | undefined>()
+  return version => {
+    if (!seen.has(version)) seen.set(version, read(version))
+    return seen.get(version)
   }
 }
 
@@ -225,79 +261,110 @@ const sameRow = (a: ReleaseRow, b: ReleaseRow) => a.bifrost === b.bifrost && a.c
 
 const baselineName = `the framework ${framework} baseline`
 
-// Each way the table breaks its rules against the lock the generator writes, by releases.json:
-// rows out of release order, a revision above the lock, a baseline that isn't what the first row
-// ships, a row or a frozen baseline that differs from the base's, and a row that isn't what its
-// tag's lock says, where the tag is here. base is the table at the base commit, if it has one.
+// A row that's wrong comes out and goes back in from its tag, the only place a row comes from.
+const recordAgain = (version: string) =>
+  `so take out its row and run --record-release ${tagOf(version)}`
+
+// Each way the table breaks its rules against the lock the generator writes, by releases.json,
+// each saying what to do about it: rows out of release order, a revision above the lock, a row or
+// a frozen baseline that differs from the base's, a baseline that isn't what the first row ships,
+// and a row that isn't what its tag's lock says, where the tag is here. base is the table at the
+// base commit, if it has one. With tagged, as when recording a row or checking a release, every
+// row's tag has to be here too, so a row no tag backs can't stay.
 export function tableProblems(table: Releases, lock: Lock, base: Releases | undefined,
-  atTag: AtTag, lockFile: string): string[] {
+  atTag: AtTag, tagged = false): string[] {
   const problems: string[] = []
   const rows = table.releases
   rows.forEach((row, place) => {
     const before = rows[place - 1]
     if (before === undefined) return
     const order = compareVersions(before.bifrost, row.bifrost)
-    if (order === 0) problems.push(`${row.bifrost} has two rows`)
-    else if (order > 0) problems.push(`${row.bifrost} comes after ${before.bifrost}, out of order`)
+    if (order === 0) problems.push(`${row.bifrost} has two rows, so take one out`)
+    else if (order > 0) {
+      problems.push(`${row.bifrost} comes after ${before.bifrost}, so put the rows in release ` +
+        'order')
+    }
   })
 
   const locked = Object.fromEntries(Object.entries(lock.capabilities).map(([name, entry]) =>
     [name, entry.revision]))
-  const aboveLock = (subject: string, revisions: Record<string, number>) => {
+  const aboveLock = (subject: string, revisions: Record<string, number>,
+    action: (has?: number) => string) => {
     for (const [name, revision] of Object.entries(revisions)) {
       const has = own(locked, name)
-      if (has === undefined) problems.push(`${subject} has ${name}, which the lock doesn't have`)
-      else if (revision > has) {
-        problems.push(`${subject} has ${name} at ${revision}, above the lock's ${has}`)
+      if (has === undefined) {
+        problems.push(`${subject} has ${name}, which the lock doesn't have, ${action()}`)
+      } else if (revision > has) {
+        problems.push(`${subject} has ${name} at ${revision}, above the lock's ${has}, ` +
+          action(has))
       }
     }
   }
   const baseline = table.baselines[framework]
-  aboveLock(baselineName, baseline)
+  aboveLock(baselineName, baseline, has =>
+    (has === undefined ? 'so take it out' : `so lower it to ${has}`))
   for (const row of rows) {
     if (row.core > lock.core.revision) {
       problems.push(`${row.bifrost} has core at ${row.core}, above the lock's ` +
-        `${lock.core.revision}`)
+        `${lock.core.revision}, ${recordAgain(row.bifrost)}`)
     }
-    aboveLock(row.bifrost, row.capabilities)
-  }
-
-  const first = rows[0]
-  if (first !== undefined) {
-    problems.push(...differences(baselineName, `${first.bifrost}, the first release with the ` +
-      'module host,', baseline, first.capabilities))
+    aboveLock(row.bifrost, row.capabilities, () => recordAgain(row.bifrost))
   }
 
   if (base !== undefined) {
     for (const was of base.releases) {
       const now = rows.find(row => row.bifrost === was.bifrost)
-      if (now === undefined) problems.push(`the row for ${was.bifrost} is gone`)
-      else if (!sameRow(now, was)) problems.push(`the row for ${was.bifrost} changed`)
+      const put = 'so put it back as the base has it'
+      if (now === undefined) problems.push(`the row for ${was.bifrost} is gone, ${put}`)
+      else if (!sameRow(now, was)) problems.push(`the row for ${was.bifrost} changed, ${put}`)
     }
-    const frozen = base.releases.length > 0
-    if (frozen && differences('', '', baseline, base.baselines[framework]).length > 0) {
-      problems.push(`${baselineName} changed after the first row froze it`)
-    }
+  }
+  // Once the base has a row, the baseline froze with the first of them.
+  const frozen = base !== undefined && base.releases.length > 0 ? base : undefined
+  const moved = frozen !== undefined &&
+    differences('', '', baseline, frozen.baselines[framework]).length > 0
+  if (moved) {
+    problems.push(`${baselineName} changed after the first row froze it, so put back the base's`)
+  }
+  const first = rows[0]
+  if (first !== undefined && !moved) {
+    // Before that it follows the first row, but a release that was missed and comes before the
+    // row it froze with can't move it.
+    const action = frozen === undefined ? `so set the baseline to ${first.bifrost}'s`
+      : `and the baseline froze with ${frozen.releases[0].bifrost}, so look into it before ` +
+        'changing either'
+    problems.push(...differences(baselineName, `${first.bifrost}, the first release with the ` +
+      'module host,', baseline, first.capabilities).map(line => `${line}, ${action}`))
   }
 
   for (const row of rows) {
-    const tagged = atTag(row.bifrost)
+    const found = atTag(row.bifrost)
     const tag = tagOf(row.bifrost)
-    if (tagged === null) {
-      problems.push(`${tag} has no ${lockFile}, so ${row.bifrost} needs no row`)
-    } else if (tagged !== undefined) {
-      const other = `the lock at ${tag}`
-      if (tagged.core !== row.core) {
-        problems.push(`${row.bifrost} has core at ${row.core}, but ${other} has ${tagged.core}`)
+    if (found === undefined) {
+      if (tagged) {
+        problems.push(`${row.bifrost} has no tag ${tag} here, so fetch the tags or take out ` +
+          'its row')
       }
-      problems.push(...differences(row.bifrost, other, row.capabilities, tagged.capabilities))
+    } else if (found.found === 'none') {
+      problems.push(`${tag} has no wire.lock.json, so take out ${row.bifrost}'s row`)
+    } else if (found.found === 'unclear') {
+      problems.push(`${unclear(tag, found)}, so look into it before keeping ${row.bifrost}'s row`)
+    } else {
+      const other = `the lock at ${tag}`
+      const unlike = differences(row.bifrost, other, row.capabilities, found.row.capabilities)
+      if (found.row.core !== row.core) {
+        unlike.unshift(`${row.bifrost} has core at ${row.core}, but ${other} has ${found.row.core}`)
+      }
+      problems.push(...unlike.map(line => `${line}, ${recordAgain(row.bifrost)}`))
     }
   }
   return problems.map(line => `${releasesName}: ${line}`)
 }
 
-// The table with the row for tag appended, read from that tag's lock at lockFile. Throws
-// ReleaseError for a tag that isn't a release's, isn't here, has no lock or already has its row.
+// The table with the row for tag in release order, read from that tag's lock, at lockFile or
+// wherever the tag's protocol folder was. Every other row stays as it is, and so does the
+// baseline, so a release that was missed can get its row later. Throws ReleaseError for a tag
+// that isn't a release's, isn't here, has no lock it can read or already has its row.
 export function recordRelease(repo: string, table: Releases, tag: string,
   lockFile: string): { table: Releases; row: ReleaseRow } {
   const flag = '--record-release'
@@ -306,14 +373,24 @@ export function recordRelease(repo: string, table: Releases, tag: string,
     throw new ReleaseError(`${flag}: "${tag}" isn't a release tag such as v1.8.0`)
   }
   if (table.releases.some(row => row.bifrost === version)) {
-    throw new ReleaseError(`${flag}: ${releasesName} already has ${version}`)
+    throw new ReleaseError(`${flag}: ${releasesName} already has ${version}, so there's ` +
+      'nothing to record')
   }
-  const row = tagReader(repo, lockFile, flag)(version)
-  if (row === undefined) {
+  const found = tagReader(repo, lockFile, flag)(version)
+  if (found === undefined) {
     throw new ReleaseError(`${flag}: there's no tag ${tag} here, so fetch the tags first`)
   }
-  if (row === null) throw new ReleaseError(`${flag}: ${tag} has no ${lockFile}, so it needs no row`)
-  return { table: { ...table, releases: [...table.releases, row] }, row }
+  if (found.found === 'none') {
+    throw new ReleaseError(`${flag}: ${tag} has no wire.lock.json, so there's no row to record`)
+  }
+  if (found.found === 'unclear') {
+    throw new ReleaseError(`${flag}: ${unclear(tag, found)}, so it can't tell which lock to ` +
+      'record')
+  }
+  const releases = [...table.releases]
+  const after = releases.findIndex(row => compareVersions(row.bifrost, version) > 0)
+  releases.splice(after === -1 ? releases.length : after, 0, found.row)
+  return { table: { ...table, releases }, row: found.row }
 }
 
 export interface ReleaseCheck {
@@ -323,11 +400,15 @@ export interface ReleaseCheck {
   refused: string[]
 }
 
-// The Release workflow's check, run with the full history: the table keeps its rules with every
-// row held to its tag, and the newest release tag that needs a row has one, so the table is never
-// more than one release behind. With no row yet, the release about to start is the first with the
-// module host, so the baseline has to be what it ships. It reads the checkout's lock, which CI
-// has already held to the specs, and the checkout's table, and needs no base.
+// The Release workflow's check, run with the full history. The table keeps its rules with every
+// row held to its tag, and every release tag with the protocol's lock, wherever its tree keeps
+// it, has its row, so a release with the module host can't go unrecorded, first, last or in the
+// middle. Releases with the host start at the first such tag, so a later tag with no lock, or one
+// whose lock can't be placed, is refused for someone to look into rather than passed, while a
+// tag before it needs no row. With no such tag yet, the release about to start is the first with
+// the module host, which can start before it has a tag, and the baseline has to be what it ships.
+// It reads the checkout's lock, which CI has already held to the specs, and the checkout's table,
+// and needs no base.
 export function releaseCheck(protocol: string, repo: string): ReleaseCheck {
   const flag = '--check-release'
   const lockPath = join(protocol, 'wire.lock.json')
@@ -343,39 +424,55 @@ export function releaseCheck(protocol: string, repo: string): ReleaseCheck {
       'Fetch the full history first, as fetch-depth: 0 does.'] }
   }
   const atTag = tagReader(repo, lockFile, flag)
-  const refused = tableProblems(table, lock, undefined, atTag, lockFile)
-  for (const row of table.releases) {
-    if (atTag(row.bifrost) === undefined) {
-      refused.push(`${releasesName}: ${row.bifrost} has no tag ${tagOf(row.bifrost)} here`)
+  const refused = tableProblems(table, lock, undefined, atTag, true)
+  const versions = tags(repo).flatMap(tag => versionOf(tag) ?? []).sort(compareVersions)
+  const hosted = versions.filter(version => atTag(version)?.found === 'lock')
+  const [first] = hosted
+  const file = relative(repo, join(protocol, releasesName))
+  const generator = relative(repo, join(protocol, 'generate.ts'))
+  // A tag with a row was held to it above.
+  const rowless = versions.filter(each => !table.releases.some(row => row.bifrost === each))
+  for (const version of rowless) {
+    const found = atTag(version)
+    const tag = tagOf(version)
+    if (found?.found === 'lock') {
+      refused.push(`${tag} has no row in ${file}. Run node ${generator} --record-release ${tag}, ` +
+        'merge what it writes, then release.')
+    } else if (found?.found === 'unclear') {
+      refused.push(`${unclear(tag, found)}, so look into it before releasing.`)
+    } else if (first !== undefined && compareVersions(version, first) > 0) {
+      refused.push(`${tag} has no wire.lock.json, though it came after ${tagOf(first)}, the ` +
+        'first release with the module host, so look into what it shipped before releasing.')
     }
   }
-  const lines: string[] = []
-  const newest = tags(repo).flatMap(tag => versionOf(tag) ?? [])
-    .sort(compareVersions).at(-1)
+  if (refused.length > 0) return { lines: [], refused }
+
+  const newest = versions.at(-1)
+  const last = hosted.at(-1)
   if (newest === undefined) {
-    lines.push('There\'s no release tag yet, so no row is needed.')
-  } else if (atTag(newest) === null) {
-    lines.push(`The newest tag, ${tagOf(newest)}, has no ${lockFile}, so it needs no row.`)
-  } else if (table.releases.some(row => row.bifrost === newest)) {
-    lines.push(`The newest tag, ${tagOf(newest)}, has its row.`)
-  } else {
-    const file = relative(repo, join(protocol, releasesName))
-    refused.push(`${tagOf(newest)} has no row in ${file}. Run node modules/protocol/` +
-      `generate.ts --record-release ${tagOf(newest)}, merge what it writes, then release.`)
+    return firstRelease(table, lock, 'There\'s no release tag yet, so no row is needed.')
   }
-  if (table.releases.length === 0 && refused.length === 0) {
-    const locked = Object.fromEntries(Object.entries(lock.capabilities).map(([name, entry]) =>
-      [name, entry.revision]))
-    const differ = differences(baselineName, 'this release', table.baselines[framework], locked)
-    if (differ.length > 0) {
-      refused.push(...differ.map(line => `${releasesName}: ${line}`),
-        `This is the first release with the module host, so set ${baselineName} to what it ` +
-          'ships.')
-    } else {
-      lines.push(`With no row yet, this is the first release with the module host, and ` +
-        `${baselineName} is what it ships.`)
-    }
+  if (first === undefined || last === undefined) {
+    return firstRelease(table, lock, `No release tag up to ${tagOf(newest)} has a ` +
+      'wire.lock.json, so none needs a row.')
   }
-  return { lines, refused }
+  const found = hosted.length === 1
+    ? `The one release with the module host, ${tagOf(first)}, has its row.`
+    : `Each release with the module host, from ${tagOf(first)} to ${tagOf(last)}, has its row.`
+  return { lines: [found], refused: [] }
 }
 
+// With no release with the module host yet, the one about to start is the first, so the
+// baseline has to be what it ships, which is the checkout's lock.
+function firstRelease(table: Releases, lock: Lock, found: string): ReleaseCheck {
+  const locked = Object.fromEntries(Object.entries(lock.capabilities).map(([name, entry]) =>
+    [name, entry.revision]))
+  const differ = differences(baselineName, 'this release', table.baselines[framework], locked)
+  if (differ.length > 0) {
+    return { lines: [], refused: [...differ.map(line => `${releasesName}: ${line}`),
+      `This is the first release with the module host, so set ${baselineName} to what it ` +
+        'ships.'] }
+  }
+  return { lines: [found, `With no row yet, this is the first release with the module host, ` +
+    `and ${baselineName} is what it ships.`], refused: [] }
+}

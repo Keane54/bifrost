@@ -396,17 +396,26 @@ Nobody types a row. Once a release is out, a small PR runs
 node modules/protocol/generate.ts --record-release v1.8.0
 ```
 
-which reads that tag's `wire.lock.json` with git, appends its core's and capabilities' revisions
-and writes everything made from them, so fetch the tags first. A tag whose tree has no
-`wire.lock.json` came before the lock, when no Release build bundled the host, so v1.7.0 and every
-tag before it needs no row and the command refuses one.
+which reads that tag's `wire.lock.json` with git, puts its core's and capabilities' revisions in
+the table in release order and writes everything made from them, so fetch the tags first. A
+release that was missed gets its row the same way later, before or between the others, and no
+other row or the baseline changes with it. The command refuses a tag that already has its row, a
+table with a row no tag here backs or one its tag's lock disagrees with, and a tag with no lock it
+can read. A tag whose tree has no `wire.lock.json` came before the lock, when no Release build
+bundled the host, so v1.7.0 and every tag before it needs no row. When the protocol folder has
+moved since a release, its tag still has the lock where the folder was then, and the command reads
+it there: in the one folder of the tag's tree with a `wire.lock.json` beside a `core.json` and a
+`capabilities` folder, leaving out the test fixtures inside it.
 
 The baseline is set by hand and reviewed, like the lock's seed, as it's what the first release with
 the module host really ships (user decision, 2026-12-17). Until that release has a row it can move,
-and today it's the lock's revisions. Once there's a row it has to match that row and never changes
-again, so the npm SDK that ships with that release already carries the right baseline.
+down as well as up, and today it's the lock's revisions. Once there's a row it has to match the
+first row and never changes again, so the npm SDK that ships with that release already carries the
+right baseline. A missed release that comes before the row the baseline froze with has to match
+it too, as the baseline can't move, so a mismatch there is refused for someone to look into.
 
-Both commands check the table with the specs, and refuse it, writing nothing, when
+Both commands check the table with the specs, and refuse it, writing nothing and saying what to do
+about each problem, when
 
 - a row the base has is gone or changed, using the same base as the lock, so a branch can't rewrite
   what main recorded;
@@ -418,10 +427,14 @@ Both commands check the table with the specs, and refuse it, writing nothing, wh
   has no tags, so this one only runs where they're fetched.
 
 The Release workflow's check job runs `node modules/protocol/generate.ts --check-release` with the
-full history. It holds every row to its tag and fails while the newest release tag with a
-`wire.lock.json` has no row, giving the command that adds it. While there's no row at all, the
-release about to start is the first with the module host, so it also checks the baseline is what
-that release ships. A shallow clone fails it, as it can't see every tag.
+full history. It holds every row to its tag, and every release tag whose tree has the protocol's
+`wire.lock.json`, wherever the folder was then, has to have its row, so the first, a middle or the
+newest release with the module host can't go unrecorded, and it gives the command that adds each
+one. Releases with the host start at the first such tag, so a later tag with no lock, or with a
+lock it can't place, fails it too, for someone to look into rather than passing as a release from
+before the host. While no tag has the lock, the release about to start is the first with the
+module host, which can start before it has a tag, so it also checks the baseline is what that
+release ships. A shallow clone fails it, as it can't see every tag.
 
 A row's revisions are never above the lock it was checked with, and that lock is the build's own,
 so `HostInventory.current` only knows releases that have no more than this build does. A refusal

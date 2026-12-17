@@ -224,8 +224,8 @@ release's `wire.lock.json` by `node modules/protocol/generate.ts --record-releas
 types one. Releases up to v1.7.0 came before the lock, when modules only ran in Bifrost Dev builds,
 so they have no row. The framework 1 baseline is what every supported host has, which is what the
 first release with the module host really ships, so it has to match that release's row and never
-changes after it. The Release workflow won't start a release while the newest tag that bundles the
-host has no row.
+changes after it. The Release workflow won't start a release while any release that bundles the
+host has no row, or while a release after the first of them has no lock to read one from.
 
 <!-- generated:releases -->
 

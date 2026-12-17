@@ -91,28 +91,57 @@ export function isShallow(repo: string): boolean {
   return git(repo, ['rev-parse', '--is-shallow-repository']).trim() === 'true'
 }
 
-// The first file in a commit's tree that shows the protocol was already there: a wire.lock.json
-// anywhere, or a core.json beside a capabilities folder. A base from before the lock has neither,
-// which a shallow fetch can still show, as it holds the base's tree. Throws BaseError when git
-// can't list it.
-export function protocolIn(repo: string, commit: string): string | undefined {
+// Every file in a commit's tree, by path from the repo's root. Throws BaseError starting with
+// flag when git can't list it.
+function treePaths(repo: string, commit: string, flag: string): string[] {
   let listed: string
   try {
     listed = git(repo, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', commit])
   } catch (error) {
     const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
-    throw new BaseError(`--base: git couldn't list ${commit.slice(0, 12)}` +
+    throw new BaseError(`${flag}: git couldn't list ${commit.slice(0, 12)}` +
       (said === '' ? '' : `: ${said}`))
   }
-  const paths = listed.split('\0').filter(path => path !== '')
-  const named = (path: string, name: string) => path === name || path.endsWith(`/${name}`)
+  return listed.split('\0').filter(path => path !== '')
+}
+
+const named = (path: string, name: string) => path === name || path.endsWith(`/${name}`)
+
+// Whether the core.json at core sits beside a capabilities folder, as the protocol's does.
+const besideCapabilities = (paths: string[], core: string) => {
+  const capabilities = `${core.slice(0, -'core.json'.length)}capabilities/`
+  return paths.some(other => other.startsWith(capabilities))
+}
+
+// The first file in a commit's tree that shows the protocol was already there: a wire.lock.json
+// anywhere, or a core.json beside a capabilities folder. A base from before the lock has neither,
+// which a shallow fetch can still show, as it holds the base's tree. Throws BaseError when git
+// can't list it.
+export function protocolIn(repo: string, commit: string): string | undefined {
+  const paths = treePaths(repo, commit, '--base')
   const lock = paths.find(path => named(path, 'wire.lock.json'))
   if (lock !== undefined) return lock
-  return paths.find(path => {
-    if (!named(path, 'core.json')) return false
-    const capabilities = `${path.slice(0, -'core.json'.length)}capabilities/`
-    return paths.some(other => other.startsWith(capabilities))
+  return paths.find(path => named(path, 'core.json') && besideCapabilities(paths, path))
+}
+
+// Where a commit's tree keeps the protocol's wire.lock.json, for a release tagged before the
+// protocol folder moved. locks is every wire.lock.json in the tree, and folders the ones in a
+// protocol folder, beside a core.json and a capabilities folder, leaving out any inside another
+// such folder, as the protocol's own test fixtures are. So one folder is the protocol's, none
+// means there's no protocol lock to read, and two or more can't be told apart. Throws BaseError
+// starting with flag when git can't list the tree.
+export function protocolLocks(repo: string, commit: string,
+  flag: string): { locks: string[]; folders: string[] } {
+  const paths = treePaths(repo, commit, flag)
+  const locks = paths.filter(path => named(path, 'wire.lock.json'))
+  const folderOf = (lock: string) => lock.slice(0, -'wire.lock.json'.length)
+  const candidates = locks.filter(lock => {
+    const core = `${folderOf(lock)}core.json`
+    return paths.includes(core) && besideCapabilities(paths, core)
   })
+  const folders = candidates.filter(lock => !candidates.some(other => other !== lock &&
+    folderOf(lock).startsWith(folderOf(other))))
+  return { locks, folders }
 }
 
 // The base a run compares with: the one it's given, or with none, origin/main where HEAD left it

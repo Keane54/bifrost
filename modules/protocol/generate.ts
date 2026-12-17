@@ -17,10 +17,11 @@
 // under headings of their own.
 //
 // The release table, releases.json, is checked with the specs, and a table that breaks its rules
-// writes nothing either. --record-release <tag> adds that release's row from its tag's lock and
-// writes everything made from it, which is the only way a row gets in. --check-release is the
-// Release workflow's check, run with the full history: it fails while the newest release tag
-// that bundles the module host has no row, and says the one command that adds it.
+// writes nothing either, with each refusal saying what to do about it. --record-release <tag>
+// puts that release's row from its tag's lock in its place among the others and writes
+// everything made from it, which is the only way a row gets in. --check-release is the Release
+// workflow's check, run with the full history: it fails while any release tag that bundles the
+// module host has no row, giving the command that adds each, or while a later tag has no lock.
 //
 // Usage: node modules/protocol/generate.ts [--check] [--base <git ref>] [--base-lock <path>]
 //        node modules/protocol/generate.ts --record-release <tag> [--base <git ref>]
@@ -118,9 +119,9 @@ try {
     process.exit(1)
   }
   if (result.releaseRefusals.length > 0) {
+    // Each line says what to do about it, as a baseline and a row need different things.
     for (const line of result.releaseRefusals) console.error(line)
-    console.error('Nothing was written. Rows come only from --record-release <tag>, and the ' +
-      'base\'s rows never change.')
+    console.error('Nothing was written.')
     process.exit(1)
   }
   if (check && result.stale.length > 0) {
