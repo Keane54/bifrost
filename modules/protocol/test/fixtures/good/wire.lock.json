@@ -3,7 +3,7 @@
   "lockVersion": 2,
   "core": {
     "revision": 1,
-    "sha256": "9962b77b9a10ce9a7f732e78829b6ce719acf22133fff1eee7c973c64f44bde9",
+    "sha256": "bbd0c6ee225fa40a1bbeb50ee3efd2d9b27352681abd72397667f376eea5280d",
     "surface": {
       "refusals": [
         "module-off",
@@ -65,7 +65,7 @@
   "capabilities": {
     "storage": {
       "revision": 1,
-      "sha256": "444216014c6812345e29fcc605a2df4a56815a36b52d30638de2cb240a262c58",
+      "sha256": "447d42ad6bdb3ed641de2bdaae3d6b3cbef7b089fb944e2daf740341d6d4dc86",
       "surface": {
         "calls": {
           "storage.get": {
@@ -107,10 +107,12 @@
         ],
         "permissions": [],
         "limits": {
-          "storageKey": [
-            1,
-            64
-          ]
+          "storageKey": {
+            "range": [
+              1,
+              64
+            ]
+          }
         }
       },
       "policy": {
@@ -200,7 +202,7 @@
     },
     "notes": {
       "revision": 2,
-      "sha256": "01a355338e39364277227a50b1b6c42b9acab0a2712ec96bb92ade7c76b6fe8c",
+      "sha256": "eeaef8599649c7f1075cdbe76cedfe833c9697d4c7a9aa32c082b660be167295",
       "surface": {
         "calls": {
           "notes.list": {
@@ -375,22 +377,42 @@
           "notes-tidy"
         ],
         "limits": {
-          "noteList": [
-            1,
-            50
-          ],
-          "noteListDefault": 30,
-          "noteRows": 200,
-          "noteTitle": 80,
-          "noteBody": 300,
-          "noteCards": 8,
-          "noteTopic": 40,
-          "notePrompt": 8000,
-          "noteViews": [
-            0,
-            1000000
-          ],
-          "noteLabel": 40
+          "noteList": {
+            "range": [
+              1,
+              50
+            ]
+          },
+          "noteListDefault": {
+            "value": 30
+          },
+          "noteRows": {
+            "value": 200
+          },
+          "noteTitle": {
+            "value": 80
+          },
+          "noteBody": {
+            "value": 300
+          },
+          "noteCards": {
+            "value": 8
+          },
+          "noteTopic": {
+            "value": 40
+          },
+          "notePrompt": {
+            "value": 8000
+          },
+          "noteViews": {
+            "range": [
+              0,
+              1000000
+            ]
+          },
+          "noteLabel": {
+            "value": 40
+          }
         }
       },
       "policy": {
@@ -552,7 +574,7 @@
     },
     "slack": {
       "revision": 1,
-      "sha256": "75e5cf590a2a6e1d9e0849e5537676f5930e359a6cee2afcf9b858096bd1e988",
+      "sha256": "0a0ca65a780fc6106c9a450a35797b56b21e6e9321e59d68ef3e681ae4a92da2",
       "surface": {
         "calls": {
           "slack.channels": {
@@ -700,11 +722,15 @@
           "slack-read"
         ],
         "limits": {
-          "slackHistory": [
-            1,
-            50
-          ],
-          "slackHistoryDefault": 30
+          "slackHistory": {
+            "range": [
+              1,
+              50
+            ]
+          },
+          "slackHistoryDefault": {
+            "value": 30
+          }
         }
       },
       "policy": {

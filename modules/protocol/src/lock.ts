@@ -4,13 +4,14 @@
 // and the revision that brought each item a module can notice: each call and each of its args,
 // refusal code, enum value, type field, limit and permission, and the core's codes, limits and
 // buckets. A capability's surface is its calls with their permissions, args and answers, its types'
-// fields, its enums, formats, refusal codes and permissions, and the value of every limit its
-// args, answers and types name, and its policy is the rest of what a module or its user could
+// fields, its enums, formats, refusal codes and permissions, and every limit its args, answers and
+// types name, with its kind and unit, and its policy is the rest of what a module or its user could
 // notice: each permission's tier and target, each call's bucket, secret filter and fit, and each
 // of its own limits and buckets. The core's surface is its own refusal codes, the host's codes,
 // its limits and its buckets, which hold the cap every module's calls run under. Wording isn't in
 // any of it: docs, titles, refusal messages, examples and the sample settings only sample mode
-// reads can change without a new revision, though the generated files still have to match.
+// reads can change without a new revision, though the generated files still have to match, and
+// nor is the order of anything a module reads by name or as a set, such as an enum's values.
 //
 // A change that narrows what a module can rely on is refused whatever else changes: a call, arg,
 // answer field, type, format, enum value, permission or refusal code that goes, an arg that's
@@ -122,9 +123,9 @@ export interface Surface {
   formats: Record<string, string>
   refusals: string[]
   permissions: string[]
-  // Each limit an arg, an answer, a type's field, a default or a format's count names: a number,
-  // or a range's ends.
-  limits: Record<string, number | [number, number]>
+  // Each limit an arg, an answer, a type's field, a default or a format's count names, with its
+  // kind and unit.
+  limits: Record<string, SurfaceLimit>
 }
 
 const emptyCore: Core = {
@@ -177,32 +178,41 @@ function argJson(arg: ArgModel): ArgSurface {
   return surface
 }
 
-const limitJson = (limit: Limit): number | [number, number] =>
-  'range' in limit ? [...limit.range] : 'value' in limit ? limit.value : limit.seconds
+// A limit as the surface keeps it: its kind with its number or range and its unit, or a time's
+// seconds and whether it's allowed or a wait, so a change of kind or unit shows in the fingerprint.
+// The checker holds each form to the kind of limit it names, a value or a range, so a kind can
+// only change with the forms that name it, which are compared by shape. A unit changes nothing a
+// module sends or reads, as each form measures in its own way, UTF-16 units, items or whole
+// numbers, and only the docs read it, so it takes a revision and a person reviews it.
+export type SurfaceLimit =
+  | { value: number; unit?: 'bytes' }
+  | { range: [number, number]; unit?: 'bytes' }
+  | { seconds: number; time: 'allowed' | 'wait' }
 
-// A spec's own limit as policy keeps it: its kind with its number or range, its unit, whether a
-// time is allowed or a wait, and whether it's only for review, so a change of any of them shows,
-// and a change of value is read the way the limit means it.
-export type PolicyLimit =
-  | { value: number; unit?: 'bytes'; reviewOnly?: true }
-  | { range: [number, number]; unit?: 'bytes'; reviewOnly?: true }
-  | { seconds: number; time: 'allowed' | 'wait'; reviewOnly?: true }
+function surfaceLimit(limit: Limit): SurfaceLimit {
+  if ('seconds' in limit) return { seconds: limit.seconds, time: limit.time }
+  const unit = limit.unit === undefined ? {} : { unit: limit.unit }
+  if ('range' in limit) return { range: [...limit.range], ...unit }
+  return { value: limit.value, ...unit }
+}
+
+// A spec's own limit as policy keeps it: as the surface keeps a limit, and whether it's only for
+// review, so a change of any of them shows, and a change of value is read the way the limit means
+// it.
+export type PolicyLimit = SurfaceLimit & { reviewOnly?: true }
 
 function policyLimit(limit: Limit): PolicyLimit {
-  const reviewOnly = limit.reviewOnly === true ? { reviewOnly: true as const } : {}
-  if ('seconds' in limit) return { seconds: limit.seconds, time: limit.time, ...reviewOnly }
-  const unit = limit.unit === undefined ? {} : { unit: limit.unit }
-  if ('range' in limit) return { range: [...limit.range], ...unit, ...reviewOnly }
-  return { value: limit.value, ...unit, ...reviewOnly }
+  return limit.reviewOnly === true ? { ...surfaceLimit(limit), reviewOnly: true }
+    : surfaceLimit(limit)
 }
 
 // The surface a change is compared on.
 export function surface(spec: Spec, core: Core = emptyCore): Surface {
   const model = capabilityModel(spec, core)
-  const limits: Record<string, number | [number, number]> = {}
+  const limits: Record<string, SurfaceLimit> = {}
   const name = (limit: string) => {
     const found = model.limits.get(limit)
-    if (found !== undefined) limits[limit] = limitJson(found)
+    if (found !== undefined) limits[limit] = surfaceLimit(found)
   }
   const calls: Record<string, CallSurface> = {}
   for (const call of model.calls) {
@@ -271,10 +281,51 @@ function canonical(value: Json): string {
 
 // The SHA-256 of the spec's surface and policy, everything about it a module or its user could
 // notice. Docs, titles, refusal messages, examples, client signatures, Swift names and the sample
-// settings aren't in either, so rewording one never takes a revision.
+// settings aren't in either, so rewording one never takes a revision, and nor does putting
+// something in another order that nothing reads (see unordered).
 export function fingerprint(spec: Spec, core: Core = emptyCore): string {
-  const parts = { surface: surface(spec, core), policy: policy(spec, core) }
+  const parts = { surface: unordered(surface(spec, core)), policy: policy(spec, core) }
   return createHash('sha256').update(canonical(parts as unknown as Json)).digest('hex')
+}
+
+// The surface as its fingerprint takes it, with each list whose order nothing reads sorted: the
+// refusal codes, which the wire sends one at a time, the permissions, whose order is only the
+// order an approval lists them in, as the order of the specs is, and each enum's values, which
+// Swift holds as a set and the wire sends one at a time, as well as the lists in each form that
+// unorderedForm sorts. canonical sorts every object's keys, so the order of the calls, their args,
+// the types and their fields, the formats and the limits is out already, and an arg goes on the
+// wire by its name, not its place.
+function unordered(surface: Surface): Surface {
+  return {
+    calls: entries(surface.calls, call => ({
+      ...call,
+      args: entries(call.args, arg => ({ ...arg, form: unorderedForm(arg.form) })),
+      answer: unorderedForm(call.answer),
+    })),
+    types: entries(surface.types, fields => entries(fields, unorderedForm)),
+    enums: entries(surface.enums, values => [...values].sort()),
+    formats: surface.formats,
+    refusals: [...surface.refusals].sort(),
+    permissions: [...surface.permissions].sort(),
+    limits: surface.limits,
+  }
+}
+
+// A form with each list in it whose order nothing reads sorted: a oneOf's types, which a reader
+// tells apart by their keys, as no two have the same, and the hidden characters a text form
+// allows, which Swift and the harness hold as a set. A map's key formats and a range's ends keep
+// their order, as the key is the formats joined in it and a range runs from its lowest.
+function unorderedForm(form: Json): Json {
+  if (!isObjectJson(form)) return form
+  const sorted = { ...form }
+  if (Array.isArray(form.oneOf)) sorted.oneOf = [...form.oneOf].sort()
+  if (Object.hasOwn(form, 'text') && typeof form.lines === 'string') {
+    sorted.lines = [...form.lines].sort().join('')
+  }
+  if (Object.hasOwn(form, 'list')) sorted.list = unorderedForm(form.list)
+  if (Object.hasOwn(form, 'nullable')) sorted.nullable = unorderedForm(form.nullable)
+  if (isObjectJson(form.map)) sorted.map = { ...form.map, value: unorderedForm(form.map.value) }
+  return sorted
 }
 
 const coreLimit = (limit: Limit): CoreLimit =>
@@ -295,10 +346,12 @@ export function coreSurface(core: Core): CoreSurface {
 }
 
 // The SHA-256 of everything about core.json a module could notice, its surface. The order of the
-// specs and of the refusal codes, which the specs' own entries and the docs cover, the caps rows,
-// and each refusal's message, table text, day and Swift name stay out.
+// specs, of refusalOrder, of the core's own codes and of the host's, as the wire sends a code one
+// at a time, the caps rows, and each refusal's message, table text, day and Swift name stay out.
 export function coreFingerprint(core: Core): string {
-  const parts = { surface: coreSurface(core) }
+  const surface = coreSurface(core)
+  const parts = { surface: { ...surface, refusals: [...surface.refusals].sort(),
+    hostRefusals: [...surface.hostRefusals].sort() } }
   return createHash('sha256').update(canonical(parts as unknown as Json)).digest('hex')
 }
 
@@ -418,6 +471,9 @@ const isStrings = (value: Json | undefined): boolean =>
 const isLimitValue = (value: Json): boolean => typeof value === 'number' ||
   (Array.isArray(value) && value.length === 2 && value.every(end => typeof end === 'number'))
 
+const limitKinds = 'each {"value": n}, {"range": [a, b]} or {"seconds": n, "time": "allowed" ' +
+  'or "wait"}, with its unit'
+
 // A call's permission or null, its args, each with a form and whether it's needed, and its answer.
 function isCallSurface(value: Json): boolean {
   if (!isObjectJson(value)) return false
@@ -441,8 +497,7 @@ const surfaceMembers: Members<Surface> = {
   formats: [value => recordOf(value, item => typeof item === 'string'), 'an object of patterns'],
   refusals: [isStrings, 'a list of codes'],
   permissions: [isStrings, 'a list of permission ids'],
-  limits: [value => recordOf(value, isLimitValue),
-    'an object of limits, each a number or a range\'s ends'],
+  limits: [value => recordOf(value, isSurfaceLimit), `an object of limits, ${limitKinds}`],
 }
 
 // One of {"value": n}, {"range": [a, b]} or {"seconds": n}, with nothing else in it.
@@ -465,28 +520,32 @@ const policyMembers: Members<Policy> = {
     (item.bucket === null || typeof item.bucket === 'string') &&
     typeof item.filterAnswer === 'boolean' && (item.fit === null || typeof item.fit === 'string')),
   'an object of calls, each with its bucket, secret filter and fit'],
-  limits: [value => recordOf(value, isPolicyLimit), 'an object of limits, each {"value": n}, ' +
-    '{"range": [a, b]} or {"seconds": n, "time": "allowed" or "wait"}, with its unit and ' +
-    'reviewOnly'],
+  limits: [value => recordOf(value, isPolicyLimit),
+    `an object of limits, ${limitKinds} and reviewOnly`],
   buckets: [value => recordOf(value, bucket => recordOf(bucket, item => typeof item === 'string')),
     'an object of buckets, each naming the limits it takes from'],
 }
 
-// A limit as policyLimit keeps it, with nothing else in it.
-function isPolicyLimit(value: Json): boolean {
+// A limit as surfaceLimit keeps it, or policyLimit when it can say reviewOnly, with nothing else
+// in it.
+function isLimit(value: Json, canReview: boolean): boolean {
   if (!isObjectJson(value)) return false
   const { unit, reviewOnly, time } = value
   if (reviewOnly !== undefined && reviewOnly !== true) return false
+  const review = canReview ? ['reviewOnly'] : []
   if (Object.hasOwn(value, 'seconds')) {
     return typeof value.seconds === 'number' && (time === 'allowed' || time === 'wait') &&
-      Object.keys(value).every(key => ['seconds', 'time', 'reviewOnly'].includes(key))
+      Object.keys(value).every(key => ['seconds', 'time', ...review].includes(key))
   }
   const kind = Object.hasOwn(value, 'range') ? 'range' : 'value'
   const number = value[kind]
   return (kind === 'range' ? Array.isArray(number) && isLimitValue(number)
     : typeof number === 'number') && (unit === undefined || unit === 'bytes') &&
-    Object.keys(value).every(key => [kind, 'unit', 'reviewOnly'].includes(key))
+    Object.keys(value).every(key => [kind, 'unit', ...review].includes(key))
 }
+
+const isSurfaceLimit = (value: Json): boolean => isLimit(value, false)
+const isPolicyLimit = (value: Json): boolean => isLimit(value, true)
 
 const coreMembers: Members<CoreSurface> = {
   refusals: [isStrings, 'a list of codes'],
@@ -929,10 +988,12 @@ const limitText = (limit: PolicyLimit): string => {
 // change to a limit only its policy holds that's only for review, its removal included. Targets are
 // targetNarrowing's and the other limits limitNarrowing's, which refuse any change that takes
 // something away, and rates and buckets are rateNarrowing's, so one that only allows more needs
-// no review.
+// no review. A new unit on a limit the surface names is reviewed too, as only the docs read it but
+// it says what the limit counts.
 export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surface,
   now: Policy): string[] {
   const lines: string[] = []
+  const unitOf = (limit: SurfaceLimit) => ('seconds' in limit ? undefined : limit.unit) ?? 'none'
   for (const [id, was] of Object.entries(old.permissions)) {
     const is = now.permissions[id]
     if (is !== undefined && is.tier !== was.tier) {
@@ -949,6 +1010,12 @@ export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surf
     if (is.fit !== was.fit) {
       lines.push(`${call}'s answer is cut to fit by ${is.fit ?? 'nothing'} now, not ` +
         `${was.fit ?? 'nothing'}`)
+    }
+  }
+  for (const [name, was] of Object.entries(oldSurface.limits)) {
+    const is = nowSurface.limits[name]
+    if (is !== undefined && unitOf(is) !== unitOf(was)) {
+      lines.push(`the limit ${name}'s unit went from ${unitOf(was)} to ${unitOf(is)}`)
     }
   }
   for (const name of policyOnlyLimits(oldSurface, old, nowSurface, now)) {
@@ -1018,7 +1085,7 @@ function argNarrowing(
 const resolveDefault = (arg: ArgSurface, surface: Surface): Json => {
   const given = arg.default ?? null
   if (typeof given === 'string' && isObjectJson(arg.form) && Object.hasOwn(arg.form, 'int')) {
-    return surface.limits[given] ?? given
+    return valueIn(given, surface) ?? given
   }
   return given
 }
@@ -1026,23 +1093,37 @@ const resolveDefault = (arg: ArgSurface, surface: Surface): Json => {
 const isObjectJson = (value: Json): value is { [key: string]: Json } =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-// A number limit or literal as a number, or a range limit or literal as its ends.
-function resolved(value: Json, surface: Surface): Json {
-  return typeof value === 'string' ? surface.limits[value] ?? value : value
+// A literal number, or the number of the value limit it names in surface, or undefined when it
+// names a limit of another kind, which can't be compared with a number.
+function valueIn(value: Json, surface: Surface): number | undefined {
+  if (typeof value === 'number') return value
+  const limit = typeof value === 'string' ? surface.limits[value] : undefined
+  return limit !== undefined && 'value' in limit ? limit.value : undefined
+}
+
+// A literal range, or the ends of the range limit it names in surface, or undefined when it names
+// a limit of another kind.
+function rangeIn(value: Json, surface: Surface): [number, number] | undefined {
+  if (Array.isArray(value)) return isLimitValue(value) ? value as [number, number] : undefined
+  const limit = typeof value === 'string' ? surface.limits[value] : undefined
+  return limit !== undefined && 'range' in limit ? limit.range : undefined
 }
 
 // A pattern with each count that names a limit spelt as that limit's range.
 function resolvePattern(pattern: string, surface: Surface): string {
   return pattern.replace(/\{([a-z][A-Za-z0-9]*)\}/g, (whole, limit: string) => {
-    const range = surface.limits[limit]
-    return Array.isArray(range) ? `{${range[0]},${range[1]}}` : whole
+    const range = rangeIn(limit, surface)
+    return range === undefined ? whole : `{${range[0]},${range[1]}}`
   })
 }
 
-// True when the two forms are the same, down to the value of each limit they name.
+// True when the two forms are the same, apart from the order of a list nothing reads in order,
+// down to the kind and value of each limit they name.
 function sameShape(before: Json, old: Surface, after: Json, now: Surface): boolean {
-  return canonical(before) === canonical(after) &&
-    canonical(limitValues(before, old)) === canonical(limitValues(after, now))
+  const was = unorderedForm(before)
+  const is = unorderedForm(after)
+  return canonical(was) === canonical(is) &&
+    canonical(limitValues(was, old)) === canonical(limitValues(is, now))
 }
 
 // True when the new form takes everything the old one did, reading limits from each surface.
@@ -1062,41 +1143,45 @@ function widens(before: Json, old: Surface, after: Json, now: Surface): boolean 
   if (Object.hasOwn(before, 'nullable') && Object.hasOwn(after, 'nullable')) {
     return widens(before.nullable, old, after.nullable, now)
   }
-  const number = (value: Json, surface: Surface) => resolved(value, surface)
   if (Object.hasOwn(before, 'int') && Object.hasOwn(after, 'int')) {
-    const was = number(before.int, old)
-    const is = number(after.int, now)
-    return Array.isArray(was) && Array.isArray(is) &&
-      (is[0] as number) <= (was[0] as number) && (is[1] as number) >= (was[1] as number)
+    const was = rangeIn(before.int, old)
+    const is = rangeIn(after.int, now)
+    return was !== undefined && is !== undefined && is[0] <= was[0] && is[1] >= was[1]
   }
   if (Object.hasOwn(before, 'text') && Object.hasOwn(after, 'text')) {
-    const was = number(before.text, old)
-    const is = number(after.text, now)
+    const was = valueIn(before.text, old)
+    const is = valueIn(after.text, now)
     const lines = String(before.lines)
-    return typeof was === 'number' && typeof is === 'number' && is >= was &&
+    return was !== undefined && is !== undefined && is >= was &&
       (after.min as number) <= (before.min as number) &&
       [...lines].every(char => String(after.lines).includes(char))
   }
   if (Object.hasOwn(before, 'clean') && Object.hasOwn(after, 'clean')) {
-    const was = number(before.clean, old)
-    const is = number(after.clean, now)
-    return typeof was === 'number' && typeof is === 'number' && is >= was &&
+    const was = valueIn(before.clean, old)
+    const is = valueIn(after.clean, now)
+    return was !== undefined && is !== undefined && is >= was &&
       before.lines === after.lines && (before.notBlank === true || after.notBlank !== true)
   }
   if (Object.hasOwn(before, 'list') && Object.hasOwn(after, 'list')) {
-    const was = before.most === null ? null : number(before.most, old)
-    const is = after.most === null ? null : number(after.most, now)
-    const most = is === null || (was !== null && (is as number) >= (was as number))
+    const was = before.most === null ? null : valueIn(before.most, old)
+    const is = after.most === null ? null : valueIn(after.most, now)
+    const most = is === null || (was !== null && was !== undefined && is !== undefined && is >= was)
     const unique = after.unique === null || after.unique === before.unique
     return most && unique && widens(before.list, old, after.list, now)
   }
   return false
 }
 
-// The values of the limits a form names, so two forms that name the same limit still differ
-// when the limit does.
+// The limits a form names, each by its kind and value, so two forms that name the same limit
+// still differ when its kind or value does. The unit is left out, as no form measures by it.
 function limitValues(form: Json, surface: Surface): Json {
-  if (typeof form === 'string') return surface.limits[form] ?? null
+  if (typeof form === 'string') {
+    const limit = surface.limits[form]
+    if (limit === undefined) return null
+    const shape = { ...limit } as { [key: string]: Json }
+    delete shape.unit
+    return shape
+  }
   if (Array.isArray(form)) return form.map(item => limitValues(item, surface))
   if (isObjectJson(form)) {
     return Object.fromEntries(Object.entries(form).map(([key, item]) =>

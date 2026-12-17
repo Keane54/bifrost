@@ -15,7 +15,7 @@ import { join, relative } from 'node:path'
 import { after, test } from 'node:test'
 
 import { loadSpecs, SpecError } from '../src/check.ts'
-import { coreFingerprint, fingerprint, lockText, readLock } from '../src/lock.ts'
+import { coreFingerprint, fingerprint, lockText, readLock, surface } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
 import { planLock, stepSummary, summaryLines } from '../src/plan.ts'
 import { run, seedSha256 } from '../src/run.ts'
@@ -283,6 +283,48 @@ test('aChangedFormatIsRefused', () => {
   ])
 })
 
+// The surface keeps each limit a form names with its kind and unit, so a change of either shows.
+// The kind is what the forms naming the limit check against, so a change of kind is refused
+// through them, while no form measures by the unit, which only the docs show, so a new unit takes
+// the next revision and a person reviews it.
+test('theSurfaceKeepsEachLimitsKindAndUnit', () => {
+  const notes = fresh().specs.find(spec => spec.capability === 'notes') as Spec
+  const limits = surface(notes, fresh().core).limits
+  assert.deepEqual([limits.noteTitle, limits.noteList], [{ value: 80 }, { range: [1, 50] }])
+
+  const unit = planLock(locked, changed('notes', spec => {
+    spec.limits.noteTitle.unit = 'bytes'
+  }))
+  assert.deepEqual(unit.breaches, [])
+  assert.deepEqual(unit.lock.capabilities.notes.surface.limits.noteTitle,
+    { value: 80, unit: 'bytes' })
+  const entry = unit.entries.find(each => each.name === 'notes')
+  assert.deepEqual([entry?.from, entry?.to, entry?.review],
+    [2, 3, ['the limit noteTitle\'s unit went from none to bytes']])
+
+  refused('notes', spec => {
+    spec.limits.noteTitle = { seconds: 80, time: 'wait' }
+  }, ['notes.write\'s arg title takes less than it did'])
+  refused('notes', spec => {
+    spec.limits.noteRows = { range: [0, 200] }
+  }, ['notes.list\'s answer has another shape now'])
+
+  // A limit of core.json's that a spec names is in that spec's surface with its unit too, which
+  // is the only place it's kept, as neither the core's fingerprint nor policy holds it.
+  const named = changed('notes', spec => {
+    spec.calls['notes.write'].args.title = { text: 'callBurst' }
+  })
+  const base = planLock(locked, named).lock
+  const plan = planLock(base, coreChanged(core => {
+    core.limits.callBurst.unit = 'bytes'
+  }, named))
+  assert.deepEqual(plan.breaches, [])
+  assert.deepEqual(revisions(plan.lock),
+    { ...revisions(base), notes: base.capabilities.notes.revision + 1 })
+  assert.deepEqual(plan.entries.find(each => each.name === 'notes')?.review,
+    ['the limit callBurst\'s unit went from none to bytes'])
+})
+
 test('aWiderArgTakesTheNextRevision', () => {
   // A format that gives way to any string, or any form to json, takes everything it did.
   const plan = planLock(locked, changed('slack', spec => {
@@ -322,6 +364,48 @@ test('aWordingChangeStillMakesTheOutputsStale', () => {
   assert.ok(result.stale.length > 0)
   assert.ok(!result.stale.includes('modules/protocol/wire.lock.json'))
   assert.ok(result.plan.every(entry => entry.from === entry.to))
+})
+
+// The wire sends an arg by its name and an enum value, a code or a permission one at a time,
+// Swift holds an enum's values and a text's hidden characters as sets, a reader tells a oneOf's
+// types apart by their keys, and the order of permissions is only the order an approval lists
+// them in, so putting any of them in another order leaves every revision as it was, and so does
+// the order of the calls, types and fields.
+test('anOrderNothingReadsLeavesTheRevision', () => {
+  const reversed = (record: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(record).reverse())
+  const specs = coreChanged(core => {
+    core.refusalOrder.reverse()
+    core.refusals = reversed(core.refusals)
+    core.hostRefusals.reverse()
+  }, changed('notes', spec => {
+    spec.enums.NoteState.reverse()
+    spec.permissions = reversed(spec.permissions)
+    spec.calls['notes.tidy'].answer.oneOf.reverse()
+    spec.calls['notes.write'].args.body.lines = '\t\n'
+    spec.calls['notes.write'].args = reversed(spec.calls['notes.write'].args)
+    spec.calls = reversed(spec.calls)
+    spec.types.Note.fields = reversed(spec.types.Note.fields)
+    spec.types = reversed(spec.types)
+  }))
+  const plan = planLock(locked, specs)
+  assert.deepEqual(plan.breaches, [])
+  assert.deepEqual(revisions(plan.lock), revisions(locked))
+  assert.equal(coreFingerprint(specs.core), locked.core.sha256)
+  assert.deepEqual(specs.specs.map(spec => fingerprint(spec, specs.core)),
+    specs.specs.map(spec => locked.capabilities[spec.capability].sha256))
+})
+
+// A map's key is its formats joined in order, so a module reading one would meet keys of another
+// shape when the order changes.
+test('anOrderAModuleReadsStillCounts', () => {
+  const withMap = changed('slack', spec => {
+    spec.types.SlackPage.fields.seen = { map: { key: 'channel/ts', value: 'bool' } }
+  })
+  const base = planLock(locked, withMap).lock
+  assert.deepEqual(planLock(base, changed('slack', spec => {
+    spec.types.SlackPage.fields.seen.map.key = 'ts/channel'
+  }, withMap)).breaches, ['slack: SlackPage\'s field seen has another shape now'])
 })
 
 // A module paced to the old rate would be refused more often, so a bucket that allows fewer
@@ -778,8 +862,8 @@ test('aCoreChangeThatAllowsMoreTakesTheNextRevision', () => {
 test('aCoreDocOrOrderChangeLeavesItsFingerprint', () => {
   const specs = coreChanged(core => {
     core.capabilities = [...core.capabilities].reverse()
-    // Only the core's own codes move, as the order of a spec's codes is in that spec's surface.
-    core.refusalOrder = ['not-allowed', 'module-off', ...core.refusalOrder.slice(2)]
+    // A spec's codes come in refusalOrder's order, which its fingerprint leaves out too.
+    core.refusalOrder = [...core.refusalOrder].reverse()
     core.caps = [['Calls', 'As many as it likes']]
     core.refusals['too-fast'].approved = '2026-12-16'
     core.refusals['too-fast'].swift = 'tooQuick'
@@ -788,7 +872,7 @@ test('aCoreDocOrOrderChangeLeavesItsFingerprint', () => {
   assert.equal(coreFingerprint(specs.core), locked.core.sha256)
   const plan = planLock(locked, specs)
   assert.deepEqual(plan.breaches, [])
-  assert.equal(plan.lock.core.revision, 1)
+  assert.deepEqual(revisions(plan.lock), revisions(locked))
 })
 
 test('theSummarySaysWhatEachRevisionGets', () => {
@@ -860,10 +944,19 @@ test('aMissingOrBrokenLockIsAnError', () => {
   writeFileSync(path, JSON.stringify(lock))
   fails('wire.lock.json: capabilities.notes.surface.refusals: needs to be a list of codes')
   surface.refusals = []
-  surface.limits = { slackHistory: [1] }
+  const surfaceLimits = 'wire.lock.json: capabilities.notes.surface.limits: needs to be an ' +
+    'object of limits, each {"value": n}, {"range": [a, b]} or {"seconds": n, "time": "allowed" ' +
+    'or "wait"}, with its unit'
+  surface.limits = { slackHistory: { range: [1] } }
   writeFileSync(path, JSON.stringify(lock))
-  fails('wire.lock.json: capabilities.notes.surface.limits: needs to be an object of limits, ' +
-    'each a number or a range\'s ends')
+  fails(surfaceLimits)
+  // A bare number or range is the form before a limit kept its kind and unit, which doesn't read.
+  surface.limits = { slackHistory: [1, 50] }
+  writeFileSync(path, JSON.stringify(lock))
+  fails(surfaceLimits)
+  surface.limits = { slackHistory: { range: [1, 50], reviewOnly: true } }
+  writeFileSync(path, JSON.stringify(lock))
+  fails(surfaceLimits)
 
   // A policy edited by hand names the member that's wrong too.
   const withPolicy = JSON.parse(lockedText)

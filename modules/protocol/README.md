@@ -199,16 +199,22 @@ and for each capability, its revision, a SHA-256 of everything about it a module
 surface a change is compared on, and the revision that brought each item a module can notice: each
 call and each of its args, refusal code, enum value, type field, limit and permission, and the
 core's codes, limits and buckets. A capability's fingerprint covers its surface, which is what its
-calls take and give, and its policy: each permission's tier and target, each call's bucket, secret
-filter and fit, each of its own limits with its kind, unit, `time` and `reviewOnly`, and its
-buckets. The core's covers its own
-refusal codes, the host's codes, its limits and its buckets, which hold the cap every module's
-calls run under.
+calls take and give, with the kind and unit of each limit they name, and its policy: each
+permission's tier and target, each call's bucket, secret filter and fit, each of its own limits
+with its kind, unit, `time` and `reviewOnly`, and its buckets. The core's covers its own refusal
+codes, the host's codes, its limits and its buckets, which hold the cap every module's calls run
+under.
 
 Wording isn't what a module relies on, so docs, titles, refusal messages, the core's included,
-examples, `client`, `sdk` and `swift` names, the order of the specs and the codes, the `caps` rows
-and a call's `sample`, which only sample mode reads, all stay out of the fingerprints. Rewording one
-never takes a revision, though `--check` still fails until the generated files match it.
+examples, `client`, `sdk` and `swift` names, the `caps` rows and a call's `sample`, which only
+sample mode reads, all stay out of the fingerprints. Rewording one never takes a revision, though
+`--check` still fails until the generated files match it. Nor does an order nothing reads: the wire
+sends an arg by its name and an enum value, a code or a permission one at a time, Swift holds an
+enum's values and the hidden characters a text allows as sets, a reader tells a oneOf's types
+apart by their keys, and the order of the specs and their permissions is only the order an
+approval lists them in. So the order of the specs, calls, args, types, fields, enum values, codes,
+the host's codes, permissions and a oneOf's types never takes a revision either. A map's key keeps
+its order, as it's the formats joined in that order.
 
 Nobody types a revision. The generator works each one out from the base's lock and the specs, so
 it's the same arithmetic every time: anything whose fingerprint is the base's keeps the base's
@@ -225,7 +231,8 @@ enum value, refusal code, limit or permission, an arg or cap that takes more, or
 policy. Some changes would break a module, and the generator refuses them whatever else changes:
 a call, arg, answer field, type, format, enum value, permission or refusal code that goes; an arg
 that has to be there now; an arg that takes less than it did, such as a smaller range or text cap;
-a changed pattern or default; an answer of another shape, down to the value of a limit it names;
+a changed pattern or default; an answer of another shape, down to the kind and value of a limit it
+names;
 a new value in an enum an answer can give, directly or through a type, a list or a map, as an
 installed module may handle each value it knew and nothing else, though an enum only args take can
 gain one; a permission's target that allows fewer than it did, as saved grants can already hold as
@@ -251,9 +258,13 @@ A change to a policy that was already there takes the next revision like any oth
 change what a user allowed or what a call does without changing what a module sends or reads, so
 both commands list it under "Needs review" for a person to look at: a permission's tier, a call's
 secret filter or fit, or a `reviewOnly` limit no arg, answer, type or bucket names, such as the
-default daily cap on jobs or when storage writes to disk. A rate or limit that only allows more,
-such as a bigger burst, a call moved to a more generous bucket of its own or a wider range, needs no
-review.
+default daily cap on jobs or when storage writes to disk. A new unit on a limit an arg, answer or
+type names is listed there too: each form measures in its own way, whatever the unit says, so no
+module can tell, but the unit is what the docs say the limit counts. Such a limit can't change its
+kind on its own, as the checker holds each form to a value or a range limit, so it only changes
+with the forms that name it, which are compared like any other. A rate or limit that only allows
+more, such as a bigger burst, a call moved to a more generous bucket of its own or a wider range,
+needs no review.
 
 The base is the lock at a base commit, the one `--base` names or `origin/main` where your branch
 left it, rather than the checkout's own, which a change could rewrite to match itself. The
@@ -270,26 +281,27 @@ against the commit that took jobs to 2 and the Swift that gives the cap and the 
 other item came in at 1. It was made in two steps from the specs without their markers, locking
 them first without those three items and then planning the full specs against that, and doing it
 again gives the same bytes. On 17 December 2026, before the lock reached main, the seed was
-rewritten in place when each limit's policy started keeping its kind, unit, `time` and
-`reviewOnly`, and again when `discussSessions` stopped being `reviewOnly`, as Bifrost uses the ids
-it remembers to hide Discuss sessions from modules, so the fingerprints of the capabilities with
-limits of their own changed while every revision and every item's history stayed as they were.
-The seeded `wire.lock.json` has this SHA-256, which `shasum -a 256 modules/protocol/wire.lock.json`
-gives at the commit that brings the lock in:
+rewritten in place three times: when each limit's policy started keeping its kind, unit, `time`
+and `reviewOnly`, when `discussSessions` stopped being `reviewOnly`, as Bifrost uses the ids it
+remembers to hide Discuss sessions from modules, and when the surface started keeping the kind and
+unit of each limit it names and the fingerprints stopped taking in orders nothing reads, which
+moved the core's fingerprint too. Each time the fingerprints changed while every revision and
+every item's history stayed as they were. The seeded `wire.lock.json` has this SHA-256, which
+`shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
 
-`fe14189bd049877c8b011d05224ad7ea21cff5d3f4a567c818219ef2e5734459`
+`4331f26355193fd3a5844f88a650a0db6983c3420ca03a420473740a5dce0f97`
 
 Its entries, by revision and fingerprint:
 
 | Entry | Revision | Fingerprint |
 | --- | --- | --- |
-| core | 1 | `9962b77b9a10ce9a7f732e78829b6ce719acf22133fff1eee7c973c64f44bde9` |
-| storage | 1 | `444216014c6812345e29fcc605a2df4a56815a36b52d30638de2cb240a262c58` |
-| notify | 1 | `9779f784671468365d1bee77543eb30aede59e2122f45ccc6805ce92460ccd1d` |
-| bifrost-data | 1 | `cf162e60028dc4c34319ecacdcb40020fe995ad764abc0025b51d860ca8586d9` |
-| jobs | 2 | `c7e6fcf46c4f69cd14833e559715fed355388eff0346e89dedc031a4618e6317` |
-| discuss | 1 | `397b2e7e0b64e9497e05a6ee8c79e4cd1e404f1b111e0d36f15476aa03c7c5ae` |
-| slack | 1 | `7fc5d976b8a3bb5ca766e8e3a0ddb799c641557c905548fc50d0e83a3f8a169d` |
+| core | 1 | `bbd0c6ee225fa40a1bbeb50ee3efd2d9b27352681abd72397667f376eea5280d` |
+| storage | 1 | `447d42ad6bdb3ed641de2bdaae3d6b3cbef7b089fb944e2daf740341d6d4dc86` |
+| notify | 1 | `776aa928b5e864ed4d7263138a44ddf294d16163499e73ab08c5625535213bfa` |
+| bifrost-data | 1 | `bc80815e8d7d972bce0063ca48f1b503ec344cb05266d5fa30718e582ccdfe7d` |
+| jobs | 2 | `9496f0c8aeea4167cf7baadcc6c0282e5586e04c718c4e6b19b0a946befef99c` |
+| discuss | 1 | `c3bf97b0685b1a54a79502d646ffcc2252bac8f438d6f1e77112a5dec6c5179d` |
+| slack | 1 | `87cd3f6ed50e9bb2e1c555e5218edf63184c0718e144dcb600a8a59befd51740` |
 | links | 1 | `a4619a1f8fd2c6fdb994a0ca748e163148cdbd3d49d7f0c1396248340148db74` |
 
 A test holds the lock to this table for good: an entry whose fingerprint is still the seed's still
