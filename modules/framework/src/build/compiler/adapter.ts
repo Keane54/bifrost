@@ -115,7 +115,7 @@ interface Loaded {
   // The SDK's types entry and the client file beside it that gets replaced, when the module's
   // entry can import the SDK at all.
   readonly sdk: { readonly entry: string; readonly client: string } | undefined
-  readonly specifier: string
+  readonly binding: SdkBinding
   // The settings and inputs the program was made from, to tell whether they've changed.
   readonly settings: string
 }
@@ -220,7 +220,7 @@ export class CompilerSession {
     try {
       const project = derived.getProject(baseline.program.id)
       if (project === undefined || project.dirty) {
-        throw new Error("The compiler handed back a program it hadn't rebuilt.")
+        throw new Error("Module compiler internal error: a derived program wasn't rebuilt.")
       }
       this.#confirmSdk(project.program, declarations)
       return this.#found(project.program)
@@ -257,12 +257,14 @@ export class CompilerSession {
   }
 
   #require(): Loaded {
-    if (this.#closed || this.#loaded === undefined) throw new Error('The session has no project.')
+    if (this.#closed || this.#loaded === undefined) {
+      throw new Error('Module compiler internal error: no project is loaded.')
+    }
     return this.#loaded
   }
 
   #requireBaseline(): Baseline {
-    if (this.#baseline === undefined) throw new Error('The session has no baseline.')
+    if (this.#baseline === undefined) throw new Error('Module compiler internal error: no baseline.')
     return this.#baseline
   }
 
@@ -290,8 +292,8 @@ export class CompilerSession {
     if (resolved !== undefined) {
       const client = join(dirname(resolved), sdk.clientDeclaration)
       if (!existsSync(client)) {
-        const what = `${sdk.specifier} has no ${sdk.clientDeclaration}`
-        throw new ModuleCompilerError(`${what} to check the module's calls against.`)
+        const { specifier, clientDeclaration } = sdk
+        throw new ModuleCompilerError(`${specifier} has no ${clientDeclaration}. Update ${specifier}.`)
       }
       found = { entry: resolved, client }
     }
@@ -303,7 +305,7 @@ export class CompilerSession {
       nullChecks,
       rootFiles,
       sdk: found,
-      specifier: sdk.specifier,
+      binding: sdk,
       settings,
     }
   }
@@ -312,14 +314,26 @@ export class CompilerSession {
   // the SDK's types, it has the replaced client file with exactly that text, so a second copy of
   // the SDK, or a path mapping that sends the import elsewhere, can't slip past the check.
   #confirmSdk(program: Program, declarations: string): void {
-    const { sdk, specifier, files } = this.#require()
+    const { sdk, binding, files } = this.#require()
+    const { specifier, clientDeclaration } = binding
     if (sdk === undefined || program.getSourceFile(sdk.entry) === undefined) return
     const fromEntry = program.getResolvedModule(files.entry, specifier, ModuleKind.ESNext)
+    if (fromEntry !== undefined && fromEntry.resolvedFileName !== sdk.entry) {
+      const [found, expected, entry] = [fromEntry.resolvedFileName, sdk.entry, files.entry]
+        .map(file => fromRoot(files.root, file))
+      throw new ModuleCompilerError(
+        `${specifier} resolves to ${found} from ${entry}, not ${expected}. ` +
+          'Keep one copy installed, and check tsconfig paths.',
+      )
+    }
     const client = program.getSourceFile(sdk.client)
-    const leadsElsewhere = fromEntry !== undefined && fromEntry.resolvedFileName !== sdk.entry
-    if (client?.text !== declarations || leadsElsewhere) {
-      const text = `${specifier} doesn't lead to the declarations the check made for this module.`
-      throw new ModuleCompilerError(text)
+    if (client === undefined) {
+      throw new ModuleCompilerError(
+        `${specifier} doesn't use ${clientDeclaration} for its client. Update ${specifier}.`,
+      )
+    }
+    if (client.text !== declarations) {
+      throw new Error("Module compiler internal error: the client file wasn't replaced.")
     }
   }
 
@@ -496,4 +510,9 @@ function stampsOf(program: Program, root: string): string {
     }
   }
   return hash.digest('hex')
+}
+
+// A file as the module's folder sees it, with / between folders.
+function fromRoot(root: string, file: string): string {
+  return relative(root, file).split(sep).join('/')
 }

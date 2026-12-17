@@ -49,18 +49,15 @@ function text(each: ModuleDiagnostic): string {
   if (each.code === 'BF-CAP-003') {
     return [
       where,
-      `Capability checks need ${each.setting}, which this project's settings turn off.`,
-      `  Turn on strict, or ${each.setting}, in ${each.file}.`,
+      `Capability calls aren't checked: ${each.setting} is off.`,
+      `  Set "strict": true or "${each.setting}": true in ${each.file}.`,
     ].join('\n')
   }
   if (each.code === 'BF-CAP-004') {
-    const how = each.reason === 'ts-nocheck' ? 'Remove // @ts-nocheck from it'
-      : 'Turn on checkJs, or add // @ts-check to it,'
-    return [
-      where,
-      'TypeScript doesn\'t check this file, so its capability calls aren\'t checked either.',
-      `  ${how} to check them.`,
-    ].join('\n')
+    const [why, fix] = each.reason === 'ts-nocheck'
+      ? ['it has // @ts-nocheck', 'Remove // @ts-nocheck.']
+      : ['checkJs is off', 'Set "checkJs": true in tsconfig.json, or add // @ts-check to the file.']
+    return [where, `Capability calls in this file aren't checked: ${why}.`, `  ${fix}`].join('\n')
   }
   if (each.code !== 'BF-CAP-001') return `${where}\n${each.message}`
   const title = catalogue.capabilities.find(({ name }) => name === each.capability)?.title ?? ''

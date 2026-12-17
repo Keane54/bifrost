@@ -168,8 +168,8 @@ export class ModuleCompiler {
     const { CompilerSession } = await adapter()
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
-      const proposed = { requires: { ...inputs.requires, ...changes.requires } }
-      const requires = requirementsOf(proposed, inputs.manifest, this.#catalogue)
+      const change = requirementsOf(changes, 'Proposed change', this.#catalogue)
+      const requires = { ...inputs.requires, ...change }
       return this.#analyse(CompilerSession, inputs, requires, (session, fresh) => {
         if (fresh) session.baseline(this.#declarations(inputs.requires).text)
         return session.derive(this.#declarations(requires).text)
@@ -254,25 +254,25 @@ export class ModuleCompiler {
     if (!existsSync(folder)) throw new ModuleCompilerError(`There's no module folder at ${folder}.`)
     const root = realpathSync(folder)
     const manifest = module.manifest ?? 'bifrost-module.json'
-    const file = (name: string, what: string) => {
+    const file = (name: string) => {
       const path = resolve(root, name)
-      if (!existsSync(path)) throw new ModuleCompilerError(`There's no ${name} for the ${what}.`)
+      if (!existsSync(path)) throw new ModuleCompilerError(`There's no ${name} in ${root}.`)
       return realpathSync(path)
     }
-    const manifestPath = file(manifest, 'manifest')
+    const manifestPath = file(manifest)
     let json: unknown
     try {
       json = JSON.parse(readFileSync(manifestPath, 'utf8'))
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
-      throw new ModuleCompilerError(`${manifest} isn't readable JSON: ${reason}`)
+      throw new ModuleCompilerError(`${manifest} isn't valid JSON: ${reason}`)
     }
     const name = relative(root, manifestPath).split(sep).join('/')
     return {
       files: {
         root,
-        tsconfig: file(module.tsconfig ?? 'tsconfig.json', "project's settings"),
-        entry: file(module.entry ?? 'src/module.tsx', "module's code"),
+        tsconfig: file(module.tsconfig ?? 'tsconfig.json'),
+        entry: file(module.entry ?? 'src/module.tsx'),
       },
       manifest: name,
       requires: requirementsOf(json, name, this.#catalogue),

@@ -125,16 +125,46 @@ test('aPreviewMatchesAFreshCheckOfTheSavedChangeAndAFailedOneLeavesNothing', asy
 
   await assert.rejects(
     service.simulate({ root }, { requires: { slack: 9 } }),
-    new ModuleCompilerError(
-      'bifrost-module.json requires Slack 9, but Slack only goes from 1 to 3.',
-    ),
+    new ModuleCompilerError('Proposed change: requires.slack must be an integer from 1 to 3, not 9.'),
   )
   await assert.rejects(
     service.simulate({ root }, { requires: { teams: 1 } }),
-    new ModuleCompilerError("bifrost-module.json requires teams, which isn't a capability."),
+    new ModuleCompilerError("Proposed change: requires.teams isn't a capability."),
   )
   assert.deepEqual(await service.check({ root }), original)
   assert.deepEqual(await service.simulate({ root }, { requires: { slack: 3 } }), preview)
+})
+
+// An input the compiler refuses names what's wrong with it: the manifest for its own requires, the
+// proposed change for a preview's, and the value as written, so "3" isn't taken for 3.
+test('aRefusedInputNamesItsSubjectAndValue', async t => {
+  const refusals: [Record<string, string>, string][] = [
+    [{ 'bifrost-module.json': '{ "requires": { "slack": "3" } }' },
+      'bifrost-module.json: requires.slack must be an integer from 1 to 3, not "3".'],
+    [{ 'bifrost-module.json': '{ "requires": { "slack": 2.5 } }' },
+      'bifrost-module.json: requires.slack must be an integer from 1 to 3, not 2.5.'],
+    [{ 'bifrost-module.json': '{ "requires": { "teams": 1 } }' },
+      "bifrost-module.json: requires.teams isn't a capability."],
+    [{ 'bifrost-module.json': '{ "requires": [] }' },
+      'bifrost-module.json: requires must be an object of revisions, such as { "slack": 3 }.'],
+    [{ 'bifrost-module.json': '{ "requires": ' },
+      "bifrost-module.json isn't valid JSON: Unexpected end of JSON input"],
+  ]
+  for (const [files, message] of refusals) {
+    const root = project(t, { files })
+    await assert.rejects(compiler(t).check({ root }), new ModuleCompilerError(message))
+  }
+  const root = project(t)
+  const asWritten = { slack: '3' } as unknown as Record<string, number>
+  await assert.rejects(
+    compiler(t).simulate({ root }, { requires: asWritten }),
+    new ModuleCompilerError('Proposed change: requires.slack must be an integer from 1 to 3, not "3".'),
+  )
+  rmSync(join(root, 'src', 'module.tsx'))
+  await assert.rejects(
+    compiler(t).check({ root }),
+    new ModuleCompilerError(`There's no src/module.tsx in ${root}.`),
+  )
 })
 
 // The compiler hands back a derived snapshot's old program unless the program is rebuilt, which
@@ -422,8 +452,8 @@ test('theSdkImportHasToReachTheDeclarationsTheCheckMade', async t => {
   await assert.rejects(
     compiler(t).check({ root }),
     new ModuleCompilerError(
-      "@bifrost-modules/module-framework doesn't lead to the declarations the check made for " +
-        'this module.',
+      "@bifrost-modules/module-framework doesn't use module-client.d.ts for its client. " +
+        'Update @bifrost-modules/module-framework.',
     ),
   )
   const plain = project(t, { files: { 'src/module.tsx': "export const count: number = 'one'\n" } })
@@ -453,8 +483,8 @@ test('theCompilerIsReleasedOnCloseAndOnFailure', async t => {
   await assert.rejects(
     service.check({ root: bare }),
     new ModuleCompilerError(
-      '@bifrost-modules/module-framework has no module-client.d.ts ' +
-        "to check the module's calls against.",
+      '@bifrost-modules/module-framework has no module-client.d.ts. ' +
+        'Update @bifrost-modules/module-framework.',
     ),
   )
   assert.equal(compilerProcesses(0), 0)
@@ -577,12 +607,11 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
   assert.equal(requiredTypeScript, framework.peerDependencies.typescript)
   const folder = mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-typescript-'))
   t.after(() => rmSync(folder, { recursive: true, force: true }))
-  const fix = `pnpm add -D typescript@${requiredTypeScript}`
+  const fix = `Run pnpm add -D typescript@${requiredTypeScript}.`
   assert.throws(
     () => checkTypeScript(folder),
     new ModuleCompilerError(
-      `The module compiler needs TypeScript ${requiredTypeScript}, and none is installed. ` +
-        `Add it with ${fix}.`,
+      `The module compiler needs TypeScript ${requiredTypeScript}, which isn't installed. ${fix}`,
     ),
   )
   const installed = join(folder, 'node_modules', 'typescript')
@@ -593,8 +622,7 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
     assert.throws(
       () => checkTypeScript(folder),
       new ModuleCompilerError(
-        `The module compiler needs TypeScript ${requiredTypeScript}, and ${version} is ` +
-          `installed. Change it with ${fix}.`,
+        `The module compiler needs TypeScript ${requiredTypeScript}, not ${version}. ${fix}`,
       ),
       version,
     )

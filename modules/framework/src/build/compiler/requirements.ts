@@ -13,10 +13,11 @@ export class ModuleCompilerError extends Error {
 }
 
 // The manifest's requires as it stands: capability names and the revision each one needs, with
-// none at all for a manifest that doesn't say.
+// none at all for a manifest that doesn't say. The subject starts each error, so it names the
+// manifest for a saved one and the proposed change for a preview.
 export function requirementsOf(
   manifest: unknown,
-  manifestName: string,
+  subject: string,
   catalogue: Catalogue,
 ): Record<string, number> {
   const requires =
@@ -25,19 +26,21 @@ export function requirementsOf(
       : undefined
   if (requires === undefined) return {}
   if (typeof requires !== 'object' || requires === null || Array.isArray(requires)) {
-    const text = `${manifestName}'s requires needs to be an object of capabilities and revisions.`
-    throw new ModuleCompilerError(text)
+    const example = catalogue.capabilities[0]
+    const like = example === undefined ? '' : `, such as { "${example.name}": ${example.latest} }`
+    throw new ModuleCompilerError(`${subject}: requires must be an object of revisions${like}.`)
   }
   const checked: Record<string, number> = {}
   for (const [name, revision] of Object.entries(requires)) {
     const capability = catalogue.capabilities.find(each => each.name === name)
     if (capability === undefined) {
-      throw new ModuleCompilerError(`${manifestName} requires ${name}, which isn't a capability.`)
+      throw new ModuleCompilerError(`${subject}: requires.${name} isn't a capability.`)
     }
-    const { title, latest } = capability
+    const { latest } = capability
     if (!Number.isInteger(revision) || revision < 1 || revision > latest) {
-      const asked = `${manifestName} requires ${title} ${String(revision)}`
-      throw new ModuleCompilerError(`${asked}, but ${title} only goes from 1 to ${latest}.`)
+      const given = typeof revision === 'number' ? String(revision) : JSON.stringify(revision)
+      const range = `an integer from 1 to ${latest}`
+      throw new ModuleCompilerError(`${subject}: requires.${name} must be ${range}, not ${given}.`)
     }
     checked[name] = revision
   }

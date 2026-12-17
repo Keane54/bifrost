@@ -110,8 +110,8 @@ test('settingsThatStopTheCheckAreAnErrorNotACleanResult', t => {
     text.stdout.split('\n\n')[0],
     [
       'tsconfig.json  BF-CAP-003',
-      "Capability checks need strictNullChecks, which this project's settings turn off.",
-      '  Turn on strict, or strictNullChecks, in tsconfig.json.',
+      "Capability calls aren't checked: strictNullChecks is off.",
+      '  Set "strict": true or "strictNullChecks": true in tsconfig.json.',
     ].join('\n'),
   )
 })
@@ -132,8 +132,8 @@ test('aFileTypeScriptDoesntCheckIsNamedNotPassedOver', t => {
     run(root).stdout.split('\n\n')[0],
     [
       'src/quiet.ts  BF-CAP-004',
-      "TypeScript doesn't check this file, so its capability calls aren't checked either.",
-      '  Remove // @ts-nocheck from it to check them.',
+      "Capability calls in this file aren't checked: it has // @ts-nocheck.",
+      '  Remove // @ts-nocheck.',
     ].join('\n'),
   )
 })
@@ -149,6 +149,6 @@ test('whatCantBeCheckedExitsTwoWithAnEmptyStdout', t => {
   assert.deepEqual(done, {
     status: 2,
     stdout: '',
-    stderr: 'bifrost-module.json requires Slack 9, but Slack only goes from 1 to 3.\n',
+    stderr: 'bifrost-module.json: requires.slack must be an integer from 1 to 3, not 9.\n',
   })
 })

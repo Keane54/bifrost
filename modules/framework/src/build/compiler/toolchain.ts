@@ -34,16 +34,14 @@ export function isCompatible(version: string): boolean {
 
 // Throws when the TypeScript that a file in the folder would import is missing or incompatible.
 export function checkTypeScript(folder: string): void {
-  const fix = `pnpm add -D typescript@${requiredTypeScript}`
+  const fix = `Run pnpm add -D typescript@${requiredTypeScript}.`
   const needs = `The module compiler needs TypeScript ${requiredTypeScript}`
   let manifest: string
   try {
     manifest = createRequire(join(folder, 'index.js')).resolve('typescript/package.json')
   } catch {
-    throw new ModuleCompilerError(`${needs}, and none is installed. Add it with ${fix}.`)
+    throw new ModuleCompilerError(`${needs}, which isn't installed. ${fix}`)
   }
   const version = String(JSON.parse(readFileSync(manifest, 'utf8')).version)
-  if (!isCompatible(version)) {
-    throw new ModuleCompilerError(`${needs}, and ${version} is installed. Change it with ${fix}.`)
-  }
+  if (!isCompatible(version)) throw new ModuleCompilerError(`${needs}, not ${version}. ${fix}`)
 }
