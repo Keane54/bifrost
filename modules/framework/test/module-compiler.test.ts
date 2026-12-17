@@ -7,16 +7,19 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, relative, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 
@@ -428,6 +431,19 @@ test('theCompilerTellsTheSdksCallsFromEverythingElse', async t => {
   )
 })
 
+// A position counts UTF-16 code units, as TypeScript's own and an editor's do, so a call after
+// accented letters and an emoji, which is two units, is still found, at the column an editor shows:
+// 68 here, where counting characters would give 67 and counting UTF-8 bytes 72.
+test('aColumnCountsUtf16CodeUnits', async t => {
+  const line = "const note = '\u00e9\u{1F600}\u00fc'; export function find() { return " +
+    "bifrost.slack.search('x') }"
+  const text = `import { bifrost } from '@bifrost-modules/module-framework'\n\n${line}\n`
+  const root = project(t, { files: { 'src/module.tsx': text } })
+  const { diagnostics } = await compiler(t).check({ root })
+  assert.deepEqual(diagnostics.map(each => [each.code, each.line, each.column]),
+    [['BF-CAP-001', 3, 68]])
+})
+
 // When a call sets a declaration whose type TypeScript works out from it, TypeScript reports the
 // callee as possibly undefined a second time, as "'x' is possibly 'undefined'" for a name and
 // "Object is possibly 'undefined'" for anything else. That's the same call, so it goes into the
@@ -721,20 +737,23 @@ test('theOrdinaryDiagnosticsAreTheOnesTscGives', async t => {
   assert.deepEqual(fromCheck, fromTsc)
 })
 
-// check and simulate run in a process of their own, whose home, temporary and cache folders are
-// empty ones, with incremental on, which is when tsc would write a .tsbuildinfo, and with the
-// compiler's timing report asked for: afterwards the project and all four folders are exactly as
-// they were.
+// check and simulate run in a process of their own, whose working, home, temporary and cache
+// folders are empty ones, with incremental on, which is when tsc would write a .tsbuildinfo, and
+// with the compiler's timing report asked for: afterwards the project, all five folders and the
+// compiler's own package folders are exactly as they were.
 test('aCheckAndItsPreviewsWriteNothingAnywhere', async t => {
   const root = project(t, { compilerOptions: { incremental: true } })
   const scratch = mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-scratch-'))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
-  const folders = ['home', 'tmp', 'cache', 'timing'].map(name => join(scratch, name))
+  const folders = ['work', 'home', 'tmp', 'cache', 'timing'].map(name => join(scratch, name))
   for (const folder of folders) mkdirSync(folder)
-  const [home, temp, cache, timing] = folders as [string, string, string, string]
+  const [work, home, temp, cache, timing] = folders as [string, string, string, string, string]
   const before = tree(join(root, '..'))
+  const compilerFolders = typescriptFolders()
+  const compilerBefore = compilerFolders.map(tree)
   const runner = join(import.meta.dirname, 'module-compiler-run.ts')
   const done = spawnSync(process.execPath, [runner, root], {
+    cwd: work,
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -752,6 +771,41 @@ test('aCheckAndItsPreviewsWriteNothingAnywhere', async t => {
   assert.deepEqual(results.lowered?.diagnostics, [search(1), unrelated])
   assert.deepEqual(tree(join(root, '..')), before)
   for (const folder of folders) assert.deepEqual(readdirSync(folder), [], folder)
+  assert.deepEqual(compilerFolders.map(tree), compilerBefore)
+})
+
+// The folders of the TypeScript the compiler runs: its package and the native compiler beside it.
+function typescriptFolders(): string[] {
+  const adapter = join(import.meta.dirname, '..', 'src', 'build', 'compiler', 'adapter.ts')
+  const manifest = createRequire(adapter).resolve('typescript/package.json')
+  const typescript = dirname(realpathSync(manifest))
+  const scope = join(typescript, '..', '@typescript')
+  const native = existsSync(scope) ? readdirSync(scope).map(name => realpathSync(join(scope, name)))
+    : []
+  assert.ok(native.length > 0, `no native compiler beside ${typescript}`)
+  return [typescript, ...native]
+}
+
+// A module that runs tsc with incremental on keeps a .tsbuildinfo, which records the project as the
+// SDK's own client types it, with every call there. The check neither reads nor writes it: the
+// unguarded call is still BF-CAP-001, the preview matches a fresh check, and nothing changes.
+test('aBuildInfoOnDiskIsNeitherReadNorWritten', async t => {
+  const root = project(t, { compilerOptions: { incremental: true } })
+  const tsc = join(import.meta.dirname, '..', 'node_modules', '.bin', 'tsc')
+  const built = spawnSync(tsc, ['-p', 'tsconfig.json', '--pretty', 'false'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  assert.equal(built.status, 2, built.stdout)
+  assert.match(built.stdout, /TS2322/)
+  assert.doesNotMatch(built.stdout, /TS2722/)
+  assert.ok(existsSync(join(root, 'tsconfig.tsbuildinfo')))
+  const before = tree(join(root, '..'))
+  const service = compiler(t)
+  assert.deepEqual((await service.check({ root })).diagnostics, [search(2), unrelated])
+  const preview = await service.simulate({ root }, { requires: { slack: 3 } })
+  assert.deepEqual(preview, await compiler(t).check({ root: applied(t, root, 3) }))
+  assert.deepEqual(tree(join(root, '..')), before)
 })
 
 // The SDK's import has to reach the declarations the check made, or the check can't say which
