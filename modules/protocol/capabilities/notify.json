@@ -9,7 +9,7 @@
     "notifyTitle": { "value": 80, "client": true },
     "notifyBody": { "value": 300, "client": true },
     "notifyBurst": { "value": 10 },
-    "notifyRefill": { "seconds": 6 }
+    "notifyRefill": { "seconds": 6, "time": "wait" }
   },
   "buckets": { "notifications": { "burst": "notifyBurst", "refillEvery": "notifyRefill" } },
   "caps": [

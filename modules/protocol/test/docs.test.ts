@@ -318,11 +318,11 @@ test('aRealRunNeedsModulesMd', () => {
 
 test('aLimitIsWrittenAsTheDocsWriteIt', () => {
   const cases: [Parameters<typeof limitText>[0], string][] = [
-    [{ seconds: 6 }, '6 s'],
-    [{ seconds: 59 }, '59 s'],
-    [{ seconds: 60 }, '1 min'],
-    [{ seconds: 90 }, '90 s'],
-    [{ seconds: 600 }, '10 min'],
+    [{ seconds: 6, time: 'wait' }, '6 s'],
+    [{ seconds: 59, time: 'wait' }, '59 s'],
+    [{ seconds: 60, time: 'wait' }, '1 min'],
+    [{ seconds: 90, time: 'wait' }, '90 s'],
+    [{ seconds: 600, time: 'allowed' }, '10 min'],
     [{ value: 65536, unit: 'bytes' }, '64 KiB'],
     [{ value: 1048576, unit: 'bytes' }, '1 MiB'],
     [{ value: 1536, unit: 'bytes' }, '1,536 bytes'],

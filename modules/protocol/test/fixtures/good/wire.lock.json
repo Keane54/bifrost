@@ -65,7 +65,7 @@
   "capabilities": {
     "storage": {
       "revision": 1,
-      "sha256": "1e951a668ba4136b2c828cb7c255bdad475da85015333c1f7575b8dd8a785a0f",
+      "sha256": "444216014c6812345e29fcc605a2df4a56815a36b52d30638de2cb240a262c58",
       "surface": {
         "calls": {
           "storage.get": {
@@ -128,16 +128,37 @@
           }
         },
         "limits": {
-          "storageBytes": 1048576,
-          "storageKey": [
-            1,
-            64
-          ],
-          "storageWriteEvery": 1,
-          "storageWriteStep": 65536,
-          "storageWriteMost": 16,
-          "setBurst": 10,
-          "setsPerSecond": 10
+          "storageBytes": {
+            "value": 1048576,
+            "unit": "bytes"
+          },
+          "storageKey": {
+            "range": [
+              1,
+              64
+            ]
+          },
+          "storageWriteEvery": {
+            "seconds": 1,
+            "time": "wait",
+            "reviewOnly": true
+          },
+          "storageWriteStep": {
+            "value": 65536,
+            "unit": "bytes",
+            "reviewOnly": true
+          },
+          "storageWriteMost": {
+            "seconds": 16,
+            "time": "allowed",
+            "reviewOnly": true
+          },
+          "setBurst": {
+            "value": 10
+          },
+          "setsPerSecond": {
+            "value": 10
+          }
         },
         "buckets": {
           "sets": {
@@ -179,7 +200,7 @@
     },
     "notes": {
       "revision": 2,
-      "sha256": "6da760e0bf274bd6b318322f7acf99e23bb47047312b4f5d8c5fba41bbbd383f",
+      "sha256": "01a355338e39364277227a50b1b6c42b9acab0a2712ec96bb92ade7c76b6fe8c",
       "surface": {
         "calls": {
           "notes.list": {
@@ -401,24 +422,49 @@
           }
         },
         "limits": {
-          "noteTitle": 80,
-          "noteBody": 300,
-          "notePrompt": 8000,
-          "noteCards": 8,
-          "noteLabel": 40,
-          "noteTopic": 40,
-          "noteBurst": 10,
-          "noteRefill": 6,
-          "noteList": [
-            1,
-            50
-          ],
-          "noteListDefault": 30,
-          "noteRows": 200,
-          "noteViews": [
-            0,
-            1000000
-          ]
+          "noteTitle": {
+            "value": 80
+          },
+          "noteBody": {
+            "value": 300
+          },
+          "notePrompt": {
+            "value": 8000
+          },
+          "noteCards": {
+            "value": 8
+          },
+          "noteLabel": {
+            "value": 40
+          },
+          "noteTopic": {
+            "value": 40
+          },
+          "noteBurst": {
+            "value": 10
+          },
+          "noteRefill": {
+            "seconds": 6,
+            "time": "wait"
+          },
+          "noteList": {
+            "range": [
+              1,
+              50
+            ]
+          },
+          "noteListDefault": {
+            "value": 30
+          },
+          "noteRows": {
+            "value": 200
+          },
+          "noteViews": {
+            "range": [
+              0,
+              1000000
+            ]
+          }
         },
         "buckets": {
           "noteWrites": {
@@ -506,7 +552,7 @@
     },
     "slack": {
       "revision": 1,
-      "sha256": "2f00556257ad25082edeb3b42dcbbb7162ffdaeb4a3a652dc918e95eeb3cf629",
+      "sha256": "75e5cf590a2a6e1d9e0849e5537676f5930e359a6cee2afcf9b858096bd1e988",
       "surface": {
         "calls": {
           "slack.channels": {
@@ -697,11 +743,15 @@
           }
         },
         "limits": {
-          "slackHistory": [
-            1,
-            50
-          ],
-          "slackHistoryDefault": 30
+          "slackHistory": {
+            "range": [
+              1,
+              50
+            ]
+          },
+          "slackHistoryDefault": {
+            "value": 30
+          }
         },
         "buckets": {}
       },

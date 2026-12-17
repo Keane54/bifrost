@@ -180,6 +180,22 @@ function argJson(arg: ArgModel): ArgSurface {
 const limitJson = (limit: Limit): number | [number, number] =>
   'range' in limit ? [...limit.range] : 'value' in limit ? limit.value : limit.seconds
 
+// A spec's own limit as policy keeps it: its kind with its number or range, its unit, whether a
+// time is allowed or a wait, and whether it's only for review, so a change of any of them shows,
+// and a change of value is read the way the limit means it.
+export type PolicyLimit =
+  | { value: number; unit?: 'bytes'; reviewOnly?: true }
+  | { range: [number, number]; unit?: 'bytes'; reviewOnly?: true }
+  | { seconds: number; time: 'allowed' | 'wait'; reviewOnly?: true }
+
+function policyLimit(limit: Limit): PolicyLimit {
+  const reviewOnly = limit.reviewOnly === true ? { reviewOnly: true as const } : {}
+  if ('seconds' in limit) return { seconds: limit.seconds, time: limit.time, ...reviewOnly }
+  const unit = limit.unit === undefined ? {} : { unit: limit.unit }
+  if ('range' in limit) return { range: [...limit.range], ...unit, ...reviewOnly }
+  return { value: limit.value, ...unit, ...reviewOnly }
+}
+
 // The surface a change is compared on.
 export function surface(spec: Spec, core: Core = emptyCore): Surface {
   const model = capabilityModel(spec, core)
@@ -220,12 +236,12 @@ export function surface(spec: Spec, core: Core = emptyCore): Surface {
 }
 
 // What a capability decides about its calls beyond what they take and give: each permission's
-// tier and its target, or null, each call's bucket, secret filter and fit, the value of each of
-// the spec's own limits, and each of its buckets by the limits it takes from.
+// tier and its target, or null, each call's bucket, secret filter and fit, each of the spec's own
+// limits, and each of its buckets by the limits it takes from.
 export interface Policy {
   permissions: Record<string, { tier: string; target: Json }>
   calls: Record<string, { bucket: string | null; filterAnswer: boolean; fit: string | null }>
-  limits: Record<string, number | [number, number]>
+  limits: Record<string, PolicyLimit>
   buckets: Record<string, Record<string, string>>
 }
 
@@ -238,7 +254,7 @@ export function policy(spec: Spec, core: Core = emptyCore): Policy {
       filterAnswer: call.filterAnswer,
       fit: call.fit ?? null,
     }])),
-    limits: entries(spec.limits, limitJson),
+    limits: entries(spec.limits, policyLimit),
     buckets: entries(spec.buckets, bucket => ({ ...bucket }) as Record<string, string>),
   }
 }
@@ -449,10 +465,27 @@ const policyMembers: Members<Policy> = {
     (item.bucket === null || typeof item.bucket === 'string') &&
     typeof item.filterAnswer === 'boolean' && (item.fit === null || typeof item.fit === 'string')),
   'an object of calls, each with its bucket, secret filter and fit'],
-  limits: [value => recordOf(value, isLimitValue),
-    'an object of limits, each a number or a range\'s ends'],
+  limits: [value => recordOf(value, isPolicyLimit), 'an object of limits, each {"value": n}, ' +
+    '{"range": [a, b]} or {"seconds": n, "time": "allowed" or "wait"}, with its unit and ' +
+    'reviewOnly'],
   buckets: [value => recordOf(value, bucket => recordOf(bucket, item => typeof item === 'string')),
     'an object of buckets, each naming the limits it takes from'],
+}
+
+// A limit as policyLimit keeps it, with nothing else in it.
+function isPolicyLimit(value: Json): boolean {
+  if (!isObjectJson(value)) return false
+  const { unit, reviewOnly, time } = value
+  if (reviewOnly !== undefined && reviewOnly !== true) return false
+  if (Object.hasOwn(value, 'seconds')) {
+    return typeof value.seconds === 'number' && (time === 'allowed' || time === 'wait') &&
+      Object.keys(value).every(key => ['seconds', 'time', 'reviewOnly'].includes(key))
+  }
+  const kind = Object.hasOwn(value, 'range') ? 'range' : 'value'
+  const number = value[kind]
+  return (kind === 'range' ? Array.isArray(number) && isLimitValue(number)
+    : typeof number === 'number') && (unit === undefined || unit === 'bytes') &&
+    Object.keys(value).every(key => [kind, 'unit', 'reviewOnly'].includes(key))
 }
 
 const coreMembers: Members<CoreSurface> = {
@@ -703,17 +736,38 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
   return lines
 }
 
-// What the new policy takes away from the old: a permission's target that allows fewer than it
-// did, as grants already saved can hold more.
+// What the new policy does to grants already saved: a permission's target that allows fewer than
+// it did, as saved grants can hold more, and any other change to what a target is, how it's
+// chosen or what it refuses with, or a permission that gains or loses one, as each changes what a
+// saved grant means. Only a higher limit leaves them as they were. Each needs a migration for
+// saved grants, which is a change of its own.
 export function targetNarrowing(old: Policy, now: Policy): string[] {
   const lines: string[] = []
+  const migration = 'needs a migration for saved grants, which is a change of its own'
   for (const [id, was] of Object.entries(old.permissions)) {
-    const before = targetOf(was.target)
-    const after = targetOf(now.permissions[id]?.target ?? null)
-    if (before === undefined || after === undefined || after.most >= before.most) continue
-    lines.push(`the permission ${id}'s target allows ${after.most} ${after.kind} now, not ` +
-      `${before.most}, but saved grants can hold more: a lower limit needs a migration for ` +
-      'saved grants, which is a change of its own')
+    const is = now.permissions[id]
+    if (is === undefined) continue
+    if (was.target === null || is.target === null) {
+      if (was.target !== is.target) {
+        lines.push(`the permission ${id} has ${is.target === null ? 'no target' : 'a target'} ` +
+          `now, which changes what saved grants hold, so it ${migration}`)
+      }
+      continue
+    }
+    const before = was.target as { [key: string]: Json }
+    const after = is.target as { [key: string]: Json }
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key =>
+      key !== 'most' && canonical(before[key] ?? null) !== canonical(after[key] ?? null))
+    if (keys.length > 0) {
+      lines.push(`the permission ${id}'s target has another ${keys.join(' and ')} now, which ` +
+        `changes what saved grants hold, so it ${migration}`)
+    }
+    const least = targetOf(was.target)
+    const most = targetOf(is.target)
+    if (least !== undefined && most !== undefined && most.most < least.most) {
+      lines.push(`the permission ${id}'s target allows ${most.most} ${most.kind} now, not ` +
+        `${least.most}, but saved grants can hold more: a lower limit ${migration}`)
+    }
   }
   return lines
 }
@@ -780,7 +834,8 @@ function rateOf(policy: Policy, name: string | null): Rate | undefined {
   if (bucket === undefined) return undefined
   const value = (limit: string | undefined) => {
     const found = limit === undefined ? undefined : policy.limits[limit]
-    return typeof found === 'number' ? found : undefined
+    return found === undefined ? undefined
+      : 'value' in found ? found.value : 'seconds' in found ? found.seconds : undefined
   }
   return {
     burst: value(bucket.burst) ?? 0,
@@ -807,33 +862,81 @@ function fewerCalls(was: Rate, is: Rate): string[] {
   return parts
 }
 
+// The spec's own limits that only its policy holds: none an arg, answer, type or format names,
+// which are the surface's to compare, and none a bucket takes from, which are rateNarrowing's.
+function policyOnlyLimits(oldSurface: Surface, old: Policy, nowSurface: Surface,
+  now: Policy): string[] {
+  const rates = [...Object.values(old.buckets), ...Object.values(now.buckets)]
+    .flatMap(bucket => Object.values(bucket))
+  const named = new Set([...Object.keys(oldSurface.limits), ...Object.keys(nowSurface.limits),
+    ...rates])
+  return Object.keys(old.limits).filter(name => !named.has(name))
+}
+
+// What the new policy takes away through its own limits, other than those only for review: one
+// that allows less than it did, read the way it means it, so a lower value, a narrower range at
+// either end, a shorter time allowed or a longer wait, and one whose kind, unit or time
+// changed, or that's only for review now, as installed modules can't count on it the same way. A
+// narrower range also refuses a saved manifest or setting with a value outside it, so it stops
+// loading. One that allows more takes the next revision and needs nothing else.
+export function limitNarrowing(oldSurface: Surface, old: Policy, nowSurface: Surface,
+  now: Policy): string[] {
+  const lines: string[] = []
+  for (const name of policyOnlyLimits(oldSurface, old, nowSurface, now)) {
+    const was = old.limits[name]
+    const is = now.limits[name]
+    if (is === undefined || was.reviewOnly === true) continue
+    if (is.reviewOnly === true) {
+      lines.push(`the limit ${name} is only for review now, so a later change could take away ` +
+        'what installed modules count on')
+    } else if (kindText(is) !== kindText(was)) {
+      lines.push(`the limit ${name} is ${kindText(is)} now, not ${kindText(was)}, so installed ` +
+        'modules can\'t count on it the same way')
+    } else if ('value' in was && 'value' in is && is.value < was.value) {
+      lines.push(`the limit ${name} allows ${limitText(is)} now, not ${limitText(was)}`)
+    } else if ('range' in was && 'range' in is &&
+      (is.range[0] > was.range[0] || is.range[1] < was.range[1])) {
+      lines.push(`the limit ${name} takes ${limitText(is)} now, not ${limitText(was)}, so a ` +
+        'saved manifest or setting outside it would stop loading')
+    } else if ('seconds' in was && 'seconds' in is &&
+      (was.time === 'allowed' ? is.seconds < was.seconds : is.seconds > was.seconds)) {
+      lines.push(was.time === 'allowed'
+        ? `the limit ${name} allows ${limitText(is)} now, not ${limitText(was)}`
+        : `the limit ${name} makes a module wait ${limitText(is)} now, not ${limitText(was)}`)
+    }
+  }
+  return lines
+}
+
+// A limit's kind, with its unit or whether it's a time allowed or a wait, as a refusal names it.
+const kindText = (limit: PolicyLimit): string => {
+  if ('seconds' in limit) return limit.time === 'allowed' ? 'a time allowed' : 'a wait'
+  const unit = limit.unit === undefined ? '' : ` in ${limit.unit}`
+  return 'range' in limit ? `a range${unit}` : `a value${unit}`
+}
+
+// A limit's value, with its unit.
+const limitText = (limit: PolicyLimit): string => {
+  if ('seconds' in limit) return `${limit.seconds} s`
+  const unit = limit.unit === undefined ? '' : ` ${limit.unit}`
+  return 'range' in limit ? `${limit.range[0]} to ${limit.range[1]}${unit}`
+    : `${limit.value}${unit}`
+}
+
 // The changes to policy that was already there, which take the next revision like any other but
 // can change what a user allowed or what a call does without changing what a module sends or
-// reads, so a person reviews each: a permission's tier and target, other than a target that
-// allows more, a call's secret filter and fit, and a limit no arg, answer, type or bucket names.
-// Rates and buckets are rateNarrowing's, which refuses any that allows fewer calls, so one that
-// only allows more needs no review.
+// reads, so a person reviews each: a permission's tier, a call's secret filter and fit, and a
+// change to a limit only its policy holds that's only for review, or that's gone. Targets are
+// targetNarrowing's and the other limits limitNarrowing's, which refuse any change that takes
+// something away, and rates and buckets are rateNarrowing's, so one that only allows more needs
+// no review.
 export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surface,
   now: Policy): string[] {
   const lines: string[] = []
   for (const [id, was] of Object.entries(old.permissions)) {
     const is = now.permissions[id]
-    if (is === undefined) continue
-    if (is.tier !== was.tier) {
+    if (is !== undefined && is.tier !== was.tier) {
       lines.push(`the permission ${id}'s tier went from ${was.tier} to ${is.tier}`)
-    }
-    if (was.target === null || is.target === null) {
-      if (was.target !== is.target) {
-        lines.push(`the permission ${id} has ${is.target === null ? 'no target' : 'a target'} now`)
-      }
-      continue
-    }
-    const before = was.target as { [key: string]: Json }
-    const after = is.target as { [key: string]: Json }
-    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key =>
-      key !== 'most' && canonical(before[key] ?? null) !== canonical(after[key] ?? null))
-    if (keys.length > 0) {
-      lines.push(`the permission ${id}'s target has another ${keys.join(' and ')} now`)
     }
   }
   for (const [call, was] of Object.entries(old.calls)) {
@@ -848,23 +951,22 @@ export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surf
         `${was.fit ?? 'nothing'}`)
     }
   }
-  const rates = [...Object.values(old.buckets), ...Object.values(now.buckets)]
-    .flatMap(bucket => Object.values(bucket))
-  const named = new Set([...Object.keys(oldSurface.limits), ...Object.keys(nowSurface.limits),
-    ...rates])
-  for (const [name, was] of Object.entries(old.limits)) {
-    if (named.has(name)) continue
+  for (const name of policyOnlyLimits(oldSurface, old, nowSurface, now)) {
+    const was = old.limits[name]
     const is = now.limits[name]
     if (is === undefined) lines.push(`the limit ${name} is gone`)
-    else if (canonical(is) !== canonical(was)) {
-      lines.push(`the limit ${name} went from ${valueText(was)} to ${valueText(is)}`)
+    else if (was.reviewOnly === true && canonical(is) !== canonical(was)) {
+      const parts = [
+        ...(limitText(is) === limitText(was) ? []
+          : [`went from ${limitText(was)} to ${limitText(is)}`]),
+        ...(kindText(is) === kindText(was) ? [] : [`is ${kindText(is)} now`]),
+        ...(is.reviewOnly === true ? [] : ['is something installed modules count on now']),
+      ]
+      lines.push(`the limit ${name} ${parts.join(', and ')}`)
     }
   }
   return lines
 }
-
-const valueText = (value: number | [number, number]) =>
-  (Array.isArray(value) ? `${value[0]} to ${value[1]}` : String(value))
 
 // The enums an answer can give, through the fields of its types, lists, nullables, maps and
 // oneOfs, as the surface has them.

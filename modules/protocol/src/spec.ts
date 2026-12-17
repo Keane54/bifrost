@@ -102,12 +102,15 @@ export type Field = string | ObjectForm
 
 // A limit keeps its CallLimits name. client puts it in the framework's limits, unit says the docs
 // show it as a size, and doc goes above it in CallLimits, and in the framework's limits when it's
-// there too, for a limit whose name doesn't say enough.
+// there too, for a limit whose name doesn't say enough. A limit is something installed modules
+// count on, so the lock refuses a change that lets it allow less, unless reviewOnly says it's
+// about how Bifrost works or a default a user can change, which a person reviews instead.
 export type Limit = ValueLimit | RangeLimit | SecondsLimit
 
 interface LimitOptions {
   client?: boolean
   doc?: string[]
+  reviewOnly?: true
 }
 
 export interface ValueLimit extends LimitOptions {
@@ -120,8 +123,11 @@ export interface RangeLimit extends LimitOptions {
   unit?: 'bytes'
 }
 
+// A time is either allowed, such as a job's run, where a shorter one allows less, or a wait,
+// such as a cooldown or a refill, where a longer one does.
 export interface SecondsLimit extends LimitOptions {
   seconds: number
+  time: 'allowed' | 'wait'
 }
 
 // A rate bucket built from limits: burst tokens that come back perSecond each second, or one at a

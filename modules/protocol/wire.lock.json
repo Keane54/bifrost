@@ -65,7 +65,7 @@
   "capabilities": {
     "storage": {
       "revision": 1,
-      "sha256": "1e951a668ba4136b2c828cb7c255bdad475da85015333c1f7575b8dd8a785a0f",
+      "sha256": "444216014c6812345e29fcc605a2df4a56815a36b52d30638de2cb240a262c58",
       "surface": {
         "calls": {
           "storage.get": {
@@ -128,16 +128,37 @@
           }
         },
         "limits": {
-          "storageBytes": 1048576,
-          "storageKey": [
-            1,
-            64
-          ],
-          "storageWriteEvery": 1,
-          "storageWriteStep": 65536,
-          "storageWriteMost": 16,
-          "setBurst": 10,
-          "setsPerSecond": 10
+          "storageBytes": {
+            "value": 1048576,
+            "unit": "bytes"
+          },
+          "storageKey": {
+            "range": [
+              1,
+              64
+            ]
+          },
+          "storageWriteEvery": {
+            "seconds": 1,
+            "time": "wait",
+            "reviewOnly": true
+          },
+          "storageWriteStep": {
+            "value": 65536,
+            "unit": "bytes",
+            "reviewOnly": true
+          },
+          "storageWriteMost": {
+            "seconds": 16,
+            "time": "allowed",
+            "reviewOnly": true
+          },
+          "setBurst": {
+            "value": 10
+          },
+          "setsPerSecond": {
+            "value": 10
+          }
         },
         "buckets": {
           "sets": {
@@ -179,7 +200,7 @@
     },
     "notify": {
       "revision": 1,
-      "sha256": "35a2a670504a532db6d62475406b94c97136d13dd547d7abd503a06bcd2c2f89",
+      "sha256": "9779f784671468365d1bee77543eb30aede59e2122f45ccc6805ce92460ccd1d",
       "surface": {
         "calls": {
           "notify": {
@@ -233,10 +254,19 @@
           }
         },
         "limits": {
-          "notifyTitle": 80,
-          "notifyBody": 300,
-          "notifyBurst": 10,
-          "notifyRefill": 6
+          "notifyTitle": {
+            "value": 80
+          },
+          "notifyBody": {
+            "value": 300
+          },
+          "notifyBurst": {
+            "value": 10
+          },
+          "notifyRefill": {
+            "seconds": 6,
+            "time": "wait"
+          }
         },
         "buckets": {
           "notifications": {
@@ -511,7 +541,7 @@
     },
     "jobs": {
       "revision": 2,
-      "sha256": "e2d8c80c6e50ad6cae637248480354c5aa0169acbe657a2cb9850ffac473725a",
+      "sha256": "c7e6fcf46c4f69cd14833e559715fed355388eff0346e89dedc031a4618e6317",
       "surface": {
         "calls": {
           "llm.job": {
@@ -594,23 +624,50 @@
           }
         },
         "limits": {
-          "jobPrompt": 8000,
-          "jobInput": 24000,
-          "dailyCap": 50,
-          "dailyCapRange": [
-            1,
-            500
-          ],
-          "dailyCapInAll": 200,
-          "dailyCapInAllRange": [
-            1,
-            1000
-          ],
-          "jobsPerModule": 1,
-          "jobsInAll": 2,
-          "jobWait": 600,
-          "jobRun": 120,
-          "jobOutputBytes": 1048576
+          "jobPrompt": {
+            "value": 8000
+          },
+          "jobInput": {
+            "value": 24000
+          },
+          "dailyCap": {
+            "value": 50,
+            "reviewOnly": true
+          },
+          "dailyCapRange": {
+            "range": [
+              1,
+              500
+            ]
+          },
+          "dailyCapInAll": {
+            "value": 200,
+            "reviewOnly": true
+          },
+          "dailyCapInAllRange": {
+            "range": [
+              1,
+              1000
+            ]
+          },
+          "jobsPerModule": {
+            "value": 1
+          },
+          "jobsInAll": {
+            "value": 2
+          },
+          "jobWait": {
+            "seconds": 600,
+            "time": "allowed"
+          },
+          "jobRun": {
+            "seconds": 120,
+            "time": "allowed"
+          },
+          "jobOutputBytes": {
+            "value": 1048576,
+            "unit": "bytes"
+          }
         },
         "buckets": {}
       },
@@ -663,7 +720,7 @@
     },
     "discuss": {
       "revision": 1,
-      "sha256": "7a0948bdcaf5d1eb430323b76b5870b1f4bb5e4606543ae79677f2db9d5957b0",
+      "sha256": "1305d75c7377643041577191c2fdaa8cc37c814b99f1806284ea03e75576d01d",
       "surface": {
         "calls": {
           "discuss.request": {
@@ -737,13 +794,30 @@
           }
         },
         "limits": {
-          "discussTitle": 80,
-          "discussCards": 8,
-          "discussLabel": 40,
-          "discussText": 4000,
-          "discussCooldown": 5,
-          "discussCooldownMost": 300,
-          "discussSessions": 1000
+          "discussTitle": {
+            "value": 80
+          },
+          "discussCards": {
+            "value": 8
+          },
+          "discussLabel": {
+            "value": 40
+          },
+          "discussText": {
+            "value": 4000
+          },
+          "discussCooldown": {
+            "seconds": 5,
+            "time": "wait"
+          },
+          "discussCooldownMost": {
+            "seconds": 300,
+            "time": "wait"
+          },
+          "discussSessions": {
+            "value": 1000,
+            "reviewOnly": true
+          }
         },
         "buckets": {}
       },
@@ -784,7 +858,7 @@
     },
     "slack": {
       "revision": 1,
-      "sha256": "111a27a720cb47594e95ccdabde8dc34c1765565b38d37e634937fbccf7d055d",
+      "sha256": "7fc5d976b8a3bb5ca766e8e3a0ddb799c641557c905548fc50d0e83a3f8a169d",
       "surface": {
         "calls": {
           "slack.channels": {
@@ -975,11 +1049,15 @@
           }
         },
         "limits": {
-          "slackHistory": [
-            1,
-            50
-          ],
-          "slackHistoryDefault": 30
+          "slackHistory": {
+            "range": [
+              1,
+              50
+            ]
+          },
+          "slackHistoryDefault": {
+            "value": 30
+          }
         },
         "buckets": {}
       },

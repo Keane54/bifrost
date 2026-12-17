@@ -45,7 +45,7 @@ export interface RunOptions {
 
 // The SHA-256 of wire.lock.json as the commit that brings it in has it, the reviewed seed its
 // README records with each entry's revision.
-export const seedSha256 = '7585c40d8d08f7f343b521ca47189eed4c4c3de6c20cf36c5839d58d6c59aea0'
+export const seedSha256 = '770856ee4eab7c7f9b9a8ac0d4ec2ba394cca166bc190a80a55355f4cbbe3e04'
 
 export interface RunResult {
   // How many specs core.json lists.

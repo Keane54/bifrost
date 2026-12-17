@@ -382,6 +382,43 @@ const badCases: BadCase[] = [
     message: '"noteRefill" is a seconds limit, where a value one is needed',
   },
   {
+    name: 'a time that doesn\'t say whether it\'s allowed or a wait',
+    change: files => {
+      delete storage(files).limits.storageWriteMost.time
+    },
+    file: 'capabilities/storage.json',
+    path: 'limits.storageWriteMost',
+    message: 'a seconds limit needs "time"',
+  },
+  {
+    name: 'a time that\'s neither allowed nor a wait',
+    change: files => {
+      storage(files).limits.storageWriteMost.time = 'most'
+    },
+    file: 'capabilities/storage.json',
+    path: 'limits.storageWriteMost.time',
+    message: 'needs to be "allowed" or "wait"',
+  },
+  {
+    name: 'a refill that\'s a time allowed',
+    change: files => {
+      notes(files).limits.noteRefill.time = 'allowed'
+    },
+    file: 'capabilities/notes.json',
+    path: 'buckets.noteWrites.refillEvery',
+    message: '"noteRefill" is an "allowed" time, where a refill is how long a call waits for its ' +
+      'next token, so it needs "wait"',
+  },
+  {
+    name: 'a reviewOnly that isn\'t true',
+    change: files => {
+      storage(files).limits.storageWriteStep.reviewOnly = false
+    },
+    file: 'capabilities/storage.json',
+    path: 'limits.storageWriteStep.reviewOnly',
+    message: 'can only be true, or left out',
+  },
+  {
     name: 'a bucket\'s limit that isn\'t there',
     change: files => {
       storage(files).buckets.sets.perSecond = 'setRate'

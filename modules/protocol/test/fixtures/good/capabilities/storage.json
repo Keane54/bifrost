@@ -6,9 +6,9 @@
   "limits": {
     "storageBytes": { "value": 1048576, "unit": "bytes", "client": true },
     "storageKey": { "range": [1, 64], "client": true },
-    "storageWriteEvery": { "seconds": 1 },
-    "storageWriteStep": { "value": 65536, "unit": "bytes" },
-    "storageWriteMost": { "seconds": 16 },
+    "storageWriteEvery": { "seconds": 1, "time": "wait", "reviewOnly": true },
+    "storageWriteStep": { "value": 65536, "unit": "bytes", "reviewOnly": true },
+    "storageWriteMost": { "seconds": 16, "time": "allowed", "reviewOnly": true },
     "setBurst": { "value": 10 },
     "setsPerSecond": { "value": 10 }
   },

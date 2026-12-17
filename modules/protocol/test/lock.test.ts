@@ -80,7 +80,7 @@ test('aChangeGoesUpByOneFromTheBaseHoweverManyEditsMakeIt', () => {
   assert.deepEqual(revisions(once.lock), { core: 1, storage: 2, notes: 2, slack: 1, board: 1 })
   assert.deepEqual(once.entries.find(entry => entry.name === 'storage'), {
     name: 'storage', from: 1, to: 2, added: [], refused: [],
-    review: ['the limit storageWriteEvery went from 1 to 2'],
+    review: ['the limit storageWriteEvery went from 1 s to 2 s'],
   })
   // A second edit on the same branch is still one revision from the base, and so is planning
   // again against the same base from the lock the first run wrote.
@@ -410,7 +410,7 @@ test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
   })
   // So does a call moved to a bucket of its own that allows more, or to none of its own.
   passes('notes', spec => {
-    spec.limits.fastRefill = { seconds: 3 }
+    spec.limits.fastRefill = { seconds: 3, time: 'wait' }
     spec.buckets.fastWrites = { burst: 'noteTopic', refillEvery: 'fastRefill' }
     spec.calls['notes.write'].bucket = 'fastWrites'
   })
@@ -520,17 +520,125 @@ test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
   }, ['notes.list\'s answer is cut to fit by nothing now, not notes'])
   review('storage', spec => {
     spec.limits.storageWriteMost.seconds = 12
-  }, ['the limit storageWriteMost went from 16 to 12'])
-  review('slack', spec => {
-    spec.permissions['slack-read'].target.chosenBy = 'manifest'
-  }, ['the permission slack-read\'s target has another chosenBy now'])
-  review('board', spec => {
-    spec.permissions['board-read'].target = { kind: 'hosts', most: 3, chosenBy: 'manifest' }
-  }, ['the permission board-read has a target now'])
+  }, ['the limit storageWriteMost went from 16 s to 12 s'])
+  // A reviewOnly limit can change in any way, and become one modules count on, with a review.
+  review('storage', spec => {
+    spec.limits.storageWriteEvery = { seconds: 2, time: 'allowed', reviewOnly: true }
+  }, ['the limit storageWriteEvery went from 1 s to 2 s, and is a time allowed now'])
+  review('storage', spec => {
+    delete spec.limits.storageWriteStep.reviewOnly
+  }, ['the limit storageWriteStep is something installed modules count on now'])
   // A cap an arg names is the arg's to widen, which needs no review.
   review('slack', spec => {
     spec.limits.slackHistory.range = [1, 100]
   }, [])
+})
+
+// A target is what a saved grant holds, so anything about it but a higher limit changes what the
+// grants already saved mean, and needs a migration of its own first.
+test('aTargetThatChangesOtherThanByAHigherLimitIsRefused', () => {
+  const migration = 'which changes what saved grants hold, so it needs a migration for saved ' +
+    'grants, which is a change of its own'
+  refused('slack', spec => {
+    spec.permissions['slack-read'].target.chosenBy = 'manifest'
+  }, [`the permission slack-read's target has another chosenBy now, ${migration}`])
+  refused('slack', spec => {
+    spec.permissions['slack-read'].target.kind = 'conversations'
+    spec.permissions['slack-read'].target.most = 10
+  }, [`the permission slack-read's target has another kind now, ${migration}`,
+    'the permission slack-read\'s target allows 10 conversations now, not 20, but saved grants ' +
+    'can hold more: a lower limit needs a migration for saved grants, which is a change of its ' +
+    'own'])
+  refused('slack', spec => {
+    delete spec.permissions['slack-read'].target
+  }, [`the permission slack-read has no target now, ${migration}`])
+  refused('board', spec => {
+    spec.permissions['board-read'].target = { kind: 'hosts', most: 3, chosenBy: 'manifest' }
+  }, [`the permission board-read has a target now, ${migration}`])
+})
+
+// The real specs' own limits, as each one means it, planned against the real lock: what the
+// review that found them tried, and the same changes the other way, which allow more and pass.
+test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
+  const real = join(import.meta.dirname, '..')
+  const realLock = readLock(readFileSync(join(real, 'wire.lock.json'), 'utf8'))
+  const plan = (name: string, change: (spec: any) => void) => {
+    const specs = loadSpecs(real)
+    change(specs.specs.find(spec => spec.capability === name) as Spec)
+    return planLock(realLock, specs)
+  }
+  const cut = (name: string, change: (spec: any) => void, wanted: string) =>
+    assert.deepEqual(plan(name, change).breaches, [`${name}: ${wanted}`])
+  const outside = 'so a saved manifest or setting outside it would stop loading'
+  cut('jobs', spec => {
+    spec.limits.dailyCapRange.range = [1, 400]
+  }, `the limit dailyCapRange takes 1 to 400 now, not 1 to 500, ${outside}`)
+  cut('jobs', spec => {
+    spec.limits.dailyCapRange.range = [2, 500]
+  }, `the limit dailyCapRange takes 2 to 500 now, not 1 to 500, ${outside}`)
+  cut('jobs', spec => {
+    spec.limits.dailyCapInAllRange.range = [1, 800]
+  }, `the limit dailyCapInAllRange takes 1 to 800 now, not 1 to 1000, ${outside}`)
+  cut('storage', spec => {
+    spec.limits.storageBytes.value = 524288
+  }, 'the limit storageBytes allows 524288 bytes now, not 1048576 bytes')
+  cut('jobs', spec => {
+    spec.limits.jobWait.seconds = 300
+  }, 'the limit jobWait allows 300 s now, not 600 s')
+  cut('jobs', spec => {
+    spec.limits.jobsInAll.value = 1
+  }, 'the limit jobsInAll allows 1 now, not 2')
+  cut('discuss', spec => {
+    spec.limits.discussCooldown.seconds = 10
+  }, 'the limit discussCooldown makes a module wait 10 s now, not 5 s')
+  cut('slack', spec => {
+    spec.permissions['slack-read'].target.chosenBy = 'manifest'
+  }, 'the permission slack-read\'s target has another chosenBy now, which changes what saved ' +
+    'grants hold, so it needs a migration for saved grants, which is a change of its own')
+  // A change of kind, unit or time, or a limit that's only for review now, can't be compared, so
+  // it's refused whatever the number does.
+  const same = 'so installed modules can\'t count on it the same way'
+  cut('jobs', spec => {
+    spec.limits.jobRun = { value: 600 }
+  }, `the limit jobRun is a value now, not a time allowed, ${same}`)
+  cut('storage', spec => {
+    delete spec.limits.storageBytes.unit
+  }, `the limit storageBytes is a value now, not a value in bytes, ${same}`)
+  cut('discuss', spec => {
+    spec.limits.discussCooldown.time = 'allowed'
+  }, `the limit discussCooldown is a time allowed now, not a wait, ${same}`)
+  cut('jobs', spec => {
+    spec.limits.jobsPerModule.reviewOnly = true
+  }, 'the limit jobsPerModule is only for review now, so a later change could take away what ' +
+    'installed modules count on')
+
+  // The other way each allows more, which takes the next revision with nothing to review.
+  const widens = (name: string, change: (spec: any) => void) => {
+    const result = plan(name, change)
+    assert.deepEqual(result.breaches, [])
+    const entry = result.entries.find(each => each.name === name)
+    assert.equal(entry?.to, (entry?.from ?? 0) + 1)
+    assert.deepEqual(entry?.review, [])
+  }
+  widens('jobs', spec => {
+    spec.limits.dailyCapRange.range = [1, 600]
+  })
+  widens('storage', spec => {
+    spec.limits.storageBytes.value = 2097152
+  })
+  widens('jobs', spec => {
+    spec.limits.jobWait.seconds = 900
+  })
+  widens('discuss', spec => {
+    spec.limits.discussCooldown.seconds = 3
+  })
+  // A default a user can change is only for review, whichever way it goes.
+  const result = plan('jobs', spec => {
+    spec.limits.dailyCap.value = 40
+  })
+  assert.deepEqual(result.breaches, [])
+  assert.deepEqual(result.entries.find(each => each.name === 'jobs')?.review,
+    ['the limit dailyCap went from 50 to 40'])
 })
 
 test('theSecretFilterIsInTheFingerprint', () => {
@@ -598,7 +706,7 @@ test('aCoreBucketThatGoesOrAllowsLessIsRefused', () => {
     core.buckets.calls.perSecond = 'slowCalls'
   }, ['the bucket calls allows less than it did'])
   coreRefused(core => {
-    core.limits.callWait = { seconds: 1 }
+    core.limits.callWait = { seconds: 1, time: 'wait' }
     delete core.buckets.calls.perSecond
     core.buckets.calls.refillEvery = 'callWait'
   }, ['the bucket calls allows less than it did'])
@@ -607,7 +715,7 @@ test('aCoreBucketThatGoesOrAllowsLessIsRefused', () => {
 test('aCoreRangeOrWaitThatAllowsLessIsRefused', () => {
   const from = coreChanged(core => {
     core.limits.callSize = { range: [1, 100] }
-    core.limits.callWait = { seconds: 2 }
+    core.limits.callWait = { seconds: 2, time: 'wait' }
     core.buckets.waits = { burst: 'callBurst', refillEvery: 'callWait' }
   })
   coreRefused(core => {
@@ -687,7 +795,7 @@ test('theSummarySaysWhatEachRevisionGets', () => {
     'board is new, at 1',
     'Unchanged: core at 1',
     'Needs review, as these change policy rather than what a call takes or gives:',
-    '  storage: the limit storageWriteEvery went from 1 to 2',
+    '  storage: the limit storageWriteEvery went from 1 s to 2 s',
   ])
   assert.ok(lines.includes('  + the call board.cards (since board 1)'), lines.join('\n'))
   assert.deepEqual(summaryLines(planLock(locked, changed('slack', spec => {

@@ -13,15 +13,15 @@
   "limits": {
     "jobPrompt": { "value": 8000, "client": true },
     "jobInput": { "value": 24000, "client": true },
-    "dailyCap": { "value": 50 },
+    "dailyCap": { "value": 50, "reviewOnly": true },
     "dailyCapRange": { "range": [1, 500] },
-    "dailyCapInAll": { "value": 200 },
+    "dailyCapInAll": { "value": 200, "reviewOnly": true },
     "dailyCapInAllRange": { "range": [1, 1000] },
     "jobsPerModule": { "value": 1 },
     "jobsInAll": { "value": 2, "doc": ["The places for running jobs at once in all, not",
       "heimdall.json's jobsInAll, which is the day's count."] },
-    "jobWait": { "seconds": 600 },
-    "jobRun": { "seconds": 120 },
+    "jobWait": { "seconds": 600, "time": "allowed" },
+    "jobRun": { "seconds": 120, "time": "allowed" },
     "jobOutputBytes": { "value": 1048576, "unit": "bytes" }
   },
   "caps": [

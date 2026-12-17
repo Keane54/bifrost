@@ -106,7 +106,7 @@ is the smallest that still has a bit of everything.
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
 | `enums` | Named lists of strings, such as a session's states |
-| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n}`, with `"client": true` to put it in the framework's `limits`, `"unit": "bytes"` where the docs show it as a size, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
+| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits`, `"unit": "bytes"` where the docs show it as a size, `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
 | `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
 | `types` | The objects its answers are made of, each a map of field names to values |
@@ -200,7 +200,8 @@ surface a change is compared on, and the revision that brought each item a modul
 call and each of its args, refusal code, enum value, type field, limit and permission, and the
 core's codes, limits and buckets. A capability's fingerprint covers its surface, which is what its
 calls take and give, and its policy: each permission's tier and target, each call's bucket, secret
-filter and fit, and the value of each of its own limits and buckets. The core's covers its own
+filter and fit, each of its own limits with its kind, unit, `time` and `reviewOnly`, and its
+buckets. The core's covers its own
 refusal codes, the host's codes, its limits and its buckets, which hold the cap every module's
 calls run under.
 
@@ -229,7 +230,14 @@ a new value in an enum an answer can give, directly or through a type, a list or
 installed module may handle each value it knew and nothing else, though an enum only args take can
 gain one; a permission's target that allows fewer than it did, as saved grants can already hold as
 many as the old limit allowed, so a lower one needs a migration for saved grants first, which is a
-change of its own; or a rate that lets a call be made less often, as a module paced to the old one
+change of its own, and so does any other change to a target, such as how it's chosen, or a
+permission that gains or loses one, as each changes what a saved grant means; a limit only the
+policy holds that allows less, unless it's `reviewOnly`, read the way it means it, so a lower value
+such as a smaller `storageBytes`, a range narrower at either end such as `dailyCapRange` going from
+1 to 500 to 1 to 400, which would also stop a saved manifest or setting outside it from loading, a
+shorter `"allowed"` time such as `jobWait`, or a longer `"wait"` such as `discussCooldown`, and one
+whose kind, unit or `time` changes, or that becomes `reviewOnly`; or a rate that lets a call be made
+less often, as a module paced to the old one
 would be refused more, whether a bucket gets a smaller burst or a slower refill, such as
 `notifyBurst` going from 10 to 9 or `notifyRefill` from 6 s to 7 s, or a call moves to a bucket
 that allows fewer, to one where it had none of its own, or to one another call already takes from,
@@ -240,10 +248,11 @@ A spec that goes is refused too.
 
 A change to a policy that was already there takes the next revision like any other, but it can
 change what a user allowed or what a call does without changing what a module sends or reads, so
-both commands list it under "Needs review" for a person to look at: a permission's tier, or its
-target in anything but a higher limit, a call's secret filter or fit, or a limit no arg, answer,
-type or bucket names, such as the daily cap on jobs. A rate that only allows more, such as a bigger
-burst or a call moved to a more generous bucket of its own, needs no review.
+both commands list it under "Needs review" for a person to look at: a permission's tier, a call's
+secret filter or fit, or a `reviewOnly` limit no arg, answer, type or bucket names, such as the
+default daily cap on jobs or when storage writes to disk. A rate or limit that only allows more,
+such as a bigger burst, a call moved to a more generous bucket of its own or a wider range, needs no
+review.
 
 The base is the lock at a base commit, the one `--base` names or `origin/main` where your branch
 left it, rather than the checkout's own, which a change could rewrite to match itself. The
@@ -259,22 +268,26 @@ then: the core and every capability at 1, apart from jobs at 2, whose revision 2
 against the commit that took jobs to 2 and the Swift that gives the cap and the refusal. Every
 other item came in at 1. It was made in two steps from the specs without their markers, locking
 them first without those three items and then planning the full specs against that, and doing it
-again gives the same bytes. The seeded `wire.lock.json` has this SHA-256, which
-`shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the lock in:
+again gives the same bytes. On 17 December 2026, before the lock reached main, the seed was
+rewritten once in place when each limit's policy started keeping its kind, unit, `time` and
+`reviewOnly`, so the fingerprints of the capabilities with limits of their own changed while every
+revision and every item's history stayed as they were. The seeded `wire.lock.json` has this
+SHA-256, which `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the
+lock in:
 
-`7585c40d8d08f7f343b521ca47189eed4c4c3de6c20cf36c5839d58d6c59aea0`
+`770856ee4eab7c7f9b9a8ac0d4ec2ba394cca166bc190a80a55355f4cbbe3e04`
 
 Its entries, by revision and fingerprint:
 
 | Entry | Revision | Fingerprint |
 | --- | --- | --- |
 | core | 1 | `9962b77b9a10ce9a7f732e78829b6ce719acf22133fff1eee7c973c64f44bde9` |
-| storage | 1 | `1e951a668ba4136b2c828cb7c255bdad475da85015333c1f7575b8dd8a785a0f` |
-| notify | 1 | `35a2a670504a532db6d62475406b94c97136d13dd547d7abd503a06bcd2c2f89` |
+| storage | 1 | `444216014c6812345e29fcc605a2df4a56815a36b52d30638de2cb240a262c58` |
+| notify | 1 | `9779f784671468365d1bee77543eb30aede59e2122f45ccc6805ce92460ccd1d` |
 | bifrost-data | 1 | `cf162e60028dc4c34319ecacdcb40020fe995ad764abc0025b51d860ca8586d9` |
-| jobs | 2 | `e2d8c80c6e50ad6cae637248480354c5aa0169acbe657a2cb9850ffac473725a` |
-| discuss | 1 | `7a0948bdcaf5d1eb430323b76b5870b1f4bb5e4606543ae79677f2db9d5957b0` |
-| slack | 1 | `111a27a720cb47594e95ccdabde8dc34c1765565b38d37e634937fbccf7d055d` |
+| jobs | 2 | `c7e6fcf46c4f69cd14833e559715fed355388eff0346e89dedc031a4618e6317` |
+| discuss | 1 | `1305d75c7377643041577191c2fdaa8cc37c814b99f1806284ea03e75576d01d` |
+| slack | 1 | `7fc5d976b8a3bb5ca766e8e3a0ddb799c641557c905548fc50d0e83a3f8a169d` |
 | links | 1 | `a4619a1f8fd2c6fdb994a0ca748e163148cdbd3d49d7f0c1396248340148db74` |
 
 A test holds the lock to this table for good: an entry whose fingerprint is still the seed's still

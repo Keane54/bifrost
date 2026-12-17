@@ -9,7 +9,7 @@
 import {
   capabilityItems, coreFingerprint, coreItems, coreNarrowing, coreSurface, emptyCoreIntroduced,
   emptyIntroduced, fingerprint, generatedBy, historyOf, itemText, lockVersion, narrowing, policy,
-  policyChanges, rateNarrowing, revisionOf, surface, targetNarrowing,
+  limitNarrowing, policyChanges, rateNarrowing, revisionOf, surface, targetNarrowing,
 } from './lock.ts'
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import { capabilityModel } from './model.ts'
@@ -94,6 +94,7 @@ export function planLock(base: Lock, specs: Specs): Plan {
         ...narrowing(old.surface, now, model),
         ...targetNarrowing(old.policy, nowPolicy),
         ...rateNarrowing(old.policy, nowPolicy),
+        ...limitNarrowing(old.surface, old.policy, now, nowPolicy),
       ],
       review: old === undefined ? [] : policyChanges(old.surface, old.policy, now, nowPolicy),
     })

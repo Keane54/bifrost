@@ -213,6 +213,7 @@ interface LimitInfo {
   kind?: LimitKind
   value?: number
   range?: [number, number]
+  time?: 'allowed' | 'wait'
 }
 
 // A name a file defines, for the check that no name is defined twice.
@@ -532,13 +533,23 @@ function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, 
       continue
     }
     const kind = kinds[0]
-    const options = kind === 'seconds' ? ['client', 'doc'] : ['client', 'unit', 'doc']
-    const limit = check.object(path, raw, `a ${kind} limit`, [kind, ...options])
+    const options = kind === 'seconds' ? ['time', 'client', 'doc', 'reviewOnly']
+      : ['client', 'unit', 'doc', 'reviewOnly']
+    const limit = check.object(path, raw, `a ${kind} limit`, [kind, ...options],
+      kind === 'seconds' ? [kind, 'time'] : [kind])
     if (limit === undefined) continue
     check.boolean([...path, 'client'], limit.client)
     if (has(limit, 'doc')) check.doc([...path, 'doc'], limit.doc)
     if (has(limit, 'unit') && limit.unit !== 'bytes') {
       check.fail([...path, 'unit'], 'can only be "bytes"')
+    }
+    // Leaving it out is how a limit says modules count on it, so it's only ever true.
+    if (has(limit, 'reviewOnly') && limit.reviewOnly !== true) {
+      check.fail([...path, 'reviewOnly'], 'can only be true, or left out')
+    }
+    if (kind === 'seconds' && has(limit, 'time')) {
+      if (limit.time === 'allowed' || limit.time === 'wait') info.time = limit.time
+      else check.fail([...path, 'time'], 'needs to be "allowed" or "wait"')
     }
     const range = limit.range
     if (kind !== 'range') {
@@ -615,7 +626,11 @@ function checkBuckets(scope: Scope, value: unknown, define: Define): void {
     } else if (has(bucket, 'perSecond')) {
       limitNamed(scope, [...path, 'perSecond'], bucket.perSecond, 'value')
     } else {
-      limitNamed(scope, [...path, 'refillEvery'], bucket.refillEvery, 'seconds')
+      const refill = limitNamed(scope, [...path, 'refillEvery'], bucket.refillEvery, 'seconds')
+      if (refill?.time === 'allowed') {
+        check.fail([...path, 'refillEvery'], `"${bucket.refillEvery}" is an "allowed" time, ` +
+          'where a refill is how long a call waits for its next token, so it needs "wait"')
+      }
     }
   }
 }
