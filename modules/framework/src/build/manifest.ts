@@ -24,6 +24,10 @@ export type PermissionId = (typeof permissionIds)[number]
 // without its empty default).
 export const models = ['opus', 'sonnet', 'haiku'] as const
 
+// What requires holds once checkRequires has taken it: each capability the module can't do
+// without, mapped to the lowest revision it works with.
+export type Requires = Record<string, number>
+
 export interface Manifest {
   id: string
   name: string
@@ -33,6 +37,7 @@ export interface Manifest {
   // hosts goes only on open-links, as the sites whose links open without asking.
   permissions?: { id: PermissionId; reason: string; hosts?: string[] }[]
   suggests?: { model?: (typeof models)[number]; dailyCap?: number }
+  requires?: Requires
   codeSha256?: string
 }
 
@@ -50,6 +55,8 @@ export const manifestRules = Object.freeze({
   // The most hosts open-links can name, from links.json (LinkHost.most).
   hostCount: { min: 1, max: openLinksTarget.most },
   hashLength: 64,
+  // The revisions a requires entry can name.
+  requiresRevisions: { min: 1, max: 9999 },
   // The longest an unknown key's path gets in a refusal, and an unknown permission id.
   pathLength: 60,
   idShown: 40,
@@ -62,6 +69,7 @@ export const manifestRules = Object.freeze({
     'panels',
     'permissions',
     'suggests',
+    'requires',
   ],
   panelKeys: ['id', 'title', 'icon'],
   permissionKeys: ['id', 'reason', 'hosts'],
@@ -139,6 +147,10 @@ export const manifestRefusals = Object.freeze({
     'bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names ' +
     'such as example.com or *.example.com.',
   unknownKey: "bifrost-module.json has a key Bifrost doesn't know: {path}",
+  badRequires:
+    'requires must contain at least one capability with a revision between 1 and 9999.',
+  badRequiresName: "{path} isn't a valid capability name.",
+  badRequiresRevision: '{path} must be a revision between 1 and 9999.',
 })
 
 export type ManifestRefusal = keyof typeof manifestRefusals
@@ -182,6 +194,7 @@ export function checkManifest(value: unknown): Manifest {
   checkPanels(field(value, 'panels'))
   checkPermissions(value)
   checkSuggests(value)
+  if (Object.hasOwn(value, 'requires')) checkRequires(value.requires)
   const version = field(value, 'version')
   if (typeof version !== 'string' || parseVersion(version) === null) {
     throw new ManifestError('badVersion')
@@ -463,6 +476,34 @@ function checkSuggests(fields: Fields) {
     if (typeof cap !== 'number' || !Number.isInteger(cap)) throw new ManifestError('badSuggests')
     if (!within(cap, manifestRules.dailyCaps)) throw new ManifestError('badSuggests')
   }
+}
+
+// Gives back requires as it was when Bifrost would take it, and throws a ManifestError with
+// Bifrost's text when it wouldn't: an object with at least one entry, each a capability named in
+// the id shape with a whole number from 1 to 9999. A name Bifrost doesn't know isn't wrong here, as
+// a newer module can need a capability an older Bifrost has never heard of: whether this SDK knows
+// it is a question for the compiler, and whether a host has it is the host's. The first bad entry
+// in code point order is named, with the author's key made printable, as Bifrost names it.
+export function checkRequires(value: unknown): Requires {
+  if (!isObject(value) || Object.keys(value).length === 0) throw new ManifestError('badRequires')
+  for (const name of Object.keys(value).sort(byCodePoint)) {
+    if (!isValidID(name)) throw new ManifestError('badRequiresName', requiresPath(name))
+    const revision = value[name]
+    if (
+      typeof revision !== 'number' ||
+      !Number.isInteger(revision) ||
+      !within(revision, manifestRules.requiresRevisions)
+    ) {
+      throw new ManifestError('badRequiresRevision', requiresPath(name))
+    }
+  }
+  return value as Requires
+}
+
+// A requires entry's path as its refusal names it, cut at pathLength as an unknown key's is.
+function requiresPath(name: string): string {
+  const limit = manifestRules.pathLength
+  return ('requires.' + printableKey(name, limit)).slice(0, limit)
 }
 
 // An id that didn't pass, made safe to show: only a-z, 0-9, "-", "." and "_" are kept, anything

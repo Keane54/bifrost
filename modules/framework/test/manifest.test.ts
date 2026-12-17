@@ -4,11 +4,14 @@
 // and ones it refuses. Node runs this file as it is:
 // node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { icons } from '../src/blocks/schema.ts'
 import {
   checkManifest,
+  checkRequires,
   hostRules,
   isHostName,
   ManifestError,
@@ -65,6 +68,7 @@ test('theManifestRulesMatchHeimdall', () => {
     'panelCount',
     'panelIDLength',
     'reasonLength',
+    'requiresRevisions',
   ] as const) {
     assert.deepEqual(manifestRules[name], range(name), name)
   }
@@ -480,6 +484,7 @@ test('theChecksGoInBifrostsOrder', () => {
     panels: [],
     permissions: [permission('read-files')],
     suggests: { model: 'gpt' },
+    requires: {},
     version: '1',
     codeSha256: 'x',
   }
@@ -489,6 +494,7 @@ test('theChecksGoInBifrostsOrder', () => {
     ['panels', 'badPanels'],
     ['permissions', 'unknownPermission'],
     ['suggests', 'badSuggests'],
+    ['requires', 'badRequires'],
     ['version', 'badVersion'],
     ['codeSha256', 'badCodeHash'],
   ]
@@ -497,6 +503,53 @@ test('theChecksGoInBifrostsOrder', () => {
     const shown = refusal === 'unknownPermission' ? 'read-files' : ''
     refused(manifest(fields), refusal, shown, key)
   })
+})
+
+// The cases ManifestTests.swift reads too, so both validators are held to one table: requires
+// left out or given, with the refusal and the path it names, or null for one Bifrost takes.
+interface RequiresCase {
+  name: string
+  requires?: unknown
+  refusal: ManifestRefusal | null
+  shown?: string
+}
+
+const requiresCases = (
+  JSON.parse(
+    readFileSync(join(import.meta.dirname, 'fixtures', 'manifest-requires-cases.json'), 'utf8'),
+  ) as { cases: RequiresCase[] }
+).cases
+
+test('requiresTakesWhatBifrostTakes', () => {
+  assert.ok(requiresCases.length >= 20)
+  for (const each of requiresCases) {
+    const given = Object.hasOwn(each, 'requires')
+    const value = given ? manifest({ requires: each.requires }) : manifest()
+    if (each.refusal === null) {
+      assert.equal(checkManifest(value).requires, each.requires, each.name)
+      if (given) assert.equal(checkRequires(each.requires), each.requires, each.name)
+    } else {
+      refused(value, each.refusal, each.shown ?? '', each.name)
+      const message = manifestRefusals[each.refusal].replace(/\{\w+\}/, each.shown ?? '')
+      assert.throws(() => checkRequires(each.requires), { refusal: each.refusal, message })
+    }
+  }
+})
+
+// requires comes after suggests and before the version, so a manifest refused for anything checked
+// before it keeps the answer it had, and one with requires wrong as well as a later key hears about
+// requires.
+test('requiresIsCheckedAfterSuggests', () => {
+  refused(manifest({ id: 'X', requires: {} }), 'badID')
+  refused(manifest({ suggests: { model: 'gpt' }, requires: { Slack: 1 } }), 'badSuggests')
+  const unknown = manifest({ permissions: [permission('read-files')], requires: [] })
+  refused(unknown, 'unknownPermission', 'read-files')
+  const revision = manifest({ requires: { slack: 0 }, version: '1' })
+  refused(revision, 'badRequiresRevision', 'requires.slack')
+  refused(manifest({ requires: {}, codeSha256: 'x' }), 'badRequires')
+  // A key inside requires is a capability's name, never one Bifrost has to know.
+  const known = manifest({ requires: { 'some-later-capability': 2 } })
+  assert.equal(checkManifest(known), known)
 })
 
 test('parseVersionTakesWhatBifrostTakes', () => {

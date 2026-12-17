@@ -110,7 +110,7 @@ No character in a name, a title or a reason can carry more than four combining m
 them hangs far enough below its line to paint over the next one, and real text doesn't stack that
 many.
 
-Three more keys are optional:
+Four more keys are optional:
 
 - `permissions`: a list of what the module asks for, each as `{"id": …, "reason": …}`, with a
   known id (see "Permissions"), the author's reason in 1 to 200 characters on one line with no
@@ -122,6 +122,13 @@ Three more keys are optional:
 - `suggests`: what the module would like for its module jobs, `{"model": …, "dailyCap": …}`, with
   either key left out. The model is `opus`, `sonnet` or `haiku`, and the cap a whole number from 1
   to 500. The approval shows both on `llm-jobs`, and Settings > Modules can override them.
+- `requires`: the lowest revision of each capability the module can't do without, such as
+  `{"slack": 3}`. It's an object with at least one entry, each named like an id (2 to 40 lower-case
+  letters, digits and hyphens, starting with a letter) with a whole number from 1 to 9999, so `{}`
+  is refused rather than read as nothing, and a module that runs on every Bifrost of its framework
+  leaves the key out. A name this Bifrost doesn't know isn't a mistake in the file, as a newer
+  module can need a capability an older Bifrost has never heard of. Of two bad entries the first in
+  sorted order is named, with its key shown as an unknown key's is.
 - `codeSha256`: the SHA-256 of `module.js` as 64 lower-case hex characters. When it's there,
   `module.js` has to hash to it. An install needs it, so every start can check Bifrost's copy, and a
   dev module can leave it out.
@@ -163,6 +170,9 @@ under Load from folder… or Install from folder…, and the install dialog show
 | A permission this version doesn't know | This module asks for a permission this version of Bifrost doesn't support: \<id\> |
 | Bad suggestion | bifrost-module.json suggests only supports opus, sonnet or haiku models, with a daily cap from 1-500. |
 | `hosts` on anything but `open-links`, or a list that isn't 1 to 10 good patterns, each once | bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names such as example.com or *.example.com. |
+| `requires` that isn't an object with at least one entry | requires must contain at least one capability with a revision between 1 and 9999. |
+| A `requires` entry whose name isn't like an id | \<path\> isn't a valid capability name. |
+| A `requires` entry whose revision isn't a whole number from 1 to 9999 | \<path\> must be a revision between 1 and 9999. |
 | A code hash that isn't 64 lower-case hex | bifrost-module.json needs codeSha256 to be 64 lower-case hex characters. |
 | A key Bifrost doesn't know | bifrost-module.json has a key Bifrost doesn't know: \<path\> |
 | Newer framework | This module needs a newer version of Bifrost. |

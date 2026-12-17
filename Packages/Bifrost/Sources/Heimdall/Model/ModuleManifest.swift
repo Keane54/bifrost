@@ -31,6 +31,9 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // What the module asks for, in the manifest's order, and what it suggests for its jobs.
     package let permissions: [PermissionRequest]
     package let suggests: JobSuggestion?
+    // The lowest revision of each capability the module can't do without, or nil when it runs on
+    // every host of its framework. HostInventory.unmet says which of them this build can't meet.
+    package let requires: [String: Int]?
     package let version: ModuleVersion
     // The SHA-256 of module.js in lower-case hex, when the manifest gives one. An install needs
     // it, and when it's there module.js has to match it.
@@ -46,11 +49,14 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     private static let reasonLength = 1...200
     private static let dailyCaps = CallLimits.standard.dailyCapRange
     private static let hashLength = 64
+    // The revisions a requires entry can name.
+    private static let requiresRevisions = 1...9999
     // The longest an unknown key's path gets in the refusal, in scalars.
     private static let pathLength = 60
     // The keys each level can hold.
     private static let topKeys: Set<String> = [
         "id", "name", "version", "framework", "codeSha256", "panels", "permissions", "suggests",
+        "requires",
     ]
     private static let panelKeys: Set<String> = ["id", "title", "icon"]
     private static let permissionKeys: Set<String> = ["id", "reason", "hosts"]
@@ -74,16 +80,16 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         "\u{2212}", "\u{FE58}", "\u{FE63}", "\u{FF0D}",
     ]
 
-    // The encode writes these, leaving out a nil suggests and code hash, so what it writes is a
-    // manifest the parse takes back as it was.
+    // The encode writes these, leaving out a nil suggests, requires and code hash, so what it
+    // writes is a manifest the parse takes back as it was.
     private enum CodingKeys: String, CodingKey {
-        case id, name, framework, panels, permissions, suggests, version, codeSha256
+        case id, name, framework, panels, permissions, suggests, requires, version, codeSha256
     }
 
     package init(
         id: String, name: String, framework: Int, panels: [ModulePanel],
         permissions: [PermissionRequest] = [], suggests: JobSuggestion? = nil,
-        version: ModuleVersion = .zero, codeSha256: String? = nil
+        requires: [String: Int]? = nil, version: ModuleVersion = .zero, codeSha256: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -91,6 +97,7 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         self.panels = panels
         self.permissions = permissions
         self.suggests = suggests
+        self.requires = requires
         self.version = version
         self.codeSha256 = codeSha256
     }
@@ -107,6 +114,7 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         permissions =
             try container.decodeIfPresent([PermissionRequest].self, forKey: .permissions) ?? []
         suggests = try container.decodeIfPresent(JobSuggestion.self, forKey: .suggests)
+        requires = try container.decodeIfPresent([String: Int].self, forKey: .requires)
         version = try container.decodeIfPresent(ModuleVersion.self, forKey: .version) ?? .zero
         codeSha256 = try container.decodeIfPresent(String.self, forKey: .codeSha256)
     }
@@ -119,9 +127,9 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // Reads a manifest, or says what's wrong with it. The framework goes first, so a module built
     // for another version hears that rather than something about a key whose shape has moved on,
     // and every level's keys come next. Then each value is checked in the order 1A and 1B
-    // checked them, with the version and the code hash last, so a manifest those checks refused
-    // still gets the same answer. The nesting is checked before the decode, as the decoder
-    // recurses once for each level.
+    // checked them, then requires, with the version and the code hash last, so a manifest those
+    // checks refused still gets the same answer. The nesting is checked before the decode, as the
+    // decoder recurses once for each level.
     //
     // A stored manifest is one Bifrost already keeps, in a store's entry or the installed copy a
     // start reads again. It gets every check but the side bar names, so a module that took one
@@ -146,13 +154,14 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
             let panels = try Self.panels(fields["panels"])
             let permissions = try Self.permissions(fields["permissions"])
             let suggests = try Self.suggests(fields["suggests"])
+            let requires = try Self.requires(fields["requires"])
             let version = try Self.version(fields["version"])
             let codeSha256 = try Self.codeHash(fields["codeSha256"])
             return .success(
                 ModuleManifest(
                     id: id, name: name, framework: framework, panels: panels,
-                    permissions: permissions, suggests: suggests, version: version,
-                    codeSha256: codeSha256))
+                    permissions: permissions, suggests: suggests, requires: requires,
+                    version: version, codeSha256: codeSha256))
         } catch {
             return .failure(error)
         }
@@ -365,6 +374,32 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         return JobSuggestion(model: model, dailyCap: dailyCap)
     }
 
+    // Left out, the module runs on every host of its framework. Given, it's an object with at least
+    // one entry, each a capability named in the id shape with a whole number from 1 to 9999. A name
+    // this build doesn't know isn't wrong, as a newer module can need a capability an older Bifrost
+    // has never heard of, and the host's own check refuses that once the module is read. The first
+    // bad entry in sorted order is named, so the refusal doesn't change from one read to the next.
+    private static func requires(_ value: WireValue?) throws(ManifestRefusal) -> [String: Int]? {
+        guard let value else { return nil }
+        guard case .object(let fields) = value, !fields.isEmpty else { throw .badRequires }
+        var found: [String: Int] = [:]
+        for name in fields.keys.sorted() {
+            guard isValidID(name) else { throw .badRequiresName(requiresPath(name)) }
+            guard case .number(let number)? = fields[name], number == number.rounded(.towardZero),
+                number >= Double(requiresRevisions.lowerBound),
+                number <= Double(requiresRevisions.upperBound)
+            else { throw .badRequiresRevision(requiresPath(name)) }
+            found[name] = Int(number)
+        }
+        return found
+    }
+
+    // A requires entry's path as its refusal names it, with the author's key made printable and
+    // the whole path cut at 60 scalars, as an unknown key's is.
+    private static func requiresPath(_ name: String) -> String {
+        String(("requires." + printableKey(name, limit: pathLength)).prefix(pathLength))
+    }
+
     private static func version(_ value: WireValue?) throws(ManifestRefusal) -> ModuleVersion {
         guard case .string(let text)? = value, let version = ModuleVersion.parse(text) else {
             throw .badVersion
@@ -460,11 +495,17 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
     case unknownPermission(String)
     // The path of a key Bifrost doesn't know, such as panels[1].width, already made printable.
     case unknownKey(String)
+    // requires isn't an object with at least one entry.
+    case badRequires
+    // The path of a requires entry, such as requires.Slack, already made printable, whose name
+    // isn't a capability name or whose revision isn't a whole number from 1 to 9999.
+    case badRequiresName(String), badRequiresRevision(String)
 
-    // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07, and
-    // badHosts and reservedName with the plan on 2026-12-09. The approved texts set the file and
-    // permission names in code style, which a plain error line can't show, so they're written
-    // here without the backticks.
+    // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07,
+    // badHosts and reservedName with the plan on 2026-12-09, and badRequires with the host
+    // inventory decisions on 2026-12-17, which asked for a text of its own for each bad entry too.
+    // The approved texts set the file, permission and key names in code style, which a plain
+    // error line can't show, so they're written here without the backticks.
     package var text: String {
         switch self {
         case .notJSON:
@@ -502,6 +543,10 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
                 + "such as example.com or *.example.com."
         case .unknownKey(let path):
             "bifrost-module.json has a key Bifrost doesn't know: \(path)"
+        case .badRequires:
+            "requires must contain at least one capability with a revision between 1 and 9999."
+        case .badRequiresName(let path): "\(path) isn't a valid capability name."
+        case .badRequiresRevision(let path): "\(path) must be a revision between 1 and 9999."
         }
     }
 }

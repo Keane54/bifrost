@@ -1,5 +1,7 @@
 import BifrostLayout
+import BifrostModuleHostCore
 import BifrostSessions
+import BifrostTestSupport
 import Foundation
 import Testing
 
@@ -23,6 +25,16 @@ private func manifest(_ changes: [String: String?] = [:]) -> String {
 }
 
 private func quoted(_ text: String) -> String { "\"\(text)\"" }
+
+// A requires object from the shared cases as the parse gives it back, each revision a whole
+// number, or nil when the case leaves requires out.
+private func wholeNumbers(_ value: WireValue?) -> [String: Int]? {
+    guard case .object(let fields)? = value else { return nil }
+    return fields.compactMapValues { field in
+        guard case .number(let number) = field else { return nil }
+        return Int(exactly: number)
+    }
+}
 
 private func panels(_ count: Int) -> String {
     "[" + (0..<count).map { #"{"id":"p\#($0)","title":"Panel"}"# }.joined(separator: ",") + "]"
@@ -426,6 +438,103 @@ struct ManifestTests {
             ManifestRefusal.reservedName("Event log").text
                 == "bifrost-module.json can't use the name of one of Bifrost's own panels: "
                 + "Event log")
+        #expect(
+            ManifestRefusal.badRequires.text
+                == "requires must contain at least one capability with a revision between 1 "
+                + "and 9999.")
+        #expect(
+            ManifestRefusal.badRequiresName("requires.Slack").text
+                == "requires.Slack isn't a valid capability name.")
+        #expect(
+            ManifestRefusal.badRequiresRevision("requires.slack").text
+                == "requires.slack must be a revision between 1 and 9999.")
+    }
+
+    // The cases manifest.test.ts reads too, so the two validators are held to one table: requires
+    // left out or given, with the refusal and the path it names, or none for one Bifrost takes,
+    // whose entries come back as whole numbers.
+    @Test func requiresTakesWhatTheSharedCasesSay() throws {
+        let file = try Repo.root()
+            .appending(path: "modules/framework/test/fixtures/manifest-requires-cases.json")
+        let table = try JSONDecoder().decode(WireValue.self, from: Data(contentsOf: file))
+        guard case .object(let top) = table, case .array(let cases)? = top["cases"] else {
+            Issue.record("manifest-requires-cases.json has no cases")
+            return
+        }
+        #expect(cases.count >= 20)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        for item in cases {
+            guard case .object(let fields) = item, case .string(let name)? = fields["name"] else {
+                Issue.record("A case with no name: \(item)")
+                continue
+            }
+            var changes: [String: String?] = [:]
+            if let requires = fields["requires"] {
+                let json = try encoder.encode(requires)
+                changes["requires"] = String(decoding: json, as: UTF8.self)
+            }
+            let result = parse(manifest(changes))
+            let shown: String
+            if case .string(let text)? = fields["shown"] { shown = text } else { shown = "" }
+            switch fields["refusal"] {
+            case .string("badRequires")?:
+                #expect(result == .failure(.badRequires), "\(name)")
+            case .string("badRequiresName")?:
+                #expect(result == .failure(.badRequiresName(shown)), "\(name)")
+            case .string("badRequiresRevision")?:
+                #expect(result == .failure(.badRequiresRevision(shown)), "\(name)")
+            case .null?:
+                let taken = try? result.get()
+                let expected = wholeNumbers(fields["requires"])
+                #expect(taken != nil && taken?.requires == expected, "\(name)")
+            default:
+                Issue.record("\(name) has a refusal this test doesn't know")
+            }
+        }
+    }
+
+    // A manifest with requires keeps it through the stores' round trip, so a module that needs a
+    // later capability still needs it after a restart, and the encode leaves it out when there's
+    // none.
+    @Test func requiresComesBackFromTheStores() throws {
+        let parsed = try parse(manifest(["requires": #"{"slack":3,"discuss":2}"#])).get()
+        #expect(parsed.requires == ["slack": 3, "discuss": 2])
+        #expect(ModuleStoreFiles.passesLoad(parsed))
+        let stored = try JSONEncoder().encode(parsed)
+        #expect(ModuleManifest.parse(stored, stored: true) == .success(parsed))
+        let plain = try parse(manifest()).get()
+        #expect(plain.requires == nil)
+        let text = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+        #expect(!text.contains("requires"))
+    }
+
+    // requires comes after suggests and before the version, so a manifest refused for anything
+    // checked before it gets the answer it got before requires came in, even with requires wrong
+    // too, and one with requires wrong as well as a later key hears about requires.
+    @Test func requiresIsCheckedAfterSuggests() {
+        let rows: [(String, String, ManifestRefusal)] = [
+            ("bad id", manifest(["id": quoted("A"), "requires": "{}"]), .badID),
+            ("bad name", manifest(["name": quoted(""), "requires": "[]"]), .badName),
+            ("bad panels", manifest(["panels": "[]", "requires": #"{"Slack":1}"#]), .badPanels),
+            (
+                "unknown permission",
+                manifest(["permissions": asks(["read-files"]), "requires": "{}"]),
+                .unknownPermission("read-files")
+            ),
+            ("bad suggests", manifest(["suggests": "1", "requires": "{}"]), .badSuggests),
+            (
+                "bad version", manifest(["version": "1", "requires": #"{"slack":0}"#]),
+                .badRequiresRevision("requires.slack")
+            ),
+            ("bad hash", manifest(["codeSha256": quoted("x"), "requires": "{}"]), .badRequires),
+        ]
+        for (label, json, refusal) in rows {
+            #expect(parse(json) == .failure(refusal), "\(label)")
+        }
+        // A key inside requires names a capability, so it's never an unknown key.
+        let later = try? parse(manifest(["requires": #"{"some-later-capability":2}"#])).get()
+        #expect(later?.requires == ["some-later-capability": 2])
     }
 
     // open-links can name 1 to 10 hosts, each once and each one LinkHost takes as written, and no
