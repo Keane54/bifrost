@@ -7,7 +7,8 @@ import { Buffer } from 'node:buffer'
 // The prelude as the host runs it. It's a function that takes the host's native hooks, puts the
 // globals on the module's global object and gives back the four the host calls into the module
 // with: fire for a timer, event, signal and result.
-export const prelude = `(function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone) {
+export const prelude =
+  `(function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone, inventory) {
   'use strict';
   const timers = new Map();
   let nextTimer = 1;
@@ -40,7 +41,16 @@ export const prelude = `(function (startTimer, sendBatch, sendLog, sendCall, loc
     if (!Array.isArray(ops)) throw new TypeError('__bifrostSend needs an array');
     if (!sendBatch(JSON.stringify(ops))) throw new TypeError('__bifrostSend needs JSON');
   };
-  globalThis.__bifrostEnvironment = Object.freeze({ locale, timeZone });
+  const freeze = (value) => {
+    if (typeof value === 'object' && value !== null) {
+      for (const key of Object.keys(value)) freeze(value[key]);
+      Object.freeze(value);
+    }
+    return value;
+  };
+  const environment = { locale, timeZone };
+  if (typeof inventory === 'string') environment.inventory = freeze(JSON.parse(inventory));
+  globalThis.__bifrostEnvironment = Object.freeze(environment);
   // Each waiting call keeps its promise's resolve and reject here until its result comes.
   const calls = new Map();
   const refusal = (code, message) => Object.assign(new Error(message), { code });

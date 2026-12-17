@@ -251,7 +251,7 @@ struct ModuleHubInstalledTests {
         #expect(hub.notice(of: "demo") == nil)
         #expect(hub.entry("demo")?.manifest.version.text == "1.1.0")
         // The second host got the new version's code.
-        let codeLines = try rig.fake.received().filter { $0.hasPrefix(#"{"locale":"#) }
+        let codeLines = try rig.fake.received().filter(FakeModuleHost.isCodeLine)
         #expect(codeLines.count == 2)
         #expect(codeLines.last?.contains("1.1.0") == true)
     }

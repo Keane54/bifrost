@@ -600,15 +600,21 @@ Fixed layout a module's panel opens as a tab in the middle.
 - Each start of a dev module reads `module.js` again and only runs it when it still matches the
   hash Load or Reload recorded, so code that's been rebuilt since never runs unseen. An installed
   module's start checks both files against its record ("An installed module's files"). The host
-  gets the code once, with your locale and time zone, as it has neither of its own.
-- A new host has 5 s to say hello, and its hello carries the result of its sandbox self-test's six
-  probes. If any descriptor besides its three pipes was open, or a read of `/etc/passwd`, a TCP
-  connect, a process start, a new file in `/private/tmp` or a lookup of a Mach service
-  (`com.apple.cfprefsd.daemon`) got through, the module never runs. Only the sandbox's own refusal
-  counts, so a probe that fails some other way, such as a file that's missing or a service the Mac
-  doesn't know, counts against the host too, and a hello without all six fails as well. Anyone may
-  make a file in `/private/tmp`, so for the new file only the sandbox's EPERM counts, and any other
-  failure, EACCES from the folder's own modes among them, shows as `write=error` in the log.
+  gets the code once, with your locale and time zone, as it has neither of its own, and with the
+  host inventory, what this build implements. The module finds all three on a frozen
+  `__bifrostEnvironment` before its first line runs, the inventory frozen all the way down, so its
+  own SDK knows which calls to hand out. The inventory is the same for every module and every run,
+  sample mode included, and says nothing about you: Heimdall still checks every call itself.
+- A new host has 5 s to say hello, with protocol 3, the one whose code line carries the
+  inventory, so a host built before it never runs a module that would miss it. Its hello carries
+  the result of its sandbox self-test's six probes. If any descriptor besides its three pipes was
+  open, or a read of `/etc/passwd`, a TCP connect, a process start, a new file in `/private/tmp`
+  or a lookup of a Mach service (`com.apple.cfprefsd.daemon`) got through, the module never runs.
+  Only the sandbox's own refusal counts, so a probe that fails some other way, such as a file
+  that's missing or a service the Mac doesn't know, counts against the host too, and a hello
+  without all six fails as well. Anyone may make a file in `/private/tmp`, so for the new file only
+  the sandbox's EPERM counts, and any other failure, EACCES from the folder's own modes among them,
+  shows as `write=error` in the log.
 - The panel's host never takes the keyboard focus itself, and a block that does, such as a text
   field, sits in Bifrost's control zone like any other panel's field (`docs/behaviour/keys.md`).
 

@@ -18,8 +18,8 @@ struct HostChecks {
     let hostPath: String
     let source: String
 
-    // Protocol 2 is the one with the signal line.
-    private static let protocolVersion: JSON = 2
+    // Protocol 3 is the one whose code line carries the inventory.
+    private static let protocolVersion: JSON = 3
     private static let helloWait = Duration.seconds(5)
     // The first batch passes within 500 ms, but the check waits longer so a slow one still gets
     // its real time in the report.
@@ -38,6 +38,13 @@ struct HostChecks {
     private static let locale = "en-GB"
     private static let timeZone = "Pacific/Auckland"
     private static let hourThere: JSON = "12"
+    // A small inventory in the shape Heimdall sends, which the module has to find frozen all the
+    // way down, with this schema.
+    private static let inventory: JSON = [
+        "schema": 1,
+        "capabilities": ["storage": ["revision": 1, "calls": ["storage.get": .array(["key"])]]],
+    ]
+    private static let inventorySchema: JSON = 1
     // The signals the check sends, each with the line the module logs once it has it. The second
     // has a real value, so its JSON goes through the host's parse on the way to the module.
     private static let signals: [(line: JSON, log: String)] = [
@@ -279,9 +286,11 @@ struct HostChecks {
     }
 
     // The module logs "environment " and JSON with the locale and time zone it was handed, the
-    // hour of new Date(0) in that zone and the zone a plain Intl call falls back to. That last one
-    // has to be the code line's zone too, as it only is when the host set TZ before the context
-    // started, so a host that stops doing that fails here.
+    // hour of new Date(0) in that zone, the zone a plain Intl call falls back to, and the schema of
+    // the inventory it found and whether that was frozen all the way down. The fallback zone has to
+    // be the code line's zone too, as it only is when the host set TZ before the context started,
+    // so a host that stops doing that fails here, and so does one that drops the inventory or hands
+    // it on unfrozen.
     private static func environment(_ line: HostLine?, sent: ContinuousClock.Instant) -> Check {
         guard let line else {
             return Check(
@@ -296,6 +305,7 @@ struct HostChecks {
         let elapsed = line.at - sent
         let echoed = json["locale"] == .string(locale) && json["timeZone"] == .string(timeZone)
             && json["defaultTimeZone"] == .string(timeZone)
+            && json["inventorySchema"] == inventorySchema && json["inventoryFrozen"] == .bool(true)
         return Check(
             name: "environment",
             passed: echoed && json["hour"] == hourThere && elapsed <= startLinesLimit,
@@ -656,12 +666,12 @@ struct HostChecks {
         return head + [UInt8](repeating: UInt8(ascii: "a"), count: filler) + tail
     }
 
-    // A code line in the shape Heimdall sends, with the locale and time zone the environment
-    // check looks for.
+    // A code line in the shape Heimdall sends, with the locale, time zone and inventory the
+    // environment check looks for.
     private static func codeLine(_ source: String) -> [UInt8] {
         lineBytes([
             "type": "code", "source": .string(source), "locale": .string(locale),
-            "timeZone": .string(timeZone),
+            "timeZone": .string(timeZone), "inventory": inventory,
         ])
     }
 

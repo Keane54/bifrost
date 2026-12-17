@@ -261,7 +261,7 @@ struct HubRig {
 
     // The code lines the fake has had, one for each host that got as far as running a module.
     var runs: Int {
-        ((try? fake.received()) ?? []).filter { $0.hasPrefix(#"{"locale":"#) }.count
+        ((try? fake.received()) ?? []).filter(FakeModuleHost.isCodeLine).count
     }
 
     // The pids recordPid wrote, one for each host in the order they ran.
@@ -450,9 +450,7 @@ struct ModuleHubTests {
         #expect(await rig.frames { rig.text() == "hi" })
         #expect(rig.fake.started)
         #expect(rig.hub.notice(of: "ideas") == nil)
-        let codeLine =
-            #"{"locale":"en-GB","source":"draw()","timeZone":"Europe/London","type":"code"}"#
-        #expect(try rig.fake.received().first == codeLine)
+        #expect(try rig.fake.received().first == FakeModuleHost.codeLine("draw()"))
     }
 
     // Review Focus 5: closing one of two panels keeps the module running, and closing both

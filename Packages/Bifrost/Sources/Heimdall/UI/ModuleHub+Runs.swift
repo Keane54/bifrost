@@ -184,8 +184,9 @@ extension ModuleHub {
         }
         let runtime = ModuleRuntime(
             manifest: module.manifest, code: code, hostPath: hostPath,
-            environment: config.environment(), limits: config.limits, relay: relay,
-            router: router, clock: clock, log: { log("\(id): \($0)") })
+            environment: config.environment(), inventory: config.inventory,
+            limits: config.limits, relay: relay, router: router, clock: clock,
+            log: { log("\(id): \($0)") })
         runtime.setPanels(openPanelIDs(of: session, in: module.manifest))
         if let name = focusedName(of: session, in: module.manifest) { _ = runtime.focus(name) }
         session.runtime = runtime

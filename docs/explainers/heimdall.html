@@ -212,10 +212,10 @@ signals.</p>
   <text x="614" y="146">3. self-test: other fds, a file read and write,</text>
   <text x="634" y="166">a TCP connect, a process start, a Mach lookup</text>
   <line class="ln" x1="780" y1="208" x2="204" y2="208"/>
-  <text x="300" y="200" class="m">{"protocol":2,"selfTest":{...},"type":"hello"}</text>
-  <text x="214" y="228" class="d">within 5 s, protocol 2, every probe refused, or the module never runs</text>
+  <text x="300" y="200" class="m">{"protocol":3,"selfTest":{...},"type":"hello"}</text>
+  <text x="214" y="228" class="d">within 5 s, protocol 3, every probe refused, or the module never runs</text>
   <line class="ln" x1="200" y1="256" x2="776" y2="256"/>
-  <text x="250" y="248" class="m">{"locale":"en-GB","source":"...","timeZone":"...","type":"code"}</text>
+  <text x="230" y="248" class="m">{"inventory":{...},"locale":"...","source":"...","timeZone":"...",...}</text>
   <rect class="nt" x="600" y="270" width="360" height="62" rx="4"/>
   <text x="614" y="292">set TZ, start the context, add the globals,</text>
   <text x="614" y="312">then run module.js</text>
@@ -233,8 +233,9 @@ still says hello with the real outcomes, so Bifrost knows which probe got throug
 <div class="grid2">
   <div class="card go"><h3>The code line</h3><p>The code goes to the host once, as one line of up to 8 MiB that
   also carries your locale and time zone, because the host has an empty environment and its sandbox keeps
-  preferences out. The host sets <code>TZ</code> before its context starts, so dates come out in your time,
-  and gives the module both on a frozen <code>__bifrostEnvironment</code>. After that, a line to the host can
+  preferences out, and the host inventory, what this build implements. The host sets <code>TZ</code> before
+  its context starts, so dates come out in your time, and gives the module all three on a frozen
+  <code>__bifrostEnvironment</code>, the inventory frozen all the way down. After that, a line to the host can
   be at most 64 KiB and a line from it at most 1 MiB.</p></div>
   <div class="card go"><h3>The globals</h3><p>The module gets <code>setTimeout</code>,
   <code>clearTimeout</code>, <code>queueMicrotask</code>, a <code>console</code> that sends log lines,

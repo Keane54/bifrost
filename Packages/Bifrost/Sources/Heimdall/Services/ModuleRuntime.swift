@@ -74,6 +74,9 @@ package actor ModuleRuntime {
     private let code: ModuleCode
     private let hostPath: String
     private let environment: HostEnvironment
+    // What the code line tells the module this build implements, or nil to send none, which only
+    // a test playing a Bifrost from before the inventory does.
+    private let inventory: HostInventory?
     private let limits: ModuleLimits
     private let relay: ScreenRelay
     private let router: any CallRouter
@@ -95,14 +98,15 @@ package actor ModuleRuntime {
 
     package init(
         manifest: ModuleManifest, code: ModuleCode, hostPath: String,
-        environment: HostEnvironment, limits: ModuleLimits, relay: ScreenRelay,
-        router: any CallRouter = UnavailableCalls(), clock: any Clock<Duration> = SuspendingClock(),
-        log: @escaping @Sendable (String) -> Void
+        environment: HostEnvironment, inventory: HostInventory? = .current, limits: ModuleLimits,
+        relay: ScreenRelay, router: any CallRouter = UnavailableCalls(),
+        clock: any Clock<Duration> = SuspendingClock(), log: @escaping @Sendable (String) -> Void
     ) {
         self.manifest = manifest
         self.code = code
         self.hostPath = hostPath
         self.environment = environment
+        self.inventory = inventory
         self.limits = limits
         self.relay = relay
         self.router = router
@@ -338,7 +342,9 @@ package actor ModuleRuntime {
     // The code line, once the code has passed its checks: the size, the hash Load recorded, then
     // the line's own cap, as JSON escapes can make a 4 MB module.js twice that on the wire. Load
     // refuses code that's empty or isn't UTF-8 before it records a hash, so bytes like that which
-    // still match theirs weren't recorded by Load, and Reload runs its checks again.
+    // still match theirs weren't recorded by Load, and Reload runs its checks again. The line
+    // carries the inventory too, which the host puts where the module finds it before its code
+    // runs.
     private func codeLine() -> CodeLine {
         guard code.bytes.count <= limits.codeBytes else { return .refused(.codeTooLarge) }
         guard ModuleCode.sha256(of: code.bytes) == code.sha256 else {
@@ -347,7 +353,8 @@ package actor ModuleRuntime {
         guard !code.bytes.isEmpty, let source = String(validating: code.bytes, as: UTF8.self)
         else { return .refused(.codeChanged) }
         let load = CodeLoad(
-            source: source, locale: environment.locale, timeZone: environment.timeZone)
+            source: source, locale: environment.locale, timeZone: environment.timeZone,
+            inventory: inventory?.wire)
         guard let data = try? HostMessage.code(load).encoded() else {
             return .refused(.codeChanged)
         }

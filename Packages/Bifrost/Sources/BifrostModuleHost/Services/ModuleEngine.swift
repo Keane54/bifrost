@@ -66,10 +66,15 @@ final class ModuleEngine {
         let sendCall: @convention(block) (String, String) -> Int = { [weak self] name, args in
             self?.call(name, args: args) ?? Refusal.badCall
         }
-        hooks = context.evaluateScript(Self.prelude)?
-            .call(withArguments: [
-                startTimer, sendBatch, sendLog, sendCall, load.locale, load.timeZone,
-            ])
+        // The inventory goes in as JSON text, which the prelude parses and freezes all the way
+        // down, and a line without one leaves the argument out, so the module gets none.
+        var arguments: [Any] = [
+            startTimer, sendBatch, sendLog, sendCall, load.locale, load.timeZone,
+        ]
+        if let inventory = load.inventory, let json = try? JSONEncoder().encode(inventory) {
+            arguments.append(String(decoding: json, as: UTF8.self))
+        }
+        hooks = context.evaluateScript(Self.prelude)?.call(withArguments: arguments)
         let url = URL(string: "bifrost-module:///module.js")
         context.evaluateScript(load.source, withSourceURL: url)
     }
@@ -144,12 +149,14 @@ final class ModuleEngine {
 
     // The globals the host adds, and nothing else: setTimeout, clearTimeout, queueMicrotask, a
     // console that sends log lines, __bifrostSend for the batches, __bifrostCall for calls to
-    // Bifrost and a frozen __bifrostEnvironment with the locale and time zone. The module sets
-    // __bifrostOnEvent itself, and the host calls it with the handler, value and seq of each
-    // event, and __bifrostOnSignal, which the host calls with each signal's name and value. The
-    // native functions come in as arguments, so the module can't reach them directly.
+    // Bifrost and a frozen __bifrostEnvironment with the locale, the time zone and, when the code
+    // line has one, the inventory, frozen all the way down so the module can't change what the SDK
+    // reads. The module sets __bifrostOnEvent itself, and the host calls it with the handler,
+    // value and seq of each event, and __bifrostOnSignal, which the host calls with each signal's
+    // name and value. The native functions come in as arguments, so the module can't reach them
+    // directly.
     private static let prelude = """
-        (function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone) {
+        (function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone, inventory) {
           'use strict';
           const timers = new Map();
           let nextTimer = 1;
@@ -182,7 +189,16 @@ final class ModuleEngine {
             if (!Array.isArray(ops)) throw new TypeError('__bifrostSend needs an array');
             if (!sendBatch(JSON.stringify(ops))) throw new TypeError('__bifrostSend needs JSON');
           };
-          globalThis.__bifrostEnvironment = Object.freeze({ locale, timeZone });
+          const freeze = (value) => {
+            if (typeof value === 'object' && value !== null) {
+              for (const key of Object.keys(value)) freeze(value[key]);
+              Object.freeze(value);
+            }
+            return value;
+          };
+          const environment = { locale, timeZone };
+          if (typeof inventory === 'string') environment.inventory = freeze(JSON.parse(inventory));
+          globalThis.__bifrostEnvironment = Object.freeze(environment);
           // Each waiting call keeps its promise's resolve and reject here until its result comes.
           const calls = new Map();
           const refusal = (code, message) => Object.assign(new Error(message), { code });

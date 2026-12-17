@@ -1057,6 +1057,47 @@ test('theHostsCallCapsHold', async () => {
   assert.equal(sized.calls.length, 1)
 })
 
+// The host puts the inventory on __bifrostEnvironment before the module's first line runs, frozen
+// all the way down so nothing in the module can change what the SDK reads, and a Bifrost from
+// before the inventory gives a module the locale and time zone with no inventory key at all.
+test('aModulesFirstLineSeesTheInventory', async () => {
+  const code = `
+    'use strict'
+    const frozen = value =>
+      typeof value !== 'object' || value === null ||
+      (Object.isFrozen(value) && Object.values(value).every(frozen))
+    const environment = __bifrostEnvironment
+    const inventory = environment.inventory
+    let changed = 'unchanged'
+    try {
+      inventory.capabilities.storage.calls['storage.get'].push('extra')
+      changed = 'changed'
+    } catch (error) {
+      changed = error.name
+    }
+    console.log(JSON.stringify({
+      keys: Object.keys(environment), frozen: frozen(environment), inventory, changed,
+    }))
+  `
+  const inventory = {
+    schema: 1,
+    capabilities: { storage: { revision: 1, calls: { 'storage.get': ['key'] } } },
+  }
+  const run = runModule(code, { manifest, inventory })
+  await run.settle()
+  assert.deepEqual(run.logs.map(line => JSON.parse(line) as unknown), [
+    { keys: ['locale', 'timeZone', 'inventory'], frozen: true, inventory, changed: 'TypeError' },
+  ])
+
+  const older = runModule(
+    `console.log(JSON.stringify(Object.keys(__bifrostEnvironment)),
+      Object.isFrozen(__bifrostEnvironment))`,
+    { manifest },
+  )
+  await older.settle()
+  assert.deepEqual(older.logs, ['["locale","timeZone"] true'])
+})
+
 // The harness runs the prelude Bifrost's host runs, so the globals, the timers and the host's own
 // refusal texts are the host's.
 test('thePreludeIsTheHosts', () => {

@@ -24,8 +24,8 @@ here=$(cd "$(dirname "$0")" && pwd) || exit 1
 host=$1
 [ -f "$host" ] && [ -x "$host" ] || fail "There is no host that can run at $host."
 
-# HostReply.hello with protocol 2 and every probe refused, as the host writes it, keys sorted.
-hello='{"protocol":2,"selfTest":{"fds":"closed","lookup":"denied","read":"denied",'
+# HostReply.hello with protocol 3 and every probe refused, as the host writes it, keys sorted.
+hello='{"protocol":3,"selfTest":{"fds":"closed","lookup":"denied","read":"denied",'
 hello="$hello"'"socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}'
 wait_seconds=10
 
@@ -79,5 +79,5 @@ esac
 [ "$(cat "$out")" = "$hello" ] && [ "$(wc -l <"$out")" -eq 1 ] ||
     fail "The host didn't say the hello of a host that passed its self-test. It printed:" \
         "$(head -c 2000 "$out")"
-echo "The host turned its sandbox on, passed its self-test, said hello with protocol 2 and" \
+echo "The host turned its sandbox on, passed its self-test, said hello with protocol 3 and" \
     "ended at the end of its input."

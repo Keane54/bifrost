@@ -47,6 +47,9 @@ export interface RunOptions {
   // What __bifrostEnvironment holds, en-GB and UTC when left out.
   locale?: string
   timeZone?: string
+  // The inventory __bifrostEnvironment holds, in the shape Bifrost's code line carries it. Left
+  // out, the module gets none, as a Bifrost from before the inventory gave none.
+  inventory?: Json
   // The Slack channels the user chose for the module, by their ids. A Slack call for any other is
   // turned down with channel-not-chosen before the answer hears it, as Bifrost does, and the
   // sample answers list only these. Left out, the sample answers take the channels their
@@ -228,14 +231,9 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   const start = vm.runInContext(prelude, sandbox, { filename: 'bifrost-prelude.js' }) as (
     ...natives: unknown[]
   ) => Hooks
-  const hooks = start(
-    startTimer,
-    sendBatch,
-    log,
-    sendCall,
-    options.locale ?? 'en-GB',
-    options.timeZone ?? 'UTC',
-  )
+  const environment = [options.locale ?? 'en-GB', options.timeZone ?? 'UTC']
+  if (options.inventory !== undefined) environment.push(JSON.stringify(options.inventory))
+  const hooks = start(startTimer, sendBatch, log, sendCall, ...environment)
   deliver(() => vm.runInContext(code, sandbox, { filename: 'module.js' }))
   deliver(() => hooks.signal('panels', JSON.stringify(open)))
 

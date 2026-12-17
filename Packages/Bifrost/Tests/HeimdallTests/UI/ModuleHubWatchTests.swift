@@ -50,7 +50,7 @@ private func hash(_ code: String) -> String {
 
 // The code line a host gets for the source.
 private func codeLine(_ source: String) -> String {
-    #"{"locale":"en-GB","source":"\#(source)","timeZone":"Europe/London","type":"code"}"#
+    FakeModuleHost.codeLine(source)
 }
 
 extension HubRig {

@@ -1,9 +1,10 @@
 import Foundation
 
-// The lines between the module host and its parent, protocol version 2. Every line is one JSON
-// object with a "type": the parent sends the module's code once, with the locale and time zone,
-// then pings, events, signals and the results of the module's calls, and the host answers with its
-// hello first, then batches of screen changes, pongs, log lines and calls.
+// The lines between the module host and its parent, protocol version 3. Every line is one JSON
+// object with a "type": the parent sends the module's code once, with the locale, the time zone
+// and what the build implements, then pings, events, signals and the results of the module's
+// calls, and the host answers with its hello first, then batches of screen changes, pongs, log
+// lines and calls.
 
 // The caps both sides of the protocol keep. A line's length never counts its newline.
 package enum HostLimits {
@@ -98,16 +99,20 @@ package enum JSONValue: Codable, Equatable, Sendable {
 
 // The module's code and where it runs. The host has no locale or time zone of its own, as it
 // starts with an empty environment and the sandbox keeps preferences out, so the parent sends
-// both with the code.
+// both with the code. The inventory says what this build implements, which the host hands the
+// module before its code runs, and a line without one gives the module none, as a Bifrost from
+// before it did.
 package struct CodeLoad: Codable, Equatable, Sendable {
     package let source: String
     package let locale: String
     package let timeZone: String
+    package let inventory: JSONValue?
 
-    package init(source: String, locale: String, timeZone: String) {
+    package init(source: String, locale: String, timeZone: String, inventory: JSONValue? = nil) {
         self.source = source
         self.locale = locale
         self.timeZone = timeZone
+        self.inventory = inventory
     }
 }
 
@@ -131,7 +136,7 @@ package enum HostMessage: Codable, Equatable, Sendable {
     case signal(name: String, value: JSONValue)
 
     private enum CodingKeys: String, CodingKey {
-        case type, source, locale, timeZone, id, handler, value, seq, error, name
+        case type, source, locale, timeZone, inventory, id, handler, value, seq, error, name
     }
 
     private enum ErrorKeys: String, CodingKey {
@@ -146,7 +151,8 @@ package enum HostMessage: Codable, Equatable, Sendable {
                 CodeLoad(
                     source: try container.decode(String.self, forKey: .source),
                     locale: try container.decode(String.self, forKey: .locale),
-                    timeZone: try container.decode(String.self, forKey: .timeZone)))
+                    timeZone: try container.decode(String.self, forKey: .timeZone),
+                    inventory: try container.decodeIfPresent(JSONValue.self, forKey: .inventory)))
         case "ping":
             self = .ping(try container.decode(Int.self, forKey: .id))
         case "event":
@@ -196,6 +202,7 @@ package enum HostMessage: Codable, Equatable, Sendable {
             try container.encode(load.source, forKey: .source)
             try container.encode(load.locale, forKey: .locale)
             try container.encode(load.timeZone, forKey: .timeZone)
+            try container.encodeIfPresent(load.inventory, forKey: .inventory)
         case .ping(let id):
             try container.encode("ping", forKey: .type)
             try container.encode(id, forKey: .id)
@@ -236,8 +243,10 @@ package enum HostReply: Codable, Equatable, Sendable {
     case log(String)
     case call(id: Int, name: String, args: JSONValue)
 
-    // Protocol 2 added the signal line, so a host from before it fails at its hello.
-    package static let protocolVersion = 2
+    // Protocol 3 added the inventory to the code line, so a host from before it, which would drop
+    // the inventory and leave every module guessing, fails at its hello, as one from before
+    // protocol 2's signal line does.
+    package static let protocolVersion = 3
 
     private enum CodingKeys: String, CodingKey {
         case type, `protocol`, selfTest, ops, id, text, name, args

@@ -66,14 +66,48 @@ test('theEnvironmentLineShowsTheHourThere', t => {
   assert.deepEqual(environment, {
     defaultTimeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
     hour: '12',
+    inventoryFrozen: false,
+    inventorySchema: null,
     locale: 'en-GB',
     timeZone: 'Pacific/Auckland',
   })
-  assert.deepEqual(Object.keys(environment), ['defaultTimeZone', 'hour', 'locale', 'timeZone'])
+  assert.deepEqual(Object.keys(environment), [
+    'defaultTimeZone',
+    'hour',
+    'inventoryFrozen',
+    'inventorySchema',
+    'locale',
+    'timeZone',
+  ])
   // A zone Intl doesn't know still gives a line, with the reason in place of the hour.
   const unknown = loggedJSON(lines[1], 'environment ')
   assert.match(unknown.hour, /^error: /)
   assert.equal(unknown.timeZone, 'Nowhere/Else')
+})
+
+// The line gives the inventory's schema and whether it's frozen all the way down, so a host that
+// hands it on unfrozen, or only freezes the top, fails the probe.
+test('theEnvironmentLineSaysWhatTheInventoryIs', t => {
+  const log = t.mock.method(console, 'log', () => {})
+  const deep = (value: object): object => {
+    for (const each of Object.values(value)) if (typeof each === 'object') deep(each as object)
+    return Object.freeze(value)
+  }
+  const inventory = () => ({ schema: 1, capabilities: { storage: { revision: 1, calls: {} } } })
+  const place = { locale: 'en-GB', timeZone: 'UTC' }
+  logEnvironment({ ...place, inventory: deep(inventory()) })
+  logEnvironment({ ...place, inventory: Object.freeze(inventory()) })
+  logEnvironment({ ...place, inventory: deep({ schema: 'one' }) })
+
+  const lines = log.mock.calls.map(call => loggedJSON(call.arguments[0] as string, 'environment '))
+  assert.deepEqual(
+    lines.map(line => [line.inventorySchema, line.inventoryFrozen]),
+    [
+      [1, true],
+      [1, false],
+      [null, true],
+    ],
+  )
 })
 
 test('theCallChecksLogTheirCodes', async t => {

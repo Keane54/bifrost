@@ -2,10 +2,13 @@ import BifrostModuleHostCore
 import BifrostTestSupport
 import Foundation
 
+@testable import Heimdall
+
 // A stand-in for the module host that speaks the current protocol, as the test sandbox can't run
 // the real one. It's a perl script in the test's folder: it writes its pid to a started marker,
 // checks its descriptors the way the host's self-test does, says hello, then records every line it
-// reads to received.jsonl, answers pings, and runs afterCode (perl) once the code line arrives. A
+// reads to received.jsonl, answers pings, and runs afterCode (perl) once the code line arrives,
+// which it knows by its type, as the line's sorted keys end with it. A
 // ping is answered before it's recorded, so once a test sees it its pong is on the way. The static
 // helpers give the perl for the usual afterCode steps.
 struct FakeModuleHost {
@@ -62,7 +65,7 @@ struct FakeModuleHost {
                     print "{\"id\":$1,\"type\":\"pong\"}\n";
                 }
                 print $received $line;
-                if (!$ran && index($line, '{"locale":') == 0) {
+                if (!$ran && $line =~ /,"type":"code"\}$/) {
                     $ran = 1;
             \#(afterCode)
                 }
@@ -107,7 +110,21 @@ struct FakeModuleHost {
     }
 
     // True once the code line has arrived.
-    var hasCode: Bool { (try? received().first?.hasPrefix(#"{"locale":"#)) == true }
+    var hasCode: Bool { (try? received().first.map(Self.isCodeLine)) == true }
+
+    // True for a code line, whatever it carries, as its sorted keys end with its type.
+    static func isCodeLine(_ line: String) -> Bool {
+        line.hasPrefix("{") && line.hasSuffix(#","type":"code"}"#)
+    }
+
+    // The code line Heimdall sends for the source, in the locale and time zone the rigs use, with
+    // this build's inventory unless a test plays a Bifrost from before it.
+    static func codeLine(_ source: String, inventory: HostInventory? = .current) -> String {
+        let load = CodeLoad(
+            source: source, locale: "en-GB", timeZone: "Europe/London", inventory: inventory?.wire)
+        let line = try? HostMessage.code(load).encoded()
+        return line.map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
 
     // MARK: afterCode steps
 

@@ -1230,7 +1230,7 @@ fi
 # environment doesn't hold what the test set, and exits 66, 67 or 68 if not, so a host-check.sh
 # that let one through fails. The good one then says the hello of a host that passed its self-test
 # and ends at the end of its input.
-hello='{"protocol":2,"selfTest":{"fds":"closed","lookup":"denied","read":"denied",'
+hello='{"protocol":3,"selfTest":{"fds":"closed","lookup":"denied","read":"denied",'
 hello="$hello"'"socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}'
 hosts="$tmp/hosts"
 mkdir -p "$hosts" || fail "cannot make the folder of the fake hosts"
@@ -1251,11 +1251,11 @@ fake_host noisy "$say_hello" 'echo "a note" >&2' 'exit 0'
 fake_host exit70 "$say_hello" 'exit 70'
 fake_host sandbox 'exit 71'
 read_allowed=$(printf '%s' "$hello" | sed 's/"read":"denied"/"read":"allowed"/')
-protocol_one=$(printf '%s' "$hello" | sed 's/"protocol":2/"protocol":1/')
+protocol_two=$(printf '%s' "$hello" | sed 's/"protocol":3/"protocol":2/')
 old_probes=$(printf '%s' "$hello" | sed 's/"lookup":"denied",//; s/,"write":"denied"//')
 fake_host selftest "printf '%s\\n' '$read_allowed'" 'exit 72'
 fake_host silent 'exit 0'
-fake_host protocol1 "printf '%s\\n' '$protocol_one'" 'exit 0'
+fake_host protocol2 "printf '%s\\n' '$protocol_two'" 'exit 0'
 fake_host oldprobes "printf '%s\\n' '$old_probes'" 'exit 0'
 fake_host twice "$say_hello" "$say_hello" 'exit 0'
 fake_host hangs "echo \$\$ >'$hosts/hangs.pid'" "$say_hello" 'exec /bin/sleep 30'
@@ -1296,7 +1296,7 @@ HOST_CHECK_MARK=leaked "$hosts/good" </dev/null >/dev/null || code=$?
 
 expect_ok "host: a host that passed its self-test" host_check "$hosts/good"
 expect_lines "host: a host that passed its self-test" "The host turned its sandbox on, passed its \
-self-test, said hello with protocol 2 and ended at the end of its input."
+self-test, said hello with protocol 3 and ended at the end of its input."
 expect_ok "host: a note on stderr" host_check "$hosts/noisy"
 expect_lines "host: a note on stderr" "The host wrote this to stderr:" "a note"
 expect_error "host: exit 70" "The host exited 70, and it should end with 0" host_check \
@@ -1306,8 +1306,9 @@ expect_error "host: a failed self-test" "its self-test found the sandbox let som
     host_check "$hosts/selftest"
 expect_error "host: no hello" "didn't say the hello of a host that passed its self-test" \
     host_check "$hosts/silent"
-expect_error "host: protocol 1" "didn't say the hello" host_check "$hosts/protocol1"
-# A host from before the write and lookup probes still says protocol 2, and only its hello's
+# A host from before the inventory says protocol 2, which is no longer the hello.
+expect_error "host: protocol 2" "didn't say the hello" host_check "$hosts/protocol2"
+# A host without the write and lookup probes says the right protocol here, so only its hello's
 # missing outcomes give it away.
 expect_error "host: no write or lookup probe" "didn't say the hello" host_check \
     "$hosts/oldprobes"

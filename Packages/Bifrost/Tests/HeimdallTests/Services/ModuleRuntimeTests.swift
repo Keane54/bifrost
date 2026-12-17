@@ -76,7 +76,7 @@ private struct FixedAnswer: CallRouter {
 }
 
 private let helloLine =
-    #"{"protocol":2,"selfTest":{"fds":"closed","lookup":"denied","read":"denied","#
+    #"{"protocol":3,"selfTest":{"fds":"closed","lookup":"denied","read":"denied","#
     + #""socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}"#
 
 // A host made of the script alone, for a host that goes wrong before its hello.
@@ -177,9 +177,7 @@ struct ModuleRuntimeTests {
         let taken = rig.relay.take()
         #expect(taken.map { $0.generation } == [1])
         #expect(taken.map { $0.batch } == [CheckedBatch(ops: panelOps)])
-        let codeLine =
-            #"{"locale":"en-GB","source":"render()","timeZone":"Europe/London","type":"code"}"#
-        #expect(try rig.fake.received().first == codeLine)
+        #expect(try rig.fake.received().first == FakeModuleHost.codeLine("render()"))
         await rig.runtime.stop()
         #expect(await ended(run) == .stopped)
     }
@@ -592,8 +590,7 @@ struct ModuleRuntimeTests {
         rig.runtime.setPanels(["main"])
         let run = rig.start()
         #expect(await waitUntil { rig.received(panelsLine(["main"])) })
-        let codeLine =
-            #"{"locale":"en-GB","source":"render()","timeZone":"Europe/London","type":"code"}"#
+        let codeLine = FakeModuleHost.codeLine("render()")
         #expect(try rig.fake.received() == [codeLine, panelsLine(["main"])])
         rig.runtime.setPanels([])
         #expect(await waitUntil { rig.received(panelsLine([])) })
@@ -1014,5 +1011,93 @@ struct ModuleRuntimeTests {
         #expect(await ended(run) == .stopped)
         #expect(isGone(pid))
         #expect(rig.log.values == [])
+    }
+}
+
+// The built module host the real-host suite runs a module in, which BIFROST_TEST_MODULE_HOST
+// names. The host puts its own sandbox on before it reads anything, and macOS won't let a process
+// that's already in a sandbox do that, so the host can't start in the test sandbox
+// (scripts/run-sandboxed.sh) and the suite only runs outside it, as the old clients' does. It
+// writes no file and starts nothing but the host, whose self-test has to show reads, writes,
+// sockets, lookups and spawns all refused before Bifrost sends it the module, and the module
+// makes no call.
+private enum RealHost {
+    static let variable = "BIFROST_TEST_MODULE_HOST"
+
+    static var path: String? {
+        guard let path = ProcessInfo.processInfo.environment[variable], !path.isEmpty else {
+            return nil
+        }
+        return path
+    }
+
+    // The host to run, or a failed test when there's none or the test sandbox is on.
+    static func require() throws -> String {
+        let path = try #require(path, "\(variable) names no host")
+        try #require(
+            path.hasPrefix("/") && path.hasSuffix("/bifrost-module-host")
+                && FileManager.default.isExecutableFile(atPath: path),
+            "\(variable) isn't a built bifrost-module-host: \(path)")
+        try #require(
+            !TestSandbox.isActive(), "The host can't sandbox itself in the test sandbox")
+        return path
+    }
+}
+
+// A module whose first line says what __bifrostEnvironment holds: its keys, whether it's frozen
+// all the way down, and the inventory, or null when there's none.
+private let environmentProbe = Data(
+    """
+    const frozen = (value) => typeof value !== 'object' || value === null ||
+      (Object.isFrozen(value) && Object.values(value).every(frozen));
+    const environment = globalThis.__bifrostEnvironment;
+    console.log('environment ' + JSON.stringify({
+      keys: Object.keys(environment), frozen: frozen(environment),
+      inventory: environment.inventory === undefined ? null : environment.inventory,
+    }));
+    """.utf8)
+
+@MainActor
+@Suite(
+    "Module runtime in the real host", .serialized, .testTimeLimit, .tags(.realProcess),
+    .enabled(if: RealHost.path != nil, "Needs a built host outside the test sandbox"))
+struct ModuleRuntimeRealHostTests {
+    // What the probe's first line saw in the real host, sent the inventory given.
+    private func firstLine(inventory: HostInventory?) async throws -> [String: WireValue] {
+        let log = Recorder<String>()
+        let host = try RealHost.require()
+        let runtime = ModuleRuntime(
+            manifest: manifest, code: moduleCode(environmentProbe), hostPath: host,
+            environment: HostEnvironment(locale: "en-GB", timeZone: "Europe/London"),
+            inventory: inventory, limits: .standard, relay: ScreenRelay(wake: {}),
+            clock: ManualClock(), log: { log.record($0) })
+        let run = Task { await runtime.run() }
+        let prefix = "environment "
+        #expect(await waitUntil { log.values.contains { $0.hasPrefix(prefix) } })
+        await runtime.stop()
+        #expect(await ended(run) == .stopped)
+        let line = try #require(log.values.first { $0.hasPrefix(prefix) }, "\(log.values)")
+        let json = Data(line.dropFirst(prefix.count).utf8)
+        guard case .object(let fields) = try JSONDecoder().decode(WireValue.self, from: json)
+        else { throw Unreadable() }
+        return fields
+    }
+
+    private struct Unreadable: Error {}
+
+    // The real host puts this build's inventory on __bifrostEnvironment before the module's first
+    // line runs, exactly as the code line carries it and frozen all the way down, and a code line
+    // with none, as a Bifrost from before the inventory sends, leaves the key out.
+    @Test func theModulesFirstLineSeesTheInventory() async throws {
+        let seen = try await firstLine(inventory: .current)
+        let keys: WireValue = .array([.string("locale"), .string("timeZone"), .string("inventory")])
+        #expect(seen["keys"] == keys)
+        #expect(seen["frozen"] == .bool(true))
+        #expect(seen["inventory"] == HostInventory.current.wire)
+
+        let older = try await firstLine(inventory: nil)
+        #expect(older["keys"] == .array([.string("locale"), .string("timeZone")]))
+        #expect(older["frozen"] == .bool(true))
+        #expect(older["inventory"] == .null)
     }
 }
