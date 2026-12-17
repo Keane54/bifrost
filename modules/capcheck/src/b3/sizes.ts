@@ -2,10 +2,11 @@
 // the bundle of a module that only takes bifrost, with today's framework for reference, the
 // bundle of the author examples, the B3 runtime files minified (the client builder, the inventory
 // reader and the baseline table, which C2 needs whichever candidate wins, with the candidate's
-// helper), the helper alone, and the lines of code in the candidate's types and in the compiler's
-// declarations for Slack 1. Sizes are bytes, raw / gzipped.
+// helper), the helper alone, the lines of the candidate's types, and the lines of code in the
+// compiler's declarations for Slack 1. Sizes are bytes, raw / gzipped.
 //
-// Usage: node src/b3/sizes.ts
+// Usage: node src/b3/sizes.ts, once the framework's lib is built (pnpm build), as the row for
+// today's framework bundles it.
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -40,11 +41,12 @@ const runtimeFiles: Record<Candidate, readonly string[]> = {
   separate: ['b3-client.js', 'b3-support.js', 'b3-tables.js'],
 }
 
-// The type files each candidate adds, hand-written and generated.
+// The files each candidate adds that hold its types, hand-written and generated. The helpers hold
+// runtime code too, which typeLines leaves out.
 const typeFiles: Record<Candidate, readonly string[]> = {
   supports: ['b3-surface.ts', 'b3-options.ts', 'b3-supports.ts'],
   'with-options': ['b3-surface.ts', 'b3-options.ts', 'b3-with-options.ts'],
-  revision: ['b3-surface.ts', 'b3-options.ts'],
+  revision: ['b3-surface.ts', 'b3-options.ts', 'b3-revision.ts'],
   separate: ['b3-surface.ts'],
 }
 
@@ -52,6 +54,21 @@ const size = (text: string) => `${Buffer.byteLength(text)} / ${gzipSync(text).le
 // Lines of code, leaving out blank lines and comments.
 const lines = (text: string) =>
   text.split('\n').filter(line => line.trim() !== '' && !line.trim().startsWith('//')).length
+// Lines of types: every line of a top-level type, interface, import type or declare, and none of
+// the runtime code beside them, such as a function, a const or an import of values. A statement
+// runs from a line that starts at the margin to the next one, and a closing bracket at the margin,
+// as in `) => R` or `>(revision: R)`, still belongs to the statement it closes.
+function typeLines(text: string): number {
+  let types = false
+  let count = 0
+  for (const line of text.split('\n')) {
+    if (line.trim() === '' || line.trim().startsWith('//')) continue
+    const starts = !/^[\s)\]}>]/.test(line)
+    if (starts) types = /^(export )?(type|interface|declare) |^import type /.test(line)
+    if (types) count += 1
+  }
+  return count
+}
 const minified = (code: string) =>
   transformSync(code, { minify: true, format: 'esm', target: 'es2022' }).code
 
@@ -75,7 +92,7 @@ try {
     const runtime = runtimeFiles[candidate].map(name => minified(read(name))).join('')
     const helper = runtimeFiles[candidate].slice(3).map(name => minified(read(name))).join('')
     const types = typeFiles[candidate]
-      .map(name => lines(readFileSync(join(sdk, 'src', 'client', name), 'utf8')))
+      .map(name => typeLines(readFileSync(join(sdk, 'src', 'client', name), 'utf8')))
       .reduce((sum, count) => sum + count, 0)
     const made = model(candidate)
     const { catalogue, sdk: binding } = compilerCatalogue(made, { slack: 1 })
