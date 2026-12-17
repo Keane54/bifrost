@@ -176,9 +176,8 @@ test('anUncheckedFileNamesTheProjectsInvolved', t => {
     ].join('\n'),
     [
       'src/lib/helper.ts  BF-CAP-004',
-      "Capability calls in this file aren't checked: it belongs to tsconfig.lib.json, a " +
-        'referenced project.',
-      '  Exclude it from tsconfig.lib.json, so tsconfig.app.json checks it.',
+      "Capability calls in this file aren't checked: a referenced project holds it.",
+      '  This file belongs to tsconfig.lib.json. Configure tsconfig.app.json to check it directly.',
     ].join('\n'),
   ])
 })

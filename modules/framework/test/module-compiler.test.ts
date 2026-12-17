@@ -751,7 +751,7 @@ test('aCopyIsKnownByTheRealFolderOfItsNamedPackage', async t => {
   }))
   await assert.rejects(compiler(t).check({ root: rooted }), new ModuleCompilerError(
     `@bifrost-modules/module-framework is reached at ${spelling} too, where the check can't ` +
-      'replace its client. Reach it through one path, and check tsconfig paths.',
+      'replace its client. Use one SDK path. Check your imports and tsconfig paths.',
   ))
 
   // Without a version TypeScript doesn't take the two paths for one package, so with
@@ -1211,11 +1211,7 @@ test('anSdkImportThatResolvesElsewhereIsRefused', t => {
     writeFileSync(manifest, JSON.stringify({ ...saved, exports: { '.': './lib/other.d.ts' } }))
     assert.throws(
       () => session.baseline(clientDeclarations(catalogue, sdk, minimumsFor({}, catalogue)).text),
-      new ModuleCompilerError(
-        '@bifrost-modules/module-framework resolves to ../store/sdk/lib/other.d.ts from ' +
-          'src/module.tsx, not ../store/sdk/lib/index.d.ts. Keep one copy installed, and check ' +
-          'tsconfig paths.',
-      ),
+      new ModuleCompilerError('The SDK path changed during the check. Run the check again.'),
     )
   } finally {
     session.close()

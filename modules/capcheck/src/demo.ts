@@ -65,8 +65,8 @@ function text(each: ModuleDiagnostic): string {
         `Set "checkJs": true in ${tsconfig}, or add // @ts-check to the file.`,
       ],
       references: [
-        `it belongs to ${project}, a referenced project`,
-        `Exclude it from ${project}, so ${tsconfig} checks it.`,
+        'a referenced project holds it',
+        `This file belongs to ${project}. Configure ${tsconfig} to check it directly.`,
       ],
     }[each.reason]
     return [where, `Capability calls in this file aren't checked: ${why}.`, `  ${fix}`].join('\n')

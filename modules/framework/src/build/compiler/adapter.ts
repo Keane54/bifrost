@@ -451,12 +451,7 @@ export class CompilerSession {
     if (sdk === undefined || program.getSourceFile(sdk.entry) === undefined) return
     const fromEntry = program.getResolvedModule(files.entry, specifier, ModuleKind.ESNext)
     if (fromEntry !== undefined && fromEntry.resolvedFileName !== sdk.entry) {
-      const [found, expected, entry] = [fromEntry.resolvedFileName, sdk.entry, files.entry]
-        .map(file => fromRoot(files.root, file))
-      throw new ModuleCompilerError(
-        `${specifier} resolves to ${found} from ${entry}, not ${expected}. ` +
-          'Keep one copy installed, and check tsconfig paths.',
-      )
+      throw new ModuleCompilerError('The SDK path changed during the check. Run the check again.')
     }
     const client = program.getSourceFile(sdk.client)
     if (client === undefined) {
@@ -495,7 +490,7 @@ export class CompilerSession {
           `${specifier} is reached at ${at} too, where the check can't replace its client. ` +
             (options.preserveSymlinks === true
               ? `Turn off preserveSymlinks in ${settings}.`
-              : 'Reach it through one path, and check tsconfig paths.'),
+              : 'Use one SDK path. Check your imports and tsconfig paths.'),
         )
       }
       const found = packages.of(real)
