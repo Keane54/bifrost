@@ -428,9 +428,12 @@ test('aLaterTagWithNoLockIsLookedInto', () => {
 
 // After the protocol folder moves, a tag from before the move has its lock where the folder was
 // then, so the check and --record-release read it there rather than take the release for one
-// from before the host.
+// from before the host. The folder carries its own test fixture, as the real one does, which is a
+// protocol folder with a lock of its own inside it, so it isn't taken for a second protocol.
 test('aMovedProtocolFolderStillReadsEachTagsLock', () => {
   const { root, protocol } = repo()
+  cpSync(good, join(protocol, 'test', 'fixtures', 'good'), { recursive: true })
+  commit(root, 'the protocol\'s own test fixture')
   git(root, 'tag', 'v1.8.0')
   run(protocol, root, false, { ...noDocs, record: 'v1.8.0' })
   commit(root, 'record 1.8.0')
@@ -444,6 +447,30 @@ test('aMovedProtocolFolderStillReadsEachTagsLock', () => {
   writeTable(moved, tableOf(shipped))
   assert.deepEqual(releaseCheck(moved, root).refused, [missingRow('v1.8.0', 'tools/protocol')])
   assert.deepEqual(run(moved, root, false, { ...noDocs, record: 'v1.8.0' }).recorded, row180)
+})
+
+// A tag whose tree has two protocol folders side by side, neither inside the other, can't say
+// which one it shipped, so the check and --record-release refuse it for someone to look into
+// rather than pick one.
+test('aTagWithTwoProtocolFoldersIsLookedInto', () => {
+  const { root, protocol } = repo()
+  git(root, 'tag', 'v1.8.0')
+  run(protocol, root, false, { ...noDocs, record: 'v1.8.0' })
+  commit(root, 'record 1.8.0')
+  // v1.9.0 comes from a branch with the protocol in two places and none where main keeps it.
+  git(root, 'checkout', '-q', '-b', 'two-folders')
+  mkdirSync(join(root, 'one'))
+  git(root, 'mv', 'modules/protocol', 'one')
+  cpSync(join(root, 'one', 'protocol'), join(root, 'two', 'protocol'), { recursive: true })
+  commit(root, 'two protocol folders')
+  git(root, 'tag', 'v1.9.0')
+  git(root, 'checkout', '-q', 'main')
+  const two = 'v1.9.0 has a protocol folder at one/protocol and at two/protocol'
+  assert.deepEqual(releaseCheck(protocol, root).refused,
+    [`${two}, so look into it before releasing.`])
+  assert.throws(() => run(protocol, root, false, { ...noDocs, record: 'v1.9.0' }),
+    (error: unknown) => error instanceof ReleaseError &&
+      error.message === `--record-release: ${two}, so it can't tell which lock to record`)
 })
 
 // A shallow clone can't see every tag, so the check refuses to pass on what it can't see.
@@ -579,6 +606,16 @@ test('theGeneratorRefusesOptionsThatDontGoTogether', () => {
   }
 })
 
+// A shallow clone of root with no tags, as CI's checkout is, and an empty GITHUB_ENV file for it.
+function ciClone(root: string): { at: string; env: string } {
+  const folder = mkdtempSync(join(scratch, 'ci-'))
+  const at = join(folder, 'repo')
+  git(scratch, 'clone', '-q', '--depth', '1', '--no-tags', `file://${root}`, at)
+  const env = join(folder, 'github-env')
+  writeFileSync(env, '')
+  return { at, env }
+}
+
 // CI's base step also fetches, shallowly, the tag of each row releases.json names, so --check
 // holds a row typed by hand, or recorded from a stale local tag, to its tag before it can reach
 // main, and a row whose tag isn't there stops the step.
@@ -590,14 +627,7 @@ test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
   writeTable(protocol, tableOf(lower, [{ ...row180, capabilities: lower }]))
   commit(root, 'a row typed by hand')
   const script = stepScript('ci.yml', 'checks', 'Fetch the base of the wire lock check')
-  const clone = (): { at: string; env: string } => {
-    const folder = mkdtempSync(join(scratch, 'ci-'))
-    const at = join(folder, 'repo')
-    git(scratch, 'clone', '-q', '--depth', '1', '--no-tags', `file://${root}`, at)
-    const env = join(folder, 'github-env')
-    writeFileSync(env, '')
-    return { at, env }
-  }
+  const clone = () => ciClone(root)
   const ci = clone()
   const fetched = runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
   assert.equal(fetched.status, 0, String(fetched.stderr))
@@ -617,4 +647,36 @@ test('ciHoldsEachRowToItsTagBeforeItReachesMain', () => {
   assert.equal(stopped.status, 1)
   assert.ok(String(stopped.stdout).split('\n').includes('::error::releases.json has a row for ' +
     '1.9.0, but there\'s no tag v1.9.0 to check it against.'), String(stopped.stdout))
+})
+
+// The step reads releases.json where the protocol folder keeps it, so a change that takes the
+// table from there, such as moving the folder, stops the step rather than letting it fetch no tag
+// and leave --check easy on every row. A table that's there but doesn't read still goes on to
+// check.sh, which says what's wrong with it.
+test('ciStopsWhenTheReleaseTableIsntWhereItLooks', () => {
+  const { root, protocol } = repo()
+  git(root, 'tag', 'v1.8.0')
+  writeTable(protocol, tableOf(shipped, [row180]))
+  commit(root, 'record 1.8.0')
+  const script = stepScript('ci.yml', 'checks', 'Fetch the base of the wire lock check')
+  const ciRun = () => {
+    const ci = ciClone(root)
+    return runScript(script, ci.at, { PR_BASE: '', BEFORE: '', GITHUB_ENV: ci.env })
+  }
+  const fetched = ciRun()
+  assert.equal(fetched.status, 0, String(fetched.stderr))
+
+  writeFileSync(join(protocol, 'releases.json'), '{')
+  commit(root, 'a table that does not read')
+  const unread = ciRun()
+  assert.equal(unread.status, 0, String(unread.stderr))
+
+  mkdirSync(join(root, 'tools'))
+  git(root, 'mv', 'modules/protocol', 'tools')
+  commit(root, 'move the protocol')
+  const moved = ciRun()
+  assert.equal(moved.status, 1)
+  assert.ok(String(moved.stdout).split('\n').includes('::error::There\'s no ' +
+    'modules/protocol/releases.json, so this step can\'t fetch the tags of its rows. If the ' +
+    'protocol folder moved, move this path with it.'), String(moved.stdout))
 })

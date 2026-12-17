@@ -142,6 +142,13 @@ jobs:
           git fetch --no-tags --depth=1 origin "$base"
           commit=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
           echo "BIFROST_PROTOCOL_BASE=$commit" >> "$GITHUB_ENV"
+          # The table is read where the protocol folder keeps it, so a change that moves the folder
+          # has to move this path too, rather than quietly fetch no tag at all.
+          [ -f modules/protocol/releases.json ] || {
+            echo "::error::There's no modules/protocol/releases.json, so this step can't fetch" \
+              "the tags of its rows. If the protocol folder moved, move this path with it."
+            exit 1
+          }
           # A table that doesn't read, or a version that isn't one, is left for check.sh to refuse.
           versions=$(node -p 'JSON.parse(process.getBuiltinModule("node:fs").readFileSync(
             "modules/protocol/releases.json", "utf8")).releases.map(row => row.bifrost)
