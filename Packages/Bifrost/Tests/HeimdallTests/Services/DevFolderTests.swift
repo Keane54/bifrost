@@ -30,7 +30,7 @@ private func moduleFolder(
 }
 
 private func load(_ folder: URL) async -> Result<DevModule, LoadRefusal> {
-    await DevFolder.load(folder, limits: .standard)
+    await DevFolder.load(folder, limits: .standard, inventory: .current)
 }
 
 @Suite("Dev folder", .testTimeLimit)
@@ -72,6 +72,30 @@ struct DevFolderTests {
             let folder = try moduleFolder("m\(index)", in: parent, manifest: manifest, code: code)
             #expect(await load(folder) == .failure(refusal), "\(name)")
         }
+    }
+
+    // A manifest whose requires this build can't meet is refused once the files themselves have
+    // passed, with what it needs, and an inventory that meets it loads the same folder.
+    @Test func aRequirementThisBuildCantMeetIsRefused() async throws {
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let manifest = String(goodManifest.dropLast()) + #","requires":{"slack":2}}"#
+        let folder = try moduleFolder("ideas", in: parent, manifest: manifest)
+        guard case .failure(.needsNewerBifrost(let incompatibility)) = await load(folder) else {
+            Issue.record("The load wasn't refused for its requires")
+            return
+        }
+        #expect(incompatibility.id == "ideas" && incompatibility.version.text == "1.0.0")
+        #expect(
+            incompatibility.unmet
+                == [UnmetRequirement(capability: "slack", title: "Slack", needs: 2, has: 1)])
+        let later = await DevFolder.load(folder, limits: .standard, inventory: laterInventory)
+        #expect((try? later.get())?.manifest.requires == ["slack": 2])
+        // A broken pair says what's broken first.
+        let wrong = String(manifest.dropLast()) + #","codeSha256":""#
+            + String(repeating: "0", count: 64) + #""}"#
+        let broken = try moduleFolder("broken", in: parent, manifest: wrong)
+        #expect(await load(broken) == .failure(.codeHashMismatch))
     }
 
     // A FIFO named module.js mustn't hold the load, and a folder Bifrost can't list is unreadable

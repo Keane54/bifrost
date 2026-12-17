@@ -72,10 +72,11 @@ package final class InstalledModules {
     // The checks a minute after the start and then every day, until stopAll.
     @ObservationIgnored private var schedule: Task<Void, Never>?
     @ObservationIgnored private var stopped = false
-    // Reads the older version's folder for going back. A test can hold it, to Remove the module
-    // while the read runs.
+    // Reads the older version's folder for going back, with no inventory, as its files are held to
+    // the record before its requires is held to the installer's inventory. A test can hold it, to
+    // Remove the module while the read runs.
     @ObservationIgnored var folderRead: @Sendable (URL) async -> Result<ModuleFiles, LoadRefusal> =
-        { await ModuleFolder.read($0, limits: .standard) }
+        { await ModuleFolder.read($0, limits: .standard, inventory: nil) }
     // Runs once a record save has landed and before what follows it, such as the grants. A test
     // can hold it, to quit in that gap.
     @ObservationIgnored var recordSaved: @MainActor () async -> Void = {}
@@ -151,7 +152,7 @@ package final class InstalledModules {
         }
         let prepared: PreparedInstall
         switch await installer.fromRelease(repo, progress: progress) {
-        case .failure(let refusal): return .failure(refusal)
+        case .failure(let refusal): return .failure(logged(refusal))
         case .success(let value): prepared = value
         }
         if let refusal = taken(prepared, in: store) { return .failure(refusal) }
@@ -161,7 +162,7 @@ package final class InstalledModules {
     // Reads the two files from the folder and installs them.
     package func installFromFolder(_ folder: URL) async -> InstallRefusal? {
         switch await installer.fromFolder(folder) {
-        case .failure(let refusal): return refusal
+        case .failure(let refusal): return logged(refusal)
         case .success(let prepared): return await install(prepared)
         }
     }
@@ -351,6 +352,8 @@ package final class InstalledModules {
             // check would leave it.
             if installed(id) == module { updates[id] = nil }
             return .cancelled
+        case .incompatible(let incompatibility):
+            return incompatible(incompatibility, module)
         case .offers(let found, let version):
             guard version > old else {
                 if installed(id) == module { updates[id] = .upToDate }
@@ -364,6 +367,8 @@ package final class InstalledModules {
             prepared = read
         case .release(let release, let repo, let repoID):
             switch await installer.prepare(release, from: repo, repoID: repoID) {
+            case .failure(.load(.needsNewerBifrost(let incompatibility))):
+                return incompatible(incompatibility, module)
             case .failure(let refusal): return failed(refusal, module)
             case .success(let downloaded): prepared = downloaded
             }
@@ -470,6 +475,12 @@ package final class InstalledModules {
             files.codeSha256 == previous.codeSha256, files.manifest.id == id,
             files.manifest.version == previous.version
         else { return .olderCopyDamaged }
+        // The older copy is the one the record pins, so now its requires is held to this build,
+        // and one this build can't meet leaves the version that runs as it is.
+        if let incompatibility = installer.inventory.incompatibility(of: files.manifest) {
+            log(incompatibility.logLine)
+            return .goBackNeedsNewerBifrost(incompatibility)
+        }
         let entry = ModuleEntry(
             manifest: files.manifest, folder: path, codeSha256: files.codeSha256,
             manifestSha256: files.manifestSha256, origin: .installed(module.source))
@@ -525,12 +536,14 @@ package final class InstalledModules {
     }
 
     // What a check found: a version on offer, a release Bifrost won't use, a source it couldn't
-    // read, or nothing at all, which a folder install whose folder has gone finds.
+    // read, nothing at all, which a folder install whose folder has gone finds, or a folder's
+    // version that requires capability revisions this build doesn't have.
     private enum Look {
         case offers(Offer, ModuleVersion)
         case refused(InstallRefusal)
         case failed(InstallRefusal)
         case nothing
+        case incompatible(Incompatibility)
     }
 
     // The module of the id as the file names it.
@@ -568,6 +581,20 @@ package final class InstalledModules {
             {
                 state = .needsAllow(version: asked, count: count)
             }
+            // A version this build can't run stays refused while it's the one on offer, so it
+            // isn't offered again until a Bifrost that can run it starts, and the Event log hears
+            // what it needs once, when a check first finds it.
+            if case .available(let offered)? = state,
+                case .refused(.updateNeedsNewerBifrost(let refused, _))? = before[id],
+                refused.version.text == offered
+            {
+                state = before[id]
+            }
+            if case .refused(.updateNeedsNewerBifrost(let incompatibility, _))? = state,
+                state != before[id]
+            {
+                log(incompatibility.logLine)
+            }
             if case .failed(let refusal)? = state {
                 state = Self.failure(refusal, keeping: offer)
                 if let reason = refusal.text, said.insert(reason).inserted {
@@ -586,6 +613,12 @@ package final class InstalledModules {
         case .failed(let refusal): return (.failed(refusal), nil)
         case .refused(let refusal): return (.refused(refusal), nil)
         case .nothing: return (nil, nil)
+        case .incompatible(let incompatibility):
+            let current = module.current.version
+            guard incompatibility.version > current else { return (.upToDate, nil) }
+            let refusal = InstallRefusal.updateNeedsNewerBifrost(
+                incompatibility, installed: current.text)
+            return (.refused(refusal), nil)
         case .offers(let offer, let version):
             let state: UpdateState =
                 version > module.current.version ? .available(version: version.text) : .upToDate
@@ -628,6 +661,11 @@ package final class InstalledModules {
             case .failure(.load(.folderGone)), .failure(.load(.unreadable)),
                 .failure(.load(.noManifest)), .failure(.load(.noCode)):
                 return .nothing
+            case .failure(.load(.needsNewerBifrost(let incompatibility))):
+                guard incompatibility.id == module.id else {
+                    return .refused(.differentID(incompatibility.id))
+                }
+                return .incompatible(incompatibility)
             case .failure(let refusal):
                 return .failed(refusal)
             case .success(let prepared):
@@ -683,6 +721,39 @@ package final class InstalledModules {
         case .success:
             return installed(module.id) == module ? nil : .cancelled
         }
+    }
+
+    // An update whose version requires capability revisions this build doesn't have. Another id
+    // is another module, as for any update, a version that isn't newer is nothing to update to,
+    // and a newer one stays on the row as refused, which the checks keep while it's the version
+    // on offer (checkEach). The installed version keeps its folder, record, grants and storage,
+    // and the Event log says what the new one needs.
+    private func incompatible(_ incompatibility: Incompatibility, _ module: InstalledModule)
+        -> InstallRefusal
+    {
+        let id = module.id
+        let old = module.current.version
+        let refusal: InstallRefusal
+        if incompatibility.id != id {
+            refusal = .differentID(incompatibility.id)
+        } else if incompatibility.version <= old {
+            if installed(id) == module { updates[id] = .upToDate }
+            return .notNewer(new: incompatibility.version.text, installed: old.text)
+        } else {
+            refusal = .updateNeedsNewerBifrost(incompatibility, installed: old.text)
+            log(incompatibility.logLine)
+        }
+        if installed(id) == module { updates[id] = .refused(refusal) }
+        return refusal
+    }
+
+    // Writes the Event log's line for a module this build can't run, which an install's refusal
+    // doesn't show, and gives the refusal back.
+    private func logged(_ refusal: InstallRefusal) -> InstallRefusal {
+        if case .load(.needsNewerBifrost(let incompatibility)) = refusal {
+            log(incompatibility.logLine)
+        }
+        return refusal
     }
 
     // An update that couldn't go ahead puts why on the module's row, unless the record changed

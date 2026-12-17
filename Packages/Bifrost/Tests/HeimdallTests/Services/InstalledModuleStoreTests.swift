@@ -10,13 +10,20 @@ import Testing
 
 // A module's two files as an install reads them. The code names the version, so each version
 // has its own hashes and its own folder.
-func installFiles(_ version: String = "1.2.0", id: String = "demo") throws -> ModuleFiles {
+// A requires goes in as given, and the files are held to the inventory given.
+func installFiles(
+    _ version: String = "1.2.0", id: String = "demo", requires: String? = nil,
+    inventory: HostInventory = .current
+) throws -> ModuleFiles {
     let code = Data("globalThis.version = \"\(version)\";\n".utf8)
+    let requiresField = requires.map { #""requires":\#($0),"# } ?? ""
     let manifest = #"{"codeSha256":"\#(ModuleCode.sha256(of: code))","framework":1,"#
         + #""id":"\#(id)","name":"Demo","panels":[{"id":"main","title":"Demo"}],"#
-        + #""version":"\#(version)"}"#
-    return try ModuleFolder.check(manifest: Data(manifest.utf8), code: code, limits: .standard)
-        .get()
+        + requiresField + #""version":"\#(version)"}"#
+    return try ModuleFolder.check(
+        manifest: Data(manifest.utf8), code: code, limits: .standard, inventory: inventory
+    )
+    .get()
 }
 
 func exampleSource() throws -> InstallSource {
@@ -142,6 +149,22 @@ struct InstalledModuleStoreTests {
         #expect(entry.manifest == demo.manifest && entry.origin == .installed(source))
         #expect(entry.codeSha256 == demo.current.codeSha256)
         #expect(entry.manifestSha256 == demo.current.manifestSha256)
+    }
+
+    // A record whose requires this build can't meet, as one a later Bifrost installed has once
+    // Bifrost goes back to this version, still opens with everything it had, so the module runs
+    // again once Bifrost is updated. Only its start is refused.
+    @Test func aRecordThisBuildCantRunStillOpens() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        let files = try installFiles("1.2.0", requires: laterRequires, inventory: laterInventory)
+        let later = installedModule(files, source: try exampleSource())
+        #expect(HostInventory.current.incompatibility(of: later.manifest) != nil)
+        let store = await openInstalledStore(support)
+        await ended(store.replace([later]))
+        let reopened = await openInstalledStore(support)
+        #expect(reopened.modules == [later])
+        #expect(reopened.modules.first?.manifest.requires == ["slack": 2])
     }
 
     // A hand-edited record can't point a start at a folder outside Modules/installed/<id>/, or

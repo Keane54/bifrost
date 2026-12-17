@@ -253,11 +253,11 @@ package enum InstallFolders {
         }
     }
 
-    // True when the open folder's two files read back as the bytes the install read.
+    // True when the open folder's two files read back as the bytes the install read, which are
+    // ones it has already held to the inventory.
     private static func holds(_ files: ModuleFiles, folder: Int32) -> Bool {
-        guard case .success(let read) = ModuleFolder.read(in: folder, limits: .standard) else {
-            return false
-        }
+        let read = ModuleFolder.read(in: folder, limits: .standard, inventory: nil)
+        guard case .success(let read) = read else { return false }
         return read.manifestSha256 == files.manifestSha256 && read.codeSha256 == files.codeSha256
     }
 

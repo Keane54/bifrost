@@ -31,7 +31,9 @@ final class HubCalls {
 // the reload after a change pass a fake for (ModuleHubWatchTests). slack gives the core Slack's
 // parts: an account connected to the example workspace from a slack.json with no token, once it
 // has read that file, and a reader with fake tokens on a fake Slack (slackWeb), as the shell
-// wires them, so nothing reaches Slack or a keychain (ModuleHubSignalTests).
+// wires them, so nothing reaches Slack or a keychain (ModuleHubSignalTests). inventory is what the
+// hub and its installed modules hold each module's requires to, this build's own unless a test
+// plays another Bifrost.
 @MainActor
 struct HubRig {
     let folder: TemporaryFolder
@@ -50,7 +52,8 @@ struct HubRig {
     init(
         afterCode: String = "", developerMode: Bool = true, told: Bool = true, host: Bool = true,
         limits: ModuleLimits = .standard, sleepingCLI: Bool = false, installs: Bool = false,
-        watcher: (any FolderWatching)? = nil, slack: Bool = false
+        watcher: (any FolderWatching)? = nil, slack: Bool = false,
+        inventory: HostInventory = .current
     ) throws {
         let folder = try TemporaryFolder()
         let fake = try FakeModuleHost(in: folder, afterCode: afterCode)
@@ -72,12 +75,15 @@ struct HubRig {
             : nil
         let installed =
             installs
-            ? core.map { Self.makeInstalled(folder: folder, core: $0, clock: clock, log: log) }
+            ? core.map {
+                Self.makeInstalled(
+                    folder: folder, core: $0, clock: clock, log: log, inventory: inventory)
+            }
             : nil
         hub = Self.makeHub(
             fake: fake, folder: folder, clock: clock, ticker: ticker, calls: calls, log: log,
             told: told, host: host, limits: limits, core: core, installed: installed,
-            watcher: watcher)
+            watcher: watcher, inventory: inventory)
         self.folder = folder
         self.fake = fake
         self.clock = clock
@@ -123,12 +129,14 @@ struct HubRig {
     }
 
     private static func makeInstalled(
-        folder: TemporaryFolder, core: HeimdallCore, clock: ManualClock, log: Recorder<String>
+        folder: TemporaryFolder, core: HeimdallCore, clock: ManualClock, log: Recorder<String>,
+        inventory: HostInventory
     ) -> InstalledModules {
         InstalledModules(
             support: support(of: folder),
             installer: ModuleInstaller(
-                host: FakeCodeHost(), limits: .standard, moduleLimits: .standard),
+                host: FakeCodeHost(), limits: .standard, moduleLimits: .standard,
+                inventory: inventory),
             core: core, limits: .standard, clock: clock, log: { log.record($0) })
     }
 
@@ -136,11 +144,13 @@ struct HubRig {
         fake: FakeModuleHost, folder: TemporaryFolder, clock: ManualClock, ticker: ManualTicker,
         calls: HubCalls, log: Recorder<String>, told: Bool = true, host: Bool = true,
         limits: ModuleLimits = .standard, core: HeimdallCore? = nil,
-        installed: InstalledModules? = nil, watcher: (any FolderWatching)? = nil
+        installed: InstalledModules? = nil, watcher: (any FolderWatching)? = nil,
+        inventory: HostInventory = .current
     ) -> ModuleHub {
         let config = ModuleHubConfig(
             hostPath: host ? fake.path : nil, storeFolder: support(of: folder), limits: limits,
-            environment: { HostEnvironment(locale: "en-GB", timeZone: "Europe/London") })
+            environment: { HostEnvironment(locale: "en-GB", timeZone: "Europe/London") },
+            inventory: inventory)
         let hub = ModuleHub(
             config: config, developerMode: { calls.developerMode },
             open: { calls.opened.append($0) }, close: { calls.closed.append($0) }, clock: clock,
@@ -165,16 +175,20 @@ struct HubRig {
 
     // A second hub on the same fake and stores, as Bifrost would make at its next launch. It has
     // its own ticker, and no core unless it installs, when it gets a core and installed modules
-    // of its own on the same support folder. The test stops it.
-    func anotherHub(told: Bool = true, installs: Bool = false) -> ModuleHub {
+    // of its own on the same support folder. Its inventory plays that launch's Bifrost. The test
+    // stops it.
+    func anotherHub(
+        told: Bool = true, installs: Bool = false, inventory: HostInventory = .current
+    ) -> ModuleHub {
         let core =
             installs ? Self.makeCore(folder: folder, clock: clock, links: links, log: log) : nil
         return Self.makeHub(
             fake: fake, folder: folder, clock: clock, ticker: ManualTicker(), calls: calls,
             log: log, told: told, core: core,
             installed: core.map {
-                Self.makeInstalled(folder: folder, core: $0, clock: clock, log: log)
-            })
+                Self.makeInstalled(
+                    folder: folder, core: $0, clock: clock, log: log, inventory: inventory)
+            }, inventory: inventory)
     }
 
     // True once dev-modules.json holds the module, so a hub opened after this lists it.
@@ -208,25 +222,27 @@ struct HubRig {
     // module.js holding the code, which the fake's afterCode can look for in its code line.
     func moduleFolder(
         _ name: String, id: String = "ideas", panels: [(String, String)] = [("main", "Ideas")],
-        asks: [ModulePermission] = [], code: String
+        asks: [ModulePermission] = [], requires: String? = nil, code: String
     ) throws -> URL {
         let folder = URL(filePath: self.folder.appending(name), directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        try writeManifest(id: id, panels: panels, asks: asks, in: folder)
+        try writeManifest(id: id, panels: panels, asks: asks, requires: requires, in: folder)
         try writeCode(code, in: folder)
         return folder
     }
 
+    // A requires goes in as given.
     func writeManifest(
         id: String, panels: [(String, String)] = [("main", "Ideas")],
-        asks: [ModulePermission] = [], in folder: URL
+        asks: [ModulePermission] = [], requires: String? = nil, in folder: URL
     ) throws {
         let list = panels.map { #"{"id":"\#($0.0)","title":"\#($0.1)"}"# }.joined(separator: ",")
         let permissions = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
             .joined(separator: ",")
+        let requiresField = requires.map { #""requires":\#($0),"# } ?? ""
         let manifest =
             #"{"framework":1,"id":"\#(id)","name":"Ideas","panels":[\#(list)],"#
-            + #""permissions":[\#(permissions)],"version":"1.0.0"}"#
+            + #""permissions":[\#(permissions)],"# + requiresField + #""version":"1.0.0"}"#
         try Data(manifest.utf8).write(to: folder.appending(path: ModuleFolder.manifestName))
     }
 
@@ -580,6 +596,46 @@ struct ModuleHubTests {
         #expect(await waitUntil { next.problem(of: "ideas") == .folderGone })
         #expect(rig.hub.sessions.isEmpty && next.sessions.isEmpty)
         #expect(!rig.fake.started)
+    }
+
+    // A folder whose requires this build can't meet is refused at Load before anything's asked or
+    // saved, and a Reload that brings one keeps the version that was loaded running, with the
+    // refusal on its row. The Event log says what each needs, and a Bifrost that has it reloads
+    // the new version.
+    @Test func aLoadOrReloadThisBuildCantRunIsRefused() async throws {
+        let rig = try HubRig(afterCode: HubRig.recordPid)
+        defer { rig.remove() }
+        let hub = rig.hub
+        let later = try rig.moduleFolder("later", requires: laterRequires, code: "draw()")
+        let refusal = await hub.load(folder: later)
+        guard case .needsNewerBifrost(let incompatibility)? = refusal else {
+            Issue.record("Not refused for its requires: \(String(describing: refusal))")
+            return
+        }
+        #expect(refusal?.text == "Incompatible with this version of Bifrost.")
+        #expect(try rig.core.desk.current == nil)
+        #expect(hub.modules.isEmpty && !rig.saved("ideas"))
+        let line = "ideas: 1.0.0 needs slack revision 2 (this Bifrost has 1)."
+        #expect(rig.log.values.filter { $0 == line }.count == 1)
+
+        let folder = try rig.moduleFolder("ideas", code: "draw()")
+        #expect(await hub.load(folder: folder) == nil)
+        let loaded = try #require(hub.entry("ideas"))
+        try rig.writeManifest(id: "ideas", requires: laterRequires, in: folder)
+        hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.pids.count == 1 })
+        #expect(await hub.reload("ideas") == .needsNewerBifrost(incompatibility))
+        #expect(hub.entry("ideas") == loaded)
+        #expect(hub.problem(of: "ideas") == .needsNewerBifrost(incompatibility))
+        #expect(hub.notice(of: "ideas") == nil && hub.sessions["ideas"]?.runtime != nil)
+        #expect(kill(try #require(rig.pids.first), 0) == 0)
+        #expect(rig.log.values.filter { $0 == line }.count == 2)
+        hub.stopAll()
+
+        let next = rig.anotherHub(inventory: laterInventory)
+        defer { next.stopAll() }
+        #expect(await next.reload("ideas") == nil)
+        #expect(next.entry("ideas")?.manifest.requires == ["slack": 2])
     }
 
     // Review Focus 3: a module whose folder moved or went says so, with Reload, and so does its
@@ -1476,9 +1532,9 @@ struct ModuleHubTests {
         let plans = try rig.moduleFolder("plans", id: "plans", asks: [.readUsage], code: "b()")
         let gate = TestGate()
         defer { gate.openAll() }
-        hub.folderRead = { folder, limits in
+        hub.folderRead = { folder, limits, inventory in
             await gate.pass()
-            return await DevFolder.load(folder, limits: limits)
+            return await DevFolder.load(folder, limits: limits, inventory: inventory)
         }
         let reload = Task { await hub.reload("ideas") }
         let load = Task { await hub.load(folder: plans) }
@@ -1539,9 +1595,9 @@ struct ModuleHubTests {
         let plans = try rig.moduleFolder("plans", id: "plans", code: "b()")
         let gate = TestGate()
         defer { gate.openAll() }
-        hub.folderRead = { folder, limits in
+        hub.folderRead = { folder, limits, inventory in
             await gate.pass()
-            return await DevFolder.load(folder, limits: limits)
+            return await DevFolder.load(folder, limits: limits, inventory: inventory)
         }
         let reload = Task { await hub.reload("ideas") }
         let load = Task { await hub.load(folder: plans) }

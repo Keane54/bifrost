@@ -15,17 +15,22 @@ package struct ModuleHubConfig: Sendable {
     package var environment: @Sendable () -> HostEnvironment
     // Bifrost's health log, which hears of each host the watchdog stops.
     package var health: @Sendable (HealthEvent) -> Void
+    // What this build implements, which every Load, Reload and start holds a module's requires to.
+    // A test hands in a smaller one to play an older Bifrost.
+    package var inventory: HostInventory
 
     package init(
         hostPath: String?, storeFolder: URL, limits: ModuleLimits = .standard,
         environment: @escaping @Sendable () -> HostEnvironment = { .current },
-        health: @escaping @Sendable (HealthEvent) -> Void = { _ in }
+        health: @escaping @Sendable (HealthEvent) -> Void = { _ in },
+        inventory: HostInventory = .current
     ) {
         self.hostPath = hostPath
         self.storeFolder = storeFolder
         self.limits = limits
         self.environment = environment
         self.health = health
+        self.inventory = inventory
     }
 }
 
@@ -100,11 +105,11 @@ package final class ModuleHub {
     @ObservationIgnored var folderCheck: @Sendable ([String]) async -> Set<String> = {
         await DevFolder.gone($0)
     }
-    // Reads a module's folder for a Load or a Reload. A test can hold it, to turn Developer mode
-    // off while the read runs.
+    // Reads a module's folder for a Load or a Reload, holding its requires to the inventory. A
+    // test can hold it, to turn Developer mode off while the read runs.
     @ObservationIgnored var folderRead:
-        @Sendable (URL, ModuleLimits) async -> Result<DevModule, LoadRefusal> = {
-            await DevFolder.load($0, limits: $1)
+        @Sendable (URL, ModuleLimits, HostInventory) async -> Result<DevModule, LoadRefusal> = {
+            await DevFolder.load($0, limits: $1, inventory: $2)
         }
     // Watches the listed dev modules' folders, or nil in a build with no host or a hub given
     // none. watchedFolders is what it watches now.
@@ -250,8 +255,8 @@ package final class ModuleHub {
         guard let store = await openedStore() else { return .unreadable }
         await openedInstalled()
         let module: DevModule
-        switch await folderRead(folder, config.limits) {
-        case .failure(let refusal): return refusal
+        switch await folderRead(folder, config.limits, config.inventory) {
+        case .failure(let refusal): return logged(refusal)
         case .success(let read): module = read
         }
         // The lists can change while the folder is read and while the user answers, so the id is
@@ -300,12 +305,13 @@ package final class ModuleHub {
             return .folderGone
         }
         let result = await folderRead(
-            URL(filePath: old.folder, directoryHint: .isDirectory), config.limits)
+            URL(filePath: old.folder, directoryHint: .isDirectory), config.limits,
+            config.inventory)
         if case .failure(let refusal) = place(of: old, in: store) { return refusal }
         var module: DevModule
         switch result {
         case .failure(let refusal):
-            refused(id, refusal)
+            refused(id, logged(refusal))
             return refusal
         case .success(let read):
             module = read
@@ -902,6 +908,13 @@ package final class ModuleHub {
         let listed = isAvailable && developerOn == true ? store?.modules.map(\.entry) ?? [] : []
         if listed != devModules { devModules = listed }
         updateWatch()
+    }
+
+    // Writes the Event log's line for a module this build can't run, which the refusal's own text
+    // leaves out, and gives the refusal back.
+    func logged(_ refusal: LoadRefusal) -> LoadRefusal {
+        if case .needsNewerBifrost(let incompatibility) = refusal { log(incompatibility.logLine) }
+        return refusal
     }
 
     // Writes the module's problem and counts the write (checkFolders).

@@ -1,0 +1,54 @@
+// Why a module can't run on this build: what its manifest requires that this build can't meet, the
+// module id and version that manifest gives, and the first Bifrost release known to meet every
+// requirement, from real release metadata, or nil when none is known. The texts are short and
+// factual and only name a release to update to when one is known to help (user decision,
+// 2026-12-17). The technical detail goes to the Event log, never into them.
+package struct Incompatibility: Sendable, Equatable {
+    package let id: String
+    package let version: ModuleVersion
+    // Every requirement this build can't meet, sorted by capability.
+    package let unmet: [UnmetRequirement]
+    package let minimumRelease: String?
+
+    package init(
+        id: String, version: ModuleVersion, unmet: [UnmetRequirement], minimumRelease: String?
+    ) {
+        self.id = id
+        self.version = version
+        self.unmet = unmet
+        self.minimumRelease = minimumRelease
+    }
+
+    // What an install, a Load or a start says. With no release to name, a capability this build
+    // doesn't have at all is named by its id, as only a build that has it knows its title.
+    package var text: String {
+        if let minimumRelease { return "Requires Bifrost \(minimumRelease) or later." }
+        if let missing = unmet.first(where: { $0.has == nil }) {
+            return "\(missing.capability) support unavailable."
+        }
+        return "Incompatible with this version of Bifrost."
+    }
+
+    // What an update's row says, with the version that stays installed.
+    package func updateText(keeping installed: String) -> String {
+        let new = version.text
+        guard let minimumRelease else { return "\(new) is incompatible. Keeping \(installed)." }
+        return "\(new) requires Bifrost \(minimumRelease). Keeping \(installed)."
+    }
+
+    // What a Go back says.
+    package var goBackText: String {
+        guard let minimumRelease else { return "Previous version incompatible with Bifrost." }
+        return "Previous version requires Bifrost \(minimumRelease)."
+    }
+
+    // The Event log's line, with every unmet requirement in order.
+    package var logLine: String {
+        let each = unmet.map { requirement in
+            let has = requirement.has.map(String.init) ?? "none"
+            let (name, needs) = (requirement.capability, requirement.needs)
+            return "\(name) revision \(needs) (this Bifrost has \(has))"
+        }
+        return "\(id): \(version.text) needs \(each.joined(separator: ", "))."
+    }
+}

@@ -50,7 +50,7 @@ final class InstallRig {
     // opens, so a test can put files there first.
     convenience init(
         steps: WriteSteps = .system, limits: InstallLimits = .standard,
-        prepare: (URL) throws -> Void = { _ in }
+        inventory: HostInventory = .current, prepare: (URL) throws -> Void = { _ in }
     ) throws {
         let folder = try TemporaryFolder()
         let links = LinkCalls()
@@ -66,20 +66,20 @@ final class InstallRig {
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: links.links, clock: ManualClock(), log: { _ in })
         self.init(
-            support: support, core: core, steps: steps, limits: limits, owned: folder,
-            links: links)
+            support: support, core: core, steps: steps, limits: limits, inventory: inventory,
+            owned: folder, links: links)
     }
 
     // A rig on a hub's core and support folder, which the hub's rig takes away.
     convenience init(on hub: HubRig) throws {
         self.init(
             support: HubRig.support(of: hub.folder), core: try hub.core, steps: .system,
-            limits: .standard, owned: nil, links: nil)
+            limits: .standard, inventory: .current, owned: nil, links: nil)
     }
 
     private init(
         support: URL, core: HeimdallCore, steps: WriteSteps, limits: InstallLimits,
-        owned: TemporaryFolder?, links: LinkCalls?
+        inventory: HostInventory, owned: TemporaryFolder?, links: LinkCalls?
     ) {
         self.support = support
         self.core = core
@@ -91,7 +91,8 @@ final class InstallRig {
         self.clock = clock
         installed = InstalledModules(
             support: support,
-            installer: ModuleInstaller(host: host, limits: limits, moduleLimits: .standard),
+            installer: ModuleInstaller(
+                host: host, limits: limits, moduleLimits: .standard, inventory: inventory),
             core: core, limits: limits, clock: clock, log: { log.record($0) }, steps: steps)
         installed.changed = { [unowned self] in self.changes.append($0) }
     }
@@ -100,6 +101,16 @@ final class InstallRig {
         installed.stopAll()
         core.stopAll()
         owned?.remove()
+    }
+
+    // A rig on the same support folder and core with another inventory and a fresh code host, as
+    // the next launch of a Bifrost that implements more, or less, would make. This rig's checks
+    // stop, and it still owns the folder, so it's the one a test removes.
+    func relaunched(inventory: HostInventory) -> InstallRig {
+        installed.stopAll()
+        return InstallRig(
+            support: support, core: core, steps: .system, limits: .standard, inventory: inventory,
+            owned: nil, links: nil)
     }
 
     // Starts the install, which waits for the user's answer.
@@ -169,11 +180,12 @@ final class InstallRig {
 // before Bifrost kept the id has.
 func prepared(
     _ version: String = "1.2.0", id: String = "demo", asks: [ModulePermission] = [],
-    source: InstallSource? = nil, repoID: Int? = releaseRepoID
+    source: InstallSource? = nil, repoID: Int? = releaseRepoID, requires: String? = nil,
+    inventory: HostInventory = .current
 ) throws -> PreparedInstall {
-    let bytes = moduleBytes(version, id: id, asks: asks)
+    let bytes = moduleBytes(version, id: id, asks: asks, requires: requires)
     let files = try ModuleFolder.check(
-        manifest: bytes.manifest, code: bytes.code, limits: .standard
+        manifest: bytes.manifest, code: bytes.code, limits: .standard, inventory: inventory
     ).get()
     let source = try source ?? exampleSource()
     let fromGitHub = if case .github = source { true } else { false }
@@ -237,6 +249,40 @@ struct InstalledModulesTests {
         #expect(rig.answer(true))
         #expect(await ended(install) == nil)
         #expect(rig.installed.modules.map(\.id) == ["demo"])
+    }
+
+    // A module whose requires this build can't meet is refused before Heimdall's panel asks
+    // anything, from a folder or from a release, with nothing staged or recorded, and the Event log
+    // says what it needs. A Bifrost that has it installs the same files.
+    @Test func anInstallThisBuildCantRunIsRefusedBeforeItAsks() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let bytes = moduleBytes("1.2.0", requires: laterRequires)
+        let folder = try installFolder("demo", in: parent, bytes: bytes)
+        let refusal = await rig.installed.installFromFolder(folder)
+        guard case .load(.needsNewerBifrost(let incompatibility))? = refusal else {
+            Issue.record("Not refused for its requires: \(String(describing: refusal))")
+            return
+        }
+        #expect(refusal?.text == "Incompatible with this version of Bifrost.")
+        let slack = UnmetRequirement(capability: "slack", title: "Slack", needs: 2, has: 1)
+        #expect(incompatibility.unmet == [slack])
+        try scriptRelease(rig.host, tag: "v1.2.0", files: bytes)
+        let fromRelease = await rig.installed.prepareFromRelease("example-owner/demo-module")
+        #expect(fromRelease == .failure(.load(.needsNewerBifrost(incompatibility))))
+        #expect(rig.core.desk.current == nil)
+        #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
+        #expect(rig.changes.isEmpty)
+        let line = "demo: 1.2.0 needs slack revision 2 (this Bifrost has 1)."
+        #expect(rig.log.values == [line, line])
+        #expect(await rig.saved() == [])
+
+        let later = rig.relaunched(inventory: laterInventory)
+        let install = Task { await later.installed.installFromFolder(folder) }
+        #expect(await later.answering(install) == nil)
+        #expect(later.installed.modules.map(\.id) == ["demo"])
     }
 
     @Test func dontInstallLeavesNothing() async throws {

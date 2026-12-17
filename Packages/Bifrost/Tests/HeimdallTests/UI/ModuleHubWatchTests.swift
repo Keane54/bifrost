@@ -63,9 +63,9 @@ extension HubRig {
     fileprivate func countReads() -> TestGate {
         let reads = TestGate()
         reads.openAll()
-        hub.folderRead = { folder, limits in
+        hub.folderRead = { folder, limits, inventory in
             await reads.pass()
-            return await DevFolder.load(folder, limits: limits)
+            return await DevFolder.load(folder, limits: limits, inventory: inventory)
         }
         return reads
     }
@@ -148,8 +148,8 @@ struct ModuleHubWatchTests {
         #expect(await hub.load(folder: folder) == nil)
         let gate = TestGate()
         defer { gate.openAll() }
-        hub.folderRead = { folder, limits in
-            let read = await DevFolder.load(folder, limits: limits)
+        hub.folderRead = { folder, limits, inventory in
+            let read = await DevFolder.load(folder, limits: limits, inventory: inventory)
             await gate.pass()
             return read
         }

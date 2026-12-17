@@ -21,15 +21,16 @@ package enum ModuleFolder {
     // A manifest is a few hundred bytes, so this only stops a huge file being read into memory.
     package static let manifestBytes = 1_048_576
 
-    // Reads both files of the folder and checks them. The folder itself can sit behind a link, as
-    // a user's ~/dev often does, but the two files in it can't.
+    // Reads both files of the folder and checks them, against the inventory when there's one
+    // (check). The folder itself can sit behind a link, as a user's ~/dev often does, but the two
+    // files in it can't.
     @concurrent package static func read(
-        _ folder: URL, limits: ModuleLimits
+        _ folder: URL, limits: ModuleLimits, inventory: HostInventory?
     ) async -> Result<ModuleFiles, LoadRefusal> {
         do throws(LoadRefusal) {
             let descriptor = try openFolder(path(of: folder))
             defer { close(descriptor) }
-            return read(in: descriptor, limits: limits)
+            return read(in: descriptor, limits: limits, inventory: inventory)
         } catch {
             return .failure(error)
         }
@@ -39,7 +40,7 @@ package enum ModuleFolder {
     // back the copy it has just written. A start's read of an installed copy is stored, as its
     // manifest is the one Bifrost already keeps (ModuleManifest.parse).
     static func read(
-        in folder: Int32, limits: ModuleLimits, stored: Bool = false
+        in folder: Int32, limits: ModuleLimits, inventory: HostInventory?, stored: Bool = false
     ) -> Result<ModuleFiles, LoadRefusal> {
         do throws(LoadRefusal) {
             // Over the cap, the manifest counts as not JSON, as no manifest is ever that big.
@@ -49,7 +50,9 @@ package enum ModuleFolder {
             let code = try readFile(
                 codeName, in: folder, limit: limits.codeBytes, missing: .noCode,
                 tooLarge: .codeTooLarge)
-            return check(manifest: manifest, code: code, limits: limits, stored: stored)
+            return check(
+                manifest: manifest, code: code, limits: limits, inventory: inventory,
+                stored: stored)
         } catch {
             return .failure(error)
         }
@@ -57,9 +60,14 @@ package enum ModuleFolder {
 
     // The one place a manifest and its code get checked, whether they came from a folder or a
     // download, so the two can't come to different answers. When the manifest gives codeSha256,
-    // module.js has to hash to it.
+    // module.js has to hash to it. A pair that passes is then held to the inventory, so an install,
+    // an update or a Load of a module whose requires this build can't meet is refused before
+    // anything's asked or written. The inventory has no default, so no caller can forget it:
+    // whatever accepts a module passes the host's, and a read of files the hub has already
+    // checked, or that an install has just written, passes nil.
     package static func check(
-        manifest: Data, code: Data, limits: ModuleLimits, stored: Bool = false
+        manifest: Data, code: Data, limits: ModuleLimits, inventory: HostInventory?,
+        stored: Bool = false
     ) -> Result<ModuleFiles, LoadRefusal> {
         if manifest.count > manifestBytes { return .failure(.manifest(.notJSON)) }
         let parsed: ModuleManifest
@@ -74,6 +82,9 @@ package enum ModuleFolder {
         if let expected = parsed.codeSha256, expected != codeSha256 {
             return .failure(.codeHashMismatch)
         }
+        if let incompatibility = inventory?.incompatibility(of: parsed) {
+            return .failure(.needsNewerBifrost(incompatibility))
+        }
         return .success(
             ModuleFiles(
                 manifest: parsed, manifestBytes: manifest,
@@ -87,7 +98,8 @@ package enum ModuleFolder {
     // copy that should never change, so both are read and each has to hash to what its record
     // keeps. One that doesn't, or has gone with its folder, is filesChanged, as no Reload can put
     // that right, while a folder Bifrost couldn't read stays unreadable, as it may be the Mac
-    // rather than the files.
+    // rather than the files. The hub has checked the entry's requires before this, so it reads
+    // with no inventory.
     @concurrent package static func code(
         of entry: ModuleEntry, limits: ModuleLimits
     ) async -> Result<ModuleCode, LoadRefusal> {
@@ -100,7 +112,7 @@ package enum ModuleFolder {
         do throws(LoadRefusal) {
             let folder = try openFolder(entry.folder)
             defer { close(folder) }
-            files = read(in: folder, limits: limits, stored: true)
+            files = read(in: folder, limits: limits, inventory: nil, stored: true)
         } catch {
             files = .failure(error)
         }

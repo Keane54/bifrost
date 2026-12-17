@@ -98,6 +98,42 @@ struct ModuleHubInstalledTests {
         #expect(session.runtime != nil)
     }
 
+    // A module a later Bifrost installed, whose requires this build can't meet, keeps its record
+    // once Bifrost goes back to this one, but its start is refused before any host spawns, with
+    // the reason in its panel and on its row and what it needs in the Event log. The next
+    // launch of a Bifrost that has what it needs runs it again.
+    @Test func aStartThisBuildCantRunSpawnsNothing() async throws {
+        let rig = try HubRig(afterCode: HubRig.recordPid, installs: true, inventory: laterInventory)
+        defer { rig.remove() }
+        let later = try prepared(requires: laterRequires, inventory: laterInventory)
+        #expect(try await rig.install(later) == nil)
+        rig.hub.stopAll()
+
+        let older = rig.anotherHub(installs: true, inventory: .current)
+        defer { older.stopAll() }
+        await older.waitForOpen()
+        #expect(older.modules.map(\.id) == ["demo"])
+        older.panelOpened(demoPanel)
+        let notice = older.notice(of: "demo")
+        guard case .needsNewerBifrost(let incompatibility)? = notice else {
+            Issue.record("Not refused for its requires: \(String(describing: notice))")
+            return
+        }
+        #expect(notice?.text == "Incompatible with this version of Bifrost.")
+        #expect(notice?.action == nil)
+        #expect(older.problem(of: "demo") == .needsNewerBifrost(incompatibility))
+        #expect(rig.log.values.last == "demo: 1.2.0 needs slack revision 2 (this Bifrost has 1).")
+        #expect(older.sessions["demo"]?.runtime == nil && !rig.fake.started)
+        older.stopAll()
+
+        let updated = rig.anotherHub(installs: true, inventory: laterInventory)
+        defer { updated.stopAll() }
+        await updated.waitForOpen()
+        updated.panelOpened(demoPanel)
+        #expect(await waitUntil { rig.pids.count == 1 })
+        #expect(updated.notice(of: "demo") == nil)
+    }
+
     // Developer mode going off ends only the dev module's run and closes only its panel. The
     // installed module keeps running and taking events, and stays on the list.
     @Test func developerModeOffLeavesInstalledModulesRunning() async throws {

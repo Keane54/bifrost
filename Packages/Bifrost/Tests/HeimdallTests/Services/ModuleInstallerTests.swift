@@ -20,7 +20,7 @@ let releaseRepoID = 1_296_269
 // A module's two files as bytes. The code names the version, so each version has its own hashes.
 func moduleBytes(
     _ version: String = "1.2.0", id: String = "demo", name: String = "Demo",
-    asks: [ModulePermission] = [], hash: CodeHashField = .matching
+    asks: [ModulePermission] = [], hash: CodeHashField = .matching, requires: String? = nil
 ) -> (manifest: Data, code: Data) {
     let code = Data("globalThis.version = \"\(version)\";\n".utf8)
     let hashField =
@@ -31,10 +31,11 @@ func moduleBytes(
         }
     let permissions = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
         .joined(separator: ",")
+    let requiresField = requires.map { #""requires":\#($0),"# } ?? ""
     let manifest =
         "{" + hashField + #""framework":1,"id":"\#(id)","name":"\#(name)","#
         + #""panels":[{"id":"main","title":"Demo"}],"permissions":[\#(permissions)],"#
-        + #""version":"\#(version)"}"#
+        + requiresField + #""version":"\#(version)"}"#
     return (Data(manifest.utf8), code)
 }
 

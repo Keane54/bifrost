@@ -43,12 +43,13 @@ package struct DevModule: Codable, Sendable, Equatable {
 // Loads a module from a folder on this Mac in Developer mode. ModuleFolder does every read, so a
 // dev module meets the same rules as an installed one.
 package enum DevFolder {
-    // Reads and checks the folder's manifest and module.js, and records the code's hash.
+    // Reads and checks the folder's manifest and module.js, holds the manifest to the inventory,
+    // and records the code's hash.
     @concurrent package static func load(
-        _ folder: URL, limits: ModuleLimits
+        _ folder: URL, limits: ModuleLimits, inventory: HostInventory
     ) async -> Result<DevModule, LoadRefusal> {
         let path = ModuleFolder.path(of: folder)
-        return await ModuleFolder.read(folder, limits: limits).map {
+        return await ModuleFolder.read(folder, limits: limits, inventory: inventory).map {
             DevModule(manifest: $0.manifest, folder: path, sha256: $0.codeSha256)
         }
     }

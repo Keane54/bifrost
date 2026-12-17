@@ -72,11 +72,18 @@ private func folderName(_ version: String, asks: [ModulePermission] = []) -> Str
         manifestSha256: ModuleCode.sha256(of: moduleBytes(version, asks: asks).manifest))
 }
 
-private func preparedFromFolder(_ folder: URL, host: FakeCodeHost) async throws
-    -> PreparedInstall
-{
-    try await ModuleInstaller(host: host, limits: .standard, moduleLimits: .standard)
-        .fromFolder(folder).get()
+private func preparedFromFolder(
+    _ folder: URL, host: FakeCodeHost, inventory: HostInventory = .current
+) async throws -> PreparedInstall {
+    try await ModuleInstaller(
+        host: host, limits: .standard, moduleLimits: .standard, inventory: inventory
+    )
+    .fromFolder(folder).get()
+}
+
+// The Event log's line for the demo module's version that needs Slack 2 on this build.
+private func needsSlack(_ version: String) -> String {
+    "demo: \(version) needs slack revision 2 (this Bifrost has 1)."
 }
 
 // Puts another version's two files in a folder install's folder.
@@ -709,6 +716,86 @@ struct InstalledUpdatesTests {
         #expect(rig.releaseReads == 2)
     }
 
+    // MARK: Updates this build can't run
+
+    // A release's version that requires what this build doesn't have is on offer, as a check
+    // downloads nothing, but its update is refused before anything's asked, with the installed
+    // version's record, folder and grants as they were and the Event log saying what it needs.
+    // The row holds the refusal, so later checks don't offer that version again, and the next
+    // launch of a Bifrost that has what it needs updates to it.
+    @Test func anUpdateThisBuildCantRunKeepsTheInstalledVersion() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
+        let before = try #require(rig.demo)
+        let folders = rig.versionFolders()
+        let bytes = moduleBytes("1.3.0", asks: [.notify], requires: laterRequires)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.3.0"))
+
+        let refusal = await rig.unasked(rig.updating())
+        guard case .updateNeedsNewerBifrost(let incompatibility, "1.2.0")? = refusal else {
+            Issue.record("Not refused for its requires: \(String(describing: refusal))")
+            return
+        }
+        #expect(refusal?.text == "1.3.0 is incompatible. Keeping 1.2.0.")
+        #expect(incompatibility.version.text == "1.3.0")
+        #expect(rig.demo == before && rig.versionFolders() == folders)
+        #expect(rig.core.record("demo").grants.allowed == [.notify])
+        #expect(rig.changes == [.added("demo")])
+        #expect(rig.installed.updates["demo"] == .refused(refusal!))
+        #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
+        #expect(rig.log.values.last == needsSlack("1.3.0"))
+
+        await rig.installed.checkForUpdates()
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .refused(refusal!))
+        #expect(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count == 1)
+        await rig.installed.waitForWrites()
+        #expect(await InstalledModuleStore.open(folder: rig.support).modules == [before])
+
+        let later = rig.relaunched(inventory: laterInventory)
+        await later.installed.waitForOpen()
+        try scriptRelease(later.host, tag: "v1.3.0", files: bytes)
+        await later.installed.checkForUpdates()
+        #expect(later.installed.updates["demo"] == .available(version: "1.3.0"))
+        #expect(await later.answering(later.updating()) == nil)
+        #expect(later.demo?.current.version.text == "1.3.0")
+        #expect(later.demo?.previous == before.current)
+    }
+
+    // A folder install's check reads the folder, so it finds a newer version this build can't
+    // run straight away, puts the refusal on the row and says what it needs once, however many
+    // checks find it. The same version in the folder with a requires added is nothing newer.
+    @Test func aFolderInstallsCheckFindsAVersionThisBuildCantRun() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let folder = try installFolder("demo-module", in: parent, bytes: moduleBytes("1.2.0"))
+        #expect(await rig.install(try await preparedFromFolder(folder, host: rig.host)) == nil)
+        let before = try #require(rig.demo)
+
+        try rewrite(folder, with: moduleBytes("1.2.0", requires: laterRequires))
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .upToDate)
+
+        try rewrite(folder, with: moduleBytes("1.3.0", requires: laterRequires))
+        await rig.installed.checkForUpdates()
+        await rig.installed.checkForUpdates()
+        guard case .refused(let refusal)? = rig.installed.updates["demo"] else {
+            Issue.record("The row doesn't hold the refusal")
+            return
+        }
+        #expect(refusal.text == "1.3.0 is incompatible. Keeping 1.2.0.")
+        #expect(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count == 1)
+        #expect(!rig.log.values.contains { $0.hasPrefix("Couldn't check for updates") })
+        #expect(await rig.unasked(rig.updating()) == refusal)
+        #expect(rig.demo == before)
+        #expect(rig.host.calls.isEmpty)
+    }
+
     // MARK: Updates
 
     // The approval names both versions and carries the release's notes, and on Update the new
@@ -737,7 +824,7 @@ struct InstalledUpdatesTests {
         #expect(await ended(update) == nil)
 
         let files = try ModuleFolder.check(
-            manifest: bytes.manifest, code: bytes.code, limits: .standard
+            manifest: bytes.manifest, code: bytes.code, limits: .standard, inventory: .current
         ).get()
         let module = try #require(rig.demo)
         #expect(module.manifest == files.manifest)
@@ -1058,6 +1145,33 @@ struct InstalledUpdatesTests {
         #expect(rig.versionFolders() == folders)
     }
 
+    // A version a later Bifrost installed, whose requires this build can't meet, stays where it is
+    // once Bifrost goes back to this one: Go back to it is refused before anything's asked, with
+    // the version that runs kept, and the Event log says what the older version needs.
+    @Test func goBackToAVersionThisBuildCantRunIsRefused() async throws {
+        let rig = try InstallRig(inventory: laterInventory)
+        defer { rig.remove() }
+        let first = try prepared("1.2.0", requires: laterRequires, inventory: laterInventory)
+        #expect(await rig.install(first) == nil)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
+        #expect(await rig.answering(rig.updating()) == nil)
+        let updated = try #require(rig.demo)
+        let folders = rig.versionFolders()
+
+        let older = rig.relaunched(inventory: .current)
+        await older.installed.waitForOpen()
+        let refusal = await older.unasked(older.goingBack())
+        guard case .goBackNeedsNewerBifrost(let incompatibility)? = refusal else {
+            Issue.record("Not refused for its requires: \(String(describing: refusal))")
+            return
+        }
+        #expect(refusal?.text == "Previous version incompatible with Bifrost.")
+        #expect(incompatibility.version.text == "1.2.0")
+        #expect(older.demo == updated && older.versionFolders() == folders)
+        #expect(older.changes.isEmpty)
+        #expect(older.log.values == [needsSlack("1.2.0")])
+    }
+
     // R21: going back asks as a Reload does, only for what the older manifest asks for that the
     // user hasn't allowed. Don't allow keeps the newer version, and Allow goes back with it.
     @Test func goBackAsksOnlyForWhatsNotApproved() async throws {
@@ -1173,7 +1287,7 @@ struct InstalledUpdatesTests {
         defer { gate.openAll() }
         rig.installed.folderRead = { folder in
             await gate.pass()
-            return await ModuleFolder.read(folder, limits: .standard)
+            return await ModuleFolder.read(folder, limits: .standard, inventory: nil)
         }
         let back = rig.goingBack()
         #expect(await gate.waitUntilHolding())

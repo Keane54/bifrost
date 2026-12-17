@@ -5,6 +5,23 @@ import Testing
 
 @testable import Heimdall
 
+// This build's inventory with Slack at revision 2, which plays a later Bifrost than this one, and
+// a requires that only that later one meets.
+let laterInventory = HostInventory.current.with("slack", at: 2)
+let laterRequires = #"{"slack":2}"#
+
+extension HostInventory {
+    // The same inventory with the capability at another revision.
+    func with(_ name: String, at revision: Int) -> HostInventory {
+        var capabilities = self.capabilities
+        if let capability = capabilities[name] {
+            capabilities[name] = Capability(
+                title: capability.title, revision: revision, calls: capability.calls)
+        }
+        return HostInventory(capabilities: capabilities, releases: releases)
+    }
+}
+
 // The case table the harness's own requirement check reads too: an inventory in the shape the
 // code line carries, and requirements with the unmet list each one gives.
 private struct RequiresTable {

@@ -74,6 +74,21 @@ struct DevModuleStoreTests {
         #expect(await openStore(support).modules == modules)
     }
 
+    // A dev module whose requires this build can't meet, as one a later Bifrost loaded has once
+    // Bifrost goes back to this version, keeps its entry, so it runs again once Bifrost is updated.
+    @Test func anEntryThisBuildCantRunStillOpens() async throws {
+        let support = try TemporaryFolder()
+        defer { support.remove() }
+        var later = devModule("ideas")
+        later.manifest = ModuleManifest(
+            id: "ideas", name: "Ideas", framework: 1,
+            panels: [ModulePanel(id: "main", title: "Ideas")], requires: ["slack": 2])
+        #expect(HostInventory.current.incompatibility(of: later.manifest) != nil)
+        let store = await openStore(support)
+        await ended(store.replace([later]))
+        #expect(await openStore(support).modules == [later])
+    }
+
     // The store's check runs the manifest's encode through Load's parse, so the encode has to
     // write the manifest's own shape for these to come back.
     @Test func aManifestWithPermissionsSurvivesTheStore() async throws {

@@ -1,6 +1,6 @@
 // What a module panel says across its top when the module isn't running as it should, with the
 // button that would help. The texts are the ones the user approved with the mockups on 2026-11-30
-// and 2026-12-07.
+// and 2026-12-07, and needsNewerBifrost's with the host inventory decisions on 2026-12-17.
 package enum ModuleNotice: Equatable, Sendable {
     // A batch was refused, so the host was killed and Resume starts a fresh one.
     case paused
@@ -22,6 +22,10 @@ package enum ModuleNotice: Equatable, Sendable {
     // A dev module in sample mode whose sample-data.json couldn't be read, so it never ran. Its
     // row says what's wrong with the file, and Reload tries again once it's fixed.
     case sampleDataInvalid
+    // The manifest requires capability revisions this build doesn't have, so no host started. The
+    // module keeps its record and runs again on a Bifrost that has them, and a dev module's own
+    // Reload or folder watch reads a manifest that's changed, so the notice has no button.
+    case needsNewerBifrost(Incompatibility)
 
     package var text: String {
         switch self {
@@ -41,13 +45,14 @@ package enum ModuleNotice: Equatable, Sendable {
         case .folderGone: LoadRefusal.folderGone.text
         case .filesChanged: LoadRefusal.filesChanged.text
         case .sampleDataInvalid: "This module's sample data couldn't be read, so it didn't start."
+        case .needsNewerBifrost(let incompatibility): incompatibility.text
         }
     }
 
     package var action: NoticeAction? {
         switch self {
         case .paused: .resume
-        case .stoppedAgain, .notLoaded, .filesChanged: nil
+        case .stoppedAgain, .notLoaded, .filesChanged, .needsNewerBifrost: nil
         case .crashed, .overMemory, .hung, .codeChanged, .couldntStart, .unsafe, .folderGone,
             .sampleDataInvalid:
             .reload
@@ -75,6 +80,7 @@ package enum ModuleNotice: Equatable, Sendable {
         case .folderGone: .folderGone
         case .filesChanged: .filesChanged
         case .sampleData: .sampleDataInvalid
+        case .needsNewerBifrost(let incompatibility): .needsNewerBifrost(incompatibility)
         default: .couldntStart
         }
     }

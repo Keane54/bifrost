@@ -68,11 +68,20 @@ extension ModuleHub {
 
     // Reads the module's files off the main actor, then runs it, unless something stopped the
     // start meanwhile. A module in sample mode reads its sample-data.json too, afresh for every
-    // run, once its code has read cleanly.
+    // run, once its code has read cleanly. First its manifest's requires is held to the
+    // inventory, as Bifrost may have gone back to a version that can't meet what a module
+    // installed or loaded on a later one needs, and then nothing is read or spawned: the module
+    // keeps its record, its panels say why, and it runs again on a Bifrost that has what it needs.
     func start(_ session: ModuleSession) {
         guard sessions[session.id] === session, session.run == nil,
             let hostPath = config.hostPath, let module = entry(session.id), canStart(module)
         else { return }
+        if let incompatibility = config.inventory.incompatibility(of: module.manifest) {
+            let refusal = logged(.needsNewerBifrost(incompatibility))
+            setProblem(session.id, refusal)
+            session.notice = .of(refusal)
+            return
+        }
         session.ticket += 1
         let ticket = session.ticket
         let (limits, callLimits) = (config.limits, self.callLimits)

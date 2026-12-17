@@ -22,6 +22,18 @@ package struct HostInventory: Sendable, Equatable {
         }
     }
 
+    // A Bifrost release that bundles the module host, with the revision of each capability it
+    // ships, as the release table records it.
+    package struct ReleaseRow: Sendable, Equatable {
+        package let bifrost: String
+        package let capabilities: [String: Int]
+
+        package init(bifrost: String, capabilities: [String: Int]) {
+            self.bifrost = bifrost
+            self.capabilities = capabilities
+        }
+    }
+
     // The shape of wire. A field added later keeps it, and only a change an older SDK would misread
     // moves it on, as an SDK takes a schema it doesn't know for no inventory at all.
     package static let schema = 1
@@ -31,9 +43,14 @@ package struct HostInventory: Sendable, Equatable {
     package static let current = build
 
     package let capabilities: [String: Capability]
+    // Every release that bundles the module host, oldest first, from real release metadata, which
+    // is how a refusal knows a release to name. No release table exists yet, so this build knows
+    // none.
+    package let releases: [ReleaseRow]
 
-    package init(capabilities: [String: Capability]) {
+    package init(capabilities: [String: Capability], releases: [ReleaseRow] = []) {
         self.capabilities = capabilities
+        self.releases = releases
     }
 
     // The value the code line carries: the schema and each capability's revision and calls, with
@@ -71,6 +88,27 @@ package struct HostInventory: Sendable, Equatable {
             return first.name.unicodeScalars.lexicographicallyPrecedes(second.name.unicodeScalars)
         }
         .map(\.unmet)
+    }
+}
+
+extension HostInventory {
+    // Why the manifest can't run on this build, or nil when it can. Every place that accepts or
+    // starts a module asks before any of the module's code runs.
+    package func incompatibility(of manifest: ModuleManifest) -> Incompatibility? {
+        guard let requires = manifest.requires else { return nil }
+        let unmet = unmet(requires)
+        guard !unmet.isEmpty else { return nil }
+        return Incompatibility(
+            id: manifest.id, version: manifest.version, unmet: unmet,
+            minimumRelease: minimumRelease(meeting: requires))
+    }
+
+    // The first release that meets every requirement, or nil when none is known to.
+    package func minimumRelease(meeting requires: [String: Int]) -> String? {
+        let row = releases.first { row in
+            requires.allSatisfy { name, needs in (row.capabilities[name] ?? 0) >= needs }
+        }
+        return row?.bifrost
     }
 }
 

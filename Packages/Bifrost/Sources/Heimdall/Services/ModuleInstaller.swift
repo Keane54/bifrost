@@ -21,16 +21,23 @@ package enum ReleaseStep: Sendable, Equatable {
 // Gets a module's two files from a folder on this Mac or from a GitHub repo's latest release and
 // checks them the way Load does, plus what every install needs: a manifest that gives
 // codeSha256, and for a release a tag that names the manifest's version. Nothing here writes
-// anything or asks the user, so a refusal at any step leaves no trace.
+// anything or asks the user, so a refusal at any step leaves no trace. The files are held to the
+// inventory, this build's own in the app and a smaller one in a test, so a module whose requires
+// this build can't meet is refused before anyone's asked to approve it.
 package struct ModuleInstaller: Sendable {
     private let host: any CodeHost
     private let limits: InstallLimits
     private let moduleLimits: ModuleLimits
+    package let inventory: HostInventory
 
-    package init(host: any CodeHost, limits: InstallLimits, moduleLimits: ModuleLimits) {
+    package init(
+        host: any CodeHost, limits: InstallLimits, moduleLimits: ModuleLimits,
+        inventory: HostInventory = .current
+    ) {
         self.host = host
         self.limits = limits
         self.moduleLimits = moduleLimits
+        self.inventory = inventory
     }
 
     // Reads both files from the folder, neither of which can be a link, and keeps the folder's
@@ -38,7 +45,7 @@ package struct ModuleInstaller: Sendable {
     @concurrent package func fromFolder(_ folder: URL) async
         -> Result<PreparedInstall, InstallRefusal>
     {
-        switch await ModuleFolder.read(folder, limits: moduleLimits) {
+        switch await ModuleFolder.read(folder, limits: moduleLimits, inventory: inventory) {
         case .failure(let refusal):
             return .failure(.load(refusal))
         case .success(let files):
@@ -102,8 +109,10 @@ package struct ModuleInstaller: Sendable {
             let manifest = try await download(
                 release.manifest, in: repo, limit: limits.manifestBytes)
             let code = try await download(release.code, in: repo, limit: limits.codeBytes)
-            let files = try ModuleFolder.check(manifest: manifest, code: code, limits: moduleLimits)
-                .mapError(InstallRefusal.load).get()
+            let files = try ModuleFolder.check(
+                manifest: manifest, code: code, limits: moduleLimits, inventory: inventory
+            )
+            .mapError(InstallRefusal.load).get()
             guard files.manifest.codeSha256 != nil else { throw .needsCodeHash }
             guard files.manifest.version == release.version else {
                 throw .tagNotVersion(tag: release.tag, version: files.manifest.version.text)

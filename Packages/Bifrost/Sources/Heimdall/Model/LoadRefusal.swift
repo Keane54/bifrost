@@ -24,8 +24,13 @@ package enum LoadRefusal: Error, Sendable, Equatable {
     // A dev module in sample mode whose sample-data.json couldn't be read, so it didn't start.
     // Its row shows why.
     case sampleData(SampleRefusal)
+    // The manifest requires capability revisions this build doesn't have, so nothing of the module
+    // runs: an install or a Load is refused before anything's asked or written, and a start
+    // before any host spawns.
+    case needsNewerBifrost(Incompatibility)
 
-    // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07.
+    // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07, and
+    // needsNewerBifrost's with the host inventory decisions on 2026-12-17.
     package var text: String {
         switch self {
         case .noManifest: "That folder has no bifrost-module.json."
@@ -47,6 +52,7 @@ package enum LoadRefusal: Error, Sendable, Equatable {
             "This module's files changed on disk after you installed it, so Bifrost won't run "
                 + "them. Remove it and install it again."
         case .sampleData(let refusal): refusal.text
+        case .needsNewerBifrost(let incompatibility): incompatibility.text
         case .cancelled: ""
         }
     }
