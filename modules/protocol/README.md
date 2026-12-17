@@ -282,11 +282,19 @@ has the seed's revision, any other has moved past it, and the three jobs items k
 
 main had no lock before that, so the commit that brings it in is the one bootstrap: its base has no
 `modules/protocol/wire.lock.json`, and that run takes the checkout's lock as its base and says so,
-in the step summary too. Nothing else falls back to it. A base that has a lock is always the base,
-a missing lock counts only when git shows the base commit has no such file, and a base, tree or
-lock git can't read is an error, so a shallow or failed fetch fails the step rather than turning
-into a bootstrap. A local run with no `origin/main` uses the checkout's lock too, but CI can't, as
-it has to name its base.
+in the step summary too. It only does that when the checkout's lock has the seed's SHA-256 above
+(`seedSha256` in `src/run.ts`, which the test holds to this README), so the seed is the base and a
+narrowing against it is still refused. Nothing else falls back to it: a base without the lock and a
+checkout lock that's moved past the seed is an error, whether the base lost it or the change moved
+the protocol folder. A base that has a lock is always the base, a missing lock counts only when git
+shows the base commit has no such file, and a base, tree or lock git can't read is an error, so a
+shallow or failed fetch fails the step rather than turning into a bootstrap. A local run with no
+`origin/main` uses the checkout's lock too, but CI can't, as it has to name its base.
+
+A change that moves this folder runs the generator with `--base-lock <path>`, the lock's path from
+the repo's root as the base has it, in check.sh's capabilities step for that change, so the specs
+are still checked against the history the base holds. A move that narrows anything is refused like
+any other change, and the flag comes out again once the move is on main.
 
 ### A worked example
 

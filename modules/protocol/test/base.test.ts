@@ -5,7 +5,10 @@
 // node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -58,6 +61,9 @@ function newRepo(): string {
 const lockPath = (protocol: string) => join(protocol, 'wire.lock.json')
 const readCheckoutLock = (protocol: string): Lock =>
   readLock(readFileSync(lockPath(protocol), 'utf8'))
+// The SHA-256 of the checkout's lock, the seed a test's own first lock stands for.
+const seedOf = (protocol: string): string =>
+  createHash('sha256').update(readFileSync(lockPath(protocol), 'utf8')).digest('hex')
 
 // Rewrites the checkout's lock so the specs pass against it as they are, as a hand edit could:
 // the capability's entry goes, so the specs make it again as if it were new.
@@ -227,16 +233,89 @@ test('aMarkerTakenOutOfTheCheckoutsLockIsPutBack', () => {
 })
 
 // Only the commit that brings the lock in should see this, and it plans against the checkout's
-// lock.
+// lock, which has to be the seed, so a narrowing against the seed is still refused.
 test('aBaseWithNoLockFallsBackToTheCheckoutsLock', () => {
   const root = newRepo()
   writeFileSync(join(root, 'README.md'), 'Before the lock.\n')
   const base = commit(root, 'before the lock')
   const { protocol } = addProtocol(root)
+  const seed = seedOf(protocol)
   edit(protocol, 'slack', dropSlackUser)
-  const result = run(protocol, root, true, withBase(base))
+  const result = run(protocol, root, true, { ...withBase(base), seed })
   assert.deepEqual(result.base, { ref: base, commit: base, hadLock: false })
   assert.deepEqual(result.breaches, ['slack: the call slack.user is gone'])
+})
+
+const noSeed = (lockFile: string, base: string) => (error: unknown) =>
+  error instanceof BaseError && error.message === `--base: ${lockFile} isn't at ` +
+    `${base.slice(0, 12)}, and the checkout's lock isn't the reviewed seed, so this isn't the ` +
+    'lock\'s first commit. If the protocol folder moved, name where the base had the lock with ' +
+    '--base-lock.'
+
+// A lock rewritten to match a narrowing can't pass as the first one, or the bootstrap would let
+// anything through, and nor can the fixture's own lock when the seed is the real one.
+test('theFirstLockHasToBeTheReviewedSeed', () => {
+  const root = newRepo()
+  writeFileSync(join(root, 'README.md'), 'Before the lock.\n')
+  const base = commit(root, 'before the lock')
+  const { protocol } = addProtocol(root)
+  const seed = seedOf(protocol)
+  assert.throws(() => run(protocol, root, true, withBase(base)),
+    noSeed('modules/protocol/wire.lock.json', base))
+  edit(protocol, 'slack', dropSlackUser)
+  rewriteLockToMatch(protocol, 'slack')
+  assert.throws(() => run(protocol, root, true, { ...withBase(base), seed }),
+    noSeed('modules/protocol/wire.lock.json', base))
+})
+
+// Moves the protocol folder to tools/protocol, as a change could, and gives its new path.
+function moveProtocol(root: string): string {
+  mkdirSync(join(root, 'tools'))
+  git(root, 'mv', 'modules/protocol', 'tools')
+  return join(root, 'tools', 'protocol')
+}
+
+// A move leaves the base's lock where it was, so the run reads it from there when told to, and
+// without that it's an error rather than a second bootstrap, even with nothing else changed.
+test('aMovedProtocolFolderIsCheckedAgainstTheLockWhereTheBaseHadIt', () => {
+  const root = newRepo()
+  const { protocol, base } = addProtocol(root)
+  const seed = seedOf(protocol)
+  const moved = moveProtocol(root)
+  const from = { ...withBase(base), baseLock: 'modules/protocol/wire.lock.json' }
+  const result = run(moved, root, true, from)
+  assert.deepEqual(result.base,
+    { ref: base, commit: base, hadLock: true, movedFrom: 'modules/protocol/wire.lock.json' })
+  assert.deepEqual([result.breaches, result.stale], [[], []])
+  assert.throws(() => run(moved, root, true, withBase(base)),
+    noSeed('tools/protocol/wire.lock.json', base))
+  // The same move with a narrowing and a lock rewritten to match it is refused against the base's
+  // lock, and without --base-lock it can't fall back to the checkout's.
+  edit(moved, 'slack', dropSlackUser)
+  rewriteLockToMatch(moved, 'slack')
+  assert.deepEqual(run(moved, root, true, from).breaches, ['slack: the call slack.user is gone'])
+  assert.throws(() => run(moved, root, true, { ...withBase(base), seed }),
+    noSeed('tools/protocol/wire.lock.json', base))
+  // --base-lock has to name a lock the base has.
+  assert.throws(() => run(moved, root, true, { ...withBase(base), baseLock: 'nowhere.json' }),
+    (error: unknown) => error instanceof BaseError && error.message === '--base-lock: ' +
+      `nowhere.json isn't at ${base.slice(0, 12)}, so it can't be where the base had the lock`)
+})
+
+// A base from after the lock came in that has lost it, as a bad merge could leave main, is an
+// error once the lock has moved past the seed, as its history can't be read from anywhere.
+test('aLockTheBaseLostLaterIsAnError', () => {
+  const root = newRepo()
+  const { protocol } = addProtocol(root)
+  const seed = seedOf(protocol)
+  edit(protocol, 'notes', addArg('pinned'))
+  run(protocol, root, false, noDocs)
+  const grown = commit(root, 'notes.write takes pinned')
+  rmSync(lockPath(protocol))
+  const lost = commit(root, 'the lock goes missing')
+  git(root, 'checkout', '-q', grown, '--', 'modules/protocol/wire.lock.json')
+  assert.throws(() => run(protocol, root, true, { ...withBase(lost), seed }),
+    noSeed('modules/protocol/wire.lock.json', lost))
 })
 
 test('aBaseGitCantReadIsAnError', () => {

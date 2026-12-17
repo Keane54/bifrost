@@ -10,13 +10,17 @@
 //
 // The base is wire.lock.json at a base commit, which the change can't rewrite, and the checkout's
 // lock is then just another output. Only the commit that brings the lock in has a base without
-// one, and that run, like one with no base at all, takes the checkout's lock as its base.
+// one, and that run, like one with no base at all, takes the checkout's lock as its base, which it
+// only does when that lock is byte for byte the reviewed seed. So a base that's missing the lock
+// for any other reason, such as a change that moves the protocol folder, can't turn into a second
+// bootstrap: a move names where the base had the lock with baseLock instead.
+import { createHash } from 'node:crypto'
 import {
   existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 
-import { readBase } from './base.ts'
+import { BaseError, readBase } from './base.ts'
 import { loadSpecs, SpecError } from './check.ts'
 import { docsPath } from './emit-docs.ts'
 import { lockText, readLock } from './lock.ts'
@@ -31,14 +35,25 @@ export interface RunOptions {
   noDocs?: boolean
   // A git ref in repo whose wire.lock.json the specs are checked against.
   base?: string
+  // Where the base commit has the lock, by path from the repo's root, when it isn't where the
+  // checkout has it, as after a change that moves the protocol folder. It has to be there.
+  baseLock?: string
+  // The SHA-256 the checkout's lock has to have for a base without a lock to count as the lock's
+  // first commit. A test's own fixture has a seed of its own; the real one is seedSha256.
+  seed?: string
 }
+
+// The SHA-256 of wire.lock.json as the commit that brings it in has it, the reviewed seed its
+// README records with each entry's revision.
+export const seedSha256 = '7585c40d8d08f7f343b521ca47189eed4c4c3de6c20cf36c5839d58d6c59aea0'
 
 export interface RunResult {
   // How many specs core.json lists.
   specs: number
   // The base commit the specs were checked against and whether it had a lock, or undefined when
   // there was no base, in which case, as with a base without a lock, the checkout's lock was used.
-  base?: { ref: string; commit: string; hadLock: boolean }
+  // movedFrom is where the base had the lock, when baseLock named it.
+  base?: { ref: string; commit: string; hadLock: boolean; movedFrom?: string }
   // What the plan does to the core and each capability, against the base.
   plan: EntryPlan[]
   // Each way the specs narrow what installed modules rely on. When there's any, nothing was
@@ -54,7 +69,8 @@ export interface RunResult {
 
 // Runs the generator for the protocol folder, whose outputs land under repo. Throws SpecError for
 // a spec that doesn't pass or a base lock that's missing or broken, BaseError for a base git
-// can't read, and OutputError for an output that doesn't fit or a modules.md that isn't there.
+// can't read or one without a lock that the seed can't stand in for, and OutputError for an
+// output that doesn't fit or a modules.md that isn't there.
 export function run(
   protocol: string,
   repo: string,
@@ -66,11 +82,18 @@ export function run(
   const lockFile = relative(repo, lockPath)
   let base: RunResult['base']
   let baseLock: Lock | undefined
+  const moved = options.baseLock !== undefined && options.baseLock !== lockFile
+    ? options.baseLock : undefined
   if (options.base !== undefined) {
-    const found = readBase(repo, options.base, lockFile)
-    base = { ref: found.ref, commit: found.commit, hadLock: found.lock !== undefined }
+    const found = readBase(repo, options.base, moved ?? lockFile)
+    const short = found.commit.slice(0, 12)
+    base = { ref: found.ref, commit: found.commit, hadLock: found.lock !== undefined,
+      ...(moved === undefined ? {} : { movedFrom: moved }) }
     if (found.lock !== undefined) {
-      baseLock = readLock(found.lock, `${lockFile} at ${found.commit.slice(0, 12)}`)
+      baseLock = readLock(found.lock, `${moved ?? lockFile} at ${short}`)
+    } else if (moved !== undefined) {
+      throw new BaseError(`--base-lock: ${moved} isn't at ${short}, so it can't be where the ` +
+        'base had the lock')
     }
   }
   if (baseLock === undefined) {
@@ -79,7 +102,16 @@ export function run(
       throw new SpecError([{ file: 'wire.lock.json', path: '', message: 'isn\'t there, so put ' +
         'back the committed one rather than starting a new lock' }])
     }
-    baseLock = readLock(readFileSync(lockPath, 'utf8'))
+    const text = readFileSync(lockPath, 'utf8')
+    // Only the reviewed seed can stand in for a base's lock, as anything else could be a lock
+    // rewritten to match a narrowing. Planning against the seed still refuses a narrowing.
+    if (base !== undefined &&
+      createHash('sha256').update(text).digest('hex') !== (options.seed ?? seedSha256)) {
+      throw new BaseError(`--base: ${lockFile} isn't at ${base.commit.slice(0, 12)}, and the ` +
+        'checkout\'s lock isn\'t the reviewed seed, so this isn\'t the lock\'s first commit. If ' +
+        'the protocol folder moved, name where the base had the lock with --base-lock.')
+    }
+    baseLock = readLock(text)
   }
   const plan = planLock(baseLock, specs)
   const result: RunResult = {

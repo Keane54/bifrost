@@ -8,11 +8,14 @@
 // The base is wire.lock.json as the --base commit has it, which CI sets to the PR's base or the
 // commit before the push, so a lock rewritten in the same change can't vouch for itself. In CI
 // (CI=true) --base is a must. Without it a local run uses origin/main where this branch left it,
-// and with no origin/main, or a base that really has no lock, it says so and takes the checkout's
-// lock as the base. When GitHub's GITHUB_STEP_SUMMARY is set, anything refused or needing review,
-// and a base without a lock, also go in the step summary under headings of their own.
+// and with no origin/main it says so and takes the checkout's lock as the base. A base that
+// really has no lock only stands for the lock's first commit, so the checkout's lock then has to
+// be the reviewed seed. A change that moves the protocol folder names where the base had the lock
+// with --base-lock, a path from the repo's root. When GitHub's GITHUB_STEP_SUMMARY is set,
+// anything refused or needing review, and a base without a lock, also go in the step summary
+// under headings of their own.
 //
-// Usage: node modules/protocol/generate.ts [--check] [--base <git ref>]
+// Usage: node modules/protocol/generate.ts [--check] [--base <git ref>] [--base-lock <path>]
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -23,15 +26,20 @@ import { OutputError } from './src/outputs.ts'
 import { stepSummary, summaryLines } from './src/plan.ts'
 import { run } from './src/run.ts'
 
-const usage = 'usage: node modules/protocol/generate.ts [--check] [--base <git ref>]'
+const usage = 'usage: node modules/protocol/generate.ts [--check] [--base <git ref>] ' +
+  '[--base-lock <path>]'
 let check: boolean
 let given: string | undefined
+let baseLock: string | undefined
 try {
   const { values } = parseArgs({
-    options: { check: { type: 'boolean' }, base: { type: 'string' } },
+    options: {
+      check: { type: 'boolean' }, base: { type: 'string' }, 'base-lock': { type: 'string' },
+    },
   })
   check = values.check === true
   given = values.base
+  baseLock = values['base-lock']
 } catch (error) {
   console.error(`${(error as Error).message}\n${usage}`)
   process.exit(2)
@@ -40,7 +48,7 @@ try {
 const repo = join(import.meta.dirname, '..', '..')
 try {
   const base = chosenBase(repo, given, process.env.CI === 'true')
-  const result = run(import.meta.dirname, repo, check, { base })
+  const result = run(import.meta.dirname, repo, check, { base, baseLock })
   const short = result.base?.commit.slice(0, 12)
   const named = given === undefined ? `origin/main where this branch left it (${short})`
     : `${given} (${short})`
@@ -50,6 +58,8 @@ try {
   } else if (!result.base.hadLock) {
     console.log(`${named} has no wire.lock.json yet, so this is the lock's first commit and ` +
       'took the checkout\'s lock as the base.')
+  } else if (result.base.movedFrom !== undefined) {
+    console.log(`Checked the specs against ${result.base.movedFrom} at ${named}.`)
   } else {
     console.log(`Checked the specs against wire.lock.json at ${named}.`)
   }

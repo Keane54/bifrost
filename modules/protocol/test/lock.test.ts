@@ -18,7 +18,7 @@ import { loadSpecs, SpecError } from '../src/check.ts'
 import { coreFingerprint, fingerprint, lockText, readLock } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
 import { planLock, stepSummary, summaryLines } from '../src/plan.ts'
-import { run } from '../src/run.ts'
+import { run, seedSha256 } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
 
@@ -842,6 +842,8 @@ test('theHistoryHasToMatchTheSurface', () => {
 test('theRealLockKeepsTheSeed', () => {
   const real = join(import.meta.dirname, '..')
   const readme = readFileSync(join(real, 'README.md'), 'utf8')
+  // The digest a base without a lock checks the checkout's lock against is the one recorded here.
+  assert.ok(readme.includes(`\`${seedSha256}\``), 'README.md records seedSha256')
   const rows = [...readme.matchAll(/^\| ([a-z][a-z-]*) \| (\d+) \| `([0-9a-f]{64})` \|$/gm)]
   assert.deepEqual(rows.map(([, name]) => name),
     ['core', 'storage', 'notify', 'bifrost-data', 'jobs', 'discuss', 'slack', 'links'])
