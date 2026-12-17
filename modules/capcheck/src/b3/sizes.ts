@@ -45,7 +45,7 @@ const runtimeFiles: Record<Candidate, readonly string[]> = {
 // runtime code too, which typeLines leaves out.
 const typeFiles: Record<Candidate, readonly string[]> = {
   supports: ['b3-surface.ts', 'b3-options.ts', 'b3-supports.ts'],
-  'with-options': ['b3-surface.ts', 'b3-options.ts', 'b3-with-options.ts'],
+  'with-options': ['b3-surface.ts', 'b3-with-options.ts'],
   revision: ['b3-surface.ts', 'b3-options.ts', 'b3-revision.ts'],
   separate: ['b3-surface.ts'],
 }

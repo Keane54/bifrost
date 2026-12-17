@@ -3,11 +3,20 @@
 // later. A line that ends in an expect comment has to give exactly those diagnostics, in that
 // order, and every other line none.
 import { bifrost } from '@bifrost-modules/module-framework'
+import { useEffect, useState } from 'react'
 
 declare const channel: string
 declare const cursor: string
 declare const since: number
 declare const flag: boolean
+
+// What a module's own code can say it takes: the baseline's history, and the history
+// withOptions('cursor') or withOptions('since') hands back.
+type Paging = NonNullable<ReturnType<typeof bifrost.slack.history.withOptions<['cursor']>>>
+type Recent = NonNullable<ReturnType<typeof bifrost.slack.history.withOptions<['since']>>>
+declare function useBase(read: typeof bifrost.slack.history): void
+declare function useCursor(read: Paging): void
+declare function useSince(read: Recent): void
 
 export async function typeSafety() {
   // Direct access, with a guaranteed option, an unguarded later one, and a requested one.
@@ -69,9 +78,15 @@ export async function composition() {
   if (both) await both(channel, { cursor, since })
   const reversed = history.withOptions('since', 'cursor')
   if (reversed) await reversed(channel, { cursor, since })
-  // A request from a function that already has one adds to it.
+  // A request from a function that already has one adds to it, whether it's chained or inside
+  // the first guard.
   const nested = page?.withOptions('since')
   if (nested) await nested(channel, { cursor, since })
+  if (page) {
+    const inner = page.withOptions('since')
+    if (inner) await inner(channel, { cursor, since })
+    await page(channel, { cursor, since }) // expect: BF-CAP-001 since
+  }
   // Where the request gives undefined, history keeps the baseline's signature.
   if (!page) {
     await history(channel, { cursor }) // expect: BF-CAP-001 cursor
@@ -102,11 +117,70 @@ export async function dynamicNames() {
 }
 
 export async function inference() {
-  // The function withOptions hands back carries into a callback as any const does.
+  // The function withOptions hands back carries into a callback as any const does, and a guard
+  // can sit inside the callback just as well.
   const page = bifrost.slack.history.withOptions('cursor')
   if (page) setTimeout(() => page(channel, { cursor }))
-  // It doesn't fit a variable of the baseline's type, as cursor there takes nothing.
+  setTimeout(() => {
+    const later = bifrost.slack.history.withOptions('cursor')
+    if (later) void later(channel, { cursor })
+  })
+  // It fits a variable of the baseline's type, as cursor there takes nothing, which a function
+  // that takes cursor accepts too. The variable keeps the baseline's type, so cursor through it is
+  // still refused.
   let read = bifrost.slack.history
-  if (page) read = page // expect: BF-CAP-001 cursor
+  if (page) read = page
   await read(channel)
+  await read(channel, { cursor }) // expect: BF-CAP-001 cursor
+}
+
+export function assignment() {
+  const { history } = bifrost.slack
+  const page = history.withOptions('cursor')
+  // The baseline's history never fits where cursor is promised.
+  useCursor(history) // expect: TS2345
+  if (page) {
+    // The richer function fits wherever the baseline's is asked for, and where cursor is.
+    useBase(page)
+    useCursor(page)
+    // Proving cursor says nothing about since, so one can't stand in for the other.
+    useSince(page) // expect: TS2345
+  }
+  const both = history.withOptions('cursor', 'since')
+  if (both) {
+    useBase(both)
+    useCursor(both)
+    useSince(both)
+  }
+}
+
+export async function wrappers() {
+  const { history } = bifrost.slack
+  const page = history.withOptions('cursor')
+  // An author's wrapper that takes the baseline's history takes the richer function too.
+  const logged = (read: typeof bifrost.slack.history) => (inChannel: string) => read(inChannel)
+  await logged(history)(channel)
+  if (page) await logged(page)(channel)
+  // A generic wrapper keeps what it's given: cursor through the richer function, and not through
+  // the baseline's.
+  const again = <A extends unknown[], R>(call: (...args: A) => R) => (...args: A) => call(...args)
+  if (page) await again(page)(channel, { cursor })
+  await again(history)(channel, { cursor }) // expect: BF-CAP-001 cursor
+}
+
+// A hook that asks withOptions on every render, calls every hook unconditionally, and hands
+// whichever history it got to a hook of the author's that takes the baseline's.
+function useCount(read: typeof bifrost.slack.history, inChannel: string) {
+  const [count, setCount] = useState(0)
+  useEffect(() => {
+    void read(inChannel).then(found => setCount(found.messages.length))
+  }, [read, inChannel])
+  return count
+}
+
+export function usePaged(inChannel: string) {
+  const page = bifrost.slack.history.withOptions('cursor')
+  const count = useCount(page ?? bifrost.slack.history, inChannel)
+  const older = page ? (from: string) => page(inChannel, { cursor: from }) : undefined
+  return { count, older }
 }

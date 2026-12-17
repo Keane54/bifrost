@@ -121,6 +121,14 @@ const typeName = (call: CallModel) => `${pascal(call.group ?? '')}${pascal(call.
 const atName = (group: string, revision: number) => `${pascal(group)}At${revision}`
 const gated = (model: Model) => model.candidate !== 'separate'
 
+// Each call with later options, by the interface b3-surface.ts lists them in, such as
+// SlackHistoryLater, which is how the withOptions candidate's classifier finds the call an option
+// error is about.
+export function laterInterfaces(model: Model): ReadonlyMap<string, CallModel> {
+  const calls = gated(model) ? model.calls.filter(call => call.later.length > 0) : []
+  return new Map(calls.map(call => [`${typeName(call)}Later`, call]))
+}
+
 // The capabilities with calls, in the catalogue's order.
 function withCalls(model: Model): string[] {
   return [...new Set(model.calls.map(call => call.capability))]
@@ -264,12 +272,13 @@ export function surfaceText(model: Model): string {
     "import type { ModuleClient } from './module-client.ts'",
   ]
   const withLater = gated(model) ? model.calls.filter(call => call.later.length > 0) : []
-  if (withLater.length > 0) lines.push("import type { Gated } from './b3-options.ts'")
+  if (candidate === 'with-options') {
+    lines.push("import type { Gated, Requested } from './b3-with-options.ts'")
+  } else if (withLater.length > 0) {
+    lines.push("import type { Gated } from './b3-options.ts'")
+  }
   if (candidate === 'supports') {
     lines.push("import type { Operation, ProvenOf } from './b3-supports.ts'")
-  }
-  if (candidate === 'with-options') {
-    lines.push("import type { Requested } from './b3-with-options.ts'")
   }
   lines.push('')
   for (const name of withCalls(model)) {
@@ -287,6 +296,11 @@ export function surfaceText(model: Model): string {
     const positional = call.args.filter(arg => !arg.options)
     const options = call.args.filter(arg => arg.options)
     const group = options.every(arg => arg.optional) ? 'options?' : 'request'
+    // withOptions' gate is never, which needs no call name, and the others' is Unavailable.
+    const gate =
+      candidate === 'with-options'
+        ? `Gated<${name}Options, ${name}Later, P>`
+        : `Gated<'${call.wire}', ${name}Options, ${name}Later, P>`
     lines.push(
       '',
       `// ${call.wire}'s options that came after it, with the ${call.capability} revision of each.`,
@@ -300,7 +314,7 @@ export function surfaceText(model: Model): string {
       `export type ${name}Call<P extends keyof ${name}Later> = (`,
       ...positional.map((arg, place) =>
         `  ${arg.name}${arg.optional ? '?' : ''}: Parameters<${own}>[${place}],`),
-      `  ${group}: Gated<'${call.wire}', ${name}Options, ${name}Later, P>,`,
+      `  ${group}: ${gate},`,
       `) => ReturnType<${own}>`,
       '',
     )
@@ -311,8 +325,10 @@ export function surfaceText(model: Model): string {
         `  extends ${name}Call<P>, Operation<'${call.wire}', P> {}`,
       )
     } else if (candidate === 'with-options') {
+      // An intersection, not an interface that extends the call, so the function withOptions
+      // hands back fits wherever the baseline's is asked for (b3-with-options.ts says why).
       lines.push(
-        `export interface ${generic} extends ${name}Call<P> {`,
+        `export type ${generic} = ${name}Call<P> & {`,
         '  // This call typed to take the options named, when the host takes all of them, or',
         '  // undefined when it doesn\'t.',
         `  withOptions<const A extends readonly (keyof ${name}Later)[]>(`,

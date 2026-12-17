@@ -40,7 +40,7 @@ const clientSources = ['index.ts', 'globals.ts', 'text.ts', 'blocks', 'renderer'
 // The hand-written prototype files each candidate's SDK takes from b3/sdk.
 const ownFiles: Record<Candidate, readonly string[]> = {
   supports: ['b3-support.ts', 'b3-options.ts', 'b3-supports.ts'],
-  'with-options': ['b3-support.ts', 'b3-options.ts', 'b3-with-options.ts'],
+  'with-options': ['b3-support.ts', 'b3-with-options.ts'],
   revision: ['b3-support.ts', 'b3-options.ts', 'b3-revision.ts'],
   separate: ['b3-support.ts'],
 }

@@ -24,6 +24,10 @@ before(() => {
 
 after(() => removeWorkspace(root))
 
+const unavailableError =
+  'error TS2322: Type \'string\' is not assignable to type ' +
+  '\'Unavailable<"slack.history", "cursor", 2>\'.'
+
 const caseText = (candidate: Candidate) =>
   readFileSync(join(fixtureRoot, 'cases', `${candidate}.ts`), 'utf8')
 
@@ -56,18 +60,45 @@ for (const candidate of candidates) {
       encoding: 'utf8',
     })
     assert.equal(done.status, 2)
-    const expected =
-      candidate === 'separate'
-        ? "error TS2722: Cannot invoke an object which is possibly 'undefined'."
-        : 'error TS2322: Type \'string\' is not assignable to type ' +
-          '\'Unavailable<"slack.history", "cursor", 2>\'.'
+    // withOptions' gate is never, which TypeScript shows as undefined while
+    // exactOptionalPropertyTypes is off, and supports' and atRevision's is Unavailable.
+    const expected = {
+      separate: "error TS2722: Cannot invoke an object which is possibly 'undefined'.",
+      'with-options': "error TS2322: Type 'string' is not assignable to type 'undefined'.",
+      supports: unavailableError,
+      revision: unavailableError,
+    }[candidate]
     assert.ok(done.stdout.includes(expected), done.stdout)
   })
 }
 
-// The gate B3 started from, `cursor?: never`, refuses the same inline and variable cases, but
-// TypeScript's error only says 'undefined', and a function that takes cursor still fits a
-// variable of the baseline's type. Unavailable names what it stands for and gives that fit up.
+// withOptions' gate is never with exactOptionalPropertyTypes on as well, where TypeScript reads
+// an optional never as never rather than undefined: the same lines give the same diagnostics, and
+// the function withOptions hands back still fits where the baseline's is asked for.
+test('with-options: each case gives the same with exactOptionalPropertyTypes on', async () => {
+  const text = caseText('with-options')
+  const folder = moduleProject(root, 'with-options', 'cases-exact', {
+    files: { 'src/module.tsx': 'export {}\n', 'src/cases.ts': text },
+  })
+  const tsconfig = JSON.parse(readFileSync(join(folder, 'tsconfig.json'), 'utf8'))
+  tsconfig.compilerOptions.exactOptionalPropertyTypes = true
+  writeFileSync(join(folder, 'tsconfig.json'), JSON.stringify(tsconfig))
+  const { diagnostics } = await new OptionCompiler('with-options').check({ root: folder })
+  assert.deepEqual(foundIn(diagnostics, 'src/cases.ts'), expectations(text))
+  assert.deepEqual(diagnostics.filter(each => each.file !== 'src/cases.ts'), [])
+  // The setting took: plain tsc now reads the gate as never.
+  const done = spawnSync(tsc, ['-p', 'tsconfig.json', '--pretty', 'false'], {
+    cwd: folder,
+    encoding: 'utf8',
+  })
+  assert.ok(done.stdout.includes("Type 'string' is not assignable to type 'never'."), done.stdout)
+})
+
+// The gate B3 started from, `cursor?: never`, refuses the same inline and variable cases as
+// Unavailable, but TypeScript's error only says 'undefined', and a function that takes cursor
+// still fits a variable of the baseline's type. Unavailable names what it stands for and gives
+// that fit up, which is why withOptions, the chosen candidate, went back to never, with its
+// option errors found through the checker instead (classify.ts).
 test('neverRefusesTheSameButSaysLessThanUnavailable', () => {
   const folder = join(root, 'never-gate')
   mkdirSync(join(folder, 'src'), { recursive: true })

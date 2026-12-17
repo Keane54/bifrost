@@ -4,6 +4,19 @@
 // when the host takes every one of them, and undefined otherwise.
 import { hasArg } from './b3-support.ts'
 
+// A call's options O, with each later option in L that isn't one of P typed never, so nothing can
+// be passed for it, inline or through a variable, while leaving it out is always fine. never is
+// what lets the function withOptions hands back fit wherever the baseline's is asked for: an
+// options type that takes nothing for cursor goes into one that takes a string for it, so a
+// function that takes cursor can stand in for one that doesn't. A named type in its place, such
+// as Unavailable, would refuse that. The call's type also has to be an intersection of the call
+// and its withOptions, as TypeScript compares two instances of one interface, or of one plain
+// alias, by P itself, which refuses 'cursor' where never is asked for, and an intersection it
+// compares by what's in it.
+export type Gated<O, L, P extends keyof L> = {
+  readonly [K in keyof O]?: K extends keyof L ? (K extends P ? O[K] : never) : O[K]
+}
+
 // The options every branch of A certainly asks for, each as one literal, so a name typed
 // 'cursor' | 'since', a union of tuples or a plain string[] never unlocks more than all of them
 // ask for.

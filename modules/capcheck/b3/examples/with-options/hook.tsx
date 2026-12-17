@@ -1,5 +1,7 @@
 // Example 5, operation-local candidate: a hook that offers older messages only where the host
 // pages. more is undefined on a host without cursor, so the panel just doesn't show the button.
+// It asks withOptions on every render and calls every hook every time, so nothing about the host
+// decides which hooks run.
 import { bifrost } from '@bifrost-modules/module-framework'
 import type { BifrostCallError, SlackMessage } from '@bifrost-modules/module-framework'
 import { useEffect, useState } from 'react'
