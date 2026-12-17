@@ -9,3 +9,7 @@ AppKit way, never as a copy of the TypeScript code.
   characters or less.
 - In-app text is friendly, plain English.
 - Run tests through `scripts/run-sandboxed.sh`; the full gate is `scripts/check.sh`.
+- In `modules/`, `pnpm test` is the only full check of the TypeScript workspace. The commands in
+  the README's "Build and test" for one test, one file, one package, a change or JSON results only
+  cover what Vitest runs, and `test:changed`, `test:types` and `test:coverage` say what they leave
+  out, so never take one of them passing for the whole workspace passing.
