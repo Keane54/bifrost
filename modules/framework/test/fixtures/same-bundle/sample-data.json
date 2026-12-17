@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "storage": {
+    "read-messages": [
+      {
+        "edited": false,
+        "replies": 0,
+        "text": "Release notes are in the doc.",
+        "threadTs": null,
+        "ts": "1765102900.000100",
+        "user": "U0123ABCD"
+      },
+      {
+        "edited": false,
+        "replies": 0,
+        "text": "Morning, everyone.",
+        "threadTs": null,
+        "ts": "1765102800.000100",
+        "user": "U0456EFGH"
+      }
+    ]
+  },
+  "calls": {
+    "slack.channels": [
+      {
+        "id": "C0123ABCD",
+        "name": "team-chat"
+      }
+    ],
+    "slack.history": {
+      "C0123ABCD": [
+        {
+          "edited": false,
+          "replies": 2,
+          "text": "The release build is green, so I'll tag it after lunch.",
+          "threadTs": "1765103100.000100",
+          "ts": "1765103100.000100",
+          "user": "U0456EFGH"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Lunch is at one today.",
+          "threadTs": null,
+          "ts": "1765103000.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Release notes are in the doc.",
+          "threadTs": null,
+          "ts": "1765102900.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Morning, everyone.",
+          "threadTs": null,
+          "ts": "1765102800.000100",
+          "user": "U0456EFGH"
+        }
+      ]
+    }
+  }
+}

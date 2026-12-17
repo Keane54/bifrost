@@ -164,8 +164,8 @@ jobs:
 
       # The steps of check.sh: the self-tests of the checkers, the rules, the test of the Live
       # details mod, the module workspace's install and tests, the package tests in the test
-      # sandbox, the module host of Bifrost Dev, the old modules in the real host, the Debug and
-      # the Release builds, the release self-test and the smoke test.
+      # sandbox, the module host of Bifrost Dev, the old modules and the other real-host suites in
+      # the real host, the Debug and the Release builds, the release self-test and the smoke test.
       # The Release build has no BIFROST_CUTOVER, so the smoke script refuses to start it.
       # --keep-going runs each step and lists each failure, so one run shows all of them.
       # GitHub sets CI=true, so the Xcode builds skip the trust prompt of the package build
