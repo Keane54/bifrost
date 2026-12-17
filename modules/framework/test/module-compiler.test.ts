@@ -947,7 +947,9 @@ function typescriptFolders(): string[] {
 
 // A module that runs tsc with incremental on keeps a .tsbuildinfo, which records the project as the
 // SDK's own client types it, with every call there. The check neither reads nor writes it: the
-// unguarded call is still BF-CAP-001, the preview matches a fresh check, and nothing changes.
+// compiler's reads, which all go through its readFile callback, take in the module's files but
+// never the build info, the unguarded call is still BF-CAP-001, the preview matches a fresh check,
+// and nothing changes.
 test('aBuildInfoOnDiskIsNeitherReadNorWritten', async t => {
   const root = project(t, { compilerOptions: { incremental: true } })
   const tsc = join(import.meta.dirname, '..', 'node_modules', '.bin', 'tsc')
@@ -960,6 +962,36 @@ test('aBuildInfoOnDiskIsNeitherReadNorWritten', async t => {
   assert.doesNotMatch(built.stdout, /TS2722/)
   assert.ok(existsSync(join(root, 'tsconfig.tsbuildinfo')))
   const before = tree(join(root, '..'))
+
+  const read: string[] = []
+  const fs: FileSystemCallbacks = {
+    directoryExists: serverFS.useOS,
+    fileExists: serverFS.useOS,
+    getAccessibleEntries: serverFS.useOS,
+    realpath: serverFS.useOS,
+    stat: serverFS.useOS,
+    writeFile: serverFS.error,
+    removeFile: serverFS.error,
+    readFile: name => {
+      read.push(name)
+      return serverFS.useOS
+    },
+  }
+  const declarations = (slack: number) =>
+    clientDeclarations(catalogue, sdk, minimumsFor({ slack }, catalogue)).text
+  // The session's constructor is private, so this goes round it to hand the compiler these reads.
+  const session: CompilerSession = Reflect.construct(CompilerSession, [new API({ cwd: root, fs })])
+  try {
+    session.load({ root, tsconfig: join(root, 'tsconfig.json'), entry: join(root, 'src', 'module.tsx') },
+      sdk)
+    session.baseline(declarations(2))
+    session.derive(declarations(3))
+  } finally {
+    session.close()
+  }
+  assert.ok(read.includes(join(root, 'src', 'module.tsx')), read.join('\n'))
+  assert.deepEqual(read.filter(name => name.endsWith('.tsbuildinfo')), [])
+
   const service = compiler(t)
   assert.deepEqual((await service.check({ root })).diagnostics, [search(2), unrelated])
   const preview = await service.simulate({ root }, { requires: { slack: 3 } })

@@ -15,11 +15,11 @@
 // fails fast can't pass for a fast one. The first round is shown on its own, as the caches are
 // whatever the machine had, and the medians come from the rounds after it.
 //
-// Caveats, which the output repeats: memory is sampled with ps, which takes a few milliseconds a
-// time, so the sampler's real interval is longer than its 10 ms timer (the output gives it) and a
-// short peak, such as most of a tsc run, can be missed. A warm check still starts a compiler
-// process of its own, as every check does. Both projects are tiny, so the ratios say little about
-// a real module.
+// Caveats, which the output repeats: memory is sampled with ps, and a sample came every 89 to
+// 120 ms when the B2R figures were taken, so the sampler's real interval is far longer than its
+// 10 ms timer (the output gives it) and a short peak, such as most of a tsc run, can be missed. A
+// warm check still starts a compiler process of its own, as every check does. Both projects are
+// tiny, so the ratios say little about a real module.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -246,6 +246,7 @@ try {
   }
   console.log(`${runs} rounds, each project in turn, the order swapped every round; ` +
     'every run exited as expected.')
+  console.log('Both projects are tiny, so the ratios say little about a real module.')
   console.log(`bare node, after the first round: ${spread(bare)}`)
   for (const { label } of projects) {
     const { check, tsc: plain } = cold[label] ?? { check: [], tsc: [] }
