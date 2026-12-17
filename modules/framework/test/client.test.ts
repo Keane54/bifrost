@@ -24,11 +24,12 @@ import {
   useSlackUser,
   useStorage,
 } from '../src/client/index.ts'
-import type { Json, SlackPage } from '../src/client/index.ts'
+import type { SlackPage } from '../src/client/index.ts'
 import { hostFrom, readSupport } from '../src/client/support.ts'
 import { createRoot } from '../src/renderer/renderer.ts'
 import { hostInventory } from '../src/testing/generated/index.ts'
 import { runModule } from '../src/testing/index.ts'
+import type { RunOptions } from '../src/testing/index.ts'
 import { bundle } from './bundle.ts'
 import { baseline as fixtureBaseline } from './fixtures/generated/baseline.ts'
 import { notesCalls } from './fixtures/generated/notes.ts'
@@ -1375,18 +1376,16 @@ test('theRealClientReadsTheInventoryWhenItStarts', async () => {
       slack: revision('slack'), storage: revision('storage'), calls: Object.keys(bifrost.slack),
     }))
   `)
-  const current = JSON.parse(JSON.stringify(hostInventory))
   const storageOnly = { storage: { revision: 3, calls: { 'storage.get': ['key'] } } }
-  const cases: [unknown, { slack: number | null; storage: number | null }][] = [
-    [undefined, { slack: 1, storage: 1 }],
-    [current, { slack: 1, storage: 1 }],
+  const cases: [RunOptions['inventory'], { slack: number | null; storage: number | null }][] = [
+    ['none', { slack: 1, storage: 1 }],
+    [hostInventory, { slack: 1, storage: 1 }],
     [{ schema: 1, capabilities: storageOnly }, { slack: null, storage: 3 }],
     [{ schema: 2, capabilities: storageOnly }, { slack: 1, storage: 1 }],
   ]
   const slackCalls = ['channels', 'history', 'thread', 'user']
   for (const [inventory, revisions] of cases) {
-    const options = inventory === undefined ? {} : { inventory: inventory as Json }
-    const run = runModule(code, { manifest: { panels: [{ id: 'main' }] }, ...options })
+    const run = runModule(code, { manifest: { panels: [{ id: 'main' }] }, inventory })
     await run.settle()
     assert.deepEqual(run.logs.map(line => JSON.parse(line) as unknown),
       [{ ...revisions, calls: slackCalls }], JSON.stringify(inventory))

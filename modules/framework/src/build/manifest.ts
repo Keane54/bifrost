@@ -515,9 +515,10 @@ function requiresPath(name: string): string {
   return ('requires.' + printableKey(name, limit)).slice(0, limit)
 }
 
-// An id that didn't pass, made safe to show: only a-z, 0-9, "-", "." and "_" are kept, anything
-// else becomes "?", and it stops at idShown characters (printableID).
-function printableID(id: string): string {
+// An id that didn't pass, or a capability a requires names, made safe to show: only a-z, 0-9, "-",
+// "." and "_" are kept, anything else becomes "?", and it stops at idShown characters
+// (printableID).
+export function printableID(id: string): string {
   const shown = Array.from(id).slice(0, manifestRules.idShown)
   return shown.map(character => (/^[a-z0-9._-]$/.test(character) ? character : '?')).join('')
 }

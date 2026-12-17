@@ -4,20 +4,34 @@
 // capability specs or is read from the Swift here, rather than typed in twice. Node runs this file
 // as it is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import { limits } from '../src/client/calls.ts'
+import { baseline } from '../src/client/generated/baseline.ts'
+import { catalogue } from '../src/client/generated/catalogue.ts'
+import type { Catalogue, CatalogueInventory } from '../src/client/generated/catalogue.ts'
 import { discussCards, maxMarksPerCharacter } from '../src/testing/call-args.ts'
 import { parseDiscussCall } from '../src/testing/generated/discuss.ts'
+import { hostInventory, permissionIds } from '../src/testing/generated/index.ts'
 import { linkUnits, webLink } from '../src/testing/check-batch.ts'
 import { sessionBytes, sessionRows } from '../src/testing/fit.ts'
 import { hostLimits, prelude } from '../src/testing/host.ts'
-import { BatchChecker, replay, runModule, sampleAnswers } from '../src/testing/index.ts'
-import type { Json, ModuleRun, Op } from '../src/testing/index.ts'
+import {
+  BatchChecker,
+  inventoryAt,
+  replay,
+  runModule,
+  sampleAnswers,
+} from '../src/testing/index.ts'
+import type { Answer, Json, ModuleRun, Op, RunOptions } from '../src/testing/index.ts'
+import { inventoryFrom, playedHost, unmetOf } from '../src/testing/inventory.ts'
 import { answerBytes, discussWait, permissionFor, refusalTexts } from '../src/testing/sample.ts'
 import { bundle } from './bundle.ts'
+import { baseline as fixtureBaseline } from './fixtures/generated/baseline.ts'
 import { findLet, matchesBetween, readSwift, swiftFile } from './swift-source.ts'
 
 const repo = join(import.meta.dirname, '..', '..', '..')
@@ -1059,7 +1073,9 @@ test('theHostsCallCapsHold', async () => {
 
 // The host puts the inventory on __bifrostEnvironment before the module's first line runs, frozen
 // all the way down so nothing in the module can change what the SDK reads, and a Bifrost from
-// before the inventory gives a module the locale and time zone with no inventory key at all.
+// before the inventory gives a module the locale and time zone with no inventory key at all. A run
+// plays the framework's own Bifrost unless it's told otherwise, and the generated hostInventory
+// goes in as it is.
 test('aModulesFirstLineSeesTheInventory', async () => {
   const code = `
     'use strict'
@@ -1092,10 +1108,19 @@ test('aModulesFirstLineSeesTheInventory', async () => {
   const older = runModule(
     `console.log(JSON.stringify(Object.keys(__bifrostEnvironment)),
       Object.isFrozen(__bifrostEnvironment))`,
-    { manifest },
+    { manifest, inventory: 'none' },
   )
   await older.settle()
   assert.deepEqual(older.logs, ['["locale","timeZone"] true'])
+
+  // RunOptions takes the generated value, which is readonly all the way down, with no copy.
+  const sent = 'console.log(JSON.stringify(__bifrostEnvironment.inventory))'
+  const current: RunOptions[] = [{ manifest }, { manifest, inventory: hostInventory }]
+  for (const options of current) {
+    const run = runModule(sent, options)
+    await run.settle()
+    assert.deepEqual(run.logs.map(line => JSON.parse(line) as unknown), [hostInventory])
+  }
 })
 
 // The harness runs the prelude Bifrost's host runs, so the globals, the timers and the host's own
@@ -1134,4 +1159,445 @@ test('aMarkedCharacterAndAPageKeepBifrostsCaps', () => {
   )
   const lineBytes = findLet(hostSwift, 'lineBytes')
   assert.equal(answerBytes, Number(lineBytes) - Number(left?.[1]?.replaceAll('_', '')))
+})
+
+// The Bifrost a run plays. inventoryAt makes the inventory a Bifrost with those revisions of the
+// catalogue's capabilities hands a module. The real surface has no call that came after its
+// capability's first revision yet, so the protocol fixture's catalogue stands in for one: its
+// notes.list came at notes 2, and its client is made against a baseline with notes at 1.
+const fixtureCatalogue = JSON.parse(
+  readFileSync(join(repo, 'modules/protocol/test/golden/client-catalogue.json.golden'), 'utf8'),
+) as Catalogue
+
+// Each capability of a catalogue at its current revision.
+function revisionsOf(source: Pick<Catalogue, 'capabilities'>): Record<string, number> {
+  const each = Object.entries(source.capabilities)
+  return Object.fromEntries(each.map(([name, capability]) => [name, capability.revision]))
+}
+
+// The revisions with one capability at another, where 0 leaves it out.
+function moved(revisions: Record<string, number>, capability: string, at: number) {
+  const changed = { ...revisions, [capability]: at }
+  if (at === 0) delete changed[capability]
+  return changed
+}
+
+// Asks for every permission, so not-allowed never gets in the way of what a test looks at.
+const everyPermission = permissionIds.map(id => ({ id, reason: 'Needs it.' }))
+
+// What a run's module lists as it starts, and then each call's outcome, so the tests can see which
+// calls were there: absent, answered or the code it was refused with. made maps each operation's
+// path to a way to call it, and the module walks the path on its bifrost.
+const outcomes = `
+  console.log(JSON.stringify(Object.keys(made)))
+  for (const [path, make] of Object.entries(made)) {
+    const found = path.split('.').slice(1).reduce((on, key) => on?.[key], bifrost)
+    if (typeof found !== 'function') console.log(path, 'absent')
+    else make(found).then(() => console.log(path, 'answered'), e => console.log(path, e.code))
+  }
+`
+
+// Every operation on the real bifrost, the hand-written ones such as bifrost.job included, each
+// called with args every revision of it takes.
+const realOperations = `
+  import { bifrost } from '../src/index.ts'
+  const channel = 'C0123ABCD'
+  const made = {
+    'bifrost.storage.get': call => call('note'),
+    'bifrost.storage.set': call => call('note', 'kept'),
+    'bifrost.notify': call => call('Done'),
+    'bifrost.sessions': call => call(),
+    'bifrost.usage': call => call(),
+    'bifrost.serviceStatus': call => call(),
+    'bifrost.job': call => call({ prompt: 'Sum it up' }),
+    'bifrost.discuss': call => call('Which one?'),
+    'bifrost.slack.channels': call => call(),
+    'bifrost.slack.history': call => call(channel),
+    'bifrost.slack.thread': call => call(channel, '1765101600.000100'),
+    'bifrost.slack.user': call => call('U0123ABCD'),
+  }
+  ${outcomes}
+`
+
+// The fixture's notes, made the way calls.ts makes the real calls, against the fixture's baseline.
+const fixtureNotes = `
+  import { call } from '../src/client/calls.ts'
+  import { readSupport } from '../src/client/support.ts'
+  import { baseline } from './fixtures/generated/baseline.ts'
+  import { notesCalls } from './fixtures/generated/notes.ts'
+  const notes = notesCalls(call, readSupport(globalThis.__bifrostEnvironment, baseline))
+`
+
+const fixtureOperations = `
+  ${fixtureNotes}
+  const bifrost = { notes }
+  const made = {
+    'bifrost.notes.list': call => call(),
+    'bifrost.notes.write': call => call('A title'),
+    'bifrost.notes.tidy': call => call({ prompt: 'Tidy them' }),
+  }
+  ${outcomes}
+`
+
+// inventoryAt gives what a Bifrost with those revisions hands a module: each capability named, with
+// the calls and arg keys it had by then, and nothing of the rest. At every current revision it's
+// the generated inventory, and at the framework baseline it's the baseline the SDK assumes.
+test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
+  assert.deepEqual(inventoryAt(revisionsOf(catalogue)), hostInventory)
+  assert.deepEqual(inventoryAt(catalogue.baselines[1]), { schema: 1, capabilities: baseline })
+  assert.deepEqual(inventoryAt({ storage: 1, links: 1 }), {
+    schema: 1,
+    capabilities: {
+      storage: { revision: 1, calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] } },
+      links: { revision: 1, calls: {} },
+    },
+  })
+  // A capability left out, or left undefined, is one that Bifrost doesn't have, and llm.job came at
+  // jobs 1, so a Bifrost on jobs 1 has it.
+  assert.deepEqual(inventoryAt({ jobs: 1, slack: undefined }).capabilities, {
+    jobs: { revision: 1, calls: { 'llm.job': ['input', 'json', 'prompt'] } },
+  })
+
+  // A release row's revisions go straight in, and the fixture's first release, on notes 1, has
+  // neither notes.list nor its limit.
+  const [first, second] = fixtureCatalogue.releases
+  assert.ok(first !== undefined && second !== undefined)
+  const notesAt = (row: typeof first) => inventoryFrom(fixtureCatalogue, row.capabilities)
+  assert.deepEqual(Object.keys(notesAt(first).capabilities.notes?.calls ?? {}).sort(), [
+    'notes.tidy',
+    'notes.write',
+  ])
+  assert.deepEqual(notesAt(second), fixtureCatalogue.inventory)
+
+  // The catalogue can't say what a capability it doesn't know, or a later revision, would have.
+  // @ts-expect-error github isn't a capability this framework knows
+  assert.throws(() => inventoryAt({ github: 1 }), /no capability called "github"/)
+  for (const revision of [0, -1, 1.5, Number.NaN]) {
+    assert.throws(() => inventoryAt({ slack: revision }), /slack needs a revision that's a whole/)
+  }
+  assert.throws(() => inventoryAt({ slack: 2 }), /only knows slack up to revision 1, not 2/)
+})
+
+// The Bifrost a run plays answers only what its inventory lists. Its router reads the name first,
+// so a call it hasn't got is unknown-call before its permission is looked at, and an arg key it
+// doesn't list for the call is bad-input. A listed call the framework doesn't know goes to the
+// answer as it is. With 'none', or an inventory that isn't schema 1, the framework's own calls are
+// what it answers.
+test('aRunAnswersOnlyWhatItsBifrostHas', async () => {
+  const code = `
+    for (const [name, args] of [
+      ['storage.get', { key: 'note' }],
+      ['storage.set', { key: 'note', value: 'kept' }],
+      ['slack.channels', {}],
+      ['notes.list', {}],
+    ]) {
+      __bifrostCall(name, args).then(
+        value => console.log(name, 'answered', JSON.stringify(value)),
+        error => console.log(name, error.code),
+      )
+    }`
+  const play = async (inventory: RunOptions['inventory']) => {
+    const answered: string[] = []
+    const answer = (name: string) => {
+      answered.push(name)
+      return null
+    }
+    const given = inventory === undefined ? {} : { inventory }
+    const run = runModule(code, { manifest, answer, ...given })
+    await run.settle()
+    assert.equal(run.calls.length, 4)
+    return { logs: [...run.logs].sort(), answered: answered.sort() }
+  }
+
+  const other = {
+    schema: 1,
+    capabilities: {
+      storage: { revision: 1, calls: { 'storage.get': ['key'], 'storage.set': ['key'] } },
+      notes: { revision: 2, calls: { 'notes.list': [] } },
+    },
+  }
+  assert.deepEqual(await play(other), {
+    logs: [
+      'notes.list answered null',
+      'slack.channels unknown-call',
+      'storage.get answered null',
+      'storage.set bad-input',
+    ],
+    answered: ['notes.list', 'storage.get'],
+  })
+  assert.deepEqual((await play(inventoryAt({ storage: 1 }))).logs, [
+    'notes.list unknown-call',
+    'slack.channels unknown-call',
+    'storage.get answered null',
+    'storage.set answered null',
+  ])
+  const own = {
+    logs: [
+      'notes.list unknown-call',
+      'slack.channels not-allowed',
+      'storage.get answered null',
+      'storage.set answered null',
+    ],
+    answered: ['storage.get', 'storage.set'],
+  }
+  for (const inventory of [undefined, hostInventory, 'none' as const, { ...other, schema: 2 }]) {
+    assert.deepEqual(await play(inventory), own, JSON.stringify(inventory))
+  }
+})
+
+// Heimdall holds a module's requires to its inventory before any of its code runs, and a module
+// it can't meet never starts: the run holds only the line Heimdall writes to the Event log, and
+// press, edit and signal throw. 'none' has no inventory to hold it to.
+test('aModuleWhoseRequiresIsntMetNeverStarts', async () => {
+  const code = await bundle(`
+    import { Button, Panels, render } from '../src/index.ts'
+    console.log('started')
+    const go = () => console.log('pressed')
+    render(<Panels panels={{ main: () => <Button label="Go" onPress={go} /> }} />)
+  `)
+  const finder = { ...manifest, id: 'finder', version: '1.5.0' }
+  const requiring = (requires: Json) => ({ ...finder, requires })
+
+  const refused = runModule(code, { manifest: requiring({ slack: 2, storage: 1 }) })
+  await refused.settle()
+  assert.deepEqual(refused.logs, ['finder 1.5.0 incompatible. Requires slack@2 (available: 1).'])
+  assert.deepEqual([refused.batches, refused.calls, refused.refusals], [[], [], []])
+  assert.deepEqual(refused.tree(), [])
+  const never = /never started, as Bifrost can't meet its requires: finder 1\.5\.0 incompatible/
+  assert.throws(() => refused.signal('refresh', null), never)
+  assert.throws(() => refused.find('Button'), /There's no Button on screen/)
+
+  const met = runModule(code, { manifest: requiring({ slack: 1 }) })
+  await met.settle()
+  met.press(met.find('Button', 'Go'))
+  await met.settle()
+  assert.deepEqual(met.logs, ['started', 'pressed'])
+
+  const older = runModule(code, {
+    manifest: requiring({ slack: 1 }),
+    inventory: inventoryAt({ storage: 1 }),
+  })
+  assert.deepEqual(older.logs, ['finder 1.5.0 incompatible. Requires slack@1 (unavailable).'])
+  const unchecked = runModule(code, { manifest: requiring({ slack: 9 }), inventory: 'none' })
+  assert.deepEqual(unchecked.logs, ['started'])
+
+  // A requires that can't be one throws, and so does a refusal with nothing to name the module by.
+  for (const requires of [{ slack: '2' }, [], null, 'slack']) {
+    const shape = /requires isn't capabilities with revisions, so runModule can't tell/
+    assert.throws(() => runModule(code, { manifest: requiring(requires) }), shape)
+  }
+  const nameless = { ...manifest, requires: { slack: 2 } }
+  assert.throws(() => runModule(code, { manifest: nameless }), /no id and version for the Event/)
+})
+
+// The case table Swift's HostInventoryTests reads too, so the harness and Heimdall agree on each
+// case's unmet list and on the Event log line of each one that's refused, word for word.
+test('theRequiresCheckFollowsTheSharedCases', async () => {
+  const path = join(repo, 'modules/protocol/test/fixtures/requires-cases.json')
+  const table = JSON.parse(readFileSync(path, 'utf8')) as {
+    inventory: CatalogueInventory
+    module: { id: string; version: string }
+    cases: {
+      name: string
+      requires: Record<string, number>
+      unmet: unknown[]
+      logLine: string[] | null
+    }[]
+  }
+  const host = playedHost(table.inventory)
+  assert.ok(host !== null)
+  assert.ok(table.cases.length >= 8)
+  assert.ok(table.cases.filter(each => each.logLine !== null).length >= 4)
+  for (const each of table.cases) {
+    assert.deepEqual(unmetOf(host, each.requires), each.unmet, each.name)
+    const requiring = { ...table.module, panels: [{ id: 'main' }], requires: each.requires }
+    const run = runModule("console.log('started')", {
+      manifest: requiring,
+      inventory: table.inventory,
+    })
+    await run.settle()
+    // A long line is kept as pieces that join to it, as a JSON string can't wrap.
+    const line = each.logLine === null ? 'started' : each.logLine.join('')
+    assert.deepEqual(run.logs, [line], each.name)
+  }
+})
+
+// D2's fast matrix. Each operation is tried on a Bifrost at the revision before its capability had
+// it, the first that had it and the current one, with everything else current. A call in the
+// baseline is always on bifrost, so where that Bifrost lacks it the call goes out and gets
+// unknown-call, and any other is only there when that Bifrost lists it, so its fallback makes no
+// call. Hand-written members such as bifrost.job are walked by their path like the rest, so one
+// that stayed while its call was absent would fail here. A module that requires the operation's
+// capability at the revision that brought it starts only where that Bifrost has it.
+async function playMatrix(
+  source: Pick<Catalogue, 'capabilities' | 'calls'>,
+  assumed: { readonly [capability: string]: { readonly calls: object } },
+  code: string,
+  paths: readonly string[],
+) {
+  const current = revisionsOf(source)
+  const played = new Map<string, ModuleRun>()
+  const play = async (revisions: Record<string, number>) => {
+    const key = JSON.stringify(revisions)
+    const known = played.get(key)
+    if (known !== undefined) return known
+    const run = runModule(code, {
+      manifest: { ...manifest, permissions: everyPermission },
+      inventory: inventoryFrom(source, revisions),
+      answer: () => null,
+    })
+    await run.settle()
+    played.set(key, run)
+    return run
+  }
+  assert.deepEqual(JSON.parse((await play(current)).logs[0] ?? '[]'), paths)
+  for (const path of paths) {
+    const call = source.calls[path]
+    assert.ok(call !== undefined, path)
+    const latest = source.capabilities[call.capability]?.revision ?? 0
+    const inBaseline = Object.hasOwn(assumed[call.capability]?.calls ?? {}, call.wire)
+    const points = [
+      ['before', call.since - 1],
+      ['first', call.since],
+      ['current', latest],
+    ] as const
+    for (const [when, at] of points) {
+      const what = `${path} ${when}, on ${call.capability} ${at === 0 ? 'absent' : at}`
+      const revisions = moved(current, call.capability, at)
+      const run = await play(revisions)
+      const has = at >= call.since
+      const outcome = has ? 'answered' : inBaseline ? 'unknown-call' : 'absent'
+      assert.ok(run.logs.includes(`${path} ${outcome}`), `${what}: ${run.logs.join(', ')}`)
+      assert.equal(run.calls.some(made => made.name === call.wire), outcome !== 'absent', what)
+
+      const requires = { [call.capability]: call.since }
+      const needing = { ...manifest, id: 'matrix', version: '1.0.0', requires }
+      const inventory = inventoryFrom(source, revisions)
+      const start = runModule("console.log('started')", { manifest: needing, inventory })
+      const available = at === 0 ? 'unavailable' : `available: ${at}`
+      const needed = `${call.capability}@${call.since}`
+      const line = `matrix 1.0.0 incompatible. Requires ${needed} (${available}).`
+      assert.deepEqual(start.logs, [has ? 'started' : line], what)
+    }
+  }
+}
+
+test('everyOperationOnTheBifrostBeforeItTheFirstWithItAndTheCurrentOne', async () => {
+  const paths = Object.keys(catalogue.calls)
+  assert.ok(paths.length >= 12)
+  await playMatrix(catalogue, baseline, await bundle(realOperations), paths)
+})
+
+// The same over the fixture's notes, whose notes.list came after the baseline the fixture's client
+// is made against, so on notes 1 it isn't there and makes no call.
+test('theFixturesLaterCallOnTheBifrostBeforeItTheFirstWithItAndTheCurrentOne', async () => {
+  const calls = Object.entries(fixtureCatalogue.calls)
+  const paths = calls.filter(([, call]) => call.capability === 'notes').map(([path]) => path)
+  assert.ok(calls.some(([, call]) => call.capability === 'notes' && call.since > 1))
+  await playMatrix(fixtureCatalogue, fixtureBaseline, await bundle(fixtureOperations), paths)
+})
+
+// One bundle on three Bifrosts: one with notes.list, where it's there and its answer is shown; one
+// without, where it isn't there and the fallback runs with no call; and one with it but without
+// its permission, where it's still there and not-allowed comes back, with no fallback. The
+// framework doesn't know the fixture's permissions, so a stand-in for that Bifrost's router turns
+// the call down, as Bifrost would.
+test('oneBundleWithTheCallWithoutItAndWithoutItsPermission', async () => {
+  const code = await bundle(`
+    ${fixtureNotes}
+    const list = notes.list
+    if (list) {
+      list({ limit: 5 }).then(
+        found => console.log('listed', found.length),
+        error => console.log('refused', error.code),
+      )
+    } else {
+      console.log('fell back to the notes it has')
+    }
+  `)
+  const latest = revisionsOf(fixtureCatalogue)
+  const withList = inventoryFrom(fixtureCatalogue, latest)
+  const withoutList = inventoryFrom(fixtureCatalogue, { ...latest, notes: 1 })
+  const reading = { ...manifest, permissions: [{ id: 'notes-read', reason: 'Lists notes.' }] }
+  const router = (asked: typeof manifest): Answer => name => {
+    if (name === 'notes.list' && !('permissions' in asked)) throw refusal('not-allowed')
+    return []
+  }
+  const cases: [typeof manifest, CatalogueInventory, string, number][] = [
+    [reading, withList, 'listed 0', 1],
+    [reading, withoutList, 'fell back to the notes it has', 0],
+    [manifest, withList, 'refused not-allowed', 1],
+  ]
+  for (const [asking, inventory, shown, calls] of cases) {
+    const run = runModule(code, { manifest: asking, inventory, answer: router(asking) })
+    await run.settle()
+    assert.deepEqual(run.logs, [shown])
+    assert.deepEqual(run.calls, calls === 0 ? [] : [{ name: 'notes.list', args: { limit: 5 } }])
+  }
+})
+
+// Runs a module through runModule in a Node process of its own with unhandled rejections strict,
+// where a rejection that nothing handles is thrown as an uncaught error and ends the process, and
+// gives back how the process ended, what it wrote to stderr and what the run held.
+async function strictRun(code: string, options: Omit<RunOptions, 'answer'>) {
+  const harness = pathToFileURL(join(import.meta.dirname, '..', 'src', 'testing', 'index.ts'))
+  const script = `
+    import { runModule } from ${JSON.stringify(harness.href)}
+    let input = ''
+    for await (const chunk of process.stdin) input += chunk
+    const { code, options } = JSON.parse(input)
+    const run = runModule(code, options)
+    await run.settle()
+    console.log(JSON.stringify({ logs: run.logs, calls: run.calls, tree: run.tree() }))
+  `
+  const flags = ['--unhandled-rejections=strict', '--input-type=module', '--eval', script]
+  const child = spawn(process.execPath, flags, { timeout: 60_000 })
+  let stdout = ''
+  let stderr = ''
+  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()))
+  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
+  child.stdin.end(JSON.stringify({ code, options }))
+  const status = await new Promise<number | null>(resolve => child.on('close', resolve))
+  return { status, stdout, stderr }
+}
+
+// A hook over a call Bifrost hasn't got handles its own refusal, so nothing is left uncaught or
+// unhandled: a hook over a call above the baseline makes no call and shows not-available-yet, and
+// useSlackChannels on a Bifrost without Slack gets unknown-call. A module that does leave a
+// rejection unhandled shows the strict process would catch one.
+test('aHookOverACallBifrostHasntGotLeavesNothingUnhandled', async () => {
+  const code = await bundle(`
+    import React from 'react'
+    import { Panels, render, Text, useSlackChannels } from '../src/index.ts'
+    import { orAbsent } from '../src/client/hooks.ts'
+    ${fixtureNotes}
+    function useNotes() {
+      const [shown, setShown] = React.useState('notes waiting')
+      React.useEffect(() => {
+        orAbsent(notes.list)({ limit: 5 }).then(
+          found => setShown('notes listed ' + found.length),
+          error => setShown('notes ' + error.code),
+        )
+      }, [])
+      return shown
+    }
+    function Main() {
+      const notesShown = useNotes()
+      const { error } = useSlackChannels()
+      return <Text>{notesShown + ', slack ' + (error ? error.code : 'waiting')}</Text>
+    }
+    render(<Panels panels={{ main: () => <Main /> }} />)
+  `)
+  // Notes at 1, without notes.list, and no Slack.
+  const inventory = inventoryFrom(fixtureCatalogue, { storage: 1, notes: 1, board: 1 })
+  const ran = await strictRun(code, { manifest, inventory })
+  assert.deepEqual([ran.status, ran.stderr], [0, ''])
+  const run = JSON.parse(ran.stdout) as { logs: string[]; calls: { name: string }[]; tree: Json }
+  assert.deepEqual(run.logs, [])
+  assert.deepEqual(run.calls.map(made => made.name), ['slack.channels'])
+  assert.ok(JSON.stringify(run.tree).includes('"notes not-available-yet, slack unknown-call"'))
+
+  const left = await strictRun("Promise.reject(new Error('left alone'))", { manifest })
+  assert.notEqual(left.status, 0)
+  assert.match(left.stderr, /left alone/)
 })

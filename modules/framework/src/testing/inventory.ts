@@ -1,0 +1,126 @@
+// The Bifrost a run plays, by its host inventory, so a test can try a module on an older or a newer
+// Bifrost than the framework's own. inventoryAt makes an inventory from the catalogue for the
+// revisions a test names, and the rest reads one the way the Bifrost that sent it holds it: the
+// calls it answers with the arg keys each one takes, and the revisions a module's requires is held
+// to before any of its code runs, with the Event log line Heimdall writes when they fall short
+// (HostInventory.unmet and Incompatibility.logLine). A test holds both to the case table the Swift
+// reads too.
+import { byCodePoint, printableID } from '../build/manifest.ts'
+import type { CapabilityName } from '../client/generated/baseline.ts'
+import { catalogue } from '../client/generated/catalogue.ts'
+import type { Catalogue, CatalogueInventory } from '../client/generated/catalogue.ts'
+
+// The revision of each capability a host has. A capability left out is one it doesn't have.
+export type Revisions<Name extends string = string> = { readonly [name in Name]?: number }
+
+// The inventory a Bifrost with these revisions of the catalogue's capabilities would hand a module:
+// each capability at the revision given, with every call and arg key that revision had, so
+// inventoryAt({ storage: 1, slack: 1 }) plays a Bifrost that has only those two. The catalogue only
+// knows what its own capabilities had up to their current revisions, so it throws for a name or a
+// revision outside them.
+export function inventoryAt(revisions: Revisions<CapabilityName>): CatalogueInventory {
+  return inventoryFrom(catalogue, revisions)
+}
+
+// inventoryAt over any catalogue, such as the protocol fixture's, which has a call that came later
+// than its capability's first revision where the real surface has none yet.
+export function inventoryFrom(
+  source: Pick<Catalogue, 'capabilities' | 'calls'>,
+  revisions: Revisions,
+): CatalogueInventory {
+  const known = new Map(Object.entries(source.capabilities))
+  const given = new Map<string, number>()
+  for (const [name, revision] of Object.entries(revisions)) {
+    if (revision === undefined) continue
+    const most = known.get(name)?.revision
+    if (most === undefined) {
+      throw new Error(`The catalogue has no capability called ${JSON.stringify(name)}`)
+    }
+    if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) {
+      throw new Error(`${name} needs a revision that's a whole number from 1, not ${revision}`)
+    }
+    if (revision > most) {
+      throw new Error(`The catalogue only knows ${name} up to revision ${most}, not ${revision}`)
+    }
+    given.set(name, revision)
+  }
+  const capabilities = new Map<string, { revision: number; calls: Record<string, string[]> }>()
+  for (const name of known.keys()) {
+    const revision = given.get(name)
+    if (revision !== undefined) capabilities.set(name, { revision, calls: {} })
+  }
+  for (const call of Object.values(source.calls)) {
+    const capability = capabilities.get(call.capability)
+    if (capability === undefined || call.since > capability.revision) continue
+    capability.calls[call.wire] = call.args
+      .filter(arg => arg.since <= capability.revision)
+      .map(arg => arg.name)
+      .sort()
+  }
+  return { schema: 1, capabilities: Object.fromEntries(capabilities) }
+}
+
+// What the Bifrost a run plays has: each call it answers with the arg keys it takes for it, and
+// each capability's revision.
+export interface PlayedHost {
+  readonly calls: ReadonlyMap<string, readonly string[]>
+  readonly revisions: ReadonlyMap<string, number>
+}
+
+const isObject = (value: unknown): value is { readonly [key: string]: unknown } =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// The inventory as the Bifrost that sent it holds it, or null when it isn't of the form Bifrost
+// sends, schema 1 with its capabilities, such as one with a schema a test hands the SDK to see it
+// fall back. Bifrost never sends a part of another shape, so one is left out here: a revision
+// that isn't a whole number from 1, or a call's entry that isn't a list of arg keys.
+export function playedHost(inventory: unknown): PlayedHost | null {
+  if (!isObject(inventory) || inventory.schema !== catalogue.inventory.schema) return null
+  if (!isObject(inventory.capabilities)) return null
+  const calls = new Map<string, readonly string[]>()
+  const revisions = new Map<string, number>()
+  for (const [name, capability] of Object.entries(inventory.capabilities)) {
+    if (!isObject(capability)) continue
+    const { revision } = capability
+    if (typeof revision === 'number' && Number.isInteger(revision) && revision >= 1) {
+      revisions.set(name, revision)
+    }
+    if (!isObject(capability.calls)) continue
+    for (const [wire, args] of Object.entries(capability.calls)) {
+      if (Array.isArray(args) && args.every(arg => typeof arg === 'string')) calls.set(wire, args)
+    }
+  }
+  return { calls, revisions }
+}
+
+// A requirement the host can't meet (UnmetRequirement): the capability as the manifest names it,
+// made printable, the revision the module needs, and the one the host has, or null for none.
+export interface Unmet {
+  readonly capability: string
+  readonly needs: number
+  readonly has: number | null
+}
+
+// The requirements the host can't meet, sorted by capability name, and two names that print the
+// same by their own code points, as HostInventory.unmet sorts them.
+export function unmetOf(host: PlayedHost, requires: { readonly [name: string]: number }): Unmet[] {
+  const found: { name: string; unmet: Unmet }[] = []
+  for (const [name, needs] of Object.entries(requires)) {
+    const has = host.revisions.get(name) ?? null
+    if (has !== null && has >= needs) continue
+    found.push({ name, unmet: { capability: printableID(name), needs, has } })
+  }
+  const order = (one: (typeof found)[number], other: (typeof found)[number]) =>
+    byCodePoint(one.unmet.capability, other.unmet.capability) || byCodePoint(one.name, other.name)
+  return found.sort(order).map(each => each.unmet)
+}
+
+// The Event log line for a module the host can't run, with every unmet requirement as
+// capability@revision and what the host has of it (Incompatibility.logLine).
+export function incompatibleLine(id: string, version: string, unmet: readonly Unmet[]): string {
+  const each = unmet.map(requirement => {
+    const has = requirement.has === null ? 'unavailable' : `available: ${requirement.has}`
+    return `${requirement.capability}@${requirement.needs} (${has})`
+  })
+  return `${id} ${version} incompatible. Requires ${each.join(', ')}.`
+}
