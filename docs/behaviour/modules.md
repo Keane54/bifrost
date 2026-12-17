@@ -877,7 +877,14 @@ refusal's message out of it. `scripts/check.sh` runs it with `--check`, which al
 generated file is stale, and CI hands it the PR's base commit, or the commit before the push. Every
 example in a spec runs through Heimdall's router as a sample run (`CapabilityExamplesTests`) and
 through the framework's harness (`capability-examples.test.ts`), so both give the same answer, or
-the same refusal, for the same call.
+the same refusal, for the same call. Those two agree because the same generator made both sides,
+so two modules built with older SDKs are kept compiled in HeimdallTests' `Fixtures/OldClients` as
+well: a development client built from the v1.7.0 source, and the unreleased Slack and links client
+from eb0222a9. `scripts/module-host-check/old-clients.sh`, which `scripts/check.sh` runs, starts
+each one in the real module host with the router answering over the samples and checks what the
+old client saw, so a change that breaks a module built with an older SDK fails there even when the
+specs and the generated code still agree. Each fixture's README says which commit it came from, how
+it was built and the digest a test holds it to.
 
 Each capability has a service of its own in `Services/Capabilities` that does its work:
 `StorageService`, `NotifyService`, `BifrostDataService`, `JobsService`, `DiscussService`,

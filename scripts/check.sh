@@ -7,7 +7,8 @@
 # The steps tests and smoke-debug run in the test sandbox (scripts/run-sandboxed.sh), which refuses
 # the real shared state and the network. The steps resolve and modules-install fetch packages, so
 # they run outside it. So does modules, as the module workspace's tests need pnpm's own store and
-# cache, though none of them reaches the network.
+# cache, though none of them reaches the network. So does old-clients, as the real module host it
+# runs can't put its own sandbox on inside another (scripts/module-host-check/old-clients.sh).
 # The full output of each step goes to .build/check/<step>.log.
 # The script stops at the first failed step and exits 1.
 # With --keep-going, it runs each step and reports each failure in one run, as CI does. A step
@@ -376,6 +377,10 @@ run_step package-release --after resolve package_release
 # The module host that Bifrost Dev's Settings > Modules runs a module in, built and signed ad hoc
 # into .build/module-host. It reuses the test step's build folder.
 run_step module-host --after resolve scripts/build-module-host.sh
+# The modules built with older SDKs in the real module host, with Heimdall's router answering their
+# calls, so a router change that breaks a module someone already built fails here. It reuses the
+# test step's build and the host from the step above.
+run_step old-clients --after tests,module-host scripts/module-host-check/old-clients.sh
 run_step build-debug xcode_build Debug "$debug_data"
 # The self-test of the release scripts. It needs the Sparkle tools that the Debug build resolves
 # into .build/spm. The test of the semantic-release config needs the pnpm packages, so CI runs it

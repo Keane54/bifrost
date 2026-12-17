@@ -169,13 +169,16 @@ let package = Package(
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostSessions",
             ],
             resources: [.copy("Fixtures")]),
-        // Heimdall's tests drive a fake host, as the test sandbox can't start the real one.
+        // Heimdall's tests drive a fake host, as the test sandbox can't start the real one. The
+        // old clients in Fixtures/OldClients are modules built with older SDKs, which
+        // scripts/module-host-check/old-clients.sh runs in the real host outside it.
         tests(
             "Heimdall",
             [
                 "BifrostFoundation", "BifrostLayout", "BifrostLook", "BifrostKeyboard",
                 "BifrostSessions", "BifrostModuleHostCore",
-            ]),
+            ],
+            resources: [.copy("Fixtures")]),
         // The settings and the state files of the Daily update, as the Electron app wrote them.
         tests(
             "BifrostDailyUpdate", ["BifrostFoundation", "BifrostSessions"],

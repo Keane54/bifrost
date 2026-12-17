@@ -1,0 +1,289 @@
+{
+  "version": 1,
+  "calls": {
+    "slack.channels": [
+      {
+        "id": "C0123ABCD",
+        "name": "team-chat"
+      },
+      {
+        "id": "C0456EFGH",
+        "name": "releases"
+      }
+    ],
+    "slack.history": {
+      "C0123ABCD": [
+        {
+          "edited": false,
+          "replies": 2,
+          "text": "The release build is green, so I'll tag it after lunch.",
+          "threadTs": "1765103100.000100",
+          "ts": "1765103100.000100",
+          "user": "U0456EFGH"
+        },
+        {
+          "edited": true,
+          "replies": 0,
+          "text": "Message 31 of the day.",
+          "threadTs": null,
+          "ts": "1765103000.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 30 of the day.",
+          "threadTs": null,
+          "ts": "1765102900.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 29 of the day.",
+          "threadTs": null,
+          "ts": "1765102800.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 28 of the day.",
+          "threadTs": null,
+          "ts": "1765102700.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 27 of the day.",
+          "threadTs": null,
+          "ts": "1765102600.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 26 of the day.",
+          "threadTs": null,
+          "ts": "1765102500.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 25 of the day.",
+          "threadTs": null,
+          "ts": "1765102400.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 24 of the day.",
+          "threadTs": null,
+          "ts": "1765102300.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 23 of the day.",
+          "threadTs": null,
+          "ts": "1765102200.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 22 of the day.",
+          "threadTs": null,
+          "ts": "1765102100.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 21 of the day.",
+          "threadTs": null,
+          "ts": "1765102000.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 20 of the day.",
+          "threadTs": null,
+          "ts": "1765101900.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 19 of the day.",
+          "threadTs": null,
+          "ts": "1765101800.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 18 of the day.",
+          "threadTs": null,
+          "ts": "1765101700.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 17 of the day.",
+          "threadTs": null,
+          "ts": "1765101600.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 16 of the day.",
+          "threadTs": null,
+          "ts": "1765101500.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 15 of the day.",
+          "threadTs": null,
+          "ts": "1765101400.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 14 of the day.",
+          "threadTs": null,
+          "ts": "1765101300.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 13 of the day.",
+          "threadTs": null,
+          "ts": "1765101200.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 12 of the day.",
+          "threadTs": null,
+          "ts": "1765101100.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 11 of the day.",
+          "threadTs": null,
+          "ts": "1765101000.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 10 of the day.",
+          "threadTs": null,
+          "ts": "1765100900.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 9 of the day.",
+          "threadTs": null,
+          "ts": "1765100800.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 8 of the day.",
+          "threadTs": null,
+          "ts": "1765100700.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 7 of the day.",
+          "threadTs": null,
+          "ts": "1765100600.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 6 of the day.",
+          "threadTs": null,
+          "ts": "1765100500.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 5 of the day.",
+          "threadTs": null,
+          "ts": "1765100400.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 4 of the day.",
+          "threadTs": null,
+          "ts": "1765100300.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 3 of the day.",
+          "threadTs": null,
+          "ts": "1765100200.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 2 of the day.",
+          "threadTs": null,
+          "ts": "1765100100.000100",
+          "user": "U0123ABCD"
+        },
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Message 1 of the day.",
+          "threadTs": null,
+          "ts": "1765100000.000100",
+          "user": "U0123ABCD"
+        }
+      ],
+      "C0456EFGH": [
+        {
+          "edited": false,
+          "replies": 0,
+          "text": "Version 1.4.0 is out.",
+          "threadTs": null,
+          "ts": "1765101600.000100",
+          "user": "U0123ABCD"
+        }
+      ]
+    },
+    "slack.user": {
+      "U0123ABCD": "user-a",
+      "U0456EFGH": "user-b"
+    }
+  }
+}

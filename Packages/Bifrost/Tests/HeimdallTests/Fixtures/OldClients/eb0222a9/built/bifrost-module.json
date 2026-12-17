@@ -1,0 +1,20 @@
+{
+  "framework": 1,
+  "id": "old-slack-client-check",
+  "name": "Old Slack client check",
+  "panels": [
+    {
+      "id": "main",
+      "title": "Old Slack client check",
+      "icon": "message-square"
+    }
+  ],
+  "permissions": [
+    {
+      "id": "slack-read",
+      "reason": "Reads the newest messages in the channel you choose."
+    }
+  ],
+  "version": "1.0.0",
+  "codeSha256": "bb7b494d8c3d0bd9de14c88bfc2472e03e51bccd7172cd8f9a1cda0d0f464ecd"
+}
