@@ -256,6 +256,54 @@ test('theCatalogueListsEachCallByItsPathWithItsHistory', () => {
   assert.match(ts, /\n {4}'bifrost\.notes\.list': \{\n {6}wire: 'notes\.list',\n/)
 })
 
+// The inventory is what a build made from the specs hands every module: each capability at the
+// lock's revision, so notes at 2, with each call's arg keys sorted rather than in its client's
+// order, as the code line sorts them. catalogue.json holds it, the Swift writes the same value as
+// HostInventory.current, and the harness takes the catalogue's rather than writing its own.
+test('theInventoryIsEachCapabilityAtTheLocksRevisionWithItsCallsArgKeys', () => {
+  const json = JSON.parse(files.get('modules/framework/src/client/generated/catalogue.json') ?? '')
+  assert.deepEqual(json.inventory, {
+    schema: 1,
+    capabilities: {
+      storage: { revision: 1, calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] } },
+      notes: {
+        revision: 2,
+        calls: {
+          'notes.list': ['limit'],
+          'notes.write': ['body', 'cards', 'parent', 'title', 'topic'],
+          'notes.tidy': ['json', 'prompt', 'state', 'topic'],
+        },
+      },
+      slack: {
+        revision: 1,
+        calls: {
+          'slack.channels': [], 'slack.history': ['channel', 'limit'],
+          'slack.thread': ['channel', 'ts'], 'slack.user': ['id'],
+        },
+      },
+      board: { revision: 1, calls: { 'board.cards': ['filter'], 'board.size': [] } },
+    },
+  })
+  // The Swift holds each capability at the same revision with the same calls and keys.
+  const swift = files.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
+    'Capabilities.generated.swift') ?? ''
+  const start = swift.indexOf('\nextension HostInventory {\n')
+  assert.ok(start > 0)
+  const current = swift.slice(start)
+  const quoted = (text: string) => `"${text}"`
+  for (const [name, { revision, calls }] of Object.entries(json.inventory.capabilities) as
+    [string, { revision: number; calls: Record<string, string[]> }][]) {
+    assert.match(current, new RegExp(`${quoted(name)}: Capability\\(\\s*revision: ${revision}\\b`))
+    for (const [wire, keys] of Object.entries(calls)) {
+      assert.ok(current.includes(`${quoted(wire)}: [${keys.map(quoted).join(', ')}]`), wire)
+    }
+  }
+  assert.match(current, /\n {4}package static let current = HostInventory\(capabilities: \[\n/)
+  const testing = files.get('modules/framework/src/testing/generated/index.ts') ?? ''
+  assert.ok(testing.includes("\nimport { catalogue } from '../../client/generated/catalogue.ts'\n"))
+  assert.match(testing, /\nexport const hostInventory = catalogue\.inventory\n$/)
+})
+
 test('noSpecsListedWritesNothing', () => {
   const specs = loadSpecs(good)
   const core = { ...specs.core, capabilities: [] }
@@ -307,6 +355,12 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
   assert.deepEqual(catalogue.capabilities.pins,
     { revision: 1, permissions: { 'open-pins': { since: 1 } }, calls: [] })
   assert.deepEqual(catalogue.calls, {})
+  // And the inventory says this build has it, with no calls.
+  assert.deepEqual(catalogue.inventory,
+    { schema: 1, capabilities: { pins: { revision: 1, calls: {} } } })
+  const shared = made.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
+    'Capabilities.generated.swift') ?? ''
+  assert.match(shared, /\n {8}"pins": Capability\(revision: 1\),\n/)
 })
 
 // A repo folder of its own with the good fixture, and its lock, as its protocol package.

@@ -5,18 +5,17 @@ import BifrostModuleHostCore
 // same for every module and every run, sample mode included, as it says nothing about the user:
 // whether a call is allowed and whether its service is connected are separate facts, which the
 // router answers on every call. A module's requires is held to it before any of the module's code
-// runs, and the code line hands it to the module as __bifrostEnvironment.inventory.
+// runs, and the code line hands it to the module as __bifrostEnvironment.inventory. This build's
+// own is HostInventory.current, which the generator writes into Capabilities.generated.swift from
+// the specs and wire.lock.json.
 package struct HostInventory: Sendable, Equatable {
     package struct Capability: Sendable, Equatable {
-        // The name people see, such as Bifrost Data.
-        package let title: String
         package let revision: Int
         // Each call's wire name and the arg keys this build takes for it. A capability with no
         // calls of its own, such as Links, has none.
         package let calls: [String: [String]]
 
-        package init(title: String, revision: Int, calls: [String: [String]] = [:]) {
-            self.title = title
+        package init(revision: Int, calls: [String: [String]] = [:]) {
             self.revision = revision
             self.calls = calls
         }
@@ -38,14 +37,10 @@ package struct HostInventory: Sendable, Equatable {
     // moves it on, as an SDK takes a schema it doesn't know for no inventory at all.
     package static let schema = 1
 
-    // This build's own, which the app's installs, Loads and starts check against and every code
-    // line carries.
-    package static let current = build
-
     package let capabilities: [String: Capability]
     // Every release that bundles the module host, oldest first, from real release metadata, which
-    // is how a refusal knows a release to name. No release table exists yet, so this build knows
-    // none.
+    // is how a refusal knows a release to name. No release table exists yet, so the generated
+    // HostInventory.current knows none until modules/protocol/releases.json records one.
     package let releases: [ReleaseRow]
 
     package init(capabilities: [String: Capability], releases: [ReleaseRow] = []) {
@@ -54,7 +49,7 @@ package struct HostInventory: Sendable, Equatable {
     }
 
     // The value the code line carries: the schema and each capability's revision and calls, with
-    // each call's arg keys sorted. Titles stay out, as they're for Bifrost's own texts.
+    // each call's arg keys sorted.
     package var wire: JSONValue {
         let capabilities = capabilities.mapValues { capability in
             JSONValue.object([
@@ -73,11 +68,10 @@ package struct HostInventory: Sendable, Equatable {
     // only names ids, but each name is made printable anyway, as the Event log shows it.
     package func unmet(_ requires: [String: Int]) -> [UnmetRequirement] {
         let found = requires.compactMap { name, needs -> (name: String, unmet: UnmetRequirement)? in
-            let has = capabilities[name]
-            if let has, has.revision >= needs { return nil }
+            let has = capabilities[name]?.revision
+            if let has, has >= needs { return nil }
             let unmet = UnmetRequirement(
-                capability: ModuleManifest.printableID(name), title: has?.title, needs: needs,
-                has: has?.revision)
+                capability: ModuleManifest.printableID(name), needs: needs, has: has)
             return (name, unmet)
         }
         // Two names that print the same keep one order, by their own scalars.
@@ -112,19 +106,17 @@ extension HostInventory {
     }
 }
 
-// A requirement this build can't meet.
+// A requirement this build can't meet. Nothing names a capability by a title: a message never
+// shows one and the Event log shows the id (user decision, 2026-12-17).
 package struct UnmetRequirement: Sendable, Equatable {
     // The capability as the manifest names it, already made printable.
     package let capability: String
-    // Its title, or nil when this build doesn't have the capability.
-    package let title: String?
     // The revision the module needs, and the one this build has, or nil when it has none.
     package let needs: Int
     package let has: Int?
 
-    package init(capability: String, title: String?, needs: Int, has: Int?) {
+    package init(capability: String, needs: Int, has: Int?) {
         self.capability = capability
-        self.title = title
         self.needs = needs
         self.has = has
     }

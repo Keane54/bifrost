@@ -287,8 +287,8 @@ export function tsClientIndex(specs: Specs): string {
 }
 
 // testing/generated/index.ts: what every spec adds to on the harness's and the build's side, the
-// reading of any call, the permissions, refusal texts and limits, and the keys sample-data.json
-// takes.
+// reading of any call, the permissions, refusal texts and limits, the keys sample-data.json
+// takes, and the host inventory, which it takes from the catalogue rather than writing its own.
 export function tsTestingIndex(specs: Specs): string {
   const all = models(specs)
   const called = all.filter(model => model.calls.length > 0)
@@ -322,6 +322,7 @@ export function tsTestingIndex(specs: Specs): string {
   const lines = [
     ...header('core.json and every spec it lists'),
     'import type { Json } from \'../../client/calls.ts\'',
+    'import { catalogue } from \'../../client/generated/catalogue.ts\'',
     ...imports,
     '',
     ...comment(['A call as Bifrost reads it (ModuleCall.parse), with a job\'s text already ' +
@@ -384,6 +385,11 @@ export function tsTestingIndex(specs: Specs): string {
     'export const sampleCallKeys = [',
     ...callKeys.map(key => `  ${tsString(key)},`),
     '] as const',
+    '',
+    ...comment(['What this build of Bifrost implements for modules (HostInventory.current), ' +
+      'which the harness\'s simulated host can hand a module as Bifrost\'s code line does. It\'s ' +
+      'the catalogue\'s own, so the two can\'t differ.'], ''),
+    'export const hostInventory = catalogue.inventory',
   )
   return `${lines.join('\n')}\n`
 }

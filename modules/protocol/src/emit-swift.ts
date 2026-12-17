@@ -5,10 +5,11 @@
 // a string's UTF-8 bytes, never with a Regex over Characters, which would take a Kelvin sign
 // (U+212A) for a K. Nothing generated uses Any or a force unwrap, and every line fits in 100
 // columns.
-import { aOrAn, comment, fit, grouped } from './layout.ts'
+import { aOrAn, comment, fit, grouped, lineMost } from './layout.ts'
+import type { Lock } from './lock.ts'
 import {
-  camel, hasKeptText, limitsIn, models, oneOfName, permissionCase, permissionList, refusalCase,
-  refusalList, sampleKey, typesIn,
+  camel, hasKeptText, inventory, limitsIn, models, oneOfName, permissionCase, permissionList,
+  refusalCase, refusalList, sampleKey, typesIn,
 } from './model.ts'
 import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
 import { parsePattern } from './pattern.ts'
@@ -43,11 +44,13 @@ export function swiftCapability(model: CapabilityModel): string {
 
 // The file every spec shares: the rate buckets a call can take from, the caps on every call, the
 // codes a call can be refused with, the permissions a module can ask for, the keys
-// sample-data.json takes, every call as its capability's, and every capability's service.
-export function swiftCapabilities(specs: Specs): string {
+// sample-data.json takes, every call as its capability's, every capability's service, and the
+// host inventory, with each capability at the revision the lock gives it.
+export function swiftCapabilities(specs: Specs, lock: Lock): string {
   const all = models(specs)
   const parts = [
-    [...header('core.json and every spec it lists'), '', 'import BifrostModuleHostCore'],
+    [...header('core.json, its specs and wire.lock.json'), '',
+      'import BifrostModuleHostCore'],
     bucketLines(specs),
     limitLines(specs),
     refusalLines(specs),
@@ -55,8 +58,45 @@ export function swiftCapabilities(specs: Specs): string {
     envelopeLines(specs),
     moduleCallLines(all),
     servicesLines(all),
+    inventoryLines(specs, lock),
   ]
   return `${parts.map(part => part.join('\n')).join('\n\n')}\n`
+}
+
+// HostInventory.current, what this build implements, from the same models as ModuleCall's names
+// and the revisions in the lock: the value catalogue.json holds as its inventory. A capability
+// goes on one line when it fits, and otherwise with each call on a line of its own. The release
+// rows stay out until modules/protocol/releases.json records a release, so this build knows none.
+function inventoryLines(specs: Specs, lock: Lock): string[] {
+  const entries = Object.entries(inventory(specs, lock).capabilities).flatMap(
+    ([name, { revision, calls }]) => {
+      const each = Object.entries(calls).map(([wire, keys]) =>
+        `${swiftString(wire)}: [${keys.map(swiftString).join(', ')}]`)
+      const head = `        ${swiftString(name)}: Capability(`
+      if (each.length === 0) return [`${head}revision: ${revision}),`]
+      const whole = `${head}revision: ${revision}, calls: [${each.join(', ')}]),`
+      if (whole.length <= lineMost) return [whole]
+      const rest = `            revision: ${revision}, calls: [${each.join(', ')}]),`
+      if (rest.length <= lineMost) return [head, rest]
+      return [
+        head,
+        `            revision: ${revision},`,
+        '            calls: [',
+        ...each.flatMap(call => fit(`${call},`, '                ', 'swift')),
+        '            ]),',
+      ]
+    })
+  return [
+    ...comment(['What this build implements for modules, which every code line hands the ' +
+      'module: each capability at the revision wire.lock.json gives it, with each call\'s wire ' +
+      'name and the arg keys its parse takes. catalogue.json holds the same value as its ' +
+      'inventory.'], ''),
+    'extension HostInventory {',
+    '    package static let current = HostInventory(capabilities: [',
+    ...entries,
+    '    ])',
+    '}',
+  ]
 }
 
 // ModuleCall, one case for each spec with calls holding that spec's call, which is all the router

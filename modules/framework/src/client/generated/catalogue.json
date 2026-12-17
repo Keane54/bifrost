@@ -272,5 +272,79 @@
         }
       ]
     }
+  },
+  "inventory": {
+    "schema": 1,
+    "capabilities": {
+      "storage": {
+        "revision": 1,
+        "calls": {
+          "storage.get": [
+            "key"
+          ],
+          "storage.set": [
+            "key",
+            "value"
+          ]
+        }
+      },
+      "notify": {
+        "revision": 1,
+        "calls": {
+          "notify": [
+            "body",
+            "title"
+          ]
+        }
+      },
+      "bifrost-data": {
+        "revision": 1,
+        "calls": {
+          "sessions.list": [],
+          "usage.get": [],
+          "serviceStatus.get": []
+        }
+      },
+      "jobs": {
+        "revision": 2,
+        "calls": {
+          "llm.job": [
+            "input",
+            "json",
+            "prompt"
+          ]
+        }
+      },
+      "discuss": {
+        "revision": 1,
+        "calls": {
+          "discuss.request": [
+            "cards",
+            "title"
+          ]
+        }
+      },
+      "slack": {
+        "revision": 1,
+        "calls": {
+          "slack.channels": [],
+          "slack.history": [
+            "channel",
+            "limit"
+          ],
+          "slack.thread": [
+            "channel",
+            "ts"
+          ],
+          "slack.user": [
+            "id"
+          ]
+        }
+      },
+      "links": {
+        "revision": 1,
+        "calls": {}
+      }
+    }
   }
 }

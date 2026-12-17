@@ -51,7 +51,7 @@ export function outputs(specs: Specs, lock: Lock, docs?: string): Map<string, st
     files.set(`${client}/${name}.ts`, tsClient(capability))
     files.set(`${testing}/${name}.ts`, tsTesting(capability))
   }
-  files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs))
+  files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
   files.set(`${client}/index.ts`, tsClientIndex(specs))
   files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock))
   files.set(`${client}/catalogue.json`, catalogueText(specs, lock))

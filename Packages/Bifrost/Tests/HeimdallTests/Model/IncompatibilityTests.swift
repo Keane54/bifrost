@@ -13,8 +13,8 @@ private func manifest(_ requires: [String: Int]?) -> ModuleManifest {
 private func inventory(releases: [HostInventory.ReleaseRow] = []) -> HostInventory {
     HostInventory(
         capabilities: [
-            "slack": .init(title: "Slack", revision: 2),
-            "discuss": .init(title: "Discuss", revision: 1),
+            "slack": .init(revision: 2),
+            "discuss": .init(revision: 1),
         ],
         releases: releases)
 }

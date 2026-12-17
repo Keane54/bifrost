@@ -86,9 +86,7 @@ struct DevFolderTests {
             return
         }
         #expect(incompatibility.id == "ideas" && incompatibility.version.text == "1.0.0")
-        #expect(
-            incompatibility.unmet
-                == [UnmetRequirement(capability: "slack", title: "Slack", needs: 2, has: 1)])
+        #expect(incompatibility.unmet == [UnmetRequirement(capability: "slack", needs: 2, has: 1)])
         let later = await DevFolder.load(folder, limits: .standard, inventory: laterInventory)
         #expect((try? later.get())?.manifest.requires == ["slack": 2])
         // A broken pair says what's broken first.

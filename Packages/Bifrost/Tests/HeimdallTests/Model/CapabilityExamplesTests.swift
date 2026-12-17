@@ -62,6 +62,27 @@ struct CapabilityExamplesTests {
         }
     }
 
+    // Every call this build's inventory lists reaches its capability's sample through the router,
+    // so no example of one comes back unknown-call or not-available-yet and each has one that
+    // answers, while an example the router doesn't know names a call the inventory leaves out.
+    @Test func everyListedCallReachesItsSample() async throws {
+        let listed = HostInventory.current.capabilities.mapValues { Array($0.calls.keys) }
+        var answered: Set<String> = []
+        for example in CapabilityExamples.all {
+            let outcome = try await answer(example)
+            let unknown = outcome == CallRefusal.unknownCall.outcome
+            let calls = listed[example.capability] ?? []
+            guard calls.contains(where: { isExactly($0, example.call) }) else {
+                #expect(unknown, "\(shown(example)) isn't in the inventory")
+                continue
+            }
+            #expect(!unknown, "\(shown(example))")
+            #expect(outcome != CallRefusal.notAvailableYet.outcome, "\(shown(example))")
+            if case .value = outcome { answered.insert(example.call) }
+        }
+        #expect(answered == Set(listed.values.joined()))
+    }
+
     // The router keeps a bucket for each CallBucket, so this holds the router's to the generated
     // ones: eleven of each call go at once, then more as the clock moves on, and each call is
     // too-fast exactly when the generated bucket the test takes from alongside it has nothing

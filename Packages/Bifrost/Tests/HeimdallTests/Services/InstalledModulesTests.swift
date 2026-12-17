@@ -267,7 +267,7 @@ struct InstalledModulesTests {
             return
         }
         #expect(refusal?.text == "Incompatible with this version of Bifrost.")
-        let slack = UnmetRequirement(capability: "slack", title: "Slack", needs: 2, has: 1)
+        let slack = UnmetRequirement(capability: "slack", needs: 2, has: 1)
         #expect(incompatibility.unmet == [slack])
         try scriptRelease(rig.host, tag: "v1.2.0", files: bytes)
         let fromRelease = await rig.installed.prepareFromRelease("example-owner/demo-module")

@@ -71,13 +71,13 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | File | What's in it |
 | --- | --- |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and a reader for each sample answer with a `shape`, which sample-data.json keeps under `calls`. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
-| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; and `CapabilityServices`, which holds a service for every capability |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; `CapabilityServices`, which holds a service for every capability; and `HostInventory.current`, what this build implements, with each capability at the lock's revision and each call's arg keys, the value the catalogue holds as its inventory |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from |
-| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, and each capability's revision and permissions (see "The SDK's catalogue") |
+| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's revision and permissions, and the host inventory (see "The SDK's catalogue") |
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
-| `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, and the keys sample-data.json takes |
+| `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, the keys sample-data.json takes, and `hostInventory`, which is the catalogue's |
 | `modules/protocol/wire.lock.json` | The core's and each spec's revision, fingerprint, surface, policy and the revision that brought each item |
 | `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows. The rest of the doc is its own and comes back exactly as it was |
 
@@ -377,13 +377,18 @@ its path, such as `bifrost.slack.history`, which is its spec's `sdk` and its cli
 wire name, its capability, the revision that brought it, each of its args in the order the client
 takes them, with the revision that brought it, whether it can be left out and whether it goes in
 the `{ }` group, and the permission it needs. Then it lists each capability's revision and
-permissions, so one with no calls, such as links, still says what it lets a module ask for. The
-revisions come from the lock, so the catalogue is the history a module author's tools read: the
-SDK, the host's inventory once it's built from the same catalogue, and the CLI's diagnostics.
+permissions, each with the revision that brought it, so one with no calls, such as links, still
+says what it lets a module ask for. Last comes the inventory, what a build made from these specs
+hands every module on its code line: each capability's revision with each call's wire name and the
+arg keys Bifrost takes for it, sorted. The revisions come from the lock, so the catalogue is the
+history a module author's tools read: the SDK, the host's inventory and the CLI's diagnostics.
 `catalogue.json` beside it holds the same for tools that don't read TypeScript, and the
 framework's `catalogue.test.ts` checks every path against the `bifrost` that `client/calls.ts`
 puts together by hand, so `bifrost.sessions` sends `sessions.list` and `bifrost.job` sends
-`llm.job` with the args the catalogue lists.
+`llm.job` with the args the catalogue lists. It also holds the catalogue, its JSON copy and the
+harness's `hostInventory` to `wire.lock.json`, each call and arg at the revision the lock says
+brought it, and Heimdall's `HostInventoryTests` holds `HostInventory.current` to the catalogue's
+inventory, the lock and the router's generated calls.
 
 ## What a new call costs
 

@@ -4,8 +4,9 @@
 // The SDK's catalogue for tooling: each call bifrost hands a module, by its path, with its
 // wire name, its capability, the revision of that capability that brought it, each of its
 // args with the revision that brought that, and the permission it needs, then each
-// capability's revision and permissions, one with no calls included. catalogue.json beside
-// it holds the same for tools that don't read TypeScript.
+// capability's revision and permissions, one with no calls included, and the host
+// inventory a build made from these specs hands every module. catalogue.json beside it
+// holds the same for tools that don't read TypeScript.
 export interface CatalogueArg {
   readonly name: string
   readonly since: number
@@ -28,10 +29,24 @@ export interface CatalogueCapability {
   readonly calls: readonly string[]
 }
 
+// What a build of Bifrost implements, as its code line hands every module: each
+// capability's revision, with each call's wire name and the arg keys Bifrost takes for it,
+// sorted. HostInventory.current is this one in Swift.
+export interface CatalogueInventory {
+  readonly schema: 1
+  readonly capabilities: {
+    readonly [name: string]: {
+      readonly revision: number
+      readonly calls: { readonly [wire: string]: readonly string[] }
+    }
+  }
+}
+
 export interface Catalogue {
   readonly catalogueVersion: 1
   readonly capabilities: { readonly [name: string]: CatalogueCapability }
   readonly calls: { readonly [path: string]: CatalogueCall }
+  readonly inventory: CatalogueInventory
 }
 
 export const catalogue = {
@@ -160,6 +175,30 @@ export const catalogue = {
       since: 1,
       permission: 'board-read',
       args: [],
+    },
+  },
+  inventory: {
+    schema: 1,
+    capabilities: {
+      storage: { revision: 1, calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] } },
+      notes: {
+        revision: 2,
+        calls: {
+          'notes.list': ['limit'],
+          'notes.write': ['body', 'cards', 'parent', 'title', 'topic'],
+          'notes.tidy': ['json', 'prompt', 'state', 'topic'],
+        },
+      },
+      slack: {
+        revision: 1,
+        calls: {
+          'slack.channels': [],
+          'slack.history': ['channel', 'limit'],
+          'slack.thread': ['channel', 'ts'],
+          'slack.user': ['id'],
+        },
+      },
+      board: { revision: 1, calls: { 'board.cards': ['filter'], 'board.size': [] } },
     },
   },
 } as const satisfies Catalogue

@@ -1,14 +1,23 @@
 // Tests the generated catalogue against the bifrost a module is handed, which client/calls.ts puts
 // together by hand: every function on bifrost is in the catalogue under its path, every path the
 // catalogue has is a function on bifrost, and calling one sends the catalogue's wire name with
-// exactly the args it lists, by position or in the call's { } group as it says. Node runs this
-// file as it is: node --test 'test/*.test.ts'
+// exactly the args it lists, by position or in the call's { } group as it says. Then it holds the
+// catalogue, its JSON copy and the harness to modules/protocol/wire.lock.json and to each other,
+// so a revision, a call, an arg or when one came can't differ between what the SDK, the tools and
+// the harness read. Node runs this file as it is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { bifrost } from '../src/client/calls.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
-import type { CatalogueCall } from '../src/client/generated/catalogue.ts'
+import type {
+  CatalogueCall,
+  CatalogueCapability,
+  CatalogueInventory,
+} from '../src/client/generated/catalogue.ts'
+import { callPermissions, hostInventory, parseCall } from '../src/testing/generated/index.ts'
 
 type Call = (name: string, args: Record<string, unknown>) => Promise<unknown>
 type SdkFunction = (...args: unknown[]) => Promise<unknown>
@@ -74,4 +83,109 @@ test('eachCallsCapabilityListsIt', () => {
   // links has permissions but no calls, and still lists what it lets a module ask for.
   assert.deepEqual(catalogue.capabilities.links.calls, [])
   assert.deepEqual(Object.keys(catalogue.capabilities.links.permissions), ['open-links'])
+})
+
+// The lock as the generator wrote it, read as data: each capability's revision, the calls and args
+// its surface has, with each call's permission, and the revision that brought each item.
+interface LockEntry {
+  readonly revision: number
+  readonly surface: {
+    readonly calls: {
+      readonly [wire: string]: { readonly permission: string | null; readonly args: object }
+    }
+  }
+  readonly introduced: {
+    readonly calls: { readonly [wire: string]: number }
+    readonly args: { readonly [wire: string]: { readonly [arg: string]: number } }
+    readonly permissions: { readonly [id: string]: number }
+  }
+}
+
+const generated = join(import.meta.dirname, '..', 'src', 'client', 'generated')
+const repo = join(import.meta.dirname, '..', '..', '..')
+const lock = JSON.parse(readFileSync(join(repo, 'modules', 'protocol', 'wire.lock.json'), 'utf8'))
+const locked = Object.entries(lock.capabilities as Record<string, LockEntry>)
+const inventory: CatalogueInventory = catalogue.inventory
+const inventoried = Object.entries(inventory.capabilities)
+const capabilities: { readonly [name: string]: CatalogueCapability } = catalogue.capabilities
+
+// catalogue.json, which tools that don't read TypeScript take, says what catalogue.ts says, and
+// the harness's inventory is the catalogue's.
+test('theCatalogueJSONAndTheHarnessHoldTheSameContract', () => {
+  const json = JSON.parse(readFileSync(join(generated, 'catalogue.json'), 'utf8'))
+  const { generatedBy, ...rest } = json
+  assert.equal(generatedBy, 'node modules/protocol/generate.ts')
+  assert.deepEqual(rest, catalogue)
+  assert.equal(hostInventory, catalogue.inventory)
+  assert.equal(hostInventory.schema, 1)
+})
+
+// Every capability the lock has, at the lock's revision, in the catalogue and the inventory alike,
+// each permission with the revision that brought it, and the inventory's calls and arg keys the
+// ones the lock's surface has.
+test('theCatalogueHasEachCapabilityAtTheLocksRevision', () => {
+  const names = locked.map(([name]) => name).sort()
+  assert.ok(names.length >= 7)
+  assert.deepEqual(Object.keys(catalogue.capabilities).sort(), names)
+  assert.deepEqual(inventoried.map(([name]) => name).sort(), names)
+  for (const [name, entry] of locked) {
+    const capability = capabilities[name]
+    assert.ok(capability !== undefined, name)
+    assert.equal(capability.revision, entry.revision, name)
+    const permissions = Object.entries(capability.permissions).map(([id, { since }]) => [id, since])
+    assert.deepEqual(Object.fromEntries(permissions), entry.introduced.permissions, name)
+    for (const [id, since] of permissions) {
+      assert.ok(Number(since) >= 1 && Number(since) <= entry.revision, `${name}: ${id}`)
+    }
+    const listed = inventory.capabilities[name]
+    assert.ok(listed !== undefined, name)
+    assert.equal(listed.revision, entry.revision, name)
+    const surface = Object.entries(entry.surface.calls)
+    assert.deepEqual(Object.keys(listed.calls).sort(), surface.map(([wire]) => wire).sort(), name)
+    for (const [wire, { args }] of surface) {
+      assert.deepEqual(listed.calls[wire], Object.keys(args).sort(), wire)
+    }
+  }
+})
+
+// Each call came at the revision the lock says, no later than its capability's, with its
+// permission, and each of its args at the lock's revision too, never before the call itself. An
+// arg that came after its call can be left out, as a module written before it never sends it.
+test('eachCallAndArgCameWhenTheLockSays', () => {
+  const byCapability = new Map(locked)
+  let checked = 0
+  for (const [path, call] of calls) {
+    const entry = byCapability.get(call.capability)
+    assert.ok(entry !== undefined, path)
+    assert.equal(call.since, entry.introduced.calls[call.wire], path)
+    assert.ok(call.since >= 1 && call.since <= entry.revision, path)
+    assert.equal(call.permission, entry.surface.calls[call.wire]?.permission, path)
+    const args = entry.introduced.args[call.wire] ?? {}
+    assert.deepEqual(call.args.map(arg => arg.name).sort(), Object.keys(args).sort(), path)
+    for (const arg of call.args) {
+      const what = `${path}: ${arg.name}`
+      assert.equal(arg.since, args[arg.name], what)
+      assert.ok(arg.since >= call.since && arg.since <= entry.revision, what)
+      if (arg.since > call.since) assert.ok(arg.optional, what)
+    }
+    checked += 1
+  }
+  const lockedCalls = locked.flatMap(([, entry]) => Object.keys(entry.introduced.calls))
+  assert.equal(checked, lockedCalls.length)
+})
+
+// Every call the inventory lists is one the harness reads rather than calling unknown-call, with
+// the permission the catalogue gives it, and the harness knows no call the inventory leaves out.
+// Each catalogue call is in its capability's inventory with its own args as the keys.
+test('everyInventoryCallIsOneTheHarnessKnows', () => {
+  const wires = inventoried.flatMap(([, capability]) => Object.keys(capability.calls))
+  for (const wire of wires) assert.notEqual(parseCall(wire, {}), 'unknown-call', wire)
+  assert.deepEqual(Object.keys(callPermissions).sort(), [...wires].sort())
+  const permissions = callPermissions as Readonly<Record<string, string | null>>
+  for (const [path, call] of calls) {
+    const keys = inventory.capabilities[call.capability]?.calls[call.wire]
+    assert.deepEqual(keys, call.args.map(arg => arg.name).sort(), path)
+    assert.equal(permissions[call.wire], call.permission, path)
+  }
+  assert.equal(calls.length, wires.length)
 })

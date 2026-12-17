@@ -1,6 +1,7 @@
 // A checked spec read into the shape the emitters and the wire lock work from: every form
 // resolved to what it is, each call's permission, client signature and Swift case settled, and
 // names worked out once. It assumes loadSpecs has passed the spec, so it trusts what it reads.
+import type { Lock } from './lock.ts'
 import type { Arg, Call, Core, Field, Json, Limit, Spec, Specs, ValueForm } from './spec.ts'
 
 // What a form is, with every name it uses resolved.
@@ -130,6 +131,34 @@ function argModel(spec: Spec, name: string, arg: Arg): ArgModel {
   if (Object.hasOwn(arg, 'default')) model.default = arg.default
   if (arg.target !== undefined) model.target = arg.target
   return model
+}
+
+// The shape of the host inventory, which HostInventory.schema in Swift holds too. It only moves
+// on for a change an older SDK would misread, as an SDK takes a schema it doesn't know for no
+// inventory at all.
+export const inventorySchema = 1
+
+export interface InventoryModel {
+  schema: number
+  capabilities: { [name: string]: { revision: number; calls: { [wire: string]: string[] } } }
+}
+
+// What a build made from these specs implements for modules, which its code line hands every
+// module as __bifrostEnvironment.inventory: each capability in core.json's order at the revision
+// the lock gives it, with each call's wire name and the arg keys Bifrost takes for it, sorted as
+// the line sorts them. HostInventory.current in Swift, the catalogue and the harness all hold this
+// one value, made from the same models as ModuleCall's names.
+export function inventory(specs: Specs, lock: Lock): InventoryModel {
+  const capabilities: InventoryModel['capabilities'] = {}
+  for (const model of models(specs)) {
+    const name = model.spec.capability
+    capabilities[name] = {
+      revision: lock.capabilities[name].revision,
+      calls: Object.fromEntries(model.calls.map(call =>
+        [call.wire, call.args.map(arg => arg.name).sort()])),
+    }
+  }
+  return { schema: inventorySchema, capabilities }
 }
 
 // Where bifrost hands a capability's calls when its spec has no sdk: straight on bifrost.

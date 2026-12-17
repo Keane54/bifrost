@@ -206,14 +206,14 @@ tag isn't its manifest's version, and only a good pair is held to the inventory.
 | A start, such as after going back to an older Bifrost | Incompatible with this version of Bifrost. in its panels and on its row, with no button | The module's record, so it runs again on a Bifrost that has what it needs. No host starts |
 
 A module that needs a capability this build doesn't have at all gets the same text as one that needs
-a later revision, as this build doesn't know the capability's title and its raw name doesn't belong
-in the message. Once Bifrost has a table of its releases and what each one ships, these name the
-first release that has everything the module needs instead, such as "Requires Bifrost 1.9.0 or
-later." and "1.5.0 requires Bifrost 1.9.0. Keeping 1.4.2.", and they never tell you to update
-without one. The Event log gets one line with the detail each time, every unmet requirement in name
-order as capability@revision with what this build has of it, such as "finder 1.5.0 incompatible.
-Requires github@1 (unavailable), slack@3 (available: 2)." The stores never check `requires` when
-they open, so a record a later Bifrost saved stays through a downgrade.
+a later revision, as a capability's name doesn't belong in the message. Once Bifrost has a table of
+its releases and what each one ships, these name the first release that has everything the module
+needs instead, such as "Requires Bifrost 1.9.0 or later." and "1.5.0 requires Bifrost 1.9.0.
+Keeping 1.4.2.", and they never tell you to update without one. The Event log gets one line with
+the detail each time, every unmet requirement in name order as capability@revision with what this
+build has of it, such as "finder 1.5.0 incompatible. Requires github@1 (unavailable), slack@3
+(available: 2)." The stores never check `requires` when they open, so a record a later Bifrost
+saved stays through a downgrade.
 
 ## Installing a module
 
@@ -957,8 +957,9 @@ call needs and chose the target it reads, such as a Slack channel, and which of 
 to mask in the answer. The generated `ModuleCall` reads the call and hands it to its capability's
 service in a `CapabilityServices`, which holds the core's services for a real run and samples for
 a sample run, so nothing a sample run calls can reach a real service. `CallLimits`,
-`CallRefusal`'s codes and messages, `ModulePermission`'s ids, tiers and titles and the keys
-sample-data.json takes are generated from the specs too.
+`CallRefusal`'s codes and messages, `ModulePermission`'s ids, tiers and titles, the keys
+sample-data.json takes and the host inventory, `HostInventory.current`, are generated from the
+specs too, the inventory with each capability at the revision `wire.lock.json` gives it.
 
 ### Storage
 
