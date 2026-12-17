@@ -91,6 +91,11 @@ const categories: Record<number, Category> = {
 interface Loaded {
   readonly files: ProjectFiles
   readonly config: ParsedCommandLine
+  // The settings the program is made with: the project's own, with noCheck always off.
+  readonly options: ParsedCommandLine['options']
+  // Whether the settings check for null and undefined, which an unguarded optional call's error
+  // needs, so a capability check means nothing without it.
+  readonly nullChecks: boolean
   readonly rootFiles: readonly string[]
   // The SDK's types entry and the client file beside it that gets replaced, when the module's
   // entry can import the SDK at all.
@@ -138,18 +143,23 @@ export class CompilerSession {
     this.#loaded = this.#read(files, sdk)
   }
 
+  // Whether the loaded settings let a capability check work, which needs strictNullChecks.
+  get nullChecks(): boolean {
+    return this.#require().nullChecks
+  }
+
   // Makes a fresh program for the loaded project with the given client declarations, which later
   // derived checks start from.
   baseline(declarations: string): void {
     const loaded = this.#require()
     this.#dropBaseline()
-    const { config, rootFiles } = loaded
+    const { config, options, rootFiles } = loaded
     const snapshot = this.#api.createSnapshot({
       fileSystem: createFileSystemLayer(loaded.sdk ? [[loaded.sdk.client, declarations]] : []),
       createPrograms: [
         {
           rootFiles,
-          compilerOptions: config.options,
+          compilerOptions: options,
           options: {
             projectReferences: config.projectReferences,
             configFileParsingDiagnostics: config.errors,
@@ -235,11 +245,17 @@ export class CompilerSession {
 
   #read(files: ProjectFiles, sdk: SdkBinding): Loaded {
     const config = this.#api.parseConfigFile(files.tsconfig)
+    // noCheck only says not to check the types, which is the one thing this is for, so it's always
+    // off here. strictNullChecks is left as the project has it, as turning it on would add errors
+    // all over code the project's own tsc passes, so the module compiler reports that instead.
+    // TypeScript 7 is strict when the settings don't say, and extends is already folded in.
+    const options = { ...config.options, noCheck: false }
+    const nullChecks = config.options.strictNullChecks ?? config.options.strict ?? true
     // The entry is checked even when the tsconfig's include leaves it out, as it's what gets built.
     const rootFiles = config.fileNames.some(name => name === files.entry)
       ? [...config.fileNames]
       : [...config.fileNames, files.entry]
-    const resolver = this.#api.createModuleResolver(config.options)
+    const resolver = this.#api.createModuleResolver(options)
     let resolved: string | undefined
     try {
       resolved = resolver.resolveModuleName(sdk.specifier, dirname(files.entry)).resolvedModule
@@ -257,7 +273,16 @@ export class CompilerSession {
       found = { entry: resolved, client }
     }
     const settings = JSON.stringify([config, rootFiles, found, files])
-    return { files, config, rootFiles, sdk: found, specifier: sdk.specifier, settings }
+    return {
+      files,
+      config,
+      options,
+      nullChecks,
+      rootFiles,
+      sdk: found,
+      specifier: sdk.specifier,
+      settings,
+    }
   }
 
   // The SDK's import has to lead to the declarations the session gave it: when the program has

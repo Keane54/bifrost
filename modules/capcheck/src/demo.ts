@@ -21,29 +21,18 @@ const usage =
 
 // The machine-readable form, version 1: one object per diagnostic.
 export function asJSON({ diagnostics }: Diagnostics): object[] {
-  return diagnostics.map(each =>
-    each.code === 'BF-CAP-001'
-      ? {
-          schemaVersion: 1,
-          code: each.code,
-          file: each.file,
-          line: each.line,
-          column: each.column,
-          operation: each.operation,
-          minimum: each.minimum,
-          introduced: each.introduced,
-          manifest: each.manifest,
-          fixes: each.fixes,
-        }
-      : {
-          schemaVersion: 1,
-          code: each.code,
-          file: each.file,
-          line: each.line,
-          column: each.column,
-          message: each.message,
-        },
-  )
+  return diagnostics.map(each => {
+    const { code, file, line, column } = each
+    if (each.code === 'BF-CAP-001') {
+      const { operation, minimum, introduced, manifest, fixes } = each
+      const capability = { operation, minimum, introduced, manifest, fixes }
+      return { schemaVersion: 1, code, file, line, column, ...capability }
+    }
+    if (each.code === 'BF-CAP-003') {
+      return { schemaVersion: 1, code, file, line, column, setting: each.setting }
+    }
+    return { schemaVersion: 1, code, file, line, column, message: each.message }
+  })
 }
 
 // The form an author reads, with the words the plan proposes for BF-CAP-001.
@@ -52,8 +41,15 @@ export function asText({ diagnostics }: Diagnostics): string {
 }
 
 function text(each: ModuleDiagnostic): string {
-  const place = `${each.file}:${each.line}:${each.column}`
+  const place = each.line === null ? each.file : `${each.file}:${each.line}:${each.column}`
   const where = each.file === null ? each.code : `${place}  ${each.code}`
+  if (each.code === 'BF-CAP-003') {
+    return [
+      where,
+      `Capability checks need ${each.setting}, which this project's settings turn off.`,
+      `  Turn on strict, or ${each.setting}, in ${each.file}.`,
+    ].join('\n')
+  }
   if (each.code !== 'BF-CAP-001') return `${where}\n${each.message}`
   const title = catalogue.capabilities.find(({ name }) => name === each.capability)?.title ?? ''
   const call = each.operation.slice(each.capability.length + 1)

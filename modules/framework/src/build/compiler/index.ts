@@ -11,18 +11,24 @@
 // from it rather than start the compiler again. check always starts afresh; simulate only
 // derives when the project on disk is still the one the baseline describes, and starts afresh
 // otherwise. Anything that goes wrong releases it all, as does close.
+//
+// A capability check rests on TypeScript's own error for an unguarded optional call, which only
+// comes with strictNullChecks, so a project that turns it off gets BF-CAP-003 saying so, and never
+// a clean result that looks as if the check ran.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { relative, resolve, sep } from 'node:path'
+import { dirname, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-import { CompilerSession } from './adapter.ts'
-import type { FoundDiagnostic, ProjectFiles } from './adapter.ts'
+import type { CompilerSession, FoundDiagnostic, ProjectFiles } from './adapter.ts'
 import type { Catalogue, SdkBinding } from './catalogue.ts'
 import { clientDeclarations } from './declarations.ts'
 import type { ClientDeclarations } from './declarations.ts'
 import { minimumsFor, ModuleCompilerError, requirementsOf } from './requirements.ts'
+import { checkTypeScript } from './toolchain.ts'
 
 export type { Catalogue, CatalogueCapability, CatalogueOperation, SdkBinding } from './catalogue.ts'
 export { ModuleCompilerError } from './requirements.ts'
+export { requiredTypeScript } from './toolchain.ts'
 
 // The module to check, by its folder and, where they aren't the defaults, its files in it.
 export interface ModuleInput {
@@ -71,7 +77,19 @@ export interface TypeScriptDiagnostic {
   readonly message: string
 }
 
-export type ModuleDiagnostic = CapabilityDiagnostic | TypeScriptDiagnostic
+// Project settings that stop the capability check working, which is an error, as a result
+// without capability diagnostics would otherwise read as a module that has none.
+export interface ConfigurationDiagnostic {
+  readonly code: 'BF-CAP-003'
+  // The tsconfig, from the module's folder, and the setting it needs on. It isn't about a line,
+  // as the setting can come through extends.
+  readonly file: string
+  readonly line: null
+  readonly column: null
+  readonly setting: 'strictNullChecks'
+}
+
+export type ModuleDiagnostic = CapabilityDiagnostic | ConfigurationDiagnostic | TypeScriptDiagnostic
 
 export interface Diagnostics {
   // The revision of each capability the check counted on.
@@ -90,6 +108,18 @@ interface Inputs {
   readonly requires: Readonly<Record<string, number>>
 }
 
+type Adapter = typeof import('./adapter.ts')
+
+// The adapter, loaded once the TypeScript it imports has been checked, so a missing or wrong
+// compiler gets a reason rather than a failed import. It waits for one turn of the event loop
+// first: the compiler's work is synchronous, and a closed compiler's process is only reaped when
+// the loop turns, so a caller awaiting check after check would otherwise collect exited ones.
+async function adapter(): Promise<Adapter> {
+  await new Promise(resolve => setImmediate(resolve))
+  checkTypeScript(dirname(fileURLToPath(import.meta.url)))
+  return import('./adapter.ts')
+}
+
 export class ModuleCompiler {
   readonly #catalogue: Catalogue
   readonly #sdk: SdkBinding
@@ -103,9 +133,10 @@ export class ModuleCompiler {
 
   async check(module: ModuleInput): Promise<Diagnostics> {
     this.close()
+    const { CompilerSession } = await adapter()
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
-      return this.#analyse(inputs, inputs.requires, session => {
+      return this.#analyse(CompilerSession, inputs, inputs.requires, session => {
         session.baseline(this.#declarations(inputs.requires).text)
         return session.diagnostics()
       })
@@ -113,11 +144,12 @@ export class ModuleCompiler {
   }
 
   async simulate(module: ModuleInput, changes: ProposedChanges): Promise<Diagnostics> {
+    const { CompilerSession } = await adapter()
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
       const proposed = { requires: { ...inputs.requires, ...changes.requires } }
       const requires = requirementsOf(proposed, inputs.manifest, this.#catalogue)
-      return this.#analyse(inputs, requires, (session, fresh) => {
+      return this.#analyse(CompilerSession, inputs, requires, (session, fresh) => {
         if (fresh) session.baseline(this.#declarations(inputs.requires).text)
         return session.derive(this.#declarations(requires).text)
       })
@@ -151,6 +183,7 @@ export class ModuleCompiler {
   // check, and the mapping of what it found. The session is reused only for the same files and
   // only while the project on disk is unchanged.
   #analyse(
+    open: Adapter['CompilerSession'],
     inputs: Inputs,
     requires: Readonly<Record<string, number>>,
     run: (session: CompilerSession, fresh: boolean) => FoundDiagnostic[],
@@ -163,16 +196,22 @@ export class ModuleCompiler {
     let session = kept
     if (!reuse || session === undefined) {
       this.close()
-      session = CompilerSession.open(inputs.files.root)
+      session = open.open(inputs.files.root)
       this.#session = session
       this.#files = inputs.files
       session.load(inputs.files, this.#sdk)
     }
     const found = run(session, !reuse)
-    return {
-      minimums,
-      diagnostics: found.map(each => this.#diagnostic(each, inputs, minimums, declarations)),
+    const diagnostics = found.map(each => this.#diagnostic(each, inputs, minimums, declarations))
+    if (session.nullChecks) return { minimums, diagnostics }
+    const setting: ConfigurationDiagnostic = {
+      code: 'BF-CAP-003',
+      file: fromRoot(inputs.files.root, inputs.files.tsconfig),
+      line: null,
+      column: null,
+      setting: 'strictNullChecks',
     }
+    return { minimums, diagnostics: [setting, ...diagnostics] }
   }
 
   #declarations(requires: Readonly<Record<string, number>>): ClientDeclarations {

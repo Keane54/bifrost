@@ -24,6 +24,11 @@ import { clientDeclarations } from '../src/build/compiler/declarations.ts'
 import { ModuleCompiler, ModuleCompilerError } from '../src/build/compiler/index.ts'
 import type { Diagnostics, ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import { minimumsFor } from '../src/build/compiler/requirements.ts'
+import {
+  checkTypeScript,
+  isCompatible,
+  requiredTypeScript,
+} from '../src/build/compiler/toolchain.ts'
 import { catalogue, edit, project, sdk, tree } from './module-compiler-fixture.ts'
 
 const modules = join(import.meta.dirname, '..', '..')
@@ -69,11 +74,17 @@ function applied(t: TestContext, root: string, slack: number): string {
 }
 
 // The compiler processes this test process has running, which close has to bring to none. A
-// process can take a moment to go once it's told to.
+// process can take a moment to go once it's told to. pgrep exits 1 when it finds nothing, and
+// anything else that isn't a list means the processes couldn't be listed, which fails the test
+// rather than passing as none.
 function compilerProcesses(expected: number): number {
   let count = -1
   for (let attempt = 0; attempt < 40; attempt++) {
     const done = spawnSync('pgrep', ['-P', String(process.pid)], { encoding: 'utf8' })
+    if (done.error !== undefined || (done.status !== 0 && done.status !== 1)) {
+      const why = done.error?.message ?? `exit ${done.status}: ${done.stderr}`
+      throw new Error(`pgrep couldn't list this process's children (${why}).`)
+    }
     count = done.stdout.split('\n').filter(line => line.trim() !== '').length
     if (count === expected) return count
     execFileSync('sleep', ['0.05'])
@@ -400,6 +411,96 @@ test('theCompilerIsReleasedOnCloseAndOnFailure', async t => {
   assert.equal(compilerProcesses(0), 0)
   // And the next check starts clean.
   assert.deepEqual((await service.check({ root })).diagnostics, [search(2), unrelated])
+})
+
+// A capability check rests on TypeScript's error for an unguarded optional call, which only comes
+// with strictNullChecks. Settings that turn it off, directly or through extends, get BF-CAP-003
+// from check and simulate alike, never a result that looks clean, and noCheck is always overridden
+// in memory. Either way the tsconfig files on disk stay as they were.
+test('theSettingsACapabilityCheckNeedsAreEnforcedOrReported', async t => {
+  const fixture = join(import.meta.dirname, 'module-compiler', 'project', 'tsconfig.json')
+  const own = JSON.parse(readFileSync(fixture, 'utf8'))
+  const withOptions = (options: Record<string, unknown>) =>
+    JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, ...options } })
+  const throughExtends = (options: Record<string, unknown>) => ({
+    'tsconfig.base.json': JSON.stringify({ compilerOptions: options }),
+    'tsconfig.json': JSON.stringify({ ...own, extends: './tsconfig.base.json' }),
+  })
+  const reported: ModuleDiagnostic = {
+    code: 'BF-CAP-003',
+    file: 'tsconfig.json',
+    line: null,
+    column: null,
+    setting: 'strictNullChecks',
+  }
+  const cases = [
+    [
+      'strictNullChecks turned off',
+      { 'tsconfig.json': withOptions({ strictNullChecks: false }) },
+      false,
+    ],
+    ['strict turned off', { 'tsconfig.json': withOptions({ strict: false }) }, false],
+    [
+      'strict off with strictNullChecks on',
+      { 'tsconfig.json': withOptions({ strict: false, strictNullChecks: true }) },
+      true,
+    ],
+    ['strictNullChecks off through extends', throughExtends({ strictNullChecks: false }), false],
+    ['noCheck on', { 'tsconfig.json': withOptions({ noCheck: true }) }, true],
+    ['noCheck on through extends', throughExtends({ noCheck: true }), true],
+  ] as const
+  for (const [name, files, works] of cases) {
+    const root = project(t, { files })
+    const before = tree(root)
+    const service = compiler(t)
+    const checked = await service.check({ root })
+    const raised = await service.simulate({ root }, { requires: { slack: 3 } })
+    if (works) {
+      assert.deepEqual(checked.diagnostics, [search(2), unrelated], name)
+      assert.deepEqual(raised.diagnostics, [unrelated], name)
+    } else {
+      assert.deepEqual(checked.diagnostics, [reported, unrelated], name)
+      assert.deepEqual(raised.diagnostics, [reported, unrelated], name)
+    }
+    assert.deepEqual(tree(root), before, name)
+  }
+})
+
+// The framework takes TypeScript as a peer, so a module with none, or with one the compiler's API
+// doesn't match, is told which version it needs and how to get it.
+test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
+  const manifest = join(import.meta.dirname, '..', 'package.json')
+  const framework = JSON.parse(readFileSync(manifest, 'utf8'))
+  assert.equal(requiredTypeScript, framework.peerDependencies.typescript)
+  const folder = mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-typescript-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const fix = `pnpm add -D typescript@${requiredTypeScript}`
+  assert.throws(
+    () => checkTypeScript(folder),
+    new ModuleCompilerError(
+      `The module compiler needs TypeScript ${requiredTypeScript}, and none is installed. ` +
+        `Add it with ${fix}.`,
+    ),
+  )
+  const installed = join(folder, 'node_modules', 'typescript')
+  mkdirSync(installed, { recursive: true })
+  for (const version of ['7.0.2', '7.1.0-beta', '7.2.0', '6.0.3']) {
+    const exports = { './package.json': './package.json' }
+    writeFileSync(join(installed, 'package.json'), JSON.stringify({ version, exports }))
+    assert.throws(
+      () => checkTypeScript(folder),
+      new ModuleCompilerError(
+        `The module compiler needs TypeScript ${requiredTypeScript}, and ${version} is ` +
+          `installed. Change it with ${fix}.`,
+      ),
+      version,
+    )
+  }
+  for (const version of [requiredTypeScript, '7.1.1-rc.2', '7.1.1', '7.1.4']) {
+    assert.equal(isCompatible(version), true, version)
+  }
+  // The workspace's own TypeScript is the one the compiler uses here, and passes.
+  checkTypeScript(join(import.meta.dirname, '..', 'src', 'build', 'compiler'))
 })
 
 // The production files that could reach for the compiler: every package's own code and scripts,

@@ -89,6 +89,33 @@ test('aCleanModuleExitsZero', t => {
   assert.deepEqual(run(root), { status: 0, stdout: '', stderr: '' })
 })
 
+test('settingsThatStopTheCheckAreAnErrorNotACleanResult', t => {
+  const root = project(t, { compilerOptions: { strictNullChecks: false } })
+  const json = run('--json', root)
+  assert.equal(json.status, 1)
+  assert.deepEqual(JSON.parse(json.stdout), [
+    {
+      schemaVersion: 1,
+      code: 'BF-CAP-003',
+      file: 'tsconfig.json',
+      line: null,
+      column: null,
+      setting: 'strictNullChecks',
+    },
+    unrelated,
+  ])
+  const text = run(root)
+  assert.equal(text.status, 1)
+  assert.equal(
+    text.stdout.split('\n\n')[0],
+    [
+      'tsconfig.json  BF-CAP-003',
+      "Capability checks need strictNullChecks, which this project's settings turn off.",
+      '  Turn on strict, or strictNullChecks, in tsconfig.json.',
+    ].join('\n'),
+  )
+})
+
 test('whatCantBeCheckedExitsTwoWithAnEmptyStdout', t => {
   for (const args of [[], ['--json'], ['a', 'b'], ['--preview', 'slack', 'x'], ['--nope', 'x']]) {
     const done = run(...args)
