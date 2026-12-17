@@ -36,11 +36,15 @@ import type { Core, Json, Limit, Spec } from './spec.ts'
 
 export const generatedBy = 'node modules/protocol/generate.ts'
 
-// The form of wire.lock.json this generator writes and reads. It goes up when the lock holds
-// something an older generator would misread, so a base in another form fails plainly. Form 2
-// took the revisions and the history of each item out of the specs and into the lock, with each
-// capability's policy beside its surface. A change to what the fingerprint covers needs a new form
-// too, as an old lock's fingerprints would make every capability look changed.
+// The form of wire.lock.json this generator writes, and the only one readLock reads: a lock that
+// says any other fails with that number rather than being misread. Form 2 took the revisions and
+// the history of each item out of the specs and into the lock, with each capability's policy
+// beside its surface. planLock compares each fingerprint with the base's as the base stored it, so
+// a change to what a fingerprint covers gives every entry whose fingerprint moves the next
+// revision, and a new form makes a base in the old one fail, as nothing reads it. Until main has a
+// lock, either is made by rewriting the seed in place with every revision and history kept, as the
+// README's seed section says. After that, either first needs a planner that reads the old form, or
+// works the base's fingerprints out again from the surface and policy it stored.
 export const lockVersion = 2
 
 export interface Lock {

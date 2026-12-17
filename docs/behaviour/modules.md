@@ -870,14 +870,20 @@ cap on every call, and the revision that brought each call, arg, code and the li
 this doc's "since" notes come from. Nobody types a revision: the generator works each one out
 against the lock as the base commit has it, so anything a module could notice that changed goes up
 by one from the base however many edits made it, and a change can't rewrite the lock to suit itself.
-It refuses a change that would break a module, such as a call, an arg or a code that goes, a cap or
-a rate that gets smaller or a new value in an enum an answer gives, whatever else changes, lists a
-change of policy, such as a permission's tier, for a person to review, and leaves wording such as a
-refusal's message out of it. `scripts/check.sh` runs it with `--check`, which also fails when a
-generated file is stale, and CI hands it the PR's base commit, or the commit before the push. Every
-example in a spec runs through Heimdall's router as a sample run (`CapabilityExamplesTests`) and
-through the framework's harness (`capability-examples.test.ts`), so both give the same answer, or
-the same refusal, for the same call. Those two agree because the same generator made both sides,
+It refuses a change that would break a module whatever else changes, such as a call, an arg, a
+code or a cap that goes, a cap that allows less, read the way it means it, so a lower value, a
+narrower range, a shorter time allowed or a longer wait, a rate that lets a call be made less
+often, any change to a permission's target but a higher limit, as saved grants would need a
+migration, or a new value in an enum an answer gives, and the protocol README lists every rule. A
+cap whose spec marks it `reviewOnly`, as a default the user can change or something about how
+Bifrost works, such as when storage writes to disk, only gets a review, like any other change of
+policy, such as a permission's tier. Wording such as a refusal's message stays out of it, and so
+does the order of anything a module reads by name or as a set, such as an enum's values.
+`scripts/check.sh` runs it with `--check`, which also fails when a generated file is stale, and CI
+hands it the PR's base commit, or the commit before the push. Every example in a spec runs through
+Heimdall's router as a sample run (`CapabilityExamplesTests`) and through the framework's harness
+(`capability-examples.test.ts`), so both give the same answer, or the same refusal, for the same
+call. Those two agree because the same generator made both sides,
 so two modules built with older SDKs are kept compiled in HeimdallTests' `Fixtures/OldClients` as
 well: a development client built from the v1.7.0 source, and the unreleased Slack and links client
 from eb0222a9. `scripts/module-host-check/old-clients.sh`, which `scripts/check.sh` runs, starts
