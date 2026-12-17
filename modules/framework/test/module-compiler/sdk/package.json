@@ -6,6 +6,7 @@
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
-    }
+    },
+    "./tsconfig.module.json": "./tsconfig.module.json"
   }
 }

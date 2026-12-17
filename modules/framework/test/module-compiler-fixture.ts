@@ -4,7 +4,10 @@
 // enough of React's types for JSX, and module-compiler/project is a module shaped like the
 // scaffold's that requires Slack 2 and calls search unguarded next to an ordinary type error.
 // Each test gets its own copy of the project in a temporary folder, with the other two linked
-// into its node_modules from a store beside it, as pnpm would.
+// into its node_modules from a store beside it, as pnpm would. The SDK there carries the real
+// framework's tsconfig.module.json, so a project can extend the one module config. The two leaky
+// packages stand in for dependencies whose declarations widen the module's program, and are only
+// linked in when a test asks for them.
 import { createHash } from 'node:crypto'
 import {
   cpSync,
@@ -25,6 +28,32 @@ import type { TestContext } from 'node:test'
 import type { Catalogue, SdkBinding } from '../src/build/compiler/index.ts'
 
 const fixture = join(import.meta.dirname, 'module-compiler')
+
+// The one module config, which the framework ships and a module's tsconfig extends.
+export const moduleConfig = join(import.meta.dirname, '..', 'tsconfig.module.json')
+
+// The workspace's own Node types, which the leaky-node package's reference reaches, as a real
+// dependency that runs under Node would bring them.
+const nodeTypes = join(import.meta.dirname, '..', '..', 'node_modules', '@types', 'node')
+
+// The fixture project's tsconfig as the scaffold now writes it, extending the module config.
+export const extendingTsconfig = `${JSON.stringify(
+  {
+    extends: '@bifrost-modules/module-framework/tsconfig.module.json',
+    compilerOptions: {
+      strict: true,
+      module: 'preserve',
+      moduleResolution: 'bundler',
+      jsx: 'react-jsx',
+      verbatimModuleSyntax: true,
+      noEmit: true,
+      paths: { '~/*': ['./src/*'] },
+    },
+    include: ['src'],
+  },
+  null,
+  2,
+)}\n`
 
 export const catalogue: Catalogue = Object.freeze({
   capabilities: [{ name: 'slack', title: 'Slack', baseline: 1, latest: 3 }],
@@ -73,6 +102,8 @@ export interface ProjectChanges {
   readonly slack?: number | null
   // Settings to add to the tsconfig's compilerOptions.
   readonly compilerOptions?: Readonly<Record<string, unknown>>
+  // The leaky packages to install, which only project() can do.
+  readonly leaky?: readonly ('leaky-lib' | 'leaky-node')[]
 }
 
 // A new copy of the fixture project, with its real path, as the compiler reports real paths.
@@ -84,9 +115,21 @@ export function project(t: Pick<TestContext, 'after'>, changes: ProjectChanges =
   for (const name of ['sdk', 'react']) {
     cpSync(join(fixture, name), join(temp, 'store', name), { recursive: true })
   }
+  cpSync(moduleConfig, join(temp, 'store', 'sdk', 'tsconfig.module.json'))
   mkdirSync(join(root, 'node_modules', '@bifrost-modules'), { recursive: true })
   symlinkSync(join(temp, 'store', 'sdk'), join(root, 'node_modules', sdk.specifier))
   symlinkSync(join(temp, 'store', 'react'), join(root, 'node_modules', 'react'))
+  // Each leaky package goes in pnpm's layout, in a node_modules of its own in the store with its
+  // dependencies beside it, which is where its reference to Node's types finds them.
+  for (const name of changes.leaky ?? []) {
+    const modules = join(temp, 'store', name, 'node_modules')
+    cpSync(join(fixture, name), join(modules, name), { recursive: true })
+    if (name === 'leaky-node') {
+      mkdirSync(join(modules, '@types'), { recursive: true })
+      symlinkSync(realpathSync(nodeTypes), join(modules, '@types', 'node'))
+    }
+    symlinkSync(join(modules, name), join(root, 'node_modules', name))
+  }
   edit(root, changes)
   return root
 }
