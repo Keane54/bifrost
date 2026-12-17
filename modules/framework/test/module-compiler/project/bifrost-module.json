@@ -1,0 +1,8 @@
+{
+  "framework": 1,
+  "id": "fixture-module",
+  "name": "Fixture module",
+  "panels": [{ "id": "main", "title": "Fixture", "icon": "check" }],
+  "requires": { "slack": 2 },
+  "version": "0.1.0"
+}

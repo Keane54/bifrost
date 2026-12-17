@@ -1,0 +1,403 @@
+// The only place the build tools talk to the TypeScript compiler, through its public
+// typescript/sync API. A session reads the module's own tsconfig, so its strictness, JSX, module
+// resolution and paths all apply, finds the declaration file the SDK's import leads to, and checks
+// the project with that one file replaced in memory by a filesystem layer over the real disk.
+// Everything that leaves here is plain data, read before the snapshot it came from goes. Reads go
+// to the disk as usual, but a write or a removal stops the compiler, so a check can never change
+// the project.
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, relative, sep } from 'node:path'
+
+import {
+  getCombinedNodeFlags,
+  getTouchingPropertyName,
+  isBindingElement,
+  isIdentifier,
+  isObjectBindingPattern,
+  isPropertyAccessExpression,
+  isVariableDeclaration,
+  NodeFlags,
+} from 'typescript/ast'
+import type { Node, SourceFile } from 'typescript/ast'
+import { createFileSystemLayer, serverFS } from 'typescript/fs'
+import type { FileSystemCallbacks } from 'typescript/fs'
+import {
+  API,
+  DiagnosticCategory,
+  ModuleKind,
+  flattenDiagnosticMessage,
+  sortAndDeduplicateDiagnostics,
+} from 'typescript/sync'
+import type {
+  Checker,
+  Diagnostic,
+  ParsedCommandLine,
+  Program,
+  Snapshot,
+  Symbol as CompilerSymbol,
+  SyntheticProjectId,
+} from 'typescript/sync'
+
+import type { SdkBinding } from './catalogue.ts'
+import { ModuleCompilerError } from './requirements.ts'
+
+// The module's files, as full paths, with the folder's real path, as the compiler reports real
+// paths.
+export interface ProjectFiles {
+  readonly root: string
+  readonly tsconfig: string
+  readonly entry: string
+}
+
+export type Category = 'error' | 'warning' | 'suggestion' | 'message'
+
+export interface FoundDiagnostic {
+  readonly code: number
+  readonly category: Category
+  readonly file: string | undefined
+  // Both count from 1.
+  readonly line: number | undefined
+  readonly column: number | undefined
+  readonly message: string
+  // For a call TypeScript says might be undefined, when the callee leads back to a call declared
+  // in the replaced client file: that call as Interface.member, and where its name is in the
+  // module's code.
+  readonly member?: { readonly key: string; readonly line: number; readonly column: number }
+}
+
+// TypeScript's "Cannot invoke an object which is possibly 'undefined'", which an unguarded call to
+// an optional function gets.
+const possiblyUndefinedCall = 2722
+
+const readOnly: FileSystemCallbacks = {
+  directoryExists: serverFS.useOS,
+  fileExists: serverFS.useOS,
+  getAccessibleEntries: serverFS.useOS,
+  readFile: serverFS.useOS,
+  realpath: serverFS.useOS,
+  stat: serverFS.useOS,
+  writeFile: serverFS.error,
+  removeFile: serverFS.error,
+}
+
+const categories: Record<number, Category> = {
+  [DiagnosticCategory.Error]: 'error',
+  [DiagnosticCategory.Warning]: 'warning',
+  [DiagnosticCategory.Suggestion]: 'suggestion',
+  [DiagnosticCategory.Message]: 'message',
+}
+
+interface Loaded {
+  readonly files: ProjectFiles
+  readonly config: ParsedCommandLine
+  readonly rootFiles: readonly string[]
+  // The SDK's types entry and the client file beside it that gets replaced, when the module's
+  // entry can import the SDK at all.
+  readonly sdk: { readonly entry: string; readonly client: string } | undefined
+  readonly specifier: string
+  // The settings and inputs the program was made from, to tell whether they've changed.
+  readonly settings: string
+}
+
+interface Baseline {
+  readonly snapshot: Snapshot
+  readonly program: Program<SyntheticProjectId>
+  // Every file the program read, with its size and time, or its content's hash for the module's
+  // own files, to tell whether the project on disk has moved on.
+  readonly stamps: string
+}
+
+// One compiler process and at most one project's baseline. Nothing here is shared between
+// sessions, and close releases the snapshot and the process.
+export class CompilerSession {
+  readonly #api: API
+  #loaded: Loaded | undefined
+  #baseline: Baseline | undefined
+  #closed = false
+
+  private constructor(api: API) {
+    this.#api = api
+  }
+
+  static open(root: string): CompilerSession {
+    // The compiler's client writes a timing report when it closes if TS_API_TIMING_DIR is set,
+    // which would break the rule that a check writes nothing, so the variable is held back while
+    // the client and its process start, which is when it's read.
+    const timing = process.env.TS_API_TIMING_DIR
+    delete process.env.TS_API_TIMING_DIR
+    try {
+      return new CompilerSession(new API({ cwd: root, fs: readOnly }))
+    } finally {
+      if (timing !== undefined) process.env.TS_API_TIMING_DIR = timing
+    }
+  }
+
+  // Reads the project's settings and finds the SDK's client file.
+  load(files: ProjectFiles, sdk: SdkBinding): void {
+    this.#loaded = this.#read(files, sdk)
+  }
+
+  // Makes a fresh program for the loaded project with the given client declarations, which later
+  // derived checks start from.
+  baseline(declarations: string): void {
+    const loaded = this.#require()
+    this.#dropBaseline()
+    const { config, rootFiles } = loaded
+    const snapshot = this.#api.createSnapshot({
+      fileSystem: createFileSystemLayer(loaded.sdk ? [[loaded.sdk.client, declarations]] : []),
+      createPrograms: [
+        {
+          rootFiles,
+          compilerOptions: config.options,
+          options: {
+            projectReferences: config.projectReferences,
+            configFileParsingDiagnostics: config.errors,
+          },
+        },
+      ],
+    })
+    const [program] = snapshot.operation.createdPrograms
+    this.#baseline = { snapshot, program, stamps: stampsOf(program, loaded.files.root) }
+    this.#confirmSdk(program, declarations)
+  }
+
+  // The baseline's diagnostics.
+  diagnostics(): FoundDiagnostic[] {
+    const baseline = this.#requireBaseline()
+    return this.#collect(baseline.program)
+  }
+
+  // The project with other client declarations, checked in a snapshot derived from the baseline,
+  // which keeps its own program and answer.
+  derive(declarations: string): FoundDiagnostic[] {
+    const loaded = this.#require()
+    const baseline = this.#requireBaseline()
+    if (loaded.sdk === undefined) return this.#collect(baseline.program)
+    // The layer marks the synthetic program dirty, and the snapshot only rebuilds a dirty program
+    // it's asked to, so without ensurePrograms the derived snapshot hands back the baseline's
+    // program and its stale diagnostics, both ways round, whatever change notifications say. This
+    // keeps the compiler's lazy, incremental rebuild; reconfiguring the program also works but is
+    // for a real change of options or root files. The dirty check refuses a program that wasn't
+    // rebuilt, so a stale answer can't get through unnoticed.
+    const derived = baseline.snapshot.update({
+      fileSystem: createFileSystemLayer([[loaded.sdk.client, declarations]]),
+      ensurePrograms: [baseline.program.id],
+    })
+    try {
+      const project = derived.getProject(baseline.program.id)
+      if (project === undefined || project.dirty) {
+        throw new Error("The compiler handed back a program it hadn't rebuilt.")
+      }
+      this.#confirmSdk(project.program, declarations)
+      return this.#collect(project.program)
+    } finally {
+      derived.dispose()
+    }
+  }
+
+  // Whether the project on disk is still the one the baseline was made from: the same settings,
+  // root files and SDK, and every file it read unchanged.
+  isCurrent(files: ProjectFiles, sdk: SdkBinding): boolean {
+    const loaded = this.#loaded
+    const baseline = this.#baseline
+    if (loaded === undefined || baseline === undefined) return false
+    const now = this.#read(files, sdk)
+    if (now.settings !== loaded.settings) return false
+    return stampsOf(baseline.program, files.root) === baseline.stamps
+  }
+
+  close(): void {
+    if (this.#closed) return
+    this.#closed = true
+    try {
+      this.#dropBaseline()
+    } finally {
+      this.#api.close()
+    }
+  }
+
+  #dropBaseline(): void {
+    const baseline = this.#baseline
+    this.#baseline = undefined
+    if (baseline !== undefined && !baseline.snapshot.isDisposed()) baseline.snapshot.dispose()
+  }
+
+  #require(): Loaded {
+    if (this.#closed || this.#loaded === undefined) throw new Error('The session has no project.')
+    return this.#loaded
+  }
+
+  #requireBaseline(): Baseline {
+    if (this.#baseline === undefined) throw new Error('The session has no baseline.')
+    return this.#baseline
+  }
+
+  #read(files: ProjectFiles, sdk: SdkBinding): Loaded {
+    const config = this.#api.parseConfigFile(files.tsconfig)
+    // The entry is checked even when the tsconfig's include leaves it out, as it's what gets built.
+    const rootFiles = config.fileNames.some(name => name === files.entry)
+      ? [...config.fileNames]
+      : [...config.fileNames, files.entry]
+    const resolver = this.#api.createModuleResolver(config.options)
+    let resolved: string | undefined
+    try {
+      resolved = resolver.resolveModuleName(sdk.specifier, dirname(files.entry)).resolvedModule
+        ?.resolvedFileName
+    } finally {
+      resolver.dispose()
+    }
+    let found: Loaded['sdk']
+    if (resolved !== undefined) {
+      const client = join(dirname(resolved), sdk.clientDeclaration)
+      if (!existsSync(client)) {
+        const what = `${sdk.specifier} has no ${sdk.clientDeclaration}`
+        throw new ModuleCompilerError(`${what} to check the module's calls against.`)
+      }
+      found = { entry: resolved, client }
+    }
+    const settings = JSON.stringify([config, rootFiles, found, files])
+    return { files, config, rootFiles, sdk: found, specifier: sdk.specifier, settings }
+  }
+
+  // The SDK's import has to lead to the declarations the session gave it: when the program has
+  // the SDK's types, it has the replaced client file with exactly that text, so a second copy of
+  // the SDK, or a path mapping that sends the import elsewhere, can't slip past the check.
+  #confirmSdk(program: Program, declarations: string): void {
+    const { sdk, specifier, files } = this.#require()
+    if (sdk === undefined || program.getSourceFile(sdk.entry) === undefined) return
+    const fromEntry = program.getResolvedModule(files.entry, specifier, ModuleKind.ESNext)
+    const client = program.getSourceFile(sdk.client)
+    const leadsElsewhere = fromEntry !== undefined && fromEntry.resolvedFileName !== sdk.entry
+    if (client?.text !== declarations || leadsElsewhere) {
+      const text = `${specifier} doesn't lead to the declarations the check made for this module.`
+      throw new ModuleCompilerError(text)
+    }
+  }
+
+  // The diagnostics tsc would give for the program, in the same order of precedence: settings and
+  // syntax first, and the types only when those are clean.
+  #collect(program: Program): FoundDiagnostic[] {
+    let all: Diagnostic[] = [
+      ...program.getConfigFileParsingDiagnostics(),
+      ...program.getSyntacticDiagnostics(),
+    ]
+    if (all.length === 0) {
+      all = [...program.getProgramDiagnostics(), ...program.getGlobalDiagnostics()]
+    }
+    if (all.length === 0) all = [...program.getSemanticDiagnostics()]
+    const { checker } = program.getProject()
+    const client = this.#loaded?.sdk?.client
+    const clientKey = client === undefined ? undefined : this.#api.getCanonicalFileName(client)
+    return sortAndDeduplicateDiagnostics(all).map(diagnostic => {
+      const start = diagnostic.startPosition
+      const found: FoundDiagnostic = {
+        code: diagnostic.code,
+        category: categories[diagnostic.category] ?? 'error',
+        file: diagnostic.fileName,
+        line: start === undefined ? undefined : start.line + 1,
+        column: start === undefined ? undefined : start.character + 1,
+        message: flattenDiagnosticMessage(diagnostic, '\n'),
+      }
+      if (clientKey === undefined) return found
+      const member = memberOf(program, checker, diagnostic, clientKey)
+      return member === undefined ? found : { ...found, member }
+    })
+  }
+}
+
+// The call a possibly-undefined error is about, when its callee leads back to a member declared in
+// the replaced client file: a property access such as bifrost.slack.search, or a const that holds
+// one, directly or destructured. Anything else, such as a let, a parameter or a conditional, keeps
+// TypeScript's own error, as the callee's source can't be pinned down.
+function memberOf(
+  program: Program,
+  checker: Checker,
+  diagnostic: Diagnostic,
+  clientKey: string,
+): FoundDiagnostic['member'] {
+  if (diagnostic.code !== possiblyUndefinedCall || diagnostic.fileName === undefined) return
+  const file = program.getSourceFile(diagnostic.fileName)
+  if (file === undefined) return
+  const name = getTouchingPropertyName(file, diagnostic.end - 1)
+  if (!isIdentifier(name)) return
+  const access = name.parent
+  const isAccess =
+    isPropertyAccessExpression(access) &&
+    access.name.pos === name.pos &&
+    access.name.end === name.end
+  const callee: Node = isAccess ? access : name
+  if (callee.getStart(file) !== diagnostic.pos || callee.end !== diagnostic.end) return
+  const symbol = isAccess
+    ? checker.getSymbolAtLocation(access.name)
+    : heldBy(checker, checker.getSymbolAtLocation(name))
+  const key = declaredIn(symbol, clientKey)
+  if (key === undefined) return
+  return { key, ...position(file, name.getStart(file)) }
+}
+
+// What a const holds, when it's set straight from a property access or destructured from one.
+function heldBy(checker: Checker, symbol: CompilerSymbol | undefined): CompilerSymbol | undefined {
+  const [handle, ...more] = symbol?.declarations ?? []
+  if (handle === undefined || more.length > 0) return
+  const declaration = handle.resolve()
+  if (declaration === undefined) return
+  if (isVariableDeclaration(declaration)) {
+    const initializer = declaration.initializer
+    if (!isConst(declaration) || initializer === undefined) return
+    if (!isPropertyAccessExpression(initializer)) return
+    return checker.getSymbolAtLocation(initializer.name)
+  }
+  if (isBindingElement(declaration) && declaration.dotDotDotToken === undefined) {
+    const pattern = declaration.parent
+    const variable = pattern.parent
+    if (!isObjectBindingPattern(pattern) || !isVariableDeclaration(variable)) return
+    if (!isConst(variable) || variable.initializer === undefined) return
+    const property = declaration.propertyName ?? declaration.name
+    if (property === undefined || !isIdentifier(property)) return
+    const type = checker.getTypeAtLocation(variable.initializer)
+    return checker.getPropertyOfType(type, property.text)
+  }
+  return undefined
+}
+
+function isConst(declaration: Node): boolean {
+  return (getCombinedNodeFlags(declaration) & NodeFlags.Const) !== 0
+}
+
+// The member as Interface.member when every declaration of it is in the replaced client file.
+function declaredIn(symbol: CompilerSymbol | undefined, clientKey: string): string | undefined {
+  if (symbol === undefined || symbol.declarations.length === 0) return
+  if (!symbol.declarations.every(handle => handle.path === clientKey)) return
+  const owner = symbol.getParent()
+  return owner === undefined ? undefined : `${owner.name}.${symbol.name}`
+}
+
+// The line and column of an offset in a file, both from 1, counting UTF-16 units as TypeScript
+// does.
+function position(file: SourceFile, offset: number): { line: number; column: number } {
+  const before = file.text.slice(0, offset)
+  const lineStart = before.lastIndexOf('\n') + 1
+  return { line: before.split('\n').length, column: offset - lineStart + 1 }
+}
+
+// The files a program read, stamped so a change to any of them shows: the module's own files by
+// their content, anything else, such as the SDK and the compiler's libraries, by size and time.
+function stampsOf(program: Program, root: string): string {
+  const hash = createHash('sha256')
+  for (const name of program.getSourceFileNames()) {
+    const inside = relative(root, name)
+    const own = !inside.startsWith('..') && !inside.split(sep).includes('node_modules')
+    try {
+      if (own) {
+        hash.update(`${name}\0${createHash('sha256').update(readFileSync(name)).digest('hex')}\n`)
+      } else {
+        const { size, mtimeMs } = statSync(name)
+        hash.update(`${name}\0${size}\0${mtimeMs}\n`)
+      }
+    } catch {
+      hash.update(`${name}\0gone\n`)
+    }
+  }
+  return hash.digest('hex')
+}

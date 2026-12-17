@@ -1,0 +1,430 @@
+// The module compiler against the synthetic catalogue and the fixture project (see
+// module-compiler-fixture.ts): BF-CAP-001 for an unguarded call past the module's minimum and
+// nothing else, previews that match a fresh check of the changed manifest both ways round, a
+// baseline no preview can change, the compiler's processes released whatever happens, nothing
+// written anywhere, and no file but the adapter talking to TypeScript.
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative, sep } from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+
+import { CompilerSession } from '../src/build/compiler/adapter.ts'
+import { clientDeclarations } from '../src/build/compiler/declarations.ts'
+import { ModuleCompiler, ModuleCompilerError } from '../src/build/compiler/index.ts'
+import type { Diagnostics, ModuleDiagnostic } from '../src/build/compiler/index.ts'
+import { minimumsFor } from '../src/build/compiler/requirements.ts'
+import { catalogue, edit, project, sdk, tree } from './module-compiler-fixture.ts'
+
+const modules = join(import.meta.dirname, '..', '..')
+
+// The fixture's two findings: search, which came in with Slack 3, called unguarded at a Slack 2
+// minimum, and an ordinary type error that has nothing to do with it.
+const search = (minimum: number): ModuleDiagnostic => ({
+  code: 'BF-CAP-001',
+  file: 'src/module.tsx',
+  line: 6,
+  column: 24,
+  operation: 'slack.search',
+  capability: 'slack',
+  minimum,
+  introduced: 3,
+  manifest: 'bifrost-module.json',
+  fixes: ['guard', 'raise-minimum'],
+})
+const unrelated: ModuleDiagnostic = {
+  code: 'TS2322',
+  category: 'error',
+  file: 'src/module.tsx',
+  line: 9,
+  column: 14,
+  message: "Type 'string' is not assignable to type 'number'.",
+}
+
+function compiler(t: TestContext): ModuleCompiler {
+  const made = new ModuleCompiler({ catalogue, sdk })
+  t.after(() => made.close())
+  return made
+}
+
+// A disposable copy of a project with the change applied to its manifest on disk.
+function applied(t: TestContext, root: string, slack: number): string {
+  const copy = mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-applied-'))
+  t.after(() => rmSync(copy, { recursive: true, force: true }))
+  cpSync(join(root, '..'), copy, { recursive: true })
+  const module = join(copy, 'module')
+  // The copy's links still point at the original store, which is the same SDK and React.
+  edit(module, { slack })
+  return module
+}
+
+// The compiler processes this test process has running, which close has to bring to none. A
+// process can take a moment to go once it's told to.
+function compilerProcesses(expected: number): number {
+  let count = -1
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const done = spawnSync('pgrep', ['-P', String(process.pid)], { encoding: 'utf8' })
+    count = done.stdout.split('\n').filter(line => line.trim() !== '').length
+    if (count === expected) return count
+    execFileSync('sleep', ['0.05'])
+  }
+  return count
+}
+
+test('anUnguardedCallPastTheMinimumIsBfCap001', async t => {
+  const root = project(t)
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(result, { minimums: { slack: 2 }, diagnostics: [search(2), unrelated] })
+})
+
+// Acceptance test 1: the check, a preview of requiring Slack 3, and the check again, with the
+// project and a build that was already there left exactly as they were.
+test('aPreviewOfTheNewerMinimumClearsItAndTheOriginalComesBack', async t => {
+  const root = project(t, { files: { 'dist/module.js': 'an earlier build\n' } })
+  const before = tree(root)
+  const service = compiler(t)
+  const first = await service.check({ root })
+  const preview = await service.simulate({ root }, { requires: { slack: 3 } })
+  const again = await service.check({ root })
+  assert.deepEqual(first.diagnostics, [search(2), unrelated])
+  assert.deepEqual(preview, { minimums: { slack: 3 }, diagnostics: [unrelated] })
+  assert.deepEqual(again, first)
+  assert.deepEqual(tree(root), before)
+})
+
+// Acceptance test 2: a preview matches a fresh check of a copy with the change saved, and a
+// failed preview leaves nothing behind for the next check or preview.
+test('aPreviewMatchesAFreshCheckOfTheSavedChangeAndAFailedOneLeavesNothing', async t => {
+  const root = project(t)
+  const service = compiler(t)
+  const original = await service.check({ root })
+  const preview = await service.simulate({ root }, { requires: { slack: 3 } })
+  const fresh = await compiler(t).check({ root: applied(t, root, 3) })
+  assert.deepEqual(preview, fresh)
+
+  await assert.rejects(
+    service.simulate({ root }, { requires: { slack: 9 } }),
+    new ModuleCompilerError(
+      'bifrost-module.json requires Slack 9, but Slack only goes from 1 to 3.',
+    ),
+  )
+  await assert.rejects(
+    service.simulate({ root }, { requires: { teams: 1 } }),
+    new ModuleCompilerError("bifrost-module.json requires teams, which isn't a capability."),
+  )
+  assert.deepEqual(await service.check({ root }), original)
+  assert.deepEqual(await service.simulate({ root }, { requires: { slack: 3 } }), preview)
+})
+
+// The compiler hands back a derived snapshot's old program unless the program is rebuilt, which
+// left a preview stale both ways round. Each direction, with incremental off and on: the preview
+// matches a fresh check of the saved change, the check afterwards is unchanged, and the unrelated
+// error is in every result.
+for (const incremental of [false, true]) {
+  for (const [from, to] of [
+    [2, 3],
+    [3, 2],
+  ] as const) {
+    const direction = from === 2 ? 'OptionalToRequired' : 'RequiredToOptional'
+    const name = `aPreviewIsNeverStale${direction}`
+    test(incremental ? `${name}Incremental` : name, async t => {
+      const root = project(t, { slack: from, compilerOptions: { incremental } })
+      const expected = (minimum: number) =>
+        minimum === 2 ? [search(2), unrelated] : [unrelated]
+      const service = compiler(t)
+      const original = await service.check({ root })
+      assert.deepEqual(original.diagnostics, expected(from))
+      const preview = await service.simulate({ root }, { requires: { slack: to } })
+      assert.deepEqual(preview.diagnostics, expected(to))
+      assert.deepEqual(preview, await compiler(t).check({ root: applied(t, root, to) }))
+      assert.deepEqual(await service.check({ root }), original)
+    })
+  }
+}
+
+test('previewsInARowEachGiveTheirOwnAnswer', async t => {
+  const root = project(t)
+  const service = compiler(t)
+  await service.check({ root })
+  for (const slack of [3, 2, 3, 1, 3, 2]) {
+    const preview = await service.simulate({ root }, { requires: { slack } })
+    const expected: ModuleDiagnostic[] = slack === 3 ? [unrelated] : [search(slack), unrelated]
+    assert.deepEqual(preview, { minimums: { slack }, diagnostics: expected }, `Slack ${slack}`)
+  }
+  // Every preview derived from the one baseline, so there's still just one compiler.
+  assert.equal(compilerProcesses(1), 1)
+})
+
+// The baseline a check makes keeps its own program and answer however many derived checks run
+// beside it, which the adapter shows directly.
+test('theBaselineKeepsItsAnswerAfterDerivedChecks', t => {
+  for (const incremental of [false, true]) {
+    const root = project(t, { compilerOptions: { incremental } })
+    const declarations = (slack: number) =>
+      clientDeclarations(catalogue, sdk, minimumsFor({ slack }, catalogue)).text
+    const session = CompilerSession.open(root)
+    try {
+      session.load(
+        {
+          root,
+          tsconfig: join(root, 'tsconfig.json'),
+          entry: join(root, 'src', 'module.tsx'),
+        },
+        sdk,
+      )
+      session.baseline(declarations(2))
+      const codes = (found: { code: number }[]) => found.map(each => each.code)
+      assert.deepEqual(codes(session.diagnostics()), [2722, 2322])
+      assert.deepEqual(codes(session.derive(declarations(3))), [2322])
+      assert.deepEqual(codes(session.diagnostics()), [2722, 2322])
+      assert.deepEqual(codes(session.derive(declarations(1))), [2722, 2322])
+      assert.deepEqual(codes(session.derive(declarations(3))), [2322])
+      assert.deepEqual(codes(session.diagnostics()), [2722, 2322])
+    } finally {
+      session.close()
+    }
+  }
+})
+
+// What does and doesn't count as a call to the SDK. The module's calls, line by line.
+const cases = [
+  "import { bifrost } from '@bifrost-modules/module-framework'",
+  "import { bifrost as wrapped } from '~/sdk'",
+  '',
+  'type Other = { search?: (q: string) => Promise<string> }',
+  'export async function cases(query: string, other: Other) {',
+  "  await bifrost.slack.thread('C1', '1')",
+  '  await bifrost.slack.search(query)',
+  '  const search = bifrost.slack.search',
+  '  if (search) await search(query)',
+  '  if (bifrost.slack.search) await bifrost.slack.search(query)',
+  '  const { search: find } = bifrost.slack',
+  '  await find(query)',
+  '  const held = bifrost.slack.search',
+  '  await held(query)',
+  '  await wrapped.slack.search(query)',
+  '  await other.search(query)',
+  '  let later = bifrost.slack.search',
+  '  await later(query)',
+  "  const maybe = query === '' ? undefined : bifrost.slack.search",
+  '  await maybe(query)',
+  '  later = undefined',
+  '}',
+  '',
+  "export const count: number = 'one'",
+  '',
+]
+
+test('theCompilerTellsTheSdksCallsFromEverythingElse', async t => {
+  const root = project(t, {
+    files: {
+      'src/module.tsx': cases.join('\n'),
+      'src/sdk.ts': "export { bifrost } from '@bifrost-modules/module-framework'\n",
+    },
+  })
+  const { diagnostics } = await compiler(t).check({ root })
+  const at = (snippet: string) => cases.findIndex(line => line.includes(snippet)) + 1
+  const found = diagnostics.map(each => [each.code, each.line, each.column])
+  const undefinedCall = "Cannot invoke an object which is possibly 'undefined'."
+  assert.deepEqual(found, [
+    // Called directly, through a destructured alias, through a const that holds it and through
+    // a module that passes the client on, the call is the SDK's.
+    ['BF-CAP-001', at('await bifrost.slack.search'), 23],
+    ['BF-CAP-001', at('await find'), 9],
+    ['BF-CAP-001', at('await held'), 9],
+    ['BF-CAP-001', at('await wrapped'), 23],
+    // A method of the same name on another object is TypeScript's error and nothing more, and so
+    // is a call whose source can't be pinned down: a let, which could change, and a conditional.
+    ['TS2722', at('await other'), 9],
+    ['TS2722', at('await later'), 9],
+    ['TS2722', at('await maybe'), 9],
+    ['TS2322', at('export const count'), 14],
+  ])
+  for (const each of diagnostics.filter(each => each.code === 'TS2722')) {
+    assert.ok('message' in each && each.message === undefinedCall)
+  }
+  // A call the minimum guarantees and the two guarded calls find nothing. At Slack 3 search is
+  // guaranteed too, so only TypeScript's own errors are left: the other object's method, the
+  // conditional, which can still be undefined, and the let, which now can't take undefined.
+  const raised = await compiler(t).simulate({ root }, { requires: { slack: 3 } })
+  assert.deepEqual(
+    raised.diagnostics.map(each => [each.code, each.line]),
+    [
+      ['TS2722', at('await other')],
+      ['TS2722', at('await maybe')],
+      ['TS2322', at('later = undefined')],
+      ['TS2322', at('export const count')],
+    ],
+  )
+})
+
+test('aCustomManifestAndEntryAreTheOnesChecked', async t => {
+  const fixture = join(import.meta.dirname, 'module-compiler', 'project')
+  const main = readFileSync(join(fixture, 'src', 'module.tsx'))
+  const root = project(t, { files: { 'app/main.tsx': main.toString() } })
+  const manifest = JSON.parse(readFileSync(join(root, 'bifrost-module.json'), 'utf8'))
+  writeFileSync(join(root, 'module.json'), JSON.stringify({ ...manifest, requires: { slack: 1 } }))
+  // The entry sits outside the tsconfig's include, and is checked all the same.
+  const result = await compiler(t).check({ root, manifest: 'module.json', entry: 'app/main.tsx' })
+  const capability = result.diagnostics.filter(each => each.code === 'BF-CAP-001')
+  assert.deepEqual(
+    capability.map(each => [each.file, each.manifest, each.minimum]),
+    [
+      ['app/main.tsx', 'module.json', 1],
+      ['src/module.tsx', 'module.json', 1],
+    ],
+  )
+})
+
+// At Slack 3 the replaced client says what the SDK's own file does, so every diagnostic is the one
+// a plain tsc gives for the project's own settings.
+test('theOrdinaryDiagnosticsAreTheOnesTscGives', async t => {
+  const root = project(t, {
+    slack: 3,
+    files: {
+      'src/extra.ts': "import { label } from '~/label'\nexport const twice: boolean = label\n",
+    },
+  })
+  const result = await compiler(t).check({ root })
+  const tsc = join(import.meta.dirname, '..', 'node_modules', '.bin', 'tsc')
+  const done = spawnSync(tsc, ['-p', 'tsconfig.json', '--noEmit', '--pretty', 'false'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  const fromTsc = done.stdout
+    .split('\n')
+    .filter(line => line !== '')
+    .map(line => line.replace(/^(.+)\((\d+),(\d+)\): error (TS\d+): /, '$4 $1:$2:$3 '))
+    .sort()
+  const fromCheck = result.diagnostics
+    .map(each => {
+      const message = 'message' in each ? each.message : ''
+      return `${each.code} ${each.file}:${each.line}:${each.column} ${message}`
+    })
+    .sort()
+  assert.equal(fromTsc.length, 2)
+  assert.deepEqual(fromCheck, fromTsc)
+})
+
+// check and simulate run in a process of their own, whose home, temporary and cache folders are
+// empty ones, with incremental on, which is when tsc would write a .tsbuildinfo, and with the
+// compiler's timing report asked for: afterwards the project and all four folders are exactly as
+// they were.
+test('aCheckAndItsPreviewsWriteNothingAnywhere', async t => {
+  const root = project(t, { compilerOptions: { incremental: true } })
+  const scratch = mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-scratch-'))
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  const folders = ['home', 'tmp', 'cache', 'timing'].map(name => join(scratch, name))
+  for (const folder of folders) mkdirSync(folder)
+  const [home, temp, cache, timing] = folders as [string, string, string, string]
+  const before = tree(join(root, '..'))
+  const runner = join(import.meta.dirname, 'module-compiler-run.ts')
+  const done = spawnSync(process.execPath, [runner, root], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      HOME: home,
+      TMPDIR: temp,
+      XDG_CACHE_HOME: cache,
+      TS_API_TIMING_DIR: timing,
+      NODE_TEST_CONTEXT: '',
+    },
+  })
+  assert.equal(done.status, 0, done.stderr)
+  const results = JSON.parse(done.stdout) as Record<string, Diagnostics>
+  assert.deepEqual(results.checked?.diagnostics, [search(2), unrelated])
+  assert.deepEqual(results.raised?.diagnostics, [unrelated])
+  assert.deepEqual(results.lowered?.diagnostics, [search(1), unrelated])
+  assert.deepEqual(tree(join(root, '..')), before)
+  for (const folder of folders) assert.deepEqual(readdirSync(folder), [], folder)
+})
+
+// The SDK's import has to reach the declarations the check made, or the check can't say which
+// calls a module can count on, so an SDK whose client never uses them is refused rather than
+// passed. A module that doesn't import the SDK at all is just type-checked.
+test('theSdkImportHasToReachTheDeclarationsTheCheckMade', async t => {
+  const root = project(t)
+  const store = join(root, '..', 'store', 'sdk', 'lib')
+  writeFileSync(
+    join(store, 'client.d.ts'),
+    'export declare const bifrost: { readonly slack: { readonly search: () => void } }\n',
+  )
+  await assert.rejects(
+    compiler(t).check({ root }),
+    new ModuleCompilerError(
+      "@bifrost-modules/module-framework doesn't lead to the declarations the check made for " +
+        'this module.',
+    ),
+  )
+  const plain = project(t, { files: { 'src/module.tsx': "export const count: number = 'one'\n" } })
+  const { diagnostics } = await compiler(t).check({ root: plain })
+  assert.deepEqual(
+    diagnostics.map(each => [each.code, each.line]),
+    [['TS2322', 1]],
+  )
+})
+
+test('theCompilerIsReleasedOnCloseAndOnFailure', async t => {
+  const root = project(t)
+  const service = compiler(t)
+  await service.check({ root })
+  assert.equal(compilerProcesses(1), 1)
+  service.close()
+  assert.equal(compilerProcesses(0), 0)
+
+  // A refused preview releases the baseline it would have derived from.
+  await service.check({ root })
+  await assert.rejects(service.simulate({ root }, { requires: { slack: 0 } }), ModuleCompilerError)
+  assert.equal(compilerProcesses(0), 0)
+
+  // So does a module whose SDK has no client declarations to check against.
+  const bare = project(t)
+  rmSync(join(bare, '..', 'store', 'sdk', 'lib', 'module-client.d.ts'))
+  await assert.rejects(
+    service.check({ root: bare }),
+    new ModuleCompilerError(
+      '@bifrost-modules/module-framework has no module-client.d.ts ' +
+        "to check the module's calls against.",
+    ),
+  )
+  assert.equal(compilerProcesses(0), 0)
+  // And the next check starts clean.
+  assert.deepEqual((await service.check({ root })).diagnostics, [search(2), unrelated])
+})
+
+// The production files that could reach for the compiler: every package's own code and scripts,
+// leaving out tests and the private lab package, which only proves the API. Only the module
+// compiler's adapter may import TypeScript, and only the build tools may use the module compiler,
+// so neither ever reaches the runtime SDK or a module's bundle.
+test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
+  const production = ['framework/src', 'create-module/src', 'protocol', 'host-check', 'scripts']
+  const files = production.flatMap(folder =>
+    readdirSync(join(modules, folder), { recursive: true })
+      .map(String)
+      .filter(path => /\.(ts|tsx|mts|cts|js|mjs)$/.test(path))
+      .filter(path => !path.split(sep).some(part => ['test', 'node_modules'].includes(part)))
+      .filter(path => !/^dist/.test(path))
+      .map(path => join(modules, folder, path)),
+  )
+  assert.ok(files.length > 50, `only ${files.length} files`)
+  const by = String.raw`(?:from\s*|import\s*\(\s*|require\s*\(\s*|import\s+)`
+  const typescript = new RegExp(`${by}['"]typescript(?:/[^'"]*)?['"]`)
+  const compiler = /['"][./]+(?:build\/)?compiler(?:\/[^'"]*)?['"]/
+  const importers = (pattern: RegExp) =>
+    files
+      .filter(file => pattern.test(readFileSync(file, 'utf8')))
+      .map(file => relative(modules, file).split(sep).join('/'))
+      .sort()
+  assert.deepEqual(importers(typescript), ['framework/src/build/compiler/adapter.ts'])
+  for (const file of importers(compiler)) assert.match(file, /^framework\/src\/build\//)
+})
