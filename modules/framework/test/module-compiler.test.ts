@@ -989,6 +989,37 @@ test('theSdkImportHasToReachTheDeclarationsTheCheckMade', async t => {
     diagnostics.map(each => [each.code, each.line]),
     [['TS2322', 1]],
   )
+
+  // A module whose tsconfig references the project that builds the SDK gets the SDK's source in
+  // place of the declarations, client and all, where every call is there.
+  const fixture = join(import.meta.dirname, 'module-compiler', 'project', 'tsconfig.json')
+  const own = JSON.parse(readFileSync(fixture, 'utf8'))
+  const source = project(t, {
+    files: { 'tsconfig.json': JSON.stringify({ ...own, references: [{ path: '../store/sdk' }] }) },
+  })
+  const sdkFolder = join(source, '..', 'store', 'sdk')
+  mkdirSync(join(sdkFolder, 'src'))
+  for (const name of readdirSync(join(sdkFolder, 'lib'))) {
+    const text = readFileSync(join(sdkFolder, 'lib', name), 'utf8')
+    writeFileSync(join(sdkFolder, 'src', name.replace(/\.d\.ts$/, '.ts')), text)
+  }
+  writeFileSync(join(sdkFolder, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: {
+      ...own.compilerOptions,
+      paths: {},
+      composite: true,
+      noEmit: false,
+      emitDeclarationOnly: true,
+      rootDir: 'src',
+      outDir: 'lib',
+    },
+    include: ['src'],
+  }))
+  await assert.rejects(compiler(t).check({ root: source }), new ModuleCompilerError(
+    'tsconfig.json references ../store/sdk/tsconfig.json, which builds ' +
+      "@bifrost-modules/module-framework, so capability calls can't be checked. " +
+      'Remove the reference.',
+  ))
 })
 
 // The program has to resolve the SDK's import to the file the session found for it, or the calls

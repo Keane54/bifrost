@@ -460,9 +460,10 @@ export class CompilerSession {
   // folder reached through two links is one package, and a package with the SDK's name that isn't
   // the one the entry resolves is refused. preserveSymlinks can still make the program read the
   // SDK's own client a second time under another path, which the layer doesn't replace, so that's
-  // refused too.
+  // refused too, as is a reference to the project that builds the SDK, which makes the program read
+  // the SDK's source, client and all, in place of the declarations the import resolves to.
   #confirmOneCopy(program: Program): void {
-    const { sdk, binding, files, tsconfig } = this.#require()
+    const { sdk, binding, files, tsconfig, referenced } = this.#require()
     const { specifier } = binding
     const packages = new PackageLookup()
     const expected = sdk === undefined ? undefined : packages.of(realPath(sdk.entry))
@@ -480,6 +481,14 @@ export class CompilerSession {
         )
       }
       const found = packages.of(real)
+      const builder = found === expected ? referenced.get(name) : undefined
+      if (expected !== undefined && builder !== undefined) {
+        const [from, to] = [tsconfig, builder].map(file => fromRoot(files.root, file))
+        throw new ModuleCompilerError(
+          `${from} references ${to}, which builds ${specifier}, so capability calls can't be ` +
+            'checked. Remove the reference.',
+        )
+      }
       if (found === undefined || found === expected || packages.name(found) !== specifier) continue
       const [copy, entry] = [found, files.entry].map(file => fromRoot(files.root, file))
       throw new ModuleCompilerError(expected === undefined
