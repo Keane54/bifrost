@@ -19,20 +19,28 @@
     },
     "schema": 1
   },
+  "module": { "id": "finder", "version": "1.5.0" },
   "cases": [
-    { "name": "nothing required", "requires": {}, "unmet": [] },
-    { "name": "met", "requires": { "slack": 2, "storage": 1 }, "unmet": [] },
-    { "name": "met by a later revision", "requires": { "jobs": 1 }, "unmet": [] },
-    { "name": "a capability with no calls", "requires": { "links": 1 }, "unmet": [] },
+    { "name": "nothing required", "requires": {}, "unmet": [], "logLine": null },
+    { "name": "met", "requires": { "slack": 2, "storage": 1 }, "unmet": [], "logLine": null },
+    { "name": "met by a later revision", "requires": { "jobs": 1 }, "unmet": [], "logLine": null },
+    {
+      "name": "a capability with no calls",
+      "requires": { "links": 1 },
+      "unmet": [],
+      "logLine": null
+    },
     {
       "name": "below",
       "requires": { "slack": 3 },
-      "unmet": [{ "capability": "slack", "needs": 3, "has": 2 }]
+      "unmet": [{ "capability": "slack", "needs": 3, "has": 2 }],
+      "logLine": ["finder 1.5.0 incompatible. Requires slack@3 (available: 2)."]
     },
     {
       "name": "a missing capability",
       "requires": { "github": 1 },
-      "unmet": [{ "capability": "github", "needs": 1, "has": null }]
+      "unmet": [{ "capability": "github", "needs": 1, "has": null }],
+      "logLine": ["finder 1.5.0 incompatible. Requires github@1 (unavailable)."]
     },
     {
       "name": "several, sorted by name",
@@ -42,12 +50,17 @@
         { "capability": "jobs", "needs": 3, "has": 2 },
         { "capability": "slack", "needs": 4, "has": 2 },
         { "capability": "zeta", "needs": 1, "has": null }
+      ],
+      "logLine": [
+        "finder 1.5.0 incompatible. Requires discuss@2 (unavailable), jobs@3 (available: 2), ",
+        "slack@4 (available: 2), zeta@1 (unavailable)."
       ]
     },
     {
       "name": "an odd name, made printable",
       "requires": { "Sl\u202eack": 1 },
-      "unmet": [{ "capability": "?l?ack", "needs": 1, "has": null }]
+      "unmet": [{ "capability": "?l?ack", "needs": 1, "has": null }],
+      "logLine": ["finder 1.5.0 incompatible. Requires ?l?ack@1 (unavailable)."]
     }
   ]
 }

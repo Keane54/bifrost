@@ -22,10 +22,19 @@ extension HostInventory {
 }
 
 // The case table the harness's own requirement check reads too: an inventory in the shape the
-// code line carries, and requirements with the unmet list each one gives.
+// code line carries, the id and version of the module that requires, and requirements with the
+// unmet list each one gives and the Event log line its refusal writes, or none when it's met.
 private struct RequiresTable {
     let inventory: JSONValue
-    let cases: [(name: String, requires: [String: Int], unmet: [ExpectedUnmet])]
+    let module: (id: String, version: String)
+    let cases: [Case]
+
+    struct Case {
+        let name: String
+        let requires: [String: Int]
+        let unmet: [ExpectedUnmet]
+        let logLine: String?
+    }
 
     struct ExpectedUnmet: Equatable {
         let capability: String
@@ -38,19 +47,30 @@ private struct RequiresTable {
             .appending(path: "modules/protocol/test/fixtures/requires-cases.json")
         let table = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
         guard case .object(let top) = table, let inventory = top["inventory"],
+            case .object(let module)? = top["module"], case .string(let id)? = module["id"],
+            case .string(let version)? = module["version"],
             case .array(let items)? = top["cases"]
         else { throw Unreadable() }
         let cases = try items.map { item in
             guard case .object(let fields) = item, case .string(let name)? = fields["name"],
                 case .object(let requires)? = fields["requires"],
-                case .array(let unmet)? = fields["unmet"]
+                case .array(let unmet)? = fields["unmet"], let line = fields["logLine"]
             else { throw Unreadable() }
-            return (
+            return Case(
                 name: name, requires: try requires.mapValues(whole),
-                unmet: try unmet.map(expected)
-            )
+                unmet: try unmet.map(expected),
+                // A long line is kept as pieces that join to it, as a JSON string can't wrap.
+                logLine: line == .null ? nil : try strings(line).joined())
         }
-        return RequiresTable(inventory: inventory, cases: cases)
+        return RequiresTable(inventory: inventory, module: (id, version), cases: cases)
+    }
+
+    // The table's module, requiring what the case requires.
+    func manifest(requiring requires: [String: Int]) throws -> ModuleManifest {
+        guard let version = ModuleVersion.parse(module.version) else { throw Unreadable() }
+        return ModuleManifest(
+            id: module.id, name: module.id, framework: 1,
+            panels: [ModulePanel(id: "main", title: "A")], requires: requires, version: version)
     }
 
     // The inventory as Bifrost holds it.
@@ -149,11 +169,24 @@ struct HostInventoryTests {
         let table = try RequiresTable.read()
         let inventory = try table.hostInventory()
         #expect(table.cases.count >= 8)
-        for (name, requires, expected) in table.cases {
-            let seen = inventory.unmet(requires).map {
+        for each in table.cases {
+            let seen = inventory.unmet(each.requires).map {
                 RequiresTable.ExpectedUnmet(capability: $0.capability, needs: $0.needs, has: $0.has)
             }
-            #expect(seen == expected, "\(name)")
+            #expect(seen == each.unmet, "\(each.name)")
+        }
+    }
+
+    // Each case's refusal writes the Event log line the table gives, word for word, so the
+    // harness's own check can be held to the same line (user decision, 2026-12-17), and a case
+    // that's met writes none.
+    @Test func theLogLineFollowsTheSharedCases() throws {
+        let table = try RequiresTable.read()
+        let inventory = try table.hostInventory()
+        #expect(table.cases.filter { $0.logLine != nil }.count >= 4)
+        for each in table.cases {
+            let found = inventory.incompatibility(of: try table.manifest(requiring: each.requires))
+            #expect(found?.logLine == each.logLine, "\(each.name)")
         }
     }
 

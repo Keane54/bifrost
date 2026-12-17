@@ -91,7 +91,10 @@ interface LockEntry {
   readonly revision: number
   readonly surface: {
     readonly calls: {
-      readonly [wire: string]: { readonly permission: string | null; readonly args: object }
+      readonly [wire: string]: {
+        readonly permission: string | null
+        readonly args: { readonly [arg: string]: { readonly required: boolean } }
+      }
     }
   }
   readonly introduced: {
@@ -149,8 +152,9 @@ test('theCatalogueHasEachCapabilityAtTheLocksRevision', () => {
 })
 
 // Each call came at the revision the lock says, no later than its capability's, with its
-// permission, and each of its args at the lock's revision too, never before the call itself. An
-// arg that came after its call can be left out, as a module written before it never sends it.
+// permission, and each of its args at the lock's revision too, never before the call itself, and
+// can be left out exactly when the lock's surface says it isn't required. An arg that came after
+// its call can be left out, as a module written before it never sends it.
 test('eachCallAndArgCameWhenTheLockSays', () => {
   const byCapability = new Map(locked)
   let checked = 0
@@ -166,6 +170,10 @@ test('eachCallAndArgCameWhenTheLockSays', () => {
       const what = `${path}: ${arg.name}`
       assert.equal(arg.since, args[arg.name], what)
       assert.ok(arg.since >= call.since && arg.since <= entry.revision, what)
+      const lockedArg: { readonly required: boolean } | undefined =
+        entry.surface.calls[call.wire]?.args[arg.name]
+      assert.ok(lockedArg !== undefined, what)
+      assert.equal(arg.optional, !lockedArg.required, what)
       if (arg.since > call.since) assert.ok(arg.optional, what)
     }
     checked += 1

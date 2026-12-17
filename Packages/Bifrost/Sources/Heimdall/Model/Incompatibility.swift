@@ -20,9 +20,9 @@ package struct Incompatibility: Sendable, Equatable {
     }
 
     // What an install, a Load or a start says. With no release to name, a capability this build
-    // doesn't have at all gets the same text as one it has at too low a revision, as only a build
-    // that has a capability knows its title and the raw id doesn't belong in a message. The id and
-    // the revisions go to the Event log line.
+    // doesn't have at all gets the same text as one it has at too low a revision, as a message
+    // never names a capability (user decision, 2026-12-17). The id and the revisions go to the
+    // Event log line.
     package var text: String {
         guard let minimumRelease else { return "Incompatible with this version of Bifrost." }
         return "Requires Bifrost \(minimumRelease) or later."

@@ -33,9 +33,9 @@ struct IncompatibilityTests {
         #expect(found.minimumRelease == nil)
     }
 
-    // With no release known to meet the requirements, the texts never name one or say to update
-    // (user decision, 2026-12-17), and a capability this build doesn't have at all gets the same
-    // text, as this build doesn't know its title and the raw id stays in the Event log.
+    // With no release known to meet the requirements, the texts never name one or say to update,
+    // and a capability this build doesn't have at all gets the same text, as a message never names
+    // a capability (user decision, 2026-12-17). The raw id stays in the Event log.
     @Test func withNoKnownReleaseTheTextsNameNone() throws {
         let below = try #require(inventory().incompatibility(of: manifest(["slack": 3])))
         #expect(below.text == "Incompatible with this version of Bifrost.")
