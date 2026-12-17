@@ -25,7 +25,7 @@ import type { TestContext } from 'node:test'
 
 import { serverFS } from 'typescript/fs'
 import type { FileSystemCallbacks } from 'typescript/fs'
-import { API } from 'typescript/sync'
+import { API, Snapshot } from 'typescript/sync'
 
 import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import { clientDeclarations } from '../src/build/compiler/declarations.ts'
@@ -521,30 +521,84 @@ const directives = [
   '',
 ]
 
+const atDirective = (snippet: string) => directives.findIndex(line => line.includes(snippet)) + 1
+const hiddenBy = (each: ModuleDiagnostic) =>
+  [each.code, each.line, 'suppressedBy' in each ? each.suppressedBy : undefined]
+const hiddenCalls = [
+  ['BF-CAP-001', atDirective("'ignored'"), 'ts-ignore'],
+  ['BF-CAP-001', atDirective("'expected'"), 'ts-expect-error'],
+  ['BF-CAP-001', atDirective("'block'"), 'ts-ignore'],
+  ['BF-CAP-001', atDirective("'doc'"), 'ts-ignore'],
+  ['BF-CAP-001', atDirective("'after a string'"), undefined],
+  ['BF-CAP-001', atDirective("'after a mention'"), undefined],
+  ['BF-CAP-001', atDirective("'top'"), 'ts-ignore'],
+  ['BF-CAP-001', atDirective("'jsx'"), 'ts-ignore'],
+]
+// With search guaranteed, the @ts-expect-error over it has nothing left to expect, which
+// TypeScript reports, and the one over the unrelated error still hides it.
+const unusedDirective = [['TS2578', atDirective('@ts-expect-error: older hosts')]]
+
 test('aCallADirectiveHidesFromTypeScriptIsStillBfCap001', async t => {
   const root = project(t, { files: { 'src/module.tsx': directives.join('\n') } })
-  const at = (snippet: string) => directives.findIndex(line => line.includes(snippet)) + 1
   const service = compiler(t)
   const checked = await service.check({ root })
-  const found = checked.diagnostics.map(each =>
-    [each.code, each.line, 'suppressedBy' in each ? each.suppressedBy : undefined])
-  assert.deepEqual(found, [
-    ['BF-CAP-001', at("'ignored'"), 'ts-ignore'],
-    ['BF-CAP-001', at("'expected'"), 'ts-expect-error'],
-    ['BF-CAP-001', at("'block'"), 'ts-ignore'],
-    ['BF-CAP-001', at("'doc'"), 'ts-ignore'],
-    ['BF-CAP-001', at("'after a string'"), undefined],
-    ['BF-CAP-001', at("'after a mention'"), undefined],
-    ['BF-CAP-001', at("'top'"), 'ts-ignore'],
-    ['BF-CAP-001', at("'jsx'"), 'ts-ignore'],
-  ])
-  // With search guaranteed, the @ts-expect-error over it has nothing left to expect, which
-  // TypeScript reports, and the one over the unrelated error still hides it.
+  assert.deepEqual(checked.diagnostics.map(hiddenBy), hiddenCalls)
   const raised = await service.simulate({ root }, { requires: { slack: 3 } })
-  assert.deepEqual(raised.diagnostics.map(each => [each.code, each.line]), [
-    ['TS2578', at('@ts-expect-error: older hosts')],
-  ])
+  assert.deepEqual(raised.diagnostics.map(each => [each.code, each.line]), unusedDirective)
   assert.deepEqual(raised, await compiler(t).check({ root: applied(t, root, 3) }))
+})
+
+// The other way round, a preview finds the calls a directive hides with a second check of its
+// own, made from the preview's declarations: a module that requires Slack 3 has nothing hidden,
+// and a preview of Slack 2 gets every hidden call, as a fresh check of the saved change does.
+test('aPreviewOfAnOlderMinimumFindsTheCallsADirectiveHides', async t => {
+  const root = project(t, { slack: 3, files: { 'src/module.tsx': directives.join('\n') } })
+  const service = compiler(t)
+  const checked = await service.check({ root })
+  assert.deepEqual(checked.diagnostics.map(each => [each.code, each.line]), unusedDirective)
+  const lowered = await service.simulate({ root }, { requires: { slack: 2 } })
+  assert.deepEqual(lowered.diagnostics.map(hiddenBy), hiddenCalls)
+  assert.deepEqual(lowered, await compiler(t).check({ root: applied(t, root, 2) }))
+})
+
+// Every snapshot the session derives, for a preview and for the second check a directive brings,
+// is released before the call returns, so the baseline's is the only one left open. Snapshot's
+// update is wrapped to see what it hands out; TypeScript makes it an own method of each snapshot
+// the first time it's read, so the wrapper puts itself there instead.
+test('theSessionReleasesEverySnapshotItDerives', t => {
+  const handed: Snapshot[] = []
+  const update = Object.getOwnPropertyDescriptor(Snapshot.prototype, 'update')
+  const real = update?.get
+  assert.ok(update !== undefined && real !== undefined, 'Snapshot.update is no longer a getter')
+  t.after(() => Object.defineProperty(Snapshot.prototype, 'update', update))
+  Object.defineProperty(Snapshot.prototype, 'update', {
+    configurable: true,
+    get(this: Snapshot) {
+      const made = real.call(this) as (params: unknown) => Snapshot
+      const recorded = (params: unknown) => {
+        const snapshot = made(params)
+        handed.push(snapshot)
+        return snapshot
+      }
+      Object.defineProperty(this, 'update', { configurable: true, value: recorded })
+      return recorded
+    },
+  })
+  const root = project(t, { files: { 'src/module.tsx': directives.join('\n') } })
+  const declarations = (slack: number) =>
+    clientDeclarations(catalogue, sdk, minimumsFor({ slack }, catalogue)).text
+  const session = CompilerSession.open(root)
+  try {
+    session.load({ root, tsconfig: join(root, 'tsconfig.json'), entry: join(root, 'src', 'module.tsx') },
+      sdk)
+    session.baseline(declarations(2))
+    assert.equal(session.diagnostics().diagnostics.length, hiddenCalls.length)
+    assert.equal(session.derive(declarations(3)).diagnostics.length, unusedDirective.length)
+    // The check's second program, then the preview's own snapshot and its second program.
+    assert.deepEqual(handed.map(each => each.isDisposed()), [true, true, true])
+  } finally {
+    session.close()
+  }
 })
 
 // A second copy of the SDK keeps its own client, where every call is there, so a file that
@@ -849,6 +903,33 @@ test('theSdkImportHasToReachTheDeclarationsTheCheckMade', async t => {
     diagnostics.map(each => [each.code, each.line]),
     [['TS2322', 1]],
   )
+})
+
+// The program has to resolve the SDK's import to the file the session found for it, or the calls
+// could go past the replaced client. Here the SDK's package.json points its types at another file
+// between the two, as an install that lands during a check would, and the check is refused.
+test('anSdkImportThatResolvesElsewhereIsRefused', t => {
+  const root = project(t)
+  const sdkFolder = join(root, '..', 'store', 'sdk')
+  writeFileSync(join(sdkFolder, 'lib', 'other.d.ts'), "export * from './index.js'\n")
+  const session = CompilerSession.open(root)
+  try {
+    session.load({ root, tsconfig: join(root, 'tsconfig.json'), entry: join(root, 'src', 'module.tsx') },
+      sdk)
+    const manifest = join(sdkFolder, 'package.json')
+    const saved = JSON.parse(readFileSync(manifest, 'utf8'))
+    writeFileSync(manifest, JSON.stringify({ ...saved, exports: { '.': './lib/other.d.ts' } }))
+    assert.throws(
+      () => session.baseline(clientDeclarations(catalogue, sdk, minimumsFor({}, catalogue)).text),
+      new ModuleCompilerError(
+        '@bifrost-modules/module-framework resolves to ../store/sdk/lib/other.d.ts from ' +
+          'src/module.tsx, not ../store/sdk/lib/index.d.ts. Keep one copy installed, and check ' +
+          'tsconfig paths.',
+      ),
+    )
+  } finally {
+    session.close()
+  }
 })
 
 test('theCompilerIsReleasedOnCloseAndOnFailure', async t => {
