@@ -765,6 +765,35 @@ struct InstalledUpdatesTests {
         #expect(later.demo?.previous == before.current)
     }
 
+    // The refusal is held for the module and the version on offer, not only on the row, which a
+    // check that fails for a passing reason replaces. So once GitHub's in reach again after an
+    // offline check, the same version is still refused rather than offered, and the Event log
+    // doesn't hear it twice, while a newer version is offered as usual.
+    @Test func anUpdateThisBuildCantRunStaysRefusedThroughAnOfflineCheck() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
+        let bytes = moduleBytes("1.3.0", asks: [.notify], requires: laterRequires)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
+        await rig.installed.checkForUpdates()
+        let refusal = try #require(await rig.unasked(rig.updating()))
+        #expect(rig.installed.updates["demo"] == .refused(refusal))
+
+        rig.host.release = .failure(.offline)
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .failed(.release(.offline)))
+
+        try scriptRelease(rig.host, tag: "v1.3.0", files: bytes)
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .refused(refusal))
+        #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
+        #expect(rig.log.values.filter { $0 == needsSlack("1.3.0") }.count == 1)
+
+        try scriptRelease(rig.host, tag: "v1.4.0", files: moduleBytes("1.4.0", asks: [.notify]))
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.4.0"))
+    }
+
     // A folder install's check reads the folder, so it finds a newer version this build can't
     // run straight away, puts the refusal on the row and says what it needs once, however many
     // checks find it. The same version in the folder with a requires added is nothing newer.

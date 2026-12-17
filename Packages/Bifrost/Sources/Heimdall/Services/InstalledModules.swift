@@ -65,6 +65,12 @@ package final class InstalledModules {
     // which for an install, an update or a going back is the module's grants. waitForWrites waits
     // for these, so a quit can't fall between the record reaching the disk and the grants.
     @ObservationIgnored private var commits: [String: Task<Void, Never>] = [:]
+    // Each module's newer version this build can't run, by id, as the refusal that says so. It's
+    // held apart from the row, which a check that fails for a passing reason, such as being
+    // offline, replaces, so the same version isn't offered again once the check works, and the
+    // Event log hears what it needs once. It lasts as long as this Bifrost, whose inventory is
+    // what the version can't meet, and goes with a Remove.
+    @ObservationIgnored private var heldIncompatible: [String: InstallRefusal] = [:]
     // The checks under way, which a second Check for updates waits for rather than starting its
     // own, and whether one asked for another round meanwhile, which runs once this one ends.
     @ObservationIgnored private var checking: Task<Void, Never>?
@@ -253,6 +259,7 @@ package final class InstalledModules {
         let written = save(store.modules.filter { $0.id != id }, in: store)
         modules = store.modules
         updates[id] = nil
+        heldIncompatible[id] = nil
         removals[id, default: 0] += 1
         let previous = removing[id]
         let work = Task {
@@ -581,19 +588,21 @@ package final class InstalledModules {
             {
                 state = .needsAllow(version: asked, count: count)
             }
-            // A version this build can't run stays refused while it's the one on offer, so it
-            // isn't offered again until a Bifrost that can run it starts, and the Event log hears
-            // what it needs once, when a check first finds it.
-            if case .available(let offered)? = state,
-                case .refused(.updateNeedsNewerBifrost(let refused, _))? = before[id],
-                refused.version.text == offered
+            // A version this build can't run stays refused while it's the one on offer, even
+            // after a check that failed for a passing reason in between, so it isn't offered
+            // again until a Bifrost that can run it starts, and the Event log hears what it needs
+            // once, when it's first found.
+            if case .available(let offered)? = state, let held = heldIncompatible[id],
+                case .updateNeedsNewerBifrost(let refused, let kept) = held,
+                refused.version.text == offered, kept == module.current.version.text
             {
-                state = before[id]
+                state = .refused(held)
             }
-            if case .refused(.updateNeedsNewerBifrost(let incompatibility, _))? = state,
-                state != before[id]
+            if case .refused(let refusal)? = state,
+                case .updateNeedsNewerBifrost(let incompatibility, _) = refusal
             {
-                log(incompatibility.logLine)
+                if heldIncompatible[id] != refusal { log(incompatibility.logLine) }
+                heldIncompatible[id] = refusal
             }
             if case .failed(let refusal)? = state {
                 state = Self.failure(refusal, keeping: offer)
@@ -742,6 +751,7 @@ package final class InstalledModules {
         } else {
             refusal = .updateNeedsNewerBifrost(incompatibility, installed: old.text)
             log(incompatibility.logLine)
+            if installed(id) == module { heldIncompatible[id] = refusal }
         }
         if installed(id) == module { updates[id] = .refused(refusal) }
         return refusal
