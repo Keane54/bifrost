@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -356,6 +357,56 @@ test('theCompilerTellsTheSdksCallsFromEverythingElse', async t => {
       ['TS2322', at('export const count')],
     ],
   )
+})
+
+// A second copy of the SDK keeps its own client, where every call is there, so a file that
+// reaches one, through a nested node_modules or a path mapping under another name, would get its
+// calls through unchecked. The check refuses it rather than pass them. A copy with the same name
+// and version is one package to TypeScript, which reads it as the first, so its calls are checked
+// as usual.
+test('aSecondCopyOfTheSdkIsRefusedWhereverItsReached', async t => {
+  const call = "export function old() {\n  return bifrost.slack.search('old')\n}\n"
+  const refusal = new ModuleCompilerError(
+    "@bifrost-modules/module-framework at ../store/sdk-copy isn't the copy src/module.tsx " +
+      'resolves. Keep one copy installed, and check tsconfig paths.',
+  )
+  const withCopy = (files: Record<string, string>, version: string) => {
+    const root = project(t, { files })
+    const store = join(root, '..', 'store')
+    cpSync(join(store, 'sdk'), join(store, 'sdk-copy'), { recursive: true })
+    const manifest = join(store, 'sdk-copy', 'package.json')
+    writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), version }))
+    return { root, store }
+  }
+  const nested = (version: string) => {
+    const made = withCopy({
+      'src/legacy/old.ts': `import { bifrost } from '@bifrost-modules/module-framework'\n\n${call}`,
+    }, version)
+    const scope = join(made.root, 'src', 'legacy', 'node_modules', '@bifrost-modules')
+    mkdirSync(scope, { recursive: true })
+    symlinkSync(join(made.store, 'sdk-copy'), join(scope, 'module-framework'))
+    return made.root
+  }
+
+  const same = await compiler(t).check({ root: nested('0.0.0') })
+  assert.deepEqual(same.diagnostics.map(each => [each.code, each.file]), [
+    ['BF-CAP-001', 'src/legacy/old.ts'],
+    ['BF-CAP-001', 'src/module.tsx'],
+    ['TS2322', 'src/module.tsx'],
+  ])
+
+  const other = nested('0.0.1')
+  await assert.rejects(compiler(t).check({ root: other }), refusal)
+  await assert.rejects(compiler(t).simulate({ root: other }, { requires: { slack: 3 } }), refusal)
+
+  const fixture = join(import.meta.dirname, 'module-compiler', 'project', 'tsconfig.json')
+  const own = JSON.parse(readFileSync(fixture, 'utf8'))
+  const paths = { ...own.compilerOptions.paths, 'old-sdk': ['../store/sdk-copy/lib/index.d.ts'] }
+  const mapped = withCopy({
+    'src/old.ts': `import { bifrost } from 'old-sdk'\n\n${call}`,
+    'tsconfig.json': JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, paths } }),
+  }, '0.0.0')
+  await assert.rejects(compiler(t).check({ root: mapped.root }), refusal)
 })
 
 test('aCustomManifestAndEntryAreTheOnesChecked', async t => {

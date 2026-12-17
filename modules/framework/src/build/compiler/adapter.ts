@@ -7,7 +7,7 @@
 // the project.
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import {
   getCombinedNodeFlags,
@@ -396,11 +396,12 @@ export class CompilerSession {
   }
 
   // The SDK's import has to lead to the declarations the session gave it: when the program has
-  // the SDK's types, it has the replaced client file with exactly that text, so a second copy of
-  // the SDK, or a path mapping that sends the import elsewhere, can't slip past the check.
+  // the SDK's types, it has the replaced client file with exactly that text, so a path mapping that
+  // sends the import elsewhere can't slip past the check, and it holds no other copy of the SDK.
   #confirmSdk(program: Program, declarations: string): void {
     const { sdk, binding, files } = this.#require()
     const { specifier, clientDeclaration } = binding
+    this.#confirmOneCopy(program)
     if (sdk === undefined || program.getSourceFile(sdk.entry) === undefined) return
     const fromEntry = program.getResolvedModule(files.entry, specifier, ModuleKind.ESNext)
     if (fromEntry !== undefined && fromEntry.resolvedFileName !== sdk.entry) {
@@ -419,6 +420,28 @@ export class CompilerSession {
     }
     if (client.text !== declarations) {
       throw new Error("Module compiler internal error: the client file wasn't replaced.")
+    }
+  }
+
+  // Another copy of the SDK, which any file can reach through a nested node_modules, a path
+  // mapping or an alias, keeps its own client where every call is there, so calls through it would
+  // pass unchecked. Every file the program holds is traced to its package, and a package with the
+  // SDK's name that isn't the one the entry resolves is refused.
+  #confirmOneCopy(program: Program): void {
+    const { sdk, binding, files } = this.#require()
+    const packages = new PackageLookup()
+    const expected = sdk === undefined ? undefined : packages.of(sdk.entry)
+    for (const name of program.getSourceFileNames()) {
+      if (!isAbsolute(name)) continue
+      const found = packages.of(name)
+      if (found === undefined || found === expected || packages.name(found) !== binding.specifier) {
+        continue
+      }
+      const [copy, entry] = [found, files.entry].map(file => fromRoot(files.root, file))
+      throw new ModuleCompilerError(
+        `${binding.specifier} at ${copy} isn't the copy ${entry} resolves. ` +
+          'Keep one copy installed, and check tsconfig paths.',
+      )
     }
   }
 
@@ -607,4 +630,37 @@ function stampsOf(program: Program, root: string): string {
 // A file as the module's folder sees it, with / between folders.
 function fromRoot(root: string, file: string): string {
   return relative(root, file).split(sep).join('/')
+}
+
+// The package a file belongs to, as the folder of the nearest package.json above it, and that
+// package's name, each read once.
+class PackageLookup {
+  readonly #folders = new Map<string, string | undefined>()
+  readonly #names = new Map<string, string | undefined>()
+
+  of(file: string): string | undefined {
+    const folder = dirname(file)
+    if (this.#folders.has(folder)) return this.#folders.get(folder)
+    const parent = dirname(folder)
+    const found = existsSync(join(folder, 'package.json')) ? folder
+      : parent === folder ? undefined
+        : this.of(folder)
+    this.#folders.set(folder, found)
+    return found
+  }
+
+  name(folder: string): string | undefined {
+    if (this.#names.has(folder)) return this.#names.get(folder)
+    let name: string | undefined
+    try {
+      const json: unknown = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
+      if (typeof json === 'object' && json !== null && 'name' in json) {
+        name = typeof json.name === 'string' ? json.name : undefined
+      }
+    } catch {
+      name = undefined
+    }
+    this.#names.set(folder, name)
+    return name
+  }
 }
