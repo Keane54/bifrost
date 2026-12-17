@@ -22,10 +22,12 @@
 // everything made from it, which is the only way a row gets in. --check-release is the Release
 // workflow's check, run with the full history: it fails while any release tag that bundles the
 // module host has no row, giving the command that adds each, or while a later tag has no lock.
+// The workflow's dry run adds --dry-run, which shows the same refusals as warnings and doesn't
+// fail, as a dry run rehearses the build rather than releasing.
 //
 // Usage: node modules/protocol/generate.ts [--check] [--base <git ref>] [--base-lock <path>]
 //        node modules/protocol/generate.ts --record-release <tag> [--base <git ref>]
-//        node modules/protocol/generate.ts --check-release
+//        node modules/protocol/generate.ts --check-release [--dry-run]
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -38,17 +40,19 @@ import { releaseCheck, ReleaseError } from './src/releases.ts'
 import { run } from './src/run.ts'
 
 const usage = 'usage: node modules/protocol/generate.ts [--check] [--base <git ref>] ' +
-  '[--base-lock <path>] [--record-release <tag>] | --check-release'
+  '[--base-lock <path>] [--record-release <tag>] | --check-release [--dry-run]'
 let check: boolean
 let given: string | undefined
 let baseLock: string | undefined
 let record: string | undefined
 let checkRelease: boolean
+let dryRun: boolean
 try {
   const { values } = parseArgs({
     options: {
       check: { type: 'boolean' }, base: { type: 'string' }, 'base-lock': { type: 'string' },
       'record-release': { type: 'string' }, 'check-release': { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
     },
   })
   check = values.check === true
@@ -56,12 +60,15 @@ try {
   baseLock = values['base-lock']
   record = values['record-release']
   checkRelease = values['check-release'] === true
+  dryRun = values['dry-run'] === true
   if (check && record !== undefined) {
     throw new Error('--record-release writes a row, so it can\'t go with --check')
   }
-  if (checkRelease && Object.keys(values).length > 1) {
-    throw new Error('--check-release takes no other option')
+  if (checkRelease && Object.keys(values).some(key => key !== 'check-release' &&
+    key !== 'dry-run')) {
+    throw new Error('--check-release only takes --dry-run')
   }
+  if (dryRun && !checkRelease) throw new Error('--dry-run only goes with --check-release')
 } catch (error) {
   console.error(`${(error as Error).message}\n${usage}`)
   process.exit(2)
@@ -75,10 +82,15 @@ if (checkRelease) {
   try {
     const { lines, refused } = releaseCheck(import.meta.dirname, repo)
     for (const line of lines) console.log(line)
-    // On GitHub each refusal is an error annotation too, so it shows on the run's page.
+    // On GitHub each refusal is an annotation too, so it shows on the run's page: an error that
+    // stops a release, or a warning for a dry run, which carries on.
     const annotate = process.env.GITHUB_ACTIONS === 'true'
-    for (const line of refused) console.error(annotate ? `::error::${line}` : line)
-    process.exit(refused.length > 0 ? 1 : 0)
+    const kind = dryRun ? 'warning' : 'error'
+    for (const line of refused) console.error(annotate ? `::${kind}::${line}` : line)
+    if (dryRun && refused.length > 0) {
+      console.error('This is a dry run, so it carries on, but a release would stop here.')
+    }
+    process.exit(refused.length > 0 && !dryRun ? 1 : 0)
   } catch (error) {
     if (!known(error)) throw error
     console.error((error as Error).message)

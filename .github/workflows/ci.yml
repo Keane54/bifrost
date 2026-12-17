@@ -125,7 +125,9 @@ jobs:
       # check.sh's capabilities step checks the specs against wire.lock.json as the base has it, so
       # a lock rewritten in the same change can't vouch for itself. The base is the PR's base
       # commit, or the commit before the push, or main when a push has none. The checkout holds
-      # only this commit, so this fetches the base too and hands check.sh its SHA.
+      # only this commit, so this fetches the base too and hands check.sh its SHA. It also fetches
+      # the tag of each row in modules/protocol/releases.json, shallowly, so the same check holds
+      # each row to its tag's lock before it can reach main.
       - name: Fetch the base of the wire lock check
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -140,6 +142,18 @@ jobs:
           git fetch --no-tags --depth=1 origin "$base"
           commit=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
           echo "BIFROST_PROTOCOL_BASE=$commit" >> "$GITHUB_ENV"
+          # A table that doesn't read, or a version that isn't one, is left for check.sh to refuse.
+          versions=$(node -p 'JSON.parse(process.getBuiltinModule("node:fs").readFileSync(
+            "modules/protocol/releases.json", "utf8")).releases.map(row => row.bifrost)
+            .filter(version => /^\d+\.\d+\.\d+$/.test(version)).join(" ")' 2> /dev/null) ||
+            versions=
+          for version in $versions; do
+            git fetch --no-tags --depth=1 origin "refs/tags/v$version:refs/tags/v$version" || {
+              echo "::error::releases.json has a row for $version, but there's no tag" \
+                "v$version to check it against."
+              exit 1
+            }
+          done
 
       # The steps of check.sh: the self-tests of the checkers, the rules, the test of the Live
       # details mod, the module workspace's install and tests, the package tests in the test

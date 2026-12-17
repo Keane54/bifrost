@@ -121,9 +121,18 @@ jobs:
       # before the next release starts, and the first such release has to ship exactly the
       # framework 1 baseline (modules/protocol/README.md, "The release table"). The check reads
       # every tag, so it needs the full history the checkout fetched, and only Node, as the
-      # generator installs nothing. On a failure it gives the one command that adds the row.
+      # generator installs nothing. On a failure it gives the command that adds each missing row.
+      # A dry run only warns and carries on, as it rehearses the build rather than releasing, and
+      # a release stops on the same lines.
       - name: Check the module release table
-        run: node modules/protocol/generate.ts --check-release
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$MODE" = dry-run ]; then
+            node modules/protocol/generate.ts --check-release --dry-run
+          else
+            node modules/protocol/generate.ts --check-release
+          fi
 
       # The release tooling has no install scripts that this job needs.
       - name: Install dependencies

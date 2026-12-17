@@ -423,8 +423,9 @@ about each problem, when
 - a row or the baseline has a capability above the lock's revision, or one the lock doesn't have,
   or a core above the lock's;
 - the baseline doesn't match the first row, or it changed after the base had a row;
-- a row's tag is here and its lock says something else, or has no lock at all. CI's shallow clone
-  has no tags, so this one only runs where they're fetched.
+- a row's tag is here and its lock says something else, or has no lock at all. CI's checkout is
+  shallow, so its base step also fetches the tag of each row the table names, which holds every
+  row to its tag before it can reach main, and stops on a row whose tag isn't there.
 
 The Release workflow's check job runs `node modules/protocol/generate.ts --check-release` with the
 full history. It holds every row to its tag, and every release tag whose tree has the protocol's
@@ -434,7 +435,9 @@ one. Releases with the host start at the first such tag, so a later tag with no 
 lock it can't place, fails it too, for someone to look into rather than passing as a release from
 before the host. While no tag has the lock, the release about to start is the first with the
 module host, which can start before it has a tag, so it also checks the baseline is what that
-release ships. A shallow clone fails it, as it can't see every tag.
+release ships. A shallow clone fails it, as it can't see every tag. A dry run of the workflow
+passes `--dry-run`, which shows the same refusals as warnings and carries on, as it rehearses the
+build rather than releasing.
 
 The app never names a release (user decision, 2026-12-17). A build only knows the releases before
 it, which never have more than it does, so a refusal there could never name one that helps:
