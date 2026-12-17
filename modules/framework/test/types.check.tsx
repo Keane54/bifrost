@@ -1,13 +1,14 @@
-// Type-level tests of the building blocks and the hooks, which the framework's typecheck runs in
-// the module-facing program, so they see only the globals the host gives a module. Every line
-// marked to expect an error has to fail the check, or tsc reports the marker as unused, and the
-// rest pass.
+// Type-level tests of the building blocks, the hooks and the calls, which the framework's typecheck
+// runs in the module-facing program, so they see only the globals the host gives a module. Every
+// line marked to expect an error has to fail the check, or tsc reports the marker as unused, and
+// the rest pass.
 import type { ReactNode } from 'react'
 
 import type * as Components from '../src/blocks/blocks.ts'
 import type { blocks } from '../src/blocks/schema.ts'
 import {
   Badge,
+  bifrost,
   Button,
   Card,
   Panels,
@@ -26,6 +27,8 @@ import type {
   SlackRef,
   TextChild,
 } from '../src/index.ts'
+import { notesCalls } from './fixtures/generated/notes.ts'
+import type { Note } from './fixtures/generated/notes.ts'
 
 const ref: SlackRef = { channel: 'C0123ABCD', ts: '1765101600.000100' }
 
@@ -201,3 +204,41 @@ type Problems =
 
 type NoProblems<T extends never> = T
 export type Checked = NoProblems<Problems>
+
+// The keys of an object type that are optional.
+type OptionalKeys<T> = { [K in keyof T]-?: {} extends Pick<T, K> ? K : never }[keyof T]
+
+// Every call on bifrost is in the framework baseline today, so the published types make each one
+// direct, and none of them is optional.
+type Bifrost = typeof bifrost
+export type EveryCallIsDirect = NoProblems<
+  | OptionalKeys<Bifrost>
+  | OptionalKeys<Bifrost['storage']>
+  | OptionalKeys<Bifrost['slack']>
+  | OptionalKeys<Bifrost['host']>
+>
+
+// The protocol fixture's notes, made against a baseline with notes at 1: notes.list came at notes
+// 2, so its published type is optional and the calls notes 1 had stay direct.
+declare const call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>
+const notes = notesCalls(call, { has: () => true })
+export type OnlyTheNewerCallIsOptional = NoProblems<
+  Equal<OptionalKeys<typeof notes>, 'list'> extends true ? never : 'notes.list alone is optional'
+>
+
+export function guarded(): unknown[] {
+  // @ts-expect-error notes.list may not be there, so it can't be called as it is.
+  notes.list()
+  // A guard lets it through, and the fallback makes no call.
+  const list = notes.list
+  const listed: Promise<Note[]> = list ? list({ limit: 5 }) : Promise.resolve([])
+  // revision takes a capability this SDK knows, and a host may not have it.
+  const revision: number | undefined = bifrost.host.revision('bifrost-data')
+  // @ts-expect-error github isn't a capability this SDK knows.
+  bifrost.host.revision('github')
+  // @ts-expect-error A host may not have the capability at all.
+  const sure: number = bifrost.host.revision('slack')
+  // @ts-expect-error bifrost.host has no arg check yet.
+  bifrost.host.supports('slack.history', 'limit')
+  return [notes.write('A title'), listed, revision, sure]
+}

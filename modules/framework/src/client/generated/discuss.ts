@@ -26,9 +26,12 @@ export const discussLimits = Object.freeze({
 const done = (): void => undefined
 
 // discuss.json's calls, each made through call under its wire name with only the args Bifrost
-// takes, so a left-out one is dropped rather than sent.
+// takes, so a left-out one is dropped rather than sent. A call that came after the framework
+// baseline is only there when support says the host has it, and is left out otherwise, so a module
+// can test for it.
 export function discussCalls(
   call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,
+  support: { readonly has: (wire: string) => boolean },
 ) {
   return Object.freeze({
     // Shows a request with a title on one line and up to eight cards the user can copy from. It

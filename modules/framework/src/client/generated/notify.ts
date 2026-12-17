@@ -16,9 +16,12 @@ export const notifyLimits = Object.freeze({
 const done = (): void => undefined
 
 // notify.json's calls, each made through call under its wire name with only the args Bifrost takes,
-// so a left-out one is dropped rather than sent.
+// so a left-out one is dropped rather than sent. A call that came after the framework baseline is
+// only there when support says the host has it, and is left out otherwise, so a module can test for
+// it.
 export function notifyCalls(
   call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,
+  support: { readonly has: (wire: string) => boolean },
 ) {
   return Object.freeze({
     // Shows a notification with a title on one line and a body that can have line breaks. It

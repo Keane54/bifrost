@@ -161,6 +161,50 @@ export function inventory(specs: Specs, lock: Lock): InventoryModel {
   return { schema: inventorySchema, capabilities }
 }
 
+// The framework baseline, by each capability's revision: what every Bifrost a module can run on
+// has, so a call or arg at or below it is always there, and anything newer is only there when the
+// host's inventory lists it. A capability it leaves out has nothing in it yet.
+export type Baseline = { readonly [capability: string]: number }
+
+// The baseline until the release table records one: each capability at the lock's revision, as
+// no release with the module host has shipped yet, so nothing is above it.
+export function lockBaseline(lock: Lock): Baseline {
+  return Object.fromEntries(Object.entries(lock.capabilities).map(([name, entry]) =>
+    [name, entry.revision]))
+}
+
+// The inventory as the baseline had it, which the SDK assumes for a host that sends none: each
+// capability the baseline has, at its baseline revision, with only the calls and arg keys that
+// revision already had, in the inventory's own order.
+export function baselineInventory(specs: Specs, lock: Lock,
+  baseline: Baseline): InventoryModel['capabilities'] {
+  const capabilities: InventoryModel['capabilities'] = {}
+  for (const model of models(specs)) {
+    const name = model.spec.capability
+    const revision = baseline[name]
+    if (revision === undefined) continue
+    const { introduced } = lock.capabilities[name]
+    const calls: { [wire: string]: string[] } = {}
+    for (const call of model.calls) {
+      if (introduced.calls[call.wire] > revision) continue
+      calls[call.wire] = call.args.map(arg => arg.name)
+        .filter(arg => introduced.args[call.wire][arg] <= revision).sort()
+    }
+    capabilities[name] = { revision, calls }
+  }
+  return capabilities
+}
+
+// The wire names of a capability's calls that came after the baseline, which a client only hands
+// out when the host has them.
+export function aboveBaseline(model: CapabilityModel, lock: Lock, baseline: Baseline): Set<string> {
+  const name = model.spec.capability
+  const revision = baseline[name] ?? 0
+  const { introduced } = lock.capabilities[name]
+  return new Set(model.calls.map(call => call.wire)
+    .filter(wire => introduced.calls[wire] > revision))
+}
+
 // Where bifrost hands a capability's calls when its spec has no sdk: straight on bifrost.
 export const sdkRoot = 'bifrost'
 

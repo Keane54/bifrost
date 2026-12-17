@@ -1,13 +1,17 @@
 // Tests the client library a module author writes against: the typed calls over a stand-in for the
 // host's __bifrostCall, the signal dispatcher on __bifrostOnSignal, and the hooks, each run inside
-// a small component that the renderer draws. Node runs this file as it is:
-// node --test 'test/*.test.ts'
+// a small component that the renderer draws, and the client built from the host inventory. Node
+// runs this file as it is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 
 import React from 'react'
 
+import { call } from '../src/client/calls.ts'
+import { orAbsent } from '../src/client/hooks.ts'
 import {
   BifrostCallError,
   bifrost,
@@ -20,8 +24,14 @@ import {
   useSlackUser,
   useStorage,
 } from '../src/client/index.ts'
-import type { SlackPage } from '../src/client/index.ts'
+import type { Json, SlackPage } from '../src/client/index.ts'
+import { hostFrom, readSupport } from '../src/client/support.ts'
 import { createRoot } from '../src/renderer/renderer.ts'
+import { hostInventory } from '../src/testing/generated/index.ts'
+import { runModule } from '../src/testing/index.ts'
+import { bundle } from './bundle.ts'
+import { baseline as fixtureBaseline } from './fixtures/generated/baseline.ts'
+import { notesCalls } from './fixtures/generated/notes.ts'
 import { record, settle, waitFor } from './harness.ts'
 
 const h = React.createElement
@@ -1117,4 +1127,266 @@ test('slackTextReadsSlacksMarkup', () => {
   // A name goes in as it is, and only names' own keys count.
   assert.equal(slackText('<@U0999ZZZZ>', { U0999ZZZZ: '&amp; <b>' }), '@&amp; <b>')
   assert.equal(slackText('<@constructor>'), '@someone')
+})
+
+// The client from the host inventory. A call above the framework baseline is only on bifrost when
+// the host lists it, so a guarded fallback makes no call. Every real call is in the baseline
+// today, so these tests use the protocol fixture's notes, whose notes.list came at notes 2, made
+// against a baseline with notes at 1. fixtures/generated holds the generator's own files for it.
+const protocolTests = join(import.meta.dirname, '..', '..', 'protocol', 'test')
+const golden = (name: string) => readFileSync(join(protocolTests, 'golden', name), 'utf8')
+
+// The fixture's inventory as a host on notes 2 sends it, which the generator wrote for it.
+const fullInventory = JSON.parse(golden('client-catalogue.json.golden')).inventory as {
+  schema: number
+  capabilities: Record<string, { revision: number; calls: Record<string, string[]> }>
+}
+
+// The inventory with the changes given, made from a fresh copy each time.
+function inventoryWith(
+  change: (capabilities: typeof fullInventory.capabilities) => void,
+  schema = fullInventory.schema,
+) {
+  const copy = structuredClone(fullInventory)
+  change(copy.capabilities)
+  return { schema, capabilities: copy.capabilities }
+}
+
+const withoutList = () => inventoryWith(capabilities => {
+  delete capabilities.notes.calls['notes.list']
+})
+
+// What __bifrostEnvironment holds, with the inventory given when there is one.
+const environment = (inventory?: unknown) =>
+  inventory === undefined
+    ? { locale: 'en-GB', timeZone: 'UTC' }
+    : { locale: 'en-GB', timeZone: 'UTC', inventory }
+
+// The fixture's notes calls and bifrost.host for a host with the environment given, as calls.ts
+// makes the real ones. host is typed with the real capability names, which the fixture's aren't,
+// so here it takes any name.
+function fixtureClient(given: unknown) {
+  const support = readSupport(given, fixtureBaseline)
+  const about = hostFrom(support) as { readonly revision: (name: string) => number | undefined }
+  return { notes: notesCalls(call, support), host: about, support }
+}
+
+test('theFixtureClientIsTheGeneratorsOwn', () => {
+  for (const name of ['notes.ts', 'baseline.ts']) {
+    const copy = readFileSync(join(import.meta.dirname, 'fixtures', 'generated', name), 'utf8')
+    assert.equal(copy, golden(`client-${name}.golden`), name)
+  }
+})
+
+// With the whole inventory every call is there and goes out under its wire name, and the host's
+// revision is the inventory's.
+test('withAFullInventoryEveryCallIsThere', async () => {
+  const calls = stand(() => [])
+  const { notes, host: fixtureHost, support } = fixtureClient(environment(fullInventory))
+  assert.deepEqual(Object.keys(notes).sort(), ['list', 'tidy', 'write'])
+  assert.ok(Object.isFrozen(notes))
+  await notes.list?.({ limit: 5 })
+  assert.deepEqual(calls, [['notes.list', { limit: 5 }]])
+  assert.equal(fixtureHost.revision('notes'), 2)
+  assert.equal(fixtureHost.revision('slack'), 1)
+  assert.equal(support.hasArg('notes.list', 'limit'), true)
+  assert.equal(support.hasArg('notes.list', 'cursor'), false)
+  assert.equal(support.hasArg('notes.lost', 'limit'), false)
+})
+
+// A call the host doesn't list isn't on the object at all, not even as undefined, so a module's
+// guarded fallback runs without a call. The host still has notes 2, which revision says.
+test('aCallTheInventoryLeavesOutIsntThere', async () => {
+  const calls = stand(() => [])
+  const { notes, host: fixtureHost } = fixtureClient(environment(withoutList()))
+  assert.equal('list' in notes, false)
+  assert.deepEqual(Object.keys(notes).sort(), ['tidy', 'write'])
+  const list = notes.list
+  const shown = list ? await list() : 'only the notes it already has'
+  assert.equal(shown, 'only the notes it already has')
+  assert.deepEqual(calls, [])
+  assert.equal(fixtureHost.revision('notes'), 2)
+})
+
+// With no inventory, from a Bifrost that sends none or a runner of the author's own, or with one
+// this SDK can't read, the SDK assumes the baseline: notes 1, so notes.list isn't there, and each
+// revision is the baseline's.
+test('withNoInventoryOrAnUnknownOneOnlyTheBaselineIsThere', () => {
+  const unknown = inventoryWith(() => {}, fullInventory.schema + 1)
+  const cases: [string, unknown][] = [
+    ['no environment', undefined],
+    ['no inventory', environment()],
+    ['a newer schema', environment(unknown)],
+    ['no schema', environment({ capabilities: fullInventory.capabilities })],
+    ['no capabilities', environment({ schema: fullInventory.schema })],
+    ['null', environment(null)],
+    ['text', environment('inventory')],
+    ['an environment that isn\'t one', 'en-GB'],
+  ]
+  for (const [what, given] of cases) {
+    const { notes, host: fixtureHost, support } = fixtureClient(given)
+    assert.deepEqual(Object.keys(notes).sort(), ['tidy', 'write'], what)
+    assert.equal(fixtureHost.revision('notes'), 1, what)
+    assert.equal(fixtureHost.revision('board'), 1, what)
+    assert.equal(fixtureHost.revision('github'), undefined, what)
+    assert.equal(support.has('notes.list'), false, what)
+    assert.equal(support.hasArg('notes.write', 'topic'), true, what)
+  }
+})
+
+// A call in the baseline is typed as direct, so it stays there whatever the inventory says, and a
+// host that lacks it gives its own refusal rather than the module a TypeError. revision still says
+// what the host has.
+test('aBaselineCallStaysWhenTheInventoryLeavesItOut', async () => {
+  const calls = stand(name => {
+    throw refusal('unknown-call', `Bifrost doesn't know ${name}.`)
+  })
+  const inventory = inventoryWith(capabilities => {
+    capabilities.notes.calls = { 'notes.list': ['limit'] }
+    delete capabilities.storage
+  })
+  const { notes, host: fixtureHost } = fixtureClient(environment(inventory))
+  assert.deepEqual(Object.keys(notes).sort(), ['list', 'tidy', 'write'])
+  await assert.rejects(notes.write('A title'), { name: 'BifrostCallError', code: 'unknown-call' })
+  assert.deepEqual(calls, [['notes.write', { title: 'A title' }]])
+  assert.equal(fixtureHost.revision('notes'), 2)
+  assert.equal(fixtureHost.revision('storage'), undefined)
+})
+
+// Availability isn't permission: a call the host has is there whatever the user allowed, and
+// Bifrost's not-allowed comes back as it is.
+test('aCallWithoutItsPermissionIsThereAndItsRefusalComesBack', async () => {
+  const message = "This module doesn't have the permission this call needs."
+  const calls = stand(() => {
+    throw refusal('not-allowed', message)
+  })
+  const { notes } = fixtureClient(environment(fullInventory))
+  assert.equal(typeof notes.list, 'function')
+  await assert.rejects(notes.list?.() ?? Promise.resolve(), error => {
+    assert.ok(error instanceof BifrostCallError)
+    assert.equal(error.code, 'not-allowed')
+    assert.equal(error.message, message)
+    return true
+  })
+  assert.deepEqual(calls, [['notes.list', {}]])
+})
+
+// The real bifrost reads __bifrostEnvironment once, as its module is evaluated, and host holds
+// revision and nothing else, so neither the inventory nor an arg check is public yet.
+test('theRealClientReadsTheInventoryWhenItStarts', async () => {
+  assert.deepEqual(Object.keys(bifrost.host), ['revision'])
+  assert.ok(Object.isFrozen(bifrost.host))
+  // This process has no __bifrostEnvironment, so it's the baseline, which has slack.
+  assert.equal(bifrost.host.revision('slack'), 1)
+  const code = await bundle(`
+    import { bifrost } from '../src/index.ts'
+    const revision = name => bifrost.host.revision(name) ?? null
+    console.log(JSON.stringify({
+      slack: revision('slack'), storage: revision('storage'), calls: Object.keys(bifrost.slack),
+    }))
+  `)
+  const current = JSON.parse(JSON.stringify(hostInventory))
+  const storageOnly = { storage: { revision: 3, calls: { 'storage.get': ['key'] } } }
+  const cases: [unknown, { slack: number | null; storage: number | null }][] = [
+    [undefined, { slack: 1, storage: 1 }],
+    [current, { slack: 1, storage: 1 }],
+    [{ schema: 1, capabilities: storageOnly }, { slack: null, storage: 3 }],
+    [{ schema: 2, capabilities: storageOnly }, { slack: 1, storage: 1 }],
+  ]
+  const slackCalls = ['channels', 'history', 'thread', 'user']
+  for (const [inventory, revisions] of cases) {
+    const options = inventory === undefined ? {} : { inventory: inventory as Json }
+    const run = runModule(code, { manifest: { panels: [{ id: 'main' }] }, ...options })
+    await run.settle()
+    assert.deepEqual(run.logs.map(line => JSON.parse(line) as unknown),
+      [{ ...revisions, calls: slackCalls }], JSON.stringify(inventory))
+  }
+})
+
+// A hook over a call the host doesn't have makes no call and reports not-available-yet in its
+// error, with Bifrost's own text for it, rather than throwing while it renders. Every real hook's
+// call is in the baseline, so this one is written the way a later hook would be, over the
+// fixture's notes.list.
+test('aHookMakesNoCallForAnAbsentCallAndReportsNotAvailableYet', async () => {
+  const calls = stand(() => [])
+  type Notes = ReturnType<typeof fixtureClient>['notes']
+  function useNotes(notes: Notes) {
+    const [state, setState] = React.useState<{
+      readonly found: unknown
+      readonly error: BifrostCallError | null
+    }>({ found: null, error: null })
+    React.useEffect(() => {
+      orAbsent(notes.list)({ limit: 5 }).then(
+        found => setState({ found, error: null }),
+        (error: BifrostCallError) => setState({ found: null, error }),
+      )
+    }, [notes])
+    return state
+  }
+
+  const without = fixtureClient(environment(withoutList())).notes
+  const absent = probe(() => useNotes(without))
+  await waitFor(() => absent().error !== null, 'the refusal')
+  const error = absent().error
+  assert.ok(error instanceof BifrostCallError)
+  assert.equal(error.code, 'not-available-yet')
+  const core = JSON.parse(readFileSync(join(protocolTests, '..', 'core.json'), 'utf8'))
+  assert.equal(error.message, core.refusals['not-available-yet'].message)
+  assert.deepEqual(calls, [])
+
+  // The same hook over a host that has the call makes it.
+  const full = fixtureClient(environment(fullInventory)).notes
+  const present = probe(() => useNotes(full))
+  await waitFor(() => present().found !== null, 'the notes')
+  assert.deepEqual(calls, [['notes.list', { limit: 5 }]])
+})
+
+// The client goes into every module's bundle, so it never reaches for the build tools, the
+// harness, the release tools, the protocol package or TypeScript, and only tooling reads the
+// catalogue. Every import in client/, however it's written, stays among the module-facing
+// sources or is React.
+test('theClientImportsNothingAModuleShouldntCarry', () => {
+  const src = join(import.meta.dirname, '..', 'src')
+  const client = join(src, 'client')
+  const files = readdirSync(client, { recursive: true }).map(String)
+    .filter(path => /\.(ts|tsx|mts|js)$/.test(path)).map(path => join(client, path))
+  assert.ok(files.length >= 17, `only ${files.length} files`)
+  const imports = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)['"]([^'"]+)['"]/g
+  const tools = ['build', 'testing', 'release', 'cli.ts']
+  const catalogue = join('client', 'generated', 'catalogue.ts')
+  let seen = 0
+  for (const file of files) {
+    const name = relative(src, file)
+    for (const [, specifier] of readFileSync(file, 'utf8').matchAll(imports)) {
+      seen += 1
+      if (!specifier.startsWith('.')) {
+        assert.equal(specifier, 'react', `${name} imports ${specifier}`)
+        continue
+      }
+      const target = relative(src, resolve(dirname(file), specifier))
+      assert.ok(!target.startsWith('..'), `${name} imports ${specifier}, outside the framework`)
+      assert.ok(!tools.includes(target.split(sep)[0]), `${name} imports ${specifier}`)
+      assert.notEqual(target, catalogue, `${name} imports the catalogue`)
+    }
+  }
+  assert.ok(seen > 20, `only ${seen} imports`)
+})
+
+// And a module's bundle shows it: it carries the calls and the baseline, but nothing from the
+// catalogue, the protocol tooling or TypeScript.
+test('aBundleHoldsNoCompilerOrCatalogueCode', async () => {
+  const code = await bundle(`
+    import { bifrost, render, Text, useStorage } from '../src/index.ts'
+    function Main() {
+      const [note] = useStorage('note', '')
+      return <Text>{note} {String(bifrost.host.revision('slack'))}</Text>
+    }
+    render(<Main />)
+  `)
+  for (const kept of ['storage.get', 'slack.history', 'llm.job']) {
+    assert.ok(code.includes(kept), kept)
+  }
+  const tooling = ['catalogueVersion', 'bifrost.slack.history', 'lockVersion', 'typescript',
+    'useCaseSensitiveFileNames']
+  for (const marker of tooling) assert.ok(!code.includes(marker), marker)
 })

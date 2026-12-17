@@ -138,8 +138,9 @@ function namedTypes(forms: Form[]): Set<string> {
   return names
 }
 
-// client/generated/<name>.ts.
-export function tsClient(model: CapabilityModel): string {
+// client/generated/<name>.ts. above holds the wire names of the calls that came after the
+// framework baseline, which the factory only hands out when the host has them.
+export function tsClient(model: CapabilityModel, above: ReadonlySet<string> = new Set()): string {
   const { spec, calls, types, camel } = model
   const lines = [...header(`capabilities/${spec.capability}.json`)]
   const needsDone = calls.some(call => call.answer.kind === 'null')
@@ -177,13 +178,31 @@ export function tsClient(model: CapabilityModel): string {
     lines.push(
       '',
       ...comment([`${spec.capability}.json's calls, each made through call under its wire name ` +
-        'with only the args Bifrost takes, so a left-out one is dropped rather than sent.'], ''),
+        'with only the args Bifrost takes, so a left-out one is dropped rather than sent. A call ' +
+        'that came after the framework baseline is only there when support says the host has ' +
+        'it, and is left out otherwise, so a module can test for it.'], ''),
       `export function ${camel}Calls(`,
       '  call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,',
+      '  support: { readonly has: (wire: string) => boolean },',
       ') {',
       '  return Object.freeze({',
     )
-    for (const call of calls) lines.push(...comment(call.doc, '    '), ...clientCall(call))
+    for (const call of calls) {
+      if (!above.has(call.wire)) {
+        lines.push(...comment(call.doc, '    '), ...clientCall(call, '    '))
+        continue
+      }
+      // Spread in only when the host has it, so the key isn't there at all otherwise, which
+      // TypeScript types as an optional member.
+      lines.push(
+        `    ...(support.has(${tsString(call.wire)})`,
+        '      ? {',
+        ...comment(call.doc, '          '),
+        ...clientCall(call, '          '),
+        '        }',
+        '      : {}),',
+      )
+    }
     lines.push('  })', '}')
   }
   return `${lines.join('\n')}\n`
@@ -220,7 +239,10 @@ function clientLimit(limit: Limit): string {
   return grouped(limit.seconds * 1_000)
 }
 
-function clientCall(call: CallModel): string[] {
+// One call on the factory's object, its property line at indent at.
+function clientCall(call: CallModel, at: string): string[] {
+  const inner = `${at}  `
+  const deeper = `${inner}  `
   const order = clientOrder(call)
   const positional = order.slice(0, call.client.positional.length)
   const options = order.slice(call.client.positional.length)
@@ -230,15 +252,19 @@ function clientCall(call: CallModel): string[] {
   const group = options.every(isOptional) ? 'options' : 'request'
   // Each param on a line of its own when they don't fit on one, and the { } group's members on
   // lines of their own as well when the group still doesn't, as fit only breaks at commas.
-  const paramLines = params.flatMap(param => fit(`${param},`, '      ', 'ts'))
+  const paramLines = params.flatMap(param => fit(`${param},`, inner, 'ts'))
   if (call.client.options !== undefined) {
     const members = options.map(arg =>
       `readonly ${arg.name}${isOptional(arg) ? '?' : ''}: ${tsType(arg.form)}`)
     const head = `${group}${group === 'options' ? '?' : ''}: {`
     const line = `${head} ${members.join('; ')} }`
     params.push(line)
-    if (6 + line.length + 1 <= 100) paramLines.push(`      ${line},`)
-    else paramLines.push(`      ${head}`, ...members.map(member => `        ${member}`), '      },')
+    if (inner.length + line.length + 1 <= 100) {
+      paramLines.push(`${inner}${line},`)
+    } else {
+      paramLines.push(`${inner}${head}`, ...members.map(member => `${deeper}${member}`),
+        `${inner}},`)
+    }
   }
   const sent = order.map(arg => {
     const from = positional.includes(arg)
@@ -252,12 +278,12 @@ function clientCall(call: CallModel): string[] {
   const then = call.answer.kind === 'null' ? '.then(done)' : ''
   const whole = `${call.client.name}: (${params.join(', ')}): Promise<${answer}> =>`
   const body = `call(${tsString(call.wire)}${args})${then},`
-  if (4 + whole.length + 1 + body.length <= 100) return [`    ${whole} ${body}`]
-  if (4 + whole.length <= 100 || params.length === 0) {
-    return [...fit(whole, '    ', 'ts'), ...fit(body, '      ', 'ts')]
+  if (at.length + whole.length + 1 + body.length <= 100) return [`${at}${whole} ${body}`]
+  if (at.length + whole.length <= 100 || params.length === 0) {
+    return [...fit(whole, at, 'ts'), ...fit(body, inner, 'ts')]
   }
-  return [`    ${call.client.name}: (`, ...paramLines,
-    ...fit(`): Promise<${answer}> =>`, '    ', 'ts'), ...fit(body, '      ', 'ts')]
+  return [`${at}${call.client.name}: (`, ...paramLines,
+    ...fit(`): Promise<${answer}> =>`, at, 'ts'), ...fit(body, inner, 'ts')]
 }
 
 // client/generated/index.ts: what every spec adds to on the module's side, which client/calls.ts

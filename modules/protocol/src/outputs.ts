@@ -4,13 +4,16 @@
 // fails generation naming the file and the line, rather than landing for check_rules to find. The
 // docs are the one file the generator only writes part of, so only their tables are held to ASCII,
 // and a table row can be as long as it needs, as Markdown can't wrap one.
+import { tsBaseline } from './emit-baseline.ts'
 import { catalogueText, tsCatalogue } from './emit-catalogue.ts'
 import { docsPath, filledDocs } from './emit-docs.ts'
 import { swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.ts'
 import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
-import { models } from './model.ts'
+import { aboveBaseline, lockBaseline, models } from './model.ts'
+import type { Baseline } from './model.ts'
+import { framework } from './releases.ts'
 import type { Releases } from './releases.ts'
 import type { Specs } from './spec.ts'
 
@@ -42,20 +45,24 @@ export class OutputError extends Error {}
 // lock is the one the generator writes for the specs, which says when each thing came, and
 // releases the release table, whose baseline and rows go into the catalogue and the docs. docs is
 // the text of docs/behaviour/modules.md as it is now, whose tables are filled in from the specs,
-// and a repo without the file, such as a test's own, gets no docs.
-export function outputs(specs: Specs, lock: Lock, releases: Releases,
-  docs?: string): Map<string, string> {
+// and a repo without the file, such as a test's own, gets no docs. baseline is the framework
+// baseline the client is made against: the release table's frozen one, or the lock's own
+// revisions while the table has none.
+export function outputs(specs: Specs, lock: Lock, releases: Releases, docs?: string,
+  baseline: Baseline = releases.baselines[framework] ?? lockBaseline(lock)): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
   const [model, tests, client, testing] = generatedFolders.map(each => each.folder)
   for (const capability of models(specs)) {
     const name = capability.spec.capability
     files.set(`${model}/${capability.pascal}.generated.swift`, swiftCapability(capability))
-    files.set(`${client}/${name}.ts`, tsClient(capability))
+    const above = aboveBaseline(capability, lock, baseline)
+    files.set(`${client}/${name}.ts`, tsClient(capability, above))
     files.set(`${testing}/${name}.ts`, tsTesting(capability))
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
   files.set(`${client}/index.ts`, tsClientIndex(specs))
+  files.set(`${client}/baseline.ts`, tsBaseline(specs, lock, baseline))
   files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases))
   files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases))
   files.set(`${testing}/index.ts`, tsTestingIndex(specs))

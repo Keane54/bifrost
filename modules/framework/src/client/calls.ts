@@ -10,6 +10,7 @@ import type { JobAnswer } from './generated/jobs.ts'
 import { notifyCalls } from './generated/notify.ts'
 import { slackCalls } from './generated/slack.ts'
 import { storageCalls } from './generated/storage.ts'
+import { hostFrom, support } from './support.ts'
 
 // The answers of the calls that read Bifrost's data, which bifrost-data.json describes.
 export type {
@@ -93,7 +94,12 @@ function args(given: Record<string, Json | undefined>): Record<string, Json> {
 
 // Makes one call. The host is looked up each time, and anything that goes wrong, a missing host
 // included, comes back as a rejection. An error with no code of its own counts as call-failed.
-async function call<T>(name: string, given: Record<string, Json | undefined> = {}): Promise<T> {
+// index.ts doesn't hand it to authors, who get bifrost instead, but the tests build a fixture's
+// calls on it.
+export async function call<T>(
+  name: string,
+  given: Record<string, Json | undefined> = {},
+): Promise<T> {
   try {
     return (await host.__bifrostCall!(name, args(given))) as T
   } catch (error) {
@@ -103,8 +109,8 @@ async function call<T>(name: string, given: Record<string, Json | undefined> = {
   }
 }
 
-const bifrostData = bifrostDataCalls(call)
-const jobs = jobsCalls(call)
+const bifrostData = bifrostDataCalls(call, support)
+const jobs = jobsCalls(call, support)
 
 // The generated call, with overloads that say which answer a text job and a JSON job get.
 function job(request: JobRequest & { readonly json: true }): Promise<{ readonly json: Json }>
@@ -115,12 +121,14 @@ function job(request: JobRequest): Promise<JobAnswer> {
 }
 
 // Every call a module can make. Storage needs no permission; each of the others needs the one the
-// manifest asks for and the user allowed, or it's refused with not-allowed.
+// manifest asks for and the user allowed, or it's refused with not-allowed. Each is in the
+// framework baseline today, so each is always there. A call that comes after it will only be
+// there when the host has it, whatever the user allowed, so a module tests for it before calling.
 export const bifrost = Object.freeze({
   // get gives the value stored under a key, or null, and set stores one, where null removes it.
-  storage: storageCalls(call),
+  storage: storageCalls(call, support),
   // Needs notify. It resolves when Notifications are off in Settings too.
-  notify: notifyCalls(call).notify,
+  notify: notifyCalls(call, support).notify,
   // Needs read-sessions.
   sessions: bifrostData.sessions,
   // Needs read-usage. null until Bifrost has read any usage.
@@ -130,8 +138,11 @@ export const bifrost = Object.freeze({
   // Needs llm-jobs. A job waits for the user's Refresh unless the module also has llm-jobs-auto.
   job,
   // Needs discuss. It resolves as soon as Bifrost has the request, before the user answers.
-  discuss: discussCalls(call).discuss,
+  discuss: discussCalls(call, support).discuss,
   // Each needs slack-read and reads only the channels the user chose for the module, so any other
   // channel is refused with channel-not-chosen.
-  slack: slackCalls(call),
+  slack: slackCalls(call, support),
+  // What the Bifrost the module runs on has: revision(capability) gives its revision of one, such
+  // as revision('slack'), or undefined when it doesn't have it.
+  host: hostFrom(support),
 })

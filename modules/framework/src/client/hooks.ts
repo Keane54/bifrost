@@ -1,11 +1,12 @@
 // React hooks over the calls and signals. Each one wraps a call with its types and a loading and
 // error state for the panel to show, and can do nothing the call itself can't. The functions that
 // useStorage, useModuleJob and useDiscuss hand back never reject, so a button can call one as it
-// is, and a refusal lands in error.
+// is, and a refusal lands in error. A hook whose call the host doesn't have makes no call and
+// reports not-available-yet in error, through orAbsent, rather than throwing while it renders.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { bifrost } from './calls.ts'
-import type { BifrostCallError, DiscussCard, Json, JobAnswer, JobRequest } from './calls.ts'
+import { BifrostCallError, bifrost } from './calls.ts'
+import type { DiscussCard, Json, JobAnswer, JobRequest } from './calls.ts'
 import { onSignal } from './signals.ts'
 
 export interface CallState {
@@ -15,6 +16,19 @@ export interface CallState {
 
 // Every call rejects with a BifrostCallError, whatever went wrong.
 const refusalOf = (error: unknown) => error as BifrostCallError
+
+// Bifrost's own text for not-available-yet, which core.json gives.
+const notAvailableText = "This call isn't available in this version of Bifrost."
+
+// A call as a hook makes it: the call itself when the host has it, or, when it's absent, one that
+// makes no call and rejects with not-available-yet, so the hook reports it in error like any other
+// refusal. Every hook's call is in the framework baseline today, so this is for a later hook over
+// a call that isn't, which takes it off bifrost as it runs, as orAbsent(bifrost.slack.search).
+export function orAbsent<A extends unknown[], R>(
+  made: ((...args: A) => Promise<R>) | undefined,
+): (...args: A) => Promise<R> {
+  return made ?? (() => Promise.reject(new BifrostCallError('not-available-yet', notAvailableText)))
+}
 
 // The type a stored value gets from its default, with each literal widened, so '' gives string, 0
 // gives number and an object keeps its shape with string, number and boolean fields.

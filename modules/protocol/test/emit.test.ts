@@ -44,6 +44,9 @@ const goodReleases = loadReleases(good)
 // A table with no rows and an empty baseline, for specs the fixture's table doesn't fit.
 const noReleases: Releases = { baselines: { 1: {} }, releases: [] }
 
+// The fixture's release table freezes framework 1 with notes at 1, before notes.list came at 2,
+// while its lock has notes at 2. The golden copies are made from the table's baseline, so they
+// show notes.list above the baseline, which they couldn't if the client went by the lock.
 const files = outputs(loadSpecs(good), goodLock, goodReleases)
 
 // The golden copy's name for an output: its file name, with the TypeScript ones saying which
@@ -88,6 +91,7 @@ test('aFixtureSpecGivesTheCommittedSwift', () => {
 test('aFixtureSpecGivesTheCommittedTypeScript', () => {
   const picked = matchGolden(path => path.startsWith('modules/framework/src/'))
   assert.deepEqual(picked, [
+    'client-baseline.ts.golden',
     'client-board.ts.golden',
     'client-catalogue.json.golden',
     'client-catalogue.ts.golden',
@@ -308,6 +312,76 @@ test('theInventoryIsEachCapabilityAtTheLocksRevisionWithItsCallsArgKeys', () => 
   const testing = files.get('modules/framework/src/testing/generated/index.ts') ?? ''
   assert.ok(testing.includes("\nimport { catalogue } from '../../client/generated/catalogue.ts'\n"))
   assert.match(testing, /\nexport const hostInventory = catalogue\.inventory\n$/)
+})
+
+// A generated client file run as it is, from a folder of its own in the scratch folder.
+async function imported(text: string): Promise<Record<string, unknown>> {
+  const folder = mkdtempSync(join(scratch, 'client-'))
+  writeFileSync(join(folder, 'package.json'), '{ "type": "module" }\n')
+  writeFileSync(join(folder, 'file.ts'), text)
+  return import(pathToFileURL(join(folder, 'file.ts')).href)
+}
+
+const clientFile = (made: Map<string, string>, name: string) =>
+  made.get(`modules/framework/src/client/generated/${name}`) ?? ''
+
+// Every call a client factory only hands out when the host has it, by its wire name.
+const guarded = (text: string) =>
+  [...text.matchAll(/\bsupport\.has\('([^']+)'\)/g)].map(match => match[1])
+
+// Each factory takes the host's support, and only a call that came after the framework baseline
+// waits for it: the fixture's notes.list, which came at notes 2 when the baseline has notes at 1.
+// It's left out of the object, rather than set to undefined, when the host doesn't list it, so a
+// module can test for it, and the calls notes 1 already had are always there.
+test('onlyACallAboveTheBaselineWaitsForTheHost', () => {
+  for (const name of ['storage', 'notes', 'slack', 'board']) {
+    const text = clientFile(files, `${name}.ts`)
+    assert.ok(text.includes('  support: { readonly has: (wire: string) => boolean },\n'), name)
+    assert.deepEqual(guarded(text), name === 'notes' ? ['notes.list'] : [], name)
+  }
+  const notes = clientFile(files, 'notes.ts')
+  assert.ok(notes.includes([
+    "    ...(support.has('notes.list')",
+    '      ? {',
+    '          // The notes, newest first, up to limit of them.',
+    '          list: (options?: { readonly limit?: number }): Promise<Note[]> =>',
+    "            call('notes.list', { limit: options?.limit }),",
+    '        }',
+    '      : {}),',
+  ].join('\n')), notes)
+})
+
+// The baseline the SDK assumes for a host that sends no inventory is the inventory as the
+// baseline had it: each capability at its baseline revision with only the calls it had by then,
+// each with the arg keys it took then, sorted. So the fixture's has notes at 1 without notes.list.
+test('theBaselineIsTheInventoryAsTheBaselineHadIt', async () => {
+  const made = await imported(clientFile(files, 'baseline.ts'))
+  const inventory = JSON.parse(clientFile(files, 'catalogue.json')).inventory
+  assert.equal(made.inventorySchema, inventory.schema)
+  const { notes, ...rest } = inventory.capabilities
+  const { 'notes.list': _list, ...older } = notes.calls
+  assert.deepEqual(made.baseline, { ...rest, notes: { revision: 1, calls: older } })
+  assert.deepEqual(Object.keys(made).sort(), ['baseline', 'inventorySchema'])
+  // Every capability the specs have can be named, whether or not the baseline has it.
+  assert.ok(clientFile(files, 'baseline.ts').includes(
+    "\nexport type CapabilityName = 'storage' | 'notes' | 'slack' | 'board'\n"))
+})
+
+// The generator takes the lock as the baseline while the release table has none, so with it
+// nothing waits for the host and the baseline is the inventory itself.
+test('withTheLockAsTheBaselineNothingWaits', async () => {
+  const noBaseline: Releases = { baselines: {}, releases: [] }
+  const made = outputs(loadSpecs(good), goodLock, noBaseline)
+  for (const [path, text] of made) assert.deepEqual(guarded(text), [], path)
+  const { baseline } = await imported(clientFile(made, 'baseline.ts'))
+  assert.deepEqual(baseline, JSON.parse(clientFile(made, 'catalogue.json')).inventory.capabilities)
+  // A capability the baseline doesn't have yet, as one added since would be, has every call
+  // waiting for the host, and isn't in the baseline at all.
+  const { board: _board, ...older } = goodReleases.baselines['1']
+  const newer = outputs(loadSpecs(good), goodLock, noBaseline, undefined, older)
+  assert.deepEqual(guarded(clientFile(newer, 'board.ts')), ['board.cards', 'board.size'])
+  const assumed = (await imported(clientFile(newer, 'baseline.ts'))).baseline as object
+  assert.deepEqual(Object.keys(assumed), ['storage', 'notes', 'slack'])
 })
 
 test('noSpecsListedWritesNothing', () => {

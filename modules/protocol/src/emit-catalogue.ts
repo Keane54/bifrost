@@ -67,7 +67,7 @@ export const catalogueText = (specs: Specs, lock: Lock, releases: Releases): str
 
 // A TypeScript literal of a JSON value at indent, after lead and before tail, on one line when it
 // fits and with each item on a line of its own when it doesn't, as Prettier lays one out.
-function literal(value: Json, indent: string, lead: string, tail: string): string[] {
+export function literal(value: Json, indent: string, lead: string, tail: string): string[] {
   const line = `${indent}${lead}${inline(value)}${tail}`
   if (line.length <= lineMost || value === null || typeof value !== 'object') return [line]
   const inner = `${indent}  `

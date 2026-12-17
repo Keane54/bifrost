@@ -1,5 +1,5 @@
 // Tests the generated catalogue against the bifrost a module is handed, which client/calls.ts puts
-// together by hand: every function on bifrost is in the catalogue under its path, every path the
+// together by hand: every call on bifrost is in the catalogue under its path, every path the
 // catalogue has is a function on bifrost, and calling one sends the catalogue's wire name with
 // exactly the args it lists, by position or in the call's { } group as it says. Then it holds the
 // catalogue, its JSON copy and the harness to modules/protocol/wire.lock.json and to each other,
@@ -42,8 +42,12 @@ function functions(value: object, path = 'bifrost'): Map<string, SdkFunction> {
 
 const calls = Object.entries(catalogue.calls) as [string, CatalogueCall][]
 
+// bifrost's calls. host tells a module about the Bifrost it runs on rather than calling it, so it
+// isn't one.
+const { host: _host, ...bifrostCalls } = bifrost
+
 test('everyFunctionOnBifrostIsInTheCatalogueAndNothingElse', () => {
-  assert.deepEqual([...functions(bifrost).keys()].sort(), calls.map(([path]) => path).sort())
+  assert.deepEqual([...functions(bifrostCalls).keys()].sort(), calls.map(([path]) => path).sort())
 })
 
 test('theHandWrittenNamesMapToTheirWireNames', () => {
@@ -59,7 +63,7 @@ test('theHandWrittenNamesMapToTheirWireNames', () => {
 })
 
 test('eachPathSendsItsWireNameWithTheArgsTheCatalogueLists', async () => {
-  const sdk = functions(bifrost)
+  const sdk = functions(bifrostCalls)
   for (const [path, entry] of calls) {
     const sent: [string, Record<string, unknown>][] = []
     host.__bifrostCall = (name, args) => {
