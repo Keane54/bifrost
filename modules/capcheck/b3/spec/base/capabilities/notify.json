@@ -1,0 +1,58 @@
+{
+  "capability": "notify",
+  "doc": ["Shows a notification from a module, with the module's name in front of its title,",
+          "while Settings has Notifications on."],
+  "permissions": {
+    "notify": { "tier": "standard", "approved": "2026-12-01", "title": "Show notifications" }
+  },
+  "limits": {
+    "notifyTitle": { "value": 80, "client": true },
+    "notifyBody": { "value": 300, "client": true },
+    "notifyBurst": { "value": 10 },
+    "notifyRefill": { "seconds": 6, "time": "wait" }
+  },
+  "buckets": { "notifications": { "burst": "notifyBurst", "refillEvery": "notifyRefill" } },
+  "caps": [
+    ["Notifications per module", "A bucket of {notifyBurst}, with one back every {notifyRefill}"],
+    ["A notification", ["A title of 1 to {notifyTitle} units on one line, a body of up to",
+      "{notifyBody} with LF allowed"]]
+  ],
+  "calls": {
+    "notify": {
+      "client": "notify(title, body)",
+      "args": {
+        "title": { "text": "notifyTitle" },
+        "body": { "text": "notifyBody", "min": 0, "lines": "\n", "default": "" }
+      },
+      "answer": "null",
+      "bucket": "notifications",
+      "doc": ["Shows a notification with a title on one line and a body that can have line",
+              "breaks. It answers null when Notifications are off in Settings too."],
+      "table": { "answer": "`null`, also when Notifications are off in Settings" },
+      "sample": { "custom": true }
+    }
+  },
+  "examples": [
+    { "call": "notify", "args": { "title": "Hello", "body": "Line one\nLine two" },
+      "answer": null },
+    { "name": "aTitleOfEightyUnitsIsTaken", "call": "notify",
+      "args": { "title": { "$repeat": "a", "times": 80 } }, "answer": null },
+    { "name": "aTitleOfEightyOneUnitsIsBadInput", "call": "notify",
+      "args": { "title": { "$repeat": "a", "times": 81 } }, "refused": "bad-input" },
+    { "name": "anEmptyTitleIsBadInput", "call": "notify", "args": { "title": "" },
+      "refused": "bad-input" },
+    { "name": "aBodyOfThreeHundredUnitsIsTaken", "call": "notify",
+      "args": { "title": "Hello", "body": { "$repeat": "b", "times": 300 } }, "answer": null },
+    { "name": "aBodyOfThreeHundredAndOneUnitsIsBadInput", "call": "notify",
+      "args": { "title": "Hello", "body": { "$repeat": "b", "times": 301 } },
+      "refused": "bad-input" },
+    { "name": "aTitleWithALineFeedIsBadInput", "call": "notify", "args": { "title": "One\ntwo" },
+      "refused": "bad-input" },
+    { "name": "aTitleWithFiveMarksOnALetterIsBadInput", "call": "notify",
+      "args": { "title": "e\u0301\u0301\u0301\u0301\u0301" }, "refused": "bad-input" },
+    { "name": "aNullBodyIsBadInput", "call": "notify", "args": { "title": "Hi", "body": null },
+      "refused": "bad-input" },
+    { "name": "withoutTheGrantItsNotAllowed", "call": "notify", "args": { "title": "Hello" },
+      "grants": [], "refused": "not-allowed" }
+  ]
+}

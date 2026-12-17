@@ -1,0 +1,133 @@
+{
+  "capability": "slack",
+  "sdk": "bifrost.slack",
+  "doc": ["Reads the public Slack channels the user chose for the module, through Bifrost's",
+          "own connection, so a module never holds a token."],
+  "permissions": {
+    "slack-read": {
+      "tier": "permissive", "approved": "2026-12-09",
+      "title": "Read messages in the public Slack channels you choose",
+      "target": { "kind": "channels", "format": "channel", "most": 20, "chosenBy": "picker",
+                  "refusal": "channel-not-chosen" }
+    }
+  },
+  "formats": { "channel": "C[A-Z0-9]{8,12}", "user": "[UW][A-Z0-9]{8,12}",
+               "ts": "[0-9]{10}\\.[0-9]{6}" },
+  "limits": { "slackHistory": { "range": [1, 50], "client": true },
+              "slackHistoryDefault": { "value": 30, "client": true },
+              "slackQuery": { "value": 200 } },
+  "refusals": {
+    "slack-not-connected": { "approved": "2026-12-09",
+      "message": "Slack isn't connected, so ask the user to connect it in Settings > Modules." },
+    "channel-not-chosen": { "approved": "2026-12-09",
+      "message": "The user hasn't chosen this channel for this module." }
+  },
+  "types": {
+    "SlackChannel": {
+      "doc": ["A public channel the user chose, by its id and its name without the #."],
+      "fields": { "id": "channel", "name": { "kept": 80, "trim": true } }
+    },
+    "SlackMessage": {
+      "doc": ["One message. text is in Slack's markup, cleaned and cut at 4,000 units, user is",
+              "null for a message with no user, and threadTs is null outside a thread."],
+      "fields": { "ts": "ts", "user": { "nullable": "user" },
+                  "text": { "kept": 4000, "lines": true, "ellipsis": true },
+                  "threadTs": { "nullable": "ts" }, "replies": { "int": [0, 1000000] },
+                  "edited": "bool" }
+    },
+    "SlackPage": {
+      "doc": ["The messages, fetchedAt for when Bifrost last read them from Slack (null before",
+              "the first read and in sample mode), and pending while a read waits or runs."],
+      "fields": { "messages": { "list": "SlackMessage" }, "fetchedAt": { "nullable": "time" },
+                  "pending": "bool" }
+    },
+    "SlackUser": { "fields": { "id": "user", "name": "string" } }
+  },
+  "calls": {
+    "slack.channels": {
+      "client": "channels()", "args": {}, "answer": { "list": "SlackChannel" },
+      "doc": ["The chosen channels Slack still has, in the order the user chose them."],
+      "table": { "answer":
+        "`[{id, name}]`, the chosen channels Slack still has, in the order you chose them" },
+      "sample": { "shape": { "list": "SlackChannel", "most": 20, "unique": "id" }, "custom": true }
+    },
+    "slack.history": {
+      "client": "history(channel, { limit, cursor })", "answer": "SlackPage",
+      "fit": "history",
+      "args": { "channel": { "format": "channel", "target": "slack-read" },
+                "limit": { "int": "slackHistory", "default": "slackHistoryDefault" },
+                "cursor": { "format": "ts", "optional": true } },
+      "doc": ["The channel's newest messages, newest first, up to limit of them. Test-only:",
+              "cursor starts after that message."],
+      "table": { "answer": "`{messages, fetchedAt, pending}`, newest first" },
+      "sample": { "shape": { "map": { "key": "channel", "value": { "list": "SlackMessage" } } },
+                  "custom": true }
+    },
+    "slack.search": {
+      "client": "search(query)", "args": { "query": { "text": "slackQuery" } },
+      "answer": "SlackPage",
+      "doc": ["Test-only: the messages in the chosen channels that match the query."],
+      "table": { "answer": "`{messages, fetchedAt, pending}`, newest first" }
+    },
+    "slack.thread": {
+      "client": "thread(channel, ts)", "answer": "SlackPage", "fit": "thread",
+      "args": { "channel": { "format": "channel", "target": "slack-read" }, "ts": "ts" },
+      "doc": ["A thread by its parent's ts: the parent, then its replies oldest first. A parent",
+              "Bifrost hasn't seen in the channel's history is bad-input."],
+      "table": { "answer": "`{messages, fetchedAt, pending}`, the parent then its replies" },
+      "sample": { "shape": { "map": { "key": "channel/ts", "value": { "list": "SlackMessage" } } },
+                  "custom": true }
+    },
+    "slack.user": {
+      "client": "user(id)", "args": { "id": "user" }, "answer": { "nullable": "SlackUser" },
+      "doc": ["The name of someone who wrote or was mentioned in a chosen channel, or null."],
+      "table": { "answer": "`{id, name}`, or `null`" },
+      "sample": { "shape": { "map": { "key": "user", "value": { "kept": 80, "trim": true } } },
+                  "custom": true }
+    }
+  },
+  "samples": {
+    "demo": {
+      "slack.channels": [{ "id": "C0123ABCD", "name": "team-chat" }],
+      "slack.history": { "C0123ABCD": [{ "ts": "1765101600.000100", "user": "U0123ABCD",
+        "text": "Hello", "threadTs": null, "replies": 0, "edited": false }] },
+      "slack.thread": { "C0123ABCD/1765101600.000100": [{ "ts": "1765101600.000100",
+        "user": "U0123ABCD", "text": "Hello", "threadTs": null, "replies": 0, "edited": false }] },
+      "slack.user": { "U0123ABCD": "user-a" }
+    }
+  },
+  "examples": [
+    { "call": "slack.history",
+      "args": { "channel": "C0123ABCD", "cursor": "1765101600.000200" }, "sample": "demo",
+      "answer": { "fetchedAt": null, "pending": false, "messages": [{
+        "ts": "1765101600.000100", "user": "U0123ABCD", "text": "Hello", "threadTs": null,
+        "replies": 0, "edited": false }] } },
+    { "call": "slack.history", "args": { "channel": "C0123ABCD", "cursor": "1" },
+      "refused": "bad-input" },
+    { "call": "slack.search", "args": { "query": "hello" },
+      "answer": { "fetchedAt": null, "pending": false, "messages": [] } },
+    { "call": "slack.search", "args": { "query": "" }, "refused": "bad-input" },
+    { "call": "slack.history", "args": { "channel": "C0123ABCD", "limit": 1 }, "sample": "demo",
+      "answer": { "fetchedAt": null, "pending": false, "messages": [{
+        "ts": "1765101600.000100", "user": "U0123ABCD", "text": "Hello", "threadTs": null,
+        "replies": 0, "edited": false }] } },
+    { "call": "slack.history", "args": { "channel": "C0123ABCD", "limit": null },
+      "refused": "bad-input" },
+    { "call": "slack.history", "args": { "channel": "C0999ZZZZ" }, "sample": "demo",
+      "refused": "channel-not-chosen" },
+    { "call": "slack.user", "args": { "id": "U0999ZZZZ" }, "sample": "demo", "answer": null },
+    { "call": "slack.channels", "args": {}, "grants": [], "refused": "not-allowed" },
+    { "call": "slack.channels", "args": {}, "sample": "demo",
+      "answer": [{ "id": "C0123ABCD", "name": "team-chat" }] },
+    { "call": "slack.thread", "args": { "channel": "C0123ABCD", "ts": "1765101600.000100" },
+      "sample": "demo", "answer": { "fetchedAt": null, "pending": false, "messages": [{
+        "ts": "1765101600.000100", "user": "U0123ABCD", "text": "Hello", "threadTs": null,
+        "replies": 0, "edited": false }] } },
+    { "call": "slack.thread", "args": { "channel": "C0123ABCD", "ts": "1765101600" },
+      "refused": "bad-input" },
+    { "call": "slack.user", "args": { "id": "U0123ABCD" }, "sample": "demo",
+      "answer": { "id": "U0123ABCD", "name": "user-a" } },
+    { "name": "aKelvinSignIsntAK", "call": "slack.user", "args": { "id": "U0123ABC\u212A" },
+      "refused": "bad-input" }
+  ]
+}
