@@ -31,6 +31,15 @@ export interface Support {
 const isObject = (value: unknown): value is { readonly [key: string]: unknown } =>
   typeof value === 'object' && value !== null
 
+// A revision is a whole number from 1, and anything else is left out rather than believed.
+const isRevision = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1
+
+// A call's entry is the list of arg keys the host takes, which can be empty. Anything else, such
+// as null, false or a list holding something that isn't text, isn't a call the host has.
+const isArgs = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every(arg => typeof arg === 'string')
+
 // The capabilities the environment's inventory lists, or undefined when there's no inventory of
 // the form this SDK reads.
 function listed(environment: unknown): { readonly [name: string]: unknown } | undefined {
@@ -51,10 +60,10 @@ export function readSupport(
   const revisions = new Map<string, number>()
   for (const [name, capability] of Object.entries(listed(environment) ?? assumed)) {
     if (!isObject(capability)) continue
-    if (typeof capability.revision === 'number') revisions.set(name, capability.revision)
+    if (isRevision(capability.revision)) revisions.set(name, capability.revision)
     if (!isObject(capability.calls)) continue
     for (const [wire, args] of Object.entries(capability.calls)) {
-      calls.set(wire, Array.isArray(args) ? args.filter(arg => typeof arg === 'string') : [])
+      if (isArgs(args)) calls.set(wire, args)
     }
   }
   return Object.freeze({

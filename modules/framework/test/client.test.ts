@@ -1194,6 +1194,19 @@ test('withAFullInventoryEveryCallIsThere', async () => {
   assert.equal(support.hasArg('notes.lost', 'limit'), false)
 })
 
+// A call the host lists and the SDK doesn't know isn't put on bifrost, as only the SDK's own
+// calls are.
+test('aCallTheHostHasAndTheSdkDoesntKnowIsNeverExposed', () => {
+  const inventory = inventoryWith(capabilities => {
+    capabilities.notes.calls['notes.search'] = ['query']
+    capabilities.extra = { revision: 1, calls: { 'extra.go': [] } }
+  })
+  const { notes, support } = fixtureClient(environment(inventory))
+  assert.deepEqual(Object.keys(notes).sort(), ['list', 'tidy', 'write'])
+  assert.equal('search' in notes, false)
+  assert.equal(support.has('notes.search'), true)
+})
+
 // A call the host doesn't list isn't on the object at all, not even as undefined, so a module's
 // guarded fallback runs without a call. The host still has notes 2, which revision says.
 test('aCallTheInventoryLeavesOutIsntThere', async () => {
@@ -1232,6 +1245,83 @@ test('withNoInventoryOrAnUnknownOneOnlyTheBaselineIsThere', () => {
     assert.equal(support.has('notes.list'), false, what)
     assert.equal(support.hasArg('notes.write', 'topic'), true, what)
   }
+})
+
+// A call's entry is a list of text, which can be empty. Anything else is a call the host doesn't
+// have, and a revision that isn't a whole number from 1 isn't one the SDK believes, while the
+// valid entries beside them stay.
+test('aMalformedEntryIsIgnoredAndItsValidSiblingsStay', async () => {
+  const calls = stand(() => [])
+  const valid = inventoryWith(capabilities => {
+    capabilities.notes.calls['notes.list'] = []
+  })
+  const empty = fixtureClient(environment(valid))
+  assert.deepEqual(Object.keys(empty.notes).sort(), ['list', 'tidy', 'write'])
+  assert.equal(empty.support.hasArg('notes.list', 'limit'), false)
+  await empty.notes.list?.()
+  assert.deepEqual(calls, [['notes.list', {}]])
+
+  const malformed: [string, unknown][] = [
+    ['null', null], ['false', false], ['true', true], ['0', 0], ['text', 'limit'],
+    ['an object', { limit: true }], ['a number in the list', ['limit', 3]],
+    ['null in the list', ['limit', null]], ['a nested list', [['limit']]],
+  ]
+  for (const [what, entry] of malformed) {
+    const inventory = inventoryWith(capabilities => {
+      capabilities.notes.calls = {
+        ...capabilities.notes.calls, 'notes.list': entry as string[], 'notes.tidy': ['state'],
+      }
+    })
+    const { notes, host: fixtureHost, support } = fixtureClient(environment(inventory))
+    assert.equal('list' in notes, false, what)
+    assert.deepEqual(Object.keys(notes).sort(), ['tidy', 'write'], what)
+    assert.equal(support.has('notes.list'), false, what)
+    assert.equal(support.has('notes.tidy'), true, what)
+    assert.equal(support.hasArg('notes.tidy', 'state'), true, what)
+    assert.equal(fixtureHost.revision('notes'), 2, what)
+    const list = notes.list
+    assert.equal(list ? await list() : 'the notes it already has', 'the notes it already has', what)
+  }
+  assert.deepEqual(calls, [['notes.list', {}]])
+})
+
+// Both entries the review found, which the SDK took as notes.list being there.
+test('theEntriesTheReviewFoundDontMakeNotesListThere', () => {
+  const entries: [string, unknown][] = [
+    ['a null entry', { schema: fullInventory.schema, capabilities:
+      { notes: { revision: 2, calls: { 'notes.list': null } } } }],
+    ['a negative revision and a false entry', { schema: fullInventory.schema, capabilities:
+      { notes: { revision: -2, calls: { 'notes.list': false } } } }],
+  ]
+  for (const [what, inventory] of entries) {
+    const { notes, host: fixtureHost, support } = fixtureClient(environment(inventory))
+    assert.equal(support.has('notes.list'), false, what)
+    assert.equal('list' in notes, false, what)
+    assert.notEqual(fixtureHost.revision('notes'), -2, what)
+  }
+  const { host: negative } = fixtureClient(environment(entries[1][1]))
+  assert.equal(negative.revision('notes'), undefined)
+  // The same entries under a schema this SDK doesn't read leave the baseline as it is.
+  const unknown = { ...(entries[0][1] as object), schema: fullInventory.schema + 1 }
+  assert.equal(fixtureClient(environment(unknown)).host.revision('notes'), 1)
+})
+
+// A revision is a whole number from 1: anything else is left out, and the capability's valid calls
+// stay.
+test('aRevisionThatIsNotAWholeNumberFromOneIsIgnored', () => {
+  for (const revision of [0, -1, 1.5, NaN, Infinity, '2', null, true, [2], {}]) {
+    const inventory = inventoryWith(capabilities => {
+      capabilities.notes.revision = revision as number
+    })
+    const { notes, host: fixtureHost } = fixtureClient(environment(inventory))
+    assert.equal(fixtureHost.revision('notes'), undefined, String(revision))
+    assert.equal(fixtureHost.revision('slack'), 1, String(revision))
+    assert.deepEqual(Object.keys(notes).sort(), ['list', 'tidy', 'write'], String(revision))
+  }
+  const { host: fixtureHost } = fixtureClient(environment(inventoryWith(capabilities => {
+    capabilities.notes.revision = 7
+  })))
+  assert.equal(fixtureHost.revision('notes'), 7)
 })
 
 // A call in the baseline is typed as direct, so it stays there whatever the inventory says, and a

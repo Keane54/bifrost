@@ -20,7 +20,7 @@ import { pathToFileURL } from 'node:url'
 import { loadSpecs } from '../src/check.ts'
 import { envelope } from '../src/emit-swift.ts'
 import { readLock } from '../src/lock.ts'
-import { camel, pascal } from '../src/model.ts'
+import { baselineInventory, camel, pascal } from '../src/model.ts'
 import { checkOutput, OutputError, outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
 import { loadReleases } from '../src/releases.ts'
@@ -382,6 +382,21 @@ test('withTheLockAsTheBaselineNothingWaits', async () => {
   assert.deepEqual(guarded(clientFile(newer, 'board.ts')), ['board.cards', 'board.size'])
   const assumed = (await imported(clientFile(newer, 'baseline.ts'))).baseline as object
   assert.deepEqual(Object.keys(assumed), ['storage', 'notes', 'slack'])
+})
+
+// An arg that came after the baseline isn't in the baseline's inventory, whatever its call did, so
+// a host that sends no inventory isn't assumed to take it. The fixture has no such arg, so this
+// moves notes.write's topic to notes 2 in a copy of its lock.
+test('anArgThatCameAfterTheBaselineIsLeftOutOfIt', () => {
+  const later = structuredClone(goodLock)
+  later.capabilities.notes.introduced.args['notes.write'].topic = 2
+  const specs = loadSpecs(good)
+  const before = baselineInventory(specs, goodLock, fixtureBaseline).notes.calls['notes.write']
+  const after = baselineInventory(specs, later, fixtureBaseline).notes.calls['notes.write']
+  assert.ok(before.includes('topic'))
+  assert.deepEqual(after, before.filter(arg => arg !== 'topic'))
+  assert.deepEqual(baselineInventory(specs, later, { ...fixtureBaseline, notes: 2 })
+    .notes.calls['notes.write'], before)
 })
 
 test('noSpecsListedWritesNothing', () => {
