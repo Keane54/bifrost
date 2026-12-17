@@ -1201,6 +1201,43 @@ struct InstalledUpdatesTests {
         #expect(older.log.values == [needsSlack("1.2.0")])
     }
 
+    // M2: Go back holds the older copy to its record before its requires, so a copy someone has
+    // changed says it's damaged even when it's also one this build can't run. That's so for a
+    // module.js edited on its own and for one whose manifest's codeSha256 was brought in line with
+    // it, a pair Load's own checks would take, which only the record can catch.
+    @Test func goBackSaysAChangedCopyIsDamagedBeforeItsRequires() async throws {
+        let rig = try InstallRig(inventory: laterInventory)
+        defer { rig.remove() }
+        let first = try prepared("1.2.0", requires: laterRequires, inventory: laterInventory)
+        #expect(await rig.install(first) == nil)
+        try scriptRelease(rig.host, tag: "v1.3.0", files: moduleBytes("1.3.0"))
+        #expect(await rig.answering(rig.updating()) == nil)
+        let updated = try #require(rig.demo)
+        let previous = try #require(updated.previous)
+        let folder = InstallFolders.path(id: "demo", folder: previous.folder, in: rig.support)
+        let manifestFile = URL(filePath: "\(folder)/\(ModuleFolder.manifestName)")
+        let changed = Data("globalThis.version = \"9.9.9\";\n".utf8)
+        try changed.write(to: URL(filePath: "\(folder)/\(ModuleFolder.codeName)"))
+
+        let older = rig.relaunched(inventory: .current)
+        await older.installed.waitForOpen()
+        #expect(await older.unasked(older.goingBack()) == .olderCopyDamaged)
+
+        let manifest = String(decoding: try Data(contentsOf: manifestFile), as: UTF8.self)
+        let rehashed = Data(
+            manifest.replacingOccurrences(
+                of: previous.codeSha256, with: ModuleCode.sha256(of: changed)
+            ).utf8)
+        try rehashed.write(to: manifestFile)
+        let pair = try ModuleFolder.check(
+            manifest: rehashed, code: changed, limits: .standard, inventory: nil
+        ).get()
+        #expect(pair.manifest.requires == ["slack": 2])
+        #expect(await older.unasked(older.goingBack()) == .olderCopyDamaged)
+        #expect(older.demo == updated && older.changes.isEmpty)
+        #expect(older.log.values.isEmpty)
+    }
+
     // R21: going back asks as a Reload does, only for what the older manifest asks for that the
     // user hasn't allowed. Don't allow keeps the newer version, and Allow goes back with it.
     @Test func goBackAsksOnlyForWhatsNotApproved() async throws {

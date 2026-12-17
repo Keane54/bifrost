@@ -84,9 +84,9 @@ extension ModuleHub {
         }
         session.ticket += 1
         let ticket = session.ticket
-        let (limits, callLimits) = (config.limits, self.callLimits)
+        let (limits, callLimits, codeRead) = (config.limits, self.callLimits, self.codeRead)
         session.run = Task { [weak self] in
-            let code = await ModuleFolder.code(of: module, limits: limits)
+            let code = await codeRead(module, limits)
             var sample: Result<SampleData, LoadRefusal>?
             if module.sampleData, case .success = code {
                 sample = await DevFolder.sampleData(in: module.folder, limits: callLimits)

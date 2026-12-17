@@ -111,6 +111,12 @@ package final class ModuleHub {
         @Sendable (URL, ModuleLimits, HostInventory) async -> Result<DevModule, LoadRefusal> = {
             await DevFolder.load($0, limits: $1, inventory: $2)
         }
+    // Reads a module's code for a start, once its requires has passed. A test can count it, to show
+    // that a start this build can't run never reads module.js.
+    @ObservationIgnored var codeRead:
+        @Sendable (ModuleEntry, ModuleLimits) async -> Result<ModuleCode, LoadRefusal> = {
+            await ModuleFolder.code(of: $0, limits: $1)
+        }
     // Watches the listed dev modules' folders, or nil in a build with no host or a hub given
     // none. watchedFolders is what it watches now.
     private let watcher: (any FolderWatching)?

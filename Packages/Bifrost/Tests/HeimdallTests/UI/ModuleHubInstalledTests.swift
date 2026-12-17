@@ -134,6 +134,47 @@ struct ModuleHubInstalledTests {
         #expect(updated.notice(of: "demo") == nil)
     }
 
+    // M3: the start holds the module's requires to the inventory before it reads module.js, so a
+    // start this build can't run never reads the code at all, rather than reading it and then
+    // stopping short of the spawn. A Bifrost that can run the module reads it once to start it.
+    @Test func aStartThisBuildCantRunNeverReadsItsCode() async throws {
+        let rig = try HubRig(afterCode: HubRig.recordPid, installs: true, inventory: laterInventory)
+        defer { rig.remove() }
+        let later = try prepared(requires: laterRequires, inventory: laterInventory)
+        #expect(try await rig.install(later) == nil)
+        rig.hub.stopAll()
+
+        let older = rig.anotherHub(installs: true, inventory: .current)
+        defer { older.stopAll() }
+        let olderReads = Recorder<String>()
+        older.codeRead = { entry, limits in
+            olderReads.record(entry.id)
+            return await ModuleFolder.code(of: entry, limits: limits)
+        }
+        await older.waitForOpen()
+        older.panelOpened(demoPanel)
+        #expect(await waitUntil { older.notice(of: "demo") != nil })
+        let notice = older.notice(of: "demo")
+        guard case .needsNewerBifrost? = notice else {
+            Issue.record("Not refused for its requires: \(String(describing: notice))")
+            return
+        }
+        #expect(olderReads.values.isEmpty && !rig.fake.started)
+        older.stopAll()
+
+        let updated = rig.anotherHub(installs: true, inventory: laterInventory)
+        defer { updated.stopAll() }
+        let updatedReads = Recorder<String>()
+        updated.codeRead = { entry, limits in
+            updatedReads.record(entry.id)
+            return await ModuleFolder.code(of: entry, limits: limits)
+        }
+        await updated.waitForOpen()
+        updated.panelOpened(demoPanel)
+        #expect(await waitUntil { rig.pids.count == 1 })
+        #expect(updatedReads.values == ["demo"])
+    }
+
     // Developer mode going off ends only the dev module's run and closes only its panel. The
     // installed module keeps running and taking events, and stays on the list.
     @Test func developerModeOffLeavesInstalledModulesRunning() async throws {
