@@ -1,20 +1,31 @@
 import BifrostFoundation
 import BifrostModuleHostCore
 import BifrostTestSupport
+import Darwin
 import Foundation
 import Testing
 
 @testable import Heimdall
 
 // A compiled module built from an older SDK and kept in Fixtures/OldClients exactly as it was
-// built, with the commit its SDK came from and the SHA-256 of each built file, which its README
-// records too. Each folder holds the build in built and what it was built from in source.
+// built, with the commit its SDK came from, the SHA-256 of each built file and of each file it was
+// built from, all of which its README records too. Each folder holds the build in built and what
+// it was built from in source, and nothing else.
 struct OldClient: Sendable, CustomTestStringConvertible {
     let folder: String
     let commit: String
     let codeSha256: String
     let manifestSha256: String
     let sampleSha256: String
+    // By path under source.
+    let sourceSha256: [String: String]
+
+    // Every file a fixture folder holds, by its path in the folder.
+    static let files: Set<String> = [
+        "README.md", "built/bifrost-module.json", "built/module.js", "built/sample-data.json",
+        "source/bifrost-module.json", "source/sample-data.json", "source/src/module.tsx",
+        "source/tsconfig.json",
+    ]
 
     var testDescription: String { folder }
 
@@ -24,14 +35,28 @@ struct OldClient: Sendable, CustomTestStringConvertible {
         folder: "v1.7.0", commit: "882d2ecddc5afc5ec671e3202628d36cc3006394",
         codeSha256: "aed59b29d5424f38e1e18ecca35c1e85c10ed605fa4c9a9e4714654577154110",
         manifestSha256: "931cac1facf522cf775d9fdc30b3f6960e11b50acae070bede1ff425330c2e7e",
-        sampleSha256: "75cccdceee676ca657569cc7282cb91a5cee70f6997ee30055eab40e83d46a92")
+        sampleSha256: "75cccdceee676ca657569cc7282cb91a5cee70f6997ee30055eab40e83d46a92",
+        sourceSha256: [
+            "bifrost-module.json":
+                "35dd510a8e9134aa20eefd179ae11cb7ab64cb8d4c43a3aaf0ca8b5eee40673f",
+            "sample-data.json": "75cccdceee676ca657569cc7282cb91a5cee70f6997ee30055eab40e83d46a92",
+            "src/module.tsx": "53c5f0e3a9b4efc8ed32d458765bdacebf14100c991173c724ebb5aaa084c3c0",
+            "tsconfig.json": "8ac42a5968af90e3601b4e1c9fdf92f668be3a9cddd62a42dc3dea876ab7a0cd",
+        ])
 
-    // The unreleased Slack and links SDK at the last commit before the router rewrite.
+    // The unreleased Slack and links SDK at the newest main commit without the router rewrite.
     static let slackClient = OldClient(
         folder: "eb0222a9", commit: "eb0222a967ad67ac7fee81a9d00c029c4a0f2497",
         codeSha256: "bb7b494d8c3d0bd9de14c88bfc2472e03e51bccd7172cd8f9a1cda0d0f464ecd",
         manifestSha256: "23fa81ca4410932561542e742de39cceec57ed4af3bfbf04b2f53e90082158dc",
-        sampleSha256: "a9463cc9df95a11f88eaa62b8fd8e7f6f2fee44c6d0884be7d5c3bdcac8a72be")
+        sampleSha256: "a9463cc9df95a11f88eaa62b8fd8e7f6f2fee44c6d0884be7d5c3bdcac8a72be",
+        sourceSha256: [
+            "bifrost-module.json":
+                "6c7a14c5b820a1ae6ca4780b951f89368aaf0ce4019cbf53c4ee515d5be68b95",
+            "sample-data.json": "a9463cc9df95a11f88eaa62b8fd8e7f6f2fee44c6d0884be7d5c3bdcac8a72be",
+            "src/module.tsx": "3f8e206a5224e9aa3392a2fb395b5065d76d60b0764fd95ddb4a9e7d33e421f9",
+            "tsconfig.json": "8ac42a5968af90e3601b4e1c9fdf92f668be3a9cddd62a42dc3dea876ab7a0cd",
+        ])
 
     static let all = [devClient, slackClient]
 
@@ -43,15 +68,31 @@ struct OldClient: Sendable, CustomTestStringConvertible {
     func built() throws -> URL {
         try folderURL().appending(path: "built", directoryHint: .isDirectory)
     }
+
+    // The path of everything under the folder that isn't a folder itself, links included, as
+    // anything there counts. Finder's .DS_Store is left out, as git ignores it and Finder can drop
+    // one in any folder.
+    func listedFiles() throws -> Set<String> {
+        let folder = try folderURL().path(percentEncoded: false)
+        let found = try #require(FileManager.default.enumerator(atPath: folder))
+        var files: Set<String> = []
+        while let path = found.nextObject() as? String {
+            if found.fileAttributes?[.type] as? FileAttributeType == .typeDirectory { continue }
+            if (path as NSString).lastPathComponent == ".DS_Store" { continue }
+            files.insert(path)
+        }
+        return files
+    }
 }
 
 // The built module host these tests run the old clients in. The host puts its own sandbox on
 // before it reads anything, and macOS won't let a process that's already in a sandbox do that, so
 // the host can't start inside the test sandbox (scripts/run-sandboxed.sh) and these tests can't
 // run there. scripts/module-host-check/old-clients.sh runs them outside it instead, with
-// BIFROST_TEST_MODULE_HOST naming the host. They write no file and start nothing but the host,
-// whose self-test has to show reads, writes, sockets, lookups and spawns all refused before
-// Bifrost sends it the module, and whose calls only reach the sample services.
+// BIFROST_TEST_MODULE_HOST naming the host. They write no file and start nothing but that host,
+// which has to be the one this tree's scripts/build-module-host.sh built, and whose self-test has
+// to show reads, writes, sockets, lookups and spawns all refused before Bifrost sends it the
+// module. Its calls only reach the sample services.
 enum OldClientHost {
     static let variable = "BIFROST_TEST_MODULE_HOST"
     static let script = "scripts/module-host-check/old-clients.sh"
@@ -63,17 +104,45 @@ enum OldClientHost {
         return path
     }
 
-    // The host to run, or a failed test when there's none to run or the test sandbox is on.
+    // The host to run: the variable has to name, through any links, the file
+    // scripts/build-module-host.sh writes in this tree's .build/module-host, which has to be a
+    // plain executable file holding a Mach-O program, so nothing else gets started outside the
+    // test sandbox, and the test sandbox has to be off. Anything else fails the test.
     static func require() throws -> String {
         let path = try #require(path, "\(variable) names no host")
+        let built = try Repo.root().appending(path: ".build/module-host/bifrost-module-host")
+            .path(percentEncoded: false)
         try #require(
             path.hasPrefix("/") && path.hasSuffix("/bifrost-module-host")
-                && FileManager.default.isExecutableFile(atPath: path),
-            "\(variable) isn't a built bifrost-module-host: \(path)")
+                && realPath(path) != nil && realPath(path) == realPath(built),
+            "\(variable) isn't this tree's built host at \(built): \(path)")
+        var info = stat()
+        try #require(
+            lstat(built, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+                && FileManager.default.isExecutableFile(atPath: built) && isMachO(built),
+            "\(built) isn't a plain executable Mach-O file, so run scripts/build-module-host.sh")
         try #require(
             !TestSandbox.isActive(),
             "The host can't sandbox itself in the test sandbox: use \(script)")
-        return path
+        return built
+    }
+
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = Darwin.realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    // A 64-bit Mach-O or a universal binary starts with one of these, the first in the Mac's own
+    // byte order and the other two big-endian.
+    private static func isMachO(_ path: String) -> Bool {
+        guard let file = FileHandle(forReadingAtPath: path) else { return false }
+        defer { try? file.close() }
+        let head = (try? file.read(upToCount: 4)).map(Array.init) ?? []
+        let starts: [[UInt8]] = [
+            [0xCF, 0xFA, 0xED, 0xFE], [0xCA, 0xFE, 0xBA, 0xBE], [0xCA, 0xFE, 0xBA, 0xBF],
+        ]
+        return starts.contains(head)
     }
 }
 
@@ -107,7 +176,8 @@ struct OldClientRun: Sendable {
     // policy and the samples from the module's own sample-data.json, which routing can wrap. The
     // panels are open, as they are when someone looks at the module. The run goes until the
     // module reports done or ends by itself, then the test reads the panel and stops it. A manual
-    // clock keeps the watchdog and the hello wait still, so a slow runner can't end it early.
+    // clock keeps the watchdog and the hello wait still, so a slow runner can't end it early. The
+    // services have to stay the samples, as this runs outside the test sandbox (OldClientHost).
     @MainActor
     static func run(
         _ client: OldClient, host: String,

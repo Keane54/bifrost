@@ -13,24 +13,38 @@ import Testing
 
 @Suite("Old client fixtures")
 struct OldClientFixtureTests {
-    // A rebuild with a newer SDK would change these digests, so a fixture can't be swapped for one
-    // without the test and its README saying so. Bifrost still has to load each one as a dev module
-    // with its sample data, as the real runs below do.
+    // A rebuild with a newer SDK would change these digests, and so would an edit to what it was
+    // built from, so a fixture can't be swapped or drift without the test and its README saying
+    // so. The folder holds exactly its files, so nothing can be added to built or source either.
+    // Bifrost still has to load each one as a dev module with its sample data, as the real runs
+    // below do.
     @Test(arguments: OldClient.all)
     func eachFixtureIsTheBuildItsREADMERecords(_ client: OldClient) throws {
         let folder = try client.folderURL()
+        let listed = try client.listedFiles()
+        let extra = listed.subtracting(OldClient.files).sorted()
+        let missing = OldClient.files.subtracting(listed).sorted()
+        #expect(extra.isEmpty && missing.isEmpty, "extra: \(extra), missing: \(missing)")
         let code = try Data(contentsOf: folder.appending(path: "built/module.js"))
         let manifest = try Data(contentsOf: folder.appending(path: "built/bifrost-module.json"))
         let sample = try Data(contentsOf: folder.appending(path: "built/sample-data.json"))
         #expect(ModuleCode.sha256(of: code) == client.codeSha256)
         #expect(ModuleCode.sha256(of: manifest) == client.manifestSha256)
         #expect(ModuleCode.sha256(of: sample) == client.sampleSha256)
+        #expect(
+            Set(client.sourceSha256.keys.map { "source/\($0)" })
+                == OldClient.files.filter { $0.hasPrefix("source/") })
+        for (path, sha256) in client.sourceSha256 {
+            let file = try Data(contentsOf: folder.appending(path: "source/\(path)"))
+            #expect(ModuleCode.sha256(of: file) == sha256, "source/\(path) has changed")
+        }
 
         let readme = try String(contentsOf: folder.appending(path: "README.md"), encoding: .utf8)
-        for recorded in [
-            client.commit, client.codeSha256, client.manifestSha256, client.sampleSha256,
-        ] {
-            #expect(readme.contains(recorded), "README.md doesn't record \(recorded)")
+        let recorded =
+            [client.commit, client.codeSha256, client.manifestSha256, client.sampleSha256]
+            + client.sourceSha256.values
+        for text in recorded {
+            #expect(readme.contains(text), "README.md doesn't record \(text)")
         }
         let source = try Data(contentsOf: folder.appending(path: "source/sample-data.json"))
         #expect(source == sample, "built's sample-data.json isn't the one in source")

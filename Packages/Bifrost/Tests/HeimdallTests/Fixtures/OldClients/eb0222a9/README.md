@@ -1,11 +1,10 @@
 # The unreleased Slack and links client from eb0222a9
 
-This is a small module built with the module SDK as it stood on main at eb0222a9, the last commit
-before the router rewrite, and kept compiled. That SDK added Slack reads and the SourceLink block
-after v1.7.0 (a36d1394), and there's been no release since, so it's unreleased: nobody outside
-development has run a module built with it. It's kept so the router and Heimdall's block checks
-can be held to what that client sends and draws, and its provenance is recorded here apart from
-the v1.7.0 client's.
+This is a small module built with the module SDK as it stood on main at eb0222a9, the newest main
+commit without the router rewrite, and kept compiled. That SDK added Slack reads and the SourceLink
+block after v1.7.0 (a36d1394), and there's been no release since, so it's unreleased: no release
+carries it. It's kept so the router and Heimdall's block checks can be held to what that client
+sends and draws, and its provenance is recorded here apart from the v1.7.0 client's.
 
 Don't rebuild it with a newer SDK, as the whole point is that the bundle stays as that SDK made
 it. OldClientFixtureTests fails if any of the digests below stops matching.
@@ -52,6 +51,18 @@ bytes, and the bundle holds no path from the machine that built it. Copy dist/ h
   in built/bifrost-module.json
 - built/bifrost-module.json: 23fa81ca4410932561542e742de39cceec57ed4af3bfbf04b2f53e90082158dc
 - built/sample-data.json: a9463cc9df95a11f88eaa62b8fd8e7f6f2fee44c6d0884be7d5c3bdcac8a72be
+
+What it was built from, in source/:
+
+- source/bifrost-module.json: 6c7a14c5b820a1ae6ca4780b951f89368aaf0ce4019cbf53c4ee515d5be68b95
+- source/sample-data.json, the same file as built/sample-data.json:
+  a9463cc9df95a11f88eaa62b8fd8e7f6f2fee44c6d0884be7d5c3bdcac8a72be
+- source/src/module.tsx: 3f8e206a5224e9aa3392a2fb395b5065d76d60b0764fd95ddb4a9e7d33e421f9
+- source/tsconfig.json: 8ac42a5968af90e3601b4e1c9fdf92f668be3a9cddd62a42dc3dea876ab7a0cd
+
+OldClientFixtureTests also holds the folder to exactly these files and this README, so nothing can
+be added to built/ or source/ without the test saying so. source/ is kept byte for byte as it went
+into the build, so the comment at the top of module.tsx keeps the shorter wording it had then.
 
 ## What it checks
 

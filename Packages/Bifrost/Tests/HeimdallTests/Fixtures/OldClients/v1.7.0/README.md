@@ -49,6 +49,17 @@ bytes, and the bundle holds no path from the machine that built it. Copy dist/ h
 - built/bifrost-module.json: 931cac1facf522cf775d9fdc30b3f6960e11b50acae070bede1ff425330c2e7e
 - built/sample-data.json: 75cccdceee676ca657569cc7282cb91a5cee70f6997ee30055eab40e83d46a92
 
+What it was built from, in source/:
+
+- source/bifrost-module.json: 35dd510a8e9134aa20eefd179ae11cb7ab64cb8d4c43a3aaf0ca8b5eee40673f
+- source/sample-data.json, the same file as built/sample-data.json:
+  75cccdceee676ca657569cc7282cb91a5cee70f6997ee30055eab40e83d46a92
+- source/src/module.tsx: 53c5f0e3a9b4efc8ed32d458765bdacebf14100c991173c724ebb5aaa084c3c0
+- source/tsconfig.json: 8ac42a5968af90e3601b4e1c9fdf92f668be3a9cddd62a42dc3dea876ab7a0cd
+
+OldClientFixtureTests also holds the folder to exactly these files and this README, so nothing can
+be added to built/ or source/ without the test saying so.
+
 ## What it checks
 
 OldClientTests loads built/ as Bifrost loads a dev module and runs it in sample mode in the real
