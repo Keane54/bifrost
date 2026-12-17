@@ -8,7 +8,7 @@
 // node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
 import {
-  chmodSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+  chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -17,8 +17,9 @@ import { after, test } from 'node:test'
 import { loadSpecs, SpecError } from '../src/check.ts'
 import { coreFingerprint, fingerprint, lockText, readLock, surface } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
+import { OutputError } from '../src/outputs.ts'
 import { planLock, stepSummary, summaryLines } from '../src/plan.ts'
-import { run, seedSha256 } from '../src/run.ts'
+import { run, seedSha256, writeAll } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
 
@@ -1173,4 +1174,28 @@ test('aPlainRunWritesWholeFilesOrNone', () => {
   assert.ok(written.written.some(path => path.endsWith('/testing/generated/slack.ts')))
   assert.ok(![...snapshot(root).keys()].some(path => path.endsWith('.tmp')))
   assert.deepEqual(run(protocol, root, true, noDocs).stale, [])
+})
+
+// A rename swaps a whole file in, so a rename that fails after others went through leaves each
+// file as it was or as it should be, takes every temporary file away and says how far it got, and
+// the next run writes the rest. Here the second file's place is a folder, which no file can be
+// renamed onto, once its temporary file is already written.
+test('aRenameThatFailsPartwayLeavesEveryFileWhole', () => {
+  const root = mkdtempSync(join(scratch, 'renames-'))
+  const files = [['out/a.txt', 'new a'], ['out/b', 'new b'], ['out/c.txt', 'new c']] as const
+  mkdirSync(join(root, 'out', 'b'), { recursive: true })
+  writeFileSync(join(root, 'out', 'a.txt'), 'old a')
+  writeFileSync(join(root, 'out', 'b', 'kept.txt'), 'kept')
+  writeFileSync(join(root, 'out', 'c.txt'), 'old c')
+  assert.throws(() => writeAll(root, files), (error: unknown) =>
+    error instanceof OutputError && error.message.startsWith('out/b: couldn\'t rename it into ' +
+      'place (') && error.message.endsWith('). 1 of 3 files were written before it and the rest ' +
+      'are as they were, each one whole. Run the generator again.'))
+  assert.deepEqual(snapshot(root), new Map([
+    ['out/a.txt', 'new a'], ['out/b/kept.txt', 'kept'], ['out/c.txt', 'old c'],
+  ]))
+
+  rmSync(join(root, 'out', 'b'), { recursive: true })
+  writeAll(root, files)
+  assert.deepEqual(snapshot(root), new Map(files))
 })

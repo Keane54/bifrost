@@ -177,22 +177,36 @@ export function run(
   return result
 }
 
-// Writes each file to a temporary file beside it, then renames them all into place, so a run
-// that fails partway leaves each file whole, either as it was or as it should be, and takes its
-// temporary files away with it.
-function writeAll(repo: string, files: readonly (readonly [string, string])[]): void {
-  const temps: [string, string][] = []
+// Writes each file to a temporary file beside it, then renames them all into place. A rename
+// swaps a whole file in, so a run that fails partway leaves each file whole, either as it was or
+// as it should be, and takes its temporary files away with it. A write that fails changes
+// nothing, while a rename that fails after others went through says how many were written, as
+// running the generator again writes the rest.
+export function writeAll(repo: string, files: readonly (readonly [string, string])[]): void {
+  const temps: { temp: string; full: string; path: string }[] = []
+  const removeTemps = () => {
+    for (const { temp } of temps) rmSync(temp, { force: true })
+  }
   try {
     for (const [path, content] of files) {
       const full = join(repo, path)
       mkdirSync(dirname(full), { recursive: true })
       const temp = join(dirname(full), `.${basename(full)}.${process.pid}.tmp`)
-      temps.push([temp, full])
+      temps.push({ temp, full, path })
       writeFileSync(temp, content)
     }
   } catch (error) {
-    for (const [temp] of temps) rmSync(temp, { force: true })
+    removeTemps()
     throw error
   }
-  for (const [temp, full] of temps) renameSync(temp, full)
+  temps.forEach(({ temp, full, path }, place) => {
+    try {
+      renameSync(temp, full)
+    } catch (error) {
+      removeTemps()
+      throw new OutputError(`${path}: couldn't rename it into place ` +
+        `(${(error as Error).message}). ${place} of ${temps.length} files were written before ` +
+        'it and the rest are as they were, each one whole. Run the generator again.')
+    }
+  })
 }

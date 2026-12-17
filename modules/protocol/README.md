@@ -37,9 +37,10 @@ its old and new revision and each item it adds with the revision it comes in, or
 away that's refused. Then the plain run makes every output, checks them as a set, and writes each
 generated file that isn't what the specs make, the lock among them, through a temporary file
 that's renamed into place once they're all written, and removes any file in a generated folder
-that nothing makes any more. `--check` writes nothing and fails with each file that's stale, which
-is the `capabilities` step of `scripts/check.sh`, so CI fails when someone edits a spec and forgets
-to generate.
+that nothing makes any more. A rename swaps a whole file in, so a run that fails partway leaves
+every file as it was or as it should be, and says how many it wrote, which another run finishes.
+`--check` writes nothing and fails with each file that's stale, which is the `capabilities` step
+of `scripts/check.sh`, so CI fails when someone edits a spec and forgets to generate.
 
 A spec with a problem fails both, with one line for each problem naming the file and the key path,
 such as `capabilities/slack.json: calls["slack.history"].args.limit: ...`, so one run shows them
