@@ -508,7 +508,8 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
     build: 'bifrost-module build',
     test: "bifrost-module build && node --test 'test/*.test.ts'",
     typecheck: 'tsc --noEmit',
-    lint: 'biome lint',
+    lint: 'biome check',
+    format: 'biome format --write',
   })
 })
 

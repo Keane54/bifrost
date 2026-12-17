@@ -395,7 +395,8 @@ function packageJSON(id: string, framework: string) {
       // A glob rather than the folder, as Node 24 reads a folder after --test as a file to run.
       test: "bifrost-module build && node --test 'test/*.test.ts'",
       typecheck: 'tsc --noEmit',
-      lint: 'biome lint',
+      lint: 'biome check',
+      format: 'biome format --write',
     },
     dependencies: { [FRAMEWORK]: framework, react: versions.react },
     devDependencies: {

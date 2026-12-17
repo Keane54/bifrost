@@ -166,8 +166,18 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   // Each rule gets a probe file of its own, as a warning still prints its rule's name and the other
   // rule's error would fail the lint anyway.
   await run('pnpm', ['lint'], folder, env)
-  // The formatter's on, and the template it starts from is already in its layout.
-  await run('pnpm', ['exec', 'biome', 'format'], folder, env)
+  // The lint checks formatting too, and the template it starts from is already in its layout, so
+  // that run passed it above. A badly formatted file fails it without a rule to blame, and
+  // `pnpm format` puts it right.
+  const untidy = join(folder, 'src', 'untidy.ts')
+  writeFileSync(untidy, 'export const   answer =   42\n')
+  const unformatted = await attempt('pnpm', ['lint'], folder, env)
+  assert.equal(unformatted.ok, false, 'the lint passed a badly formatted file')
+  assert.match(unformatted.output, /format/)
+  await run('pnpm', ['format'], folder, env)
+  assert.equal(readFileSync(untidy, 'utf8'), 'export const answer = 42\n')
+  await run('pnpm', ['lint'], folder, env)
+  rmSync(untidy)
   const probes = [
     {
       rule: /lint\/style\/noNonNullAssertion/,
