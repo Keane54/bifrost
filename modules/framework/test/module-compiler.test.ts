@@ -680,31 +680,49 @@ test('theProjectThatIncludesTheEntryIsTheOneChecked', async t => {
     ),
   )
 
+  // Module code a referenced project lists is left to that project, whether the checked project
+  // leaves it out or includes it too, as tsc -p does with both, so it's BF-CAP-004 either way. The
+  // same goes for the entry when a referenced project lists it.
   const main = readFileSync(join(fixture, 'src', 'module.tsx'), 'utf8')
-  const split = project(t, {
-    files: {
-      'tsconfig.json': settings({}, {
-        exclude: ['src/lib'],
-        references: [{ path: './tsconfig.lib.json' }],
-      }),
-      'tsconfig.lib.json': settings({ ...built, outDir: 'out/lib' }, { include: ['src/lib'] }),
-      'src/lib/helper.ts': "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
-        "export function helper() {\n  return bifrost.slack.search('lib')\n}\n",
-      'src/module.tsx': `${main}\nimport { helper } from './lib/helper'\nexport const h = helper\n`,
-    },
+  const lib = (include: string[]) => ({
+    'tsconfig.lib.json': settings({ ...built, outDir: 'out/lib' }, { include }),
+    'src/lib/helper.ts': "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
+      "export function helper() {\n  return bifrost.slack.search('lib')\n}\n",
+    'src/module.tsx': `${main}\nimport { helper } from './lib/helper'\nexport const h = helper\n`,
   })
-  const held: ModuleDiagnostic = {
+  const references = [{ path: './tsconfig.lib.json' }]
+  const held = (file: string): ModuleDiagnostic => ({
     code: 'BF-CAP-004',
-    file: 'src/lib/helper.ts',
+    file,
     line: null,
     column: null,
     reason: 'references',
     project: 'tsconfig.lib.json',
+  })
+  const helper = held('src/lib/helper.ts')
+  const splits: [string, Record<string, string>, ModuleDiagnostic[], ModuleDiagnostic[]][] = [
+    ['a lib project the checked one excludes', {
+      ...lib(['src/lib']),
+      'tsconfig.json': settings({}, { exclude: ['src/lib'], references }),
+    }, [helper, search(2), unrelated], [helper, unrelated]],
+    ['a lib project the checked one includes too', {
+      ...lib(['src/lib']),
+      'tsconfig.json': settings({}, { references }),
+    }, [helper, search(2), unrelated], [helper, unrelated]],
+    ['a lib project that includes the entry too', {
+      ...lib(['src']),
+      'tsconfig.json': settings({}, { references }),
+    }, [held('src/label.ts'), helper, held('src/module.tsx')],
+    [held('src/label.ts'), helper, held('src/module.tsx')]],
+  ]
+  for (const [name, files, checked, previewed] of splits) {
+    const root = project(t, { files })
+    const service = compiler(t)
+    assert.deepEqual((await service.check({ root })).diagnostics, checked, name)
+    const raised = await service.simulate({ root }, { requires: { slack: 3 } })
+    assert.deepEqual(raised.diagnostics, previewed, name)
+    assert.deepEqual(raised, await compiler(t).check({ root: applied(t, root, 3) }), name)
   }
-  const service = compiler(t)
-  assert.deepEqual((await service.check({ root: split })).diagnostics, [held, search(2), unrelated])
-  const raised = await service.simulate({ root: split }, { requires: { slack: 3 } })
-  assert.deepEqual(raised.diagnostics, [held, unrelated])
 })
 
 // At Slack 3 the replaced client says what the SDK's own file does, so every diagnostic is the one

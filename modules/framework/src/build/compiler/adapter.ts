@@ -409,17 +409,17 @@ export class CompilerSession {
     return found
   }
 
-  // Every file of the projects the checked one references, directly or through others, that it
-  // doesn't include itself, with the tsconfig of the first project to list it. The program reads
-  // them, as the bundle does, but TypeScript leaves their checking to their own project.
+  // Every file of the projects the checked one references, directly or through others, with the
+  // tsconfig of the first project to list it. The program reads them, as the bundle does, but
+  // TypeScript leaves their checking to their own project, even a file the checked project
+  // includes too, the entry among them, as tsc -p does.
   #referenced(tsconfig: string, config: ParsedCommandLine): Map<string, string> {
     const files = new Map<string, string>()
-    const own = new Set(config.fileNames)
     const seen = new Set([tsconfig])
     const pending = this.#references(config, seen)
     for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
       for (const name of next.config.fileNames) {
-        if (!own.has(name) && !files.has(name)) files.set(name, next.tsconfig)
+        if (!files.has(name)) files.set(name, next.tsconfig)
       }
       pending.push(...this.#references(next.config, seen))
     }
