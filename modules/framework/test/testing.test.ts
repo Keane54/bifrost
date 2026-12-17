@@ -263,14 +263,14 @@ test('aHiddenCharacterInARawOpIsRefused', () => {
 // A chain of Stacks under the Panel, where node n sits at depth n, built top down as a person
 // would write the ops, or bottom up and hung on the root last, as the renderer sends a new tree.
 function chain(deepest: number, bottomUp = false): Op[] {
-  const made: Op[] = [['create', 1, 'Panel', { id: 'main' }]]
-  const hung: Op[] = []
+  const stacks: { made: Op; hung: Op }[] = []
   for (let id = 2; id <= deepest; id++) {
-    made.push(['create', id, 'Stack', {}])
-    hung.push(['append', id - 1, id])
+    stacks.push({ made: ['create', id, 'Stack', {}], hung: ['append', id - 1, id] })
   }
-  if (!bottomUp) return [...mainPanel, ...made.slice(1).flatMap((op, at) => [op, hung[at]!])]
-  return [...made, ...hung.reverse(), ['append', 0, 1]]
+  if (!bottomUp) return [...mainPanel, ...stacks.flatMap(stack => [stack.made, stack.hung])]
+  const made = stacks.map(stack => stack.made)
+  const hung = stacks.map(stack => stack.hung).reverse()
+  return [['create', 1, 'Panel', { id: 'main' }], ...made, ...hung, ['append', 0, 1]]
 }
 
 test('tooDeepATreeIsRefused', () => {
@@ -863,14 +863,16 @@ test('aChannelNotInTheSampleIsNotChosen', async () => {
 // oldest first.
 test('aSlackPageFitsTheHostsLine', async () => {
   const stamps = Array.from({ length: 50 }, (_, index) => `${1765101600 + index}.000100`)
-  const long = stamps.map(ts => message(ts, { text: '\u{E9}'.repeat(4_000) })).reverse()
+  const oldestFirst = stamps.map(ts => message(ts, { text: '\u{E9}'.repeat(4_000) }))
+  const long = [...oldestFirst].reverse()
   const threadKey = `${channel}/${stamps[0]}`
   const answer = sampleAnswers({
     version: 1,
     calls: {
       'slack.channels': [{ id: channel, name: 'team-chat' }],
       'slack.history': { [channel]: long },
-      'slack.thread': { [threadKey]: [long.at(-1)!, ...long.slice(0, -1).reverse()] },
+      // The thread's parent, then its replies, oldest first.
+      'slack.thread': { [threadKey]: oldestFirst },
     },
   })
   const fitted = async (name: string, args: Json) => {

@@ -24,8 +24,8 @@ const host = globalThis as typeof globalThis & {
 
 // Sends a signal the way the host does.
 function signal(name: string, value: unknown) {
-  assert.equal(typeof host.__bifrostOnSignal, 'function', 'the client sets __bifrostOnSignal')
-  host.__bifrostOnSignal!(name, value)
+  assert.ok(typeof host.__bifrostOnSignal === 'function', 'the client sets __bifrostOnSignal')
+  host.__bifrostOnSignal(name, value)
 }
 
 // Draws an element into a root of its own and records its batches. The root is emptied after the

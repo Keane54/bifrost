@@ -40,7 +40,7 @@ interface Tree {
   readonly panelNodes: Map<string, number>
 }
 
-const rules: Readonly<Record<string, BlockRule>> = blocks
+const rules: Readonly<Record<BlockType, BlockRule>> = blocks
 const LF = 0x0a
 const TAB = 0x09
 
@@ -48,7 +48,7 @@ const TAB = 0x09
 class Refused {
   readonly line: string
   constructor(line: string) {
-    this.line = line[0]!.toUpperCase() + line.slice(1)
+    this.line = line.charAt(0).toUpperCase() + line.slice(1)
   }
 }
 
@@ -106,7 +106,9 @@ export class BatchChecker {
     }
     const tree = structuredClone(this.tree)
     try {
-      batch.forEach((op, index) => this.apply(tree, op, index))
+      batch.forEach((op, index) => {
+        this.apply(tree, op, index)
+      })
       const left = Math.min(...tree.loose)
       if (Number.isFinite(left)) {
         throw new Refused(`${describe(tree, left)} was made but never put in the tree`)
@@ -298,7 +300,7 @@ function checkNodeText(text: string, id: number) {
 function place(tree: Tree, child: number, parent: number, before: number | null, index: number) {
   const parentNode = nodeAt(tree, parent, index)
   const childNode = nodeAt(tree, child, index)
-  checkFits(tree, child, parent)
+  checkFits(tree, child, parent, index)
   if (before !== null) {
     const beforeNode = nodeAt(tree, before, index)
     if (before === child || beforeNode.parent !== parent) {
@@ -326,9 +328,9 @@ function place(tree: Tree, child: number, parent: number, before: number | null,
 
 // The root takes only Panels, a Panel goes only under the root, and every other block takes what
 // its rule says: nothing, only text nodes, or blocks.
-function checkFits(tree: Tree, child: number, parent: number) {
-  const outer = tree.nodes.get(parent)!.content
-  const inner = tree.nodes.get(child)!.content
+function checkFits(tree: Tree, child: number, parent: number, index: number) {
+  const outer = nodeAt(tree, parent, index).content
+  const inner = nodeAt(tree, child, index).content
   const what = describe(tree, child)
   const into = describe(tree, parent)
   if (outer.kind === 'root') {
@@ -338,7 +340,7 @@ function checkFits(tree: Tree, child: number, parent: number) {
   if (inner.kind === 'block' && inner.type === 'Panel') {
     fail(`${what} can't go in ${into}, as a Panel only goes at the root`)
   }
-  const holds = outer.kind === 'block' ? rules[outer.type]!.children : 'none'
+  const holds = outer.kind === 'block' ? rules[outer.type].children : 'none'
   if (holds === 'text' && inner.kind === 'block') {
     fail(`${into} only holds text, so ${what} can't go in it`)
   }
@@ -406,8 +408,8 @@ function remove(tree: Tree, child: number, parent: number, index: number) {
 }
 
 function checkKnown(type: BlockType, key: string, where: string): PropRule {
-  const rule = rules[type]!
-  if (Object.hasOwn(rule.props, key)) return rule.props[key]!
+  const rule = rules[type]
+  if (Object.hasOwn(rule.props, key)) return rule.props[key]
   const known = Object.keys(rule.props)
   const takes = known.length === 0 ? 'it takes no props' : `it only takes ${either(known, 'and')}`
   return fail(`${where} has a prop Heimdall doesn't know, ${shown(key)}, as ${takes}`)
@@ -417,7 +419,7 @@ function checkKnown(type: BlockType, key: string, where: string): PropRule {
 // SourceLink with neither target or both is refused, at its create and at an update that takes one
 // away or adds the other.
 function checkRequired(type: BlockType, props: Props, where: string) {
-  const rule = rules[type]!
+  const rule = rules[type]
   for (const key of [...rule.required].sort()) {
     if (!Object.hasOwn(props, key)) fail(`${where}: ${key} is required`)
   }
@@ -576,7 +578,7 @@ function checkOptions(value: Json, min: number, max: number, key: string, where:
     const fields = isObject(item) && Object.keys(item).length === 2 ? item : {}
     const { value: chosen, label } = fields
     if (typeof chosen !== 'string' || typeof label !== 'string') {
-      return fail(`${where}: ${option} ${shown(item)} isn't {value, label}, both text`)
+      fail(`${where}: ${option} ${shown(item)} isn't {value, label}, both text`)
     }
     if (seen.has(chosen)) fail(`${where}: ${option} has the value ${shown(chosen)} again`)
     seen.add(chosen)

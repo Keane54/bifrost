@@ -95,7 +95,10 @@ function args(given: Record<string, Json | undefined>): Record<string, Json> {
 // included, comes back as a rejection. An error with no code of its own counts as call-failed.
 async function call<T>(name: string, given: Record<string, Json | undefined> = {}): Promise<T> {
   try {
-    return (await host.__bifrostCall!(name, args(given))) as T
+    if (host.__bifrostCall === undefined) {
+      throw new Error(`There's no module host to send ${name} to.`)
+    }
+    return (await host.__bifrostCall(name, args(given))) as T
   } catch (error) {
     const code = (error as { code?: unknown } | null | undefined)?.code
     const message = error instanceof Error ? error.message : String(error)
