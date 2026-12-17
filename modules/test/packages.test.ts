@@ -106,8 +106,9 @@ function builtFrom(src: string, declarations: boolean): string[] {
 
 // The paths a package.json's exports and bin point at, as files in the tarball.
 function entryPoints(manifest: Record<string, unknown>): string[] {
-  const exported = Object.values((manifest.exports ?? {}) as Record<string, Record<string, string>>)
-    .flatMap(entry => Object.values(entry))
+  const exported = Object.values(
+    (manifest.exports ?? {}) as Record<string, Record<string, string>>,
+  ).flatMap(entry => Object.values(entry))
   const bins = Object.values((manifest.bin ?? {}) as Record<string, string>)
   return [...exported, ...bins].map(path => join('package', path))
 }
@@ -115,12 +116,28 @@ function entryPoints(manifest: Record<string, unknown>): string[] {
 function checkShared(name: string, { files, manifest }: Packed) {
   assert.ok(files.includes('package/package.json'), name)
   assert.ok(files.includes('package/README.md'), name)
-  assert.deepEqual(files.filter(file => /(^|\/)LICEN[CS]E/i.test(file)), [], name)
+  assert.deepEqual(
+    files.filter(file => /(^|\/)LICEN[CS]E/i.test(file)),
+    [],
+    name,
+  )
   // The package's own source and tests stay behind. The scaffold's template has a src and a test
   // of its own, which are the new module's.
-  assert.deepEqual(files.filter(file => /^package\/(src|test)\//.test(file)), [], name)
-  assert.deepEqual(files.filter(file => file.endsWith('.tsbuildinfo')), [], name)
-  assert.deepEqual(files.filter(file => file.endsWith('.DS_Store')), [], name)
+  assert.deepEqual(
+    files.filter(file => /^package\/(src|test)\//.test(file)),
+    [],
+    name,
+  )
+  assert.deepEqual(
+    files.filter(file => file.endsWith('.tsbuildinfo')),
+    [],
+    name,
+  )
+  assert.deepEqual(
+    files.filter(file => file.endsWith('.DS_Store')),
+    [],
+    name,
+  )
   for (const entry of entryPoints(manifest)) assert.ok(files.includes(entry), `${name}: ${entry}`)
 }
 
@@ -128,11 +145,11 @@ test('thePackedFrameworkHoldsOnlyItsBuild', () => {
   const framework = packed.framework as Packed
   checkShared('framework', framework)
   const lib = builtFrom(join(workspace, 'framework', 'src'), true)
+  assert.deepEqual(framework.files, ['package/README.md', ...lib, 'package/package.json'].sort())
   assert.deepEqual(
-    framework.files,
-    ['package/README.md', ...lib, 'package/package.json'].sort(),
+    framework.files.filter(file => /\.test\.|\/src\//.test(file)),
+    [],
   )
-  assert.deepEqual(framework.files.filter(file => /\.test\.|\/src\//.test(file)), [])
   // The four entry points and the command are among them.
   assert.deepEqual(entryPoints(framework.manifest).sort(), [
     'package/lib/build/index.d.ts',
@@ -171,9 +188,16 @@ test('thePackedScaffoldHoldsItsBuildAndEveryTemplateFile', () => {
 })
 
 test('aFileLeftInLibNeverReachesATarball', () => {
-  for (const [name, folder] of [['framework', 'framework'], ['create', 'create-module']] as const) {
+  for (const [name, folder] of [
+    ['framework', 'framework'],
+    ['create', 'create-module'],
+  ] as const) {
     const { files } = packed[name] as Packed
-    assert.deepEqual(files.filter(file => file.includes('left-over')), [], name)
+    assert.deepEqual(
+      files.filter(file => file.includes('left-over')),
+      [],
+      name,
+    )
     assert.equal(existsSync(join(workspace, folder, leftOver)), false, folder)
   }
 })

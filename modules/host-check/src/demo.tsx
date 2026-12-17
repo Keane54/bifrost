@@ -273,8 +273,8 @@ function Job() {
           </Button>
         </Row>
         <Text tone="dim">
-          A job waits for Refresh in the title bar, unless you've let this module run jobs
-          without it. Refresh also reads the sessions, usage and status again.
+          A job waits for Refresh in the title bar, unless you've let this module run jobs without
+          it. Refresh also reads the sessions, usage and status again.
         </Text>
         {loading ? <Loading label="Waiting for the answer" /> : null}
         <Refusal error={error} />

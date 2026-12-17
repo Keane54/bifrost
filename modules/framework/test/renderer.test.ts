@@ -283,7 +283,10 @@ test('laterCommitsKeepTheTreeInStep', async () => {
 
   // A new node goes in before an old one and another comes out, then an old one moves and a new
   // one goes on the end.
-  for (const items of [['c', 'a'], ['a', 'c', 'd']]) {
+  for (const items of [
+    ['c', 'a'],
+    ['a', 'c', 'd'],
+  ]) {
     const sent = batches.length
     send(handler, items)
     await settle()
@@ -314,7 +317,10 @@ test('eachRootStartsItsOwnNumbers', async () => {
   createRoot().render(app('Second'))
   await settle()
 
-  for (const [batches, name] of [[first, 'First'], [second, 'Second']] as const) {
+  for (const [batches, name] of [
+    [first, 'First'],
+    [second, 'Second'],
+  ] as const) {
     assert.deepEqual(batches, [
       [
         ['create', 1, 'Button', { label: name, onPress: { $fn: 1 } }],

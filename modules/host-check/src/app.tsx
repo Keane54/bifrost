@@ -45,11 +45,7 @@ function CardsApp() {
   return (
     <Panel id="main">
       <Stack gap={8}>
-        <TextField
-          label="Filter"
-          value={filter}
-          onChange={text => setFilter(text)}
-        />
+        <TextField label="Filter" value={filter} onChange={text => setFilter(text)} />
         <Text>Filter: {filter}</Text>
         {Array.from({ length: 50 }, (_, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: the 50 cards never move

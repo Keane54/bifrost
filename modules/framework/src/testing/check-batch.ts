@@ -534,9 +534,7 @@ function checkSlackRef(value: Json, prop: string) {
   const known = Object.keys(fields).every(key => ['channel', 'ts', 'thread'].includes(key))
   const ids = slackIDs.isChannel(channel) && slackIDs.isTimestamp(ts)
   if (!isObject(value) || !known || !ids || !(thread === null || slackIDs.isTimestamp(thread))) {
-    fail(
-      `${prop} ${shown(value)} must be {channel, ts} with Slack ids, plus thread for a reply.`,
-    )
+    fail(`${prop} ${shown(value)} must be {channel, ts} with Slack ids, plus thread for a reply.`)
   }
 }
 
@@ -582,7 +580,10 @@ function checkOptions(value: Json, min: number, max: number, key: string, where:
     }
     if (seen.has(chosen)) fail(`${where}: ${option} has the value ${shown(chosen)} again`)
     seen.add(chosen)
-    for (const [field, text] of [['value', chosen], ['label', label]] as const) {
+    for (const [field, text] of [
+      ['value', chosen],
+      ['label', label],
+    ] as const) {
       const subject = `${where}: ${option}.${field}`
       checkLength(text, 0, moduleLimits.shortText, subject)
       checkCharacters(text, false, subject)

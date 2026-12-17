@@ -74,7 +74,10 @@ test('aStaleFileInDistNeverGoesUp', async t => {
 
 test('aReleaseThatAlreadyHasAFileIsRefused', async t => {
   for (const name of ['module.js', 'bifrost-module.json']) {
-    const assets = [{ name: 'notes.txt', digest: null }, { name, digest: null }]
+    const assets = [
+      { name: 'notes.txt', digest: null },
+      { name, digest: null },
+    ]
     const { root, fake } = setUp(t, { release: { assets } })
     const message =
       `The release v1.2.0 already has ${name}. Bifrost won't use files that change on a tag ` +

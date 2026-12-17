@@ -87,11 +87,16 @@ test('theContractRunsOnEveryChangeToTheRendererOrTheHost', () => {
   ]
   for (const event of ['pull_request', 'push']) {
     const trigger = under(on, event, 0)
-    assert.deepEqual(trigger.filter(line => !line.startsWith(' ')), [
-      'branches: [main]',
-      'paths:',
-    ], event)
-    assert.deepEqual(under(trigger, 'paths', 0), paths.map(path => `- ${path}`), event)
+    assert.deepEqual(
+      trigger.filter(line => !line.startsWith(' ')),
+      ['branches: [main]', 'paths:'],
+      event,
+    )
+    assert.deepEqual(
+      under(trigger, 'paths', 0),
+      paths.map(path => `- ${path}`),
+      event,
+    )
   }
 
   const contract = job(workflow, 'contract')
@@ -120,12 +125,10 @@ test('theContractRunsOnEveryChangeToTheRendererOrTheHost', () => {
 
   // Only GitHub's and pnpm's own actions, and one real step, which is the contract script.
   const found = steps(contract)
-  assert.deepEqual(found.flatMap(each => (each.uses ? [each.uses.split('@')[0]] : [])), [
-    'actions/checkout',
-    'pnpm/action-setup',
-    'actions/setup-node',
-    'actions/upload-artifact',
-  ])
+  assert.deepEqual(
+    found.flatMap(each => (each.uses ? [each.uses.split('@')[0]] : [])),
+    ['actions/checkout', 'pnpm/action-setup', 'actions/setup-node', 'actions/upload-artifact'],
+  )
   assert.deepEqual(step(contract, 'Checkout code').with, ['persist-credentials: false'])
   assert.deepEqual(step(contract, 'Setup Node.js').with, [
     'node-version: "24"',
@@ -186,7 +189,10 @@ test('theXcodePinIsTheSameEverywhere', () => {
 // two sign jobs, the host check's check job and the Release workflow's check-app job.
 test('everyUnpackIsCheckedFirst', () => {
   const unpacked: string[] = []
-  for (const [file, text] of [['module-host-check.yml', workflow], ['release.yml', release]]) {
+  for (const [file, text] of [
+    ['module-host-check.yml', workflow],
+    ['release.yml', release],
+  ]) {
     const found = checkedUnpacks(text)
     assert.deepEqual(found.problems, [], file)
     unpacked.push(...found.unpacked.map(name => `${file} ${name}`))
@@ -394,14 +400,19 @@ function runCleanup(
   })
   return {
     status: done.status,
-    calls: readFileSync(log, 'utf8').split('\n').filter(line => line !== ''),
+    calls: readFileSync(log, 'utf8')
+      .split('\n')
+      .filter(line => line !== ''),
     keyFilesLeft: options.keyFiles.filter(file => existsSync(join(temp, file))),
     keychain: join(temp, 'signing.keychain-db'),
   }
 }
 
 test('theSignJobsRemoveTheKeyFilesBeforeTheKeychain', t => {
-  for (const [file, text] of [['module-host-check.yml', workflow], ['release.yml', release]]) {
+  for (const [file, text] of [
+    ['module-host-check.yml', workflow],
+    ['release.yml', release],
+  ]) {
     const sign = job(text, 'sign')
     const cleanup = step(sign, 'Remove the signing keychain and the key files')
     assert.equal(cleanup.if, 'always()', file)

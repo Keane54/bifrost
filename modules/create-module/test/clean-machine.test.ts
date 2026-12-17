@@ -67,7 +67,7 @@ function tempRoot(t: TestContext): string {
 }
 
 const missingMetadata =
-  "\npnpm has no metadata for a package the module needs. Run pnpm --dir modules seed-offline " +
+  '\npnpm has no metadata for a package the module needs. Run pnpm --dir modules seed-offline ' +
   'once with the network, as check.sh does, and try again.'
 
 // pnpm 12 says an offline install has no metadata in one of two ways: with the NO_OFFLINE_META
@@ -191,7 +191,9 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   const files = readdirSync(dist).sort()
   assert.deepEqual(files, ['bifrost-module.json', 'module.js', 'sample-data.json'])
   const built = JSON.parse(readFileSync(join(dist, 'bifrost-module.json'), 'utf8'))
-  const hash = createHash('sha256').update(readFileSync(join(dist, 'module.js'))).digest('hex')
+  const hash = createHash('sha256')
+    .update(readFileSync(join(dist, 'module.js')))
+    .digest('hex')
   assert.equal(built.codeSha256, hash)
 })
 

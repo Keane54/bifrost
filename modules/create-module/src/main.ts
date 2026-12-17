@@ -11,8 +11,7 @@ import { parseArgs } from 'node:util'
 import { scaffold } from './scaffold.ts'
 import { isTooOld } from './versions.ts'
 
-const usage =
-  'Usage: pnpm create @bifrost-modules/module <folder> [--id <id>] [--name <name>]'
+const usage = 'Usage: pnpm create @bifrost-modules/module <folder> [--id <id>] [--name <name>]'
 
 // Every copy in the repo is 0.0.0, and the Release workflow writes the real version in before it
 // packs one, so 0.0.0 means this copy has no framework release to pin.

@@ -53,15 +53,10 @@ const numbers = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'e
 test('theHeaderListsEveryJob', () => {
   const header = workflow.slice(0, workflow.indexOf('\non:')).replace(/\n# ?/g, ' ')
   assert.match(header, new RegExp(`has ${numbers[jobs.size]} jobs`))
-  assert.deepEqual([...jobs.keys()], [
-    'check',
-    'build',
-    'sign',
-    'check-app',
-    'publish',
-    'npm-pack',
-    'npm-publish',
-  ])
+  assert.deepEqual(
+    [...jobs.keys()],
+    ['check', 'build', 'sign', 'check-app', 'publish', 'npm-pack', 'npm-publish'],
+  )
   for (const name of jobs.keys()) assert.match(header, new RegExp(`\\b${name}\\b`), name)
 })
 
@@ -86,10 +81,10 @@ test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
 
   // Only GitHub's own actions, and the repo's scripts from the commit the app was built from.
   const found = steps(checkApp)
-  assert.deepEqual(found.flatMap(each => (each.uses ? [each.uses.split('@')[0]] : [])), [
-    'actions/checkout',
-    'actions/download-artifact',
-  ])
+  assert.deepEqual(
+    found.flatMap(each => (each.uses ? [each.uses.split('@')[0]] : [])),
+    ['actions/checkout', 'actions/download-artifact'],
+  )
   assert.deepEqual(step(checkApp, 'Checkout code').with, [
     'ref: ${{ needs.check.outputs.sha }}',
     'persist-credentials: false',
@@ -98,14 +93,17 @@ test('theCheckAppJobHoldsNoSecretAndThePublishWaitsForIt', () => {
     'name: bifrost-files',
     'path: ${{ runner.temp }}/files',
   ])
-  assert.deepEqual(found.map(each => each.name), [
-    'Checkout code',
-    'Download the release files',
-    'Unpack the update ZIP',
-    'Check the signature and the stapled ticket',
-    'Check the module host',
-    'Check the keychain round trip',
-  ])
+  assert.deepEqual(
+    found.map(each => each.name),
+    [
+      'Checkout code',
+      'Download the release files',
+      'Unpack the update ZIP',
+      'Check the signature and the stapled ticket',
+      'Check the module host',
+      'Check the keychain round trip',
+    ],
+  )
   // check-zip.sh before ditto unpacks anything, and check-unpack.sh right after it.
   const unpack = (step(checkApp, 'Unpack the update ZIP').run ?? '').split('\n')
   const zipCheck = unpack.indexOf('scripts/release/check-zip.sh "$zip" Bifrost.app')
@@ -278,7 +276,9 @@ function runProfileStep(t: TestContext, secret: string) {
   return {
     status: done.status,
     output: done.stdout + done.stderr,
-    calls: readFileSync(log, 'utf8').split('\n').filter(line => line !== ''),
+    calls: readFileSync(log, 'utf8')
+      .split('\n')
+      .filter(line => line !== ''),
     env: readFileSync(env, 'utf8'),
     profile: readFileSync(profile),
     written: existsSync(written) ? readFileSync(written) : undefined,
@@ -311,7 +311,8 @@ test('theProfileStepTakesBase64AndNeverPrintsIt', t => {
   // The file itself, as a secret set straight from it would hold it, or anything else, stops the
   // step with what to do and leaves no file behind. A real profile holds NUL bytes, which a
   // secret can't carry, so only base64 can work.
-  const stored = "::error::The BIFROST_PROFILE secret isn't a provisioning profile in base64. " +
+  const stored =
+    "::error::The BIFROST_PROFILE secret isn't a provisioning profile in base64. " +
     'Download the profile again from Apple and store it with: base64 -i <file> | gh secret set ' +
     'BIFROST_PROFILE --env release -R <owner>/<repo>\n'
   const raw = runProfileStep(t, made)
@@ -395,7 +396,9 @@ test('theReleaseJobsKeepTheirRoles', () => {
   ])
   assert.match(pack, /^ {8}id: checksums$/m)
   assert.deepEqual(
-    steps(pack).map(each => each.name).slice(-3),
+    steps(pack)
+      .map(each => each.name)
+      .slice(-3),
     ['Build and pack the packages', "Record the packages' checksums", 'Upload the packages'],
   )
   const upload = step(pack, 'Upload the packages')
@@ -428,20 +431,25 @@ test('theReleaseJobsKeepTheirRoles', () => {
   ])
   // The tarballs are checked against npm-pack's job outputs, which no other job can change,
   // before anything's published.
-  assert.deepEqual(steps(publish).map(each => each.name), [
-    'Setup Node.js',
-    'Check npm can use trusted publishing',
-    'Download the packages',
-    'Check the packages are the ones npm-pack made',
-    'Publish the packages',
-  ])
+  assert.deepEqual(
+    steps(publish).map(each => each.name),
+    [
+      'Setup Node.js',
+      'Check npm can use trusted publishing',
+      'Download the packages',
+      'Check the packages are the ones npm-pack made',
+      'Publish the packages',
+    ],
+  )
   assert.deepEqual(step(publish, 'Check the packages are the ones npm-pack made').env, [
     'MODULE_FRAMEWORK_SHA256: ${{ needs.npm-pack.outputs.module_framework_sha256 }}',
     'CREATE_MODULE_SHA256: ${{ needs.npm-pack.outputs.create_module_sha256 }}',
   ])
   // Nothing but npm --version, npm view and npm publish: no pnpm, no node, no install. A command
   // is npm when it starts a line, a $( or a pipe, rather than sitting in a message.
-  const shell = steps(publish).flatMap(each => (each.run ? [each.run] : [])).join('\n')
+  const shell = steps(publish)
+    .flatMap(each => (each.run ? [each.run] : []))
+    .join('\n')
   assert.doesNotMatch(shell, /\b(pnpm|node|npx|yarn|corepack)\b/)
   const npm = [...shell.matchAll(/(?:^|\$\(|[;&|])\s*npm +([^\s)]+)/gm)].map(match => match[1])
   assert.deepEqual([...new Set(npm)].sort(), ['--version', 'publish', 'view'])
@@ -467,10 +475,7 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
   const root = tempFolder(t)
   for (const name of ['framework', 'create-module']) {
     mkdirSync(join(root, 'modules', name), { recursive: true })
-    copyFileSync(
-      join(workspace, name, 'package.json'),
-      join(root, 'modules', name, 'package.json'),
-    )
+    copyFileSync(join(workspace, name, 'package.json'), join(root, 'modules', name, 'package.json'))
   }
   // The real npm, with a cache and a user config of its own, so its logs and settings stay in
   // the temp folder.
@@ -498,10 +503,13 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
       name,
     )
     // Nothing else changes.
-    assert.deepEqual({ ...written, version: '0.0.0', repository: undefined }, {
-      ...original,
-      repository: undefined,
-    })
+    assert.deepEqual(
+      { ...written, version: '0.0.0', repository: undefined },
+      {
+        ...original,
+        repository: undefined,
+      },
+    )
   }
 })
 
@@ -554,7 +562,9 @@ function runPublishStep(
       LISTED: (options.listed ?? []).join(' '),
     },
   })
-  const calls = readFileSync(log, 'utf8').split('\n').filter(line => line !== '')
+  const calls = readFileSync(log, 'utf8')
+    .split('\n')
+    .filter(line => line !== '')
   return { status: done.status, stdout: done.stdout, calls, packages }
 }
 

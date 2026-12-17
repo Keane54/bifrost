@@ -182,9 +182,11 @@ test('signalsReachEveryListenerAndUnsubscribeWorks', t => {
   })
   const second = onSignal('refresh', hear('second'))
   const update = onSignal('update', hear('update'))
-  t.after(() => [second, update, broken].forEach(unsubscribe => {
-    unsubscribe()
-  }))
+  t.after(() =>
+    [second, update, broken].forEach(unsubscribe => {
+      unsubscribe()
+    }),
+  )
   assert.equal(typeof host.__bifrostOnSignal, 'function')
 
   // A listener that throws is reported and doesn't stop the ones after it.
@@ -211,9 +213,11 @@ test('panelsAndFocusReachTheirListeners', t => {
   const heard: string[] = []
   const panels = onSignal('panels', value => heard.push(`panels ${JSON.stringify(value)}`))
   const focus = onSignal('focus', value => heard.push(`focus ${JSON.stringify(value)}`))
-  t.after(() => [panels, focus].forEach(unsubscribe => {
-    unsubscribe()
-  }))
+  t.after(() =>
+    [panels, focus].forEach(unsubscribe => {
+      unsubscribe()
+    }),
+  )
 
   signal('panels', ['main', 'detail'])
   signal('focus', 'detail')
@@ -227,9 +231,11 @@ test('onSignalPutsTheDispatcherBackAfterAReplace', t => {
   const first = onSignal('refresh', () => heard.push('first'))
   host.__bifrostOnSignal = () => heard.push('replaced')
   const second = onSignal('refresh', () => heard.push('second'))
-  t.after(() => [first, second].forEach(unsubscribe => {
-    unsubscribe()
-  }))
+  t.after(() =>
+    [first, second].forEach(unsubscribe => {
+      unsubscribe()
+    }),
+  )
 
   signal('refresh', null)
   assert.deepEqual(heard, ['first', 'second'])
