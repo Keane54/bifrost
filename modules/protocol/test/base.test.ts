@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 
-import { BaseError, defaultBase } from '../src/base.ts'
+import { BaseError, chosenBase, defaultBase } from '../src/base.ts'
 import { loadSpecs, SpecError } from '../src/check.ts'
 import { lockText, readLock } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
@@ -275,6 +275,32 @@ test('aBaseWhoseTreeGitCantReadIsAnErrorNotABaseWithoutALock', () => {
   assert.throws(() => run(protocol, root, true, withBase(base)), (error: unknown) =>
     error instanceof BaseError && error.message.startsWith('--base: git couldn\'t read ' +
       `modules/protocol/wire.lock.json at ${base.slice(0, 12)}`))
+})
+
+// The tree can be fine and the lock's own blob missing, as a fetch that left objects out could
+// do, and that's an error too, never a base without a lock.
+test('aBaseWhoseLockGitCantReadIsAnErrorNotABaseWithoutALock', () => {
+  const root = newRepo()
+  const { protocol, base } = addProtocol(root)
+  const blob = git(root, 'rev-parse', `${base}:modules/protocol/wire.lock.json`)
+  rmSync(join(root, '.git', 'objects', blob.slice(0, 2), blob.slice(2)))
+  assert.throws(() => run(protocol, root, true, withBase(base)), (error: unknown) =>
+    error instanceof BaseError && error.message.startsWith('--base: modules/protocol/' +
+      `wire.lock.json is at ${base.slice(0, 12)}, but git couldn't read it`))
+})
+
+// CI has to name its base, so a run there never falls back to one it picked for itself, which
+// could be the change's own lock. Locally the default is origin/main where the branch left it.
+test('inCIARunWithoutABaseIsAnError', () => {
+  const root = newRepo()
+  writeFileSync(join(root, 'README.md'), 'One.\n')
+  const first = commit(root, 'one')
+  git(root, 'update-ref', 'refs/remotes/origin/main', first)
+  assert.equal(chosenBase(root, 'HEAD', true), 'HEAD')
+  assert.equal(chosenBase(root, undefined, false), first)
+  assert.throws(() => chosenBase(root, undefined, true), (error: unknown) =>
+    error instanceof BaseError && error.message === '--base: CI has to name the commit whose ' +
+      'wire.lock.json the specs are checked against, as check.sh does with BIFROST_PROTOCOL_BASE')
 })
 
 test('aPlainRunComparesWithOriginMainWhereTheBranchLeftIt', () => {

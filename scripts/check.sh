@@ -336,6 +336,21 @@ capabilities_check() {
     fi
 }
 
+# The capabilities step's "Needs review" lines, which run_step only puts in the step's log, so
+# they show in the output too, and on GitHub as warnings that the run's page lists. The generator
+# also puts them in GitHub's step summary.
+show_review() {
+    [ -f "$1" ] || return 0
+    review=$(awk '/^Needs review/ { on = 1; print; next } on && /^  / { print; next } { on = 0 }' \
+        "$1")
+    [ -n "$review" ] || return 0
+    printf '%s\n' "$review"
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+        printf '%s\n' "$review" | sed -n -e 's/%/%25/g' \
+            -e 's/^  \(.*\)$/::warning title=Wire lock needs review::\1/p'
+    fi
+}
+
 run_step forbidden-selftest scripts/test-check-forbidden.sh
 run_step rules-selftest scripts/test-check-rules.sh
 run_step debug-names-selftest scripts/test-debug-only-names.sh
@@ -349,6 +364,7 @@ run_step live-mod node --test scripts/test-live-mod.ts
 # change would break a module that's already installed. It writes nothing, and Node runs the
 # generator as it is, so it needs nothing installed.
 run_step capabilities capabilities_check
+show_review "$logs/capabilities.log"
 # The module workspace's build, type check and tests: the framework, the scaffold, the host check's
 # test module and the workspace's own tests of the Release and host check workflows.
 run_step modules-install modules_install

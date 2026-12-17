@@ -16,11 +16,13 @@
 // answer field, type, format, enum value, permission or refusal code that goes, an arg that's
 // needed now, an arg or a field of a type only args take that takes less than it did, a changed
 // pattern or default, an answer or a field of any other type of another shape, down to the value
-// of a limit it names, a new value in an enum an answer can give, or a permission's target that
-// allows fewer than it did, which saved grants could already hold. In the core, a code of its own
-// or the host's that goes, and a limit or a bucket that goes or allows less, are refused the same
-// way. A change to a policy that was already there, such as a tier, the secret filter, a fit or a
-// cap no arg names, takes the next revision and is listed for a person to review.
+// of a limit it names, a new value in an enum an answer can give, a permission's target that
+// allows fewer than it did, which saved grants could already hold, or a rate that lets a call be
+// made less often, by a bucket that allows fewer calls or a call moved to such a bucket. In the
+// core, a code of its own or the host's that goes, and a limit or a bucket that goes or allows
+// less, are refused the same way. A change to a policy that was already there, such as a tier,
+// the secret filter, a fit or a cap no arg or bucket names, takes the next revision and is listed
+// for a person to review.
 //
 // Nobody types a revision or a since: plan.ts works the next lock out from the lock at a base
 // commit and the specs, and this file holds what that lock is and how a change is compared.
@@ -719,11 +721,98 @@ export function targetNarrowing(old: Policy, now: Policy): string[] {
 const targetOf = (target: Json): { kind: string; most: number } | undefined =>
   (isObjectJson(target) ? { kind: String(target.kind), most: Number(target.most) } : undefined)
 
+// What the new policy takes away from how often a call can be made: a bucket that allows fewer
+// calls than it did, by a smaller burst or a slower refill, a call that takes from a bucket
+// allowing fewer than the one it had, or from one where it had none of its own, and calls that
+// share a bucket now where they didn't, as each then gets less of it. Each bucket's limits are
+// read from its own side, so one that names another limit is still compared by value, and a refill
+// of another kind counts as fewer, as it can't be shown to allow as many.
+export function rateNarrowing(old: Policy, now: Policy): string[] {
+  const lines: string[] = []
+  for (const name of Object.keys(old.buckets)) {
+    const was = rateOf(old, name)
+    const is = rateOf(now, name)
+    if (was === undefined || is === undefined) continue
+    const fewer = fewerCalls(was, is)
+    if (fewer.length > 0) {
+      lines.push(`the bucket ${name} allows fewer calls than it did, with ${fewer.join(' and ')}`)
+    }
+  }
+  for (const [call, was] of Object.entries(old.calls)) {
+    const is = now.calls[call]
+    if (is === undefined || is.bucket === null || is.bucket === was.bucket) continue
+    const before = rateOf(old, was.bucket)
+    const after = rateOf(now, is.bucket)
+    if (after === undefined) continue
+    if (before === undefined) {
+      lines.push(`${call} takes from the bucket ${is.bucket} now, where it had none of its own, ` +
+        'so it can be made less often')
+      continue
+    }
+    const fewer = fewerCalls(before, after)
+    if (fewer.length > 0) {
+      lines.push(`${call} takes from the bucket ${is.bucket} now, which allows fewer calls than ` +
+        `${was.bucket} did, with ${fewer.join(' and ')}`)
+    }
+  }
+  for (const name of Object.keys(now.buckets)) {
+    const sharing = Object.entries(now.calls)
+      .filter(([call, is]) => is.bucket === name && Object.hasOwn(old.calls, call))
+      .map(([call]) => call)
+    if (new Set(sharing.map(call => old.calls[call].bucket)).size > 1) {
+      lines.push(`${sharing.join(' and ')} share the bucket ${name} now, where they didn't, so ` +
+        'each can be made less often')
+    }
+  }
+  return lines
+}
+
+// A bucket by the values it takes: its burst, and its tokens back a second or the seconds until
+// one comes back.
+interface Rate {
+  burst: number
+  perSecond?: number
+  refillEvery?: number
+}
+
+function rateOf(policy: Policy, name: string | null): Rate | undefined {
+  const bucket = name === null ? undefined : policy.buckets[name]
+  if (bucket === undefined) return undefined
+  const value = (limit: string | undefined) => {
+    const found = limit === undefined ? undefined : policy.limits[limit]
+    return typeof found === 'number' ? found : undefined
+  }
+  return {
+    burst: value(bucket.burst) ?? 0,
+    perSecond: value(bucket.perSecond),
+    refillEvery: value(bucket.refillEvery),
+  }
+}
+
+// How the new rate allows fewer calls than the old, as the parts of a line, or none.
+function fewerCalls(was: Rate, is: Rate): string[] {
+  const parts: string[] = []
+  if (is.burst < was.burst) parts.push(`a burst of ${is.burst}, not ${was.burst}`)
+  if (was.perSecond !== undefined && is.perSecond !== undefined) {
+    if (is.perSecond < was.perSecond) {
+      parts.push(`${is.perSecond} back a second, not ${was.perSecond}`)
+    }
+  } else if (was.refillEvery !== undefined && is.refillEvery !== undefined) {
+    if (is.refillEvery > was.refillEvery) {
+      parts.push(`one back every ${is.refillEvery} s, not every ${was.refillEvery} s`)
+    }
+  } else {
+    parts.push('a refill of another kind')
+  }
+  return parts
+}
+
 // The changes to policy that was already there, which take the next revision like any other but
 // can change what a user allowed or what a call does without changing what a module sends or
 // reads, so a person reviews each: a permission's tier and target, other than a target that
-// allows more, a call's bucket, secret filter and fit, a limit no arg, answer or type names, and
-// a bucket.
+// allows more, a call's secret filter and fit, and a limit no arg, answer, type or bucket names.
+// Rates and buckets are rateNarrowing's, which refuses any that allows fewer calls, so one that
+// only allows more needs no review.
 export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surface,
   now: Policy): string[] {
   const lines: string[] = []
@@ -750,10 +839,6 @@ export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surf
   for (const [call, was] of Object.entries(old.calls)) {
     const is = now.calls[call]
     if (is === undefined) continue
-    if (is.bucket !== was.bucket) {
-      lines.push(`${call} takes from ${is.bucket === null ? 'no bucket of its own' : is.bucket} ` +
-        `now, not ${was.bucket ?? 'none'}`)
-    }
     if (is.filterAnswer !== was.filterAnswer) {
       lines.push(`${call}'s answer ${is.filterAnswer ? 'goes through' : 'skips'} the secret ` +
         'filter now')
@@ -763,20 +848,16 @@ export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surf
         `${was.fit ?? 'nothing'}`)
     }
   }
-  const named = new Set([...Object.keys(oldSurface.limits), ...Object.keys(nowSurface.limits)])
+  const rates = [...Object.values(old.buckets), ...Object.values(now.buckets)]
+    .flatMap(bucket => Object.values(bucket))
+  const named = new Set([...Object.keys(oldSurface.limits), ...Object.keys(nowSurface.limits),
+    ...rates])
   for (const [name, was] of Object.entries(old.limits)) {
     if (named.has(name)) continue
     const is = now.limits[name]
     if (is === undefined) lines.push(`the limit ${name} is gone`)
     else if (canonical(is) !== canonical(was)) {
       lines.push(`the limit ${name} went from ${valueText(was)} to ${valueText(is)}`)
-    }
-  }
-  for (const [name, was] of Object.entries(old.buckets)) {
-    const is = now.buckets[name]
-    if (is === undefined) lines.push(`the bucket ${name} is gone`)
-    else if (canonical(is) !== canonical(was)) {
-      lines.push(`the bucket ${name} takes other limits now`)
     }
   }
   return lines

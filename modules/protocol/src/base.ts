@@ -58,7 +58,26 @@ export function readBase(repo: string, ref: string, lockFile: string): Base {
   if (type !== 'blob' || mode === '120000') {
     throw new BaseError(`--base: ${lockFile} at ${commit.slice(0, 12)} isn't a file`)
   }
-  return { ref, commit, lock: git(repo, ['cat-file', 'blob', object]) }
+  try {
+    return { ref, commit, lock: git(repo, ['cat-file', 'blob', object]) }
+  } catch (error) {
+    const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
+    throw new BaseError(`--base: ${lockFile} is at ${commit.slice(0, 12)}, but git couldn't read ` +
+      `it${said === '' ? '' : `: ${said}`}`)
+  }
+}
+
+// The base a run compares with: the one it's given, or with none, origin/main where HEAD left it
+// for a local run. CI has to give one, as a base the run picked for itself there could be the
+// change's own lock, so in CI a run without one is an error rather than a quiet fallback.
+export function chosenBase(repo: string, given: string | undefined,
+  ci: boolean): string | undefined {
+  if (given !== undefined) return given
+  if (ci) {
+    throw new BaseError('--base: CI has to name the commit whose wire.lock.json the specs are ' +
+      'checked against, as check.sh does with BIFROST_PROTOCOL_BASE')
+  }
+  return defaultBase(repo)
 }
 
 // The base a plain local run compares with when it isn't given one: origin/main where HEAD left

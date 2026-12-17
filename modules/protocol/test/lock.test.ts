@@ -17,7 +17,7 @@ import { after, test } from 'node:test'
 import { loadSpecs, SpecError } from '../src/check.ts'
 import { coreFingerprint, fingerprint, lockText, readLock } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
-import { planLock, summaryLines } from '../src/plan.ts'
+import { planLock, stepSummary, summaryLines } from '../src/plan.ts'
 import { run } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
@@ -324,6 +324,129 @@ test('aWordingChangeStillMakesTheOutputsStale', () => {
   assert.ok(result.plan.every(entry => entry.from === entry.to))
 })
 
+// A module paced to the old rate would be refused more often, so a bucket that allows fewer
+// calls, by its burst or its refill, is refused, and so is a call moved to such a bucket, or to a
+// bucket where it had none of its own. A rate that only allows more takes the next revision.
+test('aRateThatAllowsFewerCallsIsRefused', () => {
+  refused('notes', spec => {
+    spec.limits.noteBurst.value = 9
+  }, ['the bucket noteWrites allows fewer calls than it did, with a burst of 9, not 10'])
+  refused('notes', spec => {
+    spec.limits.noteRefill.seconds = 7
+  }, ['the bucket noteWrites allows fewer calls than it did, with one back every 7 s, not every ' +
+    '6 s'])
+  refused('storage', spec => {
+    spec.limits.setsPerSecond.value = 5
+  }, ['the bucket sets allows fewer calls than it did, with 5 back a second, not 10'])
+  refused('storage', spec => {
+    delete spec.buckets.sets.perSecond
+    spec.buckets.sets.refillEvery = 'storageWriteEvery'
+  }, ['the bucket sets allows fewer calls than it did, with a refill of another kind'])
+  // The same cut made by moving a call to another bucket, or giving it one where it had none.
+  refused('notes', spec => {
+    spec.buckets.slowWrites = { burst: 'noteCards', refillEvery: 'noteRefill' }
+    spec.calls['notes.write'].bucket = 'slowWrites'
+  }, ['notes.write takes from the bucket slowWrites now, which allows fewer calls than ' +
+    'noteWrites did, with a burst of 8, not 10'])
+  refused('notes', spec => {
+    spec.calls['notes.tidy'].bucket = 'noteWrites'
+  }, [
+    'notes.tidy takes from the bucket noteWrites now, where it had none of its own, so it can be ' +
+      'made less often',
+    'notes.write and notes.tidy share the bucket noteWrites now, where they didn\'t, so each can ' +
+      'be made less often',
+  ])
+  // Two calls that had a bucket each and share one now each get less of it, though its values
+  // are the same.
+  const apart = changed('notes', spec => {
+    spec.buckets.noteReads = { burst: 'noteBurst', refillEvery: 'noteRefill' }
+    spec.calls['notes.list'].bucket = 'noteReads'
+  })
+  const withoutNotes = structuredClone(locked)
+  delete withoutNotes.capabilities.notes
+  assert.deepEqual(planLock(planLock(withoutNotes, apart).lock, changed('notes', spec => {
+    spec.calls['notes.list'].bucket = 'noteWrites'
+  }, apart)).breaches, ['notes: notes.list and notes.write share the bucket noteWrites now, ' +
+    'where they didn\'t, so each can be made less often'])
+
+  // The real notify spec's bucket, as the cuts first showed up there under "Needs review".
+  const real = join(import.meta.dirname, '..')
+  const realLock = readLock(readFileSync(join(real, 'wire.lock.json'), 'utf8'))
+  const notify = (change: (spec: any) => void) => {
+    const specs = loadSpecs(real)
+    change(specs.specs.find(spec => spec.capability === 'notify') as Spec)
+    return planLock(realLock, specs).breaches
+  }
+  assert.deepEqual(notify(spec => {
+    spec.limits.notifyBurst.value = 9
+  }), ['notify: the bucket notifications allows fewer calls than it did, with a burst of 9, ' +
+    'not 10'])
+  assert.deepEqual(notify(spec => {
+    spec.limits.notifyRefill.seconds = 7
+  }), ['notify: the bucket notifications allows fewer calls than it did, with one back every ' +
+    '7 s, not every 6 s'])
+})
+
+test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
+  const passes = (name: string, change: (spec: any) => void, review: string[] = []) => {
+    const plan = planLock(locked, changed(name, change))
+    assert.deepEqual(plan.breaches, [])
+    const entry = plan.entries.find(each => each.name === name)
+    assert.equal(entry?.to, (entry?.from ?? 0) + 1)
+    assert.deepEqual(entry?.review, review)
+  }
+  passes('notes', spec => {
+    spec.limits.noteBurst.value = 20
+  })
+  passes('notes', spec => {
+    spec.limits.noteRefill.seconds = 3
+  })
+  passes('storage', spec => {
+    spec.limits.setsPerSecond.value = 20
+  })
+  // A bucket that takes another limit of a higher value allows more too.
+  passes('notes', spec => {
+    spec.buckets.noteWrites.burst = 'noteTopic'
+  })
+  // So does a call moved to a bucket of its own that allows more, or to none of its own.
+  passes('notes', spec => {
+    spec.limits.fastRefill = { seconds: 3 }
+    spec.buckets.fastWrites = { burst: 'noteTopic', refillEvery: 'fastRefill' }
+    spec.calls['notes.write'].bucket = 'fastWrites'
+  })
+  passes('notes', spec => {
+    delete spec.calls['notes.write'].bucket
+  })
+})
+
+// CI's step summary gets a heading for each thing a person should see: what's refused, what needs
+// review, and a base with no lock. A run with none of them adds nothing.
+test('theStepSummaryShowsWhatNeedsAPerson', () => {
+  const review = planLock(locked, changed('notes', spec => {
+    spec.permissions['notes-read'].tier = 'permissive'
+  }))
+  assert.equal(stepSummary(review.entries, review.breaches, false), [
+    '## Wire lock: needs review',
+    '',
+    'These change policy rather than what a call takes or gives, so a person should check each ' +
+      'before this merges.',
+    '',
+    '- notes: the permission notes-read\'s tier went from standard to permissive',
+    '',
+  ].join('\n'))
+  const narrowed = planLock(locked, changed('notes', spec => {
+    spec.limits.noteBurst.value = 9
+  }))
+  const summary = stepSummary(narrowed.entries, narrowed.breaches, true)
+  assert.ok(summary.startsWith('## Wire lock: the base has no lock\n'), summary)
+  assert.ok(summary.includes('\n## Wire lock: refused\n\nInstalled modules rely on what these ' +
+    'take away, so nothing was written.\n\n- notes: the bucket noteWrites allows fewer calls ' +
+    'than it did, with a burst of 9, not 10\n'), summary)
+  assert.ok(!summary.includes('needs review'), summary)
+  const quiet = planLock(locked, fresh())
+  assert.equal(stepSummary(quiet.entries, quiet.breaches, false), '')
+})
+
 // Saved grants can already hold as many targets as a permission allowed, so a lower limit would
 // break them, while a higher one only allows more.
 test('aLowerTargetLimitIsRefused', () => {
@@ -395,15 +518,9 @@ test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
   review('notes', spec => {
     delete spec.calls['notes.list'].fit
   }, ['notes.list\'s answer is cut to fit by nothing now, not notes'])
-  review('notes', spec => {
-    delete spec.calls['notes.write'].bucket
-  }, ['notes.write takes from no bucket of its own now, not noteWrites'])
-  review('notes', spec => {
-    spec.limits.noteRefill.seconds = 12
-  }, ['the limit noteRefill went from 6 to 12'])
-  review('notes', spec => {
-    spec.buckets.noteWrites.burst = 'noteTopic'
-  }, ['the bucket noteWrites takes other limits now'])
+  review('storage', spec => {
+    spec.limits.storageWriteMost.seconds = 12
+  }, ['the limit storageWriteMost went from 16 to 12'])
   review('slack', spec => {
     spec.permissions['slack-read'].target.chosenBy = 'manifest'
   }, ['the permission slack-read\'s target has another chosenBy now'])
@@ -717,6 +834,27 @@ test('theHistoryHasToMatchTheSurface', () => {
     delete lock.core.introduced.hostRefusals['bad-call']
   }, 'core.introduced.hostRefusals: has no revision for the host\'s refusal bad-call, which the ' +
     'entry has')
+})
+
+// The README records the seed the real lock started from, and the lock keeps to it: an entry whose
+// fingerprint is still the seed's has the seed's revision, any other has moved past it, and what
+// the seed brought at jobs 2 keeps that revision.
+test('theRealLockKeepsTheSeed', () => {
+  const real = join(import.meta.dirname, '..')
+  const readme = readFileSync(join(real, 'README.md'), 'utf8')
+  const rows = [...readme.matchAll(/^\| ([a-z][a-z-]*) \| (\d+) \| `([0-9a-f]{64})` \|$/gm)]
+  assert.deepEqual(rows.map(([, name]) => name),
+    ['core', 'storage', 'notify', 'bifrost-data', 'jobs', 'discuss', 'slack', 'links'])
+  const lock = readLock(readFileSync(join(real, 'wire.lock.json'), 'utf8'))
+  for (const [, name, revision, sha256] of rows) {
+    const entry = name === 'core' ? lock.core : lock.capabilities[name]
+    assert.ok(entry !== undefined, name)
+    if (entry.sha256 === sha256) assert.equal(entry.revision, Number(revision), name)
+    else assert.ok(entry.revision > Number(revision), name)
+  }
+  const jobs = lock.capabilities.jobs.introduced
+  assert.deepEqual([jobs.limits.dailyCapInAll, jobs.limits.dailyCapInAllRange,
+    jobs.refusals['bifrost-job-cap-reached']], [2, 2, 2])
 })
 
 test('theLockFileReadsBackAndFitsTheRepo', () => {

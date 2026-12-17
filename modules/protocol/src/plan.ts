@@ -9,7 +9,7 @@
 import {
   capabilityItems, coreFingerprint, coreItems, coreNarrowing, coreSurface, emptyCoreIntroduced,
   emptyIntroduced, fingerprint, generatedBy, historyOf, itemText, lockVersion, narrowing, policy,
-  policyChanges, revisionOf, surface, targetNarrowing,
+  policyChanges, rateNarrowing, revisionOf, surface, targetNarrowing,
 } from './lock.ts'
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import { capabilityModel } from './model.ts'
@@ -93,6 +93,7 @@ export function planLock(base: Lock, specs: Specs): Plan {
       refused: old === undefined ? [] : [
         ...narrowing(old.surface, now, model),
         ...targetNarrowing(old.policy, nowPolicy),
+        ...rateNarrowing(old.policy, nowPolicy),
       ],
       review: old === undefined ? [] : policyChanges(old.surface, old.policy, now, nowPolicy),
     })
@@ -137,4 +138,28 @@ export function summaryLines(entries: EntryPlan[]): string[] {
       ...review)
   }
   return lines
+}
+
+// What CI's step summary shows of a run, as Markdown, so it sits with the PR's evidence: a heading
+// for anything refused, one for anything that needs review and one when the base had no lock,
+// which only the commit that brings the lock in should see. A run with none of them shows nothing.
+export function stepSummary(entries: EntryPlan[], breaches: string[], bootstrap: boolean): string {
+  const sections: string[] = []
+  if (bootstrap) {
+    sections.push('## Wire lock: the base has no lock\n\nThe base commit has no ' +
+      '`modules/protocol/wire.lock.json`, so this run took the checkout\'s own lock as its base. ' +
+      'Only the commit that brings the lock in should see this.')
+  }
+  if (breaches.length > 0) {
+    sections.push(['## Wire lock: refused', '', 'Installed modules rely on what these take away, ' +
+      'so nothing was written.', '', ...breaches.map(line => `- ${line}`)].join('\n'))
+  }
+  const review = entries.flatMap(entry => (entry.refused.length > 0 ? []
+    : entry.review.map(line => `- ${entry.name}: ${line}`)))
+  if (review.length > 0) {
+    const intro = 'These change policy rather than what a call takes or gives, so a person ' +
+      'should check each before this merges.'
+    sections.push(['## Wire lock: needs review', '', intro, '', ...review].join('\n'))
+  }
+  return sections.length === 0 ? '' : `${sections.join('\n\n')}\n`
 }

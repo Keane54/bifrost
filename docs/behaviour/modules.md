@@ -870,9 +870,9 @@ cap on every call, and the revision that brought each call, arg, code and the li
 this doc's "since" notes come from. Nobody types a revision: the generator works each one out
 against the lock as the base commit has it, so anything a module could notice that changed goes up
 by one from the base however many edits made it, and a change can't rewrite the lock to suit itself.
-It refuses a change that would break a module, such as a call, an arg or a code that goes, a cap
-that gets smaller or a new value in an enum an answer gives, whatever else changes, lists a change
-of policy, such as a permission's tier, for a person to review, and leaves wording such as a
+It refuses a change that would break a module, such as a call, an arg or a code that goes, a cap or
+a rate that gets smaller or a new value in an enum an answer gives, whatever else changes, lists a
+change of policy, such as a permission's tier, for a person to review, and leaves wording such as a
 refusal's message out of it. `scripts/check.sh` runs it with `--check`, which also fails when a
 generated file is stale, and CI hands it the PR's base commit, or the commit before the push. Every
 example in a spec runs through Heimdall's router as a sample run (`CapabilityExamplesTests`) and
