@@ -20,6 +20,10 @@ import { join, relative, sep } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 
+import { serverFS } from 'typescript/fs'
+import type { FileSystemCallbacks } from 'typescript/fs'
+import { API } from 'typescript/sync'
+
 import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import { clientDeclarations } from '../src/build/compiler/declarations.ts'
 import { ModuleCompiler, ModuleCompilerError } from '../src/build/compiler/index.ts'
@@ -31,6 +35,7 @@ import {
   requiredTypeScript,
 } from '../src/build/compiler/toolchain.ts'
 import { catalogue, edit, project, sdk, tree } from './module-compiler-fixture.ts'
+import type { ProjectChanges } from './module-compiler-fixture.ts'
 
 const modules = join(import.meta.dirname, '..', '..')
 
@@ -288,6 +293,66 @@ test('theBaselineKeepsItsAnswerAfterDerivedChecks', t => {
     } finally {
       session.close()
     }
+  }
+})
+
+// The baseline's own files are stamped from the text the program read, so an edit that lands
+// while a check runs, after TypeScript has read the file, leaves the session out of date rather
+// than taken for what was checked. Here the edit is made from inside the compiler's read.
+test('anEditDuringTheCheckIsntTakenForWhatItChecked', t => {
+  const root = project(t)
+  const entry = join(root, 'src', 'module.tsx')
+  const files = { root, tsconfig: join(root, 'tsconfig.json'), entry }
+  let edited = false
+  const fs: FileSystemCallbacks = {
+    directoryExists: serverFS.useOS,
+    fileExists: serverFS.useOS,
+    getAccessibleEntries: serverFS.useOS,
+    realpath: serverFS.useOS,
+    stat: serverFS.useOS,
+    writeFile: serverFS.error,
+    removeFile: serverFS.error,
+    readFile: name => {
+      if (name !== entry || edited) return serverFS.useOS
+      edited = true
+      const text = readFileSync(entry, 'utf8')
+      writeFileSync(entry, `${text}export const later = 1\n`)
+      return text
+    },
+  }
+  // The session's constructor is private, so this goes round it to hand the compiler these reads.
+  const session: CompilerSession = Reflect.construct(CompilerSession, [new API({ cwd: root, fs })])
+  try {
+    session.load(files, sdk)
+    session.baseline(clientDeclarations(catalogue, sdk, minimumsFor({ slack: 2 }, catalogue)).text)
+    assert.equal(edited, true)
+    assert.equal(session.isCurrent(files, sdk), false)
+  } finally {
+    session.close()
+  }
+})
+
+// An author can change a module file, the tsconfig or the manifest between a check and a preview,
+// and the preview after each matches a fresh check of the project as it is now.
+test('aPreviewSeesAnEditToTheModuleItsSettingsOrItsManifest', async t => {
+  const fixture = join(import.meta.dirname, 'module-compiler', 'project', 'src', 'module.tsx')
+  const main = readFileSync(fixture, 'utf8')
+  const late = `${main}\nexport const late = bifrost.slack.search('late')\n`
+  const edits: [string, ProjectChanges][] = [
+    ['a module file', { files: { 'src/module.tsx': late } }],
+    ['the tsconfig', { compilerOptions: { strictNullChecks: false } }],
+    ['the manifest', { slack: 3 }],
+  ]
+  for (const [name, change] of edits) {
+    const root = project(t)
+    const service = compiler(t)
+    const first = await service.check({ root })
+    edit(root, change)
+    const preview = await service.simulate({ root }, { requires: {} })
+    assert.notDeepEqual(preview, first, name)
+    const saved = JSON.parse(readFileSync(join(root, 'bifrost-module.json'), 'utf8'))
+    const fresh = await compiler(t).check({ root: applied(t, root, saved.requires.slack) })
+    assert.deepEqual(preview, fresh, name)
   }
 })
 

@@ -157,8 +157,8 @@ interface Baseline {
   readonly program: Program<SyntheticProjectId>
   // The client declarations the program was made with.
   readonly declarations: string
-  // Every file the program read, with its size and time, or its content's hash for the module's
-  // own files, to tell whether the project on disk has moved on.
+  // Every file the program read, with its size and time, or for the module's own files the hash
+  // of the text the program holds, to tell whether the project on disk has moved on.
   readonly stamps: string
 }
 
@@ -226,7 +226,7 @@ export class CompilerSession {
       snapshot,
       program,
       declarations,
-      stamps: stampsOf(program, loaded.files.root),
+      stamps: stampsOf(program, loaded.files.root, name => program.getSourceFile(name)?.text),
     }
     this.#confirmSdk(program, declarations)
   }
@@ -245,9 +245,10 @@ export class CompilerSession {
     // The layer marks the synthetic program dirty, and the snapshot only rebuilds a dirty program
     // it's asked to, so without ensurePrograms the derived snapshot hands back the baseline's
     // program and its stale diagnostics, both ways round, whatever change notifications say. This
-    // keeps the compiler's lazy, incremental rebuild; reconfiguring the program also works but is
-    // for a real change of options or root files. The dirty check refuses a program that wasn't
-    // rebuilt, so a stale answer can't get through unnoticed.
+    // keeps the compiler's lazy, incremental rebuild. A change of settings or root files never gets
+    // here: isCurrent sees it, and the module compiler starts a fresh session rather than
+    // reconfigure this program, which is simpler and costs about the same. The dirty check refuses
+    // a program that wasn't rebuilt, so a stale answer can't get through unnoticed.
     //
     // The snapshot also remembers how each import resolved, lookups that found nothing included,
     // and what each package.json said, none of which the baseline's stamps cover, so a module
@@ -274,14 +275,15 @@ export class CompilerSession {
   }
 
   // Whether the project on disk is still the one the baseline was made from: the same settings,
-  // root files and SDK, and every file it read unchanged.
+  // root files and SDK, and every file it read unchanged, with the module's own files as the
+  // program read them.
   isCurrent(files: ProjectFiles, sdk: SdkBinding): boolean {
     const loaded = this.#loaded
     const baseline = this.#baseline
     if (loaded === undefined || baseline === undefined) return false
     const now = this.#read(files, sdk)
     if (now.settings !== loaded.settings) return false
-    return stampsOf(baseline.program, files.root) === baseline.stamps
+    return stampsOf(baseline.program, files.root, onDisk) === baseline.stamps
   }
 
   close(): void {
@@ -799,24 +801,42 @@ function checkDirective(text: string): 'check' | 'nocheck' | undefined {
 }
 
 // The files a program read, stamped so a change to any of them shows: the module's own files by
-// their content, anything else, such as the SDK and the compiler's libraries, by size and time.
-function stampsOf(program: Program, root: string): string {
+// their text, anything else, such as the SDK and the compiler's libraries, by size and time. A
+// baseline stamps its own files from the text the program holds rather than read them again, so
+// an edit that lands while the check runs leaves the session out of date, never taken for what
+// was checked.
+function stampsOf(
+  program: Program,
+  root: string,
+  textOf: (name: string) => string | undefined,
+): string {
   const hash = createHash('sha256')
   for (const name of program.getSourceFileNames()) {
     const inside = relative(root, name)
     const own = !inside.startsWith('..') && !inside.split(sep).includes('node_modules')
+    if (own) {
+      const text = textOf(name)?.replace(/^\uFEFF/, '')
+      const stamp = text === undefined ? 'gone' : createHash('sha256').update(text).digest('hex')
+      hash.update(`${name}\0${stamp}\n`)
+      continue
+    }
     try {
-      if (own) {
-        hash.update(`${name}\0${createHash('sha256').update(readFileSync(name)).digest('hex')}\n`)
-      } else {
-        const { size, mtimeMs } = statSync(name)
-        hash.update(`${name}\0${size}\0${mtimeMs}\n`)
-      }
+      const { size, mtimeMs } = statSync(name)
+      hash.update(`${name}\0${size}\0${mtimeMs}\n`)
     } catch {
       hash.update(`${name}\0gone\n`)
     }
   }
   return hash.digest('hex')
+}
+
+// A file's text as it is on disk now, or nothing when it's gone.
+function onDisk(name: string): string | undefined {
+  try {
+    return readFileSync(name, 'utf8')
+  } catch {
+    return undefined
+  }
 }
 
 // A file as the module's folder sees it, with / between folders.
