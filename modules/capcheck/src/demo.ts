@@ -31,6 +31,9 @@ export function asJSON({ diagnostics }: Diagnostics): object[] {
     if (each.code === 'BF-CAP-003') {
       return { schemaVersion: 1, code, file, line, column, setting: each.setting }
     }
+    if (each.code === 'BF-CAP-004') {
+      return { schemaVersion: 1, code, file, line, column, reason: each.reason }
+    }
     return { schemaVersion: 1, code, file, line, column, message: each.message }
   })
 }
@@ -48,6 +51,15 @@ function text(each: ModuleDiagnostic): string {
       where,
       `Capability checks need ${each.setting}, which this project's settings turn off.`,
       `  Turn on strict, or ${each.setting}, in ${each.file}.`,
+    ].join('\n')
+  }
+  if (each.code === 'BF-CAP-004') {
+    const how = each.reason === 'ts-nocheck' ? 'Remove // @ts-nocheck from it'
+      : 'Turn on checkJs, or add // @ts-check to it,'
+    return [
+      where,
+      'TypeScript doesn\'t check this file, so its capability calls aren\'t checked either.',
+      `  ${how} to check them.`,
     ].join('\n')
   }
   if (each.code !== 'BF-CAP-001') return `${where}\n${each.message}`

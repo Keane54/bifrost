@@ -9,17 +9,21 @@
 // What comes back is plain data, usable after the compiler's gone. An instance keeps at most one
 // project's baseline between calls, so a preview after a check, or a run of previews, can derive
 // from it rather than start the compiler again. check always starts afresh; simulate only
-// derives when the project on disk is still the one the baseline describes, and starts afresh
-// otherwise. Anything that goes wrong releases it all, as does close.
+// derives when the project's settings and the files the baseline read are unchanged, starts
+// afresh otherwise, and even when it derives it reads the disk again, so a module or a package
+// that's changed since the check is the one it answers for. Anything that goes wrong releases it
+// all, as does close.
 //
 // A capability check rests on TypeScript's own error for an unguarded optional call, which only
 // comes with strictNullChecks, so a project that turns it off gets BF-CAP-003 saying so, and never
-// a clean result that looks as if the check ran.
+// a clean result that looks as if the check ran. In the same way a module file TypeScript doesn't
+// check at all, one with // @ts-nocheck or JavaScript while checkJs is off, comes back as
+// BF-CAP-004 naming it.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import type { CompilerSession, FoundDiagnostic, ProjectFiles } from './adapter.ts'
+import type { CompilerSession, Found, FoundDiagnostic, ProjectFiles } from './adapter.ts'
 import type { Catalogue, SdkBinding } from './catalogue.ts'
 import { clientDeclarations } from './declarations.ts'
 import type { ClientDeclarations } from './declarations.ts'
@@ -89,7 +93,24 @@ export interface ConfigurationDiagnostic {
   readonly setting: 'strictNullChecks'
 }
 
-export type ModuleDiagnostic = CapabilityDiagnostic | ConfigurationDiagnostic | TypeScriptDiagnostic
+// A module file the type check doesn't look at, so a capability call in it isn't checked: one
+// that turns checking off with // @ts-nocheck, or JavaScript while checkJs is off. A result with
+// one isn't a clean one, but it's for the caller to say whether that stops a build, as a module
+// can keep JavaScript it doesn't want checked.
+export interface UncheckedDiagnostic {
+  readonly code: 'BF-CAP-004'
+  // From the module's folder, with / between folders.
+  readonly file: string
+  readonly line: null
+  readonly column: null
+  readonly reason: 'ts-nocheck' | 'checkJs'
+}
+
+export type ModuleDiagnostic =
+  | CapabilityDiagnostic
+  | ConfigurationDiagnostic
+  | UncheckedDiagnostic
+  | TypeScriptDiagnostic
 
 export interface Diagnostics {
   // The revision of each capability the check counted on.
@@ -186,7 +207,7 @@ export class ModuleCompiler {
     open: Adapter['CompilerSession'],
     inputs: Inputs,
     requires: Readonly<Record<string, number>>,
-    run: (session: CompilerSession, fresh: boolean) => FoundDiagnostic[],
+    run: (session: CompilerSession, fresh: boolean) => Found,
   ): Diagnostics {
     const minimums = minimumsFor(requires, this.#catalogue)
     const declarations = this.#declarations(requires)
@@ -202,7 +223,17 @@ export class ModuleCompiler {
       session.load(inputs.files, this.#sdk)
     }
     const found = run(session, !reuse)
-    const diagnostics = found.map(each => this.#diagnostic(each, inputs, minimums, declarations))
+    const unchecked = found.unchecked.map((each): UncheckedDiagnostic => ({
+      code: 'BF-CAP-004',
+      file: fromRoot(inputs.files.root, each.file),
+      line: null,
+      column: null,
+      reason: each.reason,
+    }))
+    const diagnostics = [
+      ...unchecked,
+      ...found.diagnostics.map(each => this.#diagnostic(each, inputs, minimums, declarations)),
+    ]
     if (session.nullChecks) return { minimums, diagnostics }
     const setting: ConfigurationDiagnostic = {
       code: 'BF-CAP-003',

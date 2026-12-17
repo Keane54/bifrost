@@ -66,6 +66,21 @@ export interface FoundDiagnostic {
   readonly member?: { readonly key: string; readonly line: number; readonly column: number }
 }
 
+// A module file the type check doesn't look at, by its full path: one that turns checking off
+// with // @ts-nocheck, or JavaScript the settings don't check, so a capability call in it can't be
+// checked either.
+export interface UncheckedFile {
+  readonly file: string
+  readonly reason: 'ts-nocheck' | 'checkJs'
+}
+
+// What a check of a program found: TypeScript's diagnostics, and the module's files it didn't
+// check, which a result without diagnostics would otherwise hide.
+export interface Found {
+  readonly diagnostics: FoundDiagnostic[]
+  readonly unchecked: UncheckedFile[]
+}
+
 // TypeScript's "Cannot invoke an object which is possibly 'undefined'", which an unguarded call to
 // an optional function gets.
 const possiblyUndefinedCall = 2722
@@ -173,25 +188,33 @@ export class CompilerSession {
   }
 
   // The baseline's diagnostics.
-  diagnostics(): FoundDiagnostic[] {
+  diagnostics(): Found {
     const baseline = this.#requireBaseline()
-    return this.#collect(baseline.program)
+    return this.#found(baseline.program)
   }
 
   // The project with other client declarations, checked in a snapshot derived from the baseline,
   // which keeps its own program and answer.
-  derive(declarations: string): FoundDiagnostic[] {
+  derive(declarations: string): Found {
     const loaded = this.#require()
     const baseline = this.#requireBaseline()
-    if (loaded.sdk === undefined) return this.#collect(baseline.program)
     // The layer marks the synthetic program dirty, and the snapshot only rebuilds a dirty program
     // it's asked to, so without ensurePrograms the derived snapshot hands back the baseline's
     // program and its stale diagnostics, both ways round, whatever change notifications say. This
     // keeps the compiler's lazy, incremental rebuild; reconfiguring the program also works but is
     // for a real change of options or root files. The dirty check refuses a program that wasn't
     // rebuilt, so a stale answer can't get through unnoticed.
+    //
+    // The snapshot also remembers how each import resolved, lookups that found nothing included,
+    // and what each package.json said, none of which the baseline's stamps cover, so a module
+    // made since the check, or a package pointing its types elsewhere, would leave the preview
+    // answering for the project as it was. invalidateAll makes the rebuild read the disk again,
+    // and keeps the parsed files that haven't changed. The same goes when there's no SDK to
+    // replace, which still rebuilds rather than repeat the baseline's answer.
     const derived = baseline.snapshot.update({
-      fileSystem: createFileSystemLayer([[loaded.sdk.client, declarations]]),
+      ...(loaded.sdk === undefined ? {}
+        : { fileSystem: createFileSystemLayer([[loaded.sdk.client, declarations]]) }),
+      fileNotifications: { invalidateAll: true },
       ensurePrograms: [baseline.program.id],
     })
     try {
@@ -200,7 +223,7 @@ export class CompilerSession {
         throw new Error("The compiler handed back a program it hadn't rebuilt.")
       }
       this.#confirmSdk(project.program, declarations)
-      return this.#collect(project.program)
+      return this.#found(project.program)
     } finally {
       derived.dispose()
     }
@@ -297,6 +320,14 @@ export class CompilerSession {
     if (client?.text !== declarations || leadsElsewhere) {
       const text = `${specifier} doesn't lead to the declarations the check made for this module.`
       throw new ModuleCompilerError(text)
+    }
+  }
+
+  #found(program: Program): Found {
+    const loaded = this.#require()
+    return {
+      diagnostics: this.#collect(program),
+      unchecked: uncheckedFiles(program, loaded.files.root, loaded.options.checkJs === true),
     }
   }
 
@@ -404,6 +435,46 @@ function position(file: SourceFile, offset: number): { line: number; column: num
   const before = file.text.slice(0, offset)
   const lineStart = before.lastIndexOf('\n') + 1
   return { line: before.split('\n').length, column: offset - lineStart + 1 }
+}
+
+// The module's own files in the program, outside node_modules, that TypeScript doesn't check:
+// any with // @ts-nocheck, and JavaScript, which allowJs brings in, unless checkJs is on or the
+// file says // @ts-check. Declaration files hold no calls, so they're left out.
+function uncheckedFiles(program: Program, root: string, checkJs: boolean): UncheckedFile[] {
+  const found: UncheckedFile[] = []
+  for (const name of program.getSourceFileNames()) {
+    const inside = relative(root, name)
+    if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
+    if (/\.d\.[cm]?ts$/.test(name)) continue
+    const script = /\.[cm]?jsx?$/.test(name)
+    if (!script && !/\.[cm]?tsx?$/.test(name)) continue
+    const directive = checkDirective(program.getSourceFile(name)?.text ?? '')
+    if (directive === 'nocheck') found.push({ file: name, reason: 'ts-nocheck' })
+    else if (script && !checkJs && directive !== 'check') {
+      found.push({ file: name, reason: 'checkJs' })
+    }
+  }
+  return found
+}
+
+// The last // @ts-check or // @ts-nocheck in the comments a file starts with, which is where
+// TypeScript reads them, as /// or // comments, in any case.
+function checkDirective(text: string): 'check' | 'nocheck' | undefined {
+  let rest = text.replace(/^\uFEFF/, '').replace(/^#![^\n]*/, '')
+  let found: 'check' | 'nocheck' | undefined
+  for (;;) {
+    rest = rest.replace(/^\s+/, '')
+    const line = /^\/\/([^\n]*)/.exec(rest)
+    if (line !== null) {
+      const pragma = /^\/?\s*@ts-(no)?check(?![\w-])/i.exec(line[1])
+      if (pragma !== null) found = pragma[1] === undefined ? 'check' : 'nocheck'
+      rest = rest.slice(line[0].length)
+      continue
+    }
+    const block = /^\/\*[\s\S]*?\*\//.exec(rest)
+    if (block === null) return found
+    rest = rest.slice(block[0].length)
+  }
 }
 
 // The files a program read, stamped so a change to any of them shows: the module's own files by

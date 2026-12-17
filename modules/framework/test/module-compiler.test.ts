@@ -163,6 +163,54 @@ for (const incremental of [false, true]) {
   }
 }
 
+// What a preview can't tell from the files the baseline read: a module the check couldn't find
+// that's there now, and a package whose package.json points its types at another file. Each is
+// made after the check, outside the tsconfig's include, so the check's stamps don't see it.
+const moved = {
+  'src/extra.ts': "import { size } from '../newlib'\n\nexport const sized: number = size\n",
+  'node_modules/dep/package.json': '{ "name": "dep", "types": "./number.d.ts" }\n',
+  'node_modules/dep/number.d.ts': 'export declare const value: number\n',
+  'node_modules/dep/text.d.ts': 'export declare const value: string\n',
+  'src/dep.ts': "import { value } from 'dep'\n\nexport const used: number = value\n",
+}
+function moveOn(root: string): void {
+  writeFileSync(join(root, 'newlib.ts'), 'export const size = 1\n')
+  writeFileSync(join(root, 'node_modules', 'dep', 'package.json'),
+    '{ "name": "dep", "types": "./text.d.ts" }\n')
+}
+const codes = (result: Diagnostics) => result.diagnostics.map(each => each.code)
+
+// Each preview after the change matches a fresh check of a copy with the same requirement saved,
+// both ways round, and the check after them sees the project as it is now.
+test('aPreviewSeesWhatChangedOnDiskSinceTheCheck', async t => {
+  const root = project(t, { files: moved })
+  const service = compiler(t)
+  assert.deepEqual(codes(await service.check({ root })), ['TS2307', 'BF-CAP-001', 'TS2322'])
+  moveOn(root)
+  for (const slack of [3, 2, 3]) {
+    const preview = await service.simulate({ root }, { requires: { slack } })
+    assert.deepEqual(preview, await compiler(t).check({ root: applied(t, root, slack) }),
+      `Slack ${slack}`)
+  }
+  const now = await service.check({ root })
+  assert.deepEqual(codes(now), ['TS2322', 'BF-CAP-001', 'TS2322'])
+  assert.deepEqual(now, await compiler(t).check({ root: applied(t, root, 2) }))
+})
+
+// The same when the SDK's import leads nowhere, which checks the project without a client file to
+// replace.
+test('aPreviewWithoutTheSdkSeesWhatChangedOnDiskToo', async t => {
+  const root = project(t, { files: moved })
+  rmSync(join(root, 'node_modules', sdk.specifier))
+  const service = compiler(t)
+  const before = codes(await service.check({ root }))
+  assert.ok(before.filter(code => code === 'TS2307').length === 2, before.join(' '))
+  moveOn(root)
+  const preview = await service.simulate({ root }, { requires: { slack: 3 } })
+  assert.deepEqual(preview, await compiler(t).check({ root: applied(t, root, 3) }))
+  assert.ok(codes(preview).includes('TS2322'), codes(preview).join(' '))
+})
+
 test('previewsInARowEachGiveTheirOwnAnswer', async t => {
   const root = project(t)
   const service = compiler(t)
@@ -194,7 +242,8 @@ test('theBaselineKeepsItsAnswerAfterDerivedChecks', t => {
         sdk,
       )
       session.baseline(declarations(2))
-      const codes = (found: { code: number }[]) => found.map(each => each.code)
+      const codes = (found: { diagnostics: { code: number }[] }) =>
+        found.diagnostics.map(each => each.code)
       assert.deepEqual(codes(session.diagnostics()), [2722, 2322])
       assert.deepEqual(codes(session.derive(declarations(3))), [2322])
       assert.deepEqual(codes(session.diagnostics()), [2722, 2322])
@@ -463,6 +512,60 @@ test('theSettingsACapabilityCheckNeedsAreEnforcedOrReported', async t => {
       assert.deepEqual(raised.diagnostics, [reported, unrelated], name)
     }
     assert.deepEqual(tree(root), before, name)
+  }
+})
+
+// A file TypeScript doesn't check hides an unguarded call from it, so the check names the file
+// as BF-CAP-004 rather than come back as if the call weren't there, in a check and in a preview
+// alike. A file that's checked after all, by checkJs or // @ts-check, or whose @ts-nocheck isn't
+// in the comments it starts with, gets its BF-CAP-001 as usual.
+test('aFileTypeScriptDoesntCheckIsReportedAsUnchecked', async t => {
+  const fixture = join(import.meta.dirname, 'module-compiler', 'project', 'tsconfig.json')
+  const own = JSON.parse(readFileSync(fixture, 'utf8'))
+  const withOptions = (options: Record<string, unknown>) =>
+    JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, ...options } })
+  const call = "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
+    "export function found() {\n  return bifrost.slack.search('x')\n}\n"
+  const unchecked = (file: string, reason: 'ts-nocheck' | 'checkJs'): ModuleDiagnostic =>
+    ({ code: 'BF-CAP-004', file, line: null, column: null, reason })
+  const searchIn = (file: string, line = 4): ModuleDiagnostic => ({
+    code: 'BF-CAP-001',
+    file,
+    line,
+    column: 24,
+    operation: 'slack.search',
+    capability: 'slack',
+    minimum: 2,
+    introduced: 3,
+    manifest: 'bifrost-module.json',
+    fixes: ['guard', 'raise-minimum'],
+  })
+  const cases: [string, Record<string, string>, ModuleDiagnostic[]][] = [
+    ['@ts-nocheck in TypeScript', { 'src/quiet.ts': `// @ts-nocheck\n${call}` },
+      [unchecked('src/quiet.ts', 'ts-nocheck')]],
+    ['@ts-nocheck in a /// comment after a block comment',
+      { 'src/quiet.ts': `/* quiet */\n/// @TS-NOCHECK\n${call}` },
+      [unchecked('src/quiet.ts', 'ts-nocheck')]],
+    ['JavaScript with checkJs off',
+      { 'src/quiet.js': call, 'tsconfig.json': withOptions({ allowJs: true }) },
+      [unchecked('src/quiet.js', 'checkJs')]],
+    ['@ts-nocheck that comes after the code', { 'src/loud.ts': `${call}// @ts-nocheck\n` },
+      [searchIn('src/loud.ts')]],
+    ['JavaScript with checkJs on',
+      { 'src/loud.js': call, 'tsconfig.json': withOptions({ allowJs: true, checkJs: true }) },
+      [searchIn('src/loud.js')]],
+    ['JavaScript with @ts-check',
+      { 'src/loud.js': `// @ts-check\n${call}`, 'tsconfig.json': withOptions({ allowJs: true }) },
+      [searchIn('src/loud.js', 5)]],
+  ]
+  for (const [name, files, wanted] of cases) {
+    const root = project(t, { files })
+    const service = compiler(t)
+    const checked = await service.check({ root })
+    const previewed = await service.simulate({ root }, { requires: { slack: 2 } })
+    // Each new file's name sorts ahead of src/module.tsx's, as TypeScript orders them.
+    assert.deepEqual(checked.diagnostics, [...wanted, search(2), unrelated], name)
+    assert.deepEqual(previewed, checked, name)
   }
 })
 

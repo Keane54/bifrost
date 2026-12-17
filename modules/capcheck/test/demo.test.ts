@@ -116,6 +116,28 @@ test('settingsThatStopTheCheckAreAnErrorNotACleanResult', t => {
   )
 })
 
+test('aFileTypeScriptDoesntCheckIsNamedNotPassedOver', t => {
+  const root = project(t, { files: { 'src/quiet.ts': '// @ts-nocheck\nexport const quiet = 1\n' } })
+  const json = run('--json', root)
+  assert.equal(json.status, 1)
+  assert.deepEqual(JSON.parse(json.stdout)[0], {
+    schemaVersion: 1,
+    code: 'BF-CAP-004',
+    file: 'src/quiet.ts',
+    line: null,
+    column: null,
+    reason: 'ts-nocheck',
+  })
+  assert.equal(
+    run(root).stdout.split('\n\n')[0],
+    [
+      'src/quiet.ts  BF-CAP-004',
+      "TypeScript doesn't check this file, so its capability calls aren't checked either.",
+      '  Remove // @ts-nocheck from it to check them.',
+    ].join('\n'),
+  )
+})
+
 test('whatCantBeCheckedExitsTwoWithAnEmptyStdout', t => {
   for (const args of [[], ['--json'], ['a', 'b'], ['--preview', 'slack', 'x'], ['--nope', 'x']]) {
     const done = run(...args)
