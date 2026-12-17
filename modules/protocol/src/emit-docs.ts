@@ -1,19 +1,21 @@
-// Writes the three tables docs/behaviour/modules.md shows from the specs, each between its
-// markers: the Calls table, the codes Heimdall can refuse a call with and the caps calls have.
-// Everything outside the markers is the doc's own and comes back exactly as it was, so its text
-// can change by hand while the tables only change with the specs. What only the docs need comes
-// from the specs' table and caps keys, which the wire lock doesn't read, so rewording one of those
-// never needs a new revision, and when something came is the lock's, which the generator keeps.
+// Writes the four tables docs/behaviour/modules.md shows from the specs and the release table,
+// each between its markers: the Calls table, the codes Heimdall can refuse a call with, the caps
+// calls have and the releases with the module host. Everything outside the markers is the doc's
+// own and comes back exactly as it was, so its text can change by hand while the tables only
+// change with the specs and releases.json. What only the docs need comes from the specs' table
+// and caps keys, which the wire lock doesn't read, so rewording one of those never needs a new
+// revision, and when something came is the lock's, which the generator keeps.
 import type { Introduced, Lock } from './lock.ts'
 import { capabilityModel, isOptional } from './model.ts'
 import type { CallModel, CapabilityModel } from './model.ts'
+import type { Releases } from './releases.ts'
 import type { CapRow, DocText, Limit, Refusal, Spec, Specs } from './spec.ts'
 
 export const docsPath = 'docs/behaviour/modules.md'
 
-export type TableName = 'calls' | 'refusals' | 'call-caps'
+export type TableName = 'calls' | 'refusals' | 'call-caps' | 'releases'
 
-const names: readonly TableName[] = ['calls', 'refusals', 'call-caps']
+const names: readonly TableName[] = ['calls', 'refusals', 'call-caps', 'releases']
 
 // Each table's lines, from its header down, by the name its markers carry.
 export type DocsTables = Record<TableName, string[]>
@@ -22,8 +24,9 @@ export type DocsTables = Record<TableName, string[]>
 export const openMarker = (name: TableName) => `<!-- generated:${name} -->`
 export const closeMarker = (name: TableName) => `<!-- /generated:${name} -->`
 
-// lock is the one the generator writes for the specs, whose history says when each thing came.
-export function docsTables(specs: Specs, lock: Lock): DocsTables {
+// lock is the one the generator writes for the specs, whose history says when each thing came,
+// and releases the release table.
+export function docsTables(specs: Specs, lock: Lock, releases: Releases): DocsTables {
   const models = specs.specs.map(spec => capabilityModel(spec, specs.core))
   const history = (spec: Spec) => lock.capabilities[spec.capability].introduced
   return {
@@ -41,7 +44,25 @@ export function docsTables(specs: Specs, lock: Lock): DocsTables {
       ...models.flatMap(model => capRows(model.spec.caps ?? [], model.limits, model.spec,
         history(model.spec))),
     ],
+    releases: releaseRows(releases, lock),
   }
+}
+
+// The release table: a column for the core and for each capability the lock has, in its order,
+// then a row for each framework's baseline and one for each release, oldest first, with a dash
+// where a row doesn't have that capability.
+function releaseRows(releases: Releases, lock: Lock): string[] {
+  const capabilities = Object.keys(lock.capabilities)
+  const cell = (revisions: Record<string, number>, name: string) =>
+    (Object.hasOwn(revisions, name) ? String(revisions[name]) : '-')
+  return [
+    row('Bifrost', 'core', ...capabilities),
+    row(...['---', '---', ...capabilities.map(() => '---')]),
+    ...Object.entries(releases.baselines).map(([framework, revisions]) => row(
+      `Framework ${framework} baseline`, '-', ...capabilities.map(name => cell(revisions, name)))),
+    ...releases.releases.map(release => row(release.bifrost, String(release.core),
+      ...capabilities.map(name => cell(release.capabilities, name)))),
+  ]
 }
 
 // The doc with each table put between its markers, with a blank line either side so every
@@ -56,8 +77,9 @@ export function filledDocs(
   text: string,
   specs: Specs,
   lock: Lock,
+  releases: Releases,
 ): { text: string } | { problem: string; line?: number } {
-  const tables = docsTables(specs, lock)
+  const tables = docsTables(specs, lock, releases)
   const onDisk = text.split('\n')
   const markerLines = new Set(names.flatMap(name => [openMarker(name), closeMarker(name)]))
   for (const name of names) {

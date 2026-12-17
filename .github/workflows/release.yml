@@ -117,6 +117,14 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
+      # Each release that bundles the module host needs its row in modules/protocol/releases.json
+      # before the next release starts, and the first such release has to ship exactly the
+      # framework 1 baseline (modules/protocol/README.md, "The release table"). The check reads
+      # every tag, so it needs the full history the checkout fetched, and only Node, as the
+      # generator installs nothing. On a failure it gives the one command that adds the row.
+      - name: Check the module release table
+        run: node modules/protocol/generate.ts --check-release
+
       # The release tooling has no install scripts that this job needs.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts

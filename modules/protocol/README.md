@@ -18,8 +18,9 @@ there covers how Heimdall's side fits around the generated code.
 | `core.json` | What the router owns: the capabilities in order, which orders the calls and the permissions an approval lists, the order of the refusal codes, the core's own codes and messages, the host's four codes, and the cap on every call |
 | `capabilities/<name>.json` | One capability's spec. `core.json` has to list it, and a spec it doesn't list is refused |
 | `wire.lock.json` | The core's and each capability's revision, a fingerprint of everything a module could notice about it, the surface and policy a change is compared on and the revision that brought each item |
+| `releases.json` | The release table: the framework 1 baseline and a row for each Bifrost release that bundles the module host, with the revisions it ships (see "The release table") |
 | `generate.ts` and `src/` | The generator: the checker, the emitters, the lock and the plan that works out each revision |
-| `test/` | The checker's, the emitters' and the lock's tests, over the fixture specs in `test/fixtures` and the copies of what they generate in `test/golden` |
+| `test/` | The checker's, the emitters', the lock's and the release table's tests, over the fixture specs in `test/fixtures` and the copies of what they generate in `test/golden` |
 
 ## The two commands
 
@@ -64,6 +65,9 @@ its own, anything refused, anything that needs review and a base without a lock,
 the PR's evidence rather than only in a log. `check.sh` prints the "Needs review" lines after the
 capabilities step too, which otherwise only lands in the step's log, and on GitHub as warnings.
 
+Two more commands look after the release table, `--record-release <tag>` and `--check-release`,
+which "The release table" covers.
+
 The package's own tests run with the rest of the workspace in `pnpm --dir modules test`.
 
 ## What it writes
@@ -71,15 +75,16 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | File | What's in it |
 | --- | --- |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and a reader for each sample answer with a `shape`, which sample-data.json keeps under `calls`. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
-| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; `CapabilityServices`, which holds a service for every capability; and `HostInventory.current`, what this build implements, with each capability at the lock's revision and each call's arg keys, the value the catalogue holds as its inventory |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; `CapabilityServices`, which holds a service for every capability; and `HostInventory.current`, what this build implements, with each capability at the lock's revision and each call's arg keys, the value the catalogue holds as its inventory, and the release table's rows |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from |
-| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's revision and permissions, and the host inventory (see "The SDK's catalogue") |
+| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's revision and permissions, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
 | `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, the keys sample-data.json takes, and `hostInventory`, which is the catalogue's |
 | `modules/protocol/wire.lock.json` | The core's and each spec's revision, fingerprint, surface, policy and the revision that brought each item |
-| `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows. The rest of the doc is its own and comes back exactly as it was |
+| `modules/protocol/releases.json` | The release table as the generator lays it out, with a row only `--record-release` adds |
+| `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows, and the releases table, made from releases.json. The rest of the doc is its own and comes back exactly as it was |
 
 Each generated file starts with a line naming the spec and the command that made it, apart from
 modules.md, where only the tables between the markers are the generator's. Never edit a generated
@@ -370,6 +375,60 @@ and refusals. Don't clamp a value quietly to fit a new limit, don't reuse the na
 that's gone, and don't raise the framework number for one call, as that would turn away every
 installed module, not just the ones that use it.
 
+## The release table
+
+`releases.json` records what each Bifrost release with the module host ships, so a refusal, the
+CLI and the docs can name a real release rather than guess one. It holds the framework 1 baseline,
+the revisions every supported host has, and a row for each release, oldest first:
+
+```json
+{
+  "baselines": { "1": { "storage": 1, "notify": 1, "jobs": 2, "...": 1 } },
+  "releases": [
+    { "bifrost": "1.8.0", "core": 1, "capabilities": { "storage": 1, "notify": 1, "...": 1 } }
+  ]
+}
+```
+
+Nobody types a row. Once a release is out, a small PR runs
+
+```sh
+node modules/protocol/generate.ts --record-release v1.8.0
+```
+
+which reads that tag's `wire.lock.json` with git, appends its core's and capabilities' revisions
+and writes everything made from them, so fetch the tags first. A tag whose tree has no
+`wire.lock.json` came before the lock, when no Release build bundled the host, so v1.7.0 and every
+tag before it needs no row and the command refuses one.
+
+The baseline is set by hand and reviewed, like the lock's seed, as it's what the first release with
+the module host really ships (user decision, 2026-12-17). Until that release has a row it can move,
+and today it's the lock's revisions. Once there's a row it has to match that row and never changes
+again, so the npm SDK that ships with that release already carries the right baseline.
+
+Both commands check the table with the specs, and refuse it, writing nothing, when
+
+- a row the base has is gone or changed, using the same base as the lock, so a branch can't rewrite
+  what main recorded;
+- the rows aren't in release order, comparing versions by number, so 1.10.0 comes after 1.9.0;
+- a row or the baseline has a capability above the lock's revision, or one the lock doesn't have,
+  or a core above the lock's;
+- the baseline doesn't match the first row, or it changed after the base had a row;
+- a row's tag is here and its lock says something else, or has no lock at all. CI's shallow clone
+  has no tags, so this one only runs where they're fetched.
+
+The Release workflow's check job runs `node modules/protocol/generate.ts --check-release` with the
+full history. It holds every row to its tag and fails while the newest release tag with a
+`wire.lock.json` has no row, giving the command that adds it. While there's no row at all, the
+release about to start is the first with the module host, so it also checks the baseline is what
+that release ships. A shallow clone fails it, as it can't see every tag.
+
+A row's revisions are never above the lock it was checked with, and that lock is the build's own,
+so `HostInventory.current` only knows releases that have no more than this build does. A refusal
+names a release only when a row proves one meets every requirement, so for now every refusal in the
+app gets the general text. The module CLI is the table's real reader, as it can say from the
+catalogue's rows which release a new `requires` entry needs.
+
 ## The SDK's catalogue
 
 `modules/framework/src/client/generated/catalogue.ts` lists each call `bifrost` hands a module by
@@ -380,8 +439,9 @@ the `{ }` group, and the permission it needs. Then it lists each capability's re
 permissions, each with the revision that brought it, so one with no calls, such as links, still
 says what it lets a module ask for. Last comes the inventory, what a build made from these specs
 hands every module on its code line: each capability's revision with each call's wire name and the
-arg keys Bifrost takes for it, sorted. The revisions come from the lock, so the catalogue is the
-history a module author's tools read: the SDK, the host's inventory and the CLI's diagnostics.
+arg keys Bifrost takes for it, sorted, and then the release table's baseline and rows. The
+revisions come from the lock, so the catalogue is the history a module author's tools read: the
+SDK, the host's inventory and the CLI's diagnostics.
 `catalogue.json` beside it holds the same for tools that don't read TypeScript, and the
 framework's `catalogue.test.ts` checks every path against the `bifrost` that `client/calls.ts`
 puts together by hand, so `bifrost.sessions` sends `sessions.list` and `bifrost.job` sends

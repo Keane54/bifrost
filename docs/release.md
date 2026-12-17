@@ -78,12 +78,14 @@ the job that holds the signing secrets builds nothing and runs no npm code, and 
 publishes to npm runs nothing but GitHub's own actions and npm itself.
 
 1. **Check** runs on a cheap Linux runner. It checks the summary, checks that CI passed for the
-   commit at the top of `main`, and asks semantic-release for the next version in a dry run. The
-   dry run also writes the full release notes, the summary followed by the notes of the commits, to
-   `.release-notes.md` (`scripts/release/save-notes.sh`). When no commit since the last release
-   needs a new version, the run stops there and no macOS runner starts. The dry run stays in this
-   job because semantic-release checks that it could push a tag even in a dry run, and the build
-   job's token can only read.
+   commit at the top of `main`, checks the module release table has a row for the newest tag that
+   bundles the module host (`node modules/protocol/generate.ts --check-release`, which prints the
+   command that adds a missing row), and asks semantic-release for the next version in a dry run.
+   The dry run also writes the full release notes, the summary followed by the notes of the
+   commits, to `.release-notes.md` (`scripts/release/save-notes.sh`). When no commit since the
+   last release needs a new version, the run stops there and no macOS runner starts. The dry run
+   stays in this job because semantic-release checks that it could push a tag even in a dry run,
+   and the build job's token can only read.
 2. **Build** runs on a `macos-26` runner with no environment, no secrets and a read-only token. It
    checks that `main` hasn't moved, builds the Release app with its module host and the version
    from the check job, checks its Sparkle settings, and uploads the unsigned app and its version as

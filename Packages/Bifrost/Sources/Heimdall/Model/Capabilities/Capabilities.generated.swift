@@ -335,7 +335,8 @@ package struct CapabilityServices: Sendable {
 
 // What this build implements for modules, which every code line hands the module: each capability
 // at the revision wire.lock.json gives it, with each call's wire name and the arg keys its parse
-// takes. catalogue.json holds the same value as its inventory.
+// takes, and each release with the module host as releases.json records it. catalogue.json holds
+// the same inventory and rows.
 extension HostInventory {
     package static let current = HostInventory(capabilities: [
         "storage": Capability(
@@ -354,5 +355,5 @@ extension HostInventory {
                 "slack.user": ["id"],
             ]),
         "links": Capability(revision: 1),
-    ])
+    ], releases: [])
 }

@@ -514,8 +514,9 @@ test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
   })
 })
 
-// CI's step summary gets a heading for each thing a person should see: what's refused, what needs
-// review, and a base with no lock. A run with none of them adds nothing.
+// CI's step summary gets a heading for each thing a person should see: what's refused, the
+// release table's refusals, what needs review, and a base with no lock. A run with none of them
+// adds nothing.
 test('theStepSummaryShowsWhatNeedsAPerson', () => {
   const review = planLock(locked, changed('notes', spec => {
     spec.permissions['notes-read'].tier = 'permissive'
@@ -540,6 +541,15 @@ test('theStepSummaryShowsWhatNeedsAPerson', () => {
   assert.ok(!summary.includes('needs review'), summary)
   const quiet = planLock(locked, fresh())
   assert.equal(stepSummary(quiet.entries, quiet.breaches, false), '')
+  assert.equal(stepSummary(quiet.entries, quiet.breaches, false,
+    ['releases.json: the row for 1.8.0 is gone']), [
+    '## Release table: refused',
+    '',
+    'Nothing was written.',
+    '',
+    '- releases.json: the row for 1.8.0 is gone',
+    '',
+  ].join('\n'))
 })
 
 // Saved grants can already hold as many targets as a permission allowed, so a lower limit would

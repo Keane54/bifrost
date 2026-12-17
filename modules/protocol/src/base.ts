@@ -43,28 +43,52 @@ export function readBase(repo: string, ref: string, lockFile: string): Base {
   if (commit === undefined) {
     throw new BaseError(`--base: "${ref}" isn't a commit git can find here, so fetch it first`)
   }
+  return { ref, commit, lock: fileAt(repo, commit, lockFile, '--base') }
+}
+
+// The text of the file at path, from the repo's root, in the commit, or undefined when the commit
+// has no such file. Any other trouble git has reading it is a BaseError starting with flag, the
+// option that asked for it, as a file that can't be read mustn't pass for one that isn't there.
+export function fileAt(repo: string, commit: string, path: string,
+  flag: string): string | undefined {
   // ls-tree lists nothing and succeeds when the commit has no such file, and fails when git
   // can't read the commit's tree at all.
   let listed: string
   try {
-    listed = git(repo, ['ls-tree', '-z', '--full-tree', commit, '--', lockFile])
+    listed = git(repo, ['ls-tree', '-z', '--full-tree', commit, '--', path])
   } catch (error) {
     const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
-    throw new BaseError(`--base: git couldn't read ${lockFile} at ${commit.slice(0, 12)}` +
+    throw new BaseError(`${flag}: git couldn't read ${path} at ${commit.slice(0, 12)}` +
       (said === '' ? '' : `: ${said}`))
   }
-  if (listed === '') return { ref, commit, lock: undefined }
+  if (listed === '') return undefined
   const [mode, type, object] = listed.split('\t')[0].split(' ')
   if (type !== 'blob' || mode === '120000') {
-    throw new BaseError(`--base: ${lockFile} at ${commit.slice(0, 12)} isn't a file`)
+    throw new BaseError(`${flag}: ${path} at ${commit.slice(0, 12)} isn't a file`)
   }
   try {
-    return { ref, commit, lock: git(repo, ['cat-file', 'blob', object]) }
+    return git(repo, ['cat-file', 'blob', object])
   } catch (error) {
     const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
-    throw new BaseError(`--base: ${lockFile} is at ${commit.slice(0, 12)}, but git couldn't read ` +
+    throw new BaseError(`${flag}: ${path} is at ${commit.slice(0, 12)}, but git couldn't read ` +
       `it${said === '' ? '' : `: ${said}`}`)
   }
+}
+
+// The commit a release tag such as v1.8.0 names here, or undefined when there's no such tag, as a
+// shallow clone or one that didn't fetch the tags has none.
+export function tagCommit(repo: string, tag: string): string | undefined {
+  return commitOf(repo, `refs/tags/${tag}`)
+}
+
+// Every tag here, by name.
+export function tags(repo: string): string[] {
+  return git(repo, ['tag', '--list']).split('\n').filter(tag => tag !== '')
+}
+
+// Whether the clone is shallow, so it may be missing commits and the tags on them.
+export function isShallow(repo: string): boolean {
+  return git(repo, ['rev-parse', '--is-shallow-repository']).trim() === 'true'
 }
 
 // The first file in a commit's tree that shows the protocol was already there: a wire.lock.json

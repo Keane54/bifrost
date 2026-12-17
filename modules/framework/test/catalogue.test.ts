@@ -4,7 +4,8 @@
 // exactly the args it lists, by position or in the call's { } group as it says. Then it holds the
 // catalogue, its JSON copy and the harness to modules/protocol/wire.lock.json and to each other,
 // so a revision, a call, an arg or when one came can't differ between what the SDK, the tools and
-// the harness read. Node runs this file as it is: node --test 'test/*.test.ts'
+// the harness read, and the catalogue's release table to releases.json. Node runs this file as it
+// is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,6 +17,7 @@ import type {
   CatalogueCall,
   CatalogueCapability,
   CatalogueInventory,
+  CatalogueRelease,
 } from '../src/client/generated/catalogue.ts'
 import { callPermissions, hostInventory, parseCall } from '../src/testing/generated/index.ts'
 
@@ -180,6 +182,22 @@ test('eachCallAndArgCameWhenTheLockSays', () => {
   }
   const lockedCalls = locked.flatMap(([, entry]) => Object.keys(entry.introduced.calls))
   assert.equal(checked, lockedCalls.length)
+})
+
+// The catalogue has the release table as modules/protocol/releases.json records it, the framework
+// 1 baseline and each release with the module host, oldest first, and neither holds a capability
+// above the revision this build's catalogue gives it, as the lock is never behind a release.
+test('theCatalogueHasTheReleaseTable', () => {
+  const table = JSON.parse(readFileSync(join(repo, 'modules', 'protocol', 'releases.json'), 'utf8'))
+  assert.deepEqual(catalogue.baselines, table.baselines)
+  assert.deepEqual(catalogue.releases, table.releases)
+  const releases: readonly CatalogueRelease[] = catalogue.releases
+  const shipped = [catalogue.baselines['1'], ...releases.map(release => release.capabilities)]
+  for (const revisions of shipped) {
+    for (const [name, revision] of Object.entries(revisions)) {
+      assert.ok(revision <= (capabilities[name]?.revision ?? 0), name)
+    }
+  }
 })
 
 // Every call the inventory lists is one the harness reads rather than calling unknown-call, with

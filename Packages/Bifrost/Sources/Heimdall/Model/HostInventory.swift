@@ -39,8 +39,9 @@ package struct HostInventory: Sendable, Equatable {
 
     package let capabilities: [String: Capability]
     // Every release that bundles the module host, oldest first, from real release metadata, which
-    // is how a refusal knows a release to name. No release table exists yet, so the generated
-    // HostInventory.current knows none until modules/protocol/releases.json records one.
+    // is how a refusal knows a release to name. The generated HostInventory.current has the rows
+    // modules/protocol/releases.json records, which only reach as far as the release before this
+    // build, so none of them has more than this build does.
     package let releases: [ReleaseRow]
 
     package init(capabilities: [String: Capability], releases: [ReleaseRow] = []) {

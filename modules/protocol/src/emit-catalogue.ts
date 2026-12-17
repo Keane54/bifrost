@@ -3,26 +3,27 @@
 // bifrost.slack.history, with its wire name, its capability, the revision that brought it, each of
 // its args with the revision that brought that, and the permission it needs, then each
 // capability's revision and permissions with the revision that brought each, so one with no
-// calls, such as links, still lists what it lets a module ask for, and last the host inventory a
-// build made from these specs hands every module. The revisions come from the lock the generator
-// writes beside it, so the SDK, the host's inventory and the CLI's diagnostics all read one
-// history. The release table's framework baseline and release rows join it once
-// modules/protocol/releases.json records them, and not before, so nothing here stands in for a
-// release that hasn't been recorded.
+// calls, such as links, still lists what it lets a module ask for, then the host inventory a
+// build made from these specs hands every module, and last the release table: the framework
+// baseline every supported host has and each release with the module host, oldest first, as
+// releases.json records them. The revisions come from the lock the generator writes beside it, so
+// the SDK, the host's inventory and the CLI's diagnostics all read one history.
 import { header, tsString } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
 import { generatedBy } from './lock.ts'
 import type { Lock } from './lock.ts'
 import { clientOrder, inventory, inventorySchema, isOptional, models, sdkPath } from './model.ts'
+import type { Releases } from './releases.ts'
 import type { Json, Specs } from './spec.ts'
 
 // The form of the catalogue, which goes up when a reader of an older one would misread it.
 export const catalogueVersion = 1
 
 // The catalogue as JSON, in core.json's order of the capabilities and each spec's order of its
-// calls, with each call's args in the order its client takes them, and the inventory as the code
-// line carries it, with each call's arg keys sorted.
-export function catalogue(specs: Specs, lock: Lock): { [key: string]: Json } {
+// calls, with each call's args in the order its client takes them, the inventory as the code
+// line carries it, with each call's arg keys sorted, and the release table as releases.json has
+// it.
+export function catalogue(specs: Specs, lock: Lock, releases: Releases): { [key: string]: Json } {
   const capabilities: { [name: string]: Json } = {}
   const calls: { [path: string]: Json } = {}
   for (const model of models(specs)) {
@@ -54,12 +55,15 @@ export function catalogue(specs: Specs, lock: Lock): { [key: string]: Json } {
   return {
     generatedBy, catalogueVersion, capabilities, calls,
     inventory: { schema, capabilities: inventoried },
+    baselines: releases.baselines,
+    releases: releases.releases.map(({ bifrost, core, capabilities: shipped }) =>
+      ({ bifrost, core, capabilities: shipped })),
   }
 }
 
 // client/generated/catalogue.json, for tools that don't read TypeScript.
-export const catalogueText = (specs: Specs, lock: Lock): string =>
-  `${JSON.stringify(catalogue(specs, lock), null, 2)}\n`
+export const catalogueText = (specs: Specs, lock: Lock, releases: Releases): string =>
+  `${JSON.stringify(catalogue(specs, lock, releases), null, 2)}\n`
 
 // A TypeScript literal of a JSON value at indent, after lead and before tail, on one line when it
 // fits and with each item on a line of its own when it doesn't, as Prettier lays one out.
@@ -87,17 +91,18 @@ function inline(value: Json): string {
 }
 
 // client/generated/catalogue.ts: the same catalogue, typed, for the framework's own tools.
-export function tsCatalogue(specs: Specs, lock: Lock): string {
-  const { capabilities, calls, inventory: inventoried } = catalogue(specs, lock)
+export function tsCatalogue(specs: Specs, lock: Lock, releases: Releases): string {
+  const { capabilities, calls, inventory: inventoried, baselines, releases: rows } =
+    catalogue(specs, lock, releases)
   const lines = [
     ...header('every spec it lists and wire.lock.json'),
     '',
     '// The SDK\'s catalogue for tooling: each call bifrost hands a module, by its path, with its',
     '// wire name, its capability, the revision of that capability that brought it, each of its',
     '// args with the revision that brought that, and the permission it needs, then each',
-    '// capability\'s revision and permissions, one with no calls included, and the host',
-    '// inventory a build made from these specs hands every module. catalogue.json beside it',
-    '// holds the same for tools that don\'t read TypeScript.',
+    '// capability\'s revision and permissions, one with no calls included, the host inventory',
+    '// a build made from these specs hands every module, and the release table. catalogue.json',
+    '// beside it holds the same for tools that don\'t read TypeScript.',
     'export interface CatalogueArg {',
     '  readonly name: string',
     '  readonly since: number',
@@ -133,15 +138,27 @@ export function tsCatalogue(specs: Specs, lock: Lock): string {
     '  }',
     '}',
     '',
+    '// A Bifrost release that bundles the module host, with the revision of the core and of each',
+    '// capability it ships, as its wire.lock.json has them.',
+    'export interface CatalogueRelease {',
+    '  readonly bifrost: string',
+    '  readonly core: number',
+    '  readonly capabilities: { readonly [name: string]: number }',
+    '}',
+    '',
     'export interface Catalogue {',
     `  readonly catalogueVersion: ${catalogueVersion}`,
     '  readonly capabilities: { readonly [name: string]: CatalogueCapability }',
     '  readonly calls: { readonly [path: string]: CatalogueCall }',
     '  readonly inventory: CatalogueInventory',
+    '  // The capability revisions every supported host of each framework has, by framework.',
+    '  readonly baselines: { readonly [framework: string]: { readonly [name: string]: number } }',
+    '  // Each release with the module host, oldest first.',
+    '  readonly releases: readonly CatalogueRelease[]',
     '}',
     '',
-    ...literal({ catalogueVersion, capabilities, calls, inventory: inventoried }, '',
-      'export const catalogue = ', ' as const satisfies Catalogue'),
+    ...literal({ catalogueVersion, capabilities, calls, inventory: inventoried, baselines,
+      releases: rows }, '', 'export const catalogue = ', ' as const satisfies Catalogue'),
     '',
     '// Every path the catalogue has, such as \'bifrost.slack.history\'.',
     'export type SdkPath = keyof typeof catalogue.calls',

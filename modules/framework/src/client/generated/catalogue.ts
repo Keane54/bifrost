@@ -4,9 +4,9 @@
 // The SDK's catalogue for tooling: each call bifrost hands a module, by its path, with its
 // wire name, its capability, the revision of that capability that brought it, each of its
 // args with the revision that brought that, and the permission it needs, then each
-// capability's revision and permissions, one with no calls included, and the host
-// inventory a build made from these specs hands every module. catalogue.json beside it
-// holds the same for tools that don't read TypeScript.
+// capability's revision and permissions, one with no calls included, the host inventory
+// a build made from these specs hands every module, and the release table. catalogue.json
+// beside it holds the same for tools that don't read TypeScript.
 export interface CatalogueArg {
   readonly name: string
   readonly since: number
@@ -42,11 +42,23 @@ export interface CatalogueInventory {
   }
 }
 
+// A Bifrost release that bundles the module host, with the revision of the core and of each
+// capability it ships, as its wire.lock.json has them.
+export interface CatalogueRelease {
+  readonly bifrost: string
+  readonly core: number
+  readonly capabilities: { readonly [name: string]: number }
+}
+
 export interface Catalogue {
   readonly catalogueVersion: 1
   readonly capabilities: { readonly [name: string]: CatalogueCapability }
   readonly calls: { readonly [path: string]: CatalogueCall }
   readonly inventory: CatalogueInventory
+  // The capability revisions every supported host of each framework has, by framework.
+  readonly baselines: { readonly [framework: string]: { readonly [name: string]: number } }
+  // Each release with the module host, oldest first.
+  readonly releases: readonly CatalogueRelease[]
 }
 
 export const catalogue = {
@@ -213,6 +225,10 @@ export const catalogue = {
       links: { revision: 1, calls: {} },
     },
   },
+  baselines: {
+    '1': { storage: 1, notify: 1, 'bifrost-data': 1, jobs: 2, discuss: 1, slack: 1, links: 1 },
+  },
+  releases: [],
 } as const satisfies Catalogue
 
 // Every path the catalogue has, such as 'bifrost.slack.history'.

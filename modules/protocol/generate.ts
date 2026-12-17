@@ -16,7 +16,15 @@
 // anything refused or needing review, and a base without a lock, also go in the step summary
 // under headings of their own.
 //
+// The release table, releases.json, is checked with the specs, and a table that breaks its rules
+// writes nothing either. --record-release <tag> adds that release's row from its tag's lock and
+// writes everything made from it, which is the only way a row gets in. --check-release is the
+// Release workflow's check, run with the full history: it fails while the newest release tag
+// that bundles the module host has no row, and says the one command that adds it.
+//
 // Usage: node modules/protocol/generate.ts [--check] [--base <git ref>] [--base-lock <path>]
+//        node modules/protocol/generate.ts --record-release <tag> [--base <git ref>]
+//        node modules/protocol/generate.ts --check-release
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -25,31 +33,61 @@ import { BaseError, chosenBase } from './src/base.ts'
 import { SpecError } from './src/check.ts'
 import { OutputError } from './src/outputs.ts'
 import { stepSummary, summaryLines } from './src/plan.ts'
+import { releaseCheck, ReleaseError } from './src/releases.ts'
 import { run } from './src/run.ts'
 
 const usage = 'usage: node modules/protocol/generate.ts [--check] [--base <git ref>] ' +
-  '[--base-lock <path>]'
+  '[--base-lock <path>] [--record-release <tag>] | --check-release'
 let check: boolean
 let given: string | undefined
 let baseLock: string | undefined
+let record: string | undefined
+let checkRelease: boolean
 try {
   const { values } = parseArgs({
     options: {
       check: { type: 'boolean' }, base: { type: 'string' }, 'base-lock': { type: 'string' },
+      'record-release': { type: 'string' }, 'check-release': { type: 'boolean' },
     },
   })
   check = values.check === true
   given = values.base
   baseLock = values['base-lock']
+  record = values['record-release']
+  checkRelease = values['check-release'] === true
+  if (check && record !== undefined) {
+    throw new Error('--record-release writes a row, so it can\'t go with --check')
+  }
+  if (checkRelease && Object.keys(values).length > 1) {
+    throw new Error('--check-release takes no other option')
+  }
 } catch (error) {
   console.error(`${(error as Error).message}\n${usage}`)
   process.exit(2)
 }
 
 const repo = join(import.meta.dirname, '..', '..')
+const known = (error: unknown) => error instanceof SpecError || error instanceof OutputError ||
+  error instanceof BaseError || error instanceof ReleaseError
+
+if (checkRelease) {
+  try {
+    const { lines, refused } = releaseCheck(import.meta.dirname, repo)
+    for (const line of lines) console.log(line)
+    // On GitHub each refusal is an error annotation too, so it shows on the run's page.
+    const annotate = process.env.GITHUB_ACTIONS === 'true'
+    for (const line of refused) console.error(annotate ? `::error::${line}` : line)
+    process.exit(refused.length > 0 ? 1 : 0)
+  } catch (error) {
+    if (!known(error)) throw error
+    console.error((error as Error).message)
+    process.exit(1)
+  }
+}
+
 try {
   const base = chosenBase(repo, given, process.env.CI === 'true')
-  const result = run(import.meta.dirname, repo, check, { base, baseLock })
+  const result = run(import.meta.dirname, repo, check, { base, baseLock, record })
   const short = result.base?.commit.slice(0, 12)
   const named = given === undefined ? `origin/main where this branch left it (${short})`
     : `${given} (${short})`
@@ -65,7 +103,8 @@ try {
     console.log(`Checked the specs against wire.lock.json at ${named}.`)
   }
   for (const line of summaryLines(result.plan)) console.log(line)
-  const summary = stepSummary(result.plan, result.breaches, result.base?.hadLock === false)
+  const summary = stepSummary(result.plan, result.breaches, result.base?.hadLock === false,
+    result.releaseRefusals)
   const summaryFile = process.env.GITHUB_STEP_SUMMARY
   if (summary !== '' && summaryFile !== undefined && summaryFile !== '') {
     appendFileSync(summaryFile, summary)
@@ -78,19 +117,25 @@ try {
       'beside the old one.')
     process.exit(1)
   }
+  if (result.releaseRefusals.length > 0) {
+    for (const line of result.releaseRefusals) console.error(line)
+    console.error('Nothing was written. Rows come only from --record-release <tag>, and the ' +
+      'base\'s rows never change.')
+    process.exit(1)
+  }
   if (check && result.stale.length > 0) {
     for (const path of result.stale) console.error(`stale: ${path}`)
     console.error('Run node modules/protocol/generate.ts and commit what it writes.')
     process.exit(1)
   }
+  if (result.recorded !== undefined) {
+    console.log(`Recorded ${result.recorded.bifrost} from the lock at v${result.recorded.bifrost}.`)
+  }
   for (const path of result.written) console.log(`wrote ${path}`)
   for (const path of result.removed) console.log(`removed ${path}`)
   console.log(`checked core.json and ${count}, and every generated file is up to date`)
 } catch (error) {
-  if (!(error instanceof SpecError) && !(error instanceof OutputError) &&
-    !(error instanceof BaseError)) {
-    throw error
-  }
-  console.error(error.message)
+  if (!known(error)) throw error
+  console.error((error as Error).message)
   process.exit(1)
 }

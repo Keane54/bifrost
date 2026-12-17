@@ -206,14 +206,34 @@ tag isn't its manifest's version, and only a good pair is held to the inventory.
 | A start, such as after going back to an older Bifrost | Incompatible with this version of Bifrost. in its panels and on its row, with no button | The module's record, so it runs again on a Bifrost that has what it needs. No host starts |
 
 A module that needs a capability this build doesn't have at all gets the same text as one that needs
-a later revision, as a capability's name doesn't belong in the message. Once Bifrost has a table of
-its releases and what each one ships, these name the first release that has everything the module
-needs instead, such as "Requires Bifrost 1.9.0 or later." and "1.5.0 requires Bifrost 1.9.0.
-Keeping 1.4.2.", and they never tell you to update without one. The Event log gets one line with
-the detail each time, every unmet requirement in name order as capability@revision with what this
-build has of it, such as "finder 1.5.0 incompatible. Requires github@1 (unavailable), slack@3
-(available: 2)." The stores never check `requires` when they open, so a record a later Bifrost
-saved stays through a downgrade.
+a later revision, as a capability's name doesn't belong in the message. Where the release table
+built into Bifrost proves a release has everything the module needs, these name the first one
+instead, such as "Requires Bifrost 1.9.0 or later." and "1.5.0 requires Bifrost 1.9.0. Keeping
+1.4.2.", and they never tell you to update without one. That table only holds the releases before
+this build, though, which never have more than it does, so for now every refusal gets the general
+text. The Event log gets one line with the detail each time, every unmet requirement in name order
+as capability@revision with what this build has of it, such as "finder 1.5.0 incompatible.
+Requires github@1 (unavailable), slack@3 (available: 2)." The stores never check `requires` when
+they open, so a record a later Bifrost saved stays through a downgrade.
+
+### Releases with the module host
+
+Each Bifrost release that bundles the module host gets a row in `modules/protocol/releases.json`
+once it's out, with the revision of the core and of each capability it ships, read from that
+release's `wire.lock.json` by `node modules/protocol/generate.ts --record-release <tag>`, so nobody
+types one. Releases up to v1.7.0 came before the lock, when modules only ran in Bifrost Dev builds,
+so they have no row. The framework 1 baseline is what every supported host has, which is what the
+first release with the module host really ships, so it has to match that release's row and never
+changes after it. The Release workflow won't start a release while the newest tag that bundles the
+host has no row.
+
+<!-- generated:releases -->
+
+| Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Framework 1 baseline | - | 1 | 1 | 1 | 2 | 1 | 1 | 1 |
+
+<!-- /generated:releases -->
 
 ## Installing a module
 

@@ -23,6 +23,8 @@ import { readLock } from '../src/lock.ts'
 import { camel, pascal } from '../src/model.ts'
 import { checkOutput, OutputError, outputs } from '../src/outputs.ts'
 import { planLock } from '../src/plan.ts'
+import { loadReleases } from '../src/releases.ts'
+import type { Releases } from '../src/releases.ts'
 import { run } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
 import type { Json, Spec } from '../src/spec.ts'
@@ -37,8 +39,12 @@ const noDocs: RunOptions = { noDocs: true }
 
 // The fixture's lock, which has notes at 2.
 const goodLock = readLock(readFileSync(join(good, 'wire.lock.json'), 'utf8'))
+// The fixture's release table, with releases 1.8.0 and 1.9.0, the second with notes at 2.
+const goodReleases = loadReleases(good)
+// A table with no rows and an empty baseline, for specs the fixture's table doesn't fit.
+const noReleases: Releases = { baselines: { 1: {} }, releases: [] }
 
-const files = outputs(loadSpecs(good), goodLock)
+const files = outputs(loadSpecs(good), goodLock, goodReleases)
 
 // The golden copy's name for an output: its file name, with the TypeScript ones saying which
 // half of the framework they're for.
@@ -308,7 +314,7 @@ test('noSpecsListedWritesNothing', () => {
   const specs = loadSpecs(good)
   const core = { ...specs.core, capabilities: [] }
   const lock = planLock({ ...goodLock, capabilities: {} }, { core, specs: [] }).lock
-  assert.deepEqual([...outputs({ core, specs: [] }, lock)], [])
+  assert.deepEqual([...outputs({ core, specs: [] }, lock, noReleases)], [])
 })
 
 // A spec with no calls, as links.json is, gets no call enum, as Swift won't give an enum with no
@@ -330,7 +336,7 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     samples: {}, examples: [],
   }
   const specs = { core: { ...core, capabilities: ['pins'] }, specs: [pins] }
-  const made = outputs(specs, planLock({ ...goodLock, capabilities: {} }, specs).lock)
+  const made = outputs(specs, planLock({ ...goodLock, capabilities: {} }, specs).lock, noReleases)
   const swift = made.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
     'Pins.generated.swift') ?? ''
   assert.doesNotMatch(swift, /enum /)

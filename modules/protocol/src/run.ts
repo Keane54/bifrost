@@ -7,6 +7,9 @@
 // each stale file through a temporary file beside it that's renamed into place once they're all
 // written, and removes any file in a generated folder the outputs no longer list. The docs'
 // tables are read from and written back into docs/behaviour/modules.md, whose other text stays.
+// The release table, releases.json, is read and checked with them: a table that breaks its rules
+// writes nothing either, and --record-release adds a tag's row to it before anything is made, so
+// the row lands with everything made from it.
 //
 // The base is wire.lock.json at a base commit, which the change can't rewrite, and the checkout's
 // lock is then just another output. Only the commit that brings the lock in has a base without
@@ -23,7 +26,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 
-import { BaseError, protocolIn, readBase } from './base.ts'
+import { BaseError, fileAt, protocolIn, readBase } from './base.ts'
 import { loadSpecs, SpecError } from './check.ts'
 import { docsPath } from './emit-docs.ts'
 import { lockText, readLock } from './lock.ts'
@@ -31,6 +34,10 @@ import type { Lock } from './lock.ts'
 import { checkOutput, generatedFolders, OutputError, outputs } from './outputs.ts'
 import { planLock } from './plan.ts'
 import type { EntryPlan } from './plan.ts'
+import {
+  loadReleases, readReleases, recordRelease, releasesName, releasesText, tableProblems, tagReader,
+} from './releases.ts'
+import type { ReleaseRow, Releases } from './releases.ts'
 
 export interface RunOptions {
   // The repo has no modules.md, as a test's own repo often hasn't, so the run writes no tables.
@@ -44,6 +51,9 @@ export interface RunOptions {
   // The SHA-256 the checkout's lock has to have for a base without a lock to count as the lock's
   // first commit. A test's own fixture has a seed of its own; the real one is seedSha256.
   seed?: string
+  // A release tag, such as v1.8.0, whose row the run adds to the release table from that tag's
+  // lock, as --record-release does.
+  record?: string
 }
 
 // The SHA-256 of wire.lock.json as the commit that brings it in has it, the reviewed seed its
@@ -62,6 +72,11 @@ export interface RunResult {
   // Each way the specs narrow what installed modules rely on. When there's any, nothing was
   // written.
   breaches: string[]
+  // Each way the release table breaks its rules, by releases.json. When there's any, nothing was
+  // written either.
+  releaseRefusals: string[]
+  // The row record added.
+  recorded?: ReleaseRow
   // The outputs that aren't on disk as the specs make them, and the generated files nothing
   // makes any more, by path from the repo's root.
   stale: string[]
@@ -71,9 +86,10 @@ export interface RunResult {
 }
 
 // Runs the generator for the protocol folder, whose outputs land under repo. Throws SpecError for
-// a spec that doesn't pass or a base lock that's missing or broken, BaseError for a base git
-// can't read or one without a lock that the seed can't stand in for, and OutputError for an
-// output that doesn't fit or a modules.md that isn't there.
+// a spec that doesn't pass, a base lock that's missing or broken or a release table that is,
+// BaseError for a base git can't read or one without a lock that the seed can't stand in for,
+// ReleaseError for a tag record can't take a row from, and OutputError for an output that doesn't
+// fit or a modules.md that isn't there.
 export function run(
   protocol: string,
   repo: string,
@@ -83,8 +99,11 @@ export function run(
   const specs = loadSpecs(protocol)
   const lockPath = join(protocol, 'wire.lock.json')
   const lockFile = relative(repo, lockPath)
+  const releasesPath = join(protocol, releasesName)
+  const releasesFile = relative(repo, releasesPath)
   let base: RunResult['base']
   let baseLock: Lock | undefined
+  let baseTable: Releases | undefined
   const moved = options.baseLock !== undefined && options.baseLock !== lockFile
     ? options.baseLock : undefined
   if (options.base !== undefined) {
@@ -94,6 +113,11 @@ export function run(
       ...(moved === undefined ? {} : { movedFrom: moved }) }
     if (found.lock !== undefined) {
       baseLock = readLock(found.lock, `${moved ?? lockFile} at ${short}`)
+      // The base's table sits beside its lock. A base from before the table has none, and then
+      // there's nothing on the base for a row or a baseline to differ from.
+      const at = moved === undefined ? releasesFile : join(dirname(moved), releasesName)
+      const table = fileAt(repo, found.commit, at, '--base')
+      if (table !== undefined) baseTable = readReleases(table, `${at} at ${short}`)
     } else if (moved !== undefined) {
       throw new BaseError(`--base-lock: ${moved} isn't at ${short}.`)
     } else {
@@ -125,17 +149,27 @@ export function run(
     }
     baseLock = readLock(text)
   }
+  let table = loadReleases(protocol)
+  let recorded: ReleaseRow | undefined
+  if (options.record !== undefined) {
+    ({ table, row: recorded } = recordRelease(repo, table, options.record, lockFile))
+  }
   const plan = planLock(baseLock, specs)
   const result: RunResult = {
     specs: specs.specs.length,
     base,
     plan: plan.entries,
     breaches: plan.breaches,
+    releaseRefusals: [],
+    ...(recorded === undefined ? {} : { recorded }),
     stale: [],
     written: [],
     removed: [],
   }
   if (result.breaches.length > 0) return result
+  result.releaseRefusals = tableProblems(table, plan.lock, baseTable,
+    tagReader(repo, lockFile, releasesName), lockFile)
+  if (result.releaseRefusals.length > 0) return result
 
   const docsFile = join(repo, docsPath)
   if (options.noDocs !== true && !existsSync(docsFile)) {
@@ -143,11 +177,14 @@ export function run(
       'its tables into it')
   }
   const docs = options.noDocs === true ? undefined : readFileSync(docsFile, 'utf8')
-  const files = outputs(specs, plan.lock, docs)
+  const files = outputs(specs, plan.lock, table, docs)
   const text = lockText(plan.lock)
   checkOutput(lockFile, text)
   readLock(text, lockFile)
   files.set(lockFile, text)
+  const tableText = releasesText(table)
+  checkOutput(releasesFile, tableText)
+  files.set(releasesFile, tableText)
 
   for (const [path, content] of files) {
     const full = join(repo, path)

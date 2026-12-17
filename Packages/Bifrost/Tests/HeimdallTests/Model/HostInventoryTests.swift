@@ -22,10 +22,12 @@ extension HostInventory {
 }
 
 // The case table the harness's own requirement check reads too: an inventory in the shape the
-// code line carries, the id and version of the module that requires, and requirements with the
-// unmet list each one gives and the Event log line its refusal writes, or none when it's met.
+// code line carries, release rows in releases.json's shape, the id and version of the module that
+// requires, and requirements with the unmet list each one gives, the Event log line its refusal
+// writes and the release it names, or none of those when it's met.
 private struct RequiresTable {
     let inventory: JSONValue
+    let releases: [HostInventory.ReleaseRow]
     let module: (id: String, version: String)
     let cases: [Case]
 
@@ -34,6 +36,7 @@ private struct RequiresTable {
         let requires: [String: Int]
         let unmet: [ExpectedUnmet]
         let logLine: String?
+        let minimumRelease: String?
     }
 
     struct ExpectedUnmet: Equatable {
@@ -47,6 +50,7 @@ private struct RequiresTable {
             .appending(path: "modules/protocol/test/fixtures/requires-cases.json")
         let table = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
         guard case .object(let top) = table, let inventory = top["inventory"],
+            let releases = top["releases"],
             case .object(let module)? = top["module"], case .string(let id)? = module["id"],
             case .string(let version)? = module["version"],
             case .array(let items)? = top["cases"]
@@ -54,15 +58,21 @@ private struct RequiresTable {
         let cases = try items.map { item in
             guard case .object(let fields) = item, case .string(let name)? = fields["name"],
                 case .object(let requires)? = fields["requires"],
-                case .array(let unmet)? = fields["unmet"], let line = fields["logLine"]
+                case .array(let unmet)? = fields["unmet"], let line = fields["logLine"],
+                let release = fields["minimumRelease"]
             else { throw Unreadable() }
+            var minimumRelease: String?
+            if case .string(let named) = release { minimumRelease = named }
             return Case(
                 name: name, requires: try requires.mapValues(whole),
                 unmet: try unmet.map(expected),
                 // A long line is kept as pieces that join to it, as a JSON string can't wrap.
-                logLine: line == .null ? nil : try strings(line).joined())
+                logLine: line == .null ? nil : try strings(line).joined(),
+                minimumRelease: minimumRelease)
         }
-        return RequiresTable(inventory: inventory, module: (id, version), cases: cases)
+        return RequiresTable(
+            inventory: inventory, releases: try releaseRows(releases), module: (id, version),
+            cases: cases)
     }
 
     // The table's module, requiring what the case requires.
@@ -86,7 +96,7 @@ private struct RequiresTable {
             found[name] = HostInventory.Capability(
                 revision: try whole(revision), calls: try calls.mapValues(strings))
         }
-        return HostInventory(capabilities: found)
+        return HostInventory(capabilities: found, releases: releases)
     }
 
     private static func expected(_ value: JSONValue) throws -> ExpectedUnmet {
@@ -107,6 +117,19 @@ private func strings(_ value: JSONValue) throws -> [String] {
     return try items.map { item in
         guard case .string(let text) = item else { throw RequiresTable.Unreadable() }
         return text
+    }
+}
+
+// Release rows as releases.json writes them, each Bifrost version with the revision of each
+// capability it ships. Swift only reads the capabilities, so the core's revision is left out.
+private func releaseRows(_ value: JSONValue) throws -> [HostInventory.ReleaseRow] {
+    guard case .array(let rows) = value else { throw RequiresTable.Unreadable() }
+    return try rows.map { row in
+        guard case .object(let fields) = row, case .string(let bifrost)? = fields["bifrost"],
+            case .object(let capabilities)? = fields["capabilities"]
+        else { throw RequiresTable.Unreadable() }
+        return HostInventory.ReleaseRow(
+            bifrost: bifrost, capabilities: try capabilities.mapValues(whole))
     }
 }
 
@@ -207,6 +230,50 @@ struct HostInventoryTests {
                 + #""schema":1}"#)
         let empty = try line(HostInventory(capabilities: [:]).wire)
         #expect(empty == #"{"capabilities":{},"schema":1}"#)
+    }
+
+    // With the case table's release row, a refusal names the first release that meets every
+    // requirement, and its texts say so, while a refusal no row can meet keeps the general texts
+    // and never tells anyone to update (user decision, 2026-12-17). The table has both.
+    @Test func theMinimumReleaseFollowsTheSharedCases() throws {
+        let table = try RequiresTable.read()
+        let inventory = try table.hostInventory()
+        #expect(!inventory.releases.isEmpty)
+        let refused = table.cases.filter { $0.logLine != nil }
+        #expect(refused.contains { $0.minimumRelease != nil })
+        #expect(refused.contains { $0.minimumRelease == nil })
+        let version = table.module.version
+        for each in table.cases {
+            let manifest = try table.manifest(requiring: each.requires)
+            let found = inventory.incompatibility(of: manifest)
+            #expect(found?.minimumRelease == each.minimumRelease, "\(each.name)")
+            guard let found else { continue }
+            if let release = each.minimumRelease {
+                #expect(found.text == "Requires Bifrost \(release) or later.", "\(each.name)")
+                #expect(
+                    found.updateText(keeping: "1.4.2")
+                        == "\(version) requires Bifrost \(release). Keeping 1.4.2.", "\(each.name)")
+                #expect(found.goBackText == "Previous version requires Bifrost \(release).")
+            } else {
+                #expect(found.text == "Incompatible with this version of Bifrost.", "\(each.name)")
+                #expect(
+                    found.updateText(keeping: "1.4.2")
+                        == "\(version) is incompatible. Keeping 1.4.2.", "\(each.name)")
+                #expect(found.goBackText == "Previous version incompatible with Bifrost.")
+            }
+        }
+    }
+
+    // HostInventory.current has each row modules/protocol/releases.json records, oldest first,
+    // which is the only place a refusal's release comes from, and the catalogue has the same rows
+    // and baseline for the CLI.
+    @Test func currentHasTheReleaseTablesRows() throws {
+        let table = try repoJSON("modules/protocol/releases.json")
+        let rows = try #require(table["releases"])
+        #expect(HostInventory.current.releases == (try releaseRows(rows)))
+        let catalogue = try repoJSON("modules/framework/src/client/generated/catalogue.json")
+        #expect(catalogue["releases"] == rows)
+        #expect(catalogue["baselines"] == table["baselines"])
     }
 
     // HostInventory.current is the catalogue's inventory, which the SDK's tools and the

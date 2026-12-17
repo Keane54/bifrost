@@ -318,5 +318,35 @@
         }
       }
     }
-  }
+  },
+  "baselines": {
+    "1": {
+      "storage": 1,
+      "notes": 1,
+      "slack": 1,
+      "board": 1
+    }
+  },
+  "releases": [
+    {
+      "bifrost": "1.8.0",
+      "core": 1,
+      "capabilities": {
+        "storage": 1,
+        "notes": 1,
+        "slack": 1,
+        "board": 1
+      }
+    },
+    {
+      "bifrost": "1.9.0",
+      "core": 1,
+      "capabilities": {
+        "storage": 1,
+        "notes": 2,
+        "slack": 1,
+        "board": 1
+      }
+    }
+  ]
 }

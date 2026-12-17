@@ -11,6 +11,7 @@ import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
 import { models } from './model.ts'
+import type { Releases } from './releases.ts'
 import type { Specs } from './spec.ts'
 
 // A folder the generator owns files in, and how to tell its files from hand-written ones beside
@@ -38,10 +39,12 @@ export const generatedFolders: readonly GeneratedFolder[] = [
 
 export class OutputError extends Error {}
 
-// lock is the one the generator writes for the specs, which says when each thing came. docs is
-// the text of docs/behaviour/modules.md as it is now, whose tables are filled in from the specs,
-// and a repo without the file, such as a test's own, gets no docs.
-export function outputs(specs: Specs, lock: Lock, docs?: string): Map<string, string> {
+// lock is the one the generator writes for the specs, which says when each thing came, and
+// releases the release table, whose baseline and rows go into the catalogue, the Swift and the
+// docs. docs is the text of docs/behaviour/modules.md as it is now, whose tables are filled in
+// from the specs, and a repo without the file, such as a test's own, gets no docs.
+export function outputs(specs: Specs, lock: Lock, releases: Releases,
+  docs?: string): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
   const [model, tests, client, testing] = generatedFolders.map(each => each.folder)
@@ -51,15 +54,15 @@ export function outputs(specs: Specs, lock: Lock, docs?: string): Map<string, st
     files.set(`${client}/${name}.ts`, tsClient(capability))
     files.set(`${testing}/${name}.ts`, tsTesting(capability))
   }
-  files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
+  files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock, releases))
   files.set(`${client}/index.ts`, tsClientIndex(specs))
-  files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock))
-  files.set(`${client}/catalogue.json`, catalogueText(specs, lock))
+  files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases))
+  files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases))
   files.set(`${testing}/index.ts`, tsTestingIndex(specs))
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   for (const [path, text] of files) checkOutput(path, text)
   if (docs !== undefined) {
-    const filled = filledDocs(docs, specs, lock)
+    const filled = filledDocs(docs, specs, lock, releases)
     if ('problem' in filled) {
       const at = filled.line === undefined ? '' : `:${filled.line}`
       throw new OutputError(`${docsPath}${at}: ${filled.problem}`)

@@ -150,9 +150,11 @@ export function summaryLines(entries: EntryPlan[]): string[] {
 }
 
 // What CI's step summary shows of a run, as Markdown, so it sits with the PR's evidence: a heading
-// for anything refused, one for anything that needs review and one when the base had no lock,
-// which only the commit that brings the lock in should see. A run with none of them shows nothing.
-export function stepSummary(entries: EntryPlan[], breaches: string[], bootstrap: boolean): string {
+// for anything refused, the release table's refusals under one of their own, one for anything
+// that needs review and one when the base had no lock, which only the commit that brings the lock
+// in should see. A run with none of them shows nothing.
+export function stepSummary(entries: EntryPlan[], breaches: string[], bootstrap: boolean,
+  releaseRefusals: string[] = []): string {
   const sections: string[] = []
   if (bootstrap) {
     sections.push('## Wire lock: bootstrap\n\nThe base has no `modules/protocol/wire.lock.json`, ' +
@@ -162,6 +164,10 @@ export function stepSummary(entries: EntryPlan[], breaches: string[], bootstrap:
   if (breaches.length > 0) {
     sections.push(['## Wire lock: refused', '', 'Nothing was written.', '',
       ...breaches.map(line => `- ${line}`)].join('\n'))
+  }
+  if (releaseRefusals.length > 0) {
+    sections.push(['## Release table: refused', '', 'Nothing was written.', '',
+      ...releaseRefusals.map(line => `- ${line}`)].join('\n'))
   }
   const review = entries.flatMap(entry => (entry.refused.length > 0 ? []
     : entry.review.map(line => `- ${entry.name}: ${line}`)))
