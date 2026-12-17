@@ -20,10 +20,7 @@ import type { Lock } from '../src/lock.ts'
 import { planLock } from '../src/plan.ts'
 import { run } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
-
-// A spec as a case changes it, which can be into a shape its type rules out, so it's left loose.
-// biome-ignore lint/suspicious/noExplicitAny: a case changes a spec into shapes its type rules out
-type Loose = any
+import type { Spec } from '../src/spec.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-base-'))
@@ -86,7 +83,7 @@ function addProtocol(root: string): { protocol: string; base: string } {
 }
 
 // Changes one spec file in the copy, writing it back as ASCII as a spec has to be.
-function edit(protocol: string, name: string, change: (spec: Loose) => void) {
+function edit(protocol: string, name: string, change: (spec: Spec) => void) {
   const path = join(protocol, 'capabilities', `${name}.json`)
   const spec = JSON.parse(readFileSync(path, 'utf8'))
   change(spec)
@@ -95,14 +92,14 @@ function edit(protocol: string, name: string, change: (spec: Loose) => void) {
 }
 
 // Drops slack.user with its sample and examples, which takes a call away from installed modules.
-function dropSlackUser(spec: Loose) {
+function dropSlackUser(spec: Spec) {
   delete spec.calls['slack.user']
   delete spec.samples.demo['slack.user']
   spec.examples = spec.examples.filter((example: { call: string }) => example.call !== 'slack.user')
 }
 
 // Gives notes.write another optional arg, which installed modules can do without.
-const addArg = (name: string) => (spec: Loose) => {
+const addArg = (name: string) => (spec: Spec) => {
   spec.calls['notes.write'].args[name] = { type: 'bool', default: false }
   spec.calls['notes.write'].client = spec.calls['notes.write'].client.replace(' })', `, ${name} })`)
 }
