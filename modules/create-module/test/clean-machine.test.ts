@@ -163,22 +163,27 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
 
   // The module lints clean with the Biome it pins, and that Biome holds a non-null assertion and
   // an explicit any as errors, which fail the lint, rather than the warnings they'd be by default.
+  // Each rule gets a probe file of its own, as a warning still prints its rule's name and the other
+  // rule's error would fail the lint anyway.
   await run('pnpm', ['lint'], folder, env)
-  const loose = join(folder, 'src', 'lint-check.ts')
-  writeFileSync(
-    loose,
-    [
-      'export function size(text?: string, extra?: any): number {',
-      '  return text!.length + Number(extra)',
-      '}',
-      '',
-    ].join('\n'),
-  )
-  const linted = await attempt('pnpm', ['lint'], folder, env)
-  assert.equal(linted.ok, false, 'the lint passed a non-null assertion and an explicit any')
-  assert.match(linted.output, /lint\/style\/noNonNullAssertion/)
-  assert.match(linted.output, /lint\/suspicious\/noExplicitAny/)
-  rmSync(loose)
+  const probes = [
+    {
+      rule: /lint\/style\/noNonNullAssertion/,
+      code: ['export function size(text?: string): number {', '  return text!.length', '}', ''],
+    },
+    {
+      rule: /lint\/suspicious\/noExplicitAny/,
+      code: ['export function size(extra: any): number {', '  return Number(extra)', '}', ''],
+    },
+  ]
+  for (const probe of probes) {
+    const loose = join(folder, 'src', 'lint-check.ts')
+    writeFileSync(loose, probe.code.join('\n'))
+    const linted = await attempt('pnpm', ['lint'], folder, env)
+    assert.equal(linted.ok, false, `the lint passed a probe for ${probe.rule}`)
+    assert.match(linted.output, probe.rule)
+    rmSync(loose)
+  }
 
   await run('pnpm', ['test'], folder, env)
   await run('pnpm', ['build'], folder, env)
