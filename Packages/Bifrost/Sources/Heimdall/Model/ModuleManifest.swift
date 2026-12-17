@@ -49,8 +49,10 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     private static let reasonLength = 1...200
     private static let dailyCaps = CallLimits.standard.dailyCapRange
     private static let hashLength = 64
-    // The revisions a requires entry can name.
+    // The revisions a requires entry can name, and the most entries it can have, comfortably more
+    // than every capability there is, so the Event log line that names each unmet one stays short.
     private static let requiresRevisions = 1...9999
+    private static let requiresMost = 32
     // The longest an unknown key's path gets in the refusal, in scalars.
     private static let pathLength = 60
     // The keys each level can hold.
@@ -374,14 +376,16 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         return JobSuggestion(model: model, dailyCap: dailyCap)
     }
 
-    // Left out, the module runs on every host of its framework. Given, it's an object with at least
-    // one entry, each a capability named in the id shape with a whole number from 1 to 9999. A name
+    // Left out, the module runs on every host of its framework. Given, it's an object with 1 to 32
+    // entries, each a capability named in the id shape with a whole number from 1 to 9999. A name
     // this build doesn't know isn't wrong, as a newer module can need a capability an older Bifrost
-    // has never heard of, and the host's own check refuses that once the module is read. The first
-    // bad entry in sorted order is named, so the refusal doesn't change from one read to the next.
+    // has never heard of, and the host's own check refuses that once the module is read. The count
+    // goes before any entry, and then the first bad entry in sorted order is named, so the refusal
+    // doesn't change from one read to the next.
     private static func requires(_ value: WireValue?) throws(ManifestRefusal) -> [String: Int]? {
         guard let value else { return nil }
         guard case .object(let fields) = value, !fields.isEmpty else { throw .badRequires }
+        guard fields.count <= requiresMost else { throw .tooManyRequires }
         var found: [String: Int] = [:]
         for name in fields.keys.sorted() {
             guard isValidID(name) else { throw .badRequiresName(requiresPath(name)) }
@@ -495,8 +499,8 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
     case unknownPermission(String)
     // The path of a key Bifrost doesn't know, such as panels[1].width, already made printable.
     case unknownKey(String)
-    // requires isn't an object with at least one entry.
-    case badRequires
+    // requires isn't an object with at least one entry, or has more than 32.
+    case badRequires, tooManyRequires
     // The path of a requires entry, such as requires.Slack, already made printable, whose name
     // isn't a capability name or whose revision isn't a whole number from 1 to 9999.
     case badRequiresName(String), badRequiresRevision(String)
@@ -545,8 +549,13 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
             "bifrost-module.json has a key Bifrost doesn't know: \(path)"
         case .badRequires:
             "requires must contain at least one capability with a revision between 1 and 9999."
-        case .badRequiresName(let path): "\(path) isn't a valid capability name."
-        case .badRequiresRevision(let path): "\(path) must be a revision between 1 and 9999."
+        case .tooManyRequires:
+            "requires can name at most 32 capabilities."
+        case .badRequiresName(let path):
+            "\(path) needs a capability name of 2 to 40 lower-case letters, digits and hyphens, "
+                + "starting with a letter."
+        case .badRequiresRevision(let path):
+            "\(path) needs a whole number from 1 to 9999."
         }
     }
 }

@@ -12,6 +12,36 @@
     { "name": "a name this build doesn't know", "requires": { "github": 1 }, "refusal": null },
     { "name": "a whole number written with a point", "requires": { "slack": 2.0 },
       "refusal": null },
+    { "name": "32 entries, the most it can have",
+      "requires": {
+        "cap-01": 1, "cap-02": 1, "cap-03": 1, "cap-04": 1, "cap-05": 1, "cap-06": 1,
+        "cap-07": 1, "cap-08": 1, "cap-09": 1, "cap-10": 1, "cap-11": 1, "cap-12": 1,
+        "cap-13": 1, "cap-14": 1, "cap-15": 1, "cap-16": 1, "cap-17": 1, "cap-18": 1,
+        "cap-19": 1, "cap-20": 1, "cap-21": 1, "cap-22": 1, "cap-23": 1, "cap-24": 1,
+        "cap-25": 1, "cap-26": 1, "cap-27": 1, "cap-28": 1, "cap-29": 1, "cap-30": 1,
+        "cap-31": 1, "cap-32": 1
+      },
+      "refusal": null },
+    { "name": "33 entries",
+      "requires": {
+        "cap-01": 1, "cap-02": 1, "cap-03": 1, "cap-04": 1, "cap-05": 1, "cap-06": 1,
+        "cap-07": 1, "cap-08": 1, "cap-09": 1, "cap-10": 1, "cap-11": 1, "cap-12": 1,
+        "cap-13": 1, "cap-14": 1, "cap-15": 1, "cap-16": 1, "cap-17": 1, "cap-18": 1,
+        "cap-19": 1, "cap-20": 1, "cap-21": 1, "cap-22": 1, "cap-23": 1, "cap-24": 1,
+        "cap-25": 1, "cap-26": 1, "cap-27": 1, "cap-28": 1, "cap-29": 1, "cap-30": 1,
+        "cap-31": 1, "cap-32": 1, "cap-33": 1
+      },
+      "refusal": "tooManyRequires" },
+    { "name": "33 entries with a bad one among them, as the count goes first",
+      "requires": {
+        "cap-01": 1, "cap-02": 1, "cap-03": 1, "cap-04": 1, "cap-05": 1, "cap-06": 1,
+        "cap-07": 1, "cap-08": 1, "cap-09": 1, "cap-10": 1, "cap-11": 1, "cap-12": 1,
+        "cap-13": 1, "cap-14": 1, "cap-15": 1, "cap-16": 1, "cap-17": 1, "cap-18": 1,
+        "cap-19": 1, "cap-20": 1, "cap-21": 1, "cap-22": 1, "cap-23": 1, "cap-24": 1,
+        "cap-25": 1, "cap-26": 1, "cap-27": 1, "cap-28": 1, "cap-29": 1, "cap-30": 1,
+        "cap-31": 1, "cap-32": 1, "Bad": 1
+      },
+      "refusal": "tooManyRequires" },
     { "name": "no entries", "requires": {}, "refusal": "badRequires" },
     { "name": "an empty list", "requires": [], "refusal": "badRequires" },
     { "name": "a list of names", "requires": ["slack"], "refusal": "badRequires" },

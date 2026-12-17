@@ -55,8 +55,9 @@ export const manifestRules = Object.freeze({
   // The most hosts open-links can name, from links.json (LinkHost.most).
   hostCount: { min: 1, max: openLinksTarget.most },
   hashLength: 64,
-  // The revisions a requires entry can name.
+  // The revisions a requires entry can name, and the most entries it can have.
   requiresRevisions: { min: 1, max: 9999 },
+  requiresMost: 32,
   // The longest an unknown key's path gets in a refusal, and an unknown permission id.
   pathLength: 60,
   idShown: 40,
@@ -149,8 +150,11 @@ export const manifestRefusals = Object.freeze({
   unknownKey: "bifrost-module.json has a key Bifrost doesn't know: {path}",
   badRequires:
     'requires must contain at least one capability with a revision between 1 and 9999.',
-  badRequiresName: "{path} isn't a valid capability name.",
-  badRequiresRevision: '{path} must be a revision between 1 and 9999.',
+  tooManyRequires: 'requires can name at most 32 capabilities.',
+  badRequiresName:
+    '{path} needs a capability name of 2 to 40 lower-case letters, digits and hyphens, ' +
+    'starting with a letter.',
+  badRequiresRevision: '{path} needs a whole number from 1 to 9999.',
 })
 
 export type ManifestRefusal = keyof typeof manifestRefusals
@@ -479,13 +483,18 @@ function checkSuggests(fields: Fields) {
 }
 
 // Gives back requires as it was when Bifrost would take it, and throws a ManifestError with
-// Bifrost's text when it wouldn't: an object with at least one entry, each a capability named in
-// the id shape with a whole number from 1 to 9999. A name Bifrost doesn't know isn't wrong here, as
-// a newer module can need a capability an older Bifrost has never heard of: whether this SDK knows
-// it is a question for the compiler, and whether a host has it is the host's. The first bad entry
-// in code point order is named, with the author's key made printable, as Bifrost names it.
+// Bifrost's text when it wouldn't: an object with 1 to 32 entries, each a capability named in the
+// id shape with a whole number from 1 to 9999. A name Bifrost doesn't know isn't wrong here, as a
+// newer module can need a capability an older Bifrost has never heard of: whether this SDK knows
+// it is a question for the compiler, and whether a host has it is the host's. The count goes
+// first, as the Event log line names every unmet entry, so a huge requires can't make it huge.
+// The first bad entry in code point order is named, with the author's key made printable, as
+// Bifrost names it.
 export function checkRequires(value: unknown): Requires {
   if (!isObject(value) || Object.keys(value).length === 0) throw new ManifestError('badRequires')
+  if (Object.keys(value).length > manifestRules.requiresMost) {
+    throw new ManifestError('tooManyRequires')
+  }
   for (const name of Object.keys(value).sort(byCodePoint)) {
     if (!isValidID(name)) throw new ManifestError('badRequiresName', requiresPath(name))
     const revision = value[name]

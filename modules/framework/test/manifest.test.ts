@@ -73,6 +73,7 @@ test('theManifestRulesMatchHeimdall', () => {
     assert.deepEqual(manifestRules[name], range(name), name)
   }
   assert.equal(manifestRules.hashLength, findLet(manifestSwift, 'hashLength'))
+  assert.equal(manifestRules.requiresMost, findLet(manifestSwift, 'requiresMost'))
   assert.equal(manifestRules.pathLength, findLet(manifestSwift, 'pathLength'))
   const [shown] = matchesBetween(
     manifestSwift,

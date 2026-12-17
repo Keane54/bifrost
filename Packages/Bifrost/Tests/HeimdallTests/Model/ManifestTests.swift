@@ -443,11 +443,14 @@ struct ManifestTests {
                 == "requires must contain at least one capability with a revision between 1 "
                 + "and 9999.")
         #expect(
+            ManifestRefusal.tooManyRequires.text == "requires can name at most 32 capabilities.")
+        #expect(
             ManifestRefusal.badRequiresName("requires.Slack").text
-                == "requires.Slack isn't a valid capability name.")
+                == "requires.Slack needs a capability name of 2 to 40 lower-case letters, digits "
+                + "and hyphens, starting with a letter.")
         #expect(
             ManifestRefusal.badRequiresRevision("requires.slack").text
-                == "requires.slack must be a revision between 1 and 9999.")
+                == "requires.slack needs a whole number from 1 to 9999.")
     }
 
     // The cases manifest.test.ts reads too, so the two validators are held to one table: requires
@@ -480,6 +483,8 @@ struct ManifestTests {
             switch fields["refusal"] {
             case .string("badRequires")?:
                 #expect(result == .failure(.badRequires), "\(name)")
+            case .string("tooManyRequires")?:
+                #expect(result == .failure(.tooManyRequires), "\(name)")
             case .string("badRequiresName")?:
                 #expect(result == .failure(.badRequiresName(shown)), "\(name)")
             case .string("badRequiresRevision")?:
