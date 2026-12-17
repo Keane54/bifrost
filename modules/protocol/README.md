@@ -486,6 +486,10 @@ fixture's notes at 1, so `client-notes.ts.golden` shows a call above it, and the
 `test/fixtures/generated` holds copies of that file and `client-baseline.ts.golden`, which its
 client tests and types check run.
 
+On the host side, `not-available-yet` is only ever sent by a build with no call services, which no
+build with a host is, so a module sees it from a hook and not from Bifrost. The docs' row for it
+says only the first part, as that's the part an author acts on.
+
 ## What a new call costs
 
 Say a capability needs a new call. You write it into the spec with its doc, its `table` and at

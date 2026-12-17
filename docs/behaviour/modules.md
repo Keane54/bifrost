@@ -898,7 +898,7 @@ A call Heimdall turns down gets one of these codes (`CallRefusal`), which an aut
 | `job-not-json` | This module job's answer wasn't one JSON value. |
 | `discuss-open` | Bifrost is already showing a request, so wait until it's closed. |
 | `discuss-too-soon` | Wait a moment before you ask again. |
-| `not-available-yet` | A hook gives this one, without making the call, for a call this Bifrost doesn't have. Bifrost itself only sends it from a build with no call services, which no build with a host is. |
+| `not-available-yet` | If Bifrost lacks the call, the hook reports this error without sending a request. |
 | `no-sample-data` | sample-data.json has no answer for this call. |
 | `slack-not-connected` | Slack isn't connected, so ask the user to connect it in Settings > Modules. |
 | `channel-not-chosen` | The user hasn't chosen this channel for this module. |

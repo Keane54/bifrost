@@ -49,9 +49,7 @@
     "not-available-yet": {
       "approved": "2026-11-30",
       "message": "This call isn't available in this version of Bifrost.",
-      "table": ["A hook gives this one, without making the call, for a call this Bifrost doesn't",
-        "have. Bifrost itself only sends it from a build with no call services, which no build",
-        "with a host is."]
+      "table": ["If Bifrost lacks the call, the hook reports this error without sending a request."]
     },
     "no-sample-data": {
       "approved": "2026-12-07",
