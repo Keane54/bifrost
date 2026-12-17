@@ -17,13 +17,14 @@
 // answer field, type, format, enum value, permission or refusal code that goes, an arg that's
 // needed now, an arg or a field of a type only args take that takes less than it did, a changed
 // pattern or default, an answer or a field of any other type of another shape, down to the value
-// of a limit it names, a new value in an enum an answer can give, a permission's target that
-// allows fewer than it did, which saved grants could already hold, or a rate that lets a call be
-// made less often, by a bucket that allows fewer calls or a call moved to such a bucket. In the
-// core, a code of its own or the host's that goes, and a limit or a bucket that goes or allows
-// less, are refused the same way. A change to a policy that was already there, such as a tier,
-// the secret filter, a fit or a cap no arg or bucket names, takes the next revision and is listed
-// for a person to review.
+// of a limit it names, a new value in an enum an answer can give, any change to a permission's
+// target but a higher limit, a limit only the policy held that goes or allows less, read the way
+// it means it, or whose kind, unit or time changes, unless it's reviewOnly, or a rate that lets a
+// call be made less often, by a bucket that allows fewer calls or a call moved to such a bucket.
+// In the core, a code of its own or the host's that goes, and a limit or a bucket that goes or
+// allows less, are refused the same way. A change to a policy that was already there, such as a
+// tier, the secret filter, a fit, a reviewOnly limit or the unit of a limit a form names, takes the
+// next revision and is listed for a person to review.
 //
 // Nobody types a revision or a since: plan.ts works the next lock out from the lock at a base
 // commit and the specs, and this file holds what that lock is and how a change is compared.
@@ -938,14 +939,13 @@ function fewerCalls(was: Rate, is: Rate): Cut[] {
   return cuts
 }
 
-// The spec's own limits that only its policy holds: none an arg, answer, type or format names,
-// which are the surface's to compare, and none a bucket takes from, which are rateNarrowing's.
-function policyOnlyLimits(oldSurface: Surface, old: Policy, nowSurface: Surface,
-  now: Policy): string[] {
-  const rates = [...Object.values(old.buckets), ...Object.values(now.buckets)]
-    .flatMap(bucket => Object.values(bucket))
-  const named = new Set([...Object.keys(oldSurface.limits), ...Object.keys(nowSurface.limits),
-    ...rates])
+// The spec's own limits that only the base's policy held: none an arg, answer, type or format of
+// the base named, which are the surface's to compare, and none a bucket of the base took from,
+// which are rateNarrowing's. It goes by the base alone, so a change that cuts a limit and, in the
+// same go, has a new arg or bucket name it is still held to what the limit promised.
+function policyOnlyLimits(oldSurface: Surface, old: Policy): string[] {
+  const rates = Object.values(old.buckets).flatMap(bucket => Object.values(bucket))
+  const named = new Set([...Object.keys(oldSurface.limits), ...rates])
   return Object.keys(old.limits).filter(name => !named.has(name))
 }
 
@@ -959,7 +959,7 @@ function policyOnlyLimits(oldSurface: Surface, old: Policy, nowSurface: Surface,
 export function limitNarrowing(oldSurface: Surface, old: Policy, nowSurface: Surface,
   now: Policy): string[] {
   const lines: string[] = []
-  for (const name of policyOnlyLimits(oldSurface, old, nowSurface, now)) {
+  for (const name of policyOnlyLimits(oldSurface, old)) {
     const was = old.limits[name]
     const is = now.limits[name]
     if (was.reviewOnly === true) continue
@@ -1033,10 +1033,10 @@ export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surf
   for (const [name, was] of Object.entries(oldSurface.limits)) {
     const is = nowSurface.limits[name]
     if (is !== undefined && unitOf(is) !== unitOf(was)) {
-      lines.push(`the limit ${name}'s unit went from ${unitOf(was)} to ${unitOf(is)}`)
+      lines.push(`the limit ${possessive(name)} unit went from ${unitOf(was)} to ${unitOf(is)}`)
     }
   }
-  for (const name of policyOnlyLimits(oldSurface, old, nowSurface, now)) {
+  for (const name of policyOnlyLimits(oldSurface, old)) {
     const was = old.limits[name]
     const is = now.limits[name]
     if (was.reviewOnly !== true) continue

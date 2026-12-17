@@ -694,6 +694,20 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
   cut('storage', spec => {
     spec.limits.storageBytes.value = 524288
   }, 'the limit storageBytes went down from 1048576 bytes to 524288 bytes')
+  // A new arg that names the limit in the same change doesn't take it out of the comparison, or
+  // a cut could hide behind it.
+  cut('storage', spec => {
+    spec.limits.storageBytes.value = 1000
+    spec.calls['storage.set'].args.note = { text: 'storageBytes', optional: true }
+  }, 'the limit storageBytes went down from 1048576 bytes to 1000 bytes')
+  cut('jobs', spec => {
+    spec.limits.dailyCapRange.range = [1, 400]
+    spec.calls['llm.job'].args.cap = { int: 'dailyCapRange', optional: true }
+  }, `the limit dailyCapRange narrowed from 1-500 to 1-400; ${outside}`)
+  cut('storage', spec => {
+    delete spec.limits.storageBytes.unit
+    spec.calls['storage.set'].args.note = { text: 'storageBytes', optional: true }
+  }, 'the limit storageBytes changed from a value in bytes to a value')
   cut('jobs', spec => {
     spec.limits.jobWait.seconds = 300
   }, 'the limit jobWait went down from 600 s to 300 s')

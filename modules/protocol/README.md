@@ -261,13 +261,13 @@ A change to a policy that was already there takes the next revision like any oth
 change what a user allowed or what a call does without changing what a module sends or reads, so
 both commands list it under "Needs review" for a person to look at: a permission's tier, a call's
 secret filter or fit, or a `reviewOnly` limit no arg, answer, type or bucket names, such as the
-default daily cap on jobs or when storage writes to disk. A new unit on a limit an arg, answer or
-type names is listed there too: each form measures in its own way, whatever the unit says, so no
-module can tell, but the unit is what the docs say the limit counts. Such a limit can't change its
-kind on its own, as the checker holds each form to a value or a range limit, so it only changes
-with the forms that name it, which are compared like any other. A rate or limit that only allows
-more, such as a bigger burst, a call moved to a more generous bucket of its own or a wider range,
-needs no review.
+default daily cap on jobs or when storage writes to disk. A change of unit on a limit an arg,
+answer or type names is listed there too: each form measures in its own way, whatever the unit
+says, so no module can tell, but the unit is what the docs say the limit counts. Such a limit
+can't change its kind on its own, as the checker holds each form to a value or a range limit, so
+it only changes with the forms that name it, which are compared like any other. A rate or limit
+that only allows more, such as a bigger burst, a call moved to a more generous bucket of its own
+or a wider range, needs no review.
 
 The base is the lock at a base commit, the one `--base` names or `origin/main` where your branch
 left it, rather than the checkout's own, which a change could rewrite to match itself. The
