@@ -585,6 +585,34 @@ test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
     moodBase.capabilities.notes.revision + 1)
 })
 
+// An answer reaches an enum through a nullable, a map's values or a oneOf's types as well as
+// through a type or a list, and each way on its own makes it an enum an answer gives, so it can't
+// gain a value. Nothing but slack.user's nullable answer reaches SlackUser, only a map in
+// SlackPage reaches Reaction, and nothing but notes.tidy's oneOf answer reaches NoteText.
+test('anAnswerReachesAnEnumThroughANullableAMapOrAOneOf', () => {
+  const gains = (name: string, add: (spec: any) => void, enumName: string, value: string) => {
+    const withEnum = changed(name, add)
+    const base = planLock(locked, withEnum).lock
+    assert.deepEqual(planLock(base, changed(name, spec => {
+      spec.enums[enumName].push(value)
+    }, withEnum)).breaches, [`capabilities/${name}.json: the enum ${enumName} gained the value ` +
+      `${value}, which an answer can give, so an installed module could meet a value it ` +
+      'doesn\'t know'])
+  }
+  gains('slack', spec => {
+    spec.enums = { UserKind: ['person', 'bot'] }
+    spec.types.SlackUser.fields.kind = 'UserKind'
+  }, 'UserKind', 'app')
+  gains('slack', spec => {
+    spec.enums = { Reaction: ['seen', 'done'] }
+    spec.types.SlackPage.fields.reactions = { map: { key: 'ts', value: 'Reaction' } }
+  }, 'Reaction', 'later')
+  gains('notes', spec => {
+    spec.enums.Tone = ['plain', 'formal']
+    spec.types.NoteText.fields.tone = 'Tone'
+  }, 'Tone', 'casual')
+})
+
 // A change to a policy that was already there takes the next revision like any other, and each
 // one is listed for a person to review, as it can change what a user allowed or what a call does
 // without changing what a module sends or reads.
