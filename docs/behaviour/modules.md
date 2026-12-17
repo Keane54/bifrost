@@ -173,9 +173,9 @@ under Load from folder… or Install from folder…, and the install dialog show
 | Bad suggestion | bifrost-module.json suggests only supports opus, sonnet or haiku models, with a daily cap from 1-500. |
 | `hosts` on anything but `open-links`, or a list that isn't 1 to 10 good patterns, each once | bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names such as example.com or *.example.com. |
 | `requires` that isn't an object with at least one entry | requires must contain at least one capability with a revision between 1 and 9999. |
-| `requires` with more than 32 entries | requires can name at most 32 capabilities. |
-| A `requires` entry whose name isn't like an id | \<path\> needs a capability name of 2 to 40 lower-case letters, digits and hyphens, starting with a letter. |
-| A `requires` entry whose revision isn't a whole number from 1 to 9999 | \<path\> needs a whole number from 1 to 9999. |
+| `requires` with more than 32 entries | requires supports up to 32 capabilities. |
+| A `requires` entry whose name isn't like an id | \<path\>: Invalid capability name. Use 2&ndash;40 lowercase letters, digits or hyphens, starting with a letter. |
+| A `requires` entry whose revision isn't a whole number from 1 to 9999 | \<path\> must be an integer from 1 to 9999. |
 | A code hash that isn't 64 lower-case hex | bifrost-module.json needs codeSha256 to be 64 lower-case hex characters. |
 | A key Bifrost doesn't know | bifrost-module.json has a key Bifrost doesn't know: \<path\> |
 | Newer framework | This module needs a newer version of Bifrost. |

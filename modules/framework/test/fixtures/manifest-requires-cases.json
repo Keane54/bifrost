@@ -1,4 +1,15 @@
 {
+  "texts": {
+    "badRequires": [
+      "requires must contain at least one capability with a revision between 1 and 9999."
+    ],
+    "tooManyRequires": ["requires supports up to 32 capabilities."],
+    "badRequiresName": [
+      "{path}: Invalid capability name. Use 2\u201340 lowercase letters, digits or hyphens, ",
+      "starting with a letter."
+    ],
+    "badRequiresRevision": ["{path} must be an integer from 1 to 9999."]
+  },
   "cases": [
     { "name": "left out", "refusal": null },
     { "name": "one entry", "requires": { "slack": 3 }, "refusal": null },

@@ -515,14 +515,20 @@ interface RequiresCase {
   shown?: string
 }
 
-const requiresCases = (
-  JSON.parse(
-    readFileSync(join(import.meta.dirname, 'fixtures', 'manifest-requires-cases.json'), 'utf8'),
-  ) as { cases: RequiresCase[] }
-).cases
+const requiresFile = JSON.parse(
+  readFileSync(join(import.meta.dirname, 'fixtures', 'manifest-requires-cases.json'), 'utf8'),
+) as { texts: Record<string, string[]>; cases: RequiresCase[] }
+const requiresCases = requiresFile.cases
 
 test('requiresTakesWhatBifrostTakes', () => {
   assert.ok(requiresCases.length >= 20)
+  // The texts both validators give, word for word, each in pieces so no line of the file gets too
+  // long, with the path in place of {path}.
+  const codes = ['badRequires', 'tooManyRequires', 'badRequiresName', 'badRequiresRevision']
+  assert.deepEqual(Object.keys(requiresFile.texts).sort(), [...codes].sort())
+  for (const code of codes as ManifestRefusal[]) {
+    assert.equal(manifestRefusals[code], requiresFile.texts[code]?.join(''), code)
+  }
   for (const each of requiresCases) {
     const given = Object.hasOwn(each, 'requires')
     const value = given ? manifest({ requires: each.requires }) : manifest()

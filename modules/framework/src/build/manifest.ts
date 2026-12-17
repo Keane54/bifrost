@@ -150,11 +150,11 @@ export const manifestRefusals = Object.freeze({
   unknownKey: "bifrost-module.json has a key Bifrost doesn't know: {path}",
   badRequires:
     'requires must contain at least one capability with a revision between 1 and 9999.',
-  tooManyRequires: 'requires can name at most 32 capabilities.',
+  tooManyRequires: 'requires supports up to 32 capabilities.',
   badRequiresName:
-    '{path} needs a capability name of 2 to 40 lower-case letters, digits and hyphens, ' +
+    '{path}: Invalid capability name. Use 2\u201340 lowercase letters, digits or hyphens, ' +
     'starting with a letter.',
-  badRequiresRevision: '{path} needs a whole number from 1 to 9999.',
+  badRequiresRevision: '{path} must be an integer from 1 to 9999.',
 })
 
 export type ManifestRefusal = keyof typeof manifestRefusals

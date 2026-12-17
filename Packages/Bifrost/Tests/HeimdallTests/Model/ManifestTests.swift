@@ -442,28 +442,31 @@ struct ManifestTests {
             ManifestRefusal.badRequires.text
                 == "requires must contain at least one capability with a revision between 1 "
                 + "and 9999.")
-        #expect(
-            ManifestRefusal.tooManyRequires.text == "requires can name at most 32 capabilities.")
+        #expect(ManifestRefusal.tooManyRequires.text == "requires supports up to 32 capabilities.")
         #expect(
             ManifestRefusal.badRequiresName("requires.Slack").text
-                == "requires.Slack needs a capability name of 2 to 40 lower-case letters, digits "
-                + "and hyphens, starting with a letter.")
+                == "requires.Slack: Invalid capability name. Use 2\u{2013}40 lowercase letters, "
+                + "digits or hyphens, starting with a letter.")
         #expect(
             ManifestRefusal.badRequiresRevision("requires.slack").text
-                == "requires.slack needs a whole number from 1 to 9999.")
+                == "requires.slack must be an integer from 1 to 9999.")
     }
 
     // The cases manifest.test.ts reads too, so the two validators are held to one table: requires
     // left out or given, with the refusal and the path it names, or none for one Bifrost takes,
-    // whose entries come back as whole numbers.
+    // whose entries come back as whole numbers. The table's texts are the ones both give, word for
+    // word, each in pieces so no line of the file gets too long, with the path in place of {path}.
     @Test func requiresTakesWhatTheSharedCasesSay() throws {
         let file = try Repo.root()
             .appending(path: "modules/framework/test/fixtures/manifest-requires-cases.json")
         let table = try JSONDecoder().decode(WireValue.self, from: Data(contentsOf: file))
-        guard case .object(let top) = table, case .array(let cases)? = top["cases"] else {
-            Issue.record("manifest-requires-cases.json has no cases")
+        guard case .object(let top) = table, case .array(let cases)? = top["cases"],
+            case .object(let texts)? = top["texts"]
+        else {
+            Issue.record("manifest-requires-cases.json has no cases or no texts")
             return
         }
+        #expect(texts.count == 4)
         #expect(cases.count >= 20)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -480,6 +483,13 @@ struct ManifestTests {
             let result = parse(manifest(changes))
             let shown: String
             if case .string(let text)? = fields["shown"] { shown = text } else { shown = "" }
+            if case .failure(let refusal) = result, case .string(let code)? = fields["refusal"] {
+                var text = ""
+                if case .array(let pieces)? = texts[code] {
+                    for case .string(let piece) in pieces { text += piece }
+                }
+                #expect(refusal.text == text.replacing("{path}", with: shown), "\(name)")
+            }
             switch fields["refusal"] {
             case .string("badRequires")?:
                 #expect(result == .failure(.badRequires), "\(name)")

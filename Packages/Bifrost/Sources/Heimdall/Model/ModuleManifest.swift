@@ -506,10 +506,11 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
     case badRequiresName(String), badRequiresRevision(String)
 
     // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07,
-    // badHosts and reservedName with the plan on 2026-12-09, and badRequires with the host
-    // inventory decisions on 2026-12-17, which asked for a text of its own for each bad entry too.
-    // The approved texts set the file, permission and key names in code style, which a plain
-    // error line can't show, so they're written here without the backticks.
+    // badHosts and reservedName with the plan on 2026-12-09, badRequires with the host inventory
+    // decisions on 2026-12-17, and tooManyRequires and the two texts for a bad entry later that
+    // day, each of those starting with the entry's path. The approved texts set the file,
+    // permission and key names in code style, which a plain error line can't show, so they're
+    // written here without the backticks.
     package var text: String {
         switch self {
         case .notJSON:
@@ -550,12 +551,12 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
         case .badRequires:
             "requires must contain at least one capability with a revision between 1 and 9999."
         case .tooManyRequires:
-            "requires can name at most 32 capabilities."
+            "requires supports up to 32 capabilities."
         case .badRequiresName(let path):
-            "\(path) needs a capability name of 2 to 40 lower-case letters, digits and hyphens, "
-                + "starting with a letter."
+            "\(path): Invalid capability name. Use 2\u{2013}40 lowercase letters, digits or "
+                + "hyphens, starting with a letter."
         case .badRequiresRevision(let path):
-            "\(path) needs a whole number from 1 to 9999."
+            "\(path) must be an integer from 1 to 9999."
         }
     }
 }
