@@ -238,7 +238,10 @@ export class ModuleCompiler {
     }))
     const diagnostics = [
       ...unchecked,
-      ...found.diagnostics.map(each => this.#diagnostic(each, inputs, minimums, declarations)),
+      ...found.diagnostics.flatMap(each => {
+        const mapped = this.#diagnostic(each, inputs, minimums, declarations)
+        return mapped === undefined ? [] : [mapped]
+      }),
     ]
     if (session.nullChecks) return { minimums, diagnostics }
     const setting: ConfigurationDiagnostic = {
@@ -286,19 +289,22 @@ export class ModuleCompiler {
   }
 
   // A found diagnostic as plain data: BF-CAP-001 when its call reached an optional member of the
-  // client the check made, and TypeScript's own otherwise.
+  // client the check made, and TypeScript's own otherwise. TypeScript's second error for a call
+  // that's BF-CAP-001 goes, as it's about the same call and says nothing more, but beside any
+  // other call it stays as TypeScript gave it.
   #diagnostic(
     found: FoundDiagnostic,
     inputs: Inputs,
     minimums: Readonly<Record<string, number>>,
     declarations: ClientDeclarations,
-  ): ModuleDiagnostic {
+  ): ModuleDiagnostic | undefined {
     const file = found.file === undefined ? null : fromRoot(inputs.files.root, found.file)
     const key = found.member?.key
     const operation = key === undefined ? undefined : declarations.members.get(key)
     const minimum = operation === undefined ? undefined : minimums[operation.capability]
     if (found.member !== undefined && operation !== undefined && minimum !== undefined) {
       if (file !== null && operation.introduced > minimum) {
+        if (found.twin === true) return undefined
         return {
           code: 'BF-CAP-001',
           file,

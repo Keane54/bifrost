@@ -359,6 +359,51 @@ test('theCompilerTellsTheSdksCallsFromEverythingElse', async t => {
   )
 })
 
+// When a call sets a declaration whose type TypeScript works out from it, TypeScript reports the
+// callee as possibly undefined a second time, as "'x' is possibly 'undefined'" for a name and
+// "Object is possibly 'undefined'" for anything else. That's the same call, so it goes into the
+// call's one BF-CAP-001, which also covers a callee in parentheses or one named in brackets. The
+// same errors about anything else stay as TypeScript gave them.
+const twins = [
+  "import { bifrost } from '@bifrost-modules/module-framework'",
+  '',
+  "export const direct = bifrost.slack.search('x')",
+  "export const awaited = await bifrost.slack.search('x')",
+  "export const wrapped = (bifrost.slack.search)('x')",
+  "export const named = bifrost.slack['search']('x')",
+  "export class Holder { found = bifrost.slack.search('x') }",
+  "export const inside = String(bifrost.slack?.search('x'))",
+  'export const bound = bifrost.slack.search.bind(null)',
+  'declare const other: { search?: (q: string) => Promise<string> }',
+  "export const unrelated = other.search('x')",
+  '',
+]
+
+test('aCallsSecondPossiblyUndefinedErrorGoesIntoItsBfCap001', async t => {
+  const root = project(t, { files: { 'src/module.tsx': twins.join('\n') } })
+  const at = (snippet: string) => twins.findIndex(line => line.includes(snippet)) + 1
+  const service = compiler(t)
+  const checked = await service.check({ root })
+  assert.deepEqual(checked.diagnostics.map(each => [each.code, each.line, each.column]), [
+    ['BF-CAP-001', at('direct'), 37],
+    ['BF-CAP-001', at('awaited'), 44],
+    ['BF-CAP-001', at('wrapped'), 39],
+    ['BF-CAP-001', at('named'), 36],
+    ['BF-CAP-001', at('Holder'), 45],
+    ['BF-CAP-001', at('inside'), 45],
+    // Not a call, so TypeScript's error is the only one.
+    ['TS18048', at('bound'), 22],
+    // Another object's method, with both of TypeScript's errors.
+    ['TS2722', at('unrelated'), 26],
+    ['TS18048', at('unrelated'), 26],
+  ])
+  const raised = await service.simulate({ root }, { requires: { slack: 3 } })
+  assert.deepEqual(raised.diagnostics.map(each => [each.code, each.line]), [
+    ['TS2722', at('unrelated')],
+    ['TS18048', at('unrelated')],
+  ])
+})
+
 // A second copy of the SDK keeps its own client, where every call is there, so a file that
 // reaches one, through a nested node_modules or a path mapping under another name, would get its
 // calls through unchecked. The check refuses it rather than pass them. A copy with the same name

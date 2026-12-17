@@ -11,11 +11,15 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import {
   getCombinedNodeFlags,
-  getTouchingPropertyName,
+  getTokenAtPosition,
   isBindingElement,
+  isElementAccessExpression,
   isIdentifier,
+  isNoSubstitutionTemplateLiteral,
   isObjectBindingPattern,
+  isParenthesizedExpression,
   isPropertyAccessExpression,
+  isStringLiteral,
   isVariableDeclaration,
   NodeFlags,
 } from 'typescript/ast'
@@ -64,6 +68,10 @@ export interface FoundDiagnostic {
   // in the replaced client file: that call as Interface.member, and where its name is in the
   // module's code.
   readonly member?: { readonly key: string; readonly line: number; readonly column: number }
+  // Set on TypeScript's second error for the same callee, "'x' is possibly 'undefined'" or "Object
+  // is possibly 'undefined'", which it gives beside the call's own when it works out the type of a
+  // declaration from the call, so it can go with the call's.
+  readonly twin?: true
 }
 
 // A module file the type check doesn't look at, by its full path: one that turns checking off
@@ -84,8 +92,11 @@ export interface Found {
 }
 
 // TypeScript's "Cannot invoke an object which is possibly 'undefined'", which an unguarded call to
-// an optional function gets.
+// an optional function gets, and the two errors it can give the same callee again: "'x' is
+// possibly 'undefined'" for a name, and "Object is possibly 'undefined'" for anything else.
 const possiblyUndefinedCall = 2722
+const possiblyUndefinedName = 18048
+const possiblyUndefinedObject = 2532
 
 const readOnly: FileSystemCallbacks = {
   directoryExists: serverFS.useOS,
@@ -467,7 +478,16 @@ export class CompilerSession {
     const { checker } = program.getProject()
     const client = this.#loaded?.sdk?.client
     const clientKey = client === undefined ? undefined : this.#api.getCanonicalFileName(client)
-    return sortAndDeduplicateDiagnostics(all).map(diagnostic => {
+    const sorted = sortAndDeduplicateDiagnostics(all)
+    // The calls that reach the client, by the callee TypeScript's error spans, so a second error
+    // for the same callee can be told apart from one about anything else.
+    const members = new Map<string, NonNullable<FoundDiagnostic['member']>>()
+    for (const diagnostic of sorted) {
+      if (clientKey === undefined || diagnostic.code !== possiblyUndefinedCall) continue
+      const member = memberOf(program, checker, diagnostic, clientKey)
+      if (member !== undefined) members.set(spanOf(diagnostic), member)
+    }
+    return sorted.map(diagnostic => {
       const start = diagnostic.startPosition
       const found: FoundDiagnostic = {
         code: diagnostic.code,
@@ -477,41 +497,67 @@ export class CompilerSession {
         column: start === undefined ? undefined : start.character + 1,
         message: flattenDiagnosticMessage(diagnostic, '\n'),
       }
-      if (clientKey === undefined) return found
-      const member = memberOf(program, checker, diagnostic, clientKey)
-      return member === undefined ? found : { ...found, member }
+      const member = members.get(spanOf(diagnostic))
+      if (member === undefined) return found
+      if (diagnostic.code === possiblyUndefinedCall) return { ...found, member }
+      const again = [possiblyUndefinedName, possiblyUndefinedObject].includes(diagnostic.code)
+      return again ? { ...found, member, twin: true } : found
     })
   }
 }
 
 // The call a possibly-undefined error is about, when its callee leads back to a member declared in
-// the replaced client file: a property access such as bifrost.slack.search, or a const that holds
-// one, directly or destructured. Anything else, such as a let, a parameter or a conditional, keeps
-// TypeScript's own error, as the callee's source can't be pinned down.
+// the replaced client file: a property access such as bifrost.slack.search, an element access with
+// the name written out, such as bifrost.slack['search'], either in parentheses, or a const that
+// holds one, directly or destructured. Anything else, such as a let, a parameter or a
+// conditional, keeps TypeScript's own error, as the callee's source can't be pinned down.
 function memberOf(
   program: Program,
   checker: Checker,
   diagnostic: Diagnostic,
   clientKey: string,
 ): FoundDiagnostic['member'] {
-  if (diagnostic.code !== possiblyUndefinedCall || diagnostic.fileName === undefined) return
+  if (diagnostic.fileName === undefined) return
   const file = program.getSourceFile(diagnostic.fileName)
   if (file === undefined) return
-  const name = getTouchingPropertyName(file, diagnostic.end - 1)
-  if (!isIdentifier(name)) return
-  const access = name.parent
-  const isAccess =
-    isPropertyAccessExpression(access) &&
-    access.name.pos === name.pos &&
-    access.name.end === name.end
-  const callee: Node = isAccess ? access : name
-  if (callee.getStart(file) !== diagnostic.pos || callee.end !== diagnostic.end) return
-  const symbol = isAccess
-    ? checker.getSymbolAtLocation(access.name)
-    : heldBy(checker, checker.getSymbolAtLocation(name))
+  let callee = spanned(file, diagnostic.pos, diagnostic.end)
+  while (callee !== undefined && isParenthesizedExpression(callee)) callee = callee.expression
+  if (callee === undefined) return
+  let name: Node
+  let symbol: CompilerSymbol | undefined
+  if (isPropertyAccessExpression(callee)) {
+    name = callee.name
+    symbol = checker.getSymbolAtLocation(callee.name)
+  } else if (isElementAccessExpression(callee)) {
+    const argument = callee.argumentExpression
+    if (!isStringLiteral(argument) && !isNoSubstitutionTemplateLiteral(argument)) return
+    name = argument
+    symbol = checker.getSymbolAtLocation(argument)
+  } else if (isIdentifier(callee)) {
+    name = callee
+    symbol = heldBy(checker, checker.getSymbolAtLocation(callee))
+  } else {
+    return
+  }
   const key = declaredIn(symbol, clientKey)
   if (key === undefined) return
   return { key, ...position(file, name.getStart(file)) }
+}
+
+// The node that runs exactly from start to end, which is what a diagnostic about an expression
+// spans, found from the last token in it upwards.
+function spanned(file: SourceFile, start: number, end: number): Node | undefined {
+  for (let node: Node | undefined = getTokenAtPosition(file, end - 1); node !== undefined;
+    node = node.parent) {
+    if (node.end > end) return undefined
+    if (node.end === end && node.getStart(file) === start) return node
+  }
+  return undefined
+}
+
+// A diagnostic's file and the stretch of it the diagnostic covers.
+function spanOf(diagnostic: Diagnostic): string {
+  return `${diagnostic.fileName ?? ''}\0${diagnostic.pos}\0${diagnostic.end}`
 }
 
 // What a const holds, when it's set straight from a property access or destructured from one.
@@ -551,12 +597,12 @@ function declaredIn(symbol: CompilerSymbol | undefined, clientKey: string): stri
   return owner === undefined ? undefined : `${owner.name}.${symbol.name}`
 }
 
-// The line and column of an offset in a file, both from 1, counting UTF-16 units as TypeScript
-// does.
+// The line and column of an offset in a file, both from 1. The offset and the column count UTF-16
+// code units, as TypeScript's positions and editors do, so a character outside the Basic
+// Multilingual Plane, such as an emoji, counts as two.
 function position(file: SourceFile, offset: number): { line: number; column: number } {
-  const before = file.text.slice(0, offset)
-  const lineStart = before.lastIndexOf('\n') + 1
-  return { line: before.split('\n').length, column: offset - lineStart + 1 }
+  const { line, character } = file.getLineAndCharacterOfPosition(offset)
+  return { line: line + 1, column: character + 1 }
 }
 
 // The module's own files in the program, outside node_modules, that TypeScript doesn't check:
