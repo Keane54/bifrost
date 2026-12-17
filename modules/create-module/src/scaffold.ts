@@ -315,6 +315,7 @@ export async function scaffold(options: ScaffoldOptions): Promise<Scaffolded> {
       await writeFile(to, path === 'README.md' ? text.replaceAll('{{name}}', () => name) : text)
     }
     await writeFile(join(folder, 'package.json'), json(packageJSON(id, options.framework)))
+    await writeFile(join(folder, 'biome.json'), json(biomeJSON()))
     await writeFile(join(folder, 'bifrost-module.json'), json(moduleManifest(id, name)))
   } catch (error) {
     if (!isDiskError(error)) throw error
@@ -394,12 +395,37 @@ function packageJSON(id: string, framework: string) {
       // A glob rather than the folder, as Node 24 reads a folder after --test as a file to run.
       test: "bifrost-module build && node --test 'test/*.test.ts'",
       typecheck: 'tsc --noEmit',
+      lint: 'biome lint',
     },
     dependencies: { [FRAMEWORK]: framework, react: versions.react },
     devDependencies: {
+      '@biomejs/biome': versions['@biomejs/biome'],
       '@types/react': versions['@types/react'],
       esbuild: versions.esbuild,
       typescript: versions.typescript,
+    },
+  }
+}
+
+// The module's own Biome config, with the rules the module workspace lints with: Biome's
+// recommended set, with a non-null assertion and an explicit any as errors rather than the
+// warnings Biome makes them by default. It's written here rather than kept in the template, as a
+// biome.json in the template would be a second root config inside the workspace, which Biome
+// refuses, and this way its schema follows the pinned Biome. Only the linter's on, so Biome never
+// rewrites the module's code.
+function biomeJSON() {
+  return {
+    $schema: `https://biomejs.dev/schemas/${versions['@biomejs/biome']}/schema.json`,
+    files: { includes: ['**/*.ts', '**/*.tsx'] },
+    formatter: { enabled: false },
+    assist: { enabled: false },
+    linter: {
+      enabled: true,
+      rules: {
+        preset: 'recommended',
+        style: { noNonNullAssertion: 'error' },
+        suspicious: { noExplicitAny: 'error' },
+      },
     },
   }
 }

@@ -80,6 +80,7 @@ test('theIdComesFromTheFolderName', async t => {
     '.gitignore',
     'README.md',
     'bifrost-module.json',
+    'biome.json',
     'package.json',
     'pnpm-workspace.yaml',
     'sample-data.json',
@@ -412,6 +413,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
     esbuild: framework.peerDependencies.esbuild,
     typescript: root.devDependencies.typescript,
     '@types/react': root.devDependencies['@types/react'],
+    '@biomejs/biome': root.devDependencies['@biomejs/biome'],
     pnpm: '12.3.4',
   })
   // pnpm with its hash, the same in a new module, the workspace and the repo, so none can drift.
@@ -438,6 +440,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   assert.equal(made.packageManager, packageManager)
   assert.deepEqual(made.dependencies, { [FRAMEWORK]: '1.4.0', react: versions.react })
   assert.deepEqual(made.devDependencies, {
+    '@biomejs/biome': versions['@biomejs/biome'],
     '@types/react': versions['@types/react'],
     esbuild: versions.esbuild,
     typescript: versions.typescript,
@@ -451,7 +454,26 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
     build: 'bifrost-module build',
     test: "bifrost-module build && node --test 'test/*.test.ts'",
     typecheck: 'tsc --noEmit',
+    lint: 'biome lint',
   })
+})
+
+// A new module lints with the workspace's own rules, so a non-null assertion or an explicit any is
+// an error there too, and its config names the schema of the Biome it pins. Biome only lints, as
+// in the workspace, and the rest of the workspace's config is about its own files.
+test('aNewModuleLintsAsTheWorkspaceDoes', async t => {
+  const own = readJSON(join(workspace, 'biome.json'))
+  assert.deepEqual(own.linter.rules.style, { noNonNullAssertion: 'error' })
+  assert.deepEqual(own.linter.rules.suspicious, { noExplicitAny: 'error' })
+  const made = await scaffold({ folder: join(tempFolder(t), 'hello-module'), framework: '1.4.0' })
+  assert.deepEqual(readJSON(join(made.folder, 'biome.json')), {
+    $schema: `https://biomejs.dev/schemas/${versions['@biomejs/biome']}/schema.json`,
+    files: { includes: ['**/*.ts', '**/*.tsx'] },
+    formatter: { enabled: false },
+    assist: { enabled: false },
+    linter: own.linter,
+  })
+  assert.equal(own.$schema, `https://biomejs.dev/schemas/${versions['@biomejs/biome']}/schema.json`)
 })
 
 test('anUnreleasedCopyNeedsAFramework', t => {

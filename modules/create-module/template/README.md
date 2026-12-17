@@ -13,6 +13,9 @@ says what it is and which permissions it asks for.
   answers its calls from `sample-data.json`.
 - `pnpm typecheck` checks the types. A module runs with no DOM and no Node, so `fetch`,
   `document` or `process` is a type error.
+- `pnpm lint` checks the code with Biome, using the rules in `biome.json`. A non-null assertion
+  (`value!`) or an explicit `any` is an error there, so handle the missing case or name the type
+  instead.
 - `pnpm build` writes `dist`, the folder Bifrost loads.
 
 ## Trying it in Bifrost

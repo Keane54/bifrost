@@ -1,5 +1,5 @@
 // A module made from the packed create package, in a folder outside the repo, installs with no
-// network, type-checks, passes its own test and builds. It catches a module that leans on
+// network, type-checks, lints, passes its own test and builds. It catches a module that leans on
 // something only this workspace has, or on a file npm leaves out of a package.
 //
 // pnpm resolves a project with no lockfile from its metadata cache, even with --offline, and a
@@ -160,6 +160,25 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   )
   await run('pnpm', ['typecheck'], folder, env)
   rmSync(check)
+
+  // The module lints clean with the Biome it pins, and that Biome holds a non-null assertion and
+  // an explicit any as errors, which fail the lint, rather than the warnings they'd be by default.
+  await run('pnpm', ['lint'], folder, env)
+  const loose = join(folder, 'src', 'lint-check.ts')
+  writeFileSync(
+    loose,
+    [
+      'export function size(text?: string, extra?: any): number {',
+      '  return text!.length + Number(extra)',
+      '}',
+      '',
+    ].join('\n'),
+  )
+  const linted = await attempt('pnpm', ['lint'], folder, env)
+  assert.equal(linted.ok, false, 'the lint passed a non-null assertion and an explicit any')
+  assert.match(linted.output, /lint\/style\/noNonNullAssertion/)
+  assert.match(linted.output, /lint\/suspicious\/noExplicitAny/)
+  rmSync(loose)
 
   await run('pnpm', ['test'], folder, env)
   await run('pnpm', ['build'], folder, env)

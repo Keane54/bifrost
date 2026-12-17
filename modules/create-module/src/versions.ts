@@ -1,7 +1,7 @@
-// What a scaffolded module pins, which is what the workspace builds and tests the framework with,
-// so a new module starts on exactly the versions that are known to work together. The published
-// package can't read the workspace, so these are copies, and test/scaffold.test.ts holds each one
-// to the workspace's own package.json files.
+// What a scaffolded module pins, which is what the workspace builds, tests and lints the framework
+// with, so a new module starts on exactly the versions that are known to work together. The
+// published package can't read the workspace, so these are copies, and test/scaffold.test.ts holds
+// each one to the workspace's own package.json files.
 
 // The framework's package, which a module depends on at this package's own version.
 export const FRAMEWORK = '@bifrost-modules/module-framework'
@@ -12,6 +12,7 @@ export const versions = Object.freeze({
   esbuild: '0.28.2',
   typescript: '7.0.2',
   '@types/react': '19.3.4',
+  '@biomejs/biome': '2.6.11',
   pnpm: '12.3.4',
 })
 

@@ -111,16 +111,21 @@ stops without it.
 | `test/module.test.ts` | A test that runs the module the way Bifrost does |
 | `sample-data.json` | Answers to the module's calls, for Use sample data and for the test |
 | `package.json` | The scripts and the pinned versions |
+| `biome.json` | The lint rules `pnpm lint` checks the code with |
 | `tsconfig.json` | The type check, with only what the host gives a module |
 | `pnpm-workspace.yaml` | Tells pnpm not to run esbuild's install script, which isn't needed |
 | `.github/workflows/release.yml` | Releases the module when you push a version tag |
 | `.gitignore`, `README.md` | Keep `node_modules` and `dist` out of git, and say how to work on the module |
 
-`package.json` has three scripts. `pnpm build` runs `bifrost-module build`, which checks the
+`package.json` has four scripts. `pnpm build` runs `bifrost-module build`, which checks the
 manifest and the sample data the way Bifrost will, bundles `src/module.tsx` into one script and
 writes `dist`: `module.js`, the manifest with `codeSha256` (the SHA-256 of `module.js`) added, and
 a copy of `sample-data.json`. `dist` is the folder Bifrost loads. `pnpm test` builds and then runs
-every `test/*.test.ts` with Node, and `pnpm typecheck` runs `tsc`. Every version is pinned exactly,
+every `test/*.test.ts` with Node, and `pnpm typecheck` runs `tsc`. `pnpm lint` runs Biome over the
+module's TypeScript with the rules in `biome.json`, which are Biome's recommended ones with a
+non-null assertion (`value!`) or an explicit `any` as an error rather than the warning Biome makes
+it by default. Biome only lints, so it never rewrites your code, and the release workflow doesn't
+run it, so it's yours to run when you like. Every version is pinned exactly,
 the framework at the version of the scaffold you ran, so the module keeps building with what it was
 tested with until you change one, and the package is private, so it can't go to npm by accident.
 
