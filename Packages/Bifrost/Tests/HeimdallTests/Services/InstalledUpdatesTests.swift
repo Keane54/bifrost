@@ -825,6 +825,46 @@ struct InstalledUpdatesTests {
         #expect(rig.host.calls.isEmpty)
     }
 
+    // M4: a release tagged v1.4.0 whose manifest says 1.3.0 is broken in itself, so its update is
+    // refused for that, as the release's own checks come before its requires, rather than as a
+    // 1.3.0 this build can't run, which the row would never match to the 1.4.0 on offer. Once the
+    // release is put right it's refused for its requires, and that refusal is held at the version
+    // on offer, so later checks keep it refused rather than offering Update again.
+    @Test func anUpdateWhoseTagIsntItsVersionSaysSoBeforeItsRequires() async throws {
+        let rig = try InstallRig()
+        defer { rig.remove() }
+        #expect(await rig.install(try prepared("1.2.0", asks: [.notify])) == nil)
+        let before = try #require(rig.demo)
+        let wrong = moduleBytes("1.3.0", asks: [.notify], requires: laterRequires)
+        try scriptRelease(rig.host, tag: "v1.4.0", files: wrong)
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.4.0"))
+        let mismatch = InstallRefusal.tagNotVersion(tag: "v1.4.0", version: "1.3.0")
+        #expect(await rig.unasked(rig.updating()) == mismatch)
+        #expect(rig.installed.updates["demo"] == .failed(mismatch))
+        #expect(!rig.log.values.contains { $0.contains(" needs slack ") })
+        #expect(rig.demo == before)
+
+        let fixed = moduleBytes("1.4.0", asks: [.notify], requires: laterRequires)
+        try scriptRelease(rig.host, tag: "v1.4.0", files: fixed)
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .available(version: "1.4.0"))
+        let refusal = await rig.unasked(rig.updating())
+        guard case .updateNeedsNewerBifrost(let incompatibility, "1.2.0")? = refusal else {
+            Issue.record("Not refused for its requires: \(String(describing: refusal))")
+            return
+        }
+        #expect(incompatibility.version.text == "1.4.0")
+        #expect(refusal?.text == "1.4.0 is incompatible. Keeping 1.2.0.")
+        let downloads = rig.downloads
+        await rig.installed.checkForUpdates()
+        #expect(rig.installed.updates["demo"] == .refused(refusal!))
+        #expect(rig.installed.updates["demo"]?.offeredVersion == nil)
+        #expect(rig.downloads == downloads)
+        #expect(rig.log.values.filter { $0 == needsSlack("1.4.0") }.count == 1)
+        #expect(rig.demo == before)
+    }
+
     // MARK: Updates
 
     // The approval names both versions and carries the release's notes, and on Update the new

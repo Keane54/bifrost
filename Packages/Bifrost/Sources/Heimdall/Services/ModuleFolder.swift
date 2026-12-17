@@ -60,10 +60,11 @@ package enum ModuleFolder {
 
     // The one place a manifest and its code get checked, whether they came from a folder or a
     // download, so the two can't come to different answers. When the manifest gives codeSha256,
-    // module.js has to hash to it. A pair that passes is then held to the inventory, so an install,
-    // an update or a Load of a module whose requires this build can't meet is refused before
-    // anything's asked or written. The inventory has no default, so no caller can forget it:
-    // whatever accepts a module passes the host's, and a read of files the hub has already
+    // module.js has to hash to it. A pair that passes is then held to the inventory, so a Load or
+    // a Reload of a module whose requires this build can't meet is refused before anything's asked
+    // or written. The inventory has no default, so no caller can forget it: a Load passes the
+    // host's, while an install, an update and a Go back pass nil and hold the files to it
+    // themselves once their own checks have passed, and a read of files the hub has already
     // checked, or that an install has just written, passes nil.
     package static func check(
         manifest: Data, code: Data, limits: ModuleLimits, inventory: HostInventory?,

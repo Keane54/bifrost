@@ -21,9 +21,10 @@ package enum ReleaseStep: Sendable, Equatable {
 // Gets a module's two files from a folder on this Mac or from a GitHub repo's latest release and
 // checks them the way Load does, plus what every install needs: a manifest that gives
 // codeSha256, and for a release a tag that names the manifest's version. Nothing here writes
-// anything or asks the user, so a refusal at any step leaves no trace. The files are held to the
-// inventory, this build's own in the app and a smaller one in a test, so a module whose requires
-// this build can't meet is refused before anyone's asked to approve it.
+// anything or asks the user, so a refusal at any step leaves no trace. Once the files have passed
+// those checks they're held to the inventory, this build's own in the app and a smaller one in a
+// test, so a module whose requires this build can't meet is refused before anyone's asked to
+// approve it, and a broken release or folder says what's wrong with it first, as Go back does.
 package struct ModuleInstaller: Sendable {
     private let host: any CodeHost
     private let limits: InstallLimits
@@ -45,11 +46,14 @@ package struct ModuleInstaller: Sendable {
     @concurrent package func fromFolder(_ folder: URL) async
         -> Result<PreparedInstall, InstallRefusal>
     {
-        switch await ModuleFolder.read(folder, limits: moduleLimits, inventory: inventory) {
+        switch await ModuleFolder.read(folder, limits: moduleLimits, inventory: nil) {
         case .failure(let refusal):
             return .failure(.load(refusal))
         case .success(let files):
             guard files.manifest.codeSha256 != nil else { return .failure(.needsCodeHash) }
+            if let incompatibility = inventory.incompatibility(of: files.manifest) {
+                return .failure(.load(.needsNewerBifrost(incompatibility)))
+            }
             return .success(
                 PreparedInstall(
                     files: files, source: .folder(path: ModuleFolder.path(of: folder)), tag: nil,
@@ -99,7 +103,10 @@ package struct ModuleInstaller: Sendable {
     }
 
     // The rest of a release install once the release and the repo's id have been read: the two
-    // downloads, their checks and the tag's commit, as fromRelease does them.
+    // downloads, their checks and the tag's commit, as fromRelease does them. The requires comes
+    // after the release's own checks, so a release tagged v1.4.0 whose manifest says 1.3.0 is
+    // refused for that, rather than as a 1.3.0 this build can't run, which an update's row would
+    // never match to the 1.4.0 on offer. It's before the commit, so GitHub hears nothing more.
     @concurrent package func prepare(
         _ release: ReleaseInfo, from repo: GitHubRepo, repoID: Int,
         progress: @escaping @Sendable (ReleaseStep) -> Void = { _ in }
@@ -110,12 +117,15 @@ package struct ModuleInstaller: Sendable {
                 release.manifest, in: repo, limit: limits.manifestBytes)
             let code = try await download(release.code, in: repo, limit: limits.codeBytes)
             let files = try ModuleFolder.check(
-                manifest: manifest, code: code, limits: moduleLimits, inventory: inventory
+                manifest: manifest, code: code, limits: moduleLimits, inventory: nil
             )
             .mapError(InstallRefusal.load).get()
             guard files.manifest.codeSha256 != nil else { throw .needsCodeHash }
             guard files.manifest.version == release.version else {
                 throw .tagNotVersion(tag: release.tag, version: files.manifest.version.text)
+            }
+            if let incompatibility = inventory.incompatibility(of: files.manifest) {
+                throw .load(.needsNewerBifrost(incompatibility))
             }
             let commit = try await host.commit(of: release.tag, in: repo)
                 .mapError(InstallRefusal.release).get()

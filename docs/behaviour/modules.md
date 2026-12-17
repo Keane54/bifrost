@@ -194,7 +194,8 @@ module's `requires` is held to it before any of the module's code runs: at an in
 Reload, an update, a Go back and every start, for installed and dev modules alike. Whether this
 build has a capability is a fact about the build alone, separate from the permissions you've allowed
 and from whether Slack is connected, which every call still answers for itself. A pair of files
-that's broken says so first, and only a good pair is held to the inventory.
+that's broken says so first, as does an install or update with no `codeSha256` or a release whose
+tag isn't its manifest's version, and only a good pair is held to the inventory.
 
 | When | It says | What stays |
 | --- | --- | --- |
