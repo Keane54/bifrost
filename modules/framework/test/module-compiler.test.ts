@@ -140,7 +140,7 @@ test('aPreviewMatchesAFreshCheckOfTheSavedChangeAndAFailedOneLeavesNothing', asy
   )
   await assert.rejects(
     service.simulate({ root }, { requires: { teams: 1 } }),
-    new ModuleCompilerError("Proposed change: requires.teams isn't a capability."),
+    new ModuleCompilerError("Proposed change: requires.teams isn't a capability. Known: slack."),
   )
   assert.deepEqual(await service.check({ root }), original)
   assert.deepEqual(await service.simulate({ root }, { requires: { slack: 3 } }), preview)
@@ -155,7 +155,7 @@ test('aRefusedInputNamesItsSubjectAndValue', async t => {
     [{ 'bifrost-module.json': '{ "requires": { "slack": 2.5 } }' },
       'bifrost-module.json: requires.slack must be an integer from 1 to 3, not 2.5.'],
     [{ 'bifrost-module.json': '{ "requires": { "teams": 1 } }' },
-      "bifrost-module.json: requires.teams isn't a capability."],
+      "bifrost-module.json: requires.teams isn't a capability. Known: slack."],
     [{ 'bifrost-module.json': '{ "requires": [] }' },
       'bifrost-module.json: requires must be an object of revisions, such as { "slack": 3 }.'],
     [{ 'bifrost-module.json': '{ "requires": ' },
@@ -838,6 +838,7 @@ test('theProjectThatIncludesTheEntryIsTheOneChecked', async t => {
     column: null,
     reason: 'references',
     project: 'tsconfig.lib.json',
+    tsconfig: 'tsconfig.json',
   })
   const helper = held('src/lib/helper.ts')
   const splits: [string, Record<string, string>, ModuleDiagnostic[], ModuleDiagnostic[]][] = [
@@ -1142,7 +1143,7 @@ test('aFileTypeScriptDoesntCheckIsReportedAsUnchecked', async t => {
   const call = "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
     "export function found() {\n  return bifrost.slack.search('x')\n}\n"
   const unchecked = (file: string, reason: 'ts-nocheck' | 'checkJs'): ModuleDiagnostic =>
-    ({ code: 'BF-CAP-004', file, line: null, column: null, reason })
+    ({ code: 'BF-CAP-004', file, line: null, column: null, reason, tsconfig: 'tsconfig.json' })
   const searchIn = (file: string, line = 4): ModuleDiagnostic => ({
     code: 'BF-CAP-001',
     file,

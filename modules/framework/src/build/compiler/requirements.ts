@@ -34,7 +34,9 @@ export function requirementsOf(
   for (const [name, revision] of Object.entries(requires)) {
     const capability = catalogue.capabilities.find(each => each.name === name)
     if (capability === undefined) {
-      throw new ModuleCompilerError(`${subject}: requires.${name} isn't a capability.`)
+      const names = catalogue.capabilities.map(each => each.name)
+      const known = names.length === 0 ? '' : ` Known: ${names.join(', ')}.`
+      throw new ModuleCompilerError(`${subject}: requires.${name} isn't a capability.${known}`)
     }
     const { latest } = capability
     if (!Number.isInteger(revision) || revision < 1 || revision > latest) {

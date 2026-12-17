@@ -117,6 +117,9 @@ export interface UncheckedDiagnostic {
   readonly reason: 'ts-nocheck' | 'checkJs' | 'references'
   // For references, the tsconfig of the project that holds the file, from the module's folder.
   readonly project?: string
+  // The tsconfig of the project the check uses, from the module's folder, which is where checkJs
+  // goes, and which checks a file once no referenced project holds it.
+  readonly tsconfig: string
 }
 
 export type ModuleDiagnostic =
@@ -236,6 +239,7 @@ export class ModuleCompiler {
       session.load(inputs.files, this.#sdk)
     }
     const found = run(session, !reuse)
+    const tsconfig = fromRoot(inputs.files.root, session.tsconfig)
     const unchecked = found.unchecked.map((each): UncheckedDiagnostic => ({
       code: 'BF-CAP-004',
       file: fromRoot(inputs.files.root, each.file),
@@ -243,6 +247,7 @@ export class ModuleCompiler {
       column: null,
       reason: each.reason,
       ...(each.project === undefined ? {} : { project: fromRoot(inputs.files.root, each.project) }),
+      tsconfig,
     }))
     const diagnostics = [
       ...unchecked,
@@ -254,7 +259,7 @@ export class ModuleCompiler {
     if (session.nullChecks) return { minimums, diagnostics }
     const setting: ConfigurationDiagnostic = {
       code: 'BF-CAP-003',
-      file: fromRoot(inputs.files.root, session.tsconfig),
+      file: tsconfig,
       line: null,
       column: null,
       setting: 'strictNullChecks',

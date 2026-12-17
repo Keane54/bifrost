@@ -33,8 +33,9 @@ export function asJSON({ diagnostics }: Diagnostics): object[] {
       return { schemaVersion: 1, code, file, line, column, setting: each.setting }
     }
     if (each.code === 'BF-CAP-004') {
+      const { reason, tsconfig } = each
       const project = each.project === undefined ? {} : { project: each.project }
-      return { schemaVersion: 1, code, file, line, column, reason: each.reason, ...project }
+      return { schemaVersion: 1, code, file, line, column, reason, ...project, tsconfig }
     }
     return { schemaVersion: 1, code, file, line, column, message: each.message }
   })
@@ -52,17 +53,21 @@ function text(each: ModuleDiagnostic): string {
     return [
       where,
       `Capability calls aren't checked: ${each.setting} is off.`,
-      `  Set "strict": true or "${each.setting}": true in ${each.file}.`,
+      `  Set "${each.setting}": true in ${each.file}.`,
     ].join('\n')
   }
   if (each.code === 'BF-CAP-004') {
+    const { project, tsconfig } = each
     const [why, fix] = {
       'ts-nocheck': ['it has // @ts-nocheck', 'Remove // @ts-nocheck.'],
       checkJs: [
         'checkJs is off',
-        'Set "checkJs": true in tsconfig.json, or add // @ts-check to the file.',
+        `Set "checkJs": true in ${tsconfig}, or add // @ts-check to the file.`,
       ],
-      references: [`${each.project} holds it`, "Move it into the module's own project."],
+      references: [
+        `it belongs to ${project}, a referenced project`,
+        `Exclude it from ${project}, so ${tsconfig} checks it.`,
+      ],
     }[each.reason]
     return [where, `Capability calls in this file aren't checked: ${why}.`, `  ${fix}`].join('\n')
   }
@@ -75,8 +80,9 @@ function text(each: ModuleDiagnostic): string {
     `${each.operation} needs ${newer}. This module guarantees ${older}.`,
     `  Keep ${older} support by guarding ${call} and choosing a fallback.`,
     `  Require ${newer} to call it directly. Older hosts will reject this update.`,
-    ...(each.suppressedBy === undefined ? []
-      : [`  // @${each.suppressedBy} hides TypeScript's error here, not this one.`]),
+    ...(each.suppressedBy === undefined ? [] : [
+      `  // @${each.suppressedBy} above hides TypeScript's error for this call, not this check.`,
+    ]),
   ].join('\n')
 }
 

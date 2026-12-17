@@ -3,6 +3,7 @@
 // anything the command or the compiler can't take.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
@@ -111,7 +112,7 @@ test('settingsThatStopTheCheckAreAnErrorNotACleanResult', t => {
     [
       'tsconfig.json  BF-CAP-003',
       "Capability calls aren't checked: strictNullChecks is off.",
-      '  Set "strict": true or "strictNullChecks": true in tsconfig.json.',
+      '  Set "strictNullChecks": true in tsconfig.json.',
     ].join('\n'),
   )
 })
@@ -127,6 +128,7 @@ test('aFileTypeScriptDoesntCheckIsNamedNotPassedOver', t => {
     line: null,
     column: null,
     reason: 'ts-nocheck',
+    tsconfig: 'tsconfig.json',
   })
   assert.equal(
     run(root).stdout.split('\n\n')[0],
@@ -136,6 +138,47 @@ test('aFileTypeScriptDoesntCheckIsNamedNotPassedOver', t => {
       '  Remove // @ts-nocheck.',
     ].join('\n'),
   )
+})
+
+// The remedies name the tsconfig the check uses, here one a solution-style tsconfig references,
+// and the referenced project that holds a file.
+test('anUncheckedFileNamesTheProjectsInvolved', t => {
+  const fixture = join(import.meta.dirname, '..', '..', 'framework', 'test', 'module-compiler',
+    'project', 'tsconfig.json')
+  const own = JSON.parse(readFileSync(fixture, 'utf8'))
+  const built = { composite: true, noEmit: false, emitDeclarationOnly: true }
+  const settings = (options: Record<string, unknown>, more: Record<string, unknown>) =>
+    JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, ...built, ...options }, ...more })
+  const root = project(t, {
+    files: {
+      'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './tsconfig.app.json' }] }),
+      'tsconfig.app.json': settings({ allowJs: true, outDir: 'out/app' },
+        { references: [{ path: './tsconfig.lib.json' }] }),
+      'tsconfig.lib.json': settings({ outDir: 'out/lib' }, { include: ['src/lib'] }),
+      'src/lib/helper.ts': 'export const helper = 1\n',
+      'src/quiet.js': 'export const quiet = 1\n',
+    },
+  })
+  const unchecked = { schemaVersion: 1, code: 'BF-CAP-004', line: null, column: null }
+  const json = JSON.parse(run('--json', root).stdout)
+  assert.deepEqual(json.filter((each: { code: string }) => each.code === 'BF-CAP-004'), [
+    { ...unchecked, file: 'src/quiet.js', reason: 'checkJs', tsconfig: 'tsconfig.app.json' },
+    { ...unchecked, file: 'src/lib/helper.ts', reason: 'references', project: 'tsconfig.lib.json',
+      tsconfig: 'tsconfig.app.json' },
+  ])
+  assert.deepEqual(run(root).stdout.split('\n\n').slice(0, 2), [
+    [
+      'src/quiet.js  BF-CAP-004',
+      "Capability calls in this file aren't checked: checkJs is off.",
+      '  Set "checkJs": true in tsconfig.app.json, or add // @ts-check to the file.',
+    ].join('\n'),
+    [
+      'src/lib/helper.ts  BF-CAP-004',
+      "Capability calls in this file aren't checked: it belongs to tsconfig.lib.json, a " +
+        'referenced project.',
+      '  Exclude it from tsconfig.lib.json, so tsconfig.app.json checks it.',
+    ].join('\n'),
+  ])
 })
 
 test('aCallADirectiveHidesSaysSo', t => {
@@ -161,7 +204,7 @@ test('aCallADirectiveHidesSaysSo', t => {
       'slack.search needs Slack 3. This module guarantees Slack 2.',
       '  Keep Slack 2 support by guarding search and choosing a fallback.',
       '  Require Slack 3 to call it directly. Older hosts will reject this update.',
-      "  // @ts-expect-error hides TypeScript's error here, not this one.",
+      "  // @ts-expect-error above hides TypeScript's error for this call, not this check.",
       '',
     ].join('\n'),
   )
