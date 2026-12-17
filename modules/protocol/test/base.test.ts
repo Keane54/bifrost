@@ -115,7 +115,7 @@ test('aNarrowingCommittedWithARewrittenLockFailsAgainstTheBase', () => {
   assert.deepEqual(run(protocol, root, true, noDocs).breaches, [])
   const result = run(protocol, root, true, withBase(base))
   assert.deepEqual(result.base, { ref: base, commit: base, hadLock: true })
-  assert.deepEqual(result.breaches, ['slack: the call slack.user is gone'])
+  assert.deepEqual(result.breaches, ['capabilities/slack.json: the call slack.user is gone'])
   // A plain run against the base writes nothing either.
   assert.deepEqual(run(protocol, root, false, withBase(base)).written, [])
 })
@@ -131,7 +131,7 @@ test('aDeletedLockEntryFailsAgainstTheBase', () => {
   // Against its own lock slack looks new, so nothing is taken from it.
   assert.deepEqual(run(protocol, root, true, noDocs).breaches, [])
   const result = run(protocol, root, true, withBase('HEAD~1'))
-  assert.deepEqual(result.breaches, ['slack: the call slack.user is gone'])
+  assert.deepEqual(result.breaches, ['capabilities/slack.json: the call slack.user is gone'])
   assert.equal(result.base?.commit, base)
 })
 
@@ -147,7 +147,7 @@ test('aCapabilityTheBaseHasAndTheChangeDropsIsRefused', () => {
   writeFileSync(lockPath(protocol), lockText(lock))
   assert.deepEqual(run(protocol, root, true, noDocs).breaches, [])
   assert.deepEqual(run(protocol, root, true, withBase(base)).breaches, [
-    'board: core.json doesn\'t list it any more, so every call it had is gone',
+    'core.json: the capability board is gone',
   ])
 })
 
@@ -243,7 +243,7 @@ test('aBaseWithNoLockFallsBackToTheCheckoutsLock', () => {
   edit(protocol, 'slack', dropSlackUser)
   const result = run(protocol, root, true, { ...withBase(base), seed })
   assert.deepEqual(result.base, { ref: base, commit: base, hadLock: false })
-  assert.deepEqual(result.breaches, ['slack: the call slack.user is gone'])
+  assert.deepEqual(result.breaches, ['capabilities/slack.json: the call slack.user is gone'])
 })
 
 const notSeed = (lockFile: string, base: string) => (error: unknown) =>
@@ -298,7 +298,8 @@ test('aMovedProtocolFolderIsCheckedAgainstTheLockWhereTheBaseHadIt', () => {
   // lock, and without --base-lock it can't fall back to the checkout's.
   edit(moved, 'slack', dropSlackUser)
   rewriteLockToMatch(moved, 'slack')
-  assert.deepEqual(run(moved, root, true, from).breaches, ['slack: the call slack.user is gone'])
+  assert.deepEqual(run(moved, root, true, from).breaches,
+    ['capabilities/slack.json: the call slack.user is gone'])
   assert.throws(() => run(moved, root, true, withBase(base)),
     hasLock('modules/protocol/wire.lock.json', base))
   // --base-lock has to name a lock the base has.

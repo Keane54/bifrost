@@ -845,9 +845,11 @@ export function rateNarrowing(old: Policy, now: Policy): string[] {
     const was = rateOf(old, name)
     const is = rateOf(now, name)
     if (was === undefined || is === undefined) continue
-    const fewer = fewerCalls(was, is)
-    if (fewer.length > 0) {
-      lines.push(`the bucket ${name} allows fewer calls than it did, with ${fewer.join(' and ')}`)
+    for (const cut of fewerCalls(was, is)) {
+      lines.push(cut.part === 'kind'
+        ? `the bucket ${name} changed from ${cut.was} to ${cut.is}`
+        : `the bucket ${possessive(name)} ${cut.part} went ${cut.part === 'refillEvery' ? 'up'
+          : 'down'} from ${cut.was} to ${cut.is}`)
     }
   }
   for (const [call, was] of Object.entries(old.calls)) {
@@ -857,14 +859,14 @@ export function rateNarrowing(old: Policy, now: Policy): string[] {
     const after = rateOf(now, is.bucket)
     if (after === undefined) continue
     if (before === undefined) {
-      lines.push(`${call} takes from the bucket ${is.bucket} now, where it had none of its own, ` +
-        'so it can be made less often')
+      lines.push(`${call} gained the bucket ${is.bucket}`)
       continue
     }
-    const fewer = fewerCalls(before, after)
-    if (fewer.length > 0) {
-      lines.push(`${call} takes from the bucket ${is.bucket} now, which allows fewer calls than ` +
-        `${was.bucket} did, with ${fewer.join(' and ')}`)
+    const cuts = fewerCalls(before, after).map(cut =>
+      (cut.part === 'kind' ? `${cut.is}, not ${cut.was}` : `${cut.part} ${cut.is}, not ${cut.was}`))
+    if (cuts.length > 0) {
+      lines.push(`${call} moved from the bucket ${was.bucket} to ${is.bucket}, with ` +
+        cuts.join(' and '))
     }
   }
   for (const name of Object.keys(now.buckets)) {
@@ -872,12 +874,14 @@ export function rateNarrowing(old: Policy, now: Policy): string[] {
       .filter(([call, is]) => is.bucket === name && Object.hasOwn(old.calls, call))
       .map(([call]) => call)
     if (new Set(sharing.map(call => old.calls[call].bucket)).size > 1) {
-      lines.push(`${sharing.join(' and ')} share the bucket ${name} now, where they didn't, so ` +
-        'each can be made less often')
+      lines.push(`${sharing.join(' and ')} share the bucket ${name} now`)
     }
   }
   return lines
 }
+
+// A name with an apostrophe and s, or only an apostrophe after an s, as in "the bucket sets'".
+const possessive = (name: string) => (name.endsWith('s') ? `${name}'` : `${name}'s`)
 
 // A bucket by the values it takes: its burst, and its tokens back a second or the seconds until
 // one comes back.
@@ -902,22 +906,32 @@ function rateOf(policy: Policy, name: string | null): Rate | undefined {
   }
 }
 
-// How the new rate allows fewer calls than the old, as the parts of a line, or none.
-function fewerCalls(was: Rate, is: Rate): string[] {
-  const parts: string[] = []
-  if (is.burst < was.burst) parts.push(`a burst of ${is.burst}, not ${was.burst}`)
+// One way a rate allows fewer calls than it did: a smaller burst or perSecond, a longer
+// refillEvery, by the spec key, with the old and new values as a line shows them, or a refill of
+// the other kind, which can't be shown to allow as many.
+interface Cut {
+  part: 'burst' | 'perSecond' | 'refillEvery' | 'kind'
+  was: string
+  is: string
+}
+
+// How the new rate allows fewer calls than the old, if it does.
+function fewerCalls(was: Rate, is: Rate): Cut[] {
+  const cuts: Cut[] = []
+  if (is.burst < was.burst) cuts.push({ part: 'burst', was: `${was.burst}`, is: `${is.burst}` })
   if (was.perSecond !== undefined && is.perSecond !== undefined) {
     if (is.perSecond < was.perSecond) {
-      parts.push(`${is.perSecond} back a second, not ${was.perSecond}`)
+      cuts.push({ part: 'perSecond', was: `${was.perSecond}`, is: `${is.perSecond}` })
     }
   } else if (was.refillEvery !== undefined && is.refillEvery !== undefined) {
     if (is.refillEvery > was.refillEvery) {
-      parts.push(`one back every ${is.refillEvery} s, not every ${was.refillEvery} s`)
+      cuts.push({ part: 'refillEvery', was: `${was.refillEvery} s`, is: `${is.refillEvery} s` })
     }
   } else {
-    parts.push('a refill of another kind')
+    const kind = (rate: Rate) => (rate.perSecond === undefined ? 'refillEvery' : 'perSecond')
+    cuts.push({ part: 'kind', was: kind(was), is: kind(is) })
   }
-  return parts
+  return cuts
 }
 
 // The spec's own limits that only its policy holds: none an arg, answer, type or format names,

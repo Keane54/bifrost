@@ -165,10 +165,11 @@ test('aDocChangeLeavesTheFingerprint', () => {
   assert.deepEqual(revisions(plan.lock), revisions(locked))
 })
 
-// Each narrowing is refused, and the plan lists it under its capability.
+// Each narrowing is refused, and the plan lists it under its capability, and as a breach after
+// the spec file to edit.
 function refused(name: string, change: (spec: any) => void, wanted: string[]) {
   const plan = planLock(locked, changed(name, change))
-  assert.deepEqual(plan.breaches, wanted.map(line => `${name}: ${line}`))
+  assert.deepEqual(plan.breaches, wanted.map(line => `capabilities/${name}.json: ${line}`))
   assert.deepEqual(plan.entries.find(entry => entry.name === name)?.refused, wanted)
 }
 
@@ -406,7 +407,8 @@ test('anOrderAModuleReadsStillCounts', () => {
   const base = planLock(locked, withMap).lock
   assert.deepEqual(planLock(base, changed('slack', spec => {
     spec.types.SlackPage.fields.seen.map.key = 'ts/channel'
-  }, withMap)).breaches, ['slack: SlackPage\'s field seen has another shape now'])
+  }, withMap)).breaches, ['capabilities/slack.json: SlackPage\'s field seen has another shape ' +
+    'now'])
 })
 
 // A module paced to the old rate would be refused more often, so a bucket that allows fewer
@@ -415,31 +417,33 @@ test('anOrderAModuleReadsStillCounts', () => {
 test('aRateThatAllowsFewerCallsIsRefused', () => {
   refused('notes', spec => {
     spec.limits.noteBurst.value = 9
-  }, ['the bucket noteWrites allows fewer calls than it did, with a burst of 9, not 10'])
+  }, ['the bucket noteWrites\' burst went down from 10 to 9'])
   refused('notes', spec => {
     spec.limits.noteRefill.seconds = 7
-  }, ['the bucket noteWrites allows fewer calls than it did, with one back every 7 s, not every ' +
-    '6 s'])
+  }, ['the bucket noteWrites\' refillEvery went up from 6 s to 7 s'])
   refused('storage', spec => {
     spec.limits.setsPerSecond.value = 5
-  }, ['the bucket sets allows fewer calls than it did, with 5 back a second, not 10'])
+  }, ['the bucket sets\' perSecond went down from 10 to 5'])
   refused('storage', spec => {
     delete spec.buckets.sets.perSecond
     spec.buckets.sets.refillEvery = 'storageWriteEvery'
-  }, ['the bucket sets allows fewer calls than it did, with a refill of another kind'])
+  }, ['the bucket sets changed from perSecond to refillEvery'])
+  // Each part that allows fewer is a line of its own.
+  refused('notes', spec => {
+    spec.limits.noteBurst.value = 9
+    spec.limits.noteRefill.seconds = 7
+  }, ['the bucket noteWrites\' burst went down from 10 to 9',
+    'the bucket noteWrites\' refillEvery went up from 6 s to 7 s'])
   // The same cut made by moving a call to another bucket, or giving it one where it had none.
   refused('notes', spec => {
     spec.buckets.slowWrites = { burst: 'noteCards', refillEvery: 'noteRefill' }
     spec.calls['notes.write'].bucket = 'slowWrites'
-  }, ['notes.write takes from the bucket slowWrites now, which allows fewer calls than ' +
-    'noteWrites did, with a burst of 8, not 10'])
+  }, ['notes.write moved from the bucket noteWrites to slowWrites, with burst 8, not 10'])
   refused('notes', spec => {
     spec.calls['notes.tidy'].bucket = 'noteWrites'
   }, [
-    'notes.tidy takes from the bucket noteWrites now, where it had none of its own, so it can be ' +
-      'made less often',
-    'notes.write and notes.tidy share the bucket noteWrites now, where they didn\'t, so each can ' +
-      'be made less often',
+    'notes.tidy gained the bucket noteWrites',
+    'notes.write and notes.tidy share the bucket noteWrites now',
   ])
   // Two calls that had a bucket each and share one now each get less of it, though its values
   // are the same.
@@ -451,8 +455,8 @@ test('aRateThatAllowsFewerCallsIsRefused', () => {
   delete withoutNotes.capabilities.notes
   assert.deepEqual(planLock(planLock(withoutNotes, apart).lock, changed('notes', spec => {
     spec.calls['notes.list'].bucket = 'noteWrites'
-  }, apart)).breaches, ['notes: notes.list and notes.write share the bucket noteWrites now, ' +
-    'where they didn\'t, so each can be made less often'])
+  }, apart)).breaches, ['capabilities/notes.json: notes.list and notes.write share the bucket ' +
+    'noteWrites now'])
 
   // The real notify spec's bucket, as the cuts first showed up there under "Needs review".
   const real = join(import.meta.dirname, '..')
@@ -464,12 +468,10 @@ test('aRateThatAllowsFewerCallsIsRefused', () => {
   }
   assert.deepEqual(notify(spec => {
     spec.limits.notifyBurst.value = 9
-  }), ['notify: the bucket notifications allows fewer calls than it did, with a burst of 9, ' +
-    'not 10'])
+  }), ['capabilities/notify.json: the bucket notifications\' burst went down from 10 to 9'])
   assert.deepEqual(notify(spec => {
     spec.limits.notifyRefill.seconds = 7
-  }), ['notify: the bucket notifications allows fewer calls than it did, with one back every ' +
-    '7 s, not every 6 s'])
+  }), ['capabilities/notify.json: the bucket notifications\' refillEvery went up from 6 s to 7 s'])
 })
 
 test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
@@ -513,8 +515,7 @@ test('theStepSummaryShowsWhatNeedsAPerson', () => {
   assert.equal(stepSummary(review.entries, review.breaches, false), [
     '## Wire lock: needs review',
     '',
-    'These change policy rather than what a call takes or gives, so a person should check each ' +
-      'before this merges.',
+    'Check each before this merges.',
     '',
     '- notes: the permission notes-read\'s tier went from standard to permissive',
     '',
@@ -523,9 +524,11 @@ test('theStepSummaryShowsWhatNeedsAPerson', () => {
     spec.limits.noteBurst.value = 9
   }))
   const summary = stepSummary(narrowed.entries, narrowed.breaches, true)
-  assert.ok(summary.startsWith('## Wire lock: the base has no lock\n'), summary)
-  assert.ok(summary.includes('\n## Wire lock: refused\n\nNothing was written.\n\n- notes: the ' +
-    'bucket noteWrites allows fewer calls than it did, with a burst of 9, not 10\n'), summary)
+  assert.ok(summary.startsWith('## Wire lock: bootstrap\n\nThe base has no ' +
+    '`modules/protocol/wire.lock.json`, so this run used the reviewed seed as its base. Only the ' +
+    'commit that adds the lock should see this.\n'), summary)
+  assert.ok(summary.includes('\n## Wire lock: refused\n\nNothing was written.\n\n- ' +
+    'capabilities/notes.json: the bucket noteWrites\' burst went down from 10 to 9\n'), summary)
   assert.ok(!summary.includes('needs review'), summary)
   const quiet = planLock(locked, fresh())
   assert.equal(stepSummary(quiet.entries, quiet.breaches, false), '')
@@ -564,8 +567,8 @@ test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
   const base = planLock(locked, withKind).lock
   assert.deepEqual(planLock(base, changed('slack', spec => {
     spec.enums.MessageKind.push('huddle')
-  }, withKind)).breaches, ['slack: the enum MessageKind gained the value huddle, which an ' +
-    'answer can give, so an installed module could meet a value it doesn\'t know'])
+  }, withKind)).breaches, ['capabilities/slack.json: the enum MessageKind gained the value ' +
+    'huddle, which an answer can give, so an installed module could meet a value it doesn\'t know'])
 
   // An enum only an arg takes can take more, as every old call still sends a value it knows.
   const withMood = changed('notes', spec => {
@@ -649,7 +652,7 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
     return planLock(realLock, specs)
   }
   const cut = (name: string, change: (spec: any) => void, wanted: string) =>
-    assert.deepEqual(plan(name, change).breaches, [`${name}: ${wanted}`])
+    assert.deepEqual(plan(name, change).breaches, [`capabilities/${name}.json: ${wanted}`])
   const outside = 'saved values outside it stop loading'
   cut('jobs', spec => {
     spec.limits.dailyCapRange.range = [1, 400]
@@ -754,7 +757,7 @@ test('aSpecThatGoesIsRefused', () => {
   specs.specs = specs.specs.filter(spec => spec.capability !== 'board')
   specs.core.capabilities = specs.core.capabilities.filter(name => name !== 'board')
   assert.deepEqual(planLock(locked, specs).breaches, [
-    'board: core.json doesn\'t list it any more, so every call it had is gone',
+    'core.json: the capability board is gone',
   ])
 })
 
@@ -769,7 +772,7 @@ function coreChanged(change: (core: any) => void, from: Specs = fresh()): Specs 
 function coreRefused(change: (core: any) => void, wanted: string[], from = fresh()) {
   const base = planLock(locked, from).lock
   assert.deepEqual(planLock(base, coreChanged(change, from)).breaches,
-    wanted.map(line => `core: ${line}`))
+    wanted.map(line => `core.json: ${line}`))
 }
 
 test('aCoreCodeThatGoesIsRefused', () => {
@@ -890,21 +893,22 @@ test('theSummarySaysWhatEachRevisionGets', () => {
   assert.deepEqual(lines.filter(line => !line.startsWith('  + ') || !line.includes('board')), [
     'storage 1 -> 2',
     'notes 2 -> 3',
-    '  nothing new, so something already there changed in a way modules can notice',
+    '  nothing added, and nothing taken away',
     'slack 1 -> 2',
     '  + the call slack.team (since slack 2)',
     'board is new, at 1',
     'Unchanged: core at 1',
-    'Needs review, as these change policy rather than what a call takes or gives:',
+    'Needs review:',
     '  storage: the limit storageWriteEvery went from 1 s to 2 s',
   ])
   assert.ok(lines.includes('  + the call board.cards (since board 1)'), lines.join('\n'))
-  assert.deepEqual(summaryLines(planLock(locked, changed('slack', spec => {
+  // A refused entry is left out, as the generator prints each breach once, by its spec file.
+  const breach = planLock(locked, changed('slack', spec => {
     delete spec.calls['slack.user']
-  })).entries).slice(0, 2), [
-    'slack is refused:',
-    '  - the call slack.user is gone',
-  ])
+  }))
+  assert.deepEqual(summaryLines(breach.entries),
+    ['Unchanged: core at 1, storage at 1, notes at 2, board at 1'])
+  assert.deepEqual(breach.breaches, ['capabilities/slack.json: the call slack.user is gone'])
 })
 
 // A lock that's gone or broken is an error, never an empty lock, which would take any change.
@@ -1133,8 +1137,8 @@ test('checkListsEachBreach', () => {
   const before = snapshot(root)
   const result = run(protocol, root, true, noDocs)
   assert.deepEqual(result.breaches, [
-    'notes: notes.write\'s arg title takes less than it did',
-    'slack: the call slack.user is gone',
+    'capabilities/notes.json: notes.write\'s arg title takes less than it did',
+    'capabilities/slack.json: the call slack.user is gone',
   ])
   assert.deepEqual(result.stale, [])
   assert.deepEqual(snapshot(root), before)
@@ -1145,7 +1149,7 @@ test('plainGenerateWritesNothingOnABreach', () => {
   edit(protocol, 'slack', dropSlackUser)
   const before = snapshot(root)
   const result = run(protocol, root, false, noDocs)
-  assert.deepEqual(result.breaches, ['slack: the call slack.user is gone'])
+  assert.deepEqual(result.breaches, ['capabilities/slack.json: the call slack.user is gone'])
   assert.deepEqual(result.written, [])
   assert.deepEqual(snapshot(root), before)
 })

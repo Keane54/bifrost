@@ -25,7 +25,8 @@ export interface EntryPlan {
   added: { item: string; revision: number }[]
   // Each way the change narrows what a module relies on, any of which stops the whole plan.
   refused: string[]
-  // Each change to policy that was already there, which a person reviews.
+  // Each change to policy that was already there, or a unit only the docs read, which a person
+  // reviews.
   review: string[]
 }
 
@@ -33,10 +34,15 @@ export interface Plan {
   lock: Lock
   // The core's plan, then each capability's in core.json's order.
   entries: EntryPlan[]
-  // Every refused line, naming the core or its capability, and each capability that's gone.
-  // When there's any, the lock means nothing and nothing may be written.
+  // Every refused line, after the spec file to edit, as "capabilities/slack.json: ...", and a
+  // line in core.json for each capability that's gone. When there's any, the lock means nothing
+  // and nothing may be written.
   breaches: string[]
 }
+
+// The file that holds what an entry of the plan is made from: core.json, or a capability's spec.
+export const specFile = (name: string) => (name === 'core' ? 'core.json'
+  : `capabilities/${name}.json`)
 
 // The items the base has no revision for, with the one they come in.
 function added(items: Item[], base: Introduced | CoreIntroduced | undefined,
@@ -100,16 +106,18 @@ export function planLock(base: Lock, specs: Specs): Plan {
     })
   }
 
-  const breaches = entries.flatMap(entry => entry.refused.map(line => `${entry.name}: ${line}`))
+  const breaches = entries.flatMap(entry =>
+    entry.refused.map(line => `${specFile(entry.name)}: ${line}`))
   const listed = new Set(specs.specs.map(spec => spec.capability))
   for (const name of Object.keys(base.capabilities).filter(each => !listed.has(each))) {
-    breaches.push(`${name}: core.json doesn't list it any more, so every call it had is gone`)
+    breaches.push(`core.json: the capability ${name} is gone`)
   }
   return { lock: { generatedBy, lockVersion, core, capabilities }, entries, breaches }
 }
 
-// The plan as the generator prints it: each entry that changes, with what it adds and anything
-// refused, then the ones that stay as they were on one line, and last what needs review.
+// The plan as the generator prints it: each entry that changes, with what it adds, then the ones
+// that stay as they were on one line, and last what needs review. An entry that's refused is left
+// out, as the generator prints each of its breaches once, by its spec file, after this.
 export function summaryLines(entries: EntryPlan[]): string[] {
   const lines: string[] = []
   const unchanged: string[] = []
@@ -117,11 +125,7 @@ export function summaryLines(entries: EntryPlan[]): string[] {
     .map(line => `  ${entry.name}: ${line}`)))
   for (const entry of entries) {
     const { name, from, to } = entry
-    if (entry.refused.length > 0) {
-      lines.push(`${name} is refused:`)
-      lines.push(...entry.refused.map(line => `  - ${line}`))
-      continue
-    }
+    if (entry.refused.length > 0) continue
     if (from === to) {
       unchanged.push(`${name} at ${to}`)
       continue
@@ -130,14 +134,11 @@ export function summaryLines(entries: EntryPlan[]): string[] {
     lines.push(...entry.added.map(({ item, revision }) =>
       `  + ${item} (since ${name} ${revision})`))
     if (entry.added.length === 0 && entry.review.length === 0) {
-      lines.push('  nothing new, so something already there changed in a way modules can notice')
+      lines.push('  nothing added, and nothing taken away')
     }
   }
   if (unchanged.length > 0) lines.push(`Unchanged: ${unchanged.join(', ')}`)
-  if (review.length > 0) {
-    lines.push('Needs review, as these change policy rather than what a call takes or gives:',
-      ...review)
-  }
+  if (review.length > 0) lines.push('Needs review:', ...review)
   return lines
 }
 
@@ -147,9 +148,9 @@ export function summaryLines(entries: EntryPlan[]): string[] {
 export function stepSummary(entries: EntryPlan[], breaches: string[], bootstrap: boolean): string {
   const sections: string[] = []
   if (bootstrap) {
-    sections.push('## Wire lock: the base has no lock\n\nThe base commit has no ' +
-      '`modules/protocol/wire.lock.json`, so this run took the checkout\'s own lock as its base. ' +
-      'Only the commit that brings the lock in should see this.')
+    sections.push('## Wire lock: bootstrap\n\nThe base has no `modules/protocol/wire.lock.json`, ' +
+      'so this run used the reviewed seed as its base. Only the commit that adds the lock should ' +
+      'see this.')
   }
   if (breaches.length > 0) {
     sections.push(['## Wire lock: refused', '', 'Nothing was written.', '',
@@ -158,9 +159,8 @@ export function stepSummary(entries: EntryPlan[], breaches: string[], bootstrap:
   const review = entries.flatMap(entry => (entry.refused.length > 0 ? []
     : entry.review.map(line => `- ${entry.name}: ${line}`)))
   if (review.length > 0) {
-    const intro = 'These change policy rather than what a call takes or gives, so a person ' +
-      'should check each before this merges.'
-    sections.push(['## Wire lock: needs review', '', intro, '', ...review].join('\n'))
+    sections.push(['## Wire lock: needs review', '', 'Check each before this merges.', '',
+      ...review].join('\n'))
   }
   return sections.length === 0 ? '' : `${sections.join('\n\n')}\n`
 }

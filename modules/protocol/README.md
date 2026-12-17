@@ -33,19 +33,21 @@ node modules/protocol/generate.ts --check   # check, and write nothing
 
 Both check `core.json` and every spec, work out each revision against the lock at a base commit
 (see "Revisions and the lock") and print what the change does: for the core and each capability,
-its old and new revision and each item it adds with the revision it comes in, or what it takes
-away that's refused. Then the plain run makes every output, checks them as a set, and writes each
-generated file that isn't what the specs make, the lock among them, through a temporary file
-that's renamed into place once they're all written, and removes any file in a generated folder
-that nothing makes any more. A rename swaps a whole file in, so a run that fails partway leaves
-every file as it was or as it should be, and says how many it wrote, which another run finishes.
-`--check` writes nothing and fails with each file that's stale, which is the `capabilities` step
-of `scripts/check.sh`, so CI fails when someone edits a spec and forgets to generate.
+its old and new revision and each item it adds with the revision it comes in. Then the plain run
+makes every output, checks them as a set, and writes each generated file that isn't what the specs
+make, the lock among them, through a temporary file that's renamed into place once they're all
+written, and removes any file in a generated folder that nothing makes any more. A rename swaps a
+whole file in, so a run that fails partway leaves every file as it was or as it should be, and
+says how many it wrote, which another run finishes. `--check` writes nothing and fails with each
+file that's stale, which is the `capabilities` step of `scripts/check.sh`, so CI fails when
+someone edits a spec and forgets to generate.
 
 A spec with a problem fails both, with one line for each problem naming the file and the key path,
 such as `capabilities/slack.json: calls["slack.history"].args.limit: ...`, so one run shows them
 all. A change that takes something away from installed modules fails both too and writes nothing
-at all, even without `--check`, so a red check can't be turned green by running the generator.
+at all, even without `--check`, so a red check can't be turned green by running the generator. It
+prints each thing it refuses once, on stderr, after the spec file to edit, such as
+`capabilities/slack.json: the call slack.user is gone`.
 
 Both also take `--base <git ref>`, the commit whose `wire.lock.json` is the base. CI hands it the
 PR's base commit, or the commit before the push, through `BIFROST_PROTOCOL_BASE`, and in CI
@@ -350,8 +352,8 @@ branch, still makes slack 2, and taking it all out again gives 1 back.
 Had you also cut `slack.history`'s limit from 50 to 30, the run would write nothing and say:
 
 ```text
-slack is refused:
-  - slack.history's arg limit takes less than it did
+capabilities/slack.json: slack.history's arg limit takes less than it did
+Nothing was written. Undo these changes, or add the new call or limit beside the old one.
 ```
 
 so you keep the range, and where a call really has to work another way, add a new call beside it.

@@ -92,11 +92,11 @@ const emDash = '\u2014'
 const beforeArgs = new Set(['module-off', 'unknown-call', 'not-allowed', 'bad-input'])
 
 // The keys a spec or core.json used to carry by hand, which the generated wire.lock.json holds
-// now, so a spec that still says one is told where it went.
+// now, so a spec that still says one is told where it went. Only some objects ever took one, so
+// the message doesn't say this one did.
 const lockHolds: Record<string, string> = {
-  version: 'wire.lock.json holds the revision, which the generator works out against the base',
-  since: 'wire.lock.json holds the revision that brought each item, which the generator works ' +
-    'out against the base',
+  version: 'the generator keeps the revision in wire.lock.json',
+  since: 'the generator keeps each item\'s revision in wire.lock.json',
 }
 
 // One file's checks, which add their problems to the shared list.
@@ -134,7 +134,7 @@ class FileCheck {
     for (const key of Object.keys(value)) {
       if (keys.includes(key)) continue
       this.fail([...path, key], Object.hasOwn(lockHolds, key)
-        ? `isn't a key ${what} takes any more, as ${lockHolds[key]}`
+        ? `isn't a key ${what} takes; ${lockHolds[key]}`
         : `isn't a key ${what} takes`)
     }
     for (const key of required) {

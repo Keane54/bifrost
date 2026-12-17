@@ -2,8 +2,9 @@
 // lock at a base commit, then writes the Swift, the TypeScript, the tables in
 // docs/behaviour/modules.md, which has to be there, and the lock they describe. A change that
 // would break a module that's already installed writes nothing and fails, with --check or
-// without. --check writes nothing either way and fails listing each file that's stale, which
-// check.sh's capabilities step runs. Both print what the change does to each revision first.
+// without, and prints each thing it refuses once, by the spec file to edit. --check writes
+// nothing either way and fails listing each file that's stale, which check.sh's capabilities step
+// runs. Both print what the change does to each revision first.
 //
 // The base is wire.lock.json as the --base commit has it, which CI sets to the PR's base or the
 // commit before the push, so a lock rewritten in the same change can't vouch for itself. In CI
@@ -71,7 +72,8 @@ try {
   }
   const count = result.specs === 1 ? '1 capability spec' : `${result.specs} capability specs`
   if (result.breaches.length > 0) {
-    for (const breach of result.breaches) console.error(`wire.lock.json: ${breach}`)
+    // Each breach once, by the spec file to edit, as the summary above leaves them out.
+    for (const breach of result.breaches) console.error(breach)
     console.error('Nothing was written. Undo these changes, or add the new call or limit ' +
       'beside the old one.')
     process.exit(1)

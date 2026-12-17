@@ -61,9 +61,9 @@ function problems(root: string): Problem[] {
   return []
 }
 
-// What the checker says about a since it finds, as wire.lock.json holds them now.
-const sinceHeld = 'wire.lock.json holds the revision that brought each item, which the ' +
-  'generator works out against the base'
+// What the checker says about a since it finds, as wire.lock.json holds them now. Only some
+// objects ever took one, so it never says the object did.
+const sinceHeld = 'the generator keeps each item\'s revision in wire.lock.json'
 
 const core = (files: Files) => files['core.json']
 const storage = (files: Files) => files['capabilities/storage.json']
@@ -690,7 +690,8 @@ const badCases: BadCase[] = [
   },
 
   // wire.lock.json holds the revisions and when each item came, so a spec that still says either
-  // is told where they went, as is core.json.
+  // is told where they went, as is core.json, whether or not the object ever took the key, as a
+  // permission never took since and core.json's limits never did either.
   {
     name: 'a version in a spec',
     change: files => {
@@ -698,8 +699,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/slack.json',
     path: 'version',
-    message: 'isn\'t a key a spec takes any more, as wire.lock.json holds the revision, which ' +
-      'the generator works out against the base',
+    message: 'isn\'t a key a spec takes; the generator keeps the revision in wire.lock.json',
   },
   {
     name: 'a version in core.json',
@@ -708,8 +708,7 @@ const badCases: BadCase[] = [
     },
     file: 'core.json',
     path: 'version',
-    message: 'isn\'t a key core.json takes any more, as wire.lock.json holds the revision, ' +
-      'which the generator works out against the base',
+    message: 'isn\'t a key core.json takes; the generator keeps the revision in wire.lock.json',
   },
   {
     name: 'since on a call',
@@ -718,7 +717,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'calls["notes.list"].since',
-    message: `isn't a key a call takes any more, as ${sinceHeld}`,
+    message: `isn't a key a call takes; ${sinceHeld}`,
   },
   {
     name: 'since on an arg',
@@ -727,7 +726,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'calls["notes.list"].args.limit.since',
-    message: `isn't a key an int form takes any more, as ${sinceHeld}`,
+    message: `isn't a key an int form takes; ${sinceHeld}`,
   },
   {
     name: 'since on a field',
@@ -736,7 +735,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'types.Note.fields.tags.since',
-    message: `isn't a key a type form takes any more, as ${sinceHeld}`,
+    message: `isn't a key a type form takes; ${sinceHeld}`,
   },
   {
     name: 'since on a limit',
@@ -745,7 +744,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'limits.noteList.since',
-    message: `isn't a key a range limit takes any more, as ${sinceHeld}`,
+    message: `isn't a key a range limit takes; ${sinceHeld}`,
   },
   {
     name: 'since on a refusal',
@@ -754,7 +753,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'refusals["note-locked"].since',
-    message: `isn't a key a refusal takes any more, as ${sinceHeld}`,
+    message: `isn't a key a refusal takes; ${sinceHeld}`,
   },
   {
     name: 'since in core.json',
@@ -763,7 +762,16 @@ const badCases: BadCase[] = [
     },
     file: 'core.json',
     path: 'limits.callBurst.since',
-    message: `isn't a key a value limit takes any more, as ${sinceHeld}`,
+    message: `isn't a key a value limit takes; ${sinceHeld}`,
+  },
+  {
+    name: 'since on a permission, which never took it',
+    change: files => {
+      notes(files).permissions['notes-read'].since = 2
+    },
+    file: 'capabilities/notes.json',
+    path: 'permissions["notes-read"].since',
+    message: `isn't a key a permission takes; ${sinceHeld}`,
   },
 
   // A long string in an example.
