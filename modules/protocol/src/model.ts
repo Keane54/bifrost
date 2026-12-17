@@ -205,6 +205,33 @@ export function aboveBaseline(model: CapabilityModel, lock: Lock, baseline: Base
     .filter(wire => introduced.calls[wire] > revision))
 }
 
+// An arg that came after its call and after the framework baseline, with the revision that brought
+// it, so a host that has the call may still not take it.
+export interface LaterArg {
+  name: string
+  since: number
+}
+
+// Each of a capability's calls that has later args, by wire name, with those args in the order the
+// client takes them, which the generated call only takes once withOptions says the host does. An
+// arg that came with its call is there whenever the call is, and one the baseline has is there on
+// every host, so neither counts.
+export function laterArgs(model: CapabilityModel, lock: Lock,
+  baseline: Baseline): Map<string, LaterArg[]> {
+  const name = model.spec.capability
+  const revision = baseline[name] ?? 0
+  const { introduced } = lock.capabilities[name]
+  const later = new Map<string, LaterArg[]>()
+  for (const call of model.calls) {
+    const after = Math.max(introduced.calls[call.wire], revision)
+    const args = clientOrder(call)
+      .map(arg => ({ name: arg.name, since: introduced.args[call.wire][arg.name] }))
+      .filter(arg => arg.since > after)
+    if (args.length > 0) later.set(call.wire, args)
+  }
+  return later
+}
+
 // Where bifrost hands a capability's calls when its spec has no sdk: straight on bifrost.
 export const sdkRoot = 'bifrost'
 

@@ -5,6 +5,6 @@
     "types": [],
     "noEmit": true
   },
-  "include": ["src", "test/types.check.tsx"],
+  "include": ["src", "test/types.check.tsx", "test/options.check.ts"],
   "exclude": ["src/testing", "src/build", "src/release", "src/cli.ts"]
 }

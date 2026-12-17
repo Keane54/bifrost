@@ -21,8 +21,8 @@ export type InventoryCapabilities = { readonly [name: string]: InventoryCapabili
 export interface Support {
   // Whether the host has the call.
   has(wire: string): boolean
-  // Whether the host takes the arg on the call, for an arg that came after its call. Nothing
-  // public uses it yet.
+  // Whether the host takes the arg on the call, which withOptions asks for an option that came
+  // after its call and the baseline.
   hasArg(wire: string, arg: string): boolean
   // The host's revision of the capability, or undefined when it doesn't have it.
   revision(capability: string): number | undefined

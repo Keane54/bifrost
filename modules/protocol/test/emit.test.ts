@@ -28,6 +28,7 @@ import type { Releases } from '../src/releases.ts'
 import { run } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
 import type { Json, Spec } from '../src/spec.ts'
+import { laterFixture } from './later.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const golden = join(import.meta.dirname, 'golden')
@@ -51,6 +52,15 @@ const files = outputs(loadSpecs(good), goodLock, goodReleases)
 // That frozen baseline, notes at 1 and everything else at the lock's revision.
 const fixtureBaseline = goodReleases.baselines['1']
 
+// The good fixture one step on, where slack.history takes cursor from slack 2 and since from slack
+// 3 (later.ts), made against the same table, whose baseline still has slack at 1. Its slack client
+// and its catalogue, whose inventory is a host with both options, have golden copies of their own,
+// named later-<name>.golden.
+const later = laterFixture()
+const laterFiles = outputs(later.specs, later.lock, goodReleases)
+const laterGolden = (path: string) =>
+  path.endsWith('/client/generated/slack.ts') || path.endsWith('/client/generated/catalogue.json')
+
 // The golden copy's name for an output: its file name, with the TypeScript ones saying which
 // half of the framework they're for.
 function goldenName(path: string): string {
@@ -64,6 +74,9 @@ if (process.env.UPDATE_GOLDEN === '1') {
   rmSync(golden, { recursive: true, force: true })
   mkdirSync(golden, { recursive: true })
   for (const [path, text] of files) writeFileSync(join(golden, goldenName(path)), text)
+  for (const [path, text] of laterFiles) {
+    if (laterGolden(path)) writeFileSync(join(golden, `later-${goldenName(path)}`), text)
+  }
 }
 
 // Compares each output the filter picks with its golden copy, and says which it compared, so a
@@ -116,6 +129,9 @@ test('aFixtureSpecGivesTheCommittedExamples', () => {
 
 test('everyGoldenCopyIsAnOutput', () => {
   const made = new Set([...files.keys()].map(goldenName))
+  for (const path of laterFiles.keys()) {
+    if (laterGolden(path)) made.add(`later-${goldenName(path)}`)
+  }
   for (const name of readdirSync(golden)) assert.ok(made.has(name), `${name} is left over`)
 })
 
@@ -399,6 +415,119 @@ test('anArgThatCameAfterTheBaselineIsLeftOutOfIt', () => {
   assert.deepEqual(after, before.filter(arg => arg !== 'topic'))
   assert.deepEqual(baselineInventory(specs, later, { ...fixtureBaseline, notes: 2 })
     .notes.calls['notes.write'], before)
+})
+
+// The later step plans as the generator would: slack.history's cursor at slack 2 and since at 3,
+// with the rest of the fixture as it was.
+test('theLaterStepIsTheGeneratorsOwn', () => {
+  assert.equal(later.lock.capabilities.slack.revision, 3)
+  assert.deepEqual(later.lock.capabilities.slack.introduced.args['slack.history'],
+    { channel: 1, limit: 1, cursor: 2, since: 3 })
+  for (const name of ['storage', 'notes', 'board']) {
+    assert.deepEqual(later.lock.capabilities[name], goodLock.capabilities[name], name)
+  }
+})
+
+// A call with options that came after it and the baseline gets withOptions, which closes over its
+// own wire name and the host's support, and is typed as the intersection of the call, with those
+// options never, and its withOptions. Nothing else in the step changes: the other clients and the
+// baseline are the good fixture's own.
+test('aCallWithLaterOptionsGetsWithOptions', () => {
+  const picked = [...laterFiles.keys()].filter(laterGolden).sort()
+  for (const path of picked) {
+    const want = readFileSync(join(golden, `later-${goldenName(path)}`), 'utf8')
+    assert.equal(laterFiles.get(path), want, `${path} differs from its golden copy`)
+  }
+  assert.equal(picked.length, 2)
+  const slack = clientFile(laterFiles, 'slack.ts')
+  assert.equal(slack.match(/^ +\w+: withOptions</gm)?.length, 1)
+  assert.ok(slack.includes([
+    '    history: withOptions<SlackHistory>(',
+    '      (channel: string, options?: SlackHistoryOptions): Promise<SlackPage> =>',
+  ].join('\n')), slack)
+  assert.ok(slack.includes("      option => support.hasArg('slack.history', option),\n    ),\n"))
+  assert.ok(slack.includes([
+    'export interface SlackHistoryLater {',
+    '  readonly cursor: 2',
+    '  readonly since: 3',
+    '}',
+  ].join('\n')))
+  assert.ok(slack.includes([
+    'export type SlackHistory<P extends keyof SlackHistoryLater = never> = ' +
+      'SlackHistoryCall<P> & {',
+    '  withOptions<const A extends readonly (keyof SlackHistoryLater)[]>(',
+    '    ...options: A',
+    '  ): SlackHistory<P | Requested<keyof SlackHistoryLater, A>> | undefined',
+    '}',
+  ].join('\n')))
+  for (const [path, text] of laterFiles) {
+    if (!path.startsWith('modules/framework/') || path.includes('/slack.ts') ||
+      path.includes('/catalogue.')) continue
+    assert.equal(text, files.get(path), path)
+  }
+})
+
+// No call in the good fixture has an option that came after it and the baseline, notes.list's
+// limit included, as it came with its call, so none of its clients has withOptions, takes
+// hasArg or imports options.ts.
+test('aCallWithNoLaterOptionsHasNoWithOptions', () => {
+  for (const [path, text] of files) {
+    if (!path.includes('/client/generated/')) continue
+    assert.ok(!text.includes('withOptions') && !text.includes('hasArg'), path)
+    assert.ok(!text.includes('options.ts'), path)
+  }
+  assert.ok(clientFile(files, 'notes.ts').includes("...(support.has('notes.list')"))
+})
+
+// An option the baseline has is on every host, so it's typed as direct and isn't one withOptions
+// can name, and once the baseline has every option the call has no withOptions at all.
+test('anOptionTheBaselineHasIsDirect', () => {
+  const at2 = clientFile(outputs(later.specs, later.lock, goodReleases, undefined,
+    { ...fixtureBaseline, slack: 2 }), 'slack.ts')
+  assert.ok(at2.includes('export interface SlackHistoryLater {\n  readonly since: 3\n}'), at2)
+  assert.ok(at2.includes('  readonly cursor?: string\n'), at2)
+  const at3 = clientFile(outputs(later.specs, later.lock, goodReleases, undefined,
+    { ...fixtureBaseline, slack: 3 }), 'slack.ts')
+  assert.ok(!at3.includes('withOptions') && !at3.includes('hasArg'), at3)
+  assert.ok(at3.includes('      options?: { readonly limit?: number; readonly cursor?: string; ' +
+    'readonly since?: number },\n'), at3)
+})
+
+// A call that came after the baseline and has later options of its own is spread on only when the
+// host has it, with withOptions inside, so a module asks bifrost.slack.history?.withOptions(...).
+// Here the baseline has no slack at all, so history came after it, and cursor and since after
+// history.
+test('aCallAboveTheBaselineKeepsItsWithOptions', () => {
+  const { slack: _slack, ...noSlack } = fixtureBaseline
+  const made = clientFile(outputs(later.specs, later.lock, goodReleases, undefined, noSlack),
+    'slack.ts')
+  assert.deepEqual(guarded(made), ['slack.channels', 'slack.history', 'slack.thread', 'slack.user'])
+  assert.ok(made.includes([
+    "    ...(support.has('slack.history')",
+    '      ? {',
+  ].join('\n')), made)
+  assert.ok(made.includes([
+    '          history: withOptions<SlackHistory>(',
+    '            (channel: string, options?: SlackHistoryOptions): Promise<SlackPage> =>',
+  ].join('\n')), made)
+  assert.ok(made.includes('export interface SlackHistoryLater {\n  readonly cursor: 2\n' +
+    '  readonly since: 3\n}'), made)
+})
+
+// withOptions only gates a call's { } group, so the generator refuses a later arg by position
+// rather than type it as if every host took it.
+test('aLaterArgByPositionIsRefused', () => {
+  const specs = structuredClone(later.specs)
+  const slack = specs.specs.find(spec => spec.capability === 'slack')
+  assert.ok(slack !== undefined)
+  slack.calls['slack.history'].client = 'history(channel, since, { limit, cursor })'
+  assert.throws(() => outputs(specs, later.lock, goodReleases), {
+    name: 'Error',
+    message: 'capabilities/slack.json: slack.history\'s arg since came after the call, so it ' +
+      'has to go in the call\'s { } group, where withOptions can leave it out until the host ' +
+      'takes it',
+  })
+  assert.throws(() => outputs(specs, later.lock, goodReleases), OutputError)
 })
 
 test('noSpecsListedWritesNothing', () => {

@@ -7,10 +7,10 @@
 // as Bifrost checks every call again.
 import { aOrAn, comment, fit, grouped } from './layout.ts'
 import {
-  camel as camelName, clientOrder, hasKeptText, isOptional, models, oneOfName, permissionList,
-  refusalList, sampleKey, typesIn,
+  camel as camelName, clientOrder, hasKeptText, isOptional, models, oneOfName, pascal,
+  permissionList, refusalList, sampleKey, typesIn,
 } from './model.ts'
-import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
+import type { ArgModel, CallModel, CapabilityModel, Form, LaterArg, TypeModel } from './model.ts'
 import { countRange, parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
 import type { Json, Limit, Specs, Target } from './spec.ts'
@@ -139,12 +139,18 @@ function namedTypes(forms: Form[]): Set<string> {
 }
 
 // client/generated/<name>.ts. above holds the wire names of the calls that came after the
-// framework baseline, which the factory only hands out when the host has them.
-export function tsClient(model: CapabilityModel, above: ReadonlySet<string> = new Set()): string {
+// framework baseline, which the factory only hands out when the host has them, and later each
+// call's args that came after it and the baseline, which it only takes through withOptions.
+export function tsClient(model: CapabilityModel, above: ReadonlySet<string> = new Set(),
+  later: ReadonlyMap<string, readonly LaterArg[]> = new Map()): string {
   const { spec, calls, types, camel } = model
   const lines = [...header(`capabilities/${spec.capability}.json`)]
   const needsDone = calls.some(call => call.answer.kind === 'null')
   if (calls.length > 0) lines.push('import type { Json } from \'../calls.ts\'')
+  if (later.size > 0) {
+    lines.push('import { withOptions } from \'../options.ts\'',
+      'import type { Gated, Requested } from \'../options.ts\'')
+  }
   lines.push('', ...comment(spec.doc, ''))
 
   for (const type of types) lines.push('', ...interfaceLines(type))
@@ -175,21 +181,31 @@ export function tsClient(model: CapabilityModel, above: ReadonlySet<string> = ne
 
   if (calls.length > 0) {
     if (needsDone) lines.push('', 'const done = (): void => undefined')
+    for (const call of calls) {
+      const args = later.get(call.wire)
+      if (args !== undefined) lines.push(...laterTypes(model, call, args))
+    }
+    const gated = later.size === 0 ? '' : ' A call with options that came after it and the ' +
+      'baseline only takes them through withOptions, which asks support whether the host does.'
     lines.push(
       '',
       ...comment([`${spec.capability}.json's calls, each made through call under its wire name ` +
         'with only the args Bifrost takes, so a left-out one is dropped rather than sent. A call ' +
         'that came after the framework baseline is only there when support says the host has ' +
-        'it, and is left out otherwise, so a module can test for it.'], ''),
+        `it, and is left out otherwise, so a module can test for it.${gated}`], ''),
       `export function ${camel}Calls(`,
       '  call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,',
-      '  support: { readonly has: (wire: string) => boolean },',
+      ...(later.size === 0
+        ? ['  support: { readonly has: (wire: string) => boolean },']
+        : ['  support: {', '    readonly has: (wire: string) => boolean',
+          '    readonly hasArg: (wire: string, arg: string) => boolean', '  },']),
       ') {',
       '  return Object.freeze({',
     )
     for (const call of calls) {
+      const type = later.has(call.wire) ? laterName(model, call) : undefined
       if (!above.has(call.wire)) {
-        lines.push(...comment(call.doc, '    '), ...clientCall(call, '    '))
+        lines.push(...comment(call.doc, '    '), ...clientCall(call, '    ', type))
         continue
       }
       // Spread in only when the host has it, so the key isn't there at all otherwise, which
@@ -198,7 +214,7 @@ export function tsClient(model: CapabilityModel, above: ReadonlySet<string> = ne
         `    ...(support.has(${tsString(call.wire)})`,
         '      ? {',
         ...comment(call.doc, '          '),
-        ...clientCall(call, '          '),
+        ...clientCall(call, '          ', type),
         '        }',
         '      : {}),',
       )
@@ -206,6 +222,57 @@ export function tsClient(model: CapabilityModel, above: ReadonlySet<string> = ne
     lines.push('  })', '}')
   }
   return `${lines.join('\n')}\n`
+}
+
+// The name of a call with later options' type, such as SlackHistory, which its Later, Options and
+// Call types start with too.
+const laterName = (model: CapabilityModel, call: CallModel) =>
+  `${model.pascal}${pascal(call.client.name)}`
+
+// A call's { } group, each member as its type has it.
+const groupMembers = (options: readonly ArgModel[]) => options.map(arg =>
+  `readonly ${arg.name}${isOptional(arg) ? '?' : ''}: ${tsType(arg.form)}`)
+
+// The types of a call with later options: which options they are, with the revision that brought
+// each, every option it takes, the call taking the later ones in P, and the call as bifrost has it,
+// an intersection of that call and withOptions, which options.ts says why it is.
+function laterTypes(model: CapabilityModel, call: CallModel, later: readonly LaterArg[]): string[] {
+  const type = laterName(model, call)
+  const keys = `keyof ${type}Later`
+  const order = clientOrder(call)
+  const positional = order.slice(0, call.client.positional.length)
+  const options = order.slice(call.client.positional.length)
+  const group = options.every(isOptional) ? 'options?' : 'request'
+  const [first] = later
+  return [
+    '',
+    ...comment([`${call.wire}'s options that came after it and the framework baseline, with the ` +
+      `${model.spec.capability} revision that brought each.`], ''),
+    `export interface ${type}Later {`,
+    ...later.map(arg => `  readonly ${arg.name}: ${arg.since}`),
+    '}',
+    '',
+    ...comment([`Every option ${call.wire} takes, the later ones included.`], ''),
+    `export interface ${type}Options {`,
+    ...groupMembers(options).map(member => `  ${member}`),
+    '}',
+    '',
+    ...comment([`${call.wire} taking the later options in P and none of the others.`], ''),
+    `export type ${type}Call<P extends ${keys}> = (`,
+    ...positional.flatMap(arg => fit(`${local(arg.name, clientNames)}` +
+      `${isOptional(arg) ? '?' : ''}: ${tsType(arg.form)},`, '  ', 'ts')),
+    ...fit(`${group}: Gated<${type}Options, ${type}Later, P>,`, '  ', 'ts'),
+    `) => Promise<${tsType(call.answer, call)}>`,
+    '',
+    ...comment([`${call.wire} as bifrost has it, where withOptions(${tsString(first.name)}) ` +
+      `hands back the call typed to take ${first.name} too when the host takes it, and ` +
+      'undefined when it doesn\'t. Asking makes no call.'], ''),
+    `export type ${type}<P extends ${keys} = never> = ${type}Call<P> & {`,
+    `  withOptions<const A extends readonly (${keys})[]>(`,
+    '    ...options: A',
+    `  ): ${type}<P | Requested<${keys}, A>> | undefined`,
+    '}',
+  ]
 }
 
 function interfaceLines(type: TypeModel): string[] {
@@ -239,8 +306,23 @@ function clientLimit(limit: Limit): string {
   return grouped(limit.seconds * 1_000)
 }
 
-// One call on the factory's object, its property line at indent at.
-function clientCall(call: CallModel, at: string): string[] {
+// One call on the factory's object, its property line at indent at. A call with later options is
+// handed out through withOptions as its type, named later, which closes over its own wire name and
+// support, so there's no registry, and takes its { } group as that type's Options.
+function clientCall(call: CallModel, at: string, later?: string): string[] {
+  if (later === undefined) return callArrow(call, at, `${call.client.name}: `)
+  const inner = `${at}  `
+  return [
+    `${at}${call.client.name}: withOptions<${later}>(`,
+    ...callArrow(call, inner, '', `${later}Options`),
+    `${inner}option => support.hasArg(${tsString(call.wire)}, option),`,
+    `${at}),`,
+  ]
+}
+
+// The function that makes the call, after lead at indent at, with its { } group as the interface
+// named options when there's one, and written out otherwise.
+function callArrow(call: CallModel, at: string, lead: string, optionsType?: string): string[] {
   const inner = `${at}  `
   const deeper = `${inner}  `
   const order = clientOrder(call)
@@ -254,13 +336,12 @@ function clientCall(call: CallModel, at: string): string[] {
   // lines of their own as well when the group still doesn't, as fit only breaks at commas.
   const paramLines = params.flatMap(param => fit(`${param},`, inner, 'ts'))
   if (call.client.options !== undefined) {
-    const members = options.map(arg =>
-      `readonly ${arg.name}${isOptional(arg) ? '?' : ''}: ${tsType(arg.form)}`)
-    const head = `${group}${group === 'options' ? '?' : ''}: {`
-    const line = `${head} ${members.join('; ')} }`
+    const members = groupMembers(options)
+    const head = `${group}${group === 'options' ? '?' : ''}: ${optionsType ?? '{'}`
+    const line = optionsType === undefined ? `${head} ${members.join('; ')} }` : head
     params.push(line)
-    if (inner.length + line.length + 1 <= 100) {
-      paramLines.push(`${inner}${line},`)
+    if (inner.length + line.length + 1 <= 100 || optionsType !== undefined) {
+      paramLines.push(...fit(`${line},`, inner, 'ts'))
     } else {
       paramLines.push(`${inner}${head}`, ...members.map(member => `${deeper}${member}`),
         `${inner}},`)
@@ -276,13 +357,13 @@ function clientCall(call: CallModel, at: string): string[] {
   const args = sent.length === 0 ? '' : `, { ${sent.join(', ')} }`
   const answer = tsType(call.answer, call)
   const then = call.answer.kind === 'null' ? '.then(done)' : ''
-  const whole = `${call.client.name}: (${params.join(', ')}): Promise<${answer}> =>`
+  const whole = `${lead}(${params.join(', ')}): Promise<${answer}> =>`
   const body = `call(${tsString(call.wire)}${args})${then},`
   if (at.length + whole.length + 1 + body.length <= 100) return [`${at}${whole} ${body}`]
   if (at.length + whole.length <= 100 || params.length === 0) {
     return [...fit(whole, at, 'ts'), ...fit(body, inner, 'ts')]
   }
-  return [`${at}${call.client.name}: (`, ...paramLines,
+  return [`${at}${lead}(`, ...paramLines,
     ...fit(`): Promise<${answer}> =>`, at, 'ts'), ...fit(body, inner, 'ts')]
 }
 

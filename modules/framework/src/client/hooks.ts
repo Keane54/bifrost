@@ -3,6 +3,14 @@
 // useStorage, useModuleJob and useDiscuss hand back never reject, so a button can call one as it
 // is, and a refusal lands in error. A hook whose call the host doesn't have makes no call and
 // reports not-available-yet in error, through orAbsent, rather than throwing while it renders.
+//
+// A hook over a call with options that came later, which a host may not take, takes the call to
+// make as an argument, typed as bifrost has it, rather than reading it off bifrost. A module hands
+// it page ?? bifrost.slack.history on every render, so every hook still runs unconditionally, and
+// the hook asks withOptions on whatever it was given for an option it can use, such as cursor for
+// an older page, offering that only when the answer is a call. The call withOptions hands back fits
+// wherever bifrost's own is asked for, so nothing else is needed. No hook's call has a later
+// option yet, and client.test.ts tries the pattern on the protocol fixture's next step.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { BifrostCallError, bifrost } from './calls.ts'

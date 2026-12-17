@@ -11,7 +11,7 @@ import { swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.
 import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
-import { aboveBaseline, lockBaseline, models } from './model.ts'
+import { aboveBaseline, laterArgs, lockBaseline, models } from './model.ts'
 import type { Baseline } from './model.ts'
 import { framework } from './releases.ts'
 import type { Releases } from './releases.ts'
@@ -57,7 +57,18 @@ export function outputs(specs: Specs, lock: Lock, releases: Releases, docs?: str
     const name = capability.spec.capability
     files.set(`${model}/${capability.pascal}.generated.swift`, swiftCapability(capability))
     const above = aboveBaseline(capability, lock, baseline)
-    files.set(`${client}/${name}.ts`, tsClient(capability, above))
+    const later = laterArgs(capability, lock, baseline)
+    // withOptions only gates a call's { } group, so a later arg by position would be typed as if
+    // every host took it.
+    for (const call of capability.calls) {
+      const loose = (later.get(call.wire) ?? [])
+        .find(arg => !(call.client.options ?? []).includes(arg.name))
+      if (loose === undefined) continue
+      throw new OutputError(`capabilities/${name}.json: ${call.wire}'s arg ${loose.name} came ` +
+        'after the call, so it has to go in the call\'s { } group, where withOptions can leave ' +
+        'it out until the host takes it')
+    }
+    files.set(`${client}/${name}.ts`, tsClient(capability, above, later))
     files.set(`${testing}/${name}.ts`, tsTesting(capability))
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))

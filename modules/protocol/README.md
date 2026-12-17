@@ -77,7 +77,7 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and a reader for each sample answer with a `shape`, which sample-data.json keeps under `calls`. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; `CapabilityServices`, which holds a service for every capability; and `HostInventory.current`, what this build implements, with each capability at the lock's revision and each call's arg keys, the value the catalogue holds as its inventory |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
-| `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from. A call that came after the framework baseline is only there when the host's inventory lists it (see "The baseline and the client") |
+| `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from. A call that came after the framework baseline is only there when the host's inventory lists it, and an option that came after its call and the baseline only through `withOptions` (see "The baseline and the client") |
 | `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's revision and permissions, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
 | `modules/framework/src/client/generated/baseline.ts` | What the SDK knows before it reads a host's inventory: `CapabilityName`, every capability a module can ask `bifrost.host` about, the inventory schema it reads, and the framework baseline in the inventory's shape, which it assumes for a host that sends none |
@@ -488,6 +488,27 @@ carries nothing meant for tooling. The emitter tests make the goldens against a 
 fixture's notes at 1, so `client-notes.ts.golden` shows a call above it, and the framework's
 `test/fixtures/generated` holds copies of that file and `client-baseline.ts.golden`, which its
 client tests and types check run.
+
+An arg that came after both its call and the baseline is a later option, which a host that has
+the call may still not take. The generator types it out of the call and hands the call out through
+`withOptions` from the framework's `client/options.ts`, so
+`bifrost.slack.history.withOptions('cursor')` gives the same function back, typed to take cursor,
+when `support.hasArg(wire, 'cursor')` says the host lists it, and `undefined` otherwise, without
+making a call. Each such call gets four types:
+`<Name>Later`, its later options with the revision that brought each, `<Name>Options`, every
+option it takes, `<Name>Call<P>`, the call taking the later options in P, which `Gated` types the
+rest of as `never`, and `<Name><P>`, an intersection of that call and its `withOptions`, where
+`<Name>` is the capability and the client name in Pascal case, such as `SlackHistory`. It's an
+intersection rather than an interface because TypeScript compares two instances of one interface
+by P alone, and the call `withOptions` hands back wouldn't then fit where bifrost's own is asked
+for. A later option has to be in the call's `{ }` group, and the generator refuses one by position.
+A call with no later options, which is every real call today, is emitted as it was, so the real
+client doesn't change until a spec gains one. The emitter tests prove it on `test/later.ts`, the
+good fixture one step on, where slack.history takes cursor from slack 2 and since from slack 3
+against a baseline with slack at 1, with golden copies of that step's slack client and catalogue
+named `later-*.golden`, and the framework's `test/fixtures/generated/slack.ts` is a copy of the
+first for its client tests and its type tests, which `pnpm typecheck` runs with
+`exactOptionalPropertyTypes` off and on.
 
 On the host side, `not-available-yet` is only ever sent by a build with no call services, which no
 build with a host is, so a module sees it from a hook and not from Bifrost. The docs' row for it

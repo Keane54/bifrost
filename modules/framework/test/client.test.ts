@@ -33,6 +33,8 @@ import type { RunOptions } from '../src/testing/index.ts'
 import { bundle } from './bundle.ts'
 import { baseline as fixtureBaseline } from './fixtures/generated/baseline.ts'
 import { notesCalls } from './fixtures/generated/notes.ts'
+import { slackCalls } from './fixtures/generated/slack.ts'
+import type { SlackHistory, SlackMessage } from './fixtures/generated/slack.ts'
 import { record, settle, waitFor } from './harness.ts'
 
 const h = React.createElement
@@ -1177,6 +1179,10 @@ test('theFixtureClientIsTheGeneratorsOwn', () => {
     const copy = readFileSync(join(import.meta.dirname, 'fixtures', 'generated', name), 'utf8')
     assert.equal(copy, golden(`client-${name}.golden`), name)
   }
+  // slack.ts is from the fixture's next step, whose slack.history has later options and whose
+  // baseline is the same.
+  const slack = readFileSync(join(import.meta.dirname, 'fixtures', 'generated', 'slack.ts'), 'utf8')
+  assert.equal(slack, golden('later-client-slack.ts.golden'))
 })
 
 // With the whole inventory every call is there and goes out under its wire name, and the host's
@@ -1478,4 +1484,166 @@ test('aBundleHoldsNoCompilerOrCatalogueCode', async () => {
   const tooling = ['catalogueVersion', 'bifrost.slack.history', 'lockVersion', 'typescript',
     'useCaseSensitiveFileNames']
   for (const marker of tooling) assert.ok(!code.includes(marker), marker)
+})
+
+// withOptions, on the protocol fixture's next step, whose slack.history takes cursor from slack 2
+// and since from slack 3 while the baseline has slack at 1 (fixtures/generated/slack.ts), as no
+// real call has a later option yet.
+const laterInventory = JSON.parse(golden('later-client-catalogue.json.golden')).inventory as
+  typeof fullInventory
+
+// The step's inventory with slack at the revision given and slack.history taking the args given.
+function slackAt(revision: number, args: string[]) {
+  const copy = structuredClone(laterInventory)
+  copy.capabilities.slack.revision = revision
+  copy.capabilities.slack.calls['slack.history'] = args
+  return copy
+}
+
+// Hosts with neither option, only the first and both, as slack 1, 2 and 3 have them, and a host
+// that sends no inventory, which the SDK takes for the baseline.
+const hosts: [string, unknown, { cursor: boolean; since: boolean }][] = [
+  ['neither', environment(slackAt(1, ['channel', 'limit'])), { cursor: false, since: false }],
+  ['only cursor', environment(slackAt(2, ['channel', 'cursor', 'limit'])),
+    { cursor: true, since: false }],
+  ['both', environment(laterInventory), { cursor: true, since: true }],
+  ['no inventory', environment(), { cursor: false, since: false }],
+]
+
+const slackFor = (given: unknown) => slackCalls(call, readSupport(given, fixtureBaseline))
+
+// Asking makes no call, whatever the host has: withOptions hands back the call itself when the
+// host takes every option named, and undefined otherwise. A call with no later options has no
+// withOptions at all.
+test('withOptionsMakesNoCallAndAnswersFromTheInventory', () => {
+  const calls = stand(() => pageOf('Hello'))
+  for (const [what, given, takes] of hosts) {
+    const slack = slackFor(given)
+    const { history } = slack
+    const expect = (has: boolean) => (has ? history : undefined)
+    assert.equal(history.withOptions('cursor'), expect(takes.cursor), what)
+    assert.equal(history.withOptions('since'), expect(takes.since), what)
+    assert.equal(history.withOptions('cursor', 'since'), expect(takes.cursor && takes.since), what)
+    assert.equal(history.withOptions('since', 'cursor'), expect(takes.cursor && takes.since), what)
+    assert.equal(history.withOptions('cursor')?.withOptions('since'),
+      expect(takes.cursor && takes.since), what)
+    // A name it doesn't know is never there, whatever a caller that gets past the types sends.
+    assert.equal(history.withOptions('cursr' as 'cursor'), undefined, what)
+    assert.equal(history.withOptions(5 as unknown as 'cursor'), undefined, what)
+    assert.ok(Object.isFrozen(history), what)
+    for (const other of [slack.channels, slack.thread, slack.user]) {
+      assert.equal('withOptions' in other, false, what)
+    }
+  }
+  assert.deepEqual(calls, [])
+})
+
+// The call withOptions hands back sends exactly the args it's given, once, under its wire name,
+// with any left out dropped rather than sent.
+test('aCallWithOptionsSendsExactlyItsArgsOnce', async () => {
+  const calls = stand(() => pageOf('Hello'))
+  const { history } = slackFor(environment(laterInventory))
+  const both = history.withOptions('cursor', 'since')
+  assert.ok(both)
+  const page = await both(channel, { limit: 5, cursor: '1765101600.000100', since: 1765101600000 })
+  assert.equal(textOf(page), 'Hello')
+  assert.deepEqual(calls, [['slack.history',
+    { channel, limit: 5, cursor: '1765101600.000100', since: 1765101600000 }]])
+  calls.length = 0
+  await both(channel, { cursor: '1765101600.000100' })
+  assert.deepEqual(calls, [['slack.history', { channel, cursor: '1765101600.000100' }]])
+})
+
+// Where the host doesn't take an option, the module's explicit fallback runs and nothing is sent,
+// so a module that pages never asks for the first page again in place of an older one.
+test('aMissingOptionTakesTheFallback', async () => {
+  const calls = stand(() => pageOf('Older'))
+  const oldest = '1765101600.000100'
+  for (const [what, given, takes] of hosts) {
+    calls.length = 0
+    const { history } = slackFor(given)
+    const page = history.withOptions('cursor')
+    const older = page ? await page(channel, { cursor: oldest }) : 'nothing older'
+    const recent = history.withOptions('cursor', 'since')
+    const since = recent ? await recent(channel, { cursor: oldest, since: 1 }) : 'nothing since'
+    assert.equal(older === 'nothing older', !takes.cursor, what)
+    assert.equal(since === 'nothing since', !(takes.cursor && takes.since), what)
+    const sent = [
+      ...(takes.cursor ? [['slack.history', { channel, cursor: oldest }]] : []),
+      ...(takes.cursor && takes.since
+        ? [['slack.history', { channel, cursor: oldest, since: 1 }]]
+        : []),
+    ]
+    assert.deepEqual(calls, sent, what)
+  }
+})
+
+// Whether the host takes an option says nothing about what the user allowed or whether Slack is
+// connected, so a call withOptions handed back is refused as any other call would be, with
+// Bifrost's own code and message, once.
+test('aCallWithOptionsComesBackWithItsOwnRefusal', async () => {
+  const refusals = [
+    ['not-allowed', "This module doesn't have the permission this call needs."],
+    ['slack-not-connected',
+      "Slack isn't connected, so ask the user to connect it in Settings > Modules."],
+    ['channel-not-chosen', "The user hasn't chosen this channel for this module."],
+  ]
+  for (const [code, message] of refusals) {
+    const calls = stand(() => {
+      throw refusal(code, message)
+    })
+    const page = slackFor(environment(laterInventory)).history.withOptions('cursor')
+    assert.ok(page, code)
+    await assert.rejects(page(channel, { cursor: '1765101600.000100' }), error => {
+      assert.ok(error instanceof BifrostCallError)
+      assert.equal(error.code, code)
+      assert.equal(error.message, message)
+      return true
+    })
+    assert.deepEqual(calls, [['slack.history', { channel, cursor: '1765101600.000100' }]], code)
+  }
+})
+
+// A hook written the way the framework's own hooks over a call with later options are: it takes
+// the call it's given, typed as bifrost has it, and asks withOptions on that for the option it can
+// use. It loads the newest page and offers older, the page before the oldest message, only when
+// the host takes cursor, so it never reads the newest page again in its place.
+function useHistory(read: SlackHistory, inChannel: string) {
+  const [messages, setMessages] = React.useState<readonly SlackMessage[]>([])
+  React.useEffect(() => {
+    void read(inChannel).then(page => setMessages(page.messages))
+  }, [read, inChannel])
+  const paging = read.withOptions('cursor')
+  const oldest = messages.at(-1)?.ts
+  const older =
+    paging === undefined || oldest === undefined
+      ? undefined
+      : () => {
+          void paging(inChannel, { cursor: oldest }).then(page =>
+            setMessages(now => [...now, ...page.messages]))
+        }
+  return { messages, older }
+}
+
+// A module hands the hook page ?? slack.history on every render, so every hook runs whatever the
+// host has, and only a host that takes cursor gets the older page asked for.
+test('aHookTakesTheCallItsGivenAndOffersOlderOnlyWithCursor', async () => {
+  for (const [what, given, takes] of hosts.slice(0, 2)) {
+    const calls = stand((_, args) => pageOf(args.cursor === undefined ? 'Newest' : 'Older'))
+    const slack = slackFor(given)
+    const shown = probe(() => {
+      const page = slack.history.withOptions('cursor')
+      return useHistory(page ?? slack.history, channel)
+    })
+    await waitFor(() => shown().messages.length === 1, `${what}: the newest page`)
+    assert.equal(shown().older === undefined, !takes.cursor, what)
+    shown().older?.()
+    if (takes.cursor) await waitFor(() => shown().messages.length === 2, `${what}: older`)
+    assert.deepEqual(shown().messages.map(message => message.text),
+      takes.cursor ? ['Newest', 'Older'] : ['Newest'], what)
+    assert.deepEqual(calls, [
+      ['slack.history', { channel }],
+      ...(takes.cursor ? [['slack.history', { channel, cursor: '1765101600.000100' }]] : []),
+    ], what)
+  }
 })
