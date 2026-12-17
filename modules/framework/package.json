@@ -22,13 +22,15 @@
     "./release": {
       "types": "./lib/release/index.d.ts",
       "default": "./lib/release/index.js"
-    }
+    },
+    "./tsconfig.module.json": "./tsconfig.module.json"
   },
   "bin": {
     "bifrost-module": "./lib/cli.js"
   },
   "files": [
     "lib",
+    "tsconfig.module.json",
     "README.md"
   ],
   "publishConfig": {

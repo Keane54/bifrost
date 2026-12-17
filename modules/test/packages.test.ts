@@ -1,8 +1,8 @@
 // What npm gets. Both packages are packed once, as npm publish would take them, and each tarball's
-// file list and package.json are checked. The framework ships only its build and README, and the
-// scaffold its build, README and template. Neither has a licence file (the packages are
-// UNLICENSED), a test outside the template or a workspace: range, and the scaffold depends on
-// nothing at all.
+// file list and package.json are checked. The framework ships only its build, README and module
+// config, and the scaffold its build, README and template. Neither has a licence file (the
+// packages are UNLICENSED), a test outside the template or a workspace: range, and the scaffold
+// depends on nothing at all.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -104,10 +104,12 @@ function builtFrom(src: string, declarations: boolean): string[] {
     .map(path => `package/lib/${path}`)
 }
 
-// The paths a package.json's exports and bin point at, as files in the tarball.
+// The paths a package.json's exports and bin point at, as files in the tarball. An export is
+// either one path, as the framework's tsconfig.module.json is, or a path for each condition.
 function entryPoints(manifest: Record<string, unknown>): string[] {
-  const exported = Object.values((manifest.exports ?? {}) as Record<string, Record<string, string>>)
-    .flatMap(entry => Object.values(entry))
+  const exports = (manifest.exports ?? {}) as Record<string, string | Record<string, string>>
+  const exported = Object.values(exports)
+    .flatMap(entry => (typeof entry === 'string' ? [entry] : Object.values(entry)))
   const bins = Object.values((manifest.bin ?? {}) as Record<string, string>)
   return [...exported, ...bins].map(path => join('package', path))
 }
@@ -128,12 +130,13 @@ test('thePackedFrameworkHoldsOnlyItsBuild', () => {
   const framework = packed.framework as Packed
   checkShared('framework', framework)
   const lib = builtFrom(join(workspace, 'framework', 'src'), true)
+  // tsconfig.module.json is the one module config, which a module's own tsconfig extends.
   assert.deepEqual(
     framework.files,
-    ['package/README.md', ...lib, 'package/package.json'].sort(),
+    ['package/README.md', ...lib, 'package/package.json', 'package/tsconfig.module.json'].sort(),
   )
   assert.deepEqual(framework.files.filter(file => /\.test\.|\/src\//.test(file)), [])
-  // The four entry points and the command are among them.
+  // The four entry points, the module config and the command are among them.
   assert.deepEqual(entryPoints(framework.manifest).sort(), [
     'package/lib/build/index.d.ts',
     'package/lib/build/index.js',
@@ -144,7 +147,10 @@ test('thePackedFrameworkHoldsOnlyItsBuild', () => {
     'package/lib/release/index.js',
     'package/lib/testing/index.d.ts',
     'package/lib/testing/index.js',
+    'package/tsconfig.module.json',
   ])
+  const exports = framework.manifest.exports as Record<string, unknown>
+  assert.equal(exports['./tsconfig.module.json'], './tsconfig.module.json')
 })
 
 test('thePackedScaffoldHoldsItsBuildAndEveryTemplateFile', () => {
@@ -202,6 +208,7 @@ test('bothPackagesArePublicAndUnlicensed', () => {
     assert.equal(manifest.type, 'module', name)
     assert.deepEqual(manifest.engines, { node: '>=24.2' }, name)
   }
-  assert.deepEqual((packed.framework as Packed).manifest.files, ['lib', 'README.md'])
+  const files = ['lib', 'tsconfig.module.json', 'README.md']
+  assert.deepEqual((packed.framework as Packed).manifest.files, files)
   assert.deepEqual((packed.create as Packed).manifest.files, ['lib', 'template', 'README.md'])
 })

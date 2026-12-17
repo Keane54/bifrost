@@ -30,7 +30,7 @@ import {
 } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
@@ -153,9 +153,20 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   const own = join(folder, 'node_modules', 'typescript', 'package.json')
   assert.equal(realpathSync(compiler), realpathSync(own))
   assert.equal(JSON.parse(readFileSync(compiler, 'utf8')).version, versions.typescript)
+
+  // The module's tsconfig extends the framework's tsconfig.module.json, which the packed framework
+  // carries and exports, and pnpm installs it through the framework's link into its store.
+  const sdk = dirname(installed)
+  const exported = JSON.parse(readFileSync(installed, 'utf8')).exports['./tsconfig.module.json']
+  assert.equal(exported, './tsconfig.module.json')
+  const definition = join(import.meta.dirname, '..', '..', 'framework', 'tsconfig.module.json')
+  assert.equal(readFileSync(join(sdk, exported), 'utf8'), readFileSync(definition, 'utf8'))
+  assert.match(readFileSync(join(folder, 'tsconfig.json'), 'utf8'), /"extends": "@bifrost-modules/)
   await run('pnpm', ['typecheck'], folder, env)
 
-  // A module sees the globals the host gives it, through the framework's types, and not fetch.
+  // A module sees the globals the host gives it, through the framework's types, and not fetch,
+  // and the built-ins macOS 26.0's JavaScriptCore has, and not the ones it lacks. Each directive
+  // has to be needed, so a wider lib fails the typecheck with an unused one.
   const check = join(folder, 'src', 'globals-check.ts')
   writeFileSync(
     check,
@@ -166,14 +177,65 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
       "queueMicrotask(() => console.warn('done'))",
       '// @ts-expect-error A module has no fetch.',
       "fetch('x')",
+      'export const supported = [',
+      "  Error.isError(new Error('x')),",
+      "  Uint8Array.fromBase64('SGk='),",
+      '  Array.fromAsync([1]),',
+      '  new Set([1]).union(new Set([2])),',
+      '  Promise.try(() => 1),',
+      "  JSON.rawJSON('1'),",
+      ']',
+      '// @ts-expect-error Not until macOS 26.2.',
+      'Math.sumPrecise([1])',
+      '// @ts-expect-error Not until macOS 26.2.',
+      'new Map().getOrInsert(1, 1)',
+      '// @ts-expect-error Not until macOS 26.4.',
+      'Iterator.concat([1])',
+      '// @ts-expect-error Never in a JSContext.',
+      'new SharedArrayBuffer(1)',
       '',
     ].join('\n'),
   )
   await run('pnpm', ['typecheck'], folder, env)
+
+  // The module compiler, as the packed framework ships it, checks the module with the same
+  // config and finds nothing, an unused directive included, in a check and in a preview. It's
+  // given an SDK name nothing resolves to, as the real framework has no client file to replace
+  // yet, so this proves the config and the program, not the capability check.
+  const probe = join(root, 'compiler-check.ts')
+  writeFileSync(
+    probe,
+    [
+      "import { dirname, join } from 'node:path'",
+      "import { pathToFileURL } from 'node:url'",
+      'const [folder = ""] = process.argv.slice(2)',
+      "const at = join(folder, 'node_modules', '@bifrost-modules', 'module-framework', 'lib')",
+      "const url = pathToFileURL(join(at, 'build', 'compiler', 'index.js')).href",
+      'const { ModuleCompiler } = await import(url)',
+      'const catalogue = { capabilities: [], operations: [] }',
+      "const sdk = { specifier: 'no-sdk-here', clientDeclaration: 'client.d.ts', imports: [] }",
+      'const compiler = new ModuleCompiler({ catalogue, sdk })',
+      'try {',
+      '  const checked = await compiler.check({ root: folder })',
+      '  const previewed = await compiler.simulate({ root: folder }, { requires: {} })',
+      '  console.log(JSON.stringify({ checked, previewed }))',
+      '} finally {',
+      '  compiler.close()',
+      '}',
+      '',
+    ].join('\n'),
+  )
+  const compiled = JSON.parse(await run(process.execPath, [probe, folder], root, env))
+  const clean = { minimums: {}, diagnostics: [] }
+  assert.deepEqual(compiled, { checked: clean, previewed: clean })
   rmSync(check)
 
   await run('pnpm', ['test'], folder, env)
-  await run('pnpm', ['build'], folder, env)
+  // esbuild reads the module's tsconfig too, extends and all, and only warns if it can't follow
+  // it, so the build has to say nothing about it.
+  const building = await attempt('pnpm', ['build'], folder, env)
+  assert.ok(building.ok, building.output)
+  assert.doesNotMatch(building.output, /\[WARNING\]|tsconfig/i)
   const dist = join(folder, 'dist')
   const files = readdirSync(dist).sort()
   assert.deepEqual(files, ['bifrost-module.json', 'module.js', 'sample-data.json'])
