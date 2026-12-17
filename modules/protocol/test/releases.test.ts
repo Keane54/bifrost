@@ -139,9 +139,9 @@ test('aRowIsRecordedFromATagsLock', () => {
   const result = run(protocol, root, false, { ...withBase(base), record: 'v1.8.0' })
   assert.deepEqual(result.recorded, row180)
   assert.deepEqual(loadReleases(protocol).releases, [row180])
+  // The Swift carries no rows, so a row only changes the catalogue and the table.
   const written = result.written.map(path => path.split('/').at(-1)).sort()
-  assert.deepEqual(written, ['Capabilities.generated.swift', 'catalogue.json', 'catalogue.ts',
-    'releases.json'])
+  assert.deepEqual(written, ['catalogue.json', 'catalogue.ts', 'releases.json'])
   const catalogue = JSON.parse(readFileSync(join(root, 'modules', 'framework', 'src', 'client',
     'generated', 'catalogue.json'), 'utf8'))
   assert.deepEqual(catalogue.releases, [row180])
@@ -457,9 +457,11 @@ test('theReleaseCheckNeedsTheFullHistory', () => {
   })
 })
 
-// The catalogue, the Swift and the docs carry the baseline and every row, and with no row the
-// Swift says so rather than leaving releases out.
-test('theTableGoesIntoTheCatalogueTheSwiftAndTheDocs', () => {
+// The catalogue and the docs carry the baseline and every row, for the CLI and for people. The
+// Swift carries none, as a build only knows the releases before it, which never have more than it
+// does, so the app has no release to name (user decision, 2026-12-17): it's the same with rows or
+// without.
+test('theTableGoesIntoTheCatalogueAndTheDocsButNotTheSwift', () => {
   const specs = loadSpecs(good)
   const lock = readLock(readFileSync(join(good, 'wire.lock.json'), 'utf8'))
   const table = loadReleases(good)
@@ -468,13 +470,6 @@ test('theTableGoesIntoTheCatalogueTheSwiftAndTheDocs', () => {
   const catalogue = JSON.parse(files.get('modules/framework/src/client/generated/catalogue.json') ??
     '')
   assert.deepEqual([catalogue.baselines, catalogue.releases], [table.baselines, table.releases])
-  const swift = files.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
-    'Capabilities.generated.swift') ?? ''
-  assert.ok(swift.includes('    ], releases: [\n        ReleaseRow(\n' +
-    '            bifrost: "1.8.0", ' +
-    'capabilities: ["storage": 1, "notes": 1, "slack": 1, "board": 1]),\n'), swift)
-  assert.ok(swift.includes('bifrost: "1.9.0", capabilities: ["storage": 1, "notes": 2, ' +
-    '"slack": 1, "board": 1]),\n    ])\n}\n'))
   assert.deepEqual(docsTables(specs, lock, table).releases, [
     '| Bifrost | core | storage | notes | slack | board |',
     '| --- | --- | --- | --- | --- | --- |',
@@ -482,9 +477,12 @@ test('theTableGoesIntoTheCatalogueTheSwiftAndTheDocs', () => {
     '| 1.8.0 | 1 | 1 | 1 | 1 | 1 |',
     '| 1.9.0 | 1 | 1 | 2 | 1 | 1 |',
   ])
-  const none = outputs(specs, lock, tableOf(shipped))
-  assert.match(none.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
-    'Capabilities.generated.swift') ?? '', /\n {4}\], releases: \[\]\)\n\}\n$/)
+  const swiftFile = 'Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
+    'Capabilities.generated.swift'
+  const swift = files.get(swiftFile) ?? ''
+  assert.match(swift, /\n {4}\]\)\n\}\n$/)
+  assert.doesNotMatch(swift, /release/i)
+  assert.equal(outputs(specs, lock, tableOf(shipped)).get(swiftFile), swift)
 })
 
 test('aTableThatIsMissingOrMisshapenIsAnError', () => {

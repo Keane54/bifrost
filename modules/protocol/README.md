@@ -75,7 +75,7 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | File | What's in it |
 | --- | --- |
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/<Name>.generated.swift` | The capability's calls as an enum, with the wire names matched byte for byte, the parse of each call's args, its permission, target and bucket, and the `serve` that hands a call to a service; the `<Name>Calls` protocol its service and its samples both conform to; the answer types with their `wire` forms; the formats, matched over UTF-8 bytes rather than with `Regex`; and a reader for each sample answer with a `shape`, which sample-data.json keeps under `calls`. A spec whose sample answers are the file's values as they are also gets `<Name>Samples` |
-| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; `CapabilityServices`, which holds a service for every capability; and `HostInventory.current`, what this build implements, with each capability at the lock's revision and each call's arg keys, the value the catalogue holds as its inventory, and the release table's rows |
+| `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; `CapabilityServices`, which holds a service for every capability; and `HostInventory.current`, what this build implements, with each capability at the lock's revision and each call's arg keys, the value the catalogue holds as its inventory |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from |
 | `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's revision and permissions, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
@@ -377,9 +377,9 @@ installed module, not just the ones that use it.
 
 ## The release table
 
-`releases.json` records what each Bifrost release with the module host ships, so a refusal, the
-CLI and the docs can name a real release rather than guess one. It holds the framework 1 baseline,
-the revisions every supported host has, and a row for each release, oldest first:
+`releases.json` records what each Bifrost release with the module host ships, so the CLI and the
+docs can name a real release rather than guess one. It holds the framework 1 baseline, the
+revisions every supported host has, and a row for each release, oldest first:
 
 ```json
 {
@@ -436,11 +436,14 @@ before the host. While no tag has the lock, the release about to start is the fi
 module host, which can start before it has a tag, so it also checks the baseline is what that
 release ships. A shallow clone fails it, as it can't see every tag.
 
-A row's revisions are never above the lock it was checked with, and that lock is the build's own,
-so `HostInventory.current` only knows releases that have no more than this build does. A refusal
-names a release only when a row proves one meets every requirement, so for now every refusal in the
-app gets the general text. The module CLI is the table's real reader, as it can say from the
-catalogue's rows which release a new `requires` entry needs.
+The app never names a release (user decision, 2026-12-17). A build only knows the releases before
+it, which never have more than it does, so a refusal there could never name one that helps:
+`HostInventory.current` carries no rows, and every refusal keeps the general text, with the detail
+in the Event log. The table goes into the catalogue and the docs instead, for the module CLI and
+for people. Wherever they name a minimum release, it's the first row that meets every requirement
+together, which the release check's complete history proves, and where no row does, as for
+anything newer than the last release the SDK knows, they keep the general text rather than guess
+one.
 
 ## The SDK's catalogue
 

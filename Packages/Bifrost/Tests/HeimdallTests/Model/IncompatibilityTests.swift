@@ -9,14 +9,12 @@ private func manifest(_ requires: [String: Int]?) -> ModuleManifest {
         requires: requires, version: ModuleVersion.parse("1.5.0") ?? .zero)
 }
 
-// An inventory with Slack at revision 2 and Discuss at 1, and the releases given.
-private func inventory(releases: [HostInventory.ReleaseRow] = []) -> HostInventory {
-    HostInventory(
-        capabilities: [
-            "slack": .init(revision: 2),
-            "discuss": .init(revision: 1),
-        ],
-        releases: releases)
+// An inventory with Slack at revision 2 and Discuss at 1.
+private func inventory() -> HostInventory {
+    HostInventory(capabilities: [
+        "slack": .init(revision: 2),
+        "discuss": .init(revision: 1),
+    ])
 }
 
 @Suite("Incompatibility")
@@ -30,13 +28,12 @@ struct IncompatibilityTests {
             inventory().incompatibility(of: manifest(["slack": 3, "discuss": 2, "storage": 1])))
         #expect(found.id == "finder" && found.version.text == "1.5.0")
         #expect(found.unmet.map(\.capability) == ["discuss", "slack", "storage"])
-        #expect(found.minimumRelease == nil)
     }
 
-    // With no release known to meet the requirements, the texts never name one or say to update,
-    // and a capability this build doesn't have at all gets the same text, as a message never names
-    // a capability (user decision, 2026-12-17). The raw id stays in the Event log.
-    @Test func withNoKnownReleaseTheTextsNameNone() throws {
+    // The texts never name a release or say to update, as a build only knows the releases before
+    // it, and a capability this build doesn't have at all gets the same text, as a message never
+    // names a capability (user decisions, 2026-12-17). The raw id stays in the Event log.
+    @Test func theTextsNameNoReleaseAndNoCapability() throws {
         let below = try #require(inventory().incompatibility(of: manifest(["slack": 3])))
         #expect(below.text == "Incompatible with this version of Bifrost.")
         #expect(below.updateText(keeping: "1.4.2") == "1.5.0 is incompatible. Keeping 1.4.2.")
@@ -58,31 +55,6 @@ struct IncompatibilityTests {
             InstallRefusal.goBackNeedsNewerBifrost(below).text
                 == "Previous version incompatible with Bifrost.")
         #expect(InstallRefusal.load(.needsNewerBifrost(below)).text == below.text)
-    }
-
-    // Once the release table knows the first release that meets every requirement, each text
-    // names it, missing capability or not.
-    @Test func aKnownReleaseIsNamed() throws {
-        let releases = [
-            HostInventory.ReleaseRow(bifrost: "1.8.0", capabilities: ["slack": 2, "discuss": 1]),
-            HostInventory.ReleaseRow(bifrost: "1.9.0", capabilities: ["slack": 3, "discuss": 1]),
-            HostInventory.ReleaseRow(
-                bifrost: "1.10.0", capabilities: ["slack": 3, "discuss": 2, "github": 1]),
-        ]
-        let known = inventory(releases: releases)
-        let below = try #require(known.incompatibility(of: manifest(["slack": 3])))
-        #expect(below.minimumRelease == "1.9.0")
-        #expect(below.text == "Requires Bifrost 1.9.0 or later.")
-        #expect(
-            below.updateText(keeping: "1.4.2") == "1.5.0 requires Bifrost 1.9.0. Keeping 1.4.2.")
-        #expect(below.goBackText == "Previous version requires Bifrost 1.9.0.")
-        let missing = try #require(known.incompatibility(of: manifest(["slack": 3, "github": 1])))
-        #expect(missing.minimumRelease == "1.10.0")
-        #expect(missing.text == "Requires Bifrost 1.10.0 or later.")
-        // Past the last row there's no release to name yet.
-        let later = try #require(known.incompatibility(of: manifest(["slack": 4])))
-        #expect(later.minimumRelease == nil)
-        #expect(later.text == "Incompatible with this version of Bifrost.")
     }
 
     // The Event log's line has the technical detail the texts leave out: every unmet requirement

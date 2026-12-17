@@ -40,9 +40,9 @@ export const generatedFolders: readonly GeneratedFolder[] = [
 export class OutputError extends Error {}
 
 // lock is the one the generator writes for the specs, which says when each thing came, and
-// releases the release table, whose baseline and rows go into the catalogue, the Swift and the
-// docs. docs is the text of docs/behaviour/modules.md as it is now, whose tables are filled in
-// from the specs, and a repo without the file, such as a test's own, gets no docs.
+// releases the release table, whose baseline and rows go into the catalogue and the docs. docs is
+// the text of docs/behaviour/modules.md as it is now, whose tables are filled in from the specs,
+// and a repo without the file, such as a test's own, gets no docs.
 export function outputs(specs: Specs, lock: Lock, releases: Releases,
   docs?: string): Map<string, string> {
   const files = new Map<string, string>()
@@ -54,7 +54,7 @@ export function outputs(specs: Specs, lock: Lock, releases: Releases,
     files.set(`${client}/${name}.ts`, tsClient(capability))
     files.set(`${testing}/${name}.ts`, tsTesting(capability))
   }
-  files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock, releases))
+  files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
   files.set(`${client}/index.ts`, tsClientIndex(specs))
   files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock, releases))
   files.set(`${client}/catalogue.json`, catalogueText(specs, lock, releases))

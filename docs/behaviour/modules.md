@@ -206,15 +206,12 @@ tag isn't its manifest's version, and only a good pair is held to the inventory.
 | A start, such as after going back to an older Bifrost | Incompatible with this version of Bifrost. in its panels and on its row, with no button | The module's record, so it runs again on a Bifrost that has what it needs. No host starts |
 
 A module that needs a capability this build doesn't have at all gets the same text as one that needs
-a later revision, as a capability's name doesn't belong in the message. Where the release table
-built into Bifrost proves a release has everything the module needs, these name the first one
-instead, such as "Requires Bifrost 1.9.0 or later." and "1.5.0 requires Bifrost 1.9.0. Keeping
-1.4.2.", and they never tell you to update without one. That table only holds the releases before
-this build, though, which never have more than it does, so for now every refusal gets the general
-text. The Event log gets one line with the detail each time, every unmet requirement in name order
-as capability@revision with what this build has of it, such as "finder 1.5.0 incompatible.
-Requires github@1 (unavailable), slack@3 (available: 2)." The stores never check `requires` when
-they open, so a record a later Bifrost saved stays through a downgrade.
+a later revision, as a capability's name doesn't belong in the message. None of them names a
+release or tells you to update, as a build only knows the releases before it, which never have
+more than it does. The Event log gets one line with the detail each time, every unmet requirement
+in name order as capability@revision with what this build has of it, such as "finder 1.5.0
+incompatible. Requires github@1 (unavailable), slack@3 (available: 2)." The stores never check
+`requires` when they open, so a record a later Bifrost saved stays through a downgrade.
 
 ### Releases with the module host
 

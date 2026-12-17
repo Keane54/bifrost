@@ -14,7 +14,6 @@ import {
 import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
 import { parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
-import type { Releases } from './releases.ts'
 import type { Example, Json, Limit, Spec, Specs } from './spec.ts'
 
 const swiftKeywords = new Set([
@@ -47,7 +46,7 @@ export function swiftCapability(model: CapabilityModel): string {
 // codes a call can be refused with, the permissions a module can ask for, the keys
 // sample-data.json takes, every call as its capability's, every capability's service, and the
 // host inventory, with each capability at the revision the lock gives it.
-export function swiftCapabilities(specs: Specs, lock: Lock, releases: Releases): string {
+export function swiftCapabilities(specs: Specs, lock: Lock): string {
   const all = models(specs)
   const parts = [
     [...header('core.json, its specs and wire.lock.json'), '',
@@ -59,17 +58,17 @@ export function swiftCapabilities(specs: Specs, lock: Lock, releases: Releases):
     envelopeLines(specs),
     moduleCallLines(all),
     servicesLines(all),
-    inventoryLines(specs, lock, releases),
+    inventoryLines(specs, lock),
   ]
   return `${parts.map(part => part.join('\n')).join('\n\n')}\n`
 }
 
 // HostInventory.current, what this build implements, from the same models as ModuleCall's names
 // and the revisions in the lock: the value catalogue.json holds as its inventory. A capability
-// goes on one line when it fits, and otherwise with each call on a line of its own. Its releases
-// are the release table's rows, oldest first, which is how a refusal can name the first release
-// known to meet a module's requires, and with no row it names none.
-function inventoryLines(specs: Specs, lock: Lock, releases: Releases): string[] {
+// goes on one line when it fits, and otherwise with each call on a line of its own. The release
+// table stays out of it, as a build only knows the releases before it, which never have more than
+// it does, so the app never names a release (user decision, 2026-12-17).
+function inventoryLines(specs: Specs, lock: Lock): string[] {
   const entries = Object.entries(inventory(specs, lock).capabilities).flatMap(
     ([name, { revision, calls }]) => {
       const each = Object.entries(calls).map(([wire, keys]) =>
@@ -88,22 +87,14 @@ function inventoryLines(specs: Specs, lock: Lock, releases: Releases): string[] 
         '            ]),',
       ]
     })
-  const rows = releases.releases.flatMap(({ bifrost, capabilities }) => {
-    const shipped = Object.entries(capabilities).map(([name, revision]) =>
-      `${swiftString(name)}: ${revision}`)
-    const list = shipped.length === 0 ? ':' : shipped.join(', ')
-    return fit(`ReleaseRow(bifrost: ${swiftString(bifrost)}, capabilities: [${list}]),`,
-      '        ', 'swift')
-  })
   return [
     ...comment(['What this build implements for modules, which every code line hands the ' +
       'module: each capability at the revision wire.lock.json gives it, with each call\'s wire ' +
-      'name and the arg keys its parse takes, and each release with the module host as ' +
-      'releases.json records it. catalogue.json holds the same inventory and rows.'], ''),
+      'name and the arg keys its parse takes. catalogue.json holds the same inventory.'], ''),
     'extension HostInventory {',
     '    package static let current = HostInventory(capabilities: [',
     ...entries,
-    ...(rows.length === 0 ? ['    ], releases: [])'] : ['    ], releases: [', ...rows, '    ])']),
+    '    ])',
     '}',
   ]
 }
