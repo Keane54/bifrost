@@ -259,6 +259,43 @@ still be refused with `not-allowed`. A hook over a call that isn't there makes n
 capability the Bifrost running your module has, such as `bifrost.host.revision('slack')`, or
 `undefined` when it doesn't have that capability.
 
+### Options from a later Bifrost: withOptions()
+
+A call can gain an option in a later Bifrost too. Every option a call has so far is in the
+baseline, so you pass it as it is, but say a later Bifrost lets `bifrost.slack.history` take a
+`cursor`, for the messages before one you've shown. The Bifrost running your module might be older,
+so `cursor` isn't in the call's type, and you ask for it with `withOptions()`, which hands back the
+same call typed to take it when that Bifrost does, and `undefined` when it doesn't:
+
+```ts
+const page = bifrost.slack.history.withOptions('cursor')
+// The messages before the oldest one shown, or none where this Bifrost can't page.
+const older = page ? (await page(channel, { cursor: oldest })).messages : []
+```
+
+The fallback shows nothing older rather than calling `history` again without `cursor`, which would
+only read the newest page a second time. Name two options and you get the call only when that
+Bifrost takes both:
+
+```ts
+const ranged = bifrost.slack.history.withOptions('cursor', 'since')
+const lastWeek = ranged ? await ranged(channel, { cursor: oldest, since: weekAgo }) : null
+```
+
+Asking makes no call, so it's fine on every render, and the call it hands back sends exactly what
+you pass it. You can only name an option that came after the baseline, so one every Bifrost takes,
+or a misspelt one, is a type error, and a name that could be either of two, such as a variable typed
+`'cursor' | 'since'`, unlocks neither. Pass a later option without asking and your editor says the
+value isn't assignable to `undefined`, or to `never` with `exactOptionalPropertyTypes` on, as
+that's all the call can count on taking.
+
+The call `withOptions()` hands back fits anywhere `typeof bifrost.slack.history` does, so a hook or
+helper of your own that takes the call can be handed `page ?? bifrost.slack.history` on every
+render, and ask `withOptions('cursor')` on whatever it's given. As with a whole call, a Bifrost that
+takes an option can still refuse the call, with `not-allowed` or `slack-not-connected` say.
+`withOptions()` is for an option and the check above for a whole call, and
+`bifrost.host.revision()` is for anything else, such as telling a newer refusal apart.
+
 ### Typing useStorage
 
 A stored value takes its type from `initial`, widened, so `useStorage('note', '')` saves any
