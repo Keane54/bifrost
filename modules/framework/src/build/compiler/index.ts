@@ -57,7 +57,8 @@ export interface ProposedChanges {
 export interface CapabilityDiagnostic {
   readonly code: 'BF-CAP-001'
   // From the module's folder, with / between folders, and line and column from 1, at the call's
-  // name.
+  // name. The column counts UTF-16 code units, as TypeScript and editors do, so an emoji before
+  // the call counts as two.
   readonly file: string
   readonly line: number
   readonly column: number
@@ -81,7 +82,8 @@ export interface CapabilityDiagnostic {
 export interface TypeScriptDiagnostic {
   readonly code: `TS${number}`
   readonly category: 'error' | 'warning' | 'suggestion' | 'message'
-  // null for a diagnostic that isn't about one place, such as a setting.
+  // null for a diagnostic that isn't about one place, such as a setting. Line and column count
+  // from 1, the column in UTF-16 code units, as TypeScript gives them.
   readonly file: string | null
   readonly line: number | null
   readonly column: number | null
