@@ -83,6 +83,8 @@ test('aFixtureSpecGivesTheCommittedTypeScript', () => {
   const picked = matchGolden(path => path.startsWith('modules/framework/src/'))
   assert.deepEqual(picked, [
     'client-board.ts.golden',
+    'client-catalogue.json.golden',
+    'client-catalogue.ts.golden',
     'client-index.ts.golden',
     'client-notes.ts.golden',
     'client-slack.ts.golden',
@@ -223,6 +225,37 @@ test('theGeneratedTypeScriptTakesEachExample', async () => {
   assert.equal(ran, loadSpecs(good).specs.flatMap(spec => spec.examples).length)
 })
 
+// The catalogue lists each call by its path on bifrost, its spec's sdk and its client name, with
+// the revisions the lock gives it and its args, and each capability's permissions.
+test('theCatalogueListsEachCallByItsPathWithItsHistory', () => {
+  const json = JSON.parse(files.get('modules/framework/src/client/generated/catalogue.json') ?? '')
+  assert.equal(json.catalogueVersion, 1)
+  assert.deepEqual(Object.keys(json.calls), [
+    'bifrost.storage.get', 'bifrost.storage.set', 'bifrost.notes.list', 'bifrost.notes.write',
+    'bifrost.notes.tidy', 'bifrost.slack.channels', 'bifrost.slack.history',
+    'bifrost.slack.thread', 'bifrost.slack.user', 'bifrost.cards', 'bifrost.size',
+  ])
+  assert.deepEqual(json.calls['bifrost.notes.list'], {
+    wire: 'notes.list', capability: 'notes', since: 2, permission: 'notes-read',
+    args: [{ name: 'limit', since: 2, optional: true, options: true }],
+  })
+  assert.deepEqual(json.calls['bifrost.slack.history'].args, [
+    { name: 'channel', since: 1, optional: false, options: false },
+    { name: 'limit', since: 1, optional: true, options: true },
+  ])
+  assert.equal(json.calls['bifrost.storage.get'].permission, null)
+  assert.deepEqual(json.capabilities.notes, {
+    revision: 2,
+    permissions: { 'notes-read': { since: 1 }, 'notes-tidy': { since: 1 } },
+    calls: ['bifrost.notes.list', 'bifrost.notes.write', 'bifrost.notes.tidy'],
+  })
+  // The TypeScript export holds the same catalogue.
+  const ts = files.get('modules/framework/src/client/generated/catalogue.ts') ?? ''
+  assert.match(ts, /\nexport const catalogue = \{\n/)
+  assert.match(ts, /\n\} as const satisfies Catalogue\n/)
+  assert.match(ts, /\n {4}'bifrost\.notes\.list': \{\n {6}wire: 'notes\.list',\n/)
+})
+
 test('noSpecsListedWritesNothing', () => {
   const specs = loadSpecs(good)
   const core = { ...specs.core, capabilities: [] }
@@ -268,6 +301,12 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     '} as const)',
   ]
   assert.ok(testing.includes(`\n${target.join('\n')}\n`), testing)
+  // The catalogue still lists what it lets a module ask for.
+  const catalogue = JSON.parse(made.get('modules/framework/src/client/generated/catalogue.json') ??
+    '')
+  assert.deepEqual(catalogue.capabilities.pins,
+    { revision: 1, permissions: { 'open-pins': { since: 1 } }, calls: [] })
+  assert.deepEqual(catalogue.calls, {})
 })
 
 // A repo folder of its own with the good fixture, and its lock, as its protocol package.

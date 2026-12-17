@@ -850,29 +850,31 @@ the Event log only. The host's own refusals, `too-many-calls`, `call-too-large`,
 Each capability a module can call, its own storage, notifications, Bifrost's data, module jobs,
 Discuss, Slack and links, is described once, in a JSON spec of its own in
 `modules/protocol/capabilities`, and `modules/protocol/core.json` holds what the router owns: the
-order of the capabilities, the order of the refusal codes, the core's own codes and the call cap.
-A spec gives each call its wire name, the permission it needs, its args and their caps, its answer,
+order of the capabilities, the order of the refusal codes, the core's own codes and the call cap. A
+spec gives each call its wire name, the permission it needs, its args and their caps, its answer,
 how sample data answers it and examples of what it gives, along with the capability's limits and
 refusal codes. The generator, `node modules/protocol/generate.ts`, writes Heimdall's parse of each
 call, its answer types and the protocol its service implements into `Heimdall/Model/Capabilities`,
-the framework's call functions, its types and the harness's checks into
-`modules/framework/src/client/generated` and `src/testing/generated`, and this doc's Calls, refusal
-and call caps tables, between their markers, which is why they only change with a spec. So
-Heimdall and an author's tests read a call's args by the same rules, though Bifrost never reads a
-spec while it runs and Swift's check is still the only one that counts.
-`modules/protocol/README.md` covers the format, the commands and what a new call takes.
+the framework's call functions, its types, the SDK's catalogue of every call by its path on
+`bifrost` and the harness's checks into `modules/framework/src/client/generated` and
+`src/testing/generated`, and this doc's Calls, refusal and call caps tables, between their markers,
+which is why they only change with a spec. So Heimdall and an author's tests read a call's args by
+the same rules, though Bifrost never reads a spec while it runs and Swift's check is still the only
+one that counts. `modules/protocol/README.md` covers the format, the commands and what a new call
+takes.
 
 The specs also make sure a module that's already installed keeps working.
 `modules/protocol/wire.lock.json` keeps, for `core.json` and each capability, a revision, a
 fingerprint of everything about it a module could notice, down to the core's refusal codes and the
 cap on every call, and the revision that brought each call, arg, code and the like, which is where
 this doc's "since" notes come from. Nobody types a revision: the generator works each one out
-against the lock as the base commit has it, so anything a module could notice that changed goes
-up by one from the base however many edits made it, and a change can't rewrite the lock to suit
-itself. It refuses a change that would break a module, such as a call, an arg or a code that goes
-or a cap that gets smaller, whatever else changes. `scripts/check.sh` runs it with `--check`, which
-also fails when a generated file is stale, and CI hands it the PR's base commit, or the commit
-before the push. Every
+against the lock as the base commit has it, so anything a module could notice that changed goes up
+by one from the base however many edits made it, and a change can't rewrite the lock to suit itself.
+It refuses a change that would break a module, such as a call, an arg or a code that goes, a cap
+that gets smaller or a new value in an enum an answer gives, whatever else changes, lists a change
+of policy, such as a permission's tier, for a person to review, and leaves wording such as a
+refusal's message out of it. `scripts/check.sh` runs it with `--check`, which also fails when a
+generated file is stale, and CI hands it the PR's base commit, or the commit before the push. Every
 example in a spec runs through Heimdall's router as a sample run (`CapabilityExamplesTests`) and
 through the framework's harness (`capability-examples.test.ts`), so both give the same answer, or
 the same refusal, for the same call.

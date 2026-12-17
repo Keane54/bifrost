@@ -1,7 +1,8 @@
 // Tests the wire lock and the plan the generator makes from it: the revision each change gets and
 // when each item came, what's refused whatever else changes, for the specs and for core.json,
-// that the lock's history has to match its surface, and that a breach stops the generator writing
-// anything, with --check or without. Each case changes a copy of the good fixture's loaded specs
+// what wording leaves alone and what policy change a person reviews, that the lock's history has
+// to match its entry, and that a breach stops the generator writing anything, with --check or
+// without. Each case changes a copy of the good fixture's loaded specs
 // and plans it against the fixture's own lock, so it tests the rules rather than the checker,
 // while base.test.ts plans against a base commit's lock. Node runs this file as it is:
 // node --test 'test/*.test.ts'
@@ -77,8 +78,10 @@ test('aChangeGoesUpByOneFromTheBaseHoweverManyEditsMakeIt', () => {
   const once = planLock(locked, changed('storage', slower))
   assert.deepEqual(once.breaches, [])
   assert.deepEqual(revisions(once.lock), { core: 1, storage: 2, notes: 2, slack: 1, board: 1 })
-  assert.deepEqual(once.entries.find(entry => entry.name === 'storage'),
-    { name: 'storage', from: 1, to: 2, added: [], refused: [] })
+  assert.deepEqual(once.entries.find(entry => entry.name === 'storage'), {
+    name: 'storage', from: 1, to: 2, added: [], refused: [],
+    review: ['the limit storageWriteEvery went from 1 to 2'],
+  })
   // A second edit on the same branch is still one revision from the base, and so is planning
   // again against the same base from the lock the first run wrote.
   const twice = changed('storage', spec => {
@@ -290,12 +293,127 @@ test('aWiderArgTakesTheNextRevision', () => {
   assert.equal(plan.lock.capabilities.slack.revision, 2)
 })
 
-test('aRefusalTextChangeTakesTheNextRevision', () => {
-  const plan = planLock(locked, changed('slack', spec => {
+// Wording and the sample settings only sample mode reads aren't what a module relies on, so they
+// leave every revision alone, though the generated files still change with them (see
+// aWordingChangeStillMakesTheOutputsStale).
+test('aWordingOrSampleChangeLeavesTheRevision', () => {
+  const specs = changed('slack', spec => {
     spec.refusals['channel-not-chosen'].message = 'The user didn\'t choose this channel.'
+    spec.permissions['slack-read'].title = 'Read the channels you pick'
+    spec.calls['slack.history'].sample = { custom: true }
+  }, changed('notes', spec => {
+    spec.calls['notes.tidy'].sample = { shape: 'string', custom: true }
+    delete spec.calls['notes.list'].sample
+  }, coreChanged(core => {
+    core.refusals['too-fast'].message = 'This module is calling too fast, so wait a moment.'
+  })))
+  const plan = planLock(locked, specs)
+  assert.deepEqual(plan.breaches, [])
+  assert.equal(lockText(plan.lock), lockedText)
+})
+
+test('aWordingChangeStillMakesTheOutputsStale', () => {
+  const { root, protocol } = generated()
+  edit(protocol, 'slack', spec => {
+    spec.refusals['channel-not-chosen'].message = 'The user didn\'t choose this channel.'
+  })
+  const result = run(protocol, root, true, noDocs)
+  assert.deepEqual(result.breaches, [])
+  assert.ok(result.stale.length > 0)
+  assert.ok(!result.stale.includes('modules/protocol/wire.lock.json'))
+  assert.ok(result.plan.every(entry => entry.from === entry.to))
+})
+
+// Saved grants can already hold as many targets as a permission allowed, so a lower limit would
+// break them, while a higher one only allows more.
+test('aLowerTargetLimitIsRefused', () => {
+  refused('slack', spec => {
+    spec.permissions['slack-read'].target.most = 10
+  }, ['the permission slack-read\'s target allows 10 channels now, not 20, but saved grants can ' +
+    'hold more: a lower limit needs a migration for saved grants, which is a change of its own'])
+  const plan = planLock(locked, changed('slack', spec => {
+    spec.permissions['slack-read'].target.most = 30
   }))
   assert.deepEqual(plan.breaches, [])
   assert.equal(plan.lock.capabilities.slack.revision, 2)
+  assert.deepEqual(plan.entries.find(entry => entry.name === 'slack')?.review, [])
+})
+
+// A module may handle each value an answer's enum had and nothing else, so an enum an answer can
+// give, however deep, gains no value, while one only args take can.
+test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
+  // NoteState is Note's state, and notes.list answers a list of Note.
+  refused('notes', spec => {
+    spec.enums.NoteState.push('archived')
+  }, ['the enum NoteState gained the value archived, which an answer can give, so an installed ' +
+    'module could meet a value it doesn\'t know'])
+
+  // SlackPage holds a list of SlackMessage, so an enum on a message is two types and a list down
+  // from slack.history's answer.
+  const withKind = changed('slack', spec => {
+    spec.enums = { MessageKind: ['plain', 'bot'] }
+    spec.types.SlackMessage.fields.kind = 'MessageKind'
+  })
+  const base = planLock(locked, withKind).lock
+  assert.deepEqual(planLock(base, changed('slack', spec => {
+    spec.enums.MessageKind.push('huddle')
+  }, withKind)).breaches, ['slack: the enum MessageKind gained the value huddle, which an ' +
+    'answer can give, so an installed module could meet a value it doesn\'t know'])
+
+  // An enum only an arg takes can take more, as every old call still sends a value it knows.
+  const withMood = changed('notes', spec => {
+    spec.enums.NoteMood = ['calm', 'busy']
+    spec.calls['notes.write'].args.mood = { type: 'NoteMood', optional: true }
+  })
+  const moodBase = planLock(locked, withMood).lock
+  const wider = planLock(moodBase, changed('notes', spec => {
+    spec.enums.NoteMood.push('away')
+  }, withMood))
+  assert.deepEqual(wider.breaches, [])
+  assert.equal(wider.lock.capabilities.notes.revision, moodBase.capabilities.notes.revision + 1)
+  assert.equal(wider.lock.capabilities.notes.introduced.enums.NoteMood.away,
+    moodBase.capabilities.notes.revision + 1)
+})
+
+// A change to a policy that was already there takes the next revision like any other, and each
+// one is listed for a person to review, as it can change what a user allowed or what a call does
+// without changing what a module sends or reads.
+test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
+  const review = (name: string, change: (spec: any) => void, wanted: string[]) => {
+    const plan = planLock(locked, changed(name, change))
+    assert.deepEqual(plan.breaches, [])
+    const entry = plan.entries.find(each => each.name === name)
+    assert.equal(entry?.to, (entry?.from ?? 0) + 1)
+    assert.deepEqual(entry?.review, wanted)
+  }
+  review('notes', spec => {
+    spec.permissions['notes-read'].tier = 'permissive'
+  }, ['the permission notes-read\'s tier went from standard to permissive'])
+  review('storage', spec => {
+    delete spec.calls['storage.get'].filterAnswer
+  }, ['storage.get\'s answer goes through the secret filter now'])
+  review('notes', spec => {
+    delete spec.calls['notes.list'].fit
+  }, ['notes.list\'s answer is cut to fit by nothing now, not notes'])
+  review('notes', spec => {
+    delete spec.calls['notes.write'].bucket
+  }, ['notes.write takes from no bucket of its own now, not noteWrites'])
+  review('notes', spec => {
+    spec.limits.noteRefill.seconds = 12
+  }, ['the limit noteRefill went from 6 to 12'])
+  review('notes', spec => {
+    spec.buckets.noteWrites.burst = 'noteTopic'
+  }, ['the bucket noteWrites takes other limits now'])
+  review('slack', spec => {
+    spec.permissions['slack-read'].target.chosenBy = 'manifest'
+  }, ['the permission slack-read\'s target has another chosenBy now'])
+  review('board', spec => {
+    spec.permissions['board-read'].target = { kind: 'hosts', most: 3, chosenBy: 'manifest' }
+  }, ['the permission board-read has a target now'])
+  // A cap an arg names is the arg's to widen, which needs no review.
+  review('slack', spec => {
+    spec.limits.slackHistory.range = [1, 100]
+  }, [])
 })
 
 test('theSecretFilterIsInTheFingerprint', () => {
@@ -398,9 +516,6 @@ test('aCoreChangeThatAllowsMoreTakesTheNextRevision', () => {
       core.limits.callsPerSecond.value = 200
     },
     core => {
-      core.refusals['too-fast'].message = 'This module is calling too fast, so wait a moment.'
-    },
-    core => {
       core.refusals['too-slow'] = { approved: '2026-12-16', message: 'A new code.' }
     },
     core => {
@@ -412,7 +527,7 @@ test('aCoreChangeThatAllowsMoreTakesTheNextRevision', () => {
     assert.deepEqual(plan.breaches, [])
     assert.equal(plan.lock.core.revision, 2)
   }
-  const added = planLock(locked, coreChanged(changes[2])).lock.core.introduced
+  const added = planLock(locked, coreChanged(changes[1])).lock.core.introduced
   assert.equal(added.refusals['too-slow'], 2)
   assert.equal(added.refusals['too-fast'], 1)
 })
@@ -440,17 +555,22 @@ test('theSummarySaysWhatEachRevisionGets', () => {
   delete lock.capabilities.board
   const specs = changed('slack', spec => {
     spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
-  })
+  }, changed('notes', spec => {
+    spec.limits.noteLabel.value = 60
+  }))
   const lines = summaryLines(planLock(lock, changed('storage', spec => {
     spec.limits.storageWriteEvery.seconds = 2
   }, specs)).entries)
   assert.deepEqual(lines.filter(line => !line.startsWith('  + ') || !line.includes('board')), [
     'storage 1 -> 2',
+    'notes 2 -> 3',
     '  nothing new, so something already there changed in a way modules can notice',
     'slack 1 -> 2',
     '  + the call slack.team (since slack 2)',
     'board is new, at 1',
-    'Unchanged: core at 1, notes at 2',
+    'Unchanged: core at 1',
+    'Needs review, as these change policy rather than what a call takes or gives:',
+    '  storage: the limit storageWriteEvery went from 1 to 2',
   ])
   assert.ok(lines.includes('  + the call board.cards (since board 1)'), lines.join('\n'))
   assert.deepEqual(summaryLines(planLock(locked, changed('slack', spec => {
@@ -504,6 +624,21 @@ test('aMissingOrBrokenLockIsAnError', () => {
   fails('wire.lock.json: capabilities.notes.surface.limits: needs to be an object of limits, ' +
     'each a number or a range\'s ends')
 
+  // A policy edited by hand names the member that's wrong too.
+  const withPolicy = JSON.parse(lockedText)
+  withPolicy.capabilities.slack.policy.calls['slack.history'].filterAnswer = 'yes'
+  writeFileSync(path, JSON.stringify(withPolicy))
+  fails('wire.lock.json: capabilities.slack.policy.calls: needs to be an object of calls, each ' +
+    'with its bucket, secret filter and fit')
+  withPolicy.capabilities.slack.policy = JSON.parse(lockedText).capabilities.slack.policy
+  delete withPolicy.capabilities.slack.policy.permissions['slack-read'].target.most
+  writeFileSync(path, JSON.stringify(withPolicy))
+  fails('wire.lock.json: capabilities.slack.policy.permissions: needs to be an object of ' +
+    'permissions, each with its tier and its target or null')
+  delete withPolicy.capabilities.slack.policy
+  writeFileSync(path, JSON.stringify(withPolicy))
+  fails('wire.lock.json: capabilities.slack.policy: needs to be an object')
+
   // The lock's own form and the core's entry are read the same way, and a lock from before the
   // history moved into it is another form.
   const whole = JSON.parse(lockedText)
@@ -536,7 +671,7 @@ test('aMissingOrBrokenLockIsAnError', () => {
 })
 
 // The history is the one record of when each item came, so a lock whose history doesn't give
-// every item its surface has a revision from 1 to the entry's, and nothing else, doesn't read.
+// every item its entry has a revision from 1 to the entry's, and nothing else, doesn't read.
 test('theHistoryHasToMatchTheSurface', () => {
   const fails = (change: (lock: any) => void, message: string) => {
     const lock = JSON.parse(lockedText)
@@ -547,15 +682,15 @@ test('theHistoryHasToMatchTheSurface', () => {
   fails(lock => {
     delete lock.capabilities.notes.introduced.refusals['note-locked']
   }, 'capabilities.notes.introduced.refusals: has no revision for the refusal note-locked, which ' +
-    'the surface has')
+    'the entry has')
   fails(lock => {
     delete lock.capabilities.notes.introduced.args['notes.list']
   }, 'capabilities.notes.introduced.args: has no revision for notes.list\'s arg limit, which the ' +
-    'surface has')
+    'entry has')
   fails(lock => {
     lock.capabilities.notes.introduced.calls['notes.gone'] = 1
   }, 'capabilities.notes.introduced.calls: has a revision for the call notes.gone, which the ' +
-    'surface doesn\'t have')
+    'entry doesn\'t have')
   fails(lock => {
     lock.capabilities.notes.introduced.calls['notes.list'] = 3
   }, 'capabilities.notes.introduced.calls: needs to be an object of revisions from 1 to 2')
@@ -569,10 +704,19 @@ test('theHistoryHasToMatchTheSurface', () => {
   fails(lock => {
     lock.capabilities.slack.introduced.types = {}
   }, 'capabilities.slack.introduced.types: isn\'t a member the history has')
+  // A capability's limits are its policy's, all of them, not only the ones its surface names.
+  fails(lock => {
+    delete lock.capabilities.notes.introduced.limits.noteRefill
+  }, 'capabilities.notes.introduced.limits: has no revision for the limit noteRefill, which the ' +
+    'entry has')
+  fails(lock => {
+    lock.capabilities.notes.introduced.limits.noteGone = 1
+  }, 'capabilities.notes.introduced.limits: has a revision for the limit noteGone, which the ' +
+    'entry doesn\'t have')
   fails(lock => {
     delete lock.core.introduced.hostRefusals['bad-call']
   }, 'core.introduced.hostRefusals: has no revision for the host\'s refusal bad-call, which the ' +
-    'surface has')
+    'entry has')
 })
 
 test('theLockFileReadsBackAndFitsTheRepo', () => {
@@ -650,6 +794,8 @@ test('plainGenerateWritesNothingOnABreach', () => {
 
 // Every file goes through a temporary file beside it that's renamed into place once they're all
 // written, so a write that fails partway leaves every file as it was and no temporary file behind.
+// Here the testing folder takes no new file, so the run fails after writing the Swift and the
+// client's temporary files, where writing each file in place would have changed them already.
 test('aPlainRunWritesWholeFilesOrNone', () => {
   const { root, protocol } = generated()
   edit(protocol, 'slack', spec => {

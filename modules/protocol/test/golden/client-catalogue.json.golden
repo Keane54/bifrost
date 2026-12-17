@@ -1,0 +1,258 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts",
+  "catalogueVersion": 1,
+  "capabilities": {
+    "storage": {
+      "revision": 1,
+      "permissions": {},
+      "calls": [
+        "bifrost.storage.get",
+        "bifrost.storage.set"
+      ]
+    },
+    "notes": {
+      "revision": 2,
+      "permissions": {
+        "notes-read": {
+          "since": 1
+        },
+        "notes-tidy": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.notes.list",
+        "bifrost.notes.write",
+        "bifrost.notes.tidy"
+      ]
+    },
+    "slack": {
+      "revision": 1,
+      "permissions": {
+        "slack-read": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.slack.channels",
+        "bifrost.slack.history",
+        "bifrost.slack.thread",
+        "bifrost.slack.user"
+      ]
+    },
+    "board": {
+      "revision": 1,
+      "permissions": {
+        "board-read": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.cards",
+        "bifrost.size"
+      ]
+    }
+  },
+  "calls": {
+    "bifrost.storage.get": {
+      "wire": "storage.get",
+      "capability": "storage",
+      "since": 1,
+      "permission": null,
+      "args": [
+        {
+          "name": "key",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.storage.set": {
+      "wire": "storage.set",
+      "capability": "storage",
+      "since": 1,
+      "permission": null,
+      "args": [
+        {
+          "name": "key",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "value",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.notes.list": {
+      "wire": "notes.list",
+      "capability": "notes",
+      "since": 2,
+      "permission": "notes-read",
+      "args": [
+        {
+          "name": "limit",
+          "since": 2,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.notes.write": {
+      "wire": "notes.write",
+      "capability": "notes",
+      "since": 1,
+      "permission": "notes-read",
+      "args": [
+        {
+          "name": "title",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "body",
+          "since": 1,
+          "optional": true,
+          "options": false
+        },
+        {
+          "name": "cards",
+          "since": 1,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "parent",
+          "since": 1,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "topic",
+          "since": 1,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.notes.tidy": {
+      "wire": "notes.tidy",
+      "capability": "notes",
+      "since": 1,
+      "permission": "notes-tidy",
+      "args": [
+        {
+          "name": "prompt",
+          "since": 1,
+          "optional": false,
+          "options": true
+        },
+        {
+          "name": "json",
+          "since": 1,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "state",
+          "since": 1,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "topic",
+          "since": 1,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.slack.channels": {
+      "wire": "slack.channels",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": []
+    },
+    "bifrost.slack.history": {
+      "wire": "slack.history",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "channel",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "limit",
+          "since": 1,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.slack.thread": {
+      "wire": "slack.thread",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "channel",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "ts",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.slack.user": {
+      "wire": "slack.user",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "id",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.cards": {
+      "wire": "board.cards",
+      "capability": "board",
+      "since": 1,
+      "permission": "board-read",
+      "args": [
+        {
+          "name": "filter",
+          "since": 1,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.size": {
+      "wire": "board.size",
+      "capability": "board",
+      "since": 1,
+      "permission": "board-read",
+      "args": []
+    }
+  }
+}

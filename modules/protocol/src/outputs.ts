@@ -4,6 +4,7 @@
 // fails generation naming the file and the line, rather than landing for check_rules to find. The
 // docs are the one file the generator only writes part of, so only their tables are held to ASCII,
 // and a table row can be as long as it needs, as Markdown can't wrap one.
+import { catalogueText, tsCatalogue } from './emit-catalogue.ts'
 import { docsPath, filledDocs } from './emit-docs.ts'
 import { swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.ts'
 import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
@@ -28,7 +29,10 @@ export const generatedFolders: readonly GeneratedFolder[] = [
     folder: 'Packages/Bifrost/Tests/HeimdallTests/Model',
     isGenerated: name => name.endsWith('.generated.swift'),
   },
-  { folder: 'modules/framework/src/client/generated', isGenerated: name => name.endsWith('.ts') },
+  {
+    folder: 'modules/framework/src/client/generated',
+    isGenerated: name => name.endsWith('.ts') || name.endsWith('.json'),
+  },
   { folder: 'modules/framework/src/testing/generated', isGenerated: name => name.endsWith('.ts') },
 ]
 
@@ -49,6 +53,8 @@ export function outputs(specs: Specs, lock: Lock, docs?: string): Map<string, st
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs))
   files.set(`${client}/index.ts`, tsClientIndex(specs))
+  files.set(`${client}/catalogue.ts`, tsCatalogue(specs, lock))
+  files.set(`${client}/catalogue.json`, catalogueText(specs, lock))
   files.set(`${testing}/index.ts`, tsTestingIndex(specs))
   files.set(`${tests}/CapabilityExamples.generated.swift`, swiftExamples(specs))
   for (const [path, text] of files) checkOutput(path, text)

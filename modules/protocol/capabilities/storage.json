@@ -1,5 +1,6 @@
 {
   "capability": "storage",
+  "sdk": "bifrost.storage",
   "doc": ["A module's own storage, which only it can reach, so it needs no permission."],
   "formats": { "key": "[a-z0-9._-]{storageKey}" },
   "limits": {

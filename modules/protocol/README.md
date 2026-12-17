@@ -17,7 +17,7 @@ there covers how Heimdall's side fits around the generated code.
 | --- | --- |
 | `core.json` | What the router owns: the capabilities in order, which orders the calls and the permissions an approval lists, the order of the refusal codes, the core's own codes and messages, the host's four codes, and the cap on every call |
 | `capabilities/<name>.json` | One capability's spec. `core.json` has to list it, and a spec it doesn't list is refused |
-| `wire.lock.json` | The core's and each capability's revision, a fingerprint of everything a module could notice about it, the surface a change is compared on and the revision that brought each item |
+| `wire.lock.json` | The core's and each capability's revision, a fingerprint of everything a module could notice about it, the surface and policy a change is compared on and the revision that brought each item |
 | `generate.ts` and `src/` | The generator: the checker, the emitters, the lock and the plan that works out each revision |
 | `test/` | The checker's, the emitters' and the lock's tests, over the fixture specs in `test/fixtures` and the copies of what they generate in `test/golden` |
 
@@ -65,10 +65,11 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; and `CapabilityServices`, which holds a service for every capability |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from |
+| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, and each capability's revision and permissions (see "The SDK's catalogue") |
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
 | `modules/framework/src/testing/generated/index.ts` | What every spec adds to on the harness's and the build's side: `parseCall`, `callPermissions`, `refusalTexts`, `permissionIds`, `callLimits` with every cap, and the keys sample-data.json takes |
-| `modules/protocol/wire.lock.json` | The core's and each spec's revision, fingerprint, surface and the revision that brought each item |
+| `modules/protocol/wire.lock.json` | The core's and each spec's revision, fingerprint, surface, policy and the revision that brought each item |
 | `docs/behaviour/modules.md`, between its markers | The Calls table, the codes Heimdall can refuse a call with and the caps calls have, made from each call's `table`, each refusal's message or `table` and the `caps` rows. The rest of the doc is its own and comes back exactly as it was |
 
 Each generated file starts with a line naming the spec and the command that made it, apart from
@@ -94,6 +95,7 @@ is the smallest that still has a bit of everything.
 | Key | What it holds |
 | --- | --- |
 | `capability` | The spec's name, the same as its file name |
+| `sdk` | Where `bifrost` hands a module the calls, `bifrost` and one more name, such as `bifrost.slack`, so `slack.history` is `bifrost.slack.history`. Without it they sit straight on `bifrost`, as `bifrost.sessions` does. Only the catalogue reads it, and no two calls can end up on one path |
 | `doc` | What the capability is, as a list of lines, since the repo's 100 column rule applies to JSON and a JSON string can't wrap. Every call and type takes a `doc` the same way |
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
@@ -190,11 +192,16 @@ A module that's already installed has to keep working, so `wire.lock.json` holds
 and for each capability, its revision, a SHA-256 of everything about it a module could notice, the
 surface a change is compared on, and the revision that brought each item a module can notice: each
 call and each of its args, refusal code, enum value, type field, limit and permission, and the
-core's codes, limits and buckets. Docs, examples, `client` and `swift` names stay out of a
-capability's fingerprint. The core's covers its own refusal codes and their messages, the host's
-codes, its limits and its buckets, which hold the cap every module's calls run under, while the
-order of the specs and of the codes and the `caps` rows stay out of it, as the specs' own entries
-and the docs cover those.
+core's codes, limits and buckets. A capability's fingerprint covers its surface, which is what its
+calls take and give, and its policy: each permission's tier and target, each call's bucket, secret
+filter and fit, and the value of each of its own limits and buckets. The core's covers its own
+refusal codes, the host's codes, its limits and its buckets, which hold the cap every module's
+calls run under.
+
+Wording isn't what a module relies on, so docs, titles, refusal messages, the core's included,
+examples, `client`, `sdk` and `swift` names, the order of the specs and the codes, the `caps` rows
+and a call's `sample`, which only sample mode reads, all stay out of the fingerprints. Rewording one
+never takes a revision, though `--check` still fails until the generated files match it.
 
 Nobody types a revision. The generator works each one out from the base's lock and the specs, so
 it's the same arithmetic every time: anything whose fingerprint is the base's keeps the base's
@@ -204,18 +211,33 @@ a new one comes in at the new revision, which is where the docs' "since" notes c
 running the generator again changes nothing, taking the whole change back gives the base's lock
 back byte for byte, and a branch that's behind is planned against where it left main.
 
-Some changes would break a module, and the generator refuses them whatever else changes: a call,
-arg, answer field, type, format, enum value, permission or refusal code that goes; an arg that has
-to be there now; an arg that takes less than it did, such as a smaller range or text cap; a changed
-pattern or default; or an answer of another shape, down to the value of a limit it names. In
-`core.json` that's a code of the core's or the host's that goes, or a limit or bucket that goes or
-allows less, such as a lower `callsPerSecond`. A spec that goes is refused too.
+### What earns a revision
+
+A revision says something a module or its user could notice has changed: a new call, arg, field,
+enum value, refusal code, limit or permission, an arg or cap that takes more, or a change of
+policy. Some changes would break a module, and the generator refuses them whatever else changes:
+a call, arg, answer field, type, format, enum value, permission or refusal code that goes; an arg
+that has to be there now; an arg that takes less than it did, such as a smaller range or text cap;
+a changed pattern or default; an answer of another shape, down to the value of a limit it names;
+a new value in an enum an answer can give, directly or through a type, a list or a map, as an
+installed module may handle each value it knew and nothing else, though an enum only args take can
+gain one; or a permission's target that allows fewer than it did, as saved grants can already hold
+as many as the old limit allowed, so a lower one needs a migration for saved grants first, which is
+a change of its own. In `core.json` that's a code of the core's or the host's that goes, or a limit
+or bucket that goes or allows less, such as a lower `callsPerSecond`. A spec that goes is refused
+too.
+
+A change to a policy that was already there takes the next revision like any other, but it can
+change what a user allowed or what a call does without changing what a module sends or reads, so
+both commands list it under "Needs review" for a person to look at: a permission's tier, or its
+target in anything but a higher limit, a call's secret filter, fit or bucket, a bucket, or a limit
+no arg, answer or type names, such as the daily cap on jobs.
 
 The base is the lock at a base commit, the one `--base` names or `origin/main` where your branch
 left it, rather than the checkout's own, which a change could rewrite to match itself. The
 checkout's lock is just another output then, which the plain run writes and `--check` checks, so
 a history edited by hand there only makes it stale. A lock reads only when its history gives every
-item its surface has a revision from 1 to its entry's, and nothing else.
+item its entry has a revision from 1 to its entry's, and nothing else.
 
 The lock was seeded on 16 December 2026 from the `version` and `since` the specs carried until
 then: the core and every capability at 1, apart from jobs at 2, whose revision 2 brought the
@@ -223,14 +245,69 @@ then: the core and every capability at 1, apart from jobs at 2, whose revision 2
 no lock before that, so only the commit that brings it in has a base without one, and that run,
 like one with no `origin/main`, takes the checkout's lock as its base.
 
+### A worked example
+
+Say slack is at 1 on main and you add `slack.search(query)`. You write it into `slack.json` with
+its doc, `table` and examples and give `SlackService` the method, then run the generator, which
+starts with:
+
+```text
+Checked the specs against wire.lock.json at origin/main where this branch left it (3f9c2a7b1d04).
+slack 1 -> 2
+  + the call slack.search (since slack 2)
+  + slack.search's arg query (since slack 2)
+Unchanged: core at 1, storage at 1, notify at 1, bifrost-data at 1, jobs at 2, discuss at 1, ...
+```
+
+and writes the lock with slack at 2, the catalogue with `bifrost.slack.search` at 2 and the docs'
+Calls row ending "(since slack 2)". Running it again, or giving search an optional arg on the same
+branch, still makes slack 2, and taking it all out again gives 1 back.
+
+Had you also cut `slack.history`'s limit from 50 to 30, the run would write nothing and say:
+
+```text
+slack is refused, as installed modules rely on what it takes away:
+  - slack.history's arg limit takes less than it did
+```
+
+so you keep the range, and where a call really has to work another way, add a new call beside it.
+
+Now say another branch lands its own slack 2, `slack.reactions`, first. Bring your branch up to
+date with main, by merging it in or with Update branch, and run the generator again: it plans
+against the new main, so reactions keeps 2 and search moves to 3. Where git shows a conflict in
+`wire.lock.json` or a generated file, take main's side and run the generator rather than picking
+either revision by hand, and push, so CI checks the result against the new base.
+
+When a call has to change in a way the rules refuse, add its replacement beside it and keep the old
+one working through an adapter in the service, so installed modules get the same answers, defaults
+and refusals. Don't clamp a value quietly to fit a new limit, don't reuse the name of a call or code
+that's gone, and don't raise the framework number for one call, as that would turn away every
+installed module, not just the ones that use it.
+
+## The SDK's catalogue
+
+`modules/framework/src/client/generated/catalogue.ts` lists each call `bifrost` hands a module by
+its path, such as `bifrost.slack.history`, which is its spec's `sdk` and its client name, with its
+wire name, its capability, the revision that brought it, each of its args in the order the client
+takes them, with the revision that brought it, whether it can be left out and whether it goes in
+the `{ }` group, and the permission it needs. Then it lists each capability's revision and
+permissions, so one with no calls, such as links, still says what it lets a module ask for. The
+revisions come from the lock, so the catalogue is the history a module author's tools read: the
+SDK, the host's inventory once it's built from the same catalogue, and the CLI's diagnostics.
+`catalogue.json` beside it holds the same for tools that don't read TypeScript, and the
+framework's `catalogue.test.ts` checks every path against the `bifrost` that `client/calls.ts`
+puts together by hand, so `bifrost.sessions` sends `sessions.list` and `bifrost.job` sends
+`llm.job` with the args the catalogue lists.
+
 ## What a new call costs
 
 Say a capability needs a new call. You write it into the spec with its doc, its `table` and at
 least two examples, add its method to the capability's service with a test, and, when its sample
 answer is custom, answer it in `<Name>Samples.swift` and `testing/samples/<name>.ts`. Then one run
 of the generator writes the parse, the protocol method the service has to implement, the answer
-types, the client function, the harness's parse and checks, the examples, the docs' Calls table
-and the lock, and the compiler won't build until both the service and the sample answer the call.
+types, the client function, the harness's parse and checks, the examples, the docs' Calls table,
+the catalogue and the lock, and the compiler won't build until both the service and the sample
+answer the call.
 
 Heimdall needs nothing else for a call with no target, or with a Slack channel as its target: the
 router reads every call through the generated `ModuleCall`, asks the run's `CallPolicy` about it
@@ -241,7 +318,8 @@ as `hasTarget` in `HeimdallCore.swift` and `CallPolicy.sample` answer false for 
 but slack-read, so both need telling. On the framework's side `parseCall`, `callPermissions`,
 `refusalTexts`, `refusalCodes` and `limits` come from the generated index files, so the call only
 needs its place in `sampleAnswers` in `testing/sample.ts`, and in `bifrost` in `client/calls.ts`
-where that capability's calls are listed one by one. The harness checks a call's target with
+where that capability's calls are listed one by one, which the catalogue's test holds to the path
+the catalogue gives it. The harness checks a call's target with
 `channelOf` in `testing/call-args.ts`, which is written by hand, so a new call that reads a channel,
 or names any other target, needs it there too.
 

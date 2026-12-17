@@ -3,7 +3,7 @@
   "lockVersion": 2,
   "core": {
     "revision": 1,
-    "sha256": "960d1039f8581b7e367a7032263cc3855255985b4b3c37acba0d6256626d5725",
+    "sha256": "9962b77b9a10ce9a7f732e78829b6ce719acf22133fff1eee7c973c64f44bde9",
     "surface": {
       "refusals": [
         "module-off",
@@ -65,7 +65,7 @@
   "capabilities": {
     "storage": {
       "revision": 1,
-      "sha256": "4ab83fcf235a58d4dfb056da50511acc08e0d21afd4b9e8eb990491f95eac126",
+      "sha256": "1e951a668ba4136b2c828cb7c255bdad475da85015333c1f7575b8dd8a785a0f",
       "surface": {
         "calls": {
           "storage.get": {
@@ -113,6 +113,39 @@
           ]
         }
       },
+      "policy": {
+        "permissions": {},
+        "calls": {
+          "storage.get": {
+            "bucket": null,
+            "filterAnswer": false,
+            "fit": null
+          },
+          "storage.set": {
+            "bucket": "sets",
+            "filterAnswer": true,
+            "fit": null
+          }
+        },
+        "limits": {
+          "storageBytes": 1048576,
+          "storageKey": [
+            1,
+            64
+          ],
+          "storageWriteEvery": 1,
+          "storageWriteStep": 65536,
+          "storageWriteMost": 16,
+          "setBurst": 10,
+          "setsPerSecond": 10
+        },
+        "buckets": {
+          "sets": {
+            "burst": "setBurst",
+            "perSecond": "setsPerSecond"
+          }
+        }
+      },
       "introduced": {
         "calls": {
           "storage.get": 1,
@@ -146,7 +179,7 @@
     },
     "notes": {
       "revision": 2,
-      "sha256": "3c5a6e70caf6bfb540d85513aac2c6daf5753a34e26cd51f725e0f488ebb0421",
+      "sha256": "6da760e0bf274bd6b318322f7acf99e23bb47047312b4f5d8c5fba41bbbd383f",
       "surface": {
         "calls": {
           "notes.list": {
@@ -339,6 +372,61 @@
           "noteLabel": 40
         }
       },
+      "policy": {
+        "permissions": {
+          "notes-read": {
+            "tier": "standard",
+            "target": null
+          },
+          "notes-tidy": {
+            "tier": "standard",
+            "target": null
+          }
+        },
+        "calls": {
+          "notes.list": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": "notes"
+          },
+          "notes.write": {
+            "bucket": "noteWrites",
+            "filterAnswer": true,
+            "fit": null
+          },
+          "notes.tidy": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          }
+        },
+        "limits": {
+          "noteTitle": 80,
+          "noteBody": 300,
+          "notePrompt": 8000,
+          "noteCards": 8,
+          "noteLabel": 40,
+          "noteTopic": 40,
+          "noteBurst": 10,
+          "noteRefill": 6,
+          "noteList": [
+            1,
+            50
+          ],
+          "noteListDefault": 30,
+          "noteRows": 200,
+          "noteViews": [
+            0,
+            1000000
+          ]
+        },
+        "buckets": {
+          "noteWrites": {
+            "burst": "noteBurst",
+            "refillEvery": "noteRefill"
+          }
+        }
+      },
       "introduced": {
         "calls": {
           "notes.list": 2,
@@ -418,7 +506,7 @@
     },
     "slack": {
       "revision": 1,
-      "sha256": "bceea64e482a93837daaeb1c65cc293edf1c5ab198eee0d666a688d48074118c",
+      "sha256": "2f00556257ad25082edeb3b42dcbbb7162ffdaeb4a3a652dc918e95eeb3cf629",
       "surface": {
         "calls": {
           "slack.channels": {
@@ -573,6 +661,50 @@
           "slackHistoryDefault": 30
         }
       },
+      "policy": {
+        "permissions": {
+          "slack-read": {
+            "tier": "permissive",
+            "target": {
+              "kind": "channels",
+              "format": "channel",
+              "most": 20,
+              "chosenBy": "picker",
+              "refusal": "channel-not-chosen"
+            }
+          }
+        },
+        "calls": {
+          "slack.channels": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          },
+          "slack.history": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          },
+          "slack.thread": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          },
+          "slack.user": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          }
+        },
+        "limits": {
+          "slackHistory": [
+            1,
+            50
+          ],
+          "slackHistoryDefault": 30
+        },
+        "buckets": {}
+      },
       "introduced": {
         "calls": {
           "slack.channels": 1,
@@ -632,7 +764,7 @@
     },
     "board": {
       "revision": 1,
-      "sha256": "3e775da77ea54d08e29e6b1370af5ee2136284463d956a05bdb5fea54a6273cc",
+      "sha256": "a8ac91a54e89082521247f37cea085e3fbd6b7a386328c429f7292419a9c782e",
       "surface": {
         "calls": {
           "board.cards": {
@@ -685,6 +817,28 @@
           "board-read"
         ],
         "limits": {}
+      },
+      "policy": {
+        "permissions": {
+          "board-read": {
+            "tier": "standard",
+            "target": null
+          }
+        },
+        "calls": {
+          "board.cards": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          },
+          "board.size": {
+            "bucket": null,
+            "filterAnswer": true,
+            "fit": null
+          }
+        },
+        "limits": {},
+        "buckets": {}
       },
       "introduced": {
         "calls": {

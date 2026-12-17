@@ -1,0 +1,126 @@
+// Writes the SDK's catalogue for tooling, as JSON and as a typed TypeScript export beside the
+// framework's generated client: each call bifrost hands a module, by its path, such as
+// bifrost.slack.history, with its wire name, its capability, the revision that brought it, each of
+// its args with the revision that brought that, and the permission it needs, then each
+// capability's revision and permissions, so one with no calls, such as links, still lists what it
+// lets a module ask for. The revisions come from the lock the generator writes beside it, so the
+// SDK, the host's inventory and the CLI's diagnostics all read one history.
+import { header, tsString } from './emit-ts.ts'
+import { lineMost } from './layout.ts'
+import { generatedBy } from './lock.ts'
+import type { Lock } from './lock.ts'
+import { clientOrder, isOptional, models, sdkPath } from './model.ts'
+import type { Json, Specs } from './spec.ts'
+
+// The form of the catalogue, which goes up when a reader of an older one would misread it.
+export const catalogueVersion = 1
+
+// The catalogue as JSON, in core.json's order of the capabilities and each spec's order of its
+// calls, with each call's args in the order its client takes them.
+export function catalogue(specs: Specs, lock: Lock): { [key: string]: Json } {
+  const capabilities: { [name: string]: Json } = {}
+  const calls: { [path: string]: Json } = {}
+  for (const model of models(specs)) {
+    const name = model.spec.capability
+    const { revision, introduced } = lock.capabilities[name]
+    for (const call of model.calls) {
+      const options = call.client.options ?? []
+      calls[sdkPath(model.spec, call)] = {
+        wire: call.wire,
+        capability: name,
+        since: introduced.calls[call.wire],
+        permission: call.permission,
+        args: clientOrder(call).map(arg => ({
+          name: arg.name,
+          since: introduced.args[call.wire][arg.name],
+          optional: isOptional(arg),
+          options: options.includes(arg.name),
+        })),
+      }
+    }
+    capabilities[name] = {
+      revision,
+      permissions: Object.fromEntries(Object.keys(model.spec.permissions).map(id =>
+        [id, { since: introduced.permissions[id] }])),
+      calls: model.calls.map(call => sdkPath(model.spec, call)),
+    }
+  }
+  return { generatedBy, catalogueVersion, capabilities, calls }
+}
+
+// client/generated/catalogue.json, for tools that don't read TypeScript.
+export const catalogueText = (specs: Specs, lock: Lock): string =>
+  `${JSON.stringify(catalogue(specs, lock), null, 2)}\n`
+
+// A TypeScript literal of a JSON value at indent, after lead and before tail, on one line when it
+// fits and with each item on a line of its own when it doesn't, as Prettier lays one out.
+function literal(value: Json, indent: string, lead: string, tail: string): string[] {
+  const line = `${indent}${lead}${inline(value)}${tail}`
+  if (line.length <= lineMost || value === null || typeof value !== 'object') return [line]
+  const inner = `${indent}  `
+  const items = Array.isArray(value)
+    ? value.flatMap(item => literal(item, inner, '', ','))
+    : Object.entries(value).flatMap(([key, item]) => literal(item, inner, `${keyText(key)}: `, ','))
+  const [open, close] = Array.isArray(value) ? ['[', ']'] : ['{', '}']
+  return [`${indent}${lead}${open}`, ...items, `${indent}${close}${tail}`]
+}
+
+const keyText = (key: string) => (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? key : tsString(key))
+
+function inline(value: Json): string {
+  if (value === null || typeof value !== 'object') {
+    return typeof value === 'string' ? tsString(value) : String(value)
+  }
+  if (Array.isArray(value)) return `[${value.map(inline).join(', ')}]`
+  const entries = Object.entries(value)
+  if (entries.length === 0) return '{}'
+  return `{ ${entries.map(([key, item]) => `${keyText(key)}: ${inline(item)}`).join(', ')} }`
+}
+
+// client/generated/catalogue.ts: the same catalogue, typed, for the framework's own tools.
+export function tsCatalogue(specs: Specs, lock: Lock): string {
+  const { capabilities, calls } = catalogue(specs, lock)
+  const lines = [
+    ...header('every spec it lists and wire.lock.json'),
+    '',
+    '// The SDK\'s catalogue for tooling: each call bifrost hands a module, by its path, with its',
+    '// wire name, its capability, the revision of that capability that brought it, each of its',
+    '// args with the revision that brought that, and the permission it needs, then each',
+    '// capability\'s revision and permissions, one with no calls included. catalogue.json beside',
+    '// it holds the same for tools that don\'t read TypeScript.',
+    'export interface CatalogueArg {',
+    '  readonly name: string',
+    '  readonly since: number',
+    '  readonly optional: boolean',
+    '  // True for an arg in the call\'s { } group, and false for one it takes by position.',
+    '  readonly options: boolean',
+    '}',
+    '',
+    'export interface CatalogueCall {',
+    '  readonly wire: string',
+    '  readonly capability: string',
+    '  readonly since: number',
+    '  readonly permission: string | null',
+    '  readonly args: readonly CatalogueArg[]',
+    '}',
+    '',
+    'export interface CatalogueCapability {',
+    '  readonly revision: number',
+    '  readonly permissions: { readonly [id: string]: { readonly since: number } }',
+    '  readonly calls: readonly string[]',
+    '}',
+    '',
+    'export interface Catalogue {',
+    `  readonly catalogueVersion: ${catalogueVersion}`,
+    '  readonly capabilities: { readonly [name: string]: CatalogueCapability }',
+    '  readonly calls: { readonly [path: string]: CatalogueCall }',
+    '}',
+    '',
+    ...literal({ catalogueVersion, capabilities, calls }, '', 'export const catalogue = ',
+      ' as const satisfies Catalogue'),
+    '',
+    '// Every path the catalogue has, such as \'bifrost.slack.history\'.',
+    'export type SdkPath = keyof typeof catalogue.calls',
+  ]
+  return `${lines.join('\n')}\n`
+}

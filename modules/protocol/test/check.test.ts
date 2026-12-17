@@ -1110,6 +1110,34 @@ const badCases: BadCase[] = [
     path: 'calls["notes.write"].args.parent',
     message: 'an arg can\'t be optional and nullable at once, so give it "default": null',
   },
+  // Each call's path on bifrost, its spec's sdk and its client name, names it in the catalogue.
+  {
+    name: 'an sdk deeper than one name under bifrost',
+    change: files => {
+      storage(files).sdk = 'bifrost.my.storage'
+    },
+    file: 'capabilities/storage.json',
+    path: 'sdk',
+    message: 'needs to be bifrost, or bifrost and one more name, such as bifrost.slack',
+  },
+  {
+    name: 'two specs with one sdk',
+    change: files => {
+      files['capabilities/board.json'].sdk = 'bifrost.slack'
+    },
+    file: 'capabilities/board.json',
+    path: 'sdk',
+    message: '"bifrost.slack" is already a path on bifrost in capabilities/slack.json',
+  },
+  {
+    name: 'a call on the path of another spec\'s sdk',
+    change: files => {
+      files['capabilities/board.json'].calls['board.size'].client = 'notes()'
+    },
+    file: 'capabilities/board.json',
+    path: 'calls["board.size"].client',
+    message: '"bifrost.notes" is already a path on bifrost in capabilities/notes.json',
+  },
   {
     name: 'a oneOf anywhere but a call\'s whole answer',
     change: files => {

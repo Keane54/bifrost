@@ -1,5 +1,6 @@
 {
   "capability": "notes",
+  "sdk": "bifrost.notes",
   "doc": ["Notes a module keeps, and the jobs it runs over them. It's a test spec that uses",
           "every form the checker takes that storage and slack don't."],
   "permissions": {

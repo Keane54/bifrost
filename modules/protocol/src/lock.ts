@@ -1,20 +1,26 @@
 // The wire lock, which keeps the promise that a spec edit can't break a module that's already
 // installed. wire.lock.json holds, for core.json and for each capability, its revision, a SHA-256
-// of everything about it a module could notice, the surface a change is compared on, and the
-// revision that brought each item a module can notice: each call and each of its args, refusal
-// code, enum value, type field, limit and permission, and the core's codes, limits and buckets. A
-// capability's surface is its calls with their permissions, args and answers, its types' fields,
-// its enums, formats, refusal codes and permissions, and the value of every limit its args,
-// answers and types name. The core's is its own refusal codes, the host's codes, its limits and
-// its buckets, which hold the cap every module's calls run under, and its fingerprint takes in
-// each of its refusals' messages too.
+// of everything about it a module could notice, the surface and policy a change is compared on,
+// and the revision that brought each item a module can notice: each call and each of its args,
+// refusal code, enum value, type field, limit and permission, and the core's codes, limits and
+// buckets. A capability's surface is its calls with their permissions, args and answers, its types'
+// fields, its enums, formats, refusal codes and permissions, and the value of every limit its
+// args, answers and types name, and its policy is the rest of what a module or its user could
+// notice: each permission's tier and target, each call's bucket, secret filter and fit, and each
+// of its own limits and buckets. The core's surface is its own refusal codes, the host's codes,
+// its limits and its buckets, which hold the cap every module's calls run under. Wording isn't in
+// any of it: docs, titles, refusal messages, examples and the sample settings only sample mode
+// reads can change without a new revision, though the generated files still have to match.
 //
 // A change that narrows what a module can rely on is refused whatever else changes: a call, arg,
 // answer field, type, format, enum value, permission or refusal code that goes, an arg that's
 // needed now, an arg or a field of a type only args take that takes less than it did, a changed
-// pattern or default, or an answer or a field of any other type of another shape, down to the
-// value of a limit it names. In the core, a code of its own or the host's that goes, and a limit
-// or a bucket that goes or allows less, are refused the same way.
+// pattern or default, an answer or a field of any other type of another shape, down to the value
+// of a limit it names, a new value in an enum an answer can give, or a permission's target that
+// allows fewer than it did, which saved grants could already hold. In the core, a code of its own
+// or the host's that goes, and a limit or a bucket that goes or allows less, are refused the same
+// way. A change to a policy that was already there, such as a tier, the secret filter, a fit or a
+// cap no arg names, takes the next revision and is listed for a person to review.
 //
 // Nobody types a revision or a since: plan.ts works the next lock out from the lock at a base
 // commit and the specs, and this file holds what that lock is and how a change is compared.
@@ -29,7 +35,9 @@ export const generatedBy = 'node modules/protocol/generate.ts'
 
 // The form of wire.lock.json this generator writes and reads. It goes up when the lock holds
 // something an older generator would misread, so a base in another form fails plainly. Form 2
-// took the revisions and the history of each item out of the specs and into the lock.
+// took the revisions and the history of each item out of the specs and into the lock, with each
+// capability's policy beside its surface. A change to what the fingerprint covers needs a new form
+// too, as an old lock's fingerprints would make every capability look changed.
 export const lockVersion = 2
 
 export interface Lock {
@@ -43,6 +51,7 @@ export interface LockEntry {
   revision: number
   sha256: string
   surface: Surface
+  policy: Policy
   introduced: Introduced
 }
 
@@ -208,32 +217,27 @@ export function surface(spec: Spec, core: Core = emptyCore): Surface {
   }
 }
 
-// Everything about a spec a module could notice, which the fingerprint is taken over: the
-// surface, every limit and bucket, each refusal's message, each permission's tier and target,
-// and each call's bucket, secret filter, fit and sample. Docs and examples aren't in it.
-function wireParts(spec: Spec, core: Core): Json {
-  const model = capabilityModel(spec, core)
+// What a capability decides about its calls beyond what they take and give: each permission's
+// tier and its target, or null, each call's bucket, secret filter and fit, the value of each of
+// the spec's own limits, and each of its buckets by the limits it takes from.
+export interface Policy {
+  permissions: Record<string, { tier: string; target: Json }>
+  calls: Record<string, { bucket: string | null; filterAnswer: boolean; fit: string | null }>
+  limits: Record<string, number | [number, number]>
+  buckets: Record<string, Record<string, string>>
+}
+
+export function policy(spec: Spec, core: Core = emptyCore): Policy {
   return {
-    surface: surface(spec, core) as unknown as Json,
-    limits: Object.fromEntries(Object.entries(spec.limits).map(([name, limit]) =>
-      [name, limitJson(limit)])),
-    buckets: spec.buckets as unknown as Json,
-    refusals: Object.fromEntries(Object.entries(spec.refusals).map(([code, refusal]) =>
-      [code, refusal.message])),
-    permissions: Object.fromEntries(Object.entries(spec.permissions).map(([id, permission]) =>
-      [id, { tier: permission.tier, target: (permission.target ?? null) as Json }])),
-    calls: Object.fromEntries(model.calls.map(call => [call.wire, {
+    permissions: entries(spec.permissions, permission =>
+      ({ tier: permission.tier, target: (permission.target ?? null) as unknown as Json })),
+    calls: Object.fromEntries(capabilityModel(spec, core).calls.map(call => [call.wire, {
       bucket: call.bucket ?? null,
       filterAnswer: call.filterAnswer,
       fit: call.fit ?? null,
-      sample: call.sample === undefined
-        ? null
-        : {
-          shape: call.sample.shape === undefined ? null : formJson(call.sample.shape),
-          custom: call.sample.custom,
-          at: call.sample.at ?? null,
-        },
     }])),
+    limits: entries(spec.limits, limitJson),
+    buckets: entries(spec.buckets, bucket => ({ ...bucket }) as Record<string, string>),
   }
 }
 
@@ -247,9 +251,12 @@ function canonical(value: Json): string {
   return JSON.stringify(value)
 }
 
-// The SHA-256 of the spec's wire-facing parts.
+// The SHA-256 of the spec's surface and policy, everything about it a module or its user could
+// notice. Docs, titles, refusal messages, examples, client signatures, Swift names and the sample
+// settings aren't in either, so rewording one never takes a revision.
 export function fingerprint(spec: Spec, core: Core = emptyCore): string {
-  return createHash('sha256').update(canonical(wireParts(spec, core))).digest('hex')
+  const parts = { surface: surface(spec, core), policy: policy(spec, core) }
+  return createHash('sha256').update(canonical(parts as unknown as Json)).digest('hex')
 }
 
 const coreLimit = (limit: Limit): CoreLimit =>
@@ -269,15 +276,12 @@ export function coreSurface(core: Core): CoreSurface {
   }
 }
 
-// The SHA-256 of everything about core.json a module could notice: its surface and each of its
-// refusals' messages. The order of the specs and of the refusal codes, which the specs' own entries
-// and the docs cover, the caps rows, and each refusal's table text, day and Swift name stay out.
+// The SHA-256 of everything about core.json a module could notice, its surface. The order of the
+// specs and of the refusal codes, which the specs' own entries and the docs cover, the caps rows,
+// and each refusal's message, table text, day and Swift name stay out.
 export function coreFingerprint(core: Core): string {
-  const parts = {
-    surface: coreSurface(core) as unknown as Json,
-    messages: entries(core.refusals, refusal => refusal.message),
-  }
-  return createHash('sha256').update(canonical(parts)).digest('hex')
+  const parts = { surface: coreSurface(core) }
+  return createHash('sha256').update(canonical(parts as unknown as Json)).digest('hex')
 }
 
 export function lockText(lock: Lock): string {
@@ -431,6 +435,24 @@ const isCoreLimit = (value: Json): boolean => {
     : (kind === 'value' || kind === 'seconds') && typeof number === 'number'
 }
 
+// A target as policy holds it, with at least its kind and how many it allows, or null.
+const isTarget = (value: Json): boolean => value === null ||
+  (isObjectJson(value) && typeof value.kind === 'string' && Number.isSafeInteger(value.most))
+
+const policyMembers: Members<Policy> = {
+  permissions: [value => recordOf(value, item => isObjectJson(item) &&
+    typeof item.tier === 'string' && Object.hasOwn(item, 'target') && isTarget(item.target)),
+  'an object of permissions, each with its tier and its target or null'],
+  calls: [value => recordOf(value, item => isObjectJson(item) &&
+    (item.bucket === null || typeof item.bucket === 'string') &&
+    typeof item.filterAnswer === 'boolean' && (item.fit === null || typeof item.fit === 'string')),
+  'an object of calls, each with its bucket, secret filter and fit'],
+  limits: [value => recordOf(value, isLimitValue),
+    'an object of limits, each a number or a range\'s ends'],
+  buckets: [value => recordOf(value, bucket => recordOf(bucket, item => typeof item === 'string')),
+    'an object of buckets, each naming the limits it takes from'],
+}
+
 const coreMembers: Members<CoreSurface> = {
   refusals: [isStrings, 'a list of codes'],
   hostRefusals: [isStrings, 'a list of codes'],
@@ -462,13 +484,12 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
     fail(['lockVersion'], `needs to be ${lockVersion}, the only form of the lock this generator ` +
       'reads')
   }
-  // An entry's revision, fingerprint and surface, with each member of the surface as members
-  // says, and the history of its items under the names in history, which has to give each item
-  // its surface has a revision from 1 to the entry's, and nothing else. items gives those items
-  // from the surface, and unseen names the members the surface can't tell, such as a capability's
-  // limits, which only its history lists.
-  const entry = <T>(path: string[], raw: unknown, members: Members<T>, history: string[],
-    items: (surface: T) => Item[], unseen: string[] = []) => {
+  // An entry's revision and fingerprint, each of its parts with each member as the part's members
+  // say, such as its surface, and the history of its items under the names in history, which has
+  // to give each item the entry has a revision from 1 to the entry's, and nothing else. items
+  // gives those items from the entry.
+  const entry = <T>(path: string[], raw: unknown, parts: [string, Record<string, Member>][],
+    history: string[], items: (entry: T) => Item[]) => {
     const fields = raw as Partial<LockEntry>
     if (!isObjectJson(raw as Json)) fail(path, 'needs to be an object')
     if (!Number.isSafeInteger(fields.revision) || (fields.revision ?? 0) < 1) {
@@ -477,12 +498,14 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
     if (typeof fields.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(fields.sha256)) {
       fail([...path, 'sha256'], 'needs to be a SHA-256 in lower-case hex')
     }
-    if (!isObjectJson(fields.surface as unknown as Json)) {
-      fail([...path, 'surface'], 'needs to be an object')
-    }
-    const surface = fields.surface as unknown as { [key: string]: Json }
-    for (const [member, [fits, what]] of Object.entries<Member>(members)) {
-      if (!fits(surface[member])) fail([...path, 'surface', member], `needs to be ${what}`)
+    for (const [name, members] of parts) {
+      const part = (raw as { [key: string]: Json })[name]
+      if (!isObjectJson(part)) fail([...path, name], 'needs to be an object')
+      for (const [member, [fits, what]] of Object.entries<Member>(members)) {
+        if (!fits((part as { [key: string]: Json })[member])) {
+          fail([...path, name, member], `needs to be ${what}`)
+        }
+      }
     }
 
     const revision = fields.revision as number
@@ -503,27 +526,30 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
     for (const extra of Object.keys(given).filter(key => !history.includes(key))) {
       fail([...at, extra], 'isn\'t a member the history has')
     }
-    const expected = items(fields.surface as unknown as T)
+    const expected = items(raw as T)
     for (const item of expected) {
       if (revisionOf(given as unknown as History, item) === undefined) {
-        fail([...at, item.member], `has no revision for ${itemText(item)}, which the surface has`)
+        fail([...at, item.member], `has no revision for ${itemText(item)}, which the entry has`)
       }
     }
     const keys = new Set(expected.map(itemKey))
-    for (const member of history.filter(name => !unseen.includes(name))) {
+    for (const member of history) {
       const extra = itemsIn(member, given[member] as { [key: string]: Json })
         .find(item => !keys.has(itemKey(item)))
       if (extra !== undefined) {
-        fail([...at, member], `has a revision for ${itemText(extra)}, which the surface doesn't ` +
+        fail([...at, member], `has a revision for ${itemText(extra)}, which the entry doesn't ` +
           'have')
       }
     }
     return undefined
   }
-  entry(['core'], lock.core, coreMembers, Object.keys(emptyCoreIntroduced()), coreItems)
+  entry(['core'], lock.core, [['surface', coreMembers]], Object.keys(emptyCoreIntroduced()),
+    (core: CoreEntry) => coreItems(core.surface))
   for (const [name, raw] of Object.entries(lock.capabilities)) {
-    entry(['capabilities', name], raw, surfaceMembers, Object.keys(emptyIntroduced()),
-      surface => capabilityItems(surface, []), ['limits'])
+    entry(['capabilities', name], raw, [['surface', surfaceMembers], ['policy', policyMembers]],
+      Object.keys(emptyIntroduced()),
+      (capability: LockEntry) => capabilityItems(capability.surface,
+        Object.keys(capability.policy.limits)))
   }
   return {
     generatedBy: lock.generatedBy,
@@ -613,6 +639,16 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
       lines.push(`the format ${format}'s pattern changed`)
     }
   }
+  // An installed module may handle each value an answer's enum had and nothing else, so an enum
+  // an answer can give, directly or through a type, a list or a map, keeps the values it had and
+  // gains none. One only args take can take more, as every old call still sends a value it knows.
+  for (const name of answerEnums(old)) {
+    const known = old.enums[name] ?? []
+    for (const value of (now.enums[name] ?? []).filter(each => !known.includes(each))) {
+      lines.push(`the enum ${name} gained the value ${value}, which an answer can give, so an ` +
+        'installed module could meet a value it doesn\'t know')
+    }
+  }
 
   // A type an arg takes can't gain a field either, as a module that sends one without it would
   // be refused. A type only args take can take more than it did in a field, but never less,
@@ -663,6 +699,113 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
     }
   }
   return lines
+}
+
+// What the new policy takes away from the old: a permission's target that allows fewer than it
+// did, as grants already saved can hold more.
+export function targetNarrowing(old: Policy, now: Policy): string[] {
+  const lines: string[] = []
+  for (const [id, was] of Object.entries(old.permissions)) {
+    const before = targetOf(was.target)
+    const after = targetOf(now.permissions[id]?.target ?? null)
+    if (before === undefined || after === undefined || after.most >= before.most) continue
+    lines.push(`the permission ${id}'s target allows ${after.most} ${after.kind} now, not ` +
+      `${before.most}, but saved grants can hold more: a lower limit needs a migration for ` +
+      'saved grants, which is a change of its own')
+  }
+  return lines
+}
+
+const targetOf = (target: Json): { kind: string; most: number } | undefined =>
+  (isObjectJson(target) ? { kind: String(target.kind), most: Number(target.most) } : undefined)
+
+// The changes to policy that was already there, which take the next revision like any other but
+// can change what a user allowed or what a call does without changing what a module sends or
+// reads, so a person reviews each: a permission's tier and target, other than a target that
+// allows more, a call's bucket, secret filter and fit, a limit no arg, answer or type names, and
+// a bucket.
+export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surface,
+  now: Policy): string[] {
+  const lines: string[] = []
+  for (const [id, was] of Object.entries(old.permissions)) {
+    const is = now.permissions[id]
+    if (is === undefined) continue
+    if (is.tier !== was.tier) {
+      lines.push(`the permission ${id}'s tier went from ${was.tier} to ${is.tier}`)
+    }
+    if (was.target === null || is.target === null) {
+      if (was.target !== is.target) {
+        lines.push(`the permission ${id} has ${is.target === null ? 'no target' : 'a target'} now`)
+      }
+      continue
+    }
+    const before = was.target as { [key: string]: Json }
+    const after = is.target as { [key: string]: Json }
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key =>
+      key !== 'most' && canonical(before[key] ?? null) !== canonical(after[key] ?? null))
+    if (keys.length > 0) {
+      lines.push(`the permission ${id}'s target has another ${keys.join(' and ')} now`)
+    }
+  }
+  for (const [call, was] of Object.entries(old.calls)) {
+    const is = now.calls[call]
+    if (is === undefined) continue
+    if (is.bucket !== was.bucket) {
+      lines.push(`${call} takes from ${is.bucket === null ? 'no bucket of its own' : is.bucket} ` +
+        `now, not ${was.bucket ?? 'none'}`)
+    }
+    if (is.filterAnswer !== was.filterAnswer) {
+      lines.push(`${call}'s answer ${is.filterAnswer ? 'goes through' : 'skips'} the secret ` +
+        'filter now')
+    }
+    if (is.fit !== was.fit) {
+      lines.push(`${call}'s answer is cut to fit by ${is.fit ?? 'nothing'} now, not ` +
+        `${was.fit ?? 'nothing'}`)
+    }
+  }
+  const named = new Set([...Object.keys(oldSurface.limits), ...Object.keys(nowSurface.limits)])
+  for (const [name, was] of Object.entries(old.limits)) {
+    if (named.has(name)) continue
+    const is = now.limits[name]
+    if (is === undefined) lines.push(`the limit ${name} is gone`)
+    else if (canonical(is) !== canonical(was)) {
+      lines.push(`the limit ${name} went from ${valueText(was)} to ${valueText(is)}`)
+    }
+  }
+  for (const [name, was] of Object.entries(old.buckets)) {
+    const is = now.buckets[name]
+    if (is === undefined) lines.push(`the bucket ${name} is gone`)
+    else if (canonical(is) !== canonical(was)) {
+      lines.push(`the bucket ${name} takes other limits now`)
+    }
+  }
+  return lines
+}
+
+const valueText = (value: number | [number, number]) =>
+  (Array.isArray(value) ? `${value[0]} to ${value[1]}` : String(value))
+
+// The enums an answer can give, through the fields of its types, lists, nullables, maps and
+// oneOfs, as the surface has them.
+function answerEnums(surface: Surface): Set<string> {
+  const found = new Set<string>()
+  const seen = new Set<string>()
+  const type = (name: Json) => {
+    if (typeof name !== 'string' || seen.has(name)) return
+    seen.add(name)
+    Object.values(surface.types[name] ?? {}).forEach(visit)
+  }
+  const visit = (form: Json): void => {
+    if (!isObjectJson(form)) return
+    if (typeof form.enum === 'string') found.add(form.enum)
+    if (Object.hasOwn(form, 'type')) type(form.type)
+    if (Array.isArray(form.oneOf)) form.oneOf.forEach(type)
+    if (Object.hasOwn(form, 'list')) visit(form.list)
+    if (Object.hasOwn(form, 'nullable')) visit(form.nullable)
+    if (isObjectJson(form.map)) visit(form.map.value)
+  }
+  Object.values(surface.calls).forEach(call => visit(call.answer))
+  return found
 }
 
 function argNarrowing(

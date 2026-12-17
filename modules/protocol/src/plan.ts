@@ -4,11 +4,12 @@
 // every edit back gives the base's revision back. A capability the base doesn't have starts at 1.
 // Each item the base has keeps the revision the base gave it, and an item the base hasn't seen
 // came with the new revision. A change that narrows what a module relies on is refused whatever
-// else it does, and then the plan's lock means nothing and nothing is written.
+// else it does, and then the plan's lock means nothing and nothing is written. A change to a
+// policy that was already there takes the next revision and is listed for a person to review.
 import {
   capabilityItems, coreFingerprint, coreItems, coreNarrowing, coreSurface, emptyCoreIntroduced,
-  emptyIntroduced, fingerprint, generatedBy, historyOf, itemText, lockVersion, narrowing,
-  revisionOf, surface,
+  emptyIntroduced, fingerprint, generatedBy, historyOf, itemText, lockVersion, narrowing, policy,
+  policyChanges, revisionOf, surface, targetNarrowing,
 } from './lock.ts'
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import { capabilityModel } from './model.ts'
@@ -24,6 +25,8 @@ export interface EntryPlan {
   added: { item: string; revision: number }[]
   // Each way the change narrows what a module relies on, any of which stops the whole plan.
   refused: string[]
+  // Each change to policy that was already there, which a person reviews.
+  review: string[]
 }
 
 export interface Plan {
@@ -62,6 +65,7 @@ export function planLock(base: Lock, specs: Specs): Plan {
     to: coreRevision,
     added: added(coreList, base.core.introduced, coreRevision),
     refused: coreNarrowing(base.core.surface, coreNow),
+    review: [],
   })
 
   const capabilities: Record<string, LockEntry> = {}
@@ -69,13 +73,15 @@ export function planLock(base: Lock, specs: Specs): Plan {
     const name = spec.capability
     const old = base.capabilities[name]
     const now = surface(spec, specs.core)
+    const nowPolicy = policy(spec, specs.core)
     const sha256 = fingerprint(spec, specs.core)
     const revision = old === undefined ? 1 : sha256 === old.sha256 ? old.revision : old.revision + 1
-    const items = capabilityItems(now, Object.keys(spec.limits))
+    const items = capabilityItems(now, Object.keys(nowPolicy.limits))
     capabilities[name] = {
       revision,
       sha256,
       surface: now,
+      policy: nowPolicy,
       introduced: historyOf(emptyIntroduced(), items, old?.introduced, revision),
     }
     const model = capabilityModel(spec, specs.core)
@@ -84,7 +90,11 @@ export function planLock(base: Lock, specs: Specs): Plan {
       from: old?.revision,
       to: revision,
       added: added(items, old?.introduced, revision),
-      refused: old === undefined ? [] : narrowing(old.surface, now, model),
+      refused: old === undefined ? [] : [
+        ...narrowing(old.surface, now, model),
+        ...targetNarrowing(old.policy, nowPolicy),
+      ],
+      review: old === undefined ? [] : policyChanges(old.surface, old.policy, now, nowPolicy),
     })
   }
 
@@ -97,10 +107,12 @@ export function planLock(base: Lock, specs: Specs): Plan {
 }
 
 // The plan as the generator prints it: each entry that changes, with what it adds and anything
-// refused, then the ones that stay as they were on one line.
+// refused, then the ones that stay as they were on one line, and last what needs review.
 export function summaryLines(entries: EntryPlan[]): string[] {
   const lines: string[] = []
   const unchanged: string[] = []
+  const review = entries.flatMap(entry => (entry.refused.length > 0 ? [] : entry.review
+    .map(line => `  ${entry.name}: ${line}`)))
   for (const entry of entries) {
     const { name, from, to } = entry
     if (entry.refused.length > 0) {
@@ -115,10 +127,14 @@ export function summaryLines(entries: EntryPlan[]): string[] {
     lines.push(from === undefined ? `${name} is new, at ${to}` : `${name} ${from} -> ${to}`)
     lines.push(...entry.added.map(({ item, revision }) =>
       `  + ${item} (since ${name} ${revision})`))
-    if (entry.added.length === 0) {
+    if (entry.added.length === 0 && entry.review.length === 0) {
       lines.push('  nothing new, so something already there changed in a way modules can notice')
     }
   }
   if (unchanged.length > 0) lines.push(`Unchanged: ${unchanged.join(', ')}`)
+  if (review.length > 0) {
+    lines.push('Needs review, as these change policy rather than what a call takes or gives:',
+      ...review)
+  }
   return lines
 }

@@ -132,6 +132,12 @@ function argModel(spec: Spec, name: string, arg: Arg): ArgModel {
   return model
 }
 
+// Where bifrost hands a capability's calls when its spec has no sdk: straight on bifrost.
+export const sdkRoot = 'bifrost'
+
+// A call's path on bifrost, which the SDK's catalogue lists it by, such as bifrost.slack.history.
+export const sdkPath = (spec: Spec, call: CallModel) => `${spec.sdk ?? sdkRoot}.${call.client.name}`
+
 // An arg that can be left out, with a default or without.
 export const isOptional = (arg: ArgModel) => arg.optional || Object.hasOwn(arg, 'default')
 

@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { camel, parseClient } from './model.ts'
+import { camel, parseClient, sdkRoot } from './model.ts'
 import { parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
 import { primitives } from './spec.ts'
@@ -285,7 +285,7 @@ const placeOptions: Record<Place, readonly string[]> = {
 const coreNeeds = ['capabilities', 'refusalOrder', 'refusals', 'hostRefusals', 'limits', 'buckets']
 const coreKeys = [...coreNeeds, 'caps']
 const specKeys = [
-  'capability', 'doc', 'permissions', 'formats', 'enums', 'limits', 'buckets',
+  'capability', 'sdk', 'doc', 'permissions', 'formats', 'enums', 'limits', 'buckets',
   'refusals', 'types', 'calls', 'samples', 'examples', 'caps',
 ]
 const permissionKeys = ['tier', 'approved', 'title', 'target', 'swift']
@@ -348,6 +348,7 @@ export function loadSpecs(root: string): Specs {
 function fillSpec(raw: Obj): Spec {
   return {
     capability: raw.capability,
+    ...(raw.sdk === undefined ? {} : { sdk: raw.sdk }),
     doc: raw.doc,
     permissions: raw.permissions ?? {},
     formats: raw.formats ?? {},
@@ -733,6 +734,19 @@ function checkSpec(
   if (has(spec, 'capability') && spec.capability !== name) {
     check.fail(['capability'], `needs to be "${name}", the spec's file name`)
   }
+  // Each call's path on bifrost, its spec's sdk and its client name, is the catalogue's name for
+  // it, so no two calls, and no call and another spec's sdk, can share one.
+  let group: string | undefined = sdkRoot
+  if (has(spec, 'sdk')) {
+    if (typeof spec.sdk === 'string' && /^bifrost(\.[a-z][A-Za-z0-9]*)?$/.test(spec.sdk)) {
+      group = spec.sdk
+      if (group !== sdkRoot) define(check, 'sdkPath', 'path on bifrost', group, ['sdk'])
+    } else {
+      group = undefined
+      check.fail(['sdk'], 'needs to be bifrost, or bifrost and one more name, such as ' +
+        'bifrost.slack')
+    }
+  }
   const scope = emptyScope(check)
   if (has(spec, 'doc')) check.doc(['doc'], spec.doc)
   scope.limits = new Map([...core.limits, ...checkLimits(scope, spec.limits, define)])
@@ -776,8 +790,12 @@ function checkSpec(
     const other = clientNames.get(client.name)
     if (other !== undefined) {
       check.fail([...path, 'client'], `"${client.name}" is already the client name of "${other}"`)
+      continue
     }
     clientNames.set(client.name, callName)
+    if (group !== undefined) {
+      define(check, 'sdkPath', 'path on bifrost', `${group}.${client.name}`, [...path, 'client'])
+    }
   }
 
   checkArgTexts(scope, spec.calls)
