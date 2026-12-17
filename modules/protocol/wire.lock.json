@@ -720,7 +720,7 @@
     },
     "discuss": {
       "revision": 1,
-      "sha256": "1305d75c7377643041577191c2fdaa8cc37c814b99f1806284ea03e75576d01d",
+      "sha256": "397b2e7e0b64e9497e05a6ee8c79e4cd1e404f1b111e0d36f15476aa03c7c5ae",
       "surface": {
         "calls": {
           "discuss.request": {
@@ -815,8 +815,7 @@
             "time": "wait"
           },
           "discussSessions": {
-            "value": 1000,
-            "reviewOnly": true
+            "value": 1000
           }
         },
         "buckets": {}

@@ -14,7 +14,7 @@
     "discussText": { "value": 4000, "client": true },
     "discussCooldown": { "seconds": 5, "time": "wait" },
     "discussCooldownMost": { "seconds": 300, "time": "wait" },
-    "discussSessions": { "value": 1000, "reviewOnly": true }
+    "discussSessions": { "value": 1000 }
   },
   "caps": [
     ["A Discuss request", ["A title of 1 to {discussTitle} units, up to {discussCards} cards of a",

@@ -10,17 +10,20 @@
 //
 // The base is wire.lock.json at a base commit, which the change can't rewrite, and the checkout's
 // lock is then just another output. Only the commit that brings the lock in has a base without
-// one, and that run, like one with no base at all, takes the checkout's lock as its base, which it
-// only does when that lock is byte for byte the reviewed seed. So a base that's missing the lock
-// for any other reason, such as a change that moves the protocol folder, can't turn into a second
-// bootstrap: a move names where the base had the lock with baseLock instead.
+// one, and that run, like one with no base at all, takes the checkout's lock as its base. It only
+// does that when the base's tree has no protocol at all, no wire.lock.json anywhere and no
+// core.json beside a capabilities folder, and the checkout's lock is byte for byte the reviewed
+// seed. The seed's digest alone can't show a base is from before the lock, so a base that's
+// missing the lock for any other reason, such as a change that moves the protocol folder or a
+// base that lost the lock, can't turn into a second bootstrap: a move names where the base had
+// the lock with baseLock instead.
 import { createHash } from 'node:crypto'
 import {
   existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 
-import { BaseError, readBase } from './base.ts'
+import { BaseError, protocolIn, readBase } from './base.ts'
 import { loadSpecs, SpecError } from './check.ts'
 import { docsPath } from './emit-docs.ts'
 import { lockText, readLock } from './lock.ts'
@@ -45,7 +48,7 @@ export interface RunOptions {
 
 // The SHA-256 of wire.lock.json as the commit that brings it in has it, the reviewed seed its
 // README records with each entry's revision.
-export const seedSha256 = '770856ee4eab7c7f9b9a8ac0d4ec2ba394cca166bc190a80a55355f4cbbe3e04'
+export const seedSha256 = 'fe14189bd049877c8b011d05224ad7ea21cff5d3f4a567c818219ef2e5734459'
 
 export interface RunResult {
   // How many specs core.json lists.
@@ -92,8 +95,18 @@ export function run(
     if (found.lock !== undefined) {
       baseLock = readLock(found.lock, `${moved ?? lockFile} at ${short}`)
     } else if (moved !== undefined) {
-      throw new BaseError(`--base-lock: ${moved} isn't at ${short}, so it can't be where the ` +
-        'base had the lock')
+      throw new BaseError(`--base-lock: ${moved} isn't at ${short}.`)
+    } else {
+      // Only a base from before the lock can go without one.
+      const trace = protocolIn(repo, base.commit)
+      if (trace?.endsWith('wire.lock.json')) {
+        throw new BaseError(`--base: ${short} has ${trace}. If the protocol folder moved, pass ` +
+          `--base-lock ${trace}.`)
+      }
+      if (trace !== undefined) {
+        throw new BaseError(`--base: ${short} has ${trace} but no wire.lock.json, so it isn't ` +
+          'a base from before the lock. Use a base that has the lock.')
+      }
     }
   }
   if (baseLock === undefined) {
@@ -107,9 +120,8 @@ export function run(
     // rewritten to match a narrowing. Planning against the seed still refuses a narrowing.
     if (base !== undefined &&
       createHash('sha256').update(text).digest('hex') !== (options.seed ?? seedSha256)) {
-      throw new BaseError(`--base: ${lockFile} isn't at ${base.commit.slice(0, 12)}, and the ` +
-        'checkout\'s lock isn\'t the reviewed seed, so this isn\'t the lock\'s first commit. If ' +
-        'the protocol folder moved, name where the base had the lock with --base-lock.')
+      throw new BaseError(`--base: ${base.commit.slice(0, 12)} has no wire.lock.json and ` +
+        `${lockFile} isn't the reviewed seed (seedSha256).`)
     }
     baseLock = readLock(text)
   }

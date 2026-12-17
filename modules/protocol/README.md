@@ -232,7 +232,8 @@ gain one; a permission's target that allows fewer than it did, as saved grants c
 many as the old limit allowed, so a lower one needs a migration for saved grants first, which is a
 change of its own, and so does any other change to a target, such as how it's chosen, or a
 permission that gains or loses one, as each changes what a saved grant means; a limit only the
-policy holds that allows less, unless it's `reviewOnly`, read the way it means it, so a lower value
+policy holds that's gone, which a rename is too, as nothing maps the old name to the new, or that
+allows less, unless it's `reviewOnly`, read the way it means it, so a lower value
 such as a smaller `storageBytes`, a range narrower at either end such as `dailyCapRange` going from
 1 to 500 to 1 to 400, which would also stop a saved manifest or setting outside it from loading, a
 shorter `"allowed"` time such as `jobWait`, or a longer `"wait"` such as `discussCooldown`, and one
@@ -269,13 +270,14 @@ against the commit that took jobs to 2 and the Swift that gives the cap and the 
 other item came in at 1. It was made in two steps from the specs without their markers, locking
 them first without those three items and then planning the full specs against that, and doing it
 again gives the same bytes. On 17 December 2026, before the lock reached main, the seed was
-rewritten once in place when each limit's policy started keeping its kind, unit, `time` and
-`reviewOnly`, so the fingerprints of the capabilities with limits of their own changed while every
-revision and every item's history stayed as they were. The seeded `wire.lock.json` has this
-SHA-256, which `shasum -a 256 modules/protocol/wire.lock.json` gives at the commit that brings the
-lock in:
+rewritten in place when each limit's policy started keeping its kind, unit, `time` and
+`reviewOnly`, and again when `discussSessions` stopped being `reviewOnly`, as Bifrost uses the ids
+it remembers to hide Discuss sessions from modules, so the fingerprints of the capabilities with
+limits of their own changed while every revision and every item's history stayed as they were.
+The seeded `wire.lock.json` has this SHA-256, which `shasum -a 256 modules/protocol/wire.lock.json`
+gives at the commit that brings the lock in:
 
-`770856ee4eab7c7f9b9a8ac0d4ec2ba394cca166bc190a80a55355f4cbbe3e04`
+`fe14189bd049877c8b011d05224ad7ea21cff5d3f4a567c818219ef2e5734459`
 
 Its entries, by revision and fingerprint:
 
@@ -286,7 +288,7 @@ Its entries, by revision and fingerprint:
 | notify | 1 | `9779f784671468365d1bee77543eb30aede59e2122f45ccc6805ce92460ccd1d` |
 | bifrost-data | 1 | `cf162e60028dc4c34319ecacdcb40020fe995ad764abc0025b51d860ca8586d9` |
 | jobs | 2 | `c7e6fcf46c4f69cd14833e559715fed355388eff0346e89dedc031a4618e6317` |
-| discuss | 1 | `1305d75c7377643041577191c2fdaa8cc37c814b99f1806284ea03e75576d01d` |
+| discuss | 1 | `397b2e7e0b64e9497e05a6ee8c79e4cd1e404f1b111e0d36f15476aa03c7c5ae` |
 | slack | 1 | `7fc5d976b8a3bb5ca766e8e3a0ddb799c641557c905548fc50d0e83a3f8a169d` |
 | links | 1 | `a4619a1f8fd2c6fdb994a0ca748e163148cdbd3d49d7f0c1396248340148db74` |
 
@@ -295,11 +297,16 @@ has the seed's revision, any other has moved past it, and the three jobs items k
 
 main had no lock before that, so the commit that brings it in is the one bootstrap: its base has no
 `modules/protocol/wire.lock.json`, and that run takes the checkout's lock as its base and says so,
-in the step summary too. It only does that when the checkout's lock has the seed's SHA-256 above
+in the step summary too. It only does that when the base's tree has no protocol at all, no
+`wire.lock.json` anywhere and no `core.json` beside a `capabilities` folder, which main had none of
+before the lock and has always had since, and when the checkout's lock has the seed's SHA-256 above
 (`seedSha256` in `src/run.ts`, which the test holds to this README), so the seed is the base and a
-narrowing against it is still refused. Nothing else falls back to it: a base without the lock and a
-checkout lock that's moved past the seed is an error, whether the base lost it or the change moved
-the protocol folder. A base that has a lock is always the base, a missing lock counts only when git
+narrowing against it is still refused. The digest alone can't show a base is from before the lock,
+which is why the tree has to as well, and the tree is there even in CI's shallow fetch. Nothing
+else falls back to it: a base that still has a lock somewhere, or the specs without one, is an
+error, whether the change moved the protocol folder or the base lost the lock. The one way round
+it is a main that lost the whole protocol folder, which a change would need to get past this check
+to do. A base that has a lock is always the base, a missing lock counts only when git
 shows the base commit has no such file, and a base, tree or lock git can't read is an error, so a
 shallow or failed fetch fails the step rather than turning into a bootstrap. A local run with no
 `origin/main` uses the checkout's lock too, but CI can't, as it has to name its base.
@@ -330,7 +337,7 @@ branch, still makes slack 2, and taking it all out again gives 1 back.
 Had you also cut `slack.history`'s limit from 50 to 30, the run would write nothing and say:
 
 ```text
-slack is refused, as installed modules rely on what it takes away:
+slack is refused:
   - slack.history's arg limit takes less than it did
 ```
 

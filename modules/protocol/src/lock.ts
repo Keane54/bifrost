@@ -743,14 +743,14 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
 // saved grants, which is a change of its own.
 export function targetNarrowing(old: Policy, now: Policy): string[] {
   const lines: string[] = []
-  const migration = 'needs a migration for saved grants, which is a change of its own'
+  const migration = 'saved grants need a migration'
   for (const [id, was] of Object.entries(old.permissions)) {
     const is = now.permissions[id]
     if (is === undefined) continue
     if (was.target === null || is.target === null) {
       if (was.target !== is.target) {
-        lines.push(`the permission ${id} has ${is.target === null ? 'no target' : 'a target'} ` +
-          `now, which changes what saved grants hold, so it ${migration}`)
+        const change = is.target === null ? 'lost its target' : 'gained a target'
+        lines.push(`the permission ${id} ${change}; ${migration}`)
       }
       continue
     }
@@ -759,14 +759,13 @@ export function targetNarrowing(old: Policy, now: Policy): string[] {
     const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key =>
       key !== 'most' && canonical(before[key] ?? null) !== canonical(after[key] ?? null))
     if (keys.length > 0) {
-      lines.push(`the permission ${id}'s target has another ${keys.join(' and ')} now, which ` +
-        `changes what saved grants hold, so it ${migration}`)
+      lines.push(`the permission ${id}'s target changed its ${keys.join(' and ')}; ${migration}`)
     }
     const least = targetOf(was.target)
     const most = targetOf(is.target)
     if (least !== undefined && most !== undefined && most.most < least.most) {
-      lines.push(`the permission ${id}'s target allows ${most.most} ${most.kind} now, not ` +
-        `${least.most}, but saved grants can hold more: a lower limit ${migration}`)
+      lines.push(`the permission ${id}'s target went down from ${least.most} to ${most.most} ` +
+        `${most.kind}; ${migration}`)
     }
   }
   return lines
@@ -874,35 +873,36 @@ function policyOnlyLimits(oldSurface: Surface, old: Policy, nowSurface: Surface,
 }
 
 // What the new policy takes away through its own limits, other than those only for review: one
-// that allows less than it did, read the way it means it, so a lower value, a narrower range at
-// either end, a shorter time allowed or a longer wait, and one whose kind, unit or time
-// changed, or that's only for review now, as installed modules can't count on it the same way. A
-// narrower range also refuses a saved manifest or setting with a value outside it, so it stops
-// loading. One that allows more takes the next revision and needs nothing else.
+// that's gone, which a rename is too, as nothing maps the old name to the new; one that allows
+// less than it did, read the way it means it, so a lower value, a narrower range at either end,
+// a shorter time allowed or a longer wait; and one whose kind, unit or time changed, or that's
+// only for review now, as installed modules can't count on it the same way. A narrower range also
+// refuses a saved manifest or setting with a value outside it. One that allows more takes the
+// next revision and needs nothing else.
 export function limitNarrowing(oldSurface: Surface, old: Policy, nowSurface: Surface,
   now: Policy): string[] {
   const lines: string[] = []
   for (const name of policyOnlyLimits(oldSurface, old, nowSurface, now)) {
     const was = old.limits[name]
     const is = now.limits[name]
-    if (is === undefined || was.reviewOnly === true) continue
-    if (is.reviewOnly === true) {
-      lines.push(`the limit ${name} is only for review now, so a later change could take away ` +
-        'what installed modules count on')
+    if (was.reviewOnly === true) continue
+    const limit = `the limit ${name}`
+    if (is === undefined) {
+      lines.push(`${limit} is gone`)
+    } else if (is.reviewOnly === true) {
+      lines.push(`${limit} became reviewOnly`)
     } else if (kindText(is) !== kindText(was)) {
-      lines.push(`the limit ${name} is ${kindText(is)} now, not ${kindText(was)}, so installed ` +
-        'modules can\'t count on it the same way')
+      lines.push(`${limit} changed from ${kindText(was)} to ${kindText(is)}`)
     } else if ('value' in was && 'value' in is && is.value < was.value) {
-      lines.push(`the limit ${name} allows ${limitText(is)} now, not ${limitText(was)}`)
+      lines.push(`${limit} went down from ${limitText(was)} to ${limitText(is)}`)
     } else if ('range' in was && 'range' in is &&
       (is.range[0] > was.range[0] || is.range[1] < was.range[1])) {
-      lines.push(`the limit ${name} takes ${limitText(is)} now, not ${limitText(was)}, so a ` +
-        'saved manifest or setting outside it would stop loading')
+      lines.push(`${limit} narrowed from ${limitText(was)} to ${limitText(is)}; saved values ` +
+        'outside it stop loading')
     } else if ('seconds' in was && 'seconds' in is &&
       (was.time === 'allowed' ? is.seconds < was.seconds : is.seconds > was.seconds)) {
-      lines.push(was.time === 'allowed'
-        ? `the limit ${name} allows ${limitText(is)} now, not ${limitText(was)}`
-        : `the limit ${name} makes a module wait ${limitText(is)} now, not ${limitText(was)}`)
+      const way = was.time === 'allowed' ? 'down' : 'up'
+      lines.push(`${limit} went ${way} from ${limitText(was)} to ${limitText(is)}`)
     }
   }
   return lines
@@ -919,14 +919,14 @@ const kindText = (limit: PolicyLimit): string => {
 const limitText = (limit: PolicyLimit): string => {
   if ('seconds' in limit) return `${limit.seconds} s`
   const unit = limit.unit === undefined ? '' : ` ${limit.unit}`
-  return 'range' in limit ? `${limit.range[0]} to ${limit.range[1]}${unit}`
+  return 'range' in limit ? `${limit.range[0]}-${limit.range[1]}${unit}`
     : `${limit.value}${unit}`
 }
 
 // The changes to policy that was already there, which take the next revision like any other but
 // can change what a user allowed or what a call does without changing what a module sends or
 // reads, so a person reviews each: a permission's tier, a call's secret filter and fit, and a
-// change to a limit only its policy holds that's only for review, or that's gone. Targets are
+// change to a limit only its policy holds that's only for review, its removal included. Targets are
 // targetNarrowing's and the other limits limitNarrowing's, which refuse any change that takes
 // something away, and rates and buckets are rateNarrowing's, so one that only allows more needs
 // no review.
@@ -954,8 +954,9 @@ export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surf
   for (const name of policyOnlyLimits(oldSurface, old, nowSurface, now)) {
     const was = old.limits[name]
     const is = now.limits[name]
+    if (was.reviewOnly !== true) continue
     if (is === undefined) lines.push(`the limit ${name} is gone`)
-    else if (was.reviewOnly === true && canonical(is) !== canonical(was)) {
+    else if (canonical(is) !== canonical(was)) {
       const parts = [
         ...(limitText(is) === limitText(was) ? []
           : [`went from ${limitText(was)} to ${limitText(is)}`]),

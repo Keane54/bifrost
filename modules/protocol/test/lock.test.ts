@@ -439,9 +439,8 @@ test('theStepSummaryShowsWhatNeedsAPerson', () => {
   }))
   const summary = stepSummary(narrowed.entries, narrowed.breaches, true)
   assert.ok(summary.startsWith('## Wire lock: the base has no lock\n'), summary)
-  assert.ok(summary.includes('\n## Wire lock: refused\n\nInstalled modules rely on what these ' +
-    'take away, so nothing was written.\n\n- notes: the bucket noteWrites allows fewer calls ' +
-    'than it did, with a burst of 9, not 10\n'), summary)
+  assert.ok(summary.includes('\n## Wire lock: refused\n\nNothing was written.\n\n- notes: the ' +
+    'bucket noteWrites allows fewer calls than it did, with a burst of 9, not 10\n'), summary)
   assert.ok(!summary.includes('needs review'), summary)
   const quiet = planLock(locked, fresh())
   assert.equal(stepSummary(quiet.entries, quiet.breaches, false), '')
@@ -452,8 +451,8 @@ test('theStepSummaryShowsWhatNeedsAPerson', () => {
 test('aLowerTargetLimitIsRefused', () => {
   refused('slack', spec => {
     spec.permissions['slack-read'].target.most = 10
-  }, ['the permission slack-read\'s target allows 10 channels now, not 20, but saved grants can ' +
-    'hold more: a lower limit needs a migration for saved grants, which is a change of its own'])
+  }, ['the permission slack-read\'s target went down from 20 to 10 channels; saved grants need a ' +
+    'migration'])
   const plan = planLock(locked, changed('slack', spec => {
     spec.permissions['slack-read'].target.most = 30
   }))
@@ -537,28 +536,25 @@ test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
 // A target is what a saved grant holds, so anything about it but a higher limit changes what the
 // grants already saved mean, and needs a migration of its own first.
 test('aTargetThatChangesOtherThanByAHigherLimitIsRefused', () => {
-  const migration = 'which changes what saved grants hold, so it needs a migration for saved ' +
-    'grants, which is a change of its own'
+  const migration = 'saved grants need a migration'
   refused('slack', spec => {
     spec.permissions['slack-read'].target.chosenBy = 'manifest'
-  }, [`the permission slack-read's target has another chosenBy now, ${migration}`])
+  }, [`the permission slack-read's target changed its chosenBy; ${migration}`])
   refused('slack', spec => {
     spec.permissions['slack-read'].target.kind = 'conversations'
     spec.permissions['slack-read'].target.most = 10
-  }, [`the permission slack-read's target has another kind now, ${migration}`,
-    'the permission slack-read\'s target allows 10 conversations now, not 20, but saved grants ' +
-    'can hold more: a lower limit needs a migration for saved grants, which is a change of its ' +
-    'own'])
+  }, [`the permission slack-read's target changed its kind; ${migration}`,
+    `the permission slack-read's target went down from 20 to 10 conversations; ${migration}`])
   refused('slack', spec => {
     delete spec.permissions['slack-read'].target
-  }, [`the permission slack-read has no target now, ${migration}`])
+  }, [`the permission slack-read lost its target; ${migration}`])
   refused('board', spec => {
     spec.permissions['board-read'].target = { kind: 'hosts', most: 3, chosenBy: 'manifest' }
-  }, [`the permission board-read has a target now, ${migration}`])
+  }, [`the permission board-read gained a target; ${migration}`])
 })
 
 // The real specs' own limits, as each one means it, planned against the real lock: what the
-// review that found them tried, and the same changes the other way, which allow more and pass.
+// reviews that found them tried, and the same changes the other way, which allow more and pass.
 test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
   const real = join(import.meta.dirname, '..')
   const realLock = readLock(readFileSync(join(real, 'wire.lock.json'), 'utf8'))
@@ -569,48 +565,59 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
   }
   const cut = (name: string, change: (spec: any) => void, wanted: string) =>
     assert.deepEqual(plan(name, change).breaches, [`${name}: ${wanted}`])
-  const outside = 'so a saved manifest or setting outside it would stop loading'
+  const outside = 'saved values outside it stop loading'
   cut('jobs', spec => {
     spec.limits.dailyCapRange.range = [1, 400]
-  }, `the limit dailyCapRange takes 1 to 400 now, not 1 to 500, ${outside}`)
+  }, `the limit dailyCapRange narrowed from 1-500 to 1-400; ${outside}`)
   cut('jobs', spec => {
     spec.limits.dailyCapRange.range = [2, 500]
-  }, `the limit dailyCapRange takes 2 to 500 now, not 1 to 500, ${outside}`)
+  }, `the limit dailyCapRange narrowed from 1-500 to 2-500; ${outside}`)
   cut('jobs', spec => {
     spec.limits.dailyCapInAllRange.range = [1, 800]
-  }, `the limit dailyCapInAllRange takes 1 to 800 now, not 1 to 1000, ${outside}`)
+  }, `the limit dailyCapInAllRange narrowed from 1-1000 to 1-800; ${outside}`)
   cut('storage', spec => {
     spec.limits.storageBytes.value = 524288
-  }, 'the limit storageBytes allows 524288 bytes now, not 1048576 bytes')
+  }, 'the limit storageBytes went down from 1048576 bytes to 524288 bytes')
   cut('jobs', spec => {
     spec.limits.jobWait.seconds = 300
-  }, 'the limit jobWait allows 300 s now, not 600 s')
+  }, 'the limit jobWait went down from 600 s to 300 s')
   cut('jobs', spec => {
     spec.limits.jobsInAll.value = 1
-  }, 'the limit jobsInAll allows 1 now, not 2')
+  }, 'the limit jobsInAll went down from 2 to 1')
   cut('discuss', spec => {
     spec.limits.discussCooldown.seconds = 10
-  }, 'the limit discussCooldown makes a module wait 10 s now, not 5 s')
+  }, 'the limit discussCooldown went up from 5 s to 10 s')
+  // Bifrost hides the Discuss sessions whose ids it remembers from modules, so remembering fewer
+  // could show a module one it had hidden.
+  cut('discuss', spec => {
+    spec.limits.discussSessions.value = 500
+  }, 'the limit discussSessions went down from 1000 to 500')
   cut('slack', spec => {
     spec.permissions['slack-read'].target.chosenBy = 'manifest'
-  }, 'the permission slack-read\'s target has another chosenBy now, which changes what saved ' +
-    'grants hold, so it needs a migration for saved grants, which is a change of its own')
+  }, 'the permission slack-read\'s target changed its chosenBy; saved grants need a migration')
   // A change of kind, unit or time, or a limit that's only for review now, can't be compared, so
   // it's refused whatever the number does.
-  const same = 'so installed modules can\'t count on it the same way'
   cut('jobs', spec => {
     spec.limits.jobRun = { value: 600 }
-  }, `the limit jobRun is a value now, not a time allowed, ${same}`)
+  }, 'the limit jobRun changed from a time allowed to a value')
   cut('storage', spec => {
     delete spec.limits.storageBytes.unit
-  }, `the limit storageBytes is a value now, not a value in bytes, ${same}`)
+  }, 'the limit storageBytes changed from a value in bytes to a value')
   cut('discuss', spec => {
     spec.limits.discussCooldown.time = 'allowed'
-  }, `the limit discussCooldown is a time allowed now, not a wait, ${same}`)
+  }, 'the limit discussCooldown changed from a wait to a time allowed')
   cut('jobs', spec => {
     spec.limits.jobsPerModule.reviewOnly = true
-  }, 'the limit jobsPerModule is only for review now, so a later change could take away what ' +
-    'installed modules count on')
+  }, 'the limit jobsPerModule became reviewOnly')
+  // A limit modules count on that goes is refused, and so is one renamed, as nothing maps the old
+  // name to the new: the review that found it renamed storageBytes while halving it.
+  cut('storage', spec => {
+    delete spec.limits.storageBytes
+  }, 'the limit storageBytes is gone')
+  cut('storage', spec => {
+    spec.limits.storageByteLimit = { ...spec.limits.storageBytes, value: 524288 }
+    delete spec.limits.storageBytes
+  }, 'the limit storageBytes is gone')
 
   // The other way each allows more, which takes the next revision with nothing to review.
   const widens = (name: string, change: (spec: any) => void) => {
@@ -632,13 +639,22 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
   widens('discuss', spec => {
     spec.limits.discussCooldown.seconds = 3
   })
-  // A default a user can change is only for review, whichever way it goes.
-  const result = plan('jobs', spec => {
-    spec.limits.dailyCap.value = 40
+  widens('discuss', spec => {
+    spec.limits.discussSessions.value = 2000
   })
-  assert.deepEqual(result.breaches, [])
-  assert.deepEqual(result.entries.find(each => each.name === 'jobs')?.review,
-    ['the limit dailyCap went from 50 to 40'])
+  // A default a user can change, or when storage writes to disk, is only for review, whichever
+  // way it goes, and that's so when one goes, too.
+  const reviewed = (name: string, change: (spec: any) => void, wanted: string[]) => {
+    const result = plan(name, change)
+    assert.deepEqual(result.breaches, [])
+    assert.deepEqual(result.entries.find(each => each.name === name)?.review, wanted)
+  }
+  reviewed('jobs', spec => {
+    spec.limits.dailyCap.value = 40
+  }, ['the limit dailyCap went from 50 to 40'])
+  reviewed('storage', spec => {
+    delete spec.limits.storageWriteStep
+  }, ['the limit storageWriteStep is gone'])
 })
 
 test('theSecretFilterIsInTheFingerprint', () => {
@@ -801,7 +817,7 @@ test('theSummarySaysWhatEachRevisionGets', () => {
   assert.deepEqual(summaryLines(planLock(locked, changed('slack', spec => {
     delete spec.calls['slack.user']
   })).entries).slice(0, 2), [
-    'slack is refused, as installed modules rely on what it takes away:',
+    'slack is refused:',
     '  - the call slack.user is gone',
   ])
 })

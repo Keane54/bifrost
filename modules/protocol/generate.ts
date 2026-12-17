@@ -72,8 +72,8 @@ try {
   const count = result.specs === 1 ? '1 capability spec' : `${result.specs} capability specs`
   if (result.breaches.length > 0) {
     for (const breach of result.breaches) console.error(`wire.lock.json: ${breach}`)
-    console.error('Nothing was written. Installed modules rely on what this takes away, so keep ' +
-      'it, and add a new call beside the old one where its meaning has to change.')
+    console.error('Nothing was written. Undo these changes, or add the new call or limit ' +
+      'beside the old one.')
     process.exit(1)
   }
   if (check && result.stale.length > 0) {

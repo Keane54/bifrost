@@ -118,7 +118,7 @@ export function summaryLines(entries: EntryPlan[]): string[] {
   for (const entry of entries) {
     const { name, from, to } = entry
     if (entry.refused.length > 0) {
-      lines.push(`${name} is refused, as installed modules rely on what it takes away:`)
+      lines.push(`${name} is refused:`)
       lines.push(...entry.refused.map(line => `  - ${line}`))
       continue
     }
@@ -152,8 +152,8 @@ export function stepSummary(entries: EntryPlan[], breaches: string[], bootstrap:
       'Only the commit that brings the lock in should see this.')
   }
   if (breaches.length > 0) {
-    sections.push(['## Wire lock: refused', '', 'Installed modules rely on what these take away, ' +
-      'so nothing was written.', '', ...breaches.map(line => `- ${line}`)].join('\n'))
+    sections.push(['## Wire lock: refused', '', 'Nothing was written.', '',
+      ...breaches.map(line => `- ${line}`)].join('\n'))
   }
   const review = entries.flatMap(entry => (entry.refused.length > 0 ? []
     : entry.review.map(line => `- ${entry.name}: ${line}`)))

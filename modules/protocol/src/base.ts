@@ -67,6 +67,30 @@ export function readBase(repo: string, ref: string, lockFile: string): Base {
   }
 }
 
+// The first file in a commit's tree that shows the protocol was already there: a wire.lock.json
+// anywhere, or a core.json beside a capabilities folder. A base from before the lock has neither,
+// which a shallow fetch can still show, as it holds the base's tree. Throws BaseError when git
+// can't list it.
+export function protocolIn(repo: string, commit: string): string | undefined {
+  let listed: string
+  try {
+    listed = git(repo, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', commit])
+  } catch (error) {
+    const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
+    throw new BaseError(`--base: git couldn't list ${commit.slice(0, 12)}` +
+      (said === '' ? '' : `: ${said}`))
+  }
+  const paths = listed.split('\0').filter(path => path !== '')
+  const named = (path: string, name: string) => path === name || path.endsWith(`/${name}`)
+  const lock = paths.find(path => named(path, 'wire.lock.json'))
+  if (lock !== undefined) return lock
+  return paths.find(path => {
+    if (!named(path, 'core.json')) return false
+    const capabilities = `${path.slice(0, -'core.json'.length)}capabilities/`
+    return paths.some(other => other.startsWith(capabilities))
+  })
+}
+
 // The base a run compares with: the one it's given, or with none, origin/main where HEAD left it
 // for a local run. CI has to give one, as a base the run picked for itself there could be the
 // change's own lock, so in CI a run without one is an error rather than a quiet fallback.

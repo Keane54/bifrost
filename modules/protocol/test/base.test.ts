@@ -246,11 +246,15 @@ test('aBaseWithNoLockFallsBackToTheCheckoutsLock', () => {
   assert.deepEqual(result.breaches, ['slack: the call slack.user is gone'])
 })
 
-const noSeed = (lockFile: string, base: string) => (error: unknown) =>
-  error instanceof BaseError && error.message === `--base: ${lockFile} isn't at ` +
-    `${base.slice(0, 12)}, and the checkout's lock isn't the reviewed seed, so this isn't the ` +
-    'lock\'s first commit. If the protocol folder moved, name where the base had the lock with ' +
-    '--base-lock.'
+const notSeed = (lockFile: string, base: string) => (error: unknown) =>
+  error instanceof BaseError && error.message === `--base: ${base.slice(0, 12)} has no ` +
+    `wire.lock.json and ${lockFile} isn't the reviewed seed (seedSha256).`
+const hasLock = (path: string, base: string) => (error: unknown) =>
+  error instanceof BaseError && error.message === `--base: ${base.slice(0, 12)} has ${path}. ` +
+    `If the protocol folder moved, pass --base-lock ${path}.`
+const hasSpecs = (path: string, base: string) => (error: unknown) =>
+  error instanceof BaseError && error.message === `--base: ${base.slice(0, 12)} has ${path} but ` +
+    'no wire.lock.json, so it isn\'t a base from before the lock. Use a base that has the lock.'
 
 // A lock rewritten to match a narrowing can't pass as the first one, or the bootstrap would let
 // anything through, and nor can the fixture's own lock when the seed is the real one.
@@ -261,11 +265,11 @@ test('theFirstLockHasToBeTheReviewedSeed', () => {
   const { protocol } = addProtocol(root)
   const seed = seedOf(protocol)
   assert.throws(() => run(protocol, root, true, withBase(base)),
-    noSeed('modules/protocol/wire.lock.json', base))
+    notSeed('modules/protocol/wire.lock.json', base))
   edit(protocol, 'slack', dropSlackUser)
   rewriteLockToMatch(protocol, 'slack')
   assert.throws(() => run(protocol, root, true, { ...withBase(base), seed }),
-    noSeed('modules/protocol/wire.lock.json', base))
+    notSeed('modules/protocol/wire.lock.json', base))
 })
 
 // Moves the protocol folder to tools/protocol, as a change could, and gives its new path.
@@ -276,7 +280,8 @@ function moveProtocol(root: string): string {
 }
 
 // A move leaves the base's lock where it was, so the run reads it from there when told to, and
-// without that it's an error rather than a second bootstrap, even with nothing else changed.
+// without that it's an error rather than a second bootstrap, even with the checkout's lock still
+// byte for byte the seed, as the base's tree shows it isn't from before the lock.
 test('aMovedProtocolFolderIsCheckedAgainstTheLockWhereTheBaseHadIt', () => {
   const root = newRepo()
   const { protocol, base } = addProtocol(root)
@@ -287,35 +292,41 @@ test('aMovedProtocolFolderIsCheckedAgainstTheLockWhereTheBaseHadIt', () => {
   assert.deepEqual(result.base,
     { ref: base, commit: base, hadLock: true, movedFrom: 'modules/protocol/wire.lock.json' })
   assert.deepEqual([result.breaches, result.stale], [[], []])
-  assert.throws(() => run(moved, root, true, withBase(base)),
-    noSeed('tools/protocol/wire.lock.json', base))
+  assert.throws(() => run(moved, root, true, { ...withBase(base), seed }),
+    hasLock('modules/protocol/wire.lock.json', base))
   // The same move with a narrowing and a lock rewritten to match it is refused against the base's
   // lock, and without --base-lock it can't fall back to the checkout's.
   edit(moved, 'slack', dropSlackUser)
   rewriteLockToMatch(moved, 'slack')
   assert.deepEqual(run(moved, root, true, from).breaches, ['slack: the call slack.user is gone'])
-  assert.throws(() => run(moved, root, true, { ...withBase(base), seed }),
-    noSeed('tools/protocol/wire.lock.json', base))
+  assert.throws(() => run(moved, root, true, withBase(base)),
+    hasLock('modules/protocol/wire.lock.json', base))
   // --base-lock has to name a lock the base has.
   assert.throws(() => run(moved, root, true, { ...withBase(base), baseLock: 'nowhere.json' }),
-    (error: unknown) => error instanceof BaseError && error.message === '--base-lock: ' +
-      `nowhere.json isn't at ${base.slice(0, 12)}, so it can't be where the base had the lock`)
+    (error: unknown) => error instanceof BaseError &&
+      error.message === `--base-lock: nowhere.json isn't at ${base.slice(0, 12)}.`)
 })
 
-// A base from after the lock came in that has lost it, as a bad merge could leave main, is an
-// error once the lock has moved past the seed, as its history can't be read from anywhere.
+// A base from after the lock came in that has lost it, as a bad merge could leave main, still has
+// the specs, so it isn't taken for one from before the lock, even when the checkout's lock is the
+// seed. A copy of a lock anywhere else in the base, such as a test's, shows the same.
 test('aLockTheBaseLostLaterIsAnError', () => {
   const root = newRepo()
   const { protocol } = addProtocol(root)
   const seed = seedOf(protocol)
-  edit(protocol, 'notes', addArg('pinned'))
-  run(protocol, root, false, noDocs)
-  const grown = commit(root, 'notes.write takes pinned')
+  const kept = readFileSync(lockPath(protocol), 'utf8')
   rmSync(lockPath(protocol))
   const lost = commit(root, 'the lock goes missing')
-  git(root, 'checkout', '-q', grown, '--', 'modules/protocol/wire.lock.json')
+  writeFileSync(lockPath(protocol), kept)
   assert.throws(() => run(protocol, root, true, { ...withBase(lost), seed }),
-    noSeed('modules/protocol/wire.lock.json', lost))
+    hasSpecs('modules/protocol/core.json', lost))
+  mkdirSync(join(root, 'elsewhere'))
+  writeFileSync(join(root, 'elsewhere', 'wire.lock.json'), kept)
+  rmSync(lockPath(protocol))
+  const copied = commit(root, 'a copy of the lock elsewhere')
+  writeFileSync(lockPath(protocol), kept)
+  assert.throws(() => run(protocol, root, true, { ...withBase(copied), seed }),
+    hasLock('elsewhere/wire.lock.json', copied))
 })
 
 test('aBaseGitCantReadIsAnError', () => {
