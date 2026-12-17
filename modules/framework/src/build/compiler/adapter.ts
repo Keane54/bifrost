@@ -6,7 +6,7 @@
 // to the disk as usual, but a write or a removal stops the compiler, so a check can never change
 // the project.
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import {
@@ -456,23 +456,37 @@ export class CompilerSession {
 
   // Another copy of the SDK, which any file can reach through a nested node_modules, a path
   // mapping or an alias, keeps its own client where every call is there, so calls through it would
-  // pass unchecked. Every file the program holds is traced to its package, and a package with the
-  // SDK's name that isn't the one the entry resolves is refused.
+  // pass unchecked. Every file the program holds is traced by its real path to its package, so a
+  // folder reached through two links is one package, and a package with the SDK's name that isn't
+  // the one the entry resolves is refused. preserveSymlinks can still make the program read the
+  // SDK's own client a second time under another path, which the layer doesn't replace, so that's
+  // refused too.
   #confirmOneCopy(program: Program): void {
-    const { sdk, binding, files } = this.#require()
+    const { sdk, binding, files, tsconfig } = this.#require()
+    const { specifier } = binding
     const packages = new PackageLookup()
-    const expected = sdk === undefined ? undefined : packages.of(sdk.entry)
+    const expected = sdk === undefined ? undefined : packages.of(realPath(sdk.entry))
+    const client = sdk === undefined ? undefined : realPath(sdk.client)
     for (const name of program.getSourceFileNames()) {
       if (!isAbsolute(name)) continue
-      const found = packages.of(name)
-      if (found === undefined || found === expected || packages.name(found) !== binding.specifier) {
-        continue
+      const real = realPath(name)
+      if (real === client && name !== sdk?.client) {
+        const inside = expected === undefined ? undefined : relative(expected, real)
+        const spelled = inside !== undefined && name.endsWith(`${sep}${inside}`)
+          ? name.slice(0, -inside.length - 1) : name
+        throw new ModuleCompilerError(
+          `${specifier} is reached at ${fromRoot(files.root, spelled)} too, where the check ` +
+            `can't replace its client. Turn off preserveSymlinks in ${fromRoot(files.root, tsconfig)}.`,
+        )
       }
+      const found = packages.of(real)
+      if (found === undefined || found === expected || packages.name(found) !== specifier) continue
       const [copy, entry] = [found, files.entry].map(file => fromRoot(files.root, file))
-      throw new ModuleCompilerError(
-        `${binding.specifier} at ${copy} isn't the copy ${entry} resolves. ` +
-          'Keep one copy installed, and check tsconfig paths.',
-      )
+      throw new ModuleCompilerError(expected === undefined
+        ? `${entry} doesn't resolve ${specifier}, but another file reaches a copy at ${copy}. ` +
+          'Install one copy, and check tsconfig paths.'
+        : `${specifier} at ${copy} isn't the copy ${entry} resolves. ` +
+          'Keep one copy installed, and check tsconfig paths.')
     }
   }
 
@@ -844,8 +858,20 @@ function fromRoot(root: string, file: string): string {
   return relative(root, file).split(sep).join('/')
 }
 
-// The package a file belongs to, as the folder of the nearest package.json above it, and that
-// package's name, each read once.
+// A file's real path, or the path as given when it can't be resolved.
+function realPath(file: string): string {
+  try {
+    return realpathSync(file)
+  } catch {
+    return file
+  }
+}
+
+// The package a file belongs to, as the folder of the nearest package.json above it that has a
+// name, and that package's name, each read once. A package can keep a nameless package.json
+// further in, such as lib/package.json saying only that its files are modules, which doesn't
+// start another package. Give it the file's real path, so one folder is one package however it's
+// reached.
 class PackageLookup {
   readonly #folders = new Map<string, string | undefined>()
   readonly #names = new Map<string, string | undefined>()
@@ -854,13 +880,14 @@ class PackageLookup {
     const folder = dirname(file)
     if (this.#folders.has(folder)) return this.#folders.get(folder)
     const parent = dirname(folder)
-    const found = existsSync(join(folder, 'package.json')) ? folder
+    const found = this.name(folder) !== undefined ? folder
       : parent === folder ? undefined
         : this.of(folder)
     this.#folders.set(folder, found)
     return found
   }
 
+  // The name in a folder's package.json, when it has one.
   name(folder: string): string | undefined {
     if (this.#names.has(folder)) return this.#names.get(folder)
     let name: string | undefined

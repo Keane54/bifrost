@@ -650,6 +650,92 @@ test('aSecondCopyOfTheSdkIsRefusedWhereverItsReached', async t => {
     'tsconfig.json': JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, paths } }),
   }, '0.0.0')
   await assert.rejects(compiler(t).check({ root: mapped.root }), refusal)
+
+  // An entry that resolves no SDK at all can still have a file that reaches a copy.
+  const unresolved = nested('0.0.1')
+  rmSync(join(unresolved, 'node_modules', sdk.specifier))
+  await assert.rejects(compiler(t).check({ root: unresolved }), new ModuleCompilerError(
+    "src/module.tsx doesn't resolve @bifrost-modules/module-framework, but another file reaches " +
+      'a copy at ../store/sdk-copy. Install one copy, and check tsconfig paths.',
+  ))
+})
+
+// A package is the folder of the nearest package.json with a name, by its real path. So a second
+// copy that keeps a nameless lib/package.json is still refused, and the SDK's own folder reached
+// through another link isn't taken for a second copy, unless preserveSymlinks makes the program
+// read its client again under that path, where the check can't replace it.
+test('aCopyIsKnownByTheRealFolderOfItsNamedPackage', async t => {
+  const fixture = join(import.meta.dirname, 'module-compiler', 'project', 'tsconfig.json')
+  const own = JSON.parse(readFileSync(fixture, 'utf8'))
+  const settings = (options: Record<string, unknown>) =>
+    JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, ...options } })
+  const old = "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
+    "export function old() {\n  return bifrost.slack.search('old')\n}\n"
+  // The project with src/legacy/old.ts reaching the SDK, or a copy of it, through a link of its own.
+  const linked = (options: Record<string, unknown>, copy?: (folder: string) => void) => {
+    const root = project(t, { files: { 'src/legacy/old.ts': old, 'tsconfig.json': settings(options) } })
+    let target = join(root, '..', 'store', 'sdk')
+    if (copy !== undefined) {
+      const made = `${target}-copy`
+      cpSync(target, made, { recursive: true })
+      copy(made)
+      target = made
+    }
+    const scope = join(root, 'src', 'legacy', 'node_modules', '@bifrost-modules')
+    mkdirSync(scope, { recursive: true })
+    symlinkSync(target, join(scope, 'module-framework'))
+    return root
+  }
+  const withPackage = (folder: string, change: (json: Record<string, unknown>) => void) => {
+    const manifest = join(folder, 'package.json')
+    const json = JSON.parse(readFileSync(manifest, 'utf8'))
+    change(json)
+    writeFileSync(manifest, JSON.stringify(json))
+  }
+
+  const nameless = linked({}, made => {
+    withPackage(made, json => (json.version = '0.0.1'))
+    writeFileSync(join(made, 'lib', 'package.json'), '{ "type": "module" }\n')
+  })
+  await assert.rejects(compiler(t).check({ root: nameless }), new ModuleCompilerError(
+    "@bifrost-modules/module-framework at ../store/sdk-copy isn't the copy src/module.tsx " +
+      'resolves. Keep one copy installed, and check tsconfig paths.',
+  ))
+
+  const both = [
+    ['BF-CAP-001', 'src/legacy/old.ts'],
+    ['BF-CAP-001', 'src/module.tsx'],
+    ['TS2322', 'src/module.tsx'],
+  ]
+  const found = (result: Diagnostics) => result.diagnostics.map(each => [each.code, each.file])
+  for (const options of [{}, { preserveSymlinks: true }]) {
+    const sameFolder = linked(options)
+    assert.deepEqual(found(await compiler(t).check({ root: sameFolder })), both,
+      JSON.stringify(options))
+  }
+
+  const paths = { ...own.compilerOptions.paths, 'sdk-types': ['../store/sdk/lib/types.d.ts'] }
+  const typesOnly = project(t, {
+    files: {
+      'tsconfig.json': settings({ paths, preserveSymlinks: true }),
+      'src/page.ts': "import type { SlackPage } from 'sdk-types'\n\n" +
+        'export const empty: SlackPage = { messages: [] }\n',
+    },
+  })
+  assert.deepEqual(found(await compiler(t).check({ root: typesOnly })), [
+    ['BF-CAP-001', 'src/module.tsx'],
+    ['TS2322', 'src/module.tsx'],
+  ])
+
+  // Without a version TypeScript doesn't take the two paths for one package, so with
+  // preserveSymlinks on, src/legacy/old.ts gets the client from disk.
+  const versionless = linked({ preserveSymlinks: true })
+  withPackage(join(versionless, '..', 'store', 'sdk'), json => delete json.version)
+  await assert.rejects(compiler(t).check({ root: versionless }), new ModuleCompilerError(
+    '@bifrost-modules/module-framework is reached at ' +
+      'src/legacy/node_modules/@bifrost-modules/module-framework too, where the check can\'t ' +
+      'replace its client. Turn off preserveSymlinks in tsconfig.json.',
+  ))
 })
 
 test('aCustomManifestAndEntryAreTheOnesChecked', async t => {
