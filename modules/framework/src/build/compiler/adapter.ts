@@ -136,14 +136,20 @@ interface Loaded {
   readonly nullChecks: boolean
   readonly rootFiles: readonly string[]
   // Each file of a project the checked one references, directly or through another, with that
-  // project's tsconfig.
-  readonly referenced: ReadonlyMap<string, string>
+  // project's tsconfig and the tsconfig that holds the reference to it.
+  readonly referenced: ReadonlyMap<string, Referenced>
   // The SDK's types entry and the client file beside it that gets replaced, when the module's
   // entry can import the SDK at all.
   readonly sdk: { readonly entry: string; readonly client: string } | undefined
   readonly binding: SdkBinding
   // The settings and inputs the program was made from, to tell whether they've changed.
   readonly settings: string
+}
+
+// The project that lists a file a referenced project holds, and the tsconfig that references it.
+interface Referenced {
+  readonly project: string
+  readonly from: string
 }
 
 // A tsconfig and its parsed settings.
@@ -417,18 +423,20 @@ export class CompilerSession {
   }
 
   // Every file of the projects the checked one references, directly or through others, with the
-  // tsconfig of the first project to list it. The program reads them, as the bundle does, but
-  // TypeScript leaves their checking to their own project, even a file the checked project
-  // includes too, the entry among them, as tsc -p does.
-  #referenced(tsconfig: string, config: ParsedCommandLine): Map<string, string> {
-    const files = new Map<string, string>()
+  // tsconfig of the first project to list it and the tsconfig that references that project. The
+  // program reads them, as the bundle does, but TypeScript leaves their checking to their own
+  // project, even a file the checked project includes too, the entry among them, as tsc -p does.
+  #referenced(tsconfig: string, config: ParsedCommandLine): Map<string, Referenced> {
+    const files = new Map<string, Referenced>()
     const seen = new Set([tsconfig])
-    const pending = this.#references(config, seen)
-    for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+    const pending = this.#references(config, seen).map(next => ({ next, from: tsconfig }))
+    for (let each = pending.shift(); each !== undefined; each = pending.shift()) {
+      const { next, from } = each
       for (const name of next.config.fileNames) {
-        if (!files.has(name)) files.set(name, next.tsconfig)
+        if (!files.has(name)) files.set(name, { project: next.tsconfig, from })
       }
-      pending.push(...this.#references(next.config, seen))
+      const more = this.#references(next.config, seen)
+      pending.push(...more.map(inner => ({ next: inner, from: next.tsconfig })))
     }
     return files
   }
@@ -470,7 +478,7 @@ export class CompilerSession {
   // refused too, as is a reference to the project that builds the SDK, which makes the program read
   // the SDK's source, client and all, in place of the declarations the import resolves to.
   #confirmOneCopy(program: Program): void {
-    const { sdk, binding, files, tsconfig, referenced } = this.#require()
+    const { sdk, binding, files, tsconfig, referenced, options } = this.#require()
     const { specifier } = binding
     const packages = new PackageLookup()
     const expected = sdk === undefined ? undefined : packages.of(realPath(sdk.entry))
@@ -485,13 +493,18 @@ export class CompilerSession {
         const [at, settings] = [spelled, tsconfig].map(file => fromRoot(files.root, file))
         throw new ModuleCompilerError(
           `${specifier} is reached at ${at} too, where the check can't replace its client. ` +
-            `Turn off preserveSymlinks in ${settings}.`,
+            (options.preserveSymlinks === true
+              ? `Turn off preserveSymlinks in ${settings}.`
+              : 'Reach it through one path, and check tsconfig paths.'),
         )
       }
       const found = packages.of(real)
-      const builder = found === expected ? referenced.get(name) : undefined
+      // Source a reference puts in place of the declarations is a non-declaration file outside
+      // the module's own folder, so the module's own files and declaration files don't count.
+      const builder = found === expected && !isDeclaration(name) && isOutside(files.root, name)
+        ? referenced.get(name) : undefined
       if (expected !== undefined && builder !== undefined) {
-        const [from, to] = [tsconfig, builder].map(file => fromRoot(files.root, file))
+        const [from, to] = [builder.from, builder.project].map(file => fromRoot(files.root, file))
         throw new ModuleCompilerError(
           `${from} references ${to}, which builds ${specifier}, so capability calls can't be ` +
             'checked. Remove the reference.',
@@ -784,6 +797,11 @@ function isDirective(file: SourceFile, at: number): boolean {
   return /^[/*\s]*$/.test(text.slice(start, at))
 }
 
+const isDeclaration = (file: string): boolean => /\.d\.[cm]?ts$/.test(file)
+
+// Whether a file is outside a folder, which is what a path that starts with .. says.
+const isOutside = (folder: string, file: string): boolean => relative(folder, file).startsWith('..')
+
 // The module's own files in the program, outside node_modules, that TypeScript doesn't check:
 // any a referenced project holds, any with // @ts-nocheck, and JavaScript, which allowJs brings in,
 // unless checkJs is on or the file says // @ts-check. Declaration files hold no calls, so they're
@@ -794,12 +812,12 @@ function uncheckedFiles(program: Program, loaded: Loaded): UncheckedFile[] {
   for (const name of program.getSourceFileNames()) {
     const inside = relative(files.root, name)
     if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
-    if (/\.d\.[cm]?ts$/.test(name)) continue
+    if (isDeclaration(name)) continue
     const script = /\.[cm]?jsx?$/.test(name)
     if (!script && !/\.[cm]?tsx?$/.test(name)) continue
-    const project = referenced.get(name)
-    if (project !== undefined) {
-      found.push({ file: name, reason: 'references', project })
+    const holder = referenced.get(name)
+    if (holder !== undefined) {
+      found.push({ file: name, reason: 'references', project: holder.project })
       continue
     }
     const directive = checkDirective(program.getSourceFile(name)?.text ?? '')

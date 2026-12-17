@@ -654,6 +654,14 @@ test('aSecondCopyOfTheSdkIsRefusedWhereverItsReached', async t => {
   }, '0.0.0')
   await assert.rejects(compiler(t).check({ root: mapped.root }), refusal)
 
+  // A file that only imports a type from another copy is refused too, as the program holds the
+  // copy's files all the same.
+  const typeOnly = withCopy({
+    'src/old.ts': "import type { SlackPage } from 'old-sdk'\n\nexport type Old = SlackPage\n",
+    'tsconfig.json': JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, paths } }),
+  }, '0.0.1')
+  await assert.rejects(compiler(t).check({ root: typeOnly.root }), refusal)
+
   // An entry that resolves no SDK at all can still have a file that reaches a copy.
   const unresolved = nested('0.0.1')
   rmSync(join(unresolved, 'node_modules', sdk.specifier))
@@ -730,6 +738,21 @@ test('aCopyIsKnownByTheRealFolderOfItsNamedPackage', async t => {
     ['BF-CAP-001', 'src/module.tsx'],
     ['TS2322', 'src/module.tsx'],
   ])
+
+  // With preserveSymlinks off the program can still hold the client under a linked spelling, as a
+  // root file in the tsconfig's files isn't made real, so the remedy isn't about preserveSymlinks.
+  const rooted = linked({})
+  withPackage(join(rooted, '..', 'store', 'sdk'), json => delete json.version)
+  const spelling = 'src/legacy/node_modules/@bifrost-modules/module-framework'
+  const rootedOwn = JSON.parse(readFileSync(join(rooted, 'tsconfig.json'), 'utf8'))
+  writeFileSync(join(rooted, 'tsconfig.json'), JSON.stringify({
+    ...rootedOwn,
+    files: [`${spelling}/lib/module-client.d.ts`],
+  }))
+  await assert.rejects(compiler(t).check({ root: rooted }), new ModuleCompilerError(
+    `@bifrost-modules/module-framework is reached at ${spelling} too, where the check can't ` +
+      'replace its client. Reach it through one path, and check tsconfig paths.',
+  ))
 
   // Without a version TypeScript doesn't take the two paths for one package, so with
   // preserveSymlinks on, src/legacy/old.ts gets the client from disk.
@@ -1097,6 +1120,80 @@ test('theSdkImportHasToReachTheDeclarationsTheCheckMade', async t => {
       "@bifrost-modules/module-framework, so capability calls can't be checked. " +
       'Remove the reference.',
   ))
+
+  // The reference to name is the one that holds it, so a project reached through another is
+  // named by the tsconfig that references it, not the one that's checked.
+  const through = project(t, {
+    files: {
+      'tsconfig.json': JSON.stringify({ ...own, references: [{ path: './tsconfig.mid.json' }] }),
+      'tsconfig.mid.json': JSON.stringify({
+        ...own,
+        compilerOptions: { ...own.compilerOptions, composite: true, noEmit: false,
+          emitDeclarationOnly: true, outDir: 'out/mid' },
+        include: [],
+        references: [{ path: '../store/sdk' }],
+      }),
+    },
+  })
+  const throughSdk = join(through, '..', 'store', 'sdk')
+  mkdirSync(join(throughSdk, 'src'))
+  for (const name of readdirSync(join(throughSdk, 'lib'))) {
+    const text = readFileSync(join(throughSdk, 'lib', name), 'utf8')
+    writeFileSync(join(throughSdk, 'src', name.replace(/\.d\.ts$/, '.ts')), text)
+  }
+  writeFileSync(join(throughSdk, 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { ...own.compilerOptions, paths: {}, composite: true, noEmit: false,
+      emitDeclarationOnly: true, rootDir: 'src', outDir: 'lib' },
+    include: ['src'],
+  }))
+  await assert.rejects(compiler(t).check({ root: through }), new ModuleCompilerError(
+    'tsconfig.mid.json references ../store/sdk/tsconfig.json, which builds ' +
+      "@bifrost-modules/module-framework, so capability calls can't be checked. " +
+      'Remove the reference.',
+  ))
+
+  // The refusal is for source a reference puts in place of the declarations, which is
+  // non-declaration code outside the module's folder. A referenced project that lists only the
+  // SDK's declarations changes nothing, and a module that sits in the SDK's own package, with no
+  // named package.json of its own, has its own split lib inside that package. Neither is refused.
+  const both = [
+    ['BF-CAP-001', 'src/module.tsx'],
+    ['TS2322', 'src/module.tsx'],
+  ]
+  const found = (result: Diagnostics) => result.diagnostics.map(each => [each.code, each.file])
+  const declared = project(t, {
+    files: { 'tsconfig.json': JSON.stringify({ ...own, references: [{ path: '../store/sdk' }] }) },
+  })
+  writeFileSync(join(declared, '..', 'store', 'sdk', 'tsconfig.json'), JSON.stringify({
+    compilerOptions: { ...own.compilerOptions, paths: {}, composite: true, noEmit: false,
+      emitDeclarationOnly: true, rootDir: 'lib', outDir: 'out' },
+    include: ['lib'],
+  }))
+  assert.deepEqual(found(await compiler(t).check({ root: declared })), both)
+
+  const main = readFileSync(join(import.meta.dirname, 'module-compiler', 'project', 'src',
+    'module.tsx'), 'utf8')
+  const split = project(t, {
+    files: {
+      'tsconfig.json': JSON.stringify({ ...own, exclude: ['src/lib'],
+        references: [{ path: './tsconfig.lib.json' }] }),
+      'tsconfig.lib.json': JSON.stringify({
+        ...own,
+        compilerOptions: { ...own.compilerOptions, composite: true, noEmit: false,
+          emitDeclarationOnly: true, outDir: 'out/lib', rootDir: '.' },
+        include: ['src/lib'],
+      }),
+      'src/lib/helper.ts': 'export const helper = 1\n',
+      'src/module.tsx': `${main}\nimport { helper } from './lib/helper'\nexport const h = helper\n`,
+    },
+  })
+  const inside = join(split, '..', 'store', 'sdk', 'example')
+  cpSync(split, inside, { recursive: true })
+  rmSync(join(inside, 'package.json'))
+  assert.deepEqual(
+    found(await compiler(t).check({ root: inside })),
+    [['BF-CAP-004', 'src/lib/helper.ts'], ...both],
+  )
 })
 
 // The program has to resolve the SDK's import to the file the session found for it, or the calls
