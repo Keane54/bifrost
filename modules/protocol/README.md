@@ -473,10 +473,13 @@ inventory, the lock and the router's generated calls.
 ## The baseline and the client
 
 The framework baseline is what every Bifrost a module can run on has, by each capability's
-revision. Until the release table records the first release with the module host, the generator
-takes the lock's own revisions for it, so nothing today is above it and every call on `bifrost` is
-direct. A call whose capability brought it after the baseline is emitted behind a presence check:
-each `<name>Calls(call, support)` spreads it in only when `support.has(wire)` says the host lists
+revision. The generator makes the client against releases.json's frozen framework 1 baseline, so
+a revision that rises in the lock after the first release with the module host doesn't move the
+SDK's baseline above what that release's hosts have. Only a table with no baseline at all, as a
+test's own can be, falls back to the lock's revisions. Today the baseline equals the lock, so
+nothing is above it and every call on `bifrost` is direct. A call whose capability brought it
+after the baseline is emitted behind a presence check: each `<name>Calls(call, support)` spreads
+it in only when `support.has(wire)` says the host lists
 it, so the key isn't there at all otherwise and TypeScript types the member as optional. The
 framework's `client/support.ts` reads the inventory from `__bifrostEnvironment` once, assumes
 `baseline.ts` when there's none or its schema is one it doesn't know, and gives `bifrost.host`

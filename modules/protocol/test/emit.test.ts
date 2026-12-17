@@ -48,6 +48,8 @@ const noReleases: Releases = { baselines: { 1: {} }, releases: [] }
 // while its lock has notes at 2. The golden copies are made from the table's baseline, so they
 // show notes.list above the baseline, which they couldn't if the client went by the lock.
 const files = outputs(loadSpecs(good), goodLock, goodReleases)
+// That frozen baseline, notes at 1 and everything else at the lock's revision.
+const fixtureBaseline = goodReleases.baselines['1']
 
 // The golden copy's name for an output: its file name, with the TypeScript ones saying which
 // half of the framework they're for.
@@ -377,7 +379,7 @@ test('withTheLockAsTheBaselineNothingWaits', async () => {
   assert.deepEqual(baseline, JSON.parse(clientFile(made, 'catalogue.json')).inventory.capabilities)
   // A capability the baseline doesn't have yet, as one added since would be, has every call
   // waiting for the host, and isn't in the baseline at all.
-  const { board: _board, ...older } = goodReleases.baselines['1']
+  const { board: _board, ...older } = fixtureBaseline
   const newer = outputs(loadSpecs(good), goodLock, noBaseline, undefined, older)
   assert.deepEqual(guarded(clientFile(newer, 'board.ts')), ['board.cards', 'board.size'])
   const assumed = (await imported(clientFile(newer, 'baseline.ts'))).baseline as object
