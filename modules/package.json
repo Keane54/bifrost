@@ -9,7 +9,7 @@
   "scripts": {
     "build": "pnpm --filter '@bifrost-modules/*' run build",
     "typecheck": "pnpm -r run typecheck",
-    "lint": "biome lint",
+    "lint": "biome check",
     "test": "pnpm build && pnpm typecheck && pnpm test:packages && pnpm test:workspace",
     "test:packages": "pnpm -r --workspace-concurrency 1 run test",
     "test:workspace": "node --test 'test/*.test.ts'",
