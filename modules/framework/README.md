@@ -42,7 +42,8 @@ block takes. Leave the DOM and Node out of the module's `tsconfig`, as the scaff
   `node:vm` context with only the globals Bifrost's host gives it, checks every batch it sends the
   way Heimdall does and lets a test press buttons, type into fields and send signals. `node:vm`
   isn't a sandbox, so it's for testing your own module, not for running code you don't trust. Its
-  `sampleAnswers` answers the module's calls from its sample data.
+  `sampleAnswers` answers the module's calls from its sample data, and `inventoryAt` makes the host
+  inventory of an older Bifrost for a run to play.
 - `@bifrost-modules/module-framework/build` has `bundle` and `buildModule`, and the checks behind
   the command: `checkManifest`, `parseVersion` and `checkTag`.
 - `@bifrost-modules/module-framework/release` has `attachRelease`, which the command's `release`

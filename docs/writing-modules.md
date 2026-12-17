@@ -645,6 +645,24 @@ Either way, a call whose permission the manifest doesn't ask for gets `not-allow
 answer sees it, as in Bifrost. To run the tests yourself, quote the glob so Node expands it,
 `node --test 'test/*.test.ts'`, as Node 24 reads a bare folder after `--test` as a file to run.
 
+A run plays the Bifrost your framework version came with, by the host inventory it hands your
+module. To try an older one, pass `inventory`, and `inventoryAt` from the testing package makes it
+from each capability's revision, leaving out any you don't name:
+
+```ts
+const older = runModule(code, {
+  manifest: readJSON('bifrost-module.json'),
+  inventory: inventoryAt({ storage: 1, notify: 1, slack: 1 }),
+})
+```
+
+That Bifrost turns down a call it hasn't got with `unknown-call`, and one that came after the
+framework baseline isn't on `bifrost` at all there, so your fallback runs without a call. If your
+manifest's `requires` asks for more than it has, the module never starts and `logs` holds the line
+Bifrost's Event log would get, such as
+`finder 1.5.0 incompatible. Requires slack@3 (available: 2).` Pass `inventory: 'none'` to play a
+Bifrost that sends no inventory, and your module's client assumes the baseline.
+
 ### Where the harness differs from Bifrost
 
 The harness runs your module as the host does, but a few things can't be the same:
