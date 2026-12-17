@@ -506,11 +506,10 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
     case badRequiresName(String), badRequiresRevision(String)
 
     // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07,
-    // badHosts and reservedName with the plan on 2026-12-09, badRequires with the host inventory
-    // decisions on 2026-12-17, and tooManyRequires and the two texts for a bad entry later that
-    // day, each of those starting with the entry's path. The approved texts set the file,
-    // permission and key names in code style, which a plain error line can't show, so they're
-    // written here without the backticks.
+    // badHosts and reservedName with the plan on 2026-12-09, and the four requires texts with the
+    // host inventory on 2026-12-17, the two for a bad entry starting with the entry's path. The
+    // approved texts set the file, permission and key names in code style, which a plain error
+    // line can't show, so they're written here without the backticks.
     package var text: String {
         switch self {
         case .notJSON:
@@ -549,7 +548,8 @@ package enum ManifestRefusal: Error, Equatable, Sendable {
         case .unknownKey(let path):
             "bifrost-module.json has a key Bifrost doesn't know: \(path)"
         case .badRequires:
-            "requires must contain at least one capability with a revision between 1 and 9999."
+            "Invalid requires in bifrost-module.json. Expected a non-empty object, e.g. "
+                + "{\"slack\": 1}."
         case .tooManyRequires:
             "requires supports up to 32 capabilities."
         case .badRequiresName(let path):

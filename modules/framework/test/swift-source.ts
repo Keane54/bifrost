@@ -411,11 +411,11 @@ export function matchesBetween(
 
 // The text each case gives in a switch of strings, such as ManifestRefusal.text, between where
 // start first appears and where end next appears after it. A text can go over more than one line
-// joined with +, an interpolation such as \(id) comes back as {id}, and a Unicode escape such as
-// \u{2013} comes back as its character. A case with a text this can't read, such as one with any
-// other escape, is left out, so the test that compares the texts fails.
+// joined with +, an interpolation such as \(id) comes back as {id}, an escaped quote as a quote,
+// and a Unicode escape such as \u{2013} as its character. A case with a text this can't read, such
+// as one with any other escape, is left out, so the test that compares the texts fails.
 export function readCaseTexts(file: SwiftFile, start: string, end: string): Map<string, string> {
-  const piece = String.raw`"((?:[^"\\\n]|\\\(\w+\)|\\u\{[0-9A-Fa-f]{1,6}\})*)"`
+  const piece = String.raw`"((?:[^"\\\n]|\\"|\\\(\w+\)|\\u\{[0-9A-Fa-f]{1,6}\})*)"`
   const joined = String.raw`((?:${piece}\s*\+?\s*)+)`
   const pattern = new RegExp(String.raw`case \.(\w+)(?:\(let \w+\))?:\s*${joined}`, 'g')
   const texts = new Map<string, string>()
@@ -426,6 +426,7 @@ export function readCaseTexts(file: SwiftFile, start: string, end: string): Map<
       .join('')
       .replace(/\\\((\w+)\)/g, '{$1}')
       .replace(/\\u\{([0-9A-Fa-f]+)\}/g, character)
+      .replace(/\\"/g, '"')
     texts.set(found[1] ?? '', text)
   }
   return texts

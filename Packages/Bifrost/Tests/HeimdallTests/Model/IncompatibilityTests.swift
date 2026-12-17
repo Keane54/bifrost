@@ -85,14 +85,15 @@ struct IncompatibilityTests {
         #expect(later.text == "Incompatible with this version of Bifrost.")
     }
 
-    // The Event log's line has the technical detail the texts leave out: every unmet requirement,
-    // with the revision needed and the one this build has.
+    // The Event log's line has the technical detail the texts leave out: every unmet requirement
+    // in name order, as capability@revision with what this build has of it, in the user's words
+    // (2026-12-17). A requirement this build meets isn't listed.
     @Test func theLogLineHasEveryUnmetRequirement() throws {
         let found = try #require(
             inventory().incompatibility(of: manifest(["slack": 3, "github": 1, "discuss": 1])))
         #expect(
             found.logLine
-                == "finder: 1.5.0 needs github revision 1 (this Bifrost has none), slack "
-                + "revision 3 (this Bifrost has 2).")
+                == "finder 1.5.0 incompatible. Requires github@1 (unavailable), slack@3 "
+                + "(available: 2).")
     }
 }

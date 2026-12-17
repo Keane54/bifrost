@@ -83,7 +83,7 @@ private func preparedFromFolder(
 
 // The Event log's line for the demo module's version that needs Slack 2 on this build.
 private func needsSlack(_ version: String) -> String {
-    "demo: \(version) needs slack revision 2 (this Bifrost has 1)."
+    "demo \(version) incompatible. Requires slack@2 (available: 1)."
 }
 
 // Puts another version's two files in a folder install's folder.

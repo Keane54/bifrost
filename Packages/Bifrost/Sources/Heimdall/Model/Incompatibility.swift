@@ -41,13 +41,13 @@ package struct Incompatibility: Sendable, Equatable {
         return "Previous version requires Bifrost \(minimumRelease)."
     }
 
-    // The Event log's line, with every unmet requirement in order.
+    // The Event log's line, with every unmet requirement as capability@revision in name order,
+    // each saying what this build has of it (user decision, 2026-12-17).
     package var logLine: String {
         let each = unmet.map { requirement in
-            let has = requirement.has.map(String.init) ?? "none"
-            let (name, needs) = (requirement.capability, requirement.needs)
-            return "\(name) revision \(needs) (this Bifrost has \(has))"
+            let has = requirement.has.map { "available: \($0)" } ?? "unavailable"
+            return "\(requirement.capability)@\(requirement.needs) (\(has))"
         }
-        return "\(id): \(version.text) needs \(each.joined(separator: ", "))."
+        return "\(id) \(version.text) incompatible. Requires \(each.joined(separator: ", "))."
     }
 }

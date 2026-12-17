@@ -275,7 +275,7 @@ struct InstalledModulesTests {
         #expect(rig.core.desk.current == nil)
         #expect(rig.installed.modules.isEmpty && rig.installedFolders.isEmpty)
         #expect(rig.changes.isEmpty)
-        let line = "demo: 1.2.0 needs slack revision 2 (this Bifrost has 1)."
+        let line = "demo 1.2.0 incompatible. Requires slack@2 (available: 1)."
         #expect(rig.log.values == [line, line])
         #expect(await rig.saved() == [])
 

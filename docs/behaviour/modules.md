@@ -172,7 +172,7 @@ under Load from folder… or Install from folder…, and the install dialog show
 | A permission this version doesn't know | This module asks for a permission this version of Bifrost doesn't support: \<id\> |
 | Bad suggestion | bifrost-module.json suggests only supports opus, sonnet or haiku models, with a daily cap from 1-500. |
 | `hosts` on anything but `open-links`, or a list that isn't 1 to 10 good patterns, each once | bifrost-module.json can only list hosts on open-links, with 1 to 10 domain names such as example.com or *.example.com. |
-| `requires` that isn't an object with at least one entry | requires must contain at least one capability with a revision between 1 and 9999. |
+| `requires` that isn't an object with at least one entry | Invalid requires in bifrost-module.json. Expected a non-empty object, e.g. {"slack": 1}. |
 | `requires` with more than 32 entries | requires supports up to 32 capabilities. |
 | A `requires` entry whose name isn't like an id | \<path\>: Invalid capability name. Use 2&ndash;40 lowercase letters, digits or hyphens, starting with a letter. |
 | A `requires` entry whose revision isn't a whole number from 1 to 9999 | \<path\> must be an integer from 1 to 9999. |
@@ -211,9 +211,9 @@ in the message. Once Bifrost has a table of its releases and what each one ships
 first release that has everything the module needs instead, such as "Requires Bifrost 1.9.0 or
 later." and "1.5.0 requires Bifrost 1.9.0. Keeping 1.4.2.", and they never tell you to update
 without one. The Event log gets one line with the detail each time, every unmet requirement in name
-order, such as "finder: 1.5.0 needs github revision 1 (this Bifrost has none), slack revision 3
-(this Bifrost has 2)." The stores never check `requires` when they open, so a record a later
-Bifrost saved stays through a downgrade.
+order as capability@revision with what this build has of it, such as "finder 1.5.0 incompatible.
+Requires github@1 (unavailable), slack@3 (available: 2)." The stores never check `requires` when
+they open, so a record a later Bifrost saved stays through a downgrade.
 
 ## Installing a module
 

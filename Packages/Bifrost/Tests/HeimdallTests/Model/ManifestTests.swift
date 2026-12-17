@@ -440,8 +440,8 @@ struct ManifestTests {
                 + "Event log")
         #expect(
             ManifestRefusal.badRequires.text
-                == "requires must contain at least one capability with a revision between 1 "
-                + "and 9999.")
+                == #"Invalid requires in bifrost-module.json. Expected a non-empty object, "#
+                + #"e.g. {"slack": 1}."#)
         #expect(ManifestRefusal.tooManyRequires.text == "requires supports up to 32 capabilities.")
         #expect(
             ManifestRefusal.badRequiresName("requires.Slack").text

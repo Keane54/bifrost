@@ -149,7 +149,7 @@ export const manifestRefusals = Object.freeze({
     'such as example.com or *.example.com.',
   unknownKey: "bifrost-module.json has a key Bifrost doesn't know: {path}",
   badRequires:
-    'requires must contain at least one capability with a revision between 1 and 9999.',
+    'Invalid requires in bifrost-module.json. Expected a non-empty object, e.g. {"slack": 1}.',
   tooManyRequires: 'requires supports up to 32 capabilities.',
   badRequiresName:
     '{path}: Invalid capability name. Use 2\u201340 lowercase letters, digits or hyphens, ' +

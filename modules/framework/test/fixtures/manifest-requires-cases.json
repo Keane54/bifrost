@@ -1,7 +1,8 @@
 {
   "texts": {
     "badRequires": [
-      "requires must contain at least one capability with a revision between 1 and 9999."
+      "Invalid requires in bifrost-module.json. Expected a non-empty object, ",
+      "e.g. {\"slack\": 1}."
     ],
     "tooManyRequires": ["requires supports up to 32 capabilities."],
     "badRequiresName": [

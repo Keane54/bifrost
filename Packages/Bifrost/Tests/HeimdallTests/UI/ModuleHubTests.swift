@@ -613,7 +613,7 @@ struct ModuleHubTests {
         #expect(refusal?.text == "Incompatible with this version of Bifrost.")
         #expect(try rig.core.desk.current == nil)
         #expect(hub.modules.isEmpty && !rig.saved("ideas"))
-        let line = "ideas: 1.0.0 needs slack revision 2 (this Bifrost has 1)."
+        let line = "ideas 1.0.0 incompatible. Requires slack@2 (available: 1)."
         #expect(rig.log.values.filter { $0 == line }.count == 1)
 
         let folder = try rig.moduleFolder("ideas", code: "draw()")
