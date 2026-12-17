@@ -205,8 +205,8 @@ export function writeAll(repo: string, files: readonly (readonly [string, string
     } catch (error) {
       removeTemps()
       throw new OutputError(`${path}: couldn't rename it into place ` +
-        `(${(error as Error).message}). ${place} of ${temps.length} files were written before ` +
-        'it and the rest are as they were, each one whole. Run the generator again.')
+        `(${(error as Error).message}). ${place} of ${temps.length} files written. Remaining ` +
+        'files unchanged. Run the generator again.')
     }
   })
 }

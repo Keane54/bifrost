@@ -109,7 +109,7 @@ is the smallest that still has a bit of everything.
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
 | `formats` | Named patterns a string has to match whole, such as a Slack channel id |
 | `enums` | Named lists of strings, such as a session's states |
-| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits`, `"unit": "bytes"` where the docs show it as a size, `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
+| `limits` | Each cap, under its `CallLimits` name: `{"value": n}`, `{"range": [a, b]}` or `{"seconds": n, "time": ...}`, where `time` is `"allowed"` for a time something may take, such as a job's run, or `"wait"` for one something has to wait, such as a cooldown or a refill, with `"client": true` to put it in the framework's `limits`, `"unit": "bytes"` where the docs show it as a size (`unit` is optional, and a limit without it shows as a plain number), `"reviewOnly": true` for a limit that's about how Bifrost works or a default a user can change rather than something modules count on, and a `doc` that goes above it in `CallLimits`, and in the framework's `limits` when it's `client`, for a name that doesn't say enough |
 | `buckets` | The rate buckets the capability's calls take from: `{"burst": "<limit>", "perSecond": "<limit>"}`, or `refillEvery` for one that comes back one at a time |
 | `refusals` | Each code the capability's own calls can be refused with, with the `message` an author reads, the day the user `approved` it and, for a code whose message doesn't say when it comes, the `table` text the docs show in its place |
 | `types` | The objects its answers are made of, each a map of field names to values |
@@ -250,7 +250,7 @@ shorter `"allowed"` time such as `jobWait`, or a longer `"wait"` such as `discus
 whose kind, unit or `time` changes, or that becomes `reviewOnly`; or a rate that lets a call be made
 less often, as a module paced to the old one
 would be refused more, whether a bucket gets a smaller burst or a slower refill, such as
-`notifyBurst` going from 10 to 9 or `notifyRefill` from 6 s to 7 s, or a call moves to a bucket
+`notifyBurst` going from 10 to 9 or `notifyRefill` from 6s to 7s, or a call moves to a bucket
 that allows fewer, to one where it had none of its own, or to one another call already takes from,
 so the two share it. A bucket's limits are compared by value, and a refill of another kind counts
 as fewer. In `core.json` that's a code of the core's or the

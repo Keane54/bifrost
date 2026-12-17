@@ -9,7 +9,8 @@
 import {
   capabilityItems, coreFingerprint, coreItems, coreNarrowing, coreSurface, emptyCoreIntroduced,
   emptyIntroduced, fingerprint, generatedBy, historyOf, itemText, lockVersion, narrowing, policy,
-  limitNarrowing, policyChanges, rateNarrowing, revisionOf, surface, targetNarrowing,
+  changes, coreChanges, limitNarrowing, policyChanges, rateNarrowing, revisionOf, surface,
+  targetNarrowing,
 } from './lock.ts'
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import { capabilityModel } from './model.ts'
@@ -23,6 +24,9 @@ export interface EntryPlan {
   to: number
   // Each item the base doesn't have, with the revision it comes in.
   added: { item: string; revision: number }[]
+  // What the change did to what was already there, where the comparison says it directly, such as
+  // a limit that went up or an arg that takes more. A change it doesn't cover has no line here.
+  changes: string[]
   // Each way the change narrows what a module relies on, any of which stops the whole plan.
   refused: string[]
   // Each change to policy that was already there, or a unit only the docs read, which a person
@@ -70,6 +74,7 @@ export function planLock(base: Lock, specs: Specs): Plan {
     from: base.core.revision,
     to: coreRevision,
     added: added(coreList, base.core.introduced, coreRevision),
+    changes: coreChanges(base.core.surface, coreNow),
     refused: coreNarrowing(base.core.surface, coreNow),
     review: [],
   })
@@ -96,6 +101,7 @@ export function planLock(base: Lock, specs: Specs): Plan {
       from: old?.revision,
       to: revision,
       added: added(items, old?.introduced, revision),
+      changes: old === undefined ? [] : changes(old.surface, old.policy, now, nowPolicy),
       refused: old === undefined ? [] : [
         ...narrowing(old.surface, now, model),
         ...targetNarrowing(old.policy, nowPolicy),
@@ -131,10 +137,11 @@ export function summaryLines(entries: EntryPlan[]): string[] {
       continue
     }
     lines.push(from === undefined ? `${name} is new, at ${to}` : `${name} ${from} -> ${to}`)
+    lines.push(...entry.changes.map(line => `  ${line}`))
     lines.push(...entry.added.map(({ item, revision }) =>
       `  + ${item} (since ${name} ${revision})`))
-    if (entry.added.length === 0 && entry.review.length === 0) {
-      lines.push('  nothing added, and nothing taken away')
+    if (entry.changes.length === 0 && entry.added.length === 0 && entry.review.length === 0) {
+      lines.push('  Existing contract updated.')
     }
   }
   if (unchanged.length > 0) lines.push(`Unchanged: ${unchanged.join(', ')}`)

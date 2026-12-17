@@ -201,7 +201,7 @@ export function limitText(limit: Limit): string {
 
 const commas = (number: number) => String(number).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 
-function size(bytes: number): string {
+export function size(bytes: number): string {
   const kib = 1024
   const mib = kib * kib
   if (bytes >= mib && bytes % mib === 0) return `${commas(bytes / mib)} MiB`
