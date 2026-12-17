@@ -1,0 +1,59 @@
+// The module workspace's one Vitest config, with projects for each package whose tests have moved
+// over from node:test. Every test runs in Node and imports test, expect and vi itself, as globals
+// stay off. Spies, stubbed globals and env, and fake timers go back to normal between tests, so
+// nothing one test does reaches the next. Workers stay few, as builds share this machine and CI's.
+import { join } from 'node:path'
+
+import { defineConfig } from 'vitest/config'
+
+// Each package gets a project for its tests, named after its folder, and one for its type tests,
+// named <folder>:types, which tsc checks rather than Node runs. The type tests need a project of
+// their own, as Vitest doesn't pass --typecheck on to projects, and it means a plain vitest run
+// checks them too. Packages without projects still run under node:test inside pnpm test, until
+// they move over.
+const projects = [
+  {
+    test: {
+      name: 'host-check',
+      root: 'host-check',
+      include: ['test/*.test.ts'],
+      // The tests read the module folders build.ts makes, so it runs first, as it did before.
+      globalSetup: ['test/build-first.ts'],
+    },
+  },
+  {
+    test: {
+      name: 'host-check:types',
+      root: 'host-check',
+      typecheck: {
+        enabled: true,
+        only: true,
+        tsconfig: 'test/tsconfig.json',
+        include: ['test/*.test-d.ts'],
+      },
+    },
+  },
+]
+
+// The packages on Vitest, which scripts/vitest-partial.ts reads to say which suites a partial run
+// leaves out.
+export const vitestPackages = [...new Set(projects.map(project => project.test.root))]
+
+export default defineConfig({
+  test: {
+    environment: 'node',
+    globals: false,
+    maxWorkers: 2,
+    restoreMocks: true,
+    unstubGlobals: true,
+    unstubEnvs: true,
+    setupFiles: [join(import.meta.dirname, 'vitest.setup.ts')],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'json', 'json-summary'],
+      // Only the source of the packages above, so the report never reads as the whole workspace's.
+      include: vitestPackages.map(name => `${name}/src/**`),
+    },
+    projects,
+  },
+})
