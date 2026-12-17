@@ -727,8 +727,13 @@ The framework and the scaffold live in `modules/` in the Bifrost repo, a pnpm wo
 framework (`framework`), the scaffold (`create-module`), the host check's test modules
 (`host-check`), which use the framework as an author's module does, and the capability specs
 (`protocol`). `pnpm --dir modules test` builds, type-checks and tests all of it, and
-`scripts/check.sh` runs that too. The framework and the scaffold go to npm from Bifrost's Release
-workflow, as [`release.md`](release.md) explains.
+`scripts/check.sh` runs that too. `pnpm --dir modules lint` runs Biome over the workspace's
+TypeScript with the same rules a new module gets, and `scripts/check.sh` runs that as `biome ci`.
+It leaves out the generated files, which the generator's own check guards, and
+`framework/test/types.check.tsx`, whose odd-looking code is what the type tests are made of.
+Biome's formatter is off, as it'd rewrite a good deal of code that's laid out by hand. The
+framework and the scaffold go to npm from Bifrost's Release workflow, as
+[`release.md`](release.md) explains.
 
 The calls themselves are described in `modules/protocol`, one JSON spec for each capability, and
 the files in the framework's `src/client/generated` and `src/testing/generated` are written from

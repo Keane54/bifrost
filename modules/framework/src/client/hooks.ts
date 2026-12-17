@@ -66,6 +66,7 @@ export function useStorage<T extends Json>(
 
   // Only a new key loads again, not a new initial, which an object literal would be every render.
   // A set for the old key has a lower number than the new load, so its answer changes nothing.
+  // biome-ignore lint/correctness/useExhaustiveDependencies(initial): only a new key loads again
   useEffect(() => {
     const load = ++latest.current
     let live = true

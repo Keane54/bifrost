@@ -65,6 +65,7 @@ function useRead<T>(read: () => Promise<T>, round: number) {
     loading: boolean
     error: BifrostCallError | null
   }>({ value: null, loading: true, error: null })
+  // biome-ignore lint/correctness/useExhaustiveDependencies(round): a new round is what reads again
   useEffect(() => {
     let live = true
     setState(now => ({ ...now, loading: true }))
@@ -149,6 +150,7 @@ function Sessions({ round }: { round: number }) {
         {value.slice(0, ROWS).map((session, index) => {
           const [label, tone] = STATES[session.state] ?? ['Unknown', 'neutral']
           return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: no session id and no state to keep
             <Row key={index} gap={8}>
               <Badge tone={tone}>{label}</Badge>
               <Text>{shown(session.name, 200)}</Text>
@@ -213,6 +215,7 @@ function Status({ round }: { round: number }) {
                 <Text>{shown(service.name, 200)}</Text>
               </Row>
               {service.incidents.map((incident, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: no incident id and no state to keep
                 <Text key={index} tone="dim">
                   {shown(incident.name, 200)}
                 </Text>

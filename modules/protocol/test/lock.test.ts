@@ -25,6 +25,11 @@ import { run, seedSha256, writeAll } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
 
+// A spec, core.json or lock as a case changes it. Many cases give it a shape its type rules out,
+// as that's what they test, so it's left loose.
+// biome-ignore lint/suspicious/noExplicitAny: a case changes it into shapes its type rules out
+type Loose = any
+
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-lock-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -39,14 +44,14 @@ const lockedText = readFileSync(join(good, 'wire.lock.json'), 'utf8')
 const locked: Lock = readLock(lockedText)
 
 // A copy of the fixture's specs with one changed.
-function changed(name: string, change: (spec: any) => void, from: Specs = fresh()): Specs {
+function changed(name: string, change: (spec: Loose) => void, from: Specs = fresh()): Specs {
   const specs = structuredClone(from)
   change(specs.specs.find(each => each.capability === name) as Spec)
   return specs
 }
 
 // What the plan's summary says changed in one capability of the good fixture's specs.
-const changesOf = (name: string, change: (spec: any) => void) => {
+const changesOf = (name: string, change: (spec: Loose) => void) => {
   const plan = planLock(locked, changed(name, change))
   assert.deepEqual(plan.breaches, [])
   return plan.entries.find(entry => entry.name === name)?.changes
@@ -82,7 +87,7 @@ test('aNewSpecStartsAt1WithEveryItemAt1', () => {
 })
 
 test('aChangeGoesUpByOneFromTheBaseHoweverManyEditsMakeIt', () => {
-  const slower = (spec: any) => {
+  const slower = (spec: Loose) => {
     spec.limits.storageWriteEvery.seconds = 2
   }
   const once = planLock(locked, changed('storage', slower))
@@ -176,7 +181,7 @@ test('aDocChangeLeavesTheFingerprint', () => {
 
 // Each narrowing is refused, and the plan lists it under its capability, and as a breach after
 // the spec file to edit.
-function refused(name: string, change: (spec: any) => void, wanted: string[]) {
+function refused(name: string, change: (spec: Loose) => void, wanted: string[]) {
   const plan = planLock(locked, changed(name, change))
   assert.deepEqual(plan.breaches, wanted.map(line => `capabilities/${name}.json: ${line}`))
   assert.deepEqual(plan.entries.find(entry => entry.name === name)?.refused, wanted)
@@ -469,7 +474,7 @@ test('aRateThatAllowsFewerCallsIsRefused', () => {
   // The real notify spec's bucket, as the cuts first showed up there under "Needs review".
   const real = join(import.meta.dirname, '..')
   const realLock = readLock(readFileSync(join(real, 'wire.lock.json'), 'utf8'))
-  const notify = (change: (spec: any) => void) => {
+  const notify = (change: (spec: Loose) => void) => {
     const specs = loadSpecs(real)
     change(specs.specs.find(spec => spec.capability === 'notify') as Spec)
     return planLock(realLock, specs).breaches
@@ -483,7 +488,7 @@ test('aRateThatAllowsFewerCallsIsRefused', () => {
 })
 
 test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
-  const passes = (name: string, change: (spec: any) => void, review: string[] = []) => {
+  const passes = (name: string, change: (spec: Loose) => void, review: string[] = []) => {
     const plan = planLock(locked, changed(name, change))
     assert.deepEqual(plan.breaches, [])
     const entry = plan.entries.find(each => each.name === name)
@@ -598,7 +603,7 @@ test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
 // gain a value. Nothing but slack.user's nullable answer reaches SlackUser, only a map in
 // SlackPage reaches Reaction, and nothing but notes.tidy's oneOf answer reaches NoteText.
 test('anAnswerReachesAnEnumThroughANullableAMapOrAOneOf', () => {
-  const gains = (name: string, add: (spec: any) => void, enumName: string, value: string) => {
+  const gains = (name: string, add: (spec: Loose) => void, enumName: string, value: string) => {
     const withEnum = changed(name, add)
     const base = planLock(locked, withEnum).lock
     assert.deepEqual(planLock(base, changed(name, spec => {
@@ -625,7 +630,7 @@ test('anAnswerReachesAnEnumThroughANullableAMapOrAOneOf', () => {
 // one is listed for a person to review, as it can change what a user allowed or what a call does
 // without changing what a module sends or reads.
 test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
-  const review = (name: string, change: (spec: any) => void, wanted: string[]) => {
+  const review = (name: string, change: (spec: Loose) => void, wanted: string[]) => {
     const plan = planLock(locked, changed(name, change))
     assert.deepEqual(plan.breaches, [])
     const entry = plan.entries.find(each => each.name === name)
@@ -682,12 +687,12 @@ test('aTargetThatChangesOtherThanByAHigherLimitIsRefused', () => {
 test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
   const real = join(import.meta.dirname, '..')
   const realLock = readLock(readFileSync(join(real, 'wire.lock.json'), 'utf8'))
-  const plan = (name: string, change: (spec: any) => void) => {
+  const plan = (name: string, change: (spec: Loose) => void) => {
     const specs = loadSpecs(real)
     change(specs.specs.find(spec => spec.capability === name) as Spec)
     return planLock(realLock, specs)
   }
-  const cut = (name: string, change: (spec: any) => void, wanted: string) =>
+  const cut = (name: string, change: (spec: Loose) => void, wanted: string) =>
     assert.deepEqual(plan(name, change).breaches, [`capabilities/${name}.json: ${wanted}`])
   const outside = 'saved values outside it stop loading'
   cut('jobs', spec => {
@@ -758,7 +763,7 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
   }, 'the limit storageBytes is gone')
 
   // The other way each allows more, which takes the next revision with nothing to review.
-  const widens = (name: string, change: (spec: any) => void) => {
+  const widens = (name: string, change: (spec: Loose) => void) => {
     const result = plan(name, change)
     assert.deepEqual(result.breaches, [])
     const entry = result.entries.find(each => each.name === name)
@@ -782,7 +787,7 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
   })
   // A default a user can change, or when storage writes to disk, is only for review, whichever
   // way it goes, and that's so when one goes, too.
-  const reviewed = (name: string, change: (spec: any) => void, wanted: string[]) => {
+  const reviewed = (name: string, change: (spec: Loose) => void, wanted: string[]) => {
     const result = plan(name, change)
     assert.deepEqual(result.breaches, [])
     assert.deepEqual(result.entries.find(each => each.name === name)?.review, wanted)
@@ -801,7 +806,7 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
 test('theSummarySaysWhatChanged', () => {
   const real = join(import.meta.dirname, '..')
   const realLock = readLock(readFileSync(join(real, 'wire.lock.json'), 'utf8'))
-  const inReal = (name: string, change: (spec: any) => void) => {
+  const inReal = (name: string, change: (spec: Loose) => void) => {
     const specs = loadSpecs(real)
     change(specs.specs.find(spec => spec.capability === name) as Spec)
     const result = planLock(realLock, specs)
@@ -890,14 +895,14 @@ test('aSpecThatGoesIsRefused', () => {
 })
 
 // A copy of the specs with core.json changed.
-function coreChanged(change: (core: any) => void, from: Specs = fresh()): Specs {
+function coreChanged(change: (core: Loose) => void, from: Specs = fresh()): Specs {
   const specs = structuredClone(from)
   change(specs.core)
   return specs
 }
 
 // Each narrowing of the core is refused, planned against the lock the from specs make.
-function coreRefused(change: (core: any) => void, wanted: string[], from = fresh()) {
+function coreRefused(change: (core: Loose) => void, wanted: string[], from = fresh()) {
   const base = planLock(locked, from).lock
   assert.deepEqual(planLock(base, coreChanged(change, from)).breaches,
     wanted.map(line => `core.json: ${line}`))
@@ -968,7 +973,7 @@ test('aCoreRangeOrWaitThatAllowsLessIsRefused', () => {
 })
 
 test('aCoreChangeThatAllowsMoreTakesTheNextRevision', () => {
-  const changes: ((core: any) => void)[] = [
+  const changes: ((core: Loose) => void)[] = [
     core => {
       core.limits.callsPerSecond.value = 200
     },
@@ -1144,7 +1149,7 @@ test('aMissingOrBrokenLockIsAnError', () => {
 // The history is the one record of when each item came, so a lock whose history doesn't give
 // every item its entry has a revision from 1 to the entry's, and nothing else, doesn't read.
 test('theHistoryHasToMatchTheSurface', () => {
-  const fails = (change: (lock: any) => void, message: string) => {
+  const fails = (change: (lock: Loose) => void, message: string) => {
     const lock = JSON.parse(lockedText)
     change(lock)
     assert.throws(() => readLock(JSON.stringify(lock)), (error: unknown) =>
@@ -1245,7 +1250,7 @@ function snapshot(root: string): Map<string, string> {
 }
 
 // Changes one spec file in the copy, writing it back as ASCII as a spec has to be.
-function edit(protocol: string, name: string, change: (spec: any) => void) {
+function edit(protocol: string, name: string, change: (spec: Loose) => void) {
   const path = join(protocol, 'capabilities', `${name}.json`)
   const spec = JSON.parse(readFileSync(path, 'utf8'))
   change(spec)
@@ -1254,7 +1259,7 @@ function edit(protocol: string, name: string, change: (spec: any) => void) {
 }
 
 // Drops slack.user from the copy's slack.json, with its sample and examples.
-function dropSlackUser(spec: any) {
+function dropSlackUser(spec: Loose) {
   delete spec.calls['slack.user']
   delete spec.samples.demo['slack.user']
   spec.examples = spec.examples.filter((example: { call: string }) => example.call !== 'slack.user')

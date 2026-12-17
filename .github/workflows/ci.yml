@@ -142,7 +142,7 @@ jobs:
           echo "BIFROST_PROTOCOL_BASE=$commit" >> "$GITHUB_ENV"
 
       # The steps of check.sh: the self-tests of the checkers, the rules, the test of the Live
-      # details mod, the module workspace's install and tests, the package tests in the test
+      # details mod, the module workspace's install, lint and tests, the package tests in the test
       # sandbox, the module host of Bifrost Dev, the old modules in the real host, the Debug and
       # the Release builds, the release self-test and the smoke test.
       # The Release build has no BIFROST_CUTOVER, so the smoke script refuses to start it.

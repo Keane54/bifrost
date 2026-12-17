@@ -34,6 +34,7 @@ function textOf(batch: Op[]): Extract<Op, ['text', ...unknown[]]> {
 }
 
 test('aZeroWidthSpaceInTextNeverReachesTheHost', async () => {
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Words() {
     const [text, setText] = React.useState('a\u{200B}b')
     return h('Button', { label: 'Change', onPress: () => setText('c\u{200B}d') }, text)
@@ -103,6 +104,7 @@ test('optionsAndCardsAreCleaned', async () => {
 
 // The commitUpdate path: only what changed goes out, and it's cleaned by the same rules.
 test('anUpdateIsCleanedToo', async () => {
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Shelf() {
     const [text, setText] = React.useState('a')
     return h(
@@ -147,6 +149,7 @@ test('anUpdateIsCleanedToo', async () => {
 // own as the echo, cleaned like any other value. An edit the module takes goes out through the
 // commit, cleaned there.
 test('theEchoedValueIsCleaned', async () => {
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Fields() {
     const [text, setText] = React.useState('')
     return h(

@@ -72,6 +72,7 @@ function hold(): Held[] {
 // in its latest render.
 function probe<T>(hook: () => T): () => T {
   let latest: { value: T } | undefined
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Probe() {
     latest = { value: hook() }
     return null
@@ -334,10 +335,12 @@ test('useRefreshRunsOnTheSignal', async () => {
   const heard: string[] = []
   let setLabel = (_label: string) => {}
   let setShown = (_shown: boolean) => {}
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Listener({ label }: { label: string }) {
     useRefresh(() => heard.push(label))
     return null
   }
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Shelf() {
     const [label, changeLabel] = React.useState('first')
     const [shown, changeShown] = React.useState(true)
@@ -438,6 +441,7 @@ test('useModuleJobKeepsOnlyTheNewestRun', async () => {
 // reach its listeners.
 function mount<T>(t: TestContext, hook: () => T): () => T {
   let latest: { value: T } | undefined
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Probe() {
     latest = { value: hook() }
     return null
@@ -533,6 +537,7 @@ test('useSlackKeepsTheLastPageWhileItReloads', async t => {
 test('useSlackStartsANewChannelFromNothing', async t => {
   const calls = hold()
   let latest: ReturnType<typeof useSlack> | undefined
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Probe({ id }: { id: string | null }) {
     latest = useSlack(id)
     return null
@@ -698,6 +703,7 @@ test('aFailedReadWaitsForRefresh', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { calls, state } = standOrRefuse(() => pageOf('Waiting', true))
   let latest: ReturnType<typeof useSlack> | undefined
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Moving({ id }: { id: string }) {
     latest = useSlack(id)
     return null
@@ -807,6 +813,7 @@ test('slackConnectingOrGoingWakesAStoppedHook', async t => {
 test('theRetryStopsOnUnmountAndOnANewChannel', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const calls = stand((_, args) => pageOf('Waiting', args.channel === channel))
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Probe({ id }: { id: string }) {
     useSlack(id)
     return null

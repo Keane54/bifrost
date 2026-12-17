@@ -52,6 +52,7 @@ function CardsApp() {
         />
         <Text>Filter: {filter}</Text>
         {Array.from({ length: 50 }, (_, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the 50 cards never move
           <OpportunityCard key={index} index={index} />
         ))}
       </Stack>

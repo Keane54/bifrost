@@ -41,6 +41,7 @@ function mount(t: TestContext, element: ReactNode): Op[][] {
 // Draws a component that only runs usePanels and gives back what it returned in each render.
 function watchPanels(t: TestContext): (readonly string[] | null)[] {
   const seen: (readonly string[] | null)[] = []
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Watcher() {
     seen.push(usePanels())
     return null
@@ -161,10 +162,12 @@ test('useFocusHearsEachFocus', async t => {
   const heard: string[] = []
   let setLabel = (_label: string) => {}
   let setShown = (_shown: boolean) => {}
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Listener({ label }: { label: string }) {
     useFocus(panel => heard.push(`${label} ${panel}`))
     return null
   }
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Shelf() {
     const [label, changeLabel] = React.useState('first')
     const [shown, changeShown] = React.useState(true)
@@ -195,6 +198,7 @@ test('useFocusHearsEachFocus', async t => {
 
 test('useFocusIgnoresAValueThatIsntAString', t => {
   const heard: string[] = []
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Listener() {
     useFocus(panel => heard.push(panel))
     return null
@@ -212,6 +216,7 @@ test('useFocusIgnoresAValueThatIsntAString', t => {
 // through a root of its own as the other tests do.
 test('theStartOfRunFocusReachesTheFirstRender', t => {
   const heard: string[] = []
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Listener() {
     useFocus(panel => heard.push(panel))
     return null

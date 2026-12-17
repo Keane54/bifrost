@@ -49,6 +49,7 @@ test('theDispatcherIsInPlaceAtImport', async () => {
 test('panelsRendersEveryPanelUntilTheFirstSignal', t => {
   const batches = record()
   const seen: (readonly string[] | null)[] = []
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Watcher() {
     seen.push(usePanels())
     return null

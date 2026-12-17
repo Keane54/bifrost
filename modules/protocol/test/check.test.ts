@@ -22,8 +22,13 @@ const emDash = String.fromCodePoint(0x2014)
 const rlo = String.fromCodePoint(0x202e)
 const zeroWidth = String.fromCodePoint(0x200b)
 
+// A parsed file as a case changes it, which is often into a shape the checker refuses, as that's
+// what the case tests, so it's left loose.
+// biome-ignore lint/suspicious/noExplicitAny: a case changes it into shapes the checker refuses
+type Loose = any
+
 // The fixture's files by path, parsed, for a case to change as it likes.
-type Files = Record<string, any>
+type Files = Record<string, Loose>
 
 function goodFiles(): Files {
   const read = (path: string) => JSON.parse(readFileSync(join(good, path), 'utf8'))
@@ -246,7 +251,7 @@ const badCases: BadCase[] = [
         tier: 'standard', approved: '2026-12-16', title: 'Read notes',
       }
       // With two permissions, each call has to name the one it needs.
-      for (const call of Object.values<any>(slack(files).calls)) call.permission = 'slack-read'
+      for (const call of Object.values<Loose>(slack(files).calls)) call.permission = 'slack-read'
     },
     file: 'capabilities/slack.json',
     path: 'permissions["notes-read"]',
