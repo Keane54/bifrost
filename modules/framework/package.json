@@ -44,10 +44,12 @@
   },
   "peerDependencies": {
     "esbuild": "0.28.2",
-    "react": "19.3.1"
+    "react": "19.3.1",
+    "typescript": "7.1.1-rc"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
-    "react": "19.3.1"
+    "react": "19.3.1",
+    "typescript": "7.1.1-rc"
   }
 }

@@ -414,6 +414,9 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
     '@types/react': root.devDependencies['@types/react'],
     pnpm: '12.3.4',
   })
+  // The framework's command takes the module's own TypeScript as a peer, so the two can't differ.
+  assert.equal(framework.peerDependencies.typescript, versions.typescript)
+  assert.equal(framework.devDependencies.typescript, versions.typescript)
   // pnpm with its hash, the same in a new module, the workspace and the repo, so none can drift.
   const repoRoot = readJSON(join(workspace, '..', 'package.json'))
   assert.match(packageManager, /^pnpm@(\d+\.\d+\.\d+)\+sha512\.[0-9a-f]{128}$/)
@@ -443,7 +446,9 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
     typescript: versions.typescript,
   })
   const pinned = [made.dependencies.react, ...Object.values(made.devDependencies)]
-  for (const version of pinned) assert.match(String(version), /^\d+\.\d+\.\d+$/)
+  // An exact version, which can be a prerelease such as a compiler's release candidate, but never a
+  // range or a tag.
+  for (const version of pinned) assert.match(String(version), /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/)
   assert.equal(made.private, true)
   assert.equal(made.type, 'module')
   assert.deepEqual(made.engines, { node: '>=24.2' })
