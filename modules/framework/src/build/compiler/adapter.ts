@@ -67,11 +67,13 @@ export interface FoundDiagnostic {
 }
 
 // A module file the type check doesn't look at, by its full path: one that turns checking off
-// with // @ts-nocheck, or JavaScript the settings don't check, so a capability call in it can't be
-// checked either.
+// with // @ts-nocheck, JavaScript the settings don't check, or a file a referenced project holds,
+// which the program reads but leaves to that project, so a capability call in it can't be checked
+// either. For a referenced project's file, project is that project's tsconfig.
 export interface UncheckedFile {
   readonly file: string
-  readonly reason: 'ts-nocheck' | 'checkJs'
+  readonly reason: 'ts-nocheck' | 'checkJs' | 'references'
+  readonly project?: string
 }
 
 // What a check of a program found: TypeScript's diagnostics, and the module's files it didn't
@@ -105,6 +107,9 @@ const categories: Record<number, Category> = {
 
 interface Loaded {
   readonly files: ProjectFiles
+  // The tsconfig of the project that checks the entry, which can be one the given tsconfig
+  // references, with its parsed settings.
+  readonly tsconfig: string
   readonly config: ParsedCommandLine
   // The settings the program is made with: the project's own, with noCheck always off.
   readonly options: ParsedCommandLine['options']
@@ -112,12 +117,21 @@ interface Loaded {
   // needs, so a capability check means nothing without it.
   readonly nullChecks: boolean
   readonly rootFiles: readonly string[]
+  // Each file of a project the checked one references, directly or through another, with that
+  // project's tsconfig.
+  readonly referenced: ReadonlyMap<string, string>
   // The SDK's types entry and the client file beside it that gets replaced, when the module's
   // entry can import the SDK at all.
   readonly sdk: { readonly entry: string; readonly client: string } | undefined
   readonly binding: SdkBinding
   // The settings and inputs the program was made from, to tell whether they've changed.
   readonly settings: string
+}
+
+// A tsconfig and its parsed settings.
+interface Project {
+  readonly tsconfig: string
+  readonly config: ParsedCommandLine
 }
 
 interface Baseline {
@@ -161,6 +175,11 @@ export class CompilerSession {
   // Whether the loaded settings let a capability check work, which needs strictNullChecks.
   get nullChecks(): boolean {
     return this.#require().nullChecks
+  }
+
+  // The tsconfig of the project the check uses.
+  get tsconfig(): string {
+    return this.#require().tsconfig
   }
 
   // Makes a fresh program for the loaded project with the given client declarations, which later
@@ -269,7 +288,7 @@ export class CompilerSession {
   }
 
   #read(files: ProjectFiles, sdk: SdkBinding): Loaded {
-    const config = this.#api.parseConfigFile(files.tsconfig)
+    const { tsconfig, config } = this.#owner(files)
     // noCheck only says not to check the types, which is the one thing this is for, so it's always
     // off here. strictNullChecks is left as the project has it, as turning it on would add errors
     // all over code the project's own tsc passes, so the module compiler reports that instead.
@@ -297,17 +316,83 @@ export class CompilerSession {
       }
       found = { entry: resolved, client }
     }
-    const settings = JSON.stringify([config, rootFiles, found, files])
+    const referenced = this.#referenced(tsconfig, config)
+    const settings = JSON.stringify([tsconfig, config, rootFiles, [...referenced], found, files])
     return {
       files,
+      tsconfig,
       config,
       options,
       nullChecks,
       rootFiles,
+      referenced,
       sdk: found,
       binding: sdk,
       settings,
     }
+  }
+
+  // The project that checks the entry: the given tsconfig when it includes the entry, or else the
+  // first project it references, depth first, that does, as an editor picks one. A solution-style
+  // tsconfig, with references and no files of its own, has no settings for the entry, so it's
+  // refused when none of its projects includes the entry. Any other tsconfig checks the entry with
+  // its own settings, as when its include just leaves the entry out.
+  #owner(files: ProjectFiles): { tsconfig: string; config: ParsedCommandLine } {
+    const given = this.#api.parseConfigFile(files.tsconfig)
+    const seen = new Set([files.tsconfig])
+    const visit = (tsconfig: string, config: ParsedCommandLine): Project | undefined => {
+      if (config.fileNames.some(name => name === files.entry)) return { tsconfig, config }
+      for (const next of this.#references(config, seen)) {
+        const found = visit(next.tsconfig, next.config)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    const found = visit(files.tsconfig, given)
+    if (found !== undefined) return found
+    if (given.fileNames.length === 0 && (given.projectReferences?.length ?? 0) > 0) {
+      const [tsconfig, entry] = [files.tsconfig, files.entry].map(file => fromRoot(files.root, file))
+      throw new ModuleCompilerError(
+        `No project in ${tsconfig} includes ${entry}. ` +
+          'Add it to the include of the project that builds it.',
+      )
+    }
+    return { tsconfig: files.tsconfig, config: given }
+  }
+
+  // The projects a tsconfig references that haven't been seen yet, parsed. A reference to a folder
+  // means the tsconfig.json in it, as TypeScript has it, and one that can't be read is left to the
+  // program's own diagnostics.
+  #references(config: ParsedCommandLine, seen: Set<string>): Project[] {
+    const found: Project[] = []
+    for (const { path } of config.projectReferences ?? []) {
+      const tsconfig = path.endsWith('.json') ? path : join(path, 'tsconfig.json')
+      if (seen.has(tsconfig)) continue
+      seen.add(tsconfig)
+      try {
+        found.push({ tsconfig, config: this.#api.parseConfigFile(tsconfig) })
+      } catch {
+        continue
+      }
+    }
+    return found
+  }
+
+  // Every file of the projects the checked one references, directly or through others, that it
+  // doesn't include itself, with the tsconfig of the first project to list it. The program reads
+  // them, as the bundle does, but TypeScript leaves their checking to their own project.
+  #referenced(tsconfig: string, config: ParsedCommandLine): Map<string, string> {
+    const files = new Map<string, string>()
+    const own = new Set(config.fileNames)
+    const seen = new Set([tsconfig])
+    const pending = this.#references(config, seen)
+    for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+      for (const name of next.config.fileNames) {
+        if (!own.has(name) && !files.has(name)) files.set(name, next.tsconfig)
+      }
+      pending.push(...this.#references(next.config, seen))
+    }
+    return files
   }
 
   // The SDK's import has to lead to the declarations the session gave it: when the program has
@@ -341,7 +426,7 @@ export class CompilerSession {
     const loaded = this.#require()
     return {
       diagnostics: this.#collect(program),
-      unchecked: uncheckedFiles(program, loaded.files.root, loaded.options.checkJs === true),
+      unchecked: uncheckedFiles(program, loaded),
     }
   }
 
@@ -452,19 +537,26 @@ function position(file: SourceFile, offset: number): { line: number; column: num
 }
 
 // The module's own files in the program, outside node_modules, that TypeScript doesn't check:
-// any with // @ts-nocheck, and JavaScript, which allowJs brings in, unless checkJs is on or the
-// file says // @ts-check. Declaration files hold no calls, so they're left out.
-function uncheckedFiles(program: Program, root: string, checkJs: boolean): UncheckedFile[] {
+// any a referenced project holds, any with // @ts-nocheck, and JavaScript, which allowJs brings in,
+// unless checkJs is on or the file says // @ts-check. Declaration files hold no calls, so they're
+// left out.
+function uncheckedFiles(program: Program, loaded: Loaded): UncheckedFile[] {
+  const { files, referenced, options } = loaded
   const found: UncheckedFile[] = []
   for (const name of program.getSourceFileNames()) {
-    const inside = relative(root, name)
+    const inside = relative(files.root, name)
     if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
     if (/\.d\.[cm]?ts$/.test(name)) continue
     const script = /\.[cm]?jsx?$/.test(name)
     if (!script && !/\.[cm]?tsx?$/.test(name)) continue
+    const project = referenced.get(name)
+    if (project !== undefined) {
+      found.push({ file: name, reason: 'references', project })
+      continue
+    }
     const directive = checkDirective(program.getSourceFile(name)?.text ?? '')
     if (directive === 'nocheck') found.push({ file: name, reason: 'ts-nocheck' })
-    else if (script && !checkJs && directive !== 'check') {
+    else if (script && options.checkJs !== true && directive !== 'check') {
       found.push({ file: name, reason: 'checkJs' })
     }
   }

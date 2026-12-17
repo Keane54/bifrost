@@ -376,6 +376,94 @@ test('aCustomManifestAndEntryAreTheOnesChecked', async t => {
   )
 })
 
+// A solution-style tsconfig only lists other projects, and a module can live in one a tsconfig
+// references, so the check uses the project that includes the entry, with its own settings, as an
+// editor does, rather than check nothing. Module code that a project the module's own one
+// references holds is read but left to that project by TypeScript, so it comes back as BF-CAP-004.
+test('theProjectThatIncludesTheEntryIsTheOneChecked', async t => {
+  const fixture = join(import.meta.dirname, 'module-compiler', 'project')
+  const own = JSON.parse(readFileSync(join(fixture, 'tsconfig.json'), 'utf8'))
+  const settings = (options: Record<string, unknown> = {}, more: Record<string, unknown> = {}) =>
+    JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, ...options }, ...more })
+  // Projects a tsconfig references have to be composite and emit, as tsc -b needs.
+  const built = { composite: true, noEmit: false, emitDeclarationOnly: true, outDir: 'out' }
+  const solution = (app: string) => ({
+    'tsconfig.json': JSON.stringify({
+      files: [],
+      references: [
+        { path: './missing' },
+        { path: './tsconfig.node.json' },
+        { path: './tsconfig.app.json' },
+      ],
+    }),
+    'tsconfig.node.json': JSON.stringify({ compilerOptions: { ...built, strict: false }, files: [] }),
+    'tsconfig.app.json': app,
+  })
+  const app = (options: Record<string, unknown> = {}) => settings({ ...built, ...options })
+  const layouts: [string, Record<string, string>][] = [
+    ['a solution-style tsconfig', solution(app())],
+    ['a module in a project the tsconfig references', {
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: false, types: [], noEmit: true },
+        include: ['scripts'],
+        references: [{ path: './src' }],
+      }),
+      'scripts/tool.ts': 'export const tool = 1\n',
+      'src/tsconfig.json': settings({ ...built, paths: { '~/*': ['./*'] } }, { include: ['.'] }),
+    }],
+  ]
+  for (const [name, files] of layouts) {
+    const root = project(t, { files })
+    const service = compiler(t)
+    assert.deepEqual((await service.check({ root })).diagnostics, [search(2), unrelated], name)
+    const preview = await service.simulate({ root }, { requires: { slack: 3 } })
+    assert.deepEqual(preview.diagnostics, [unrelated], name)
+    assert.deepEqual(preview, await compiler(t).check({ root: applied(t, root, 3) }), name)
+  }
+
+  // The settings that matter are the project's that checks the entry.
+  const loose = project(t, { files: solution(app({ strict: false })) })
+  const setting = { code: 'BF-CAP-003', file: 'tsconfig.app.json', line: null, column: null }
+  assert.deepEqual((await compiler(t).check({ root: loose })).diagnostics,
+    [{ ...setting, setting: 'strictNullChecks' }, unrelated])
+
+  // A solution none of whose projects include the entry has no settings to check it with.
+  const orphan = project(t, { files: solution(settings(built, { include: ['elsewhere'] })) })
+  await assert.rejects(
+    compiler(t).check({ root: orphan }),
+    new ModuleCompilerError(
+      'No project in tsconfig.json includes src/module.tsx. ' +
+        'Add it to the include of the project that builds it.',
+    ),
+  )
+
+  const main = readFileSync(join(fixture, 'src', 'module.tsx'), 'utf8')
+  const split = project(t, {
+    files: {
+      'tsconfig.json': settings({}, {
+        exclude: ['src/lib'],
+        references: [{ path: './tsconfig.lib.json' }],
+      }),
+      'tsconfig.lib.json': settings({ ...built, outDir: 'out/lib' }, { include: ['src/lib'] }),
+      'src/lib/helper.ts': "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
+        "export function helper() {\n  return bifrost.slack.search('lib')\n}\n",
+      'src/module.tsx': `${main}\nimport { helper } from './lib/helper'\nexport const h = helper\n`,
+    },
+  })
+  const held: ModuleDiagnostic = {
+    code: 'BF-CAP-004',
+    file: 'src/lib/helper.ts',
+    line: null,
+    column: null,
+    reason: 'references',
+    project: 'tsconfig.lib.json',
+  }
+  const service = compiler(t)
+  assert.deepEqual((await service.check({ root: split })).diagnostics, [held, search(2), unrelated])
+  assert.deepEqual((await service.simulate({ root: split }, { requires: { slack: 3 } })).diagnostics,
+    [held, unrelated])
+})
+
 // At Slack 3 the replaced client says what the SDK's own file does, so every diagnostic is the one
 // a plain tsc gives for the project's own settings.
 test('theOrdinaryDiagnosticsAreTheOnesTscGives', async t => {

@@ -14,11 +14,12 @@
 // that's changed since the check is the one it answers for. Anything that goes wrong releases it
 // all, as does close.
 //
-// A capability check rests on TypeScript's own error for an unguarded optional call, which only
-// comes with strictNullChecks, so a project that turns it off gets BF-CAP-003 saying so, and never
-// a clean result that looks as if the check ran. In the same way a module file TypeScript doesn't
-// check at all, one with // @ts-nocheck or JavaScript while checkJs is off, comes back as
-// BF-CAP-004 naming it.
+// The project checked is the one that includes the entry, which for a solution-style tsconfig is
+// one of the projects it references. A capability check rests on TypeScript's own error for an
+// unguarded optional call, which only comes with strictNullChecks, so a project that turns it off
+// gets BF-CAP-003 saying so, and never a clean result that looks as if the check ran. In the same
+// way a module file the check doesn't look at, one with // @ts-nocheck, JavaScript while checkJs is
+// off, or a file a referenced project holds, comes back as BF-CAP-004 naming it.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -85,8 +86,9 @@ export interface TypeScriptDiagnostic {
 // without capability diagnostics would otherwise read as a module that has none.
 export interface ConfigurationDiagnostic {
   readonly code: 'BF-CAP-003'
-  // The tsconfig, from the module's folder, and the setting it needs on. It isn't about a line,
-  // as the setting can come through extends.
+  // The tsconfig of the project that checks the entry, which can be one the module's tsconfig
+  // references, from the module's folder, and the setting it needs on. It isn't about a line, as
+  // the setting can come through extends.
   readonly file: string
   readonly line: null
   readonly column: null
@@ -94,16 +96,19 @@ export interface ConfigurationDiagnostic {
 }
 
 // A module file the type check doesn't look at, so a capability call in it isn't checked: one
-// that turns checking off with // @ts-nocheck, or JavaScript while checkJs is off. A result with
-// one isn't a clean one, but it's for the caller to say whether that stops a build, as a module
-// can keep JavaScript it doesn't want checked.
+// that turns checking off with // @ts-nocheck, JavaScript while checkJs is off, or a file a
+// project the module's own one references holds, which TypeScript leaves to that project. A
+// result with one isn't a clean one, but it's for the caller to say whether that stops a build,
+// as a module can keep JavaScript it doesn't want checked.
 export interface UncheckedDiagnostic {
   readonly code: 'BF-CAP-004'
   // From the module's folder, with / between folders.
   readonly file: string
   readonly line: null
   readonly column: null
-  readonly reason: 'ts-nocheck' | 'checkJs'
+  readonly reason: 'ts-nocheck' | 'checkJs' | 'references'
+  // For references, the tsconfig of the project that holds the file, from the module's folder.
+  readonly project?: string
 }
 
 export type ModuleDiagnostic =
@@ -229,6 +234,7 @@ export class ModuleCompiler {
       line: null,
       column: null,
       reason: each.reason,
+      ...(each.project === undefined ? {} : { project: fromRoot(inputs.files.root, each.project) }),
     }))
     const diagnostics = [
       ...unchecked,
@@ -237,7 +243,7 @@ export class ModuleCompiler {
     if (session.nullChecks) return { minimums, diagnostics }
     const setting: ConfigurationDiagnostic = {
       code: 'BF-CAP-003',
-      file: fromRoot(inputs.files.root, inputs.files.tsconfig),
+      file: fromRoot(inputs.files.root, session.tsconfig),
       line: null,
       column: null,
       setting: 'strictNullChecks',

@@ -32,7 +32,8 @@ export function asJSON({ diagnostics }: Diagnostics): object[] {
       return { schemaVersion: 1, code, file, line, column, setting: each.setting }
     }
     if (each.code === 'BF-CAP-004') {
-      return { schemaVersion: 1, code, file, line, column, reason: each.reason }
+      const project = each.project === undefined ? {} : { project: each.project }
+      return { schemaVersion: 1, code, file, line, column, reason: each.reason, ...project }
     }
     return { schemaVersion: 1, code, file, line, column, message: each.message }
   })
@@ -54,9 +55,11 @@ function text(each: ModuleDiagnostic): string {
     ].join('\n')
   }
   if (each.code === 'BF-CAP-004') {
-    const [why, fix] = each.reason === 'ts-nocheck'
-      ? ['it has // @ts-nocheck', 'Remove // @ts-nocheck.']
-      : ['checkJs is off', 'Set "checkJs": true in tsconfig.json, or add // @ts-check to the file.']
+    const [why, fix] = {
+      'ts-nocheck': ['it has // @ts-nocheck', 'Remove // @ts-nocheck.'],
+      checkJs: ['checkJs is off', 'Set "checkJs": true in tsconfig.json, or add // @ts-check to the file.'],
+      references: [`${each.project} holds it`, "Move it into the module's own project."],
+    }[each.reason]
     return [where, `Capability calls in this file aren't checked: ${why}.`, `  ${fix}`].join('\n')
   }
   if (each.code !== 'BF-CAP-001') return `${where}\n${each.message}`
