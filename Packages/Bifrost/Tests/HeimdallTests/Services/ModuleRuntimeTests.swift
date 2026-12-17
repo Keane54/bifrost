@@ -1014,36 +1014,6 @@ struct ModuleRuntimeTests {
     }
 }
 
-// The built module host the real-host suite runs a module in, which BIFROST_TEST_MODULE_HOST
-// names. The host puts its own sandbox on before it reads anything, and macOS won't let a process
-// that's already in a sandbox do that, so the host can't start in the test sandbox
-// (scripts/run-sandboxed.sh) and the suite only runs outside it, as the old clients' does. It
-// writes no file and starts nothing but the host, whose self-test has to show reads, writes,
-// sockets, lookups and spawns all refused before Bifrost sends it the module, and the module
-// makes no call.
-private enum RealHost {
-    static let variable = "BIFROST_TEST_MODULE_HOST"
-
-    static var path: String? {
-        guard let path = ProcessInfo.processInfo.environment[variable], !path.isEmpty else {
-            return nil
-        }
-        return path
-    }
-
-    // The host to run, or a failed test when there's none or the test sandbox is on.
-    static func require() throws -> String {
-        let path = try #require(path, "\(variable) names no host")
-        try #require(
-            path.hasPrefix("/") && path.hasSuffix("/bifrost-module-host")
-                && FileManager.default.isExecutableFile(atPath: path),
-            "\(variable) isn't a built bifrost-module-host: \(path)")
-        try #require(
-            !TestSandbox.isActive(), "The host can't sandbox itself in the test sandbox")
-        return path
-    }
-}
-
 // A module whose first line says what __bifrostEnvironment holds: its keys, whether it's frozen
 // all the way down, and the inventory, or null when there's none.
 private let environmentProbe = Data(
@@ -1060,12 +1030,12 @@ private let environmentProbe = Data(
 @MainActor
 @Suite(
     "Module runtime in the real host", .serialized, .testTimeLimit, .tags(.realProcess),
-    .enabled(if: RealHost.path != nil, "Needs a built host outside the test sandbox"))
+    .enabled(if: RealModuleHost.path != nil, "Needs a built host outside the test sandbox"))
 struct ModuleRuntimeRealHostTests {
     // What the probe's first line saw in the real host, sent the inventory given.
     private func firstLine(inventory: HostInventory?) async throws -> [String: WireValue] {
         let log = Recorder<String>()
-        let host = try RealHost.require()
+        let host = try RealModuleHost.require()
         let runtime = ModuleRuntime(
             manifest: manifest, code: moduleCode(environmentProbe), hostPath: host,
             environment: HostEnvironment(locale: "en-GB", timeZone: "Europe/London"),

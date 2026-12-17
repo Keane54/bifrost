@@ -85,15 +85,16 @@ struct OldClient: Sendable, CustomTestStringConvertible {
     }
 }
 
-// The built module host these tests run the old clients in. The host puts its own sandbox on
-// before it reads anything, and macOS won't let a process that's already in a sandbox do that, so
-// the host can't start inside the test sandbox (scripts/run-sandboxed.sh) and these tests can't
-// run there. scripts/module-host-check/old-clients.sh runs them outside it instead, with
+// The built module host the real-host suites run a module in: the old clients here, and the
+// module runtime's own in ModuleRuntimeTests. The host puts its own sandbox on before it reads
+// anything, and macOS won't let a process that's already in a sandbox do that, so the host can't
+// start inside the test sandbox (scripts/run-sandboxed.sh) and these tests can't run there.
+// scripts/module-host-check/old-clients.sh runs them outside it instead, with
 // BIFROST_TEST_MODULE_HOST naming the host. They write no file and start nothing but that host,
 // which has to be the one this tree's scripts/build-module-host.sh built, and whose self-test has
 // to show reads, writes, sockets, lookups and spawns all refused before Bifrost sends it the
 // module. Its calls only reach the sample services.
-enum OldClientHost {
+enum RealModuleHost {
     static let variable = "BIFROST_TEST_MODULE_HOST"
     static let script = "scripts/module-host-check/old-clients.sh"
 
@@ -183,7 +184,9 @@ struct OldClientRun: Sendable {
         _ client: OldClient, host: String,
         routing: (HeimdallRouter) -> any CallRouter = { $0 }
     ) async throws -> OldClientRun {
-        var dev = try await DevFolder.load(client.built(), limits: .standard).get()
+        var dev = try await DevFolder.load(
+            client.built(), limits: .standard, inventory: .current
+        ).get()
         dev.sampleData = true
         let entry = dev.entry
         let code = try await ModuleFolder.code(of: entry, limits: .standard).get()

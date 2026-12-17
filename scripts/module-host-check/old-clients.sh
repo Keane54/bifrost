@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the old clients through the real module host and Heimdall's router.
+# Runs the old clients, and the module runtime's real-host suite, through the real module host.
 #
 # Usage: scripts/module-host-check/old-clients.sh
 #
@@ -7,7 +7,9 @@
 # Packages/Bifrost/Tests/HeimdallTests/Fixtures/OldClients, each with a README saying where it came
 # from. HeimdallTests' "Old clients in the real host" suite runs each one in the real
 # bifrost-module-host, with its calls answered by Heimdall's router over the sample services, and
-# checks what the old client saw. The host puts its own sandbox on before it reads anything, and
+# checks what the old client saw, and "Module runtime in the real host" checks what a module's
+# first line sees, the host inventory included. The host puts its own sandbox on before it reads
+# anything, and
 # macOS won't let a process that's already in a sandbox do that, so these tests can't run in the
 # test sandbox with the rest (scripts/run-sandboxed.sh) and run here instead, with
 # BIFROST_TEST_MODULE_HOST naming the host. They write no file and start nothing but the host,
@@ -16,8 +18,9 @@
 #
 # It needs the host scripts/build-module-host.sh builds into .build/module-host. The tests build
 # in .build/pkg with the same flags as check.sh's tests step, so after that step there's nothing
-# left to build. The run must end with the suite passing, so a filter that matched nothing, or a
-# suite that was skipped, fails too.
+# left to build. The run must end with each suite passing on its own, so a filter that matched
+# nothing, or a suite that was skipped, fails too, and a green old-clients suite can't hide a
+# runtime suite that never ran.
 #
 # Exit 0: every old client passed. Exit 1: the host is missing, a test failed or the suite didn't
 # run.
@@ -46,9 +49,11 @@ out=.build/check/old-clients-swift-test.log
 code=0
 BIFROST_TEST_MODULE_HOST=$host swift test --package-path Packages/Bifrost \
     --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors \
-    --filter 'HeimdallTests\.OldClient' >"$out" 2>&1 || code=$?
+    --filter 'HeimdallTests\.(OldClient|ModuleRuntimeRealHostTests)' >"$out" 2>&1 || code=$?
 cat "$out"
 [ "$code" -eq 0 ] || fail "The old clients failed in the real host (swift test exited $code)."
 grep -q 'Suite "Old clients in the real host" passed' "$out" ||
     fail "The old clients' suite didn't run, so nothing was checked."
-echo "The old clients passed in the real host."
+grep -q 'Suite "Module runtime in the real host" passed' "$out" ||
+    fail "The module runtime's real-host suite didn't run, so nothing was checked."
+echo "The old clients and the module runtime passed in the real host."

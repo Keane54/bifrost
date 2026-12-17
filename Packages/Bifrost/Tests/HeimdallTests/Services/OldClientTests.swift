@@ -8,7 +8,7 @@ import Testing
 // The compiled old clients in Fixtures/OldClients against this Bifrost. The first suite only reads
 // their files, so it runs with the other tests in the test sandbox. The second runs each one in
 // the real module host with Heimdall's router answering its calls, and that can't happen in the
-// test sandbox (OldClientHost says why), so it only runs when scripts/module-host-check/
+// test sandbox (RealModuleHost says why), so it only runs when scripts/module-host-check/
 // old-clients.sh names a built host, as check.sh's old-clients step does.
 
 @Suite("Old client fixtures")
@@ -49,7 +49,9 @@ struct OldClientFixtureTests {
         let source = try Data(contentsOf: folder.appending(path: "source/sample-data.json"))
         #expect(source == sample, "built's sample-data.json isn't the one in source")
 
-        let files = try ModuleFolder.check(manifest: manifest, code: code, limits: .standard).get()
+        let files = try ModuleFolder.check(
+            manifest: manifest, code: code, limits: .standard, inventory: .current
+        ).get()
         #expect(files.manifest.codeSha256 == client.codeSha256)
         _ = try SampleData.parse(sample, limits: .standard).get()
     }
@@ -90,20 +92,20 @@ struct Disconnection: Sendable, CustomTestStringConvertible {
 @Suite(
     "Old clients in the real host", .serialized, .testTimeLimit, .tags(.realProcess),
     .enabled(
-        if: OldClientHost.path != nil,
+        if: RealModuleHost.path != nil,
         "Needs a built host outside the test sandbox (scripts/module-host-check/old-clients.sh)"))
 struct OldClientTests {
     // The compiled development client from the v1.7.0 source: storage, jobs, sessions and notify
     // through the router as that client calls them, and its own reading of the answers.
     @Test func theV170DevelopmentClientStillWorks() async throws {
-        let run = try await OldClientRun.run(.devClient, host: OldClientHost.require())
+        let run = try await OldClientRun.run(.devClient, host: RealModuleHost.require())
         Self.checkDevClient(run)
     }
 
     // The unreleased Slack and links client from eb0222a9: Slack reads through the router, the
     // policy's channel check, and both kinds of SourceLink through the block checks.
     @Test func theUnreleasedSlackClientStillWorks() async throws {
-        let run = try await OldClientRun.run(.slackClient, host: OldClientHost.require())
+        let run = try await OldClientRun.run(.slackClient, host: RealModuleHost.require())
         Self.checkSlackClient(run)
     }
 
@@ -111,7 +113,7 @@ struct OldClientTests {
     // none of them would pass against a router that lost a call.
     @Test(arguments: Disconnection.all)
     func aCutRouteTurnsItsChecksRed(_ cut: Disconnection) async throws {
-        let run = try await OldClientRun.run(cut.client, host: OldClientHost.require()) {
+        let run = try await OldClientRun.run(cut.client, host: RealModuleHost.require()) {
             DisconnectedRoute(route: cut.route, router: $0)
         }
         let red = Recorder<String>()
