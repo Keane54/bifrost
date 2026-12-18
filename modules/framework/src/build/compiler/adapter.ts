@@ -16,14 +16,21 @@ import {
   getTrailingCommentRanges,
   isBindingElement,
   isElementAccessExpression,
+  isExportDeclaration,
   isIdentifier,
+  isImportDeclaration,
+  isImportEqualsDeclaration,
+  isInterfaceDeclaration,
   isNoSubstitutionTemplateLiteral,
   isObjectBindingPattern,
   isParenthesizedExpression,
   isPropertyAccessExpression,
   isStringLiteral,
+  isTypeAliasDeclaration,
+  isTypeNode,
   isVariableDeclaration,
   NodeFlags,
+  SyntaxKind,
 } from 'typescript/ast'
 import type { Node, SourceFile } from 'typescript/ast'
 import { createFileSystemLayer, serverFS } from 'typescript/fs'
@@ -40,6 +47,7 @@ import type {
   Checker,
   Diagnostic,
   ParsedCommandLine,
+  NodeHandle,
   Program,
   Snapshot,
   Symbol as CompilerSymbol,
@@ -48,8 +56,8 @@ import type {
 
 import type { SdkBinding } from './catalogue.ts'
 import { ModuleCompilerError } from './requirements.ts'
-import { header, headOf, libFolderAt } from './widening.ts'
-import type { Cause, Reference, Widening } from './widening.ts'
+import { directDependencies, header, headOf, jsName, libFolderAt } from './widening.ts'
+import type { Cause, Extra, Leak, Reference } from './widening.ts'
 
 // The module's files, as full paths, with the folder's real path, as the compiler reports real
 // paths.
@@ -80,6 +88,12 @@ export interface FoundDiagnostic {
   // Set on a call a // @ts-ignore or // @ts-expect-error hid from TypeScript, to the directive
   // that hid it.
   readonly suppressedBy?: Directive
+  // For one of TypeScript's errors that advise a wider lib or Node's types, the API it's about as
+  // JavaScript names it, such as Math.sumPrecise or process.
+  readonly api?: string
+  // Set on a use in the module's own files of an API only extra declarations have, which
+  // TypeScript took, so it has no code or message of TypeScript's.
+  readonly leak?: Leak
 }
 
 export type Directive = 'ts-ignore' | 'ts-expect-error'
@@ -94,11 +108,13 @@ export interface UncheckedFile {
   readonly project?: string
 }
 
-// What a check of a program found: TypeScript's diagnostics, and the module's files it didn't
-// check, which a result without diagnostics would otherwise hide.
+// What a check of a program found: TypeScript's diagnostics, the module's files it didn't check,
+// which a result without diagnostics would otherwise hide, and the declarations for APIs the
+// module runtime may not have that came into the program, by what brought them in.
 export interface Found {
   readonly diagnostics: FoundDiagnostic[]
   readonly unchecked: UncheckedFile[]
+  readonly extras: Extra[]
 }
 
 // TypeScript's "Cannot invoke an object which is possibly 'undefined'", which an unguarded call to
@@ -107,6 +123,13 @@ export interface Found {
 const possiblyUndefinedCall = 2722
 const possiblyUndefinedName = 18048
 const possiblyUndefinedObject = 2532
+
+// TypeScript's errors that tell an author to widen lib or add Node's types, which for a module is
+// the wrong advice: "Property 'x' does not exist on type 'y'. Do you need to change your target
+// library?", the same for a name, with the DOM, and "Do you need to install type definitions for
+// node?" with and without the types field.
+const wideningAdvice = new Set([2550, 2583, 2584, 2580, 2591])
+const propertyAdvice = 2550
 
 const readOnly: FileSystemCallbacks = {
   directoryExists: serverFS.useOS,
@@ -145,6 +168,9 @@ interface Loaded {
   // entry can import the SDK at all.
   readonly sdk: { readonly entry: string; readonly client: string } | undefined
   readonly binding: SdkBinding
+  // The module config's lib list, which the program's runtime declarations are checked against,
+  // or nothing when they aren't checked.
+  readonly libs: readonly string[] | undefined
   // The settings and inputs the program was made from, to tell whether they've changed.
   readonly settings: string
 }
@@ -153,6 +179,29 @@ interface Loaded {
 interface Referenced {
   readonly project: string
   readonly from: string
+}
+
+// Where extra declarations came from, as full paths: what brought them in, and the file and line
+// of the reference that did, the declaration itself, or the tsconfig with no line.
+interface Source {
+  readonly cause: Cause
+  readonly file: string
+  readonly line: number | null
+}
+
+// A program's declarations beyond the module config, for the check that reported them and the
+// search for their uses.
+interface Scan {
+  extras: Extra[]
+  // The name of every global, which tells a constructor's statics from its instances' members.
+  readonly globals: ReadonlySet<string>
+  // Whether a declaration, by its file's canonical path, is one the module config allows: an
+  // allowed lib file, the SDK, or the module's own.
+  readonly allowed: (path: string) => boolean
+  // The API each extra declaration is of, by handleKey, as JavaScript names it.
+  readonly apis: ReadonlyMap<string, string>
+  // What brought in the declaration a handle points at.
+  causeOf: (handle: NodeHandle) => Source[]
 }
 
 // A tsconfig and its parsed settings.
@@ -196,9 +245,10 @@ export class CompilerSession {
     }
   }
 
-  // Reads the project's settings and finds the SDK's client file.
-  load(files: ProjectFiles, sdk: SdkBinding): void {
-    this.#loaded = this.#read(files, sdk)
+  // Reads the project's settings and finds the SDK's client file. With the module config's lib
+  // list, each check also looks for declarations beyond it and their uses.
+  load(files: ProjectFiles, sdk: SdkBinding, libs?: readonly string[]): void {
+    this.#loaded = { ...this.#read(files, sdk), libs }
   }
 
   // Whether the loaded settings let a capability check work, which needs strictNullChecks.
@@ -295,157 +345,6 @@ export class CompilerSession {
     return stampsOf(baseline.program, files.root, onDisk) === baseline.stamps
   }
 
-  // Spike for N26: how the baseline's program is wider than the given lib list, the module
-  // config's, allows. A lib file outside the list's closure comes back with the /// <reference
-  // lib> that brought it in, or with the tsconfig when the settings did, and a global value that
-  // no allowed lib file, the SDK or the module's own files declare comes back grouped by the
-  // package that declares it, with the /// <reference types> or types setting that brought that
-  // package in, when there's one. It looks at what's in the program, not at what the module
-  // uses, so it can't tell a leak the module leans on from one it never touches. A program with
-  // nothing extra costs one look at the lib files' folder, the head of lib.es5.d.ts and one
-  // request for the globals in scope; only a wider one has its files' references read.
-  widening(allowed: readonly string[]): Widening[] {
-    const loaded = this.#require()
-    const { root } = loaded.files
-    const { program } = this.#requireBaseline()
-    const names = program.getSourceFileNames()
-    const canonical = (file: string) => this.#api.getCanonicalFileName(file)
-    // The compiler's own lib files are the lib.*.d.ts files in the folder of the first one its
-    // metadata marks as a default library file, so a dependency's file that happens to be called
-    // lib.something.d.ts isn't one.
-    const named = names.flatMap(name => {
-      const lib = /(?:^|[\\/])lib\.([^\\/]+)\.d\.ts$/.exec(name)?.[1]
-      return lib === undefined ? [] : [{ lib: lib.toLowerCase(), name }]
-    })
-    const first = named.find(({ name }) => program.getSourceFileMetadata(name)?.isDefaultLibrary)
-    if (first === undefined) return []
-    const libFolder = dirname(first.name)
-    const libs = new Map(named.flatMap(({ lib, name }) =>
-      dirname(name) === libFolder ? [[lib, name] as const] : []))
-    const folder = libFolderAt(libFolder)
-    const wanted = new Set(allowed.map(lib => lib.toLowerCase()))
-    const others = [...libs.keys()].filter(lib => !wanted.has(lib))
-    const reached = folder.reachable(wanted, others)
-    const extra = new Set(others.filter(lib => !reached.has(lib)))
-    const pathsOf = (chosen: Iterable<string>) => new Set([...chosen].flatMap(lib => {
-      const file = libs.get(lib)
-      return file === undefined ? [] : [canonical(file)]
-    }))
-    const libPaths = pathsOf(libs.keys())
-    const extraPaths = pathsOf(extra)
-
-    // Every global value in scope at the top of the entry that no allowed lib file, the SDK or
-    // the module's own files declare, grouped by the package declaring it.
-    const packages = new PackageLookup()
-    const packageOf = (file: string) => packages.of(realPath(file))
-    const own = (file: string) => {
-      const inside = relative(root, file)
-      return !inside.startsWith('..') && !inside.split(sep).includes('node_modules')
-    }
-    const groups = new Map<string, { names: Set<string>; file: string }>()
-    const entry = program.getSourceFile(loaded.files.entry)
-    if (entry !== undefined) {
-      const byPath = new Map(names.map(name => [canonical(name), name]))
-      const sdk = loaded.sdk === undefined ? undefined : packageOf(loaded.sdk.entry)
-      const { checker } = program.getProject()
-      for (const symbol of checker.getSymbolsInScope(entry, SymbolFlags.Value)) {
-        // An ambient module such as "fs" isn't a global a module's code can name.
-        if (symbol.name.startsWith('"')) continue
-        const paths = symbol.declarations.map(handle => handle.path as string)
-        // A global only the compiler's libs declare is the lib check's: fine when one of them is
-        // allowed, and an extra lib's finding, such as SharedArrayBuffer, when none is.
-        if (paths.length === 0 || paths.every(path => libPaths.has(path))) continue
-        if (paths.some(path => libPaths.has(path) && !extraPaths.has(path))) continue
-        const files = paths.flatMap(path => {
-          const file = byPath.get(path)
-          return file === undefined || libPaths.has(path) ? [] : [file]
-        })
-        if (files.some(file => own(file) || (sdk !== undefined && packageOf(file) === sdk))) {
-          continue
-        }
-        const [declaring] = files
-        if (declaring === undefined) continue
-        const where = packageOf(declaring) ?? declaring
-        const group = groups.get(where) ?? { names: new Set<string>(), file: declaring }
-        group.names.add(symbol.name)
-        groups.set(where, group)
-      }
-    }
-    if (extra.size === 0 && groups.size === 0) return []
-
-    // Every reference in a file that isn't one of the compiler's own libs, read from the top of
-    // the file on disk, which is where TypeScript reads them too.
-    const references: (Reference & { readonly file: string })[] = []
-    for (const name of names) {
-      if (libPaths.has(canonical(name))) continue
-      const text = headOf(name)
-      if (text === undefined) continue
-      for (const each of header(text).references) references.push({ ...each, file: name })
-    }
-    // The types reference that best explains how a package got in: one in the module's own
-    // files, then one in a package the module's package.json names, then any other, as a
-    // package's own dependencies often point back at it, as undici-types does at Node's types.
-    const direct = directDependencies(root)
-    const rank = (file: string) => {
-      if (own(file)) return 0
-      const at = packageOf(file)
-      const name = at === undefined ? undefined : packages.name(at)
-      return name !== undefined && direct.has(name) ? 1 : 2
-    }
-    const brought = (name: string | undefined) => {
-      if (name === undefined) return undefined
-      const naming = references.filter(each =>
-        each.kind === 'types' && (name === each.name || name === `@types/${each.name}`))
-      return naming.sort((a, b) => rank(a.file) - rank(b.file))[0]
-    }
-    // What brought a package in: a types reference in the module or a package it names, then
-    // the tsconfig's own types, then a reference anywhere else.
-    const types = (loaded.options.types ?? []) as readonly string[]
-    const cause = (name: string | undefined): Cause | undefined => {
-      const by = brought(name)
-      const setting = types.some(each => name === each || name === `@types/${each}`)
-      if (by !== undefined && (rank(by.file) < 2 || !setting)) {
-        return { file: by.file, line: by.line, reference: `types="${by.name}"` }
-      }
-      return setting ? { file: loaded.tsconfig, line: null } : undefined
-    }
-    const via = (file: string): Pick<Widening, 'via'> => {
-      const at = packageOf(file)
-      const by = cause(at === undefined ? undefined : packages.name(at))
-      return by === undefined || by.file === file ? {} : { via: by }
-    }
-
-    const found: Widening[] = []
-    const explained = new Set<string>()
-    for (const each of references) {
-      if (each.kind !== 'lib') continue
-      const adds = [...folder.closure([each.name])].filter(lib => extra.has(lib))
-      if (adds.length === 0) continue
-      for (const lib of adds) explained.add(lib)
-      found.push({
-        kind: 'lib',
-        adds: adds.filter(lib => folder.declares(lib)).sort(),
-        file: each.file,
-        line: each.line,
-        reference: `lib="${each.name}"`,
-        ...via(each.file),
-      })
-    }
-    const unexplained = [...extra].filter(lib => !explained.has(lib) && folder.declares(lib))
-    if (unexplained.length > 0) {
-      found.push({ kind: 'lib', adds: unexplained.sort(), file: loaded.tsconfig, line: null })
-    }
-
-    // Globals nothing brought in by name came with a declare global in a package something
-    // imports, which needs no reference, so the file declaring the first of them stands in.
-    for (const [where, group] of groups) {
-      const adds = [...group.names].sort()
-      const by = cause(packages.name(where)) ?? { file: group.file, line: null }
-      found.push({ kind: 'global', adds, ...by })
-    }
-    return found
-  }
-
   close(): void {
     if (this.#closed) return
     this.#closed = true
@@ -476,7 +375,7 @@ export class CompilerSession {
     return this.#baseline
   }
 
-  #read(files: ProjectFiles, sdk: SdkBinding): Loaded {
+  #read(files: ProjectFiles, sdk: SdkBinding): Omit<Loaded, 'libs'> {
     const { tsconfig, config } = this.#owner(files)
     // noCheck only says not to check the types, which is the one thing this is for, so it's always
     // off here. So is disableSourceOfProjectReferenceRedirect, which the program does honour: it
@@ -675,11 +574,250 @@ export class CompilerSession {
     declarations: string,
   ): Found {
     const loaded = this.#require()
-    const diagnostics = this.#collect(program)
+    const scan = this.#scan(program)
+    const diagnostics = this.#collect(program, scan)
+    const hidden = this.#hidden(snapshot, program, declarations, diagnostics)
+    // A program with no declarations beyond the config has nothing a use could leak through.
+    const leaks = scan === undefined || scan.extras.length === 0 ? [] : this.#leaks(program, scan)
     return {
-      diagnostics: merged(diagnostics, this.#hidden(snapshot, program, declarations, diagnostics)),
+      diagnostics: merged(merged(diagnostics, hidden), leaks),
       unchecked: uncheckedFiles(program, loaded),
+      extras: scan?.extras ?? [],
     }
+  }
+
+  // The declarations in the program beyond what the module config allows, found without looking
+  // at what any one file can see, so a module's own binding of a name can't hide a global of the
+  // same name that another file uses. TypeScript's lib files outside the config's list are extra,
+  // and so is every declaration of a global, or of a member of one, that no allowed lib file, the
+  // SDK or the module's own files make: a global value nothing allowed declares, or a member a
+  // package adds to a global the config has, such as Math.sumPrecise through a declare global.
+  // A type with no value is left alone, as there's nothing to call. Each comes back with what
+  // brought it in: the /// <reference lib> or <reference types> that did, preferring one in the
+  // module or a package its package.json names, the module's own lib or types setting, or the
+  // declaration itself when nothing referenced it. A program with nothing extra costs a look at
+  // the lib files' folder, the head of lib.es5.d.ts and one request for the globals.
+  #scan(program: Program): Scan | undefined {
+    const loaded = this.#require()
+    if (loaded.libs === undefined) return undefined
+    const { root } = loaded.files
+    const names = program.getSourceFileNames()
+    const canonical = (file: string) => this.#api.getCanonicalFileName(file)
+    const byPath = new Map(names.map(name => [canonical(name), name]))
+    // The compiler's own lib files are the lib.*.d.ts files in the folder of the first one its
+    // metadata marks as a default library file, so a dependency's file that happens to be called
+    // lib.something.d.ts isn't one.
+    const named = names.flatMap(name => {
+      const lib = /(?:^|[\\/])lib\.([^\\/]+)\.d\.ts$/.exec(name)?.[1]
+      return lib === undefined ? [] : [{ lib: lib.toLowerCase(), name }]
+    })
+    const first = named.find(({ name }) => program.getSourceFileMetadata(name)?.isDefaultLibrary)
+    if (first === undefined) return undefined
+    const libFolder = dirname(first.name)
+    const libs = new Map(named.flatMap(({ lib, name }) =>
+      dirname(name) === libFolder ? [[canonical(name), lib] as const] : []))
+    const folder = libFolderAt(libFolder)
+    const wanted = new Set(loaded.libs.map(lib => lib.toLowerCase()))
+    const others = [...libs.values()].filter(lib => !wanted.has(lib))
+    const reached = folder.reachable(wanted, others)
+    const extra = new Set(others.filter(lib => !reached.has(lib)))
+
+    const packages = new PackageLookup()
+    const packageOf = (file: string) => packages.of(realPath(file))
+    const own = (file: string) => {
+      const inside = relative(root, file)
+      return !inside.startsWith('..') && !inside.split(sep).includes('node_modules')
+    }
+    const sdk = loaded.sdk === undefined ? undefined : packageOf(loaded.sdk.entry)
+    const allowed = (path: string) => {
+      const lib = libs.get(path)
+      if (lib !== undefined) return !extra.has(lib)
+      const file = byPath.get(path)
+      if (file === undefined) return true
+      return own(file) || (sdk !== undefined && packageOf(file) === sdk)
+    }
+
+    // Every global, from a place in a lib file, which no module binding can shadow, with each
+    // declaration nothing allowed makes, under the API's JavaScript name.
+    const { checker } = program.getProject()
+    const scope = checker.getSymbolsInScope(
+      { document: first.name, position: 0 },
+      SymbolFlags.Value | SymbolFlags.Type,
+    )
+    const globals = new Set(scope.map(symbol => symbol.name))
+    const outside = new Map<string, NodeHandle[]>()
+    const apis = new Map<string, string>()
+    const add = (api: string, handles: readonly NodeHandle[]) => {
+      outside.set(api, [...(outside.get(api) ?? []), ...handles])
+      for (const handle of handles) apis.set(handleKey(handle), api)
+    }
+    for (const symbol of scope) {
+      // An ambient module such as "fs" isn't a global a module's code can name.
+      if (symbol.name.startsWith('"')) continue
+      const extraHandles = symbol.declarations.filter(handle => !allowed(handle.path))
+      if (extraHandles.length === 0) continue
+      if (extraHandles.length === symbol.declarations.length) {
+        if ((symbol.flags & SymbolFlags.Value) !== 0) add(symbol.name, extraHandles)
+        continue
+      }
+      for (const [, member] of symbol.getMembers()) {
+        const handles = member.declarations
+        if (handles.length === 0 || handles.some(handle => allowed(handle.path))) continue
+        add(jsName(symbol.name, member.name, globals), handles)
+      }
+    }
+    const scan: Scan = { extras: [], globals, allowed, apis, causeOf: () => [] }
+    if (outside.size === 0) return scan
+
+    // Only now are the references read, from the top of each file on disk, which is where
+    // TypeScript reads them too.
+    const references: (Reference & { readonly file: string })[] = []
+    for (const name of names) {
+      if (libs.has(canonical(name))) continue
+      const text = headOf(name)
+      if (text === undefined) continue
+      for (const each of header(text).references) references.push({ ...each, file: name })
+    }
+    const direct = directDependencies(root)
+    const rank = (file: string) => {
+      if (own(file)) return 0
+      const at = packageOf(file)
+      const name = at === undefined ? undefined : packages.name(at)
+      return name !== undefined && direct.has(name) ? 1 : 2
+    }
+    const causeIn = (file: string): Cause => {
+      if (own(file)) return { kind: 'file', file }
+      const at = packageOf(file)
+      const name = at === undefined ? undefined : packages.name(at)
+      return name === undefined ? { kind: 'file', file } : { kind: 'package', name }
+    }
+    const tsconfig = loaded.tsconfig
+    const types = (loaded.options.types ?? []) as readonly string[]
+    // What brought a package in: a types reference in the module or a package it names, then the
+    // module's own types setting, then a types reference anywhere else, as a package's own
+    // dependencies often point back at it, as undici-types does at Node's types.
+    const broughtBy = (name: string | undefined): Source | undefined => {
+      if (name === undefined) return undefined
+      const names = (each: string) => name === each || name === `@types/${each}`
+      const [by] = references
+        .filter(each => each.kind === 'types' && names(each.name))
+        .sort((a, b) => rank(a.file) - rank(b.file))
+      const setting = types.some(names)
+      if (by !== undefined && (rank(by.file) < 2 || !setting)) {
+        return { cause: causeIn(by.file), file: by.file, line: by.line }
+      }
+      return setting ? { cause: { kind: 'setting', setting: 'types' }, file: tsconfig, line: null }
+        : undefined
+    }
+    // Where a reference in a file came from: the file itself, unless a types reference brought in
+    // the package it's in, as Node's types bring in their lib references.
+    const rootOf = (file: string, line: number): Source => {
+      const at = packageOf(file)
+      const by = own(file) ? undefined : broughtBy(at === undefined ? undefined : packages.name(at))
+      return by !== undefined && by.file !== file ? by : { cause: causeIn(file), file, line }
+    }
+    const libSources = new Map<string, Source[]>()
+    for (const lib of extra) {
+      const by = references.flatMap(each =>
+        each.kind === 'lib' && folder.closure([each.name]).has(lib) ? [rootOf(each.file, each.line)]
+          : [])
+      const setting: Source = {
+        cause: { kind: 'setting', setting: 'lib' },
+        file: tsconfig,
+        line: null,
+      }
+      libSources.set(lib, by.length > 0 ? by : [setting])
+    }
+    // A package's declare globals all go under the first one found, so it's one finding.
+    const declared = new Map<string, Source>()
+    const causeOf = (handle: NodeHandle): Source[] => {
+      const lib = libs.get(handle.path)
+      if (lib !== undefined) return libSources.get(lib) ?? []
+      const file = byPath.get(handle.path) ?? handle.path
+      const at = packageOf(file)
+      const by = broughtBy(at === undefined ? undefined : packages.name(at))
+      if (by !== undefined) return [by]
+      const known = declared.get(at ?? file)
+      if (known !== undefined) return [known]
+      const source: Source = { cause: causeIn(file), file, line: lineOf(handle) ?? null }
+      declared.set(at ?? file, source)
+      return [source]
+    }
+
+    const extras = new Map<string, { source: Source; names: Set<string> }>()
+    for (const [api, handles] of outside) {
+      for (const source of new Set(handles.flatMap(causeOf))) {
+        const key = JSON.stringify([source.cause, source.file, source.line])
+        const group = extras.get(key) ?? { source, names: new Set<string>() }
+        group.names.add(api)
+        extras.set(key, group)
+      }
+    }
+    scan.extras = [...extras.values()]
+      .map(({ source, names }) => ({ ...source, names: [...names].sort() }))
+      .sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0))
+    scan.causeOf = causeOf
+    return scan
+  }
+
+  // The uses in the module's own files of a global, or a member of one, that only extra
+  // declarations have, each at its name, with the declaration it reached and what brought that in.
+  // Every name in an expression is resolved in one request, and so is the string in a literal
+  // element access such as Math['sumPrecise']. Types, imports and exports aren't uses, as they're
+  // gone once the module's built, and a name the module binds itself, such as its own fetch, is
+  // its own declaration, so it's allowed. A name worked out while the module runs, such as
+  // globalThis[name], can't be seen.
+  #leaks(program: Program, scan: Scan): FoundDiagnostic[] {
+    const { files } = this.#require()
+    const places: { file: SourceFile; node: Node }[] = []
+    for (const name of program.getSourceFileNames()) {
+      const inside = relative(files.root, name)
+      if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
+      if (isDeclaration(name) || !/\.[cm]?[jt]sx?$/.test(name)) continue
+      const file = program.getSourceFile(name)
+      if (file === undefined) continue
+      const visit = (node: Node): void => {
+        if (isTypeNode(node) || isImportDeclaration(node) || isExportDeclaration(node) ||
+          isImportEqualsDeclaration(node) || isInterfaceDeclaration(node) ||
+          isTypeAliasDeclaration(node)) return
+        if (isIdentifier(node)) places.push({ file, node })
+        if (isElementAccessExpression(node)) {
+          const argument = node.argumentExpression
+          if (isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)) {
+            places.push({ file, node: argument })
+          }
+        }
+        node.forEachChild(visit)
+      }
+      file.forEachChild(visit)
+    }
+    if (places.length === 0) return []
+    const { checker } = program.getProject()
+    const symbols = checker.getSymbolAtLocation(places.map(({ node }) => node))
+    const found: FoundDiagnostic[] = []
+    symbols.forEach((symbol, index) => {
+      const place = places[index]
+      if (symbol === undefined || place === undefined) return
+      const handles = symbol.declarations
+      if (handles.length === 0 || handles.some(handle => scan.allowed(handle.path))) return
+      const api = apiFor(symbol, scan)
+      if (api === undefined) return
+      const [handle] = handles
+      const [source] = handle === undefined ? [] : scan.causeOf(handle)
+      if (handle === undefined || source === undefined) return
+      const line = lineOf(handle)
+      const { file, node } = place
+      const declaration = line === undefined ? undefined : { file: byName(program, handle), line }
+      found.push({
+        code: 0,
+        category: 'error',
+        file: file.fileName,
+        ...position(file, node.getStart(file)),
+        message: '',
+        leak: { api, cause: source.cause, declaration },
+      })
+    })
+    return found
   }
 
   // The SDK calls a // @ts-ignore or // @ts-expect-error hides: TypeScript drops the error the
@@ -727,8 +865,10 @@ export class CompilerSession {
   }
 
   // The diagnostics tsc would give for the program, in the same order of precedence: settings and
-  // syntax first, and the types only when those are clean.
-  #collect(program: Program): FoundDiagnostic[] {
+  // syntax first, and the types only when those are clean. With a scan of the program's runtime
+  // declarations, each of TypeScript's errors that advises a wider lib or Node's types says
+  // which API it's about.
+  #collect(program: Program, scan?: Scan): FoundDiagnostic[] {
     let all: Diagnostic[] = [
       ...program.getConfigFileParsingDiagnostics(),
       ...program.getSyntacticDiagnostics(),
@@ -758,6 +898,10 @@ export class CompilerSession {
         line: start === undefined ? undefined : start.line + 1,
         column: start === undefined ? undefined : start.character + 1,
         message: flattenDiagnosticMessage(diagnostic, '\n'),
+      }
+      if (scan !== undefined && wideningAdvice.has(diagnostic.code)) {
+        const api = apiOf(program, checker, diagnostic, scan.globals)
+        return api === undefined ? found : { ...found, api }
       }
       const member = members.get(spanOf(diagnostic))
       if (member === undefined) return found
@@ -804,6 +948,68 @@ function memberOf(
   const key = declaredIn(symbol, clientKey)
   if (key === undefined) return
   return { key, ...position(file, name.getStart(file)) }
+}
+
+// The API one of TypeScript's errors advising a wider lib or Node's types is about, as JavaScript
+// names it: the name it couldn't find, or for a missing property, the property on the global its
+// object is, such as Math.sumPrecise for Math, or Map.prototype.getOrInsert for a Map.
+function apiOf(
+  program: Program,
+  checker: Checker,
+  diagnostic: Diagnostic,
+  globals: ReadonlySet<string>,
+): string | undefined {
+  if (diagnostic.fileName === undefined) return undefined
+  const file = program.getSourceFile(diagnostic.fileName)
+  if (file === undefined) return undefined
+  const name = spanned(file, diagnostic.pos, diagnostic.end)
+  if (name === undefined || !isIdentifier(name)) return undefined
+  if (diagnostic.code !== propertyAdvice) return name.text
+  const access = name.parent
+  if (access === undefined || !isPropertyAccessExpression(access)) return undefined
+  const container = checker.getTypeAtLocation(access.expression).getSymbol()
+  return container === undefined ? undefined : jsName(container.name, name.text, globals)
+}
+
+// A declaration by its file and its place in that file's tree, the same from every symbol that
+// reaches it.
+function handleKey(handle: NodeHandle): string {
+  return `${handle.path}\0${handle.index}`
+}
+
+// The API a symbol only extra declarations make is, as the scan named it: a global or a member it
+// found, by the declarations they share, as a global a declare global adds isn't a global by its
+// parent, or a member of a global only extra declarations make, such as Atomics.waitAsync when a
+// lib brings Atomics in, by its parent's. A member of anything else, such as a dependency's own
+// class, isn't one of the runtime's APIs.
+function apiFor(symbol: CompilerSymbol, scan: Scan): string | undefined {
+  for (const handle of symbol.declarations) {
+    const api = scan.apis.get(handleKey(handle))
+    if (api !== undefined) return api
+  }
+  const parent = symbol.getParent()
+  if (parent === undefined) return undefined
+  for (const handle of parent.declarations) {
+    const container = scan.apis.get(handleKey(handle))
+    if (container !== undefined) return jsName(container, symbol.name, scan.globals)
+  }
+  return undefined
+}
+
+// The line, from 1, of the declaration a handle points at, which means reading its file's tree.
+function lineOf(handle: NodeHandle): number | undefined {
+  const declaration = handle.resolve()
+  if (declaration === undefined) return undefined
+  let node: Node = declaration
+  while (node.parent !== undefined) node = node.parent
+  if (node.kind !== SyntaxKind.SourceFile) return undefined
+  const file = node as SourceFile
+  return file.getLineAndCharacterOfPosition(declaration.getStart(file)).line + 1
+}
+
+// The file a handle's declaration is in, by the name the program gives it.
+function byName(program: Program, handle: NodeHandle): string {
+  return program.getSourceFileByPath(handle.path)?.fileName ?? handle.path
 }
 
 // The node that runs exactly from start to end, which is what a diagnostic about an expression
@@ -1037,22 +1243,6 @@ function onDisk(name: string): string | undefined {
   }
 }
 
-// The packages a module's package.json names as its own dependencies of any kind.
-function directDependencies(root: string): Set<string> {
-  const text = onDisk(join(root, 'package.json'))
-  if (text === undefined) return new Set()
-  try {
-    const json: unknown = JSON.parse(text)
-    if (typeof json !== 'object' || json === null) return new Set()
-    const fields = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
-    return new Set(fields.flatMap(field => {
-      const value = (json as Record<string, unknown>)[field]
-      return typeof value === 'object' && value !== null ? Object.keys(value) : []
-    }))
-  } catch {
-    return new Set()
-  }
-}
 
 // A file as the module's folder sees it, with / between folders.
 function fromRoot(root: string, file: string): string {

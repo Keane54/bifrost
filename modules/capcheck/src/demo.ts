@@ -37,6 +37,18 @@ export function asJSON({ diagnostics }: Diagnostics): object[] {
       const project = each.project === undefined ? {} : { project: each.project }
       return { schemaVersion: 1, code, file, line, column, reason, ...project, tsconfig }
     }
+    if (each.code === 'BF-CAP-005') {
+      const { message, names } = each
+      const by = each.setting === undefined ? { dependency: each.dependency }
+        : { setting: each.setting }
+      return { schemaVersion: 1, code, file, line, column, message, ...by, names }
+    }
+    if (each.code === 'BF-CAP-006') {
+      const { message, api, macOS, declaration } = each
+      const since = macOS === undefined ? {} : { macOS }
+      const from = declaration === undefined ? {} : { declaration }
+      return { schemaVersion: 1, code, file, line, column, message, api, ...since, ...from }
+    }
     return { schemaVersion: 1, code, file, line, column, message: each.message }
   })
 }

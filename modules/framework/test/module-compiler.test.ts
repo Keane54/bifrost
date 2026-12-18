@@ -37,7 +37,14 @@ import {
   isCompatible,
   requiredTypeScript,
 } from '../src/build/compiler/toolchain.ts'
-import { catalogue, edit, project, sdk, tree } from './module-compiler-fixture.ts'
+import {
+  catalogue,
+  edit,
+  project,
+  sdk,
+  selfContainedTsconfig,
+  tree,
+} from './module-compiler-fixture.ts'
 import type { ProjectChanges } from './module-compiler-fixture.ts'
 
 const modules = join(import.meta.dirname, '..', '..')
@@ -247,7 +254,8 @@ test('aPreviewSeesWhatChangedOnDiskSinceTheCheck', async t => {
 // The same when the SDK's import leads nowhere, which checks the project without a client file to
 // replace.
 test('aPreviewWithoutTheSdkSeesWhatChangedOnDiskToo', async t => {
-  const root = project(t, { files: moved })
+  // With no SDK there's no module config to extend, so the project keeps its own copy.
+  const root = project(t, { files: { ...moved, 'tsconfig.json': selfContainedTsconfig() } })
   rmSync(join(root, 'node_modules', sdk.specifier))
   const service = compiler(t)
   const before = codes(await service.check({ root }))
@@ -1257,7 +1265,7 @@ test('theSettingsACapabilityCheckNeedsAreEnforcedOrReported', async t => {
     JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, ...options } })
   const throughExtends = (options: Record<string, unknown>) => ({
     'tsconfig.base.json': JSON.stringify({ compilerOptions: options }),
-    'tsconfig.json': JSON.stringify({ ...own, extends: './tsconfig.base.json' }),
+    'tsconfig.json': JSON.stringify({ ...own, extends: [own.extends, './tsconfig.base.json'] }),
   })
   const reported: ModuleDiagnostic = {
     code: 'BF-CAP-003',

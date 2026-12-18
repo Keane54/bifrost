@@ -1,34 +1,63 @@
-// Spike for N26: what can make a module's program wider than the module config allows, as plain
-// data. A lib reference anywhere in the program, or the module's own lib setting, can bring in lib
-// files outside the config's list, and a dependency's types can bring in globals that nothing the
-// config allows declares. The compiler session finds both in the program it already builds (see
-// CompilerSession.widening). Nothing reports them yet, as what to show an author, and whether it
-// stops a build, is still the user's to decide.
-import { closeSync, openSync, readSync } from 'node:fs'
+// What can make a module's program wider than the module config, as plain data, and the helpers
+// for finding it that don't need the compiler. A /// <reference lib> anywhere in the program, or
+// the module's own lib setting, can bring in lib files outside the config's list, and a
+// dependency's types can bring in globals, or members of the globals the config has, that the
+// module runtime may not have. The compiler session finds both in the program it already builds,
+// and the uses of them in the module's own code.
+import { closeSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 
-// What brought something in: the file whose /// <reference> did, with its line from 1 and the
-// reference, such as lib="es2026" or types="node", or the tsconfig with no line when its own lib
-// or types setting did.
-export interface Cause {
+// What brought extra declarations into the program: a package, a file of the module's own, or one
+// of the module's own settings.
+export type Cause =
+  | { readonly kind: 'package'; readonly name: string }
+  | { readonly kind: 'file'; readonly file: string }
+  | { readonly kind: 'setting'; readonly setting: 'lib' | 'types' }
+
+// Declarations for APIs the module runtime may not have, grouped by what brought them in. The file
+// and line are the /// <reference> that did, the declaration itself when nothing referenced it,
+// such as a declare global in a package something imports, or the tsconfig with no line for a
+// setting. The names are the APIs as JavaScript names them, such as Math.sumPrecise or fetch.
+export interface Extra {
+  readonly cause: Cause
   readonly file: string
   readonly line: number | null
-  readonly reference?: string
+  readonly names: readonly string[]
 }
 
-// One way the program is wider than the config: lib files outside its list, or globals nothing
-// allowed declares, with what brought them in. For globals no reference or setting explains,
-// such as a declare global in a package something imports, the file that declares the first of
-// them stands in for the cause.
-export interface Widening extends Cause {
-  readonly kind: 'lib' | 'global'
-  // The libs it adds that declare something, such as es2026.math, or the globals, such as
-  // process, sorted.
-  readonly adds: readonly string[]
-  // When the file is in a package something else brought in, such as Node's types, what did,
-  // preferring a reference in the module or a package its package.json names, then the
-  // tsconfig, which is where an author can do something about it.
-  readonly via?: Cause
+// A use in the module's own files of an API only extra declarations have, at the use's name, with
+// the declaration it reached and what brought that in.
+export interface Leak {
+  readonly api: string
+  readonly cause: Cause
+  readonly declaration: { readonly file: string; readonly line: number } | undefined
+}
+
+// The name JavaScript gives a member of one of the global interfaces TypeScript declares. A
+// constructor's interface, such as IteratorConstructor, holds its statics; an interface that has
+// one of those, such as Map, holds what its instances have on their prototype; and the rest, such
+// as Math, are objects of their own.
+export function jsName(container: string, member: string, globals: ReadonlySet<string>): string {
+  const base = container.endsWith('Constructor') ? container.slice(0, -'Constructor'.length) : ''
+  if (base !== '' && globals.has(base)) return `${base}.${member}`
+  if (globals.has(`${container}Constructor`)) return `${container}.prototype.${member}`
+  return `${container}.${member}`
+}
+
+// The packages a module's package.json names as its own dependencies of any kind.
+export function directDependencies(root: string): Set<string> {
+  let json: unknown
+  try {
+    json = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  } catch {
+    return new Set()
+  }
+  if (typeof json !== 'object' || json === null) return new Set()
+  const fields = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
+  return new Set(fields.flatMap(field => {
+    const value = (json as Record<string, unknown>)[field]
+    return typeof value === 'object' && value !== null ? Object.keys(value) : []
+  }))
 }
 
 // A triple-slash reference, by kind, name and line from 1.

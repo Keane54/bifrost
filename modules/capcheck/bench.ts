@@ -9,8 +9,8 @@
 //   - the second check a // @ts-expect-error in the module brings with it;
 //   - a long run of checks and previews, with the process's memory and children as it goes, and
 //     memory after close, with the compiler's process gone;
-//   - for the N26 spike, the widening search on top of a check, which node --expose-gc bench.ts
-//     [runs] widening measures on its own.
+//   - what the module runtime's search adds to a check, which node --expose-gc bench.ts [runs]
+//     runtime measures on its own.
 //
 // Each round runs the two projects in turn, swapping which goes first, so neither always pays for
 // the disk cache the other warms. Every run's exit code and output are checked, so a run that
@@ -23,9 +23,8 @@
 // warm check still starts a compiler process of its own, as every check does. Both projects are
 // tiny, so the ratios say little about a real module.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { CompilerSession } from '../framework/src/build/compiler/adapter.ts'
 import { clientDeclarations } from '../framework/src/build/compiler/declarations.ts'
@@ -33,12 +32,11 @@ import { ModuleCompiler } from '../framework/src/build/compiler/index.ts'
 import { minimumsFor } from '../framework/src/build/compiler/requirements.ts'
 import {
   catalogue,
-  extendingTsconfig,
   moduleConfig,
   project,
   sdk,
+  withRealReact,
 } from '../framework/test/module-compiler-fixture.ts'
-import type { ProjectChanges } from '../framework/test/module-compiler-fixture.ts'
 
 const runs = Math.max(2, Number(process.argv[2] ?? 5))
 const cycles = 100
@@ -159,18 +157,6 @@ function own(): string {
   return `rss ${(rss / 2 ** 20).toFixed(0)} MB, heap ${(heapUsed / 2 ** 20).toFixed(1)} MB`
 }
 
-// The fixture with the workspace's own React and its real types in place of the stand-in.
-function withRealReact(root: string): void {
-  const require = createRequire(join(import.meta.dirname, '..', 'framework', 'package.json'))
-  const react = dirname(realpathSync(require.resolve('react/package.json')))
-  const workspace = createRequire(join(import.meta.dirname, '..', 'package.json'))
-  const types = dirname(realpathSync(workspace.resolve('@types/react/package.json')))
-  rmSync(join(root, 'node_modules', 'react'))
-  symlinkSync(react, join(root, 'node_modules', 'react'))
-  mkdirSync(join(root, 'node_modules', '@types'), { recursive: true })
-  symlinkSync(types, join(root, 'node_modules', '@types', 'react'))
-}
-
 // One cold check through the adapter, timed step by step: the compiler's process starting, the
 // project's settings and the SDK's import read, the declarations made, the program made over the
 // layer, the diagnostics read, and the process closed.
@@ -226,68 +212,66 @@ async function warm(root: string, count: number) {
   return { checks, previews }
 }
 
-// Spike for N26: what the widening search costs on top of a check, each in a session of its own,
-// as a build's one check would have it. The projects extend the module config, with the stand-in
-// React and with its real types, and then import each leaky package, which is the only time the
-// search reads the files' references. The search keeps what it read of TypeScript's lib files
-// for the life of the process, so the first run is shown on its own.
-function wideningCost(): void {
-  const allowed = JSON.parse(readFileSync(moduleConfig, 'utf8')).compilerOptions.lib as string[]
-  const extending = (changes: ProjectChanges = {}) => project({ after }, {
+// What checking the module runtime adds to a check: the search for declarations beyond the module
+// config and, when it finds some, for their uses. Each run is a session of its own, as a build's
+// one check is, timed from making the program to reading the diagnostics, with the search and
+// without it, the order swapped every run. The projects are the fixture, the fixture with React's
+// real types, and the fixture importing each leaky package with a file that uses what it leaks.
+// The search keeps what it read of TypeScript's lib files for the life of the process, so the
+// first run is shown on its own.
+function runtimeCost(): void {
+  const libs = JSON.parse(readFileSync(moduleConfig, 'utf8')).compilerOptions.lib as string[]
+  const uses = "export const sum = Math.sumPrecise([1])\nexport const answer = fetch('x')\n"
+  const leaked = (name: 'leaky-lib' | 'leaky-node') => project({ after }, {
     slack: 3,
-    ...changes,
-    files: { 'tsconfig.json': extendingTsconfig, ...changes.files },
-  })
-  const leaked = (name: 'leaky-lib' | 'leaky-node') => extending({
     leaky: [name],
-    files: { 'src/leak.ts': `import type {} from '${name}'\n` },
+    files: { 'src/leak.ts': `export type * from '${name}'\n`, 'src/uses.ts': uses },
   })
-  const realReact = extending()
+  const realReact = project({ after }, { slack: 3 })
   withRealReact(realReact)
   const projects = [
-    { label: 'the module config', root: extending() },
+    { label: 'fixture', root: project({ after }, { slack: 3 }) },
     { label: 'with real React types', root: realReact },
-    { label: 'importing leaky-lib', root: leaked('leaky-lib') },
-    { label: 'importing leaky-node', root: leaked('leaky-node') },
+    { label: 'importing leaky-lib, with uses', root: leaked('leaky-lib') },
+    { label: 'importing leaky-node, with uses', root: leaked('leaky-node') },
   ]
-  console.log('The widening search, each run in a session of its own:')
+  const declarations = clientDeclarations(catalogue, sdk, minimumsFor({ slack: 3 }, catalogue))
+  console.log('A check with the runtime search and without it, each in a session of its own:')
   for (const { label, root } of projects) {
     const tsconfig = join(root, 'tsconfig.json')
     const files = { root, tsconfig, entry: join(root, 'src', 'module.tsx') }
-    const declarations = clientDeclarations(catalogue, sdk, minimumsFor({ slack: 3 }, catalogue))
-    const check: number[] = []
-    const search: number[] = []
-    const again: number[] = []
-    let found = 0
+    const times = { with: [] as number[], without: [] as number[] }
+    let found = ''
     for (let run = 0; run < runs; run++) {
-      const session = CompilerSession.open(root)
-      try {
-        session.load(files, sdk)
-        let started = performance.now()
-        session.baseline(declarations.text)
-        session.diagnostics()
-        check.push(performance.now() - started)
-        started = performance.now()
-        found = session.widening(allowed).length
-        search.push(performance.now() - started)
-        started = performance.now()
-        session.widening(allowed)
-        again.push(performance.now() - started)
-      } finally {
-        session.close()
+      const order = run % 2 === 0 ? [true, false] : [false, true]
+      for (const search of order) {
+        const session = CompilerSession.open(root)
+        try {
+          session.load(files, sdk, search ? libs : undefined)
+          const started = performance.now()
+          session.baseline(declarations.text)
+          const result = session.diagnostics()
+          ;(search ? times.with : times.without).push(performance.now() - started)
+          if (search) {
+            const leaks = result.diagnostics.filter(each => each.leak !== undefined).length
+            found = `${result.extras.length} found, ${leaks} uses`
+          }
+        } finally {
+          session.close()
+        }
       }
     }
     const later = (values: number[]) => ms(values.slice(1))
-    console.log(`  ${label}: ${found} found; first run: check ${check[0]?.toFixed(0)} ms, ` +
-      `search ${search[0]?.toFixed(0)} ms; later runs, median: check ${later(check)}, ` +
-      `search ${later(search)}, the same search again in the session ${later(again)}`)
+    console.log(`  ${label}: ${found}; first run ${times.without[0]?.toFixed(0)} ms without, ` +
+      `${times.with[0]?.toFixed(0)} ms with; later runs, median: ${later(times.without)} ` +
+      `without, ${later(times.with)} with`)
   }
 }
 
 try {
-  // The widening search on its own, which cleans up first, as exit skips the finally below.
-  if (process.argv[3] === 'widening') {
-    wideningCost()
+  // The runtime search on its own, which cleans up first, as exit skips the finally below.
+  if (process.argv[3] === 'runtime') {
+    runtimeCost()
     for (const cleanup of cleanups) cleanup()
     process.exit(0)
   }

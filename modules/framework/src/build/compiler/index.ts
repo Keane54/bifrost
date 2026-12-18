@@ -22,9 +22,18 @@
 // off, or a file a referenced project holds, comes back as BF-CAP-004 naming it, and a call a
 // // @ts-ignore or // @ts-expect-error hides from TypeScript is still BF-CAP-001, as it still
 // fails on an older host.
+//
+// The module runtime is checked the same way, against the framework's tsconfig.module.json, the
+// file a module's own tsconfig extends, and module-runtime.ts, the table of what the runtime
+// lacks. Declarations beyond the config that a dependency or the module's own settings bring in
+// are BF-CAP-005, a warning, as a package's types alone don't prove an API is missing. A use of an
+// API the table names is BF-CAP-006, whether TypeScript refused it, where its own advice to widen
+// lib or add Node's types would mislead, or only took it because of those extra declarations.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { floorLimited, hostExcluded, minimumMacOS } from '../module-runtime.ts'
 
 import type { CompilerSession, Found, FoundDiagnostic, ProjectFiles } from './adapter.ts'
 import type { Catalogue, SdkBinding } from './catalogue.ts'
@@ -32,6 +41,7 @@ import { clientDeclarations } from './declarations.ts'
 import type { ClientDeclarations } from './declarations.ts'
 import { minimumsFor, ModuleCompilerError, requirementsOf } from './requirements.ts'
 import { checkTypeScript } from './toolchain.ts'
+import type { Cause, Extra, Leak } from './widening.ts'
 
 export type { Catalogue, CatalogueCapability, CatalogueOperation, SdkBinding } from './catalogue.ts'
 export { ModuleCompilerError } from './requirements.ts'
@@ -122,10 +132,56 @@ export interface UncheckedDiagnostic {
   readonly tsconfig: string
 }
 
+// Declarations for APIs a module may not have, which a dependency, or the module's own lib or
+// types setting, brought into its program. A warning, as a package's types alone don't prove an
+// API is missing: the module may never use them, or bring its own implementation.
+export interface ExtraDeclarationsDiagnostic {
+  readonly code: 'BF-CAP-005'
+  readonly category: 'warning'
+  // From the module's folder: the file whose /// <reference lib> or <reference types> brought
+  // them in, with its line, the file declaring them when nothing referenced them, or the
+  // tsconfig, with no line, for the module's own setting.
+  readonly file: string
+  readonly line: number | null
+  readonly column: null
+  readonly message: string
+  // The package that brought them in, or the module's own file, from its folder.
+  readonly dependency?: string
+  // The module's own setting that brought them in.
+  readonly setting?: 'lib' | 'types'
+  // The APIs they declare, as JavaScript names them, such as Math.sumPrecise or fetch.
+  readonly names: readonly string[]
+}
+
+// A use of an API the module runtime lacks, from module-runtime.ts's table: one the minimum macOS
+// doesn't have yet, or one a module never has. Either TypeScript refused it, and this replaces its
+// advice to widen lib or add Node's types, or it only took it because of extra declarations, in
+// which case the declaration it reached and what brought that in come with it.
+export interface UnavailableDiagnostic {
+  readonly code: 'BF-CAP-006'
+  readonly category: 'error'
+  readonly file: string
+  readonly line: number
+  readonly column: number
+  readonly message: string
+  readonly api: string
+  // The first macOS that has it, for an API the minimum doesn't have yet.
+  readonly macOS?: string
+  readonly declaration?: {
+    readonly file: string
+    readonly line: number
+    // The package that brought it in, or the module's own file or setting.
+    readonly dependency?: string
+    readonly setting?: 'lib' | 'types'
+  }
+}
+
 export type ModuleDiagnostic =
   | CapabilityDiagnostic
   | ConfigurationDiagnostic
   | UncheckedDiagnostic
+  | ExtraDeclarationsDiagnostic
+  | UnavailableDiagnostic
   | TypeScriptDiagnostic
 
 export interface Diagnostics {
@@ -146,6 +202,30 @@ interface Inputs {
 }
 
 type Adapter = typeof import('./adapter.ts')
+
+// The module config every module's tsconfig extends, which the framework ships beside lib/, so
+// this is the same file from src/build/compiler and from the built lib/build/compiler.
+const moduleConfig = fileURLToPath(new URL('../../../tsconfig.module.json', import.meta.url))
+
+// The module config's lib list, read when a check needs it, so a framework installed without it
+// gets a reason rather than a check against the wrong runtime.
+function moduleLibs(): readonly string[] {
+  let lib: unknown
+  try {
+    lib = JSON.parse(readFileSync(moduleConfig, 'utf8')).compilerOptions?.lib
+  } catch {
+    lib = undefined
+  }
+  if (!Array.isArray(lib) || !lib.every(each => typeof each === 'string')) {
+    throw new ModuleCompilerError(
+      `The framework's module config at ${moduleConfig} has no lib list. Reinstall the framework.`,
+    )
+  }
+  return lib
+}
+
+const laterBuiltIns = new Map(floorLimited.map(({ name, macOS }) => [name, macOS]))
+const neverAvailable = new Set(hostExcluded)
 
 // The adapter, loaded once the TypeScript it imports has been checked, so a missing or wrong
 // compiler gets a reason rather than a failed import. It waits for one turn of the event loop
@@ -236,7 +316,7 @@ export class ModuleCompiler {
       session = open.open(inputs.files.root)
       this.#session = session
       this.#files = inputs.files
-      session.load(inputs.files, this.#sdk)
+      session.load(inputs.files, this.#sdk, moduleLibs())
     }
     const found = run(session, !reuse)
     const tsconfig = fromRoot(inputs.files.root, session.tsconfig)
@@ -249,8 +329,11 @@ export class ModuleCompiler {
       ...(each.project === undefined ? {} : { project: fromRoot(inputs.files.root, each.project) }),
       tsconfig,
     }))
+    const root = inputs.files.root
+    const extras = found.extras.map(extra => extraDeclarations(root, extra))
     const diagnostics = [
       ...unchecked,
+      ...extras,
       ...found.diagnostics.flatMap(each => {
         const mapped = this.#diagnostic(each, inputs, minimums, declarations)
         return mapped === undefined ? [] : [mapped]
@@ -335,6 +418,17 @@ export class ModuleCompiler {
     }
     // Anything else a directive hides stays hidden, as the directive means it to.
     if (found.suppressedBy !== undefined) return undefined
+    if (found.leak !== undefined) {
+      if (file === null || found.line === undefined || found.column === undefined) return undefined
+      const place = { file, line: found.line, column: found.column }
+      return unavailable(place, found.leak.api, inputs.files.root, found.leak)
+    }
+    if (found.api !== undefined && file !== null && found.line !== undefined &&
+      found.column !== undefined) {
+      const place = { file, line: found.line, column: found.column }
+      const replaced = unavailable(place, found.api, inputs.files.root)
+      if (replaced !== undefined) return replaced
+    }
     return {
       code: `TS${found.code}`,
       category: found.category,
@@ -348,4 +442,55 @@ export class ModuleCompiler {
 
 function fromRoot(root: string, file: string): string {
   return relative(root, file).split(sep).join('/')
+}
+
+// What a cause is called in a diagnostic: the package's name, the module's own file from its
+// folder, or the setting.
+function named(root: string, cause: Cause): { dependency: string } | { setting: 'lib' | 'types' } {
+  if (cause.kind === 'setting') return { setting: cause.setting }
+  return { dependency: cause.kind === 'package' ? cause.name : fromRoot(root, cause.file) }
+}
+
+function extraDeclarations(root: string, extra: Extra): ExtraDeclarationsDiagnostic {
+  const by = named(root, extra.cause)
+  const message = 'setting' in by
+    ? `Remove the ${by.setting} override to use the SDK's module settings.`
+    : `${by.dependency} adds types for APIs Bifrost modules may lack.`
+  return {
+    code: 'BF-CAP-005',
+    category: 'warning',
+    file: fromRoot(root, extra.file),
+    line: extra.line,
+    column: null,
+    message,
+    ...by,
+    names: extra.names,
+  }
+}
+
+// BF-CAP-006 for a use of an API the table names, and nothing for any other.
+function unavailable(
+  place: { readonly file: string; readonly line: number; readonly column: number },
+  api: string,
+  root: string,
+  leak?: Leak,
+): UnavailableDiagnostic | undefined {
+  const macOS = laterBuiltIns.get(api)
+  if (macOS === undefined && !neverAvailable.has(api)) return undefined
+  const message = macOS === undefined ? `Bifrost modules can't use ${api}.`
+    : `${api} requires macOS ${macOS}. This module supports ${minimumMacOS}.`
+  const declaration = leak?.declaration === undefined ? undefined : {
+    file: fromRoot(root, leak.declaration.file),
+    line: leak.declaration.line,
+    ...named(root, leak.cause),
+  }
+  return {
+    code: 'BF-CAP-006',
+    category: 'error',
+    ...place,
+    message,
+    api,
+    ...(macOS === undefined ? {} : { macOS }),
+    ...(declaration === undefined ? {} : { declaration }),
+  }
 }

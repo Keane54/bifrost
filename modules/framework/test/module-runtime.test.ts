@@ -1,15 +1,13 @@
 // The module config and what can widen it, through the module compiler and the fixture project
-// (see module-compiler-fixture.ts). A project that extends the framework's tsconfig.module.json,
-// as the scaffold's does, is checked with exactly the built-ins macOS 26.0's JavaScriptCore has,
-// both by the compiler and by tsc, and an edit to the config it extends is seen. An author's own
-// lib or types replaces the config's, as TypeScript has it. Then the two leaks: a dependency whose
-// declarations say /// <reference lib="es2026" /> brings back the APIs the config leaves out, and
-// one whose declarations say /// <reference types="node" /> brings in Node's globals, whatever
-// the module's types setting says. Those two tests assert today's leaky behaviour, so they prove
-// the fixtures are real, and they'll change when something catches the leaks. The last tests
-// are for the spike's widening search (CompilerSession.widening), which finds both leaks, and an
-// author's own lib or types, in the program the compiler already builds, with what brought each
-// one in.
+// (see module-compiler-fixture.ts), whose tsconfig extends the framework's tsconfig.module.json as
+// the scaffold's does. A module is checked with exactly the built-ins macOS 26.0's JavaScriptCore
+// has, by the compiler and by tsc alike, and a use of something the runtime lacks that the table in
+// module-runtime.ts names is BF-CAP-006 in place of TypeScript's advice to widen lib or add Node's
+// types. Declarations beyond the config, which a dependency or the module's own lib or types
+// setting brings in, are BF-CAP-005, a warning, and a use they let through that the table names is
+// BF-CAP-006, wherever in the module it is: a binding in another file can't hide it. A module's own
+// replacement isn't flagged, types and imports aren't uses, a literal element access is, and a
+// name worked out at run time can't be seen.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -17,25 +15,19 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 
-import { CompilerSession } from '../src/build/compiler/adapter.ts'
-import { clientDeclarations } from '../src/build/compiler/declarations.ts'
 import { ModuleCompiler } from '../src/build/compiler/index.ts'
-import type { Diagnostics } from '../src/build/compiler/index.ts'
-import { minimumsFor } from '../src/build/compiler/requirements.ts'
-import type { Cause, Widening } from '../src/build/compiler/widening.ts'
-import {
-  catalogue,
-  extendingTsconfig,
-  moduleConfig,
-  project,
-  sdk,
-} from './module-compiler-fixture.ts'
+import type {
+  Diagnostics,
+  ExtraDeclarationsDiagnostic,
+  UnavailableDiagnostic,
+} from '../src/build/compiler/index.ts'
+import { catalogue, nodeTypes, project, sdk, withRealReact } from './module-compiler-fixture.ts'
 import type { ProjectChanges } from './module-compiler-fixture.ts'
 
 // One line for each thing the module runtime lacks: four that macOS 26.0 doesn't have yet, two
-// that a JSContext never has, and three that aren't ECMAScript at all.
+// that a JSContext never has, one it has but the config hides, and three that aren't ECMAScript.
 const runtime = [
-  "// Each line uses something JavaScriptCore lacks on macOS 26.0, or never has in a module.",
+  '// Each line uses something JavaScriptCore lacks on macOS 26.0, or never has in a module.',
   'export const sumPrecise = Math.sumPrecise([1])',
   'export const getOrInsert = new Map<number, number>().getOrInsert(1, 1)',
   'export const getOrInsertComputed = ' +
@@ -49,39 +41,25 @@ const runtime = [
   '',
 ].join('\n')
 
-const newerLib = (name: string, type: string, column: number, line: number, lib = 'es2026') =>
-  `TS2550 ${line}:${column} Property '${name}' does not exist on type '${type}'. Do you need ` +
-  `to change your target library? Try changing the 'lib' compiler option to '${lib}' or later.`
-const sharedMemory = (name: string, column: number, line: number) =>
-  `TS2583 ${line}:${column} Cannot find name '${name}'. Do you need to change your target ` +
-  "library? Try changing the 'lib' compiler option to 'es2017' or later."
+const later = (api: string, macOS: string, line: number, column: number) =>
+  `BF-CAP-006 ${line}:${column} ${api} requires macOS ${macOS}. This module supports 26.0.`
+const never = (api: string, line: number, column: number) =>
+  `BF-CAP-006 ${line}:${column} Bifrost modules can't use ${api}.`
 
-const nodeTypes = join(import.meta.dirname, '..', '..', 'node_modules', '@types', 'node')
-
-// What the module config makes of each line, which is every one of them refused.
-const unsupported = {
-  sumPrecise: newerLib('sumPrecise', 'Math', 32, 2),
-  getOrInsert: newerLib('getOrInsert', 'Map<number, number>', 54, 3),
-  getOrInsertComputed: newerLib('getOrInsertComputed', 'WeakMap<object, number>', 66, 4),
-  concat: newerLib('concat', 'IteratorConstructor', 32, 5),
-  shared: sharedMemory('SharedArrayBuffer', 27, 6),
-  atomics: sharedMemory('Atomics', 26, 7),
-  process:
-    "TS2591 8:20 Cannot find name 'process'. Do you need to install type definitions for node? " +
-    "Try `npm i --save-dev @types/node` and then add 'node' to the types field in your tsconfig.",
+// What the module config makes of each line: the table's APIs as BF-CAP-006, and TypeScript's own
+// error for the rest, Atomics among them, as the runtime has it and only the config hides it.
+const refused = {
+  sumPrecise: later('Math.sumPrecise', '26.2', 2, 32),
+  getOrInsert: later('Map.prototype.getOrInsert', '26.2', 3, 54),
+  getOrInsertComputed: later('WeakMap.prototype.getOrInsertComputed', '26.2', 4, 66),
+  concat: later('Iterator.concat', '26.4', 5, 32),
+  shared: never('SharedArrayBuffer', 6, 27),
+  atomics: "TS2583 7:26 Cannot find name 'Atomics'. Do you need to change your target library? " +
+    "Try changing the 'lib' compiler option to 'es2017' or later.",
+  process: never('process', 8, 20),
   fetch: "TS2304 9:24 Cannot find name 'fetch'.",
   stack: "TS2304 10:26 Cannot find name 'DisposableStack'.",
 }
-
-// What's still refused once Node's types are in: the ES2026 APIs macOS 26.0 lacks, and
-// Atomics.waitAsync, which Node's es2020 reference doesn't reach.
-const withNode = [
-  unsupported.sumPrecise,
-  unsupported.getOrInsert,
-  unsupported.getOrInsertComputed,
-  unsupported.concat,
-  newerLib('waitAsync', 'Atomics', 34, 7, 'es2024'),
-]
 
 function compiler(t: TestContext): ModuleCompiler {
   const made = new ModuleCompiler({ catalogue, sdk })
@@ -89,271 +67,392 @@ function compiler(t: TestContext): ModuleCompiler {
   return made
 }
 
-// The fixture project extending the module config, with the runtime file, at Slack 3 so the
-// fixture's own unguarded call is fine, and with any other changes given.
-function extending(t: TestContext, changes: ProjectChanges = {}): string {
+// The fixture project with the runtime file, at Slack 3 so the fixture's own unguarded call is
+// fine, and with any other changes given.
+function withRuntime(t: TestContext, changes: ProjectChanges = {}): string {
   return project(t, {
     slack: 3,
     ...changes,
-    files: { 'tsconfig.json': extendingTsconfig, 'src/runtime.ts': runtime, ...changes.files },
+    files: { 'src/runtime.ts': runtime, ...changes.files },
   })
 }
 
-// The runtime file's diagnostics, as code, place and message.
-const inRuntime = ({ diagnostics }: Diagnostics) =>
+// A file's diagnostics, as code, place and message.
+const inFile = (file: string, { diagnostics }: Diagnostics) =>
   diagnostics.flatMap(each =>
-    each.file === 'src/runtime.ts' && 'message' in each
+    each.file === file && 'message' in each
       ? [`${each.code} ${each.line}:${each.column} ${each.message}`]
       : [],
   )
+const inRuntime = (result: Diagnostics) => inFile('src/runtime.ts', result)
 
-test('aModuleThatExtendsTheModuleConfigIsCheckedWithIt', async t => {
-  const root = extending(t, { slack: 2 })
+const warnings = (result: Diagnostics) =>
+  result.diagnostics.filter((each): each is ExtraDeclarationsDiagnostic =>
+    each.code === 'BF-CAP-005')
+const unavailable = (result: Diagnostics) =>
+  result.diagnostics.filter((each): each is UnavailableDiagnostic => each.code === 'BF-CAP-006')
+
+// A file of the module's that imports a package's types, which is how a dependency's
+// declarations get into the program, and a stand-in for a package that declares globals.
+const imports = (name: string) => ({ [`src/${name}.ts`]: `export type * from '${name}'\n` })
+const declaresGlobals = (name: string, globals: string) => ({
+  [`node_modules/${name}/package.json`]: JSON.stringify({
+    name,
+    version: '1.0.0',
+    type: 'module',
+    exports: { '.': { types: './index.d.ts' } },
+  }),
+  [`node_modules/${name}/index.d.ts`]: `export declare const value: number\n${globals}`,
+})
+const globalFetch = 'declare global {\n  function fetch(url: string): Promise<unknown>\n}\n'
+
+test('aModuleIsCheckedWithTheModuleConfigByTheCompilerAndTscAlike', async t => {
+  const root = withRuntime(t, { slack: 2 })
   const service = compiler(t)
   const checked = await service.check({ root })
-  assert.deepEqual(inRuntime(checked), Object.values(unsupported))
-  // The capability check works the same through the extended config.
-  const codes = checked.diagnostics.filter(each => each.file !== 'src/runtime.ts')
-  assert.deepEqual(codes.map(each => `${each.code} ${each.file}:${each.line}`), [
+  assert.deepEqual(inRuntime(checked), Object.values(refused))
+  // The capability check works the same through the extended config, and nothing is extra.
+  const others = checked.diagnostics.filter(each => each.file !== 'src/runtime.ts')
+  assert.deepEqual(others.map(each => `${each.code} ${each.file}:${each.line}`), [
     'BF-CAP-001 src/module.tsx:6',
     'TS2322 src/module.tsx:9',
   ])
   const previewed = await service.simulate({ root }, { requires: { slack: 3 } })
-  assert.deepEqual(previewed.diagnostics.map(each => `${each.code} ${each.file}:${each.line}`), [
-    'TS2322 src/module.tsx:9',
-    ...checked.diagnostics.filter(each => each.file === 'src/runtime.ts')
-      .map(each => `${each.code} ${each.file}:${each.line}`),
-  ])
+  const kept = previewed.diagnostics.filter(each => each.file !== 'src/runtime.ts')
+  assert.deepEqual(kept.map(each => each.code), ['TS2322'])
+  assert.deepEqual(inRuntime(previewed), Object.values(refused))
 
-  // tsc, which follows the same extends through the same link, says exactly the same.
+  // tsc follows the same extends through the same link, and errs in exactly the same places.
   const tsc = join(import.meta.dirname, '..', 'node_modules', '.bin', 'tsc')
   const done = spawnSync(tsc, ['-p', 'tsconfig.json', '--pretty', 'false'], {
     cwd: root,
     encoding: 'utf8',
   })
+  const places = (lines: string[]) => lines.map(line => line.split(' ')[1])
   const fromTsc = done.stdout
     .split('\n')
     .filter(line => line.startsWith('src/runtime.ts'))
     .map(line => line.replace(/^src\/runtime\.ts\((\d+),(\d+)\): error (TS\d+): /, '$3 $1:$2 '))
-  assert.deepEqual(fromTsc, Object.values(unsupported))
+  assert.deepEqual(places(fromTsc), places(Object.values(refused)))
 })
 
 // The config the module extends is read again whenever the module's settings are, so a preview
-// after the framework's config changed, as an update of the framework would change it, answers
-// for the new one rather than the baseline's.
+// after the installed copy changed answers for the new one rather than the baseline's. The
+// compiler holds the module to its own framework's list, though, so es2026.math added to the
+// installed copy alone is extra, and Math.sumPrecise is still refused, now as a use it lets
+// through.
 test('aPreviewSeesAnEditToTheConfigTheModuleExtends', async t => {
-  const root = extending(t)
+  const root = withRuntime(t)
   const service = compiler(t)
-  const before = await service.check({ root })
-  assert.ok(inRuntime(before).includes(unsupported.sumPrecise))
-  const installed = realpathSync(
-    join(root, 'node_modules', sdk.specifier, 'tsconfig.module.json'),
-  )
+  const checked = await service.check({ root })
+  assert.ok(inRuntime(checked).includes(refused.sumPrecise))
+  assert.equal(unavailable(checked)[0]?.declaration, undefined)
+  const installed = realpathSync(join(root, 'node_modules', sdk.specifier, 'tsconfig.module.json'))
   const config = JSON.parse(readFileSync(installed, 'utf8'))
   config.compilerOptions.lib.push('es2026.math')
   writeFileSync(installed, JSON.stringify(config))
   const previewed = await service.simulate({ root }, { requires: { slack: 3 } })
-  const rest = Object.values(unsupported).filter(each => each !== unsupported.sumPrecise)
-  assert.deepEqual(inRuntime(previewed), rest)
   assert.deepEqual(previewed, await compiler(t).check({ root }))
-})
-
-// TypeScript replaces a list with the author's own rather than merging the two, so an author's
-// lib or types widens the module's program however the module config is written, and a target
-// on its own leaves the config's lib as it is.
-test('anAuthorsOwnLibTypesOrTargetReplacesTheConfigs', async t => {
-  const target = extending(t, { compilerOptions: { target: 'ES2022' } })
-  assert.deepEqual(inRuntime(await compiler(t).check({ root: target })), Object.values(unsupported))
-
-  const lib = extending(t, { compilerOptions: { lib: ['es2026'] } })
-  const { process, fetch, stack } = unsupported
-  assert.deepEqual(inRuntime(await compiler(t).check({ root: lib })), [process, fetch, stack])
-
-  // TypeScript's own hint for a missing built-in is to widen lib, which is how an author is
-  // most likely to end up here.
-  assert.match(unsupported.sumPrecise, /Try changing the 'lib' compiler option to 'es2026'/)
-
-  const types = extending(t, { compilerOptions: { types: ['node'] } })
-  mkdirSync(join(types, 'node_modules', '@types'), { recursive: true })
-  symlinkSync(realpathSync(nodeTypes), join(types, 'node_modules', '@types', 'node'))
-  assert.deepEqual(inRuntime(await compiler(t).check({ root: types })), withNode)
-})
-
-// A lib reference in any declaration file in the program is global, so a dependency asking for
-// es2026 brings back every API the module config leaves out, the shared memory ones included.
-test('aDependencysLibReferenceBringsBackTheUnsupportedApis', async t => {
-  const control = extending(t, { leaky: ['leaky-lib'] })
-  const unchanged = await compiler(t).check({ root: control })
-  assert.deepEqual(inRuntime(unchanged), Object.values(unsupported))
-
-  const leaky = extending(t, {
-    leaky: ['leaky-lib'],
-    files: { 'src/leak.ts': "export type { newest } from 'leaky-lib'\n" },
-  })
-  const { process, fetch, stack } = unsupported
-  assert.deepEqual(inRuntime(await compiler(t).check({ root: leaky })), [process, fetch, stack])
-})
-
-// A types reference brings the package in whatever the module's types setting says, and Node's
-// types bring Node's globals, a lib reference of their own to es2020, which declares
-// SharedArrayBuffer and Atomics, and another to esnext.disposable, which declares
-// DisposableStack. Only Atomics.waitAsync, from es2024, stays out.
-test('aDependencysNodeTypesReferenceBringsInNodesGlobals', async t => {
-  const control = extending(t, { leaky: ['leaky-node'] })
-  const unchanged = await compiler(t).check({ root: control })
-  assert.deepEqual(inRuntime(unchanged), Object.values(unsupported))
-
-  const leaky = extending(t, {
-    leaky: ['leaky-node'],
-    files: { 'src/leak.ts': "export type { portable } from 'leaky-node'\n" },
-  })
-  assert.deepEqual(inRuntime(await compiler(t).check({ root: leaky })), withNode)
-})
-
-// The module config's lib list, which the widening search takes as what's allowed.
-const allowed = JSON.parse(readFileSync(moduleConfig, 'utf8')).compilerOptions.lib as string[]
-
-// What the search finds in a project's baseline, with each path shown from the project's
-// temporary folder or Node's types, and Node's globals left to the test, as they change with
-// each release of Node's types.
-function widening(t: TestContext, root: string): Widening[] {
-  const session = CompilerSession.open(root)
-  t.after(() => session.close())
-  const entry = join(root, 'src', 'module.tsx')
-  session.load({ root, tsconfig: join(root, 'tsconfig.json'), entry }, sdk)
-  session.baseline(clientDeclarations(catalogue, sdk, minimumsFor({ slack: 3 }, catalogue)).text)
-  const temp = join(root, '..')
-  const node = realpathSync(nodeTypes)
-  const shown = (file: string) => file.replace(temp, '<temp>').replace(node, '<node>')
-  const cause = ({ file, ...rest }: Cause): Cause => ({ file: shown(file), ...rest })
-  return session.widening(allowed).map(({ via, ...each }) => ({
-    ...cause(each),
-    kind: each.kind,
-    adds: each.adds,
-    ...(via === undefined ? {} : { via: cause(via) }),
-  }) as Widening)
-}
-
-// The six APIs' sub-libs, which es2026 brings with it.
-const es2026Extras = [
-  'es2017.sharedmemory',
-  'es2020.sharedmemory',
-  'es2024.sharedmemory',
-  'es2026.collection',
-  'es2026.iterator',
-  'es2026.math',
-]
-
-test('aProgramWithJustTheModuleConfigIsNoWider', t => {
-  assert.deepEqual(widening(t, extending(t)), [])
-  // A package that's installed but not imported isn't in the program, so it isn't found either.
-  assert.deepEqual(widening(t, extending(t, { leaky: ['leaky-lib', 'leaky-node'] })), [])
-})
-
-test('aDependencysLibReferenceIsFoundWhereItIs', t => {
-  const root = extending(t, {
-    leaky: ['leaky-lib'],
-    files: { 'src/leak.ts': "export type { newest } from 'leaky-lib'\n" },
-  })
-  assert.deepEqual(widening(t, root), [
-    {
-      file: '<temp>/store/leaky-lib/node_modules/leaky-lib/index.d.ts',
-      line: 3,
-      reference: 'lib="es2026"',
-      kind: 'lib',
-      adds: es2026Extras,
-    },
+  assert.ok(inRuntime(previewed).includes(refused.sumPrecise))
+  assert.deepEqual(unavailable(previewed)[0]?.declaration?.setting, 'lib')
+  assert.deepEqual(warnings(previewed).map(each => [each.message, each.names]), [
+    ["Remove the lib override to use the SDK's module settings.", ['Math.sumPrecise']],
   ])
 })
 
-// Node's types are what declare the globals and reference the libs, but the place an author can
-// do something about is the dependency of theirs that asked for them.
-test('aDependencysNodeTypesAreFoundWithTheDependencyThatAskedForThem', t => {
-  const root = extending(t, {
-    leaky: ['leaky-node'],
-    files: { 'src/leak.ts': "export type { portable } from 'leaky-node'\n" },
+// TypeScript replaces a list with the author's own rather than merging the two, so an author's lib
+// or types brings declarations in, which is BF-CAP-005 naming the setting, and a use they let
+// through is still BF-CAP-006. A target on its own leaves the config's lib as it is.
+test('anAuthorsOwnLibOrTypesIsAWarningAndTheUsesItLetsThroughAreErrors', async t => {
+  const target = withRuntime(t, { compilerOptions: { target: 'ES2022' } })
+  const targeted = await compiler(t).check({ root: target })
+  assert.deepEqual(inRuntime(targeted), Object.values(refused))
+  assert.deepEqual(warnings(targeted), [])
+
+  const lib = withRuntime(t, { compilerOptions: { lib: ['es2026'] } })
+  const widened = await compiler(t).check({ root: lib })
+  const [libWarning, ...noMore] = warnings(widened)
+  assert.deepEqual(noMore, [])
+  assert.deepEqual({ ...libWarning, names: [] }, {
+    code: 'BF-CAP-005',
+    category: 'warning',
+    file: 'tsconfig.json',
+    line: null,
+    column: null,
+    message: "Remove the lib override to use the SDK's module settings.",
+    setting: 'lib',
+    names: [],
   })
-  const asked = {
-    file: '<temp>/store/leaky-node/node_modules/leaky-node/index.d.ts',
+  for (const name of ['Math.sumPrecise', 'Iterator.concat', 'SharedArrayBuffer']) {
+    assert.ok(libWarning?.names.includes(name), name)
+  }
+  assert.deepEqual(
+    unavailable(widened).map(each => [each.api, each.line, each.declaration?.setting]),
+    [
+      ['Math.sumPrecise', 2, 'lib'],
+      ['Map.prototype.getOrInsert', 3, 'lib'],
+      ['WeakMap.prototype.getOrInsertComputed', 4, 'lib'],
+      ['Iterator.concat', 5, 'lib'],
+      ['SharedArrayBuffer', 6, 'lib'],
+      ['Atomics.waitAsync', 7, 'lib'],
+      ['process', 8, undefined],
+    ],
+  )
+
+  const types = withRuntime(t, { compilerOptions: { types: ['node'] } })
+  mkdirSync(join(types, 'node_modules', '@types'), { recursive: true })
+  symlinkSync(realpathSync(nodeTypes), join(types, 'node_modules', '@types', 'node'))
+  const typed = await compiler(t).check({ root: types })
+  assert.deepEqual(warnings(typed).map(each => [each.file, each.message]), [
+    ['tsconfig.json', "Remove the types override to use the SDK's module settings."],
+  ])
+  const nodeUses = unavailable(typed).filter(each => each.declaration !== undefined)
+  assert.deepEqual(nodeUses.map(each => [each.api, each.declaration?.setting]), [
+    ['SharedArrayBuffer', 'types'],
+    ['process', 'types'],
+    ['fetch', 'types'],
+    ['DisposableStack', 'types'],
+  ])
+})
+
+// A package that's installed but that nothing imports isn't in the program, and a module with
+// only the config, React's real types and the SDK has nothing extra.
+test('aCleanModuleHasNothingExtraWithTheStandInOrReactsRealTypes', async t => {
+  const installed = project(t, { leaky: ['leaky-lib', 'leaky-node'] })
+  assert.deepEqual(warnings(await compiler(t).check({ root: installed })), [])
+  const real = project(t)
+  withRealReact(real)
+  const checked = await compiler(t).check({ root: real })
+  assert.deepEqual(checked.diagnostics.map(each => each.code), ['BF-CAP-001', 'TS2322'])
+})
+
+// A lib reference is global, so a dependency asking for es2026 brings back every API the config
+// leaves out. That's one warning at the reference, and each use the table names is an error with
+// the declaration it reached.
+test('aDependencysLibReferenceIsAWarningAndTheUsesItLetsThroughAreErrors', async t => {
+  const root = withRuntime(t, { leaky: ['leaky-lib'], files: imports('leaky-lib') })
+  const result = await compiler(t).check({ root })
+  const [warning, ...noMore] = warnings(result)
+  assert.deepEqual(noMore, [])
+  assert.deepEqual({ ...warning, names: [] }, {
+    code: 'BF-CAP-005',
+    category: 'warning',
+    file: '../store/leaky-lib/node_modules/leaky-lib/index.d.ts',
     line: 3,
-    reference: 'types="node"',
+    column: null,
+    message: 'leaky-lib adds types for APIs Bifrost modules may lack.',
+    dependency: 'leaky-lib',
+    names: [],
+  })
+  for (const name of [
+    'Atomics',
+    'Iterator.concat',
+    'Map.prototype.getOrInsert',
+    'Map.prototype.getOrInsertComputed',
+    'Math.sumPrecise',
+    'SharedArrayBuffer',
+    'WeakMap.prototype.getOrInsert',
+    'WeakMap.prototype.getOrInsertComputed',
+  ]) {
+    assert.ok(warning?.names.includes(name), name)
   }
-  const found = widening(t, root)
-  const globals = found.filter(each => each.kind === 'global')
-  assert.equal(globals.length, 1)
-  const [nodeGlobals] = globals
-  assert.deepEqual({ ...nodeGlobals, adds: [] }, { ...asked, kind: 'global', adds: [] })
-  for (const name of ['process', 'fetch', 'Buffer', 'setInterval', 'structuredClone', 'require']) {
-    assert.ok(nodeGlobals?.adds.includes(name), name)
-  }
-  assert.deepEqual(
-    found.filter(each => each.kind === 'lib').map(({ line, ...each }) => {
-      assert.equal(typeof line, 'number')
-      return each
-    }),
-    [
-      {
-        file: '<node>/index.d.ts',
-        reference: 'lib="es2020"',
-        kind: 'lib',
-        adds: ['es2017.sharedmemory', 'es2020.sharedmemory'],
-        via: asked,
-      },
-      {
-        file: '<node>/index.d.ts',
-        reference: 'lib="esnext.disposable"',
-        kind: 'lib',
-        adds: ['esnext.disposable'],
-        via: asked,
-      },
-    ],
-  )
+  assert.deepEqual(inRuntime(result), [
+    refused.sumPrecise,
+    refused.getOrInsert,
+    refused.getOrInsertComputed,
+    refused.concat,
+    refused.shared,
+    never('Atomics.waitAsync', 7, 34),
+    refused.process,
+    refused.fetch,
+    refused.stack,
+  ])
+  const [sumPrecise] = unavailable(result)
+  assert.equal(sumPrecise?.declaration?.dependency, 'leaky-lib')
+  assert.match(sumPrecise?.declaration?.file ?? '', /\/lib\.es2026\.math\.d\.ts$/)
+  assert.equal(typeof sumPrecise?.declaration?.line, 'number')
 })
 
-test('anAuthorsOwnLibOrTypesIsFoundInTheirTsconfig', t => {
-  const lib = extending(t, { compilerOptions: { lib: ['es2026'] } })
-  const tsconfig = { file: '<temp>/module/tsconfig.json', line: null }
-  assert.deepEqual(widening(t, lib), [{ ...tsconfig, kind: 'lib', adds: es2026Extras }])
-
-  const types = extending(t, { compilerOptions: { types: ['node'] } })
-  mkdirSync(join(types, 'node_modules', '@types'), { recursive: true })
-  symlinkSync(realpathSync(nodeTypes), join(types, 'node_modules', '@types', 'node'))
-  const found = widening(t, types)
-  assert.deepEqual(
-    found.map(({ adds, line, ...each }) => ({ ...each, line: typeof line })),
-    [
-      { file: '<node>/index.d.ts', reference: 'lib="es2020"', kind: 'lib', line: 'number',
-        via: tsconfig },
-      { file: '<node>/index.d.ts', reference: 'lib="esnext.disposable"', kind: 'lib',
-        line: 'number', via: tsconfig },
-      { ...tsconfig, kind: 'global', line: 'object' },
-    ],
-  )
+// Node's types are what declare the globals and reference the libs, but the warning names the
+// dependency of the module's that asked for them, once.
+test('aDependencysNodeTypesAreAWarningAndTheUsesTheyLetThroughAreErrors', async t => {
+  const root = withRuntime(t, { leaky: ['leaky-node'], files: imports('leaky-node') })
+  const result = await compiler(t).check({ root })
+  const [warning, ...noMore] = warnings(result)
+  assert.deepEqual(noMore, [])
+  assert.deepEqual({ ...warning, names: [] }, {
+    code: 'BF-CAP-005',
+    category: 'warning',
+    file: '../store/leaky-node/node_modules/leaky-node/index.d.ts',
+    line: 3,
+    column: null,
+    message: 'leaky-node adds types for APIs Bifrost modules may lack.',
+    dependency: 'leaky-node',
+    names: [],
+  })
+  for (const name of ['SharedArrayBuffer', 'DisposableStack', 'process', 'fetch', 'Buffer']) {
+    assert.ok(warning?.names.includes(name), name)
+  }
+  assert.deepEqual(inRuntime(result), [
+    refused.sumPrecise,
+    refused.getOrInsert,
+    refused.getOrInsertComputed,
+    refused.concat,
+    refused.shared,
+    never('Atomics.waitAsync', 7, 34),
+    refused.process,
+    never('fetch', 9, 24),
+    never('DisposableStack', 10, 26),
+  ])
+  const fetch = unavailable(result).find(each => each.api === 'fetch')
+  assert.equal(fetch?.declaration?.dependency, 'leaky-node')
+  assert.match(fetch?.declaration?.file ?? '', /@types\/node\//)
 })
 
-// A declare global needs no reference, so a package that adds a global that way is found where
-// it declares it.
-test('aDeclareGlobalInADependencyIsFoundWhereItIsDeclared', t => {
-  const root = extending(t, {
+// The case the review found: the entry binds its own fetch, which hid the global fetch a
+// dependency declares from a search that asked what the entry can see, though another file calls
+// it. The search starts from a lib file now, where no module binding reaches.
+test('aBindingInTheEntryDoesntHideAGlobalAnotherFileUses', async t => {
+  const root = project(t, {
+    slack: 3,
     files: {
-      'node_modules/globalish/package.json': JSON.stringify({
-        name: 'globalish',
-        version: '1.0.0',
-        type: 'module',
-        exports: { '.': { types: './index.d.ts' } },
-      }),
-      'node_modules/globalish/index.d.ts':
-        'export declare const value: number\n' +
-        'declare global {\n  function fetch(url: string): Promise<unknown>\n}\n',
-      'src/leak.ts': "export type { value } from 'globalish'\n",
+      ...declaresGlobals('globalish', globalFetch),
+      'src/module.tsx':
+        "import type { value } from 'globalish'\n\nconst fetch = () => 42\n\n" +
+        'export const original: number = fetch()\nexport type Value = typeof value\n',
+      'src/runtime.ts': "export const answer = fetch('https://example.invalid')\n",
     },
   })
-  assert.deepEqual(widening(t, root), [
-    {
-      file: '<temp>/module/node_modules/globalish/index.d.ts',
-      line: null,
-      kind: 'global',
-      adds: ['fetch'],
-    },
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(warnings(result).map(each => [each.message, each.file, each.line, each.names]), [
+    [
+      'globalish adds types for APIs Bifrost modules may lack.',
+      'node_modules/globalish/index.d.ts',
+      3,
+      ['fetch'],
+    ],
   ])
+  assert.deepEqual(inRuntime(result), [never('fetch', 1, 23)])
+  assert.deepEqual(inFile('src/module.tsx', result), [])
+})
+
+// A module that brings its own fetch declares it itself, so its uses are its own business, even
+// beside a dependency that declares one too, which then adds nothing the module hasn't got.
+test('aModulesOwnReplacementIsntFlagged', async t => {
+  const root = project(t, {
+    slack: 3,
+    files: {
+      ...declaresGlobals('globalish', globalFetch),
+      ...imports('globalish'),
+      'src/polyfill.ts':
+        `${globalFetch}\nglobalThis.fetch = async (url: string) => url\n\nexport {}\n`,
+      'src/runtime.ts': "export const answer = fetch('https://example.invalid')\n",
+    },
+  })
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(warnings(result), [])
+  assert.deepEqual(inRuntime(result), [])
+})
+
+// A type, an import and an export are gone once the module's built, so naming fetch in one isn't
+// a use, though the dependency's declaration is still a warning.
+test('aTypeOnlyMentionIsntAUse', async t => {
+  const root = project(t, {
+    slack: 3,
+    files: {
+      ...declaresGlobals('globalish', globalFetch),
+      ...imports('globalish'),
+      'src/runtime.ts':
+        'export type Fetch = typeof fetch\n' +
+        'export let saved: typeof fetch | undefined\n' +
+        'export interface Holder {\n  readonly fetch: typeof fetch\n}\n',
+    },
+  })
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(warnings(result).map(each => each.names), [['fetch']])
+  assert.deepEqual(inRuntime(result), [])
+})
+
+// An element access with a literal name is the same use as a property access. One whose name is
+// worked out while the module runs can't be seen, which is the limit of any type check.
+test('aLiteralElementAccessIsAUseAndAComputedNameIsntSeen', async t => {
+  const root = project(t, {
+    slack: 3,
+    leaky: ['leaky-lib'],
+    files: {
+      ...imports('leaky-lib'),
+      'src/runtime.ts': [
+        "export const quoted = Math['sumPrecise']([1])",
+        'export const template = Math[`sumPrecise`]([1])',
+        "const name = ['sum', 'Precise'].join('') as 'sumPrecise'",
+        'export const computed = Math[name]([1])',
+        "export const anyGlobal = (globalThis as Record<string, unknown>)['fe' + 'tch']",
+        '',
+      ].join('\n'),
+    },
+  })
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(inRuntime(result), [
+    later('Math.sumPrecise', '26.2', 1, 28),
+    later('Math.sumPrecise', '26.2', 2, 30),
+  ])
+})
+
+// A dependency can add to a global the config has with a declare global that merges into its
+// interface, rather than bring in a lib. Those members are found under the global's name, with
+// the declaration as the place, as nothing referenced them.
+test('aDependencyAddingToAnExistingGlobalIsFound', async t => {
+  const root = project(t, {
+    slack: 3,
+    files: {
+      ...declaresGlobals('augmenting', [
+        'declare global {',
+        '  interface Math {',
+        '    sumPrecise(values: Iterable<number>): number',
+        '  }',
+        '  interface Map<K, V> {',
+        '    getOrInsert(key: K, value: V): V',
+        '  }',
+        '}',
+        '',
+      ].join('\n')),
+      ...imports('augmenting'),
+      'src/runtime.ts':
+        'export const sum = Math.sumPrecise([1])\n' +
+        "export const value = new Map<string, number>().getOrInsert('a', 1)\n",
+    },
+  })
+  const result = await compiler(t).check({ root })
+  const found = warnings(result).map(each => [each.dependency, each.file, each.line, each.names])
+  assert.deepEqual(found, [[
+    'augmenting',
+    'node_modules/augmenting/index.d.ts',
+    4,
+    ['Map.prototype.getOrInsert', 'Math.sumPrecise'],
+  ]])
+  assert.deepEqual(inRuntime(result), [
+    later('Math.sumPrecise', '26.2', 1, 25),
+    later('Map.prototype.getOrInsert', '26.2', 2, 48),
+  ])
+  assert.deepEqual(unavailable(result)[0]?.declaration, {
+    file: 'node_modules/augmenting/index.d.ts',
+    line: 4,
+    dependency: 'augmenting',
+  })
+})
+
+// A global a dependency declares that the table doesn't name, which the module may well get from
+// that dependency at run time, is the warning alone.
+test('aDependencyGlobalTheTableDoesntNameIsOnlyAWarning', async t => {
+  const root = project(t, {
+    slack: 3,
+    files: {
+      ...declaresGlobals('configured', 'declare global {\n  var appConfig: { name: string }\n}\n'),
+      ...imports('configured'),
+      'src/runtime.ts': 'export const name = appConfig.name\n',
+    },
+  })
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(warnings(result).map(each => each.names), [['appConfig']])
+  assert.deepEqual(inRuntime(result), [])
 })

@@ -199,14 +199,17 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   await run('pnpm', ['typecheck'], folder, env)
 
   // The module compiler, as the packed framework ships it, checks the module with the same
-  // config and finds nothing, an unused directive included, in a check and in a preview. It's
+  // config and finds no error, an unused directive included, in a check and in a preview. It's
   // given an SDK name nothing resolves to, as the real framework has no client file to replace
-  // yet, so this proves the config and the program, not the capability check.
+  // yet, so this proves the config and the program, not the capability check. For the same
+  // reason it can't tell the framework is the SDK, so the framework's own globals, which a real
+  // binding allows, come back as extra, and nothing else does: not React's real types, and not
+  // the scaffold's code.
   const probe = join(root, 'compiler-check.ts')
   writeFileSync(
     probe,
     [
-      "import { dirname, join } from 'node:path'",
+      "import { join } from 'node:path'",
       "import { pathToFileURL } from 'node:url'",
       'const [folder = ""] = process.argv.slice(2)',
       "const at = join(folder, 'node_modules', '@bifrost-modules', 'module-framework', 'lib')",
@@ -226,8 +229,21 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
     ].join('\n'),
   )
   const compiled = JSON.parse(await run(process.execPath, [probe, folder], root, env))
-  const clean = { minimums: {}, diagnostics: [] }
-  assert.deepEqual(compiled, { checked: clean, previewed: clean })
+  for (const result of [compiled.checked, compiled.previewed]) {
+    const [globals, ...more] = result.diagnostics
+    assert.deepEqual(more, [])
+    assert.deepEqual({ ...globals, file: undefined, line: undefined }, {
+      code: 'BF-CAP-005',
+      category: 'warning',
+      file: undefined,
+      line: undefined,
+      column: null,
+      message: `${FRAMEWORK} adds types for APIs Bifrost modules may lack.`,
+      dependency: FRAMEWORK,
+      names: ['clearTimeout', 'console', 'queueMicrotask', 'setTimeout'],
+    })
+    assert.match(globals.file, /\/module-framework\/lib\/globals\.d\.ts$/)
+  }
   rmSync(check)
 
   await run('pnpm', ['test'], folder, env)

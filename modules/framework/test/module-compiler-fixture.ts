@@ -5,9 +5,9 @@
 // scaffold's that requires Slack 2 and calls search unguarded next to an ordinary type error.
 // Each test gets its own copy of the project in a temporary folder, with the other two linked
 // into its node_modules from a store beside it, as pnpm would. The SDK there carries the real
-// framework's tsconfig.module.json, so a project can extend the one module config. The two leaky
-// packages stand in for dependencies whose declarations widen the module's program, and are only
-// linked in when a test asks for them.
+// framework's tsconfig.module.json, which the project's tsconfig extends, as the scaffold's does.
+// The two leaky packages stand in for dependencies whose declarations widen the module's program,
+// and are only linked in when a test asks for them.
 import { createHash } from 'node:crypto'
 import {
   cpSync,
@@ -21,8 +21,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { TestContext } from 'node:test'
 
 import type { Catalogue, SdkBinding } from '../src/build/compiler/index.ts'
@@ -34,26 +35,8 @@ export const moduleConfig = join(import.meta.dirname, '..', 'tsconfig.module.jso
 
 // The workspace's own Node types, which the leaky-node package's reference reaches, as a real
 // dependency that runs under Node would bring them.
-const nodeTypes = join(import.meta.dirname, '..', '..', 'node_modules', '@types', 'node')
+export const nodeTypes = join(import.meta.dirname, '..', '..', 'node_modules', '@types', 'node')
 
-// The fixture project's tsconfig as the scaffold now writes it, extending the module config.
-export const extendingTsconfig = `${JSON.stringify(
-  {
-    extends: '@bifrost-modules/module-framework/tsconfig.module.json',
-    compilerOptions: {
-      strict: true,
-      module: 'preserve',
-      moduleResolution: 'bundler',
-      jsx: 'react-jsx',
-      verbatimModuleSyntax: true,
-      noEmit: true,
-      paths: { '~/*': ['./src/*'] },
-    },
-    include: ['src'],
-  },
-  null,
-  2,
-)}\n`
 
 export const catalogue: Catalogue = Object.freeze({
   capabilities: [{ name: 'slack', title: 'Slack', baseline: 1, latest: 3 }],
@@ -138,6 +121,28 @@ export function project(t: Pick<TestContext, 'after'>, changes: ProjectChanges =
   }
   edit(root, changes)
   return root
+}
+
+// The fixture project's tsconfig with the module config's settings written into it rather than
+// extended, for a project that can't reach the SDK's copy.
+export function selfContainedTsconfig(): string {
+  const own = JSON.parse(readFileSync(join(fixture, 'project', 'tsconfig.json'), 'utf8'))
+  const runtime = JSON.parse(readFileSync(moduleConfig, 'utf8')).compilerOptions
+  const { extends: _, ...rest } = own
+  return JSON.stringify({ ...rest, compilerOptions: { ...runtime, ...own.compilerOptions } })
+}
+
+// Puts the workspace's own React and its real types in place of the stand-in, for a project that
+// should be checked as an author's would be.
+export function withRealReact(root: string): void {
+  const framework = createRequire(join(import.meta.dirname, '..', 'package.json'))
+  const react = dirname(realpathSync(framework.resolve('react/package.json')))
+  const workspace = createRequire(join(import.meta.dirname, '..', '..', 'package.json'))
+  const types = dirname(realpathSync(workspace.resolve('@types/react/package.json')))
+  rmSync(join(root, 'node_modules', 'react'))
+  symlinkSync(react, join(root, 'node_modules', 'react'))
+  mkdirSync(join(root, 'node_modules', '@types'), { recursive: true })
+  symlinkSync(types, join(root, 'node_modules', '@types', 'react'))
 }
 
 // Changes a project in place, as an author would.
