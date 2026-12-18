@@ -174,7 +174,10 @@ export async function wrappers(): Promise<void> {
   if (page) await logged(page)(channel)
   // A generic wrapper keeps what it's given: cursor through the richer call, and not through
   // bifrost's own.
-  const again = <A extends unknown[], R>(made: (...args: A) => R) => (...args: A) => made(...args)
+  const again =
+    <A extends unknown[], R>(made: (...args: A) => R) =>
+    (...args: A) =>
+      made(...args)
   if (page) await again(page)(channel, { cursor })
   // @ts-expect-error bifrost's own may not take cursor.
   await again(history)(channel, { cursor })

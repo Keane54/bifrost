@@ -129,9 +129,9 @@ function expectedLookups(candidate: Candidate, slack: number): Record<string, un
 }
 
 const pageCall = (candidate: Candidate) =>
-  (candidate === 'separate' ? 'slack.historyPage' : 'slack.history')
+  candidate === 'separate' ? 'slack.historyPage' : 'slack.history'
 const bothCall = (candidate: Candidate) =>
-  (candidate === 'separate' ? 'slack.historySince' : 'slack.history')
+  candidate === 'separate' ? 'slack.historySince' : 'slack.history'
 
 for (const candidate of candidates) {
   test(`${candidate}: one bundle per host looks up for free and sends what it asks`, async () => {

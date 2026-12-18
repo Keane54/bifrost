@@ -263,7 +263,8 @@ export class CompilerSession {
     // and keeps the parsed files that haven't changed. The same goes when there's no SDK to
     // replace, which still rebuilds rather than repeat the baseline's answer.
     const derived = baseline.snapshot.update({
-      ...(loaded.sdk === undefined ? {}
+      ...(loaded.sdk === undefined
+        ? {}
         : { fileSystem: createFileSystemLayer([[loaded.sdk.client, declarations]]) }),
       fileNotifications: { invalidateAll: true },
       ensurePrograms: [baseline.program.id],
@@ -394,8 +395,9 @@ export class CompilerSession {
     const found = visit(files.tsconfig, given)
     if (found !== undefined) return found
     if (given.fileNames.length === 0 && (given.projectReferences?.length ?? 0) > 0) {
-      const [tsconfig, entry] = [files.tsconfig, files.entry]
-        .map(file => fromRoot(files.root, file))
+      const [tsconfig, entry] = [files.tsconfig, files.entry].map(file =>
+        fromRoot(files.root, file),
+      )
       throw new ModuleCompilerError(
         `No project in ${tsconfig} includes ${entry}. ` +
           'Add it to the include of the project that builds it.',
@@ -483,8 +485,10 @@ export class CompilerSession {
       const real = realPath(name)
       if (real === client && name !== sdk?.client) {
         const inside = expected === undefined ? undefined : relative(expected, real)
-        const spelled = inside !== undefined && name.endsWith(`${sep}${inside}`)
-          ? name.slice(0, -inside.length - 1) : name
+        const spelled =
+          inside !== undefined && name.endsWith(`${sep}${inside}`)
+            ? name.slice(0, -inside.length - 1)
+            : name
         const [at, settings] = [spelled, tsconfig].map(file => fromRoot(files.root, file))
         throw new ModuleCompilerError(
           `${specifier} is reached at ${at} too, where the check can't replace its client. ` +
@@ -496,8 +500,10 @@ export class CompilerSession {
       const found = packages.of(real)
       // Source a reference puts in place of the declarations is a non-declaration file outside
       // the module's own folder, so the module's own files and declaration files don't count.
-      const builder = found === expected && !isDeclaration(name) && isOutside(files.root, name)
-        ? referenced.get(name) : undefined
+      const builder =
+        found === expected && !isDeclaration(name) && isOutside(files.root, name)
+          ? referenced.get(name)
+          : undefined
       if (expected !== undefined && builder !== undefined) {
         const [from, to] = [builder.from, builder.project].map(file => fromRoot(files.root, file))
         throw new ModuleCompilerError(
@@ -507,19 +513,17 @@ export class CompilerSession {
       }
       if (found === undefined || found === expected || packages.name(found) !== specifier) continue
       const [copy, entry] = [found, files.entry].map(file => fromRoot(files.root, file))
-      throw new ModuleCompilerError(expected === undefined
-        ? `${entry} doesn't resolve ${specifier}, but another file reaches a copy at ${copy}. ` +
-          'Install one copy, and check tsconfig paths.'
-        : `${specifier} at ${copy} isn't the copy ${entry} resolves. ` +
-          'Keep one copy installed, and check tsconfig paths.')
+      throw new ModuleCompilerError(
+        expected === undefined
+          ? `${entry} doesn't resolve ${specifier}, but another file reaches a copy at ${copy}. ` +
+              'Install one copy, and check tsconfig paths.'
+          : `${specifier} at ${copy} isn't the copy ${entry} resolves. ` +
+              'Keep one copy installed, and check tsconfig paths.',
+      )
     }
   }
 
-  #found(
-    snapshot: Snapshot,
-    program: Program<SyntheticProjectId>,
-    declarations: string,
-  ): Found {
+  #found(snapshot: Snapshot, program: Program<SyntheticProjectId>, declarations: string): Found {
     const loaded = this.#require()
     const diagnostics = this.#collect(program)
     return {
@@ -544,8 +548,8 @@ export class CompilerSession {
     const loaded = this.#require()
     const files = directivesIn(program, loaded)
     if (files.size === 0) return []
-    const client: [string, string][] = loaded.sdk === undefined ? []
-      : [[loaded.sdk.client, declarations]]
+    const client: [string, string][] =
+      loaded.sdk === undefined ? [] : [[loaded.sdk.client, declarations]]
     const texts = [...files].map(([name, { text }]): [string, string] => [name, text])
     const plain = snapshot.update({
       fileSystem: createFileSystemLayer([...client, ...texts]),
@@ -655,8 +659,11 @@ function memberOf(
 // The node that runs exactly from start to end, which is what a diagnostic about an expression
 // spans, found from the last token in it upwards.
 function spanned(file: SourceFile, start: number, end: number): Node | undefined {
-  for (let node: Node | undefined = getTokenAtPosition(file, end - 1); node !== undefined;
-    node = node.parent) {
+  for (
+    let node: Node | undefined = getTokenAtPosition(file, end - 1);
+    node !== undefined;
+    node = node.parent
+  ) {
     if (node.end > end) return undefined
     if (node.end === end && node.getStart(file) === start) return node
   }
@@ -717,7 +724,8 @@ function position(file: SourceFile, offset: number): { line: number; column: num
 // whose directives were taken out, as that keeps every position.
 function callOf(found: FoundDiagnostic): string {
   const { member } = found
-  return member === undefined ? ''
+  return member === undefined
+    ? ''
     : `${found.file ?? ''}\0${member.key}\0${member.line}\0${member.column}`
 }
 
@@ -910,9 +918,8 @@ class PackageLookup {
     const folder = dirname(file)
     if (this.#folders.has(folder)) return this.#folders.get(folder)
     const parent = dirname(folder)
-    const found = this.name(folder) !== undefined ? folder
-      : parent === folder ? undefined
-        : this.of(folder)
+    const found =
+      this.name(folder) !== undefined ? folder : parent === folder ? undefined : this.of(folder)
     this.#folders.set(folder, found)
     return found
   }

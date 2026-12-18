@@ -108,11 +108,14 @@ export function model(candidate: Candidate): Model {
 }
 
 const pascal = (name: string) =>
-  name.split(/[^A-Za-z0-9]+/).filter(word => word !== '').map(word =>
-    `${word[0]?.toUpperCase()}${word.slice(1)}`).join('')
+  name
+    .split(/[^A-Za-z0-9]+/)
+    .filter(word => word !== '')
+    .map(word => `${word[0]?.toUpperCase()}${word.slice(1)}`)
+    .join('')
 const camel = (name: string) => `${pascal(name)[0]?.toLowerCase()}${pascal(name).slice(1)}`
 const quoted = (names: readonly string[]) =>
-  (names.length === 0 ? 'never' : names.map(name => `'${name}'`).join(' | '))
+  names.length === 0 ? 'never' : names.map(name => `'${name}'`).join(' | ')
 
 // The names the generated files give things.
 const factory = (capability: string) => `${camel(capability)}Calls`
@@ -267,8 +270,9 @@ export function surfaceText(model: Model): string {
     '// the types bifrost has. Each call keeps its generated type, and one with later options is a',
     '// generic of the later options it can take, which module-client.ts picks for the module.',
     "import type { JobCall } from './calls.ts'",
-    ...withCalls(model).map(name =>
-      `import type { ${factory(name)} } from './generated/${name}.ts'`),
+    ...withCalls(model).map(
+      name => `import type { ${factory(name)} } from './generated/${name}.ts'`,
+    ),
     "import type { ModuleClient } from './module-client.ts'",
   ]
   const withLater = gated(model) ? model.calls.filter(call => call.later.length > 0) : []
@@ -312,8 +316,9 @@ export function surfaceText(model: Model): string {
       '',
       `// ${call.wire} taking the later options in P.`,
       `export type ${name}Call<P extends keyof ${name}Later> = (`,
-      ...positional.map((arg, place) =>
-        `  ${arg.name}${arg.optional ? '?' : ''}: Parameters<${own}>[${place}],`),
+      ...positional.map(
+        (arg, place) => `  ${arg.name}${arg.optional ? '?' : ''}: Parameters<${own}>[${place}],`,
+      ),
       `  ${group}: ${gate},`,
       `) => ReturnType<${own}>`,
       '',
@@ -330,7 +335,7 @@ export function surfaceText(model: Model): string {
       lines.push(
         `export type ${generic} = ${name}Call<P> & {`,
         '  // This call typed to take the options named, when the host takes all of them, or',
-        '  // undefined when it doesn\'t.',
+        "  // undefined when it doesn't.",
         `  withOptions<const A extends readonly (keyof ${name}Later)[]>(`,
         '    ...options: A',
         `  ): ${name}<P | Requested<keyof ${name}Later, A>> | undefined`,
@@ -375,7 +380,7 @@ export function surfaceText(model: Model): string {
     '',
     '// What bifrost.host tells a module about the host it runs on.',
     'export interface Host {',
-    '  // The host\'s revision of the capability, or undefined when it doesn\'t have it.',
+    "  // The host's revision of the capability, or undefined when it doesn't have it.",
     '  revision(capability: CapabilityName): number | undefined',
   )
   if (candidate === 'supports') {
@@ -442,8 +447,9 @@ export function clientText(model: Model): string {
   const { candidate } = model
   const imports = [
     "import type { JobCall, Json } from './calls.ts'",
-    ...withCalls(model).filter(name => name !== 'jobs').map(name =>
-      `import { ${factory(name)} } from './generated/${name}.ts'`),
+    ...withCalls(model)
+      .filter(name => name !== 'jobs')
+      .map(name => `import { ${factory(name)} } from './generated/${name}.ts'`),
     "import { has, revision, supportFor } from './b3-support.ts'",
   ]
   if (candidate === 'supports') {
@@ -469,8 +475,9 @@ export function clientText(model: Model): string {
     return [`  if (has('${call.capability}', '${call.wire}')) {`, `    ${line}`, '  }']
   }
   const body = [
-    ...withCalls(model).filter(name => name !== 'jobs').map(name =>
-      `  const ${camel(name)} = ${factory(name)}(call, supportFor('${name}'))`),
+    ...withCalls(model)
+      .filter(name => name !== 'jobs')
+      .map(name => `  const ${camel(name)} = ${factory(name)}(call, supportFor('${name}'))`),
     '  const client: Record<string, unknown> = {}',
   ]
   for (const entry of layout(model)) {

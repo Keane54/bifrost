@@ -31,8 +31,9 @@ after(() => rmSync(scratch, { recursive: true, force: true }))
 // The filter the script hands swift test, and the suites it lists, by the names swift test
 // prints.
 const filter = /--filter '([^']+)'/.exec(script)?.[1] ?? ''
-const listed = [...(/for suite in ([^;]+); do/.exec(script)?.[1] ?? '').matchAll(/"([^"]+)"/g)]
-  .map(match => match[1] ?? '')
+const listed = [...(/for suite in ([^;]+); do/.exec(script)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map(
+  match => match[1] ?? '',
+)
 
 // A Swift Testing suite as one file declares it: the name swift test prints, which is its display
 // name, the type it's on, the line its @Suite is on, and whether it needs the real host.
@@ -79,8 +80,10 @@ function closing(text: string, open: number): number {
 // The type after an @Suite: any space, attributes such as @MainActor and modifiers, then the
 // keyword and the type's name.
 const modifiers = 'final|public|package|internal|fileprivate|private|nonisolated'
-const typeAfter = new RegExp(`^(?:\\s+|@\\w+(?:\\([^()]*\\))?|(?:${modifiers})\\b)*` +
-  '(?:struct|class|enum|actor|extension)\\s+(\\w+)')
+const typeAfter = new RegExp(
+  `^(?:\\s+|@\\w+(?:\\([^()]*\\))?|(?:${modifiers})\\b)*` +
+    '(?:struct|class|enum|actor|extension)\\s+(\\w+)',
+)
 
 // Every @Suite in one Swift file. A suite runs from its @Suite to the next one or the end of the
 // file, so anything that marks it as real-host counts wherever it is in there: on the suite, on a
@@ -90,7 +93,8 @@ const typeAfter = new RegExp(`^(?:\\s+|@\\w+(?:\\([^()]*\\))?|(?:${modifiers})\\
 // rather than letting a real-host suite slip out of the script's list.
 function suitesIn(file: string, text: string): SwiftSuite[] {
   const lineOf = (at: number) => text.slice(0, at).split('\n').length
-  const starts = [...text.matchAll(/@Suite\b/g)].map(match => match.index ?? 0)
+  const starts = [...text.matchAll(/@Suite\b/g)]
+    .map(match => match.index ?? 0)
     .filter(at => !text.slice(text.lastIndexOf('\n', at) + 1, at).includes('//'))
   const firstUse = realHostUse.exec(text)?.index
   if (firstUse !== undefined && (starts[0] === undefined || firstUse < starts[0])) {
@@ -149,28 +153,35 @@ test('theScriptRunsEveryRealHostSuite', () => {
 // rather than passing it by.
 test('aRealHostSuiteIsFoundHoweverItsWritten', () => {
   const gate = '.enabled(if: RealModuleHost.path != nil, "Needs a host (old-clients.sh)")'
-  const found = (text: string) => suitesIn('Example.swift', text)
-    .map(({ name, type, realHost }) => ({ name, type, realHost }))
+  const found = (text: string) =>
+    suitesIn('Example.swift', text).map(({ name, type, realHost }) => ({ name, type, realHost }))
   // A class with another attribute and modifiers between, gated on the suite.
-  assert.deepEqual(found(`@Suite("One", ${gate})\n@MainActor\nfinal class One {}`),
-    [{ name: 'One', type: 'One', realHost: true }])
+  assert.deepEqual(found(`@Suite("One", ${gate})\n@MainActor\nfinal class One {}`), [
+    { name: 'One', type: 'One', realHost: true },
+  ])
   // A struct gated on one of its tests, with the attribute on the same line.
-  assert.deepEqual(found(`@MainActor @Suite("Two") struct Two {\n  @Test(${gate}) func a() {}\n}`),
-    [{ name: 'Two', type: 'Two', realHost: true }])
+  assert.deepEqual(
+    found(`@MainActor @Suite("Two") struct Two {\n  @Test(${gate}) func a() {}\n}`),
+    [{ name: 'Two', type: 'Two', realHost: true }],
+  )
   // One with no gate that asks for the host in a test, beside a sandboxed one before it.
-  const both = '@Suite("Sandboxed")\nstruct A {}\n@Suite("Host") enum B {\n' +
+  const both =
+    '@Suite("Sandboxed")\nstruct A {}\n@Suite("Host") enum B {\n' +
     '  @Test func b() throws { _ = try RealModuleHost.require() }\n}'
   assert.deepEqual(found(both), [
     { name: 'Sandboxed', type: 'A', realHost: false },
     { name: 'Host', type: 'B', realHost: true },
   ])
   // A suite with no display name, and an @Suite in a comment, which isn't one.
-  assert.deepEqual(found('// @Suite("Not one")\n@Suite struct Three {}'),
-    [{ name: undefined, type: 'Three', realHost: false }])
-  assert.throws(() => found('@Suite("Odd") let odd = 1'),
-    { message: 'Example.swift:1: can\'t read the type this @Suite is on' })
-  assert.throws(() => found(`let host = RealModuleHost.path\n@Suite("Four") struct Four {}`),
-    { message: 'Example.swift:1 uses the real host outside any suite' })
+  assert.deepEqual(found('// @Suite("Not one")\n@Suite struct Three {}'), [
+    { name: undefined, type: 'Three', realHost: false },
+  ])
+  assert.throws(() => found('@Suite("Odd") let odd = 1'), {
+    message: "Example.swift:1: can't read the type this @Suite is on",
+  })
+  assert.throws(() => found(`let host = RealModuleHost.path\n@Suite("Four") struct Four {}`), {
+    message: 'Example.swift:1 uses the real host outside any suite',
+  })
 })
 
 // A folder laid out as the script expects the repo, with the script, the release scripts' lib.sh
@@ -189,8 +200,12 @@ function runScript(output: string, exit = 0) {
     copyFileSync(join(repo, path), join(root, path))
   }
   write('.build/module-host/bifrost-module-host', '#!/bin/sh\nexit 0\n', 0o755)
-  write('bin/swift', '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$SWIFT_ARGS"\n' +
-    'cat "$SWIFT_OUTPUT"\nexit "$SWIFT_EXIT"\n', 0o755)
+  write(
+    'bin/swift',
+    '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$SWIFT_ARGS"\n' +
+      'cat "$SWIFT_OUTPUT"\nexit "$SWIFT_EXIT"\n',
+    0o755,
+  )
   write('output.txt', `${output}\n`)
   const result = spawnSync('/bin/sh', [join(root, scriptPath)], {
     cwd: root,
@@ -212,8 +227,10 @@ const passed = (name: string) => `Suite "${name}" passed after 0.5 seconds.`
 test('theStepPassesOnlyWhenEverySuitePassed', () => {
   const all = runScript(listed.map(passed).join('\n'))
   assert.equal(all.status, 0, all.stderr)
-  assert.equal(all.stdout.trim().split('\n').at(-1),
-    'The old clients, the module runtime and the same bundle passed in the real host.')
+  assert.equal(
+    all.stdout.trim().split('\n').at(-1),
+    'The old clients, the module runtime and the same bundle passed in the real host.',
+  )
   assert.equal(all.args[all.args.indexOf('--filter') + 1], filter)
   // A suite with known issues, as the old clients' cut routes give, still passed.
   const known = listed.map(name => `${passed(name).slice(0, -1)} with 21 known issues.`)
@@ -234,7 +251,10 @@ test('theStepPassesOnlyWhenEverySuitePassed', () => {
     }
     const started = `Suite "${name}" started.`
     const failedSuite = `Suite "${name}" failed after 0.4 seconds with 2 issues.`
-    const ended = [[[...others, started, failedSuite], 1], [[...others, started], 134]] as const
+    const ended = [
+      [[...others, started, failedSuite], 1],
+      [[...others, started], 134],
+    ] as const
     for (const [lines, code] of ended) {
       const run = runScript(lines.join('\n'), code)
       assert.equal(run.status, 1, name)
@@ -244,8 +264,10 @@ test('theStepPassesOnlyWhenEverySuitePassed', () => {
   // A build that never got to the tests leaves every suite unrun, and each one says so.
   const unbuilt = runScript('error: compile command failed', 1)
   assert.equal(unbuilt.status, 1)
-  assert.equal(unbuilt.stderr,
-    `${listed.map(name => `error: Suite ${name} didn't run.\n`).join('')}${exited(1)}`)
+  assert.equal(
+    unbuilt.stderr,
+    `${listed.map(name => `error: Suite ${name} didn't run.\n`).join('')}${exited(1)}`,
+  )
   // A test outside the listed suites, such as the old clients' fixture checks, fails it too.
   const outside = runScript(listed.map(passed).join('\n'), 1)
   assert.equal(outside.status, 1)

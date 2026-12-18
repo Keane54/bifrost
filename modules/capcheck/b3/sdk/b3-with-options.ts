@@ -37,6 +37,8 @@ export function withOptions<F extends object>(fn: F, capability: string, wire: s
   // a function of its own that makes the same call.
   const own = (...args: unknown[]) => (fn as (...args: unknown[]) => unknown)(...args)
   const ask = (...names: unknown[]) =>
-    names.every(name => typeof name === 'string' && hasArg(capability, wire, name)) ? own : undefined
+    names.every(name => typeof name === 'string' && hasArg(capability, wire, name))
+      ? own
+      : undefined
   return Object.freeze(Object.assign(own, { withOptions: ask })) as unknown as F
 }

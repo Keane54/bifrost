@@ -71,9 +71,7 @@ function codes(diagnostics: readonly Diagnostic[]): number[] {
 }
 
 // The program the snapshot made, as its created programs are a tuple of the ones asked for.
-function only(
-  programs: readonly Program<SyntheticProjectId>[],
-): Program<SyntheticProjectId> {
+function only(programs: readonly Program<SyntheticProjectId>[]): Program<SyntheticProjectId> {
   assert.equal(programs.length, 1)
   return programs[0] as Program<SyntheticProjectId>
 }

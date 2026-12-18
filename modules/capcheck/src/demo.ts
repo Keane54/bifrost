@@ -84,9 +84,11 @@ function text(each: ModuleDiagnostic): string {
     `${each.operation} needs ${newer}. This module guarantees ${older}.`,
     `  Keep ${older} support by guarding ${call} and choosing a fallback.`,
     `  Require ${newer} to call it directly. Older hosts will reject this update.`,
-    ...(each.suppressedBy === undefined ? [] : [
-      `  // @${each.suppressedBy} above hides TypeScript's error for this call, not this check.`,
-    ]),
+    ...(each.suppressedBy === undefined
+      ? []
+      : [
+          `  // @${each.suppressedBy} above hides TypeScript's error for this call, not this check.`,
+        ]),
   ].join('\n')
 }
 

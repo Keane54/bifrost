@@ -40,8 +40,9 @@ test('theSameBundleFixtureIsUpToDate', async () => {
   const made = await sameBundle(testBaseline)
   for (const name of builtFiles) {
     const path = join(fixture, name)
-    const stale = `${relative(repo, path)} is stale, so rebuild the fixture with ${rebuild} ` +
-      'from the repo\'s root and commit what it writes'
+    const stale =
+      `${relative(repo, path)} is stale, so rebuild the fixture with ${rebuild} ` +
+      "from the repo's root and commit what it writes"
     assert.ok(existsSync(path), stale)
     // Compared as a whole rather than diffed, as module.js is one long line.
     assert.ok(readFileSync(path, 'utf8') === made[name], stale)
@@ -75,8 +76,10 @@ test('theFixturesClientDiffersOnlyInItsBaseline', () => {
 // changed.
 test('theFixtureIsTheFrameworksOwnBuildApartFromItsBaseline', async () => {
   const own = await bundle({ root: source })
-  assert.ok((await sameBundle())['module.js'] === own,
-    'same-bundle.ts no longer bundles the module as the framework\'s bundle() does')
+  assert.ok(
+    (await sameBundle())['module.js'] === own,
+    "same-bundle.ts no longer bundles the module as the framework's bundle() does",
+  )
   assert.ok((await sameBundle(testBaseline))['module.js'] !== own)
 })
 
@@ -99,20 +102,33 @@ test('theFixtureFallsBackOnlyWhereSlackIsMissing', async () => {
   const manifest = JSON.parse(read('bifrost-module.json')) as { permissions: unknown[] }
   const answer = sampleAnswers(JSON.parse(read('sample-data.json')))
   const withoutSlack = inventoryAt({
-    storage: 1, notify: 1, 'bifrost-data': 1, jobs: 2, discuss: 1, links: 1,
+    storage: 1,
+    notify: 1,
+    'bifrost-data': 1,
+    jobs: 2,
+    discuss: 1,
+    links: 1,
   })
   const cases = [
     { inventory: withoutSlack, asks: manifest, calls: ['storage.get'], step: 'fallback' },
     { inventory: undefined, asks: manifest, calls: ['slack.history', 'storage.set'], step: 'read' },
-    { inventory: undefined, asks: { ...manifest, permissions: [] }, calls: ['slack.history'],
-      step: 'read' },
+    {
+      inventory: undefined,
+      asks: { ...manifest, permissions: [] },
+      calls: ['slack.history'],
+      step: 'read',
+    },
   ]
   for (const { inventory, asks, calls, step } of cases) {
-    const run = runModule(code, inventory === undefined
-      ? { manifest: asks, answer }
-      : { manifest: asks, answer, inventory })
+    const run = runModule(
+      code,
+      inventory === undefined ? { manifest: asks, answer } : { manifest: asks, answer, inventory },
+    )
     await run.settle()
-    assert.deepEqual(run.calls.map(made => made.name), calls)
+    assert.deepEqual(
+      run.calls.map(made => made.name),
+      calls,
+    )
     const steps = run.logs.map(line => JSON.parse(line.replace(/^same-bundle /, '')).step)
     assert.deepEqual(steps, ['client', step, 'done'])
   }
@@ -122,16 +138,30 @@ test('theFixtureFallsBackOnlyWhereSlackIsMissing', async () => {
   const sample = JSON.parse(read('sample-data.json'))
   const kept = sample.storage['read-messages'] as unknown[]
   const scopes: [unknown[], string[]][] = [
-    [kept, ['Slack unavailable. Searched 2 saved messages.', 'One of them mentions release.',
-      'Release notes are in the doc.']],
-    [kept.slice(0, 1), ['Slack unavailable. Searched 1 saved message.',
-      'One of them mentions release.', 'Release notes are in the doc.']],
+    [
+      kept,
+      [
+        'Slack unavailable. Searched 2 saved messages.',
+        'One of them mentions release.',
+        'Release notes are in the doc.',
+      ],
+    ],
+    [
+      kept.slice(0, 1),
+      [
+        'Slack unavailable. Searched 1 saved message.',
+        'One of them mentions release.',
+        'Release notes are in the doc.',
+      ],
+    ],
     [[], ['Slack unavailable. No saved messages to search.']],
   ]
   for (const [saved, texts] of scopes) {
     const storage = { ...sample.storage, 'read-messages': saved }
     const run = runModule(code, {
-      manifest, inventory: withoutSlack, answer: sampleAnswers({ ...sample, storage }),
+      manifest,
+      inventory: withoutSlack,
+      answer: sampleAnswers({ ...sample, storage }),
     })
     await run.settle()
     assert.deepEqual(textsIn(run.tree()), texts, `${saved.length} saved`)
@@ -140,8 +170,11 @@ test('theFixtureFallsBackOnlyWhereSlackIsMissing', async () => {
 
 const modules = join(repo, 'modules')
 const framework = join(modules, 'framework')
-const tsc = join(dirname(createRequire(import.meta.url).resolve('typescript/package.json')), 'bin',
-  'tsc')
+const tsc = join(
+  dirname(createRequire(import.meta.url).resolve('typescript/package.json')),
+  'bin',
+  'tsc',
+)
 
 // Type-checks the framework's client as its own tsconfig.json does, and the fixture's module, with
 // the client's generated files as the generator makes them against the baseline given, in a copy
@@ -165,8 +198,10 @@ function typeCheck(baseline?: Baseline): { status: number | null; output: string
     const own = JSON.parse(readFileSync(join(framework, 'tsconfig.json'), 'utf8'))
     const config = { ...own, include: ['src', `${relative(framework, source)}/src`] }
     writeFileSync(join(copy, 'tsconfig.json'), JSON.stringify(config))
-    const result = spawnSync(process.execPath, [tsc, '-p', 'tsconfig.json'],
-      { cwd: copy, encoding: 'utf8' })
+    const result = spawnSync(process.execPath, [tsc, '-p', 'tsconfig.json'], {
+      cwd: copy,
+      encoding: 'utf8',
+    })
     return { status: result.status, output: `${result.stdout}${result.stderr}`.trim() }
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -177,8 +212,10 @@ function typeCheck(baseline?: Baseline): { status: number | null; output: string
 // table's baseline, which are the committed ones, and against the test baseline's, where every
 // Slack call is optional, so neither side can come to rely on a call the other baseline lacks.
 test('theClientAndTheFixtureTypeCheckAgainstEitherBaseline', () => {
-  for (const [label, baseline] of [['the release table', undefined], ['the test', testBaseline]] as
-    const) {
+  for (const [label, baseline] of [
+    ['the release table', undefined],
+    ['the test', testBaseline],
+  ] as const) {
     const checked = typeCheck(baseline)
     assert.deepEqual(checked, { status: 0, output: '' }, `against ${label}'s baseline`)
   }
@@ -213,29 +250,54 @@ test('theSlackHooksReportAMissingSlackWithoutACall', async () => {
   const code = await bundleAgainst(testBaseline, { code: slackHooks })
   const sample = JSON.parse(readFileSync(join(source, 'sample-data.json'), 'utf8'))
   const answer = sampleAnswers({
-    ...sample, calls: { ...sample.calls, 'slack.user': { U0123ABCD: 'user-a' } },
+    ...sample,
+    calls: { ...sample.calls, 'slack.user': { U0123ABCD: 'user-a' } },
   })
   const reading = [{ id: 'slack-read', reason: 'Reads the channel.' }]
   const manifest = (permissions: typeof reading) => ({
-    framework: 1, id: 'slack-hooks', name: 'Slack hooks', version: '1.0.0',
-    panels: [{ id: 'main', title: 'Main' }], permissions,
+    framework: 1,
+    id: 'slack-hooks',
+    name: 'Slack hooks',
+    version: '1.0.0',
+    panels: [{ id: 'main', title: 'Main' }],
+    permissions,
   })
   const withoutSlack = inventoryAt({
-    storage: 1, notify: 1, 'bifrost-data': 1, jobs: 2, discuss: 1, links: 1,
+    storage: 1,
+    notify: 1,
+    'bifrost-data': 1,
+    jobs: 2,
+    discuss: 1,
+    links: 1,
   })
   const slackCalls = ['slack.channels', 'slack.history', 'slack.user']
   const cases = [
-    { asks: reading, inventory: withoutSlack, calls: [],
-      seen: { history: 'not-available-yet', channels: 'not-available-yet', user: null } },
-    { asks: [], inventory: undefined, calls: slackCalls,
-      seen: { history: 'not-allowed', channels: 'not-allowed', user: null } },
-    { asks: reading, inventory: undefined, calls: slackCalls,
-      seen: { history: 2, channels: ['C0123ABCD'], user: 'user-a' } },
+    {
+      asks: reading,
+      inventory: withoutSlack,
+      calls: [],
+      seen: { history: 'not-available-yet', channels: 'not-available-yet', user: null },
+    },
+    {
+      asks: [],
+      inventory: undefined,
+      calls: slackCalls,
+      seen: { history: 'not-allowed', channels: 'not-allowed', user: null },
+    },
+    {
+      asks: reading,
+      inventory: undefined,
+      calls: slackCalls,
+      seen: { history: 2, channels: ['C0123ABCD'], user: 'user-a' },
+    },
   ]
   for (const { asks, inventory, calls, seen } of cases) {
-    const run = runModule(code, inventory === undefined
-      ? { manifest: manifest(asks), answer }
-      : { manifest: manifest(asks), answer, inventory })
+    const run = runModule(
+      code,
+      inventory === undefined
+        ? { manifest: manifest(asks), answer }
+        : { manifest: manifest(asks), answer, inventory },
+    )
     await run.settle()
     assert.deepEqual(run.logs, [])
     assert.deepEqual(run.calls.map(made => made.name).sort(), calls)

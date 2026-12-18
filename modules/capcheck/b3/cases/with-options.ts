@@ -163,7 +163,10 @@ export async function wrappers() {
   if (page) await logged(page)(channel)
   // A generic wrapper keeps what it's given: cursor through the richer function, and not through
   // the baseline's.
-  const again = <A extends unknown[], R>(call: (...args: A) => R) => (...args: A) => call(...args)
+  const again =
+    <A extends unknown[], R>(call: (...args: A) => R) =>
+    (...args: A) =>
+      call(...args)
   if (page) await again(page)(channel, { cursor })
   await again(history)(channel, { cursor }) // expect: BF-CAP-001 cursor
 }

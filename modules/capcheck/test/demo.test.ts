@@ -143,8 +143,16 @@ test('aFileTypeScriptDoesntCheckIsNamedNotPassedOver', t => {
 // The remedies name the tsconfig the check uses, here one a solution-style tsconfig references,
 // and the referenced project that holds a file.
 test('anUncheckedFileNamesTheProjectsInvolved', t => {
-  const fixture = join(import.meta.dirname, '..', '..', 'framework', 'test', 'module-compiler',
-    'project', 'tsconfig.json')
+  const fixture = join(
+    import.meta.dirname,
+    '..',
+    '..',
+    'framework',
+    'test',
+    'module-compiler',
+    'project',
+    'tsconfig.json',
+  )
   const own = JSON.parse(readFileSync(fixture, 'utf8'))
   const built = { composite: true, noEmit: false, emitDeclarationOnly: true }
   const settings = (options: Record<string, unknown>, more: Record<string, unknown>) => {
@@ -154,8 +162,10 @@ test('anUncheckedFileNamesTheProjectsInvolved', t => {
   const root = project(t, {
     files: {
       'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './tsconfig.app.json' }] }),
-      'tsconfig.app.json': settings({ allowJs: true, outDir: 'out/app' },
-        { references: [{ path: './tsconfig.lib.json' }] }),
+      'tsconfig.app.json': settings(
+        { allowJs: true, outDir: 'out/app' },
+        { references: [{ path: './tsconfig.lib.json' }] },
+      ),
       'tsconfig.lib.json': settings({ outDir: 'out/lib' }, { include: ['src/lib'] }),
       'src/lib/helper.ts': 'export const helper = 1\n',
       'src/quiet.js': 'export const quiet = 1\n',
@@ -163,11 +173,19 @@ test('anUncheckedFileNamesTheProjectsInvolved', t => {
   })
   const unchecked = { schemaVersion: 1, code: 'BF-CAP-004', line: null, column: null }
   const json = JSON.parse(run('--json', root).stdout)
-  assert.deepEqual(json.filter((each: { code: string }) => each.code === 'BF-CAP-004'), [
-    { ...unchecked, file: 'src/quiet.js', reason: 'checkJs', tsconfig: 'tsconfig.app.json' },
-    { ...unchecked, file: 'src/lib/helper.ts', reason: 'references', project: 'tsconfig.lib.json',
-      tsconfig: 'tsconfig.app.json' },
-  ])
+  assert.deepEqual(
+    json.filter((each: { code: string }) => each.code === 'BF-CAP-004'),
+    [
+      { ...unchecked, file: 'src/quiet.js', reason: 'checkJs', tsconfig: 'tsconfig.app.json' },
+      {
+        ...unchecked,
+        file: 'src/lib/helper.ts',
+        reason: 'references',
+        project: 'tsconfig.lib.json',
+        tsconfig: 'tsconfig.app.json',
+      },
+    ],
+  )
   assert.deepEqual(run(root).stdout.split('\n\n').slice(0, 2), [
     [
       'src/quiet.js  BF-CAP-004',

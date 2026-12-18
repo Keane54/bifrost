@@ -101,7 +101,8 @@ export function optionErrors(input: ClassifyInput): OptionError[] {
       const { checker } = program.getProject()
       const sdkFolder = `${api.getCanonicalFileName(dirname(sdk))}/`
       const fromSdk = (symbol: CompilerSymbol | undefined) =>
-        symbol !== undefined && symbol.declarations.length > 0 &&
+        symbol !== undefined &&
+        symbol.declarations.length > 0 &&
         symbol.declarations.every(handle => handle.path.startsWith(sdkFolder))
       const found: OptionError[] = []
       for (const diagnostic of program.getSemanticDiagnostics()) {
@@ -137,10 +138,13 @@ function classify(
   let argument: Node = node
   const holder = node.parent
   if (
-    isIdentifier(node) && holder !== undefined &&
+    isIdentifier(node) &&
+    holder !== undefined &&
     (isPropertyAssignment(holder) || isShorthandPropertyAssignment(holder)) &&
-    holder.name.pos === node.pos && holder.name.end === node.end &&
-    holder.parent !== undefined && isObjectLiteralExpression(holder.parent)
+    holder.name.pos === node.pos &&
+    holder.name.end === node.end &&
+    holder.parent !== undefined &&
+    isObjectLiteralExpression(holder.parent)
   ) {
     property = node.text
     argument = holder.parent
@@ -150,8 +154,9 @@ function classify(
   }
   const callNode = argument.parent
   if (callNode === undefined || !isCallExpression(callNode)) return
-  const index = [...callNode.arguments].findIndex(each =>
-    each.pos === argument.pos && each.end === argument.end)
+  const index = [...callNode.arguments].findIndex(
+    each => each.pos === argument.pos && each.end === argument.end,
+  )
   if (index === -1) return
   const signature = checker.getResolvedSignature(callNode)
   if (checker.isUnknownSignature(signature)) return
@@ -164,9 +169,10 @@ function classify(
   if (call === undefined) return
   // The later options this parameter takes nothing for.
   const closed = call.later.filter(each => isClosed(checker, parameter.getProperty(each.name)))
-  const option = property === undefined
-    ? closed.find(each => hasValue(checker, checker.getTypeAtLocation(argument), each.name))
-    : closed.find(each => each.name === property)
+  const option =
+    property === undefined
+      ? closed.find(each => hasValue(checker, checker.getTypeAtLocation(argument), each.name))
+      : closed.find(each => each.name === property)
   if (option === undefined) return
   return {
     file: diagnostic.fileName ?? '',
@@ -198,8 +204,11 @@ const isNever = (type: Type) => (type.flags & TypeFlags.Never) !== 0
 // The node that runs exactly from start to end, which is what a diagnostic about an expression
 // spans, found from the last token in it upwards, as the module compiler's adapter does.
 function spanned(file: SourceFile, start: number, end: number): Node | undefined {
-  for (let node: Node | undefined = getTokenAtPosition(file, end - 1); node !== undefined;
-    node = node.parent) {
+  for (
+    let node: Node | undefined = getTokenAtPosition(file, end - 1);
+    node !== undefined;
+    node = node.parent
+  ) {
     if (node.end > end) return undefined
     if (node.end === end && node.getStart(file) === start) return node
   }

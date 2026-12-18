@@ -89,7 +89,7 @@ function patchedCalls(text: string): string {
     "import { clientFor } from './b3-client.ts'\n",
     "import type { Bifrost } from './b3-surface.ts'\n",
     kept,
-    '// B3 prototype: bifrost comes from the candidate\'s generated b3-client.ts.\n',
+    "// B3 prototype: bifrost comes from the candidate's generated b3-client.ts.\n",
     "const job = typedJob(jobsCalls(call, supportFor('jobs')).job)\n",
     'export type JobCall = typeof job\n',
     'export const bifrost: Bifrost = clientFor(call, job)\n',

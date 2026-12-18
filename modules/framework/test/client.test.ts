@@ -1197,9 +1197,10 @@ function inventoryWith(
   return { schema, capabilities: copy.capabilities }
 }
 
-const withoutList = () => inventoryWith(capabilities => {
-  delete capabilities.notes.calls['notes.list']
-})
+const withoutList = () =>
+  inventoryWith(capabilities => {
+    delete capabilities.notes.calls['notes.list']
+  })
 
 // What __bifrostEnvironment holds, with the inventory given when there is one.
 const environment = (inventory?: unknown) =>
@@ -1294,7 +1295,7 @@ test('withNoInventoryOrAnUnknownOneOnlyTheBaselineIsThere', () => {
     ['no capabilities', environment({ schema: fullInventory.schema })],
     ['null', environment(null)],
     ['text', environment('inventory')],
-    ['an environment that isn\'t one', 'en-GB'],
+    ["an environment that isn't one", 'en-GB'],
   ]
   for (const [what, given] of cases) {
     const { notes, host: fixtureHost, support } = fixtureClient(given)
@@ -1322,14 +1323,22 @@ test('aMalformedEntryIsIgnoredAndItsValidSiblingsStay', async () => {
   assert.deepEqual(calls, [['notes.list', {}]])
 
   const malformed: [string, unknown][] = [
-    ['null', null], ['false', false], ['true', true], ['0', 0], ['text', 'limit'],
-    ['an object', { limit: true }], ['a number in the list', ['limit', 3]],
-    ['null in the list', ['limit', null]], ['a nested list', [['limit']]],
+    ['null', null],
+    ['false', false],
+    ['true', true],
+    ['0', 0],
+    ['text', 'limit'],
+    ['an object', { limit: true }],
+    ['a number in the list', ['limit', 3]],
+    ['null in the list', ['limit', null]],
+    ['a nested list', [['limit']]],
   ]
   for (const [what, entry] of malformed) {
     const inventory = inventoryWith(capabilities => {
       capabilities.notes.calls = {
-        ...capabilities.notes.calls, 'notes.list': entry as string[], 'notes.tidy': ['state'],
+        ...capabilities.notes.calls,
+        'notes.list': entry as string[],
+        'notes.tidy': ['state'],
       }
     })
     const { notes, host: fixtureHost, support } = fixtureClient(environment(inventory))
@@ -1348,10 +1357,20 @@ test('aMalformedEntryIsIgnoredAndItsValidSiblingsStay', async () => {
 // Both entries the review found, which the SDK took as notes.list being there.
 test('theEntriesTheReviewFoundDontMakeNotesListThere', () => {
   const entries: [string, unknown][] = [
-    ['a null entry', { schema: fullInventory.schema, capabilities:
-      { notes: { revision: 2, calls: { 'notes.list': null } } } }],
-    ['a negative revision and a false entry', { schema: fullInventory.schema, capabilities:
-      { notes: { revision: -2, calls: { 'notes.list': false } } } }],
+    [
+      'a null entry',
+      {
+        schema: fullInventory.schema,
+        capabilities: { notes: { revision: 2, calls: { 'notes.list': null } } },
+      },
+    ],
+    [
+      'a negative revision and a false entry',
+      {
+        schema: fullInventory.schema,
+        capabilities: { notes: { revision: -2, calls: { 'notes.list': false } } },
+      },
+    ],
   ]
   for (const [what, inventory] of entries) {
     const { notes, host: fixtureHost, support } = fixtureClient(environment(inventory))
@@ -1378,9 +1397,13 @@ test('aRevisionThatIsNotAWholeNumberFromOneIsIgnored', () => {
     assert.equal(fixtureHost.revision('slack'), 1, String(revision))
     assert.deepEqual(Object.keys(notes).sort(), ['list', 'tidy', 'write'], String(revision))
   }
-  const { host: fixtureHost } = fixtureClient(environment(inventoryWith(capabilities => {
-    capabilities.notes.revision = 7
-  })))
+  const { host: fixtureHost } = fixtureClient(
+    environment(
+      inventoryWith(capabilities => {
+        capabilities.notes.revision = 7
+      }),
+    ),
+  )
   assert.equal(fixtureHost.revision('notes'), 7)
 })
 
@@ -1439,15 +1462,24 @@ test('theRealClientReadsTheInventoryWhenItStarts', async () => {
   const cases: [RunOptions['inventory'], { slack: number | null; storage: number | null }][] = [
     ['none', { slack: 1, storage: 1 }],
     [hostInventory, { slack: 1, storage: 1 }],
-    [{ schema: 1, capabilities: storageOnly }, { slack: null, storage: 3 }],
-    [{ schema: 2, capabilities: storageOnly }, { slack: 1, storage: 1 }],
+    [
+      { schema: 1, capabilities: storageOnly },
+      { slack: null, storage: 3 },
+    ],
+    [
+      { schema: 2, capabilities: storageOnly },
+      { slack: 1, storage: 1 },
+    ],
   ]
   const slackCalls = ['channels', 'history', 'thread', 'user']
   for (const [inventory, revisions] of cases) {
     const run = runModule(code, { manifest: { panels: [{ id: 'main' }] }, inventory })
     await run.settle()
-    assert.deepEqual(run.logs.map(line => JSON.parse(line) as unknown),
-      [{ ...revisions, calls: slackCalls }], JSON.stringify(inventory))
+    assert.deepEqual(
+      run.logs.map(line => JSON.parse(line) as unknown),
+      [{ ...revisions, calls: slackCalls }],
+      JSON.stringify(inventory),
+    )
   }
 })
 
@@ -1496,8 +1528,10 @@ test('aHookMakesNoCallForAnAbsentCallAndReportsNotAvailableYet', async () => {
 test('theClientImportsNothingAModuleShouldntCarry', () => {
   const src = join(import.meta.dirname, '..', 'src')
   const client = join(src, 'client')
-  const files = readdirSync(client, { recursive: true }).map(String)
-    .filter(path => /\.(ts|tsx|mts|js)$/.test(path)).map(path => join(client, path))
+  const files = readdirSync(client, { recursive: true })
+    .map(String)
+    .filter(path => /\.(ts|tsx|mts|js)$/.test(path))
+    .map(path => join(client, path))
   assert.ok(files.length >= 17, `only ${files.length} files`)
   const imports = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)['"]([^'"]+)['"]/g
   const tools = ['build', 'testing', 'release', 'cli.ts']
@@ -1534,8 +1568,13 @@ test('aBundleHoldsNoCompilerOrCatalogueCode', async () => {
   for (const kept of ['storage.get', 'slack.history', 'llm.job']) {
     assert.ok(code.includes(kept), kept)
   }
-  const tooling = ['catalogueVersion', 'bifrost.slack.history', 'lockVersion', 'typescript',
-    'useCaseSensitiveFileNames']
+  const tooling = [
+    'catalogueVersion',
+    'bifrost.slack.history',
+    'lockVersion',
+    'typescript',
+    'useCaseSensitiveFileNames',
+  ]
   for (const marker of tooling) assert.ok(!code.includes(marker), marker)
 })
 
@@ -1544,8 +1583,8 @@ test('aBundleHoldsNoCompilerOrCatalogueCode', async () => {
 // lacks. Every real one is in the baseline, so this tries it on the fixture's notes.list.
 test('aHandWrittenMemberIsThereExactlyWhenItsCallIs', async () => {
   const calls = stand(() => [])
-  const wrap = (made: (options?: { readonly limit?: number }) => Promise<unknown>) =>
-    () => made({ limit: 5 })
+  const wrap = (made: (options?: { readonly limit?: number }) => Promise<unknown>) => () =>
+    made({ limit: 5 })
   const without = member(fixtureClient(environment(withoutList())).notes, 'list', wrap)
   assert.equal('list' in without, false)
   assert.deepEqual(Object.keys(without), [])
@@ -1565,8 +1604,8 @@ test('aHandWrittenMemberIsThereExactlyWhenItsCallIs', async () => {
 // withOptions, on the protocol fixture's next step, whose slack.history takes cursor from slack 2
 // and since from slack 3 while the baseline has slack at 1 (fixtures/generated/slack.ts), as no
 // real call has a later option yet.
-const laterInventory = JSON.parse(golden('later-client-catalogue.json.golden')).inventory as
-  typeof fullInventory
+const laterInventory = JSON.parse(golden('later-client-catalogue.json.golden'))
+  .inventory as typeof fullInventory
 
 // The step's inventory with slack at the revision given and slack.history taking the args given.
 function slackAt(revision: number, args: string[]) {
@@ -1580,8 +1619,11 @@ function slackAt(revision: number, args: string[]) {
 // that sends no inventory, which the SDK takes for the baseline.
 const hosts: [string, unknown, { cursor: boolean; since: boolean }][] = [
   ['neither', environment(slackAt(1, ['channel', 'limit'])), { cursor: false, since: false }],
-  ['only cursor', environment(slackAt(2, ['channel', 'cursor', 'limit'])),
-    { cursor: true, since: false }],
+  [
+    'only cursor',
+    environment(slackAt(2, ['channel', 'cursor', 'limit'])),
+    { cursor: true, since: false },
+  ],
   ['both', environment(laterInventory), { cursor: true, since: true }],
   ['no inventory', environment(), { cursor: false, since: false }],
 ]
@@ -1601,8 +1643,11 @@ test('withOptionsMakesNoCallAndAnswersFromTheInventory', () => {
     assert.equal(history.withOptions('since'), expect(takes.since), what)
     assert.equal(history.withOptions('cursor', 'since'), expect(takes.cursor && takes.since), what)
     assert.equal(history.withOptions('since', 'cursor'), expect(takes.cursor && takes.since), what)
-    assert.equal(history.withOptions('cursor')?.withOptions('since'),
-      expect(takes.cursor && takes.since), what)
+    assert.equal(
+      history.withOptions('cursor')?.withOptions('since'),
+      expect(takes.cursor && takes.since),
+      what,
+    )
     // A name it doesn't know is never there, whatever a caller that gets past the types sends.
     assert.equal(history.withOptions('cursr' as 'cursor'), undefined, what)
     assert.equal(history.withOptions(5 as unknown as 'cursor'), undefined, what)
@@ -1623,8 +1668,9 @@ test('aCallWithOptionsSendsExactlyItsArgsOnce', async () => {
   assert.ok(both)
   const page = await both(channel, { limit: 5, cursor: '1765101600.000100', since: 1765101600000 })
   assert.equal(textOf(page), 'Hello')
-  assert.deepEqual(calls, [['slack.history',
-    { channel, limit: 5, cursor: '1765101600.000100', since: 1765101600000 }]])
+  assert.deepEqual(calls, [
+    ['slack.history', { channel, limit: 5, cursor: '1765101600.000100', since: 1765101600000 }],
+  ])
   calls.length = 0
   await both(channel, { cursor: '1765101600.000100' })
   assert.deepEqual(calls, [['slack.history', { channel, cursor: '1765101600.000100' }]])
@@ -1660,8 +1706,10 @@ test('aMissingOptionTakesTheFallback', async () => {
 test('aCallWithOptionsComesBackWithItsOwnRefusal', async () => {
   const refusals = [
     ['not-allowed', "This module doesn't have the permission this call needs."],
-    ['slack-not-connected',
-      "Slack isn't connected, so ask the user to connect it in Settings > Modules."],
+    [
+      'slack-not-connected',
+      "Slack isn't connected, so ask the user to connect it in Settings > Modules.",
+    ],
     ['channel-not-chosen', "The user hasn't chosen this channel for this module."],
   ]
   for (const [code, message] of refusals) {
@@ -1696,7 +1744,8 @@ function useHistory(read: SlackHistory, inChannel: string) {
       ? undefined
       : () => {
           void paging(inChannel, { cursor: oldest }).then(page =>
-            setMessages(now => [...now, ...page.messages]))
+            setMessages(now => [...now, ...page.messages]),
+          )
         }
   return { messages, older }
 }
@@ -1715,11 +1764,18 @@ test('aHookTakesTheCallItsGivenAndOffersOlderOnlyWithCursor', async () => {
     assert.equal(shown().older === undefined, !takes.cursor, what)
     shown().older?.()
     if (takes.cursor) await waitFor(() => shown().messages.length === 2, `${what}: older`)
-    assert.deepEqual(shown().messages.map(message => message.text),
-      takes.cursor ? ['Newest', 'Older'] : ['Newest'], what)
-    assert.deepEqual(calls, [
-      ['slack.history', { channel }],
-      ...(takes.cursor ? [['slack.history', { channel, cursor: '1765101600.000100' }]] : []),
-    ], what)
+    assert.deepEqual(
+      shown().messages.map(message => message.text),
+      takes.cursor ? ['Newest', 'Older'] : ['Newest'],
+      what,
+    )
+    assert.deepEqual(
+      calls,
+      [
+        ['slack.history', { channel }],
+        ...(takes.cursor ? [['slack.history', { channel, cursor: '1765101600.000100' }]] : []),
+      ],
+      what,
+    )
   }
 })

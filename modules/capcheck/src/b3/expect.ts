@@ -7,7 +7,11 @@ export function expectations(text: string): Map<number, string[]> {
   const found = new Map<number, string[]>()
   text.split('\n').forEach((line, place) => {
     const match = /\/\/ expect: (.+)$/.exec(line)
-    if (match !== null) found.set(place + 1, (match[1] ?? '').split(', ').map(each => each.trim()))
+    if (match !== null)
+      found.set(
+        place + 1,
+        (match[1] ?? '').split(', ').map(each => each.trim()),
+      )
   })
   return found
 }

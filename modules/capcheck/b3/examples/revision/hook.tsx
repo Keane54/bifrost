@@ -22,10 +22,9 @@ export function useMessages(channel: string) {
   const more =
     last !== undefined && slack
       ? () => {
-          slack.history(channel, { cursor: last.ts }).then(
-            older => setMessages(now => [...now, ...older.messages]),
-            setError,
-          )
+          slack
+            .history(channel, { cursor: last.ts })
+            .then(older => setMessages(now => [...now, ...older.messages]), setError)
         }
       : undefined
   return { messages, error, more }

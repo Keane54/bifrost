@@ -25,7 +25,7 @@ before(() => {
 after(() => removeWorkspace(root))
 
 const unavailableError =
-  'error TS2322: Type \'string\' is not assignable to type ' +
+  "error TS2322: Type 'string' is not assignable to type " +
   '\'Unavailable<"slack.history", "cursor", 2>\'.'
 
 const caseText = (candidate: Candidate) =>
@@ -40,7 +40,10 @@ for (const candidate of candidates) {
     const { minimums, diagnostics } = await new OptionCompiler(candidate).check({ root: folder })
     assert.equal(minimums.slack, 1)
     assert.deepEqual(foundIn(diagnostics, 'src/cases.ts'), expectations(text))
-    assert.deepEqual(diagnostics.filter(each => each.file !== 'src/cases.ts'), [])
+    assert.deepEqual(
+      diagnostics.filter(each => each.file !== 'src/cases.ts'),
+      [],
+    )
   })
 
   test(`${candidate}: the six author examples compile clean at the baseline`, async () => {
@@ -85,7 +88,10 @@ test('with-options: each case gives the same with exactOptionalPropertyTypes on'
   writeFileSync(join(folder, 'tsconfig.json'), JSON.stringify(tsconfig))
   const { diagnostics } = await new OptionCompiler('with-options').check({ root: folder })
   assert.deepEqual(foundIn(diagnostics, 'src/cases.ts'), expectations(text))
-  assert.deepEqual(diagnostics.filter(each => each.file !== 'src/cases.ts'), [])
+  assert.deepEqual(
+    diagnostics.filter(each => each.file !== 'src/cases.ts'),
+    [],
+  )
   // The setting took: plain tsc now reads the gate as never.
   const done = spawnSync(tsc, ['-p', 'tsconfig.json', '--pretty', 'false'], {
     cwd: folder,

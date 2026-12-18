@@ -66,8 +66,11 @@ const unrelated: ModuleDiagnostic = {
 }
 
 // The files a session loads for a project made from the fixture.
-const filesOf = (root: string) =>
-  ({ root, tsconfig: join(root, 'tsconfig.json'), entry: join(root, 'src', 'module.tsx') })
+const filesOf = (root: string) => ({
+  root,
+  tsconfig: join(root, 'tsconfig.json'),
+  entry: join(root, 'src', 'module.tsx'),
+})
 
 function compiler(t: TestContext): ModuleCompiler {
   const made = new ModuleCompiler({ catalogue, sdk })
@@ -154,16 +157,26 @@ test('aPreviewMatchesAFreshCheckOfTheSavedChangeAndAFailedOneLeavesNothing', asy
 // proposed change for a preview's, and the value as written, so "3" isn't taken for 3.
 test('aRefusedInputNamesItsSubjectAndValue', async t => {
   const refusals: [Record<string, string>, string][] = [
-    [{ 'bifrost-module.json': '{ "requires": { "slack": "3" } }' },
-      'bifrost-module.json: requires.slack must be an integer from 1 to 3, not "3".'],
-    [{ 'bifrost-module.json': '{ "requires": { "slack": 2.5 } }' },
-      'bifrost-module.json: requires.slack must be an integer from 1 to 3, not 2.5.'],
-    [{ 'bifrost-module.json': '{ "requires": { "teams": 1 } }' },
-      "bifrost-module.json: requires.teams isn't a capability. Known: slack."],
-    [{ 'bifrost-module.json': '{ "requires": [] }' },
-      'bifrost-module.json: requires must be an object of revisions, such as { "slack": 3 }.'],
-    [{ 'bifrost-module.json': '{ "requires": ' },
-      "bifrost-module.json isn't valid JSON: Unexpected end of JSON input"],
+    [
+      { 'bifrost-module.json': '{ "requires": { "slack": "3" } }' },
+      'bifrost-module.json: requires.slack must be an integer from 1 to 3, not "3".',
+    ],
+    [
+      { 'bifrost-module.json': '{ "requires": { "slack": 2.5 } }' },
+      'bifrost-module.json: requires.slack must be an integer from 1 to 3, not 2.5.',
+    ],
+    [
+      { 'bifrost-module.json': '{ "requires": { "teams": 1 } }' },
+      "bifrost-module.json: requires.teams isn't a capability. Known: slack.",
+    ],
+    [
+      { 'bifrost-module.json': '{ "requires": [] }' },
+      'bifrost-module.json: requires must be an object of revisions, such as { "slack": 3 }.',
+    ],
+    [
+      { 'bifrost-module.json': '{ "requires": ' },
+      "bifrost-module.json isn't valid JSON: Unexpected end of JSON input",
+    ],
   ]
   for (const [files, message] of refusals) {
     const root = project(t, { files })
@@ -197,8 +210,7 @@ for (const incremental of [false, true]) {
     const name = `aPreviewIsNeverStale${direction}`
     test(incremental ? `${name}Incremental` : name, async t => {
       const root = project(t, { slack: from, compilerOptions: { incremental } })
-      const expected = (minimum: number) =>
-        minimum === 2 ? [search(2), unrelated] : [unrelated]
+      const expected = (minimum: number) => (minimum === 2 ? [search(2), unrelated] : [unrelated])
       const service = compiler(t)
       const original = await service.check({ root })
       assert.deepEqual(original.diagnostics, expected(from))
@@ -222,8 +234,10 @@ const moved = {
 }
 function moveOn(root: string): void {
   writeFileSync(join(root, 'newlib.ts'), 'export const size = 1\n')
-  writeFileSync(join(root, 'node_modules', 'dep', 'package.json'),
-    '{ "name": "dep", "types": "./text.d.ts" }\n')
+  writeFileSync(
+    join(root, 'node_modules', 'dep', 'package.json'),
+    '{ "name": "dep", "types": "./text.d.ts" }\n',
+  )
 }
 const codes = (result: Diagnostics) => result.diagnostics.map(each => each.code)
 
@@ -236,8 +250,11 @@ test('aPreviewSeesWhatChangedOnDiskSinceTheCheck', async t => {
   moveOn(root)
   for (const slack of [3, 2, 3]) {
     const preview = await service.simulate({ root }, { requires: { slack } })
-    assert.deepEqual(preview, await compiler(t).check({ root: applied(t, root, slack) }),
-      `Slack ${slack}`)
+    assert.deepEqual(
+      preview,
+      await compiler(t).check({ root: applied(t, root, slack) }),
+      `Slack ${slack}`,
+    )
   }
   const now = await service.check({ root })
   assert.deepEqual(codes(now), ['TS2322', 'BF-CAP-001', 'TS2322'])
@@ -439,13 +456,16 @@ test('theCompilerTellsTheSdksCallsFromEverythingElse', async t => {
 // accented letters and an emoji, which is two units, is still found, at the column an editor shows:
 // 68 here, where counting characters would give 67 and counting UTF-8 bytes 72.
 test('aColumnCountsUtf16CodeUnits', async t => {
-  const line = "const note = '\u00e9\u{1F600}\u00fc'; export function find() { return " +
+  const line =
+    "const note = '\u00e9\u{1F600}\u00fc'; export function find() { return " +
     "bifrost.slack.search('x') }"
   const text = `import { bifrost } from '@bifrost-modules/module-framework'\n\n${line}\n`
   const root = project(t, { files: { 'src/module.tsx': text } })
   const { diagnostics } = await compiler(t).check({ root })
-  assert.deepEqual(diagnostics.map(each => [each.code, each.line, each.column]),
-    [['BF-CAP-001', 3, 68]])
+  assert.deepEqual(
+    diagnostics.map(each => [each.code, each.line, each.column]),
+    [['BF-CAP-001', 3, 68]],
+  )
 })
 
 // When a call sets a declaration whose type TypeScript works out from it, TypeScript reports the
@@ -473,24 +493,30 @@ test('aCallsSecondPossiblyUndefinedErrorGoesIntoItsBfCap001', async t => {
   const at = (snippet: string) => twins.findIndex(line => line.includes(snippet)) + 1
   const service = compiler(t)
   const checked = await service.check({ root })
-  assert.deepEqual(checked.diagnostics.map(each => [each.code, each.line, each.column]), [
-    ['BF-CAP-001', at('direct'), 37],
-    ['BF-CAP-001', at('awaited'), 44],
-    ['BF-CAP-001', at('wrapped'), 39],
-    ['BF-CAP-001', at('named'), 36],
-    ['BF-CAP-001', at('Holder'), 45],
-    ['BF-CAP-001', at('inside'), 45],
-    // Not a call, so TypeScript's error is the only one.
-    ['TS18048', at('bound'), 22],
-    // Another object's method, with both of TypeScript's errors.
-    ['TS2722', at('unrelated'), 26],
-    ['TS18048', at('unrelated'), 26],
-  ])
+  assert.deepEqual(
+    checked.diagnostics.map(each => [each.code, each.line, each.column]),
+    [
+      ['BF-CAP-001', at('direct'), 37],
+      ['BF-CAP-001', at('awaited'), 44],
+      ['BF-CAP-001', at('wrapped'), 39],
+      ['BF-CAP-001', at('named'), 36],
+      ['BF-CAP-001', at('Holder'), 45],
+      ['BF-CAP-001', at('inside'), 45],
+      // Not a call, so TypeScript's error is the only one.
+      ['TS18048', at('bound'), 22],
+      // Another object's method, with both of TypeScript's errors.
+      ['TS2722', at('unrelated'), 26],
+      ['TS18048', at('unrelated'), 26],
+    ],
+  )
   const raised = await service.simulate({ root }, { requires: { slack: 3 } })
-  assert.deepEqual(raised.diagnostics.map(each => [each.code, each.line]), [
-    ['TS2722', at('unrelated')],
-    ['TS18048', at('unrelated')],
-  ])
+  assert.deepEqual(
+    raised.diagnostics.map(each => [each.code, each.line]),
+    [
+      ['TS2722', at('unrelated')],
+      ['TS18048', at('unrelated')],
+    ],
+  )
 })
 
 // A // @ts-ignore or // @ts-expect-error above an unguarded call hides TypeScript's error, but the
@@ -526,8 +552,11 @@ const directives = [
 ]
 
 const atDirective = (snippet: string) => directives.findIndex(line => line.includes(snippet)) + 1
-const hiddenBy = (each: ModuleDiagnostic) =>
-  [each.code, each.line, 'suppressedBy' in each ? each.suppressedBy : undefined]
+const hiddenBy = (each: ModuleDiagnostic) => [
+  each.code,
+  each.line,
+  'suppressedBy' in each ? each.suppressedBy : undefined,
+]
 const hiddenCalls = [
   ['BF-CAP-001', atDirective("'ignored'"), 'ts-ignore'],
   ['BF-CAP-001', atDirective("'expected'"), 'ts-expect-error'],
@@ -548,7 +577,10 @@ test('aCallADirectiveHidesFromTypeScriptIsStillBfCap001', async t => {
   const checked = await service.check({ root })
   assert.deepEqual(checked.diagnostics.map(hiddenBy), hiddenCalls)
   const raised = await service.simulate({ root }, { requires: { slack: 3 } })
-  assert.deepEqual(raised.diagnostics.map(each => [each.code, each.line]), unusedDirective)
+  assert.deepEqual(
+    raised.diagnostics.map(each => [each.code, each.line]),
+    unusedDirective,
+  )
   assert.deepEqual(raised, await compiler(t).check({ root: applied(t, root, 3) }))
 })
 
@@ -559,7 +591,10 @@ test('aPreviewOfAnOlderMinimumFindsTheCallsADirectiveHides', async t => {
   const root = project(t, { slack: 3, files: { 'src/module.tsx': directives.join('\n') } })
   const service = compiler(t)
   const checked = await service.check({ root })
-  assert.deepEqual(checked.diagnostics.map(each => [each.code, each.line]), unusedDirective)
+  assert.deepEqual(
+    checked.diagnostics.map(each => [each.code, each.line]),
+    unusedDirective,
+  )
   const lowered = await service.simulate({ root }, { requires: { slack: 2 } })
   assert.deepEqual(lowered.diagnostics.map(hiddenBy), hiddenCalls)
   assert.deepEqual(lowered, await compiler(t).check({ root: applied(t, root, 2) }))
@@ -598,7 +633,10 @@ test('theSessionReleasesEverySnapshotItDerives', t => {
     assert.equal(session.diagnostics().diagnostics.length, hiddenCalls.length)
     assert.equal(session.derive(declarations(3)).diagnostics.length, unusedDirective.length)
     // The check's second program, then the preview's own snapshot and its second program.
-    assert.deepEqual(handed.map(each => each.isDisposed()), [true, true, true])
+    assert.deepEqual(
+      handed.map(each => each.isDisposed()),
+      [true, true, true],
+    )
   } finally {
     session.close()
   }
@@ -625,9 +663,12 @@ test('aSecondCopyOfTheSdkIsRefusedWhereverItsReached', async t => {
     return { root, store }
   }
   const nested = (version: string) => {
-    const made = withCopy({
-      'src/legacy/old.ts': `import { bifrost } from '@bifrost-modules/module-framework'\n\n${call}`,
-    }, version)
+    const made = withCopy(
+      {
+        'src/legacy/old.ts': `import { bifrost } from '@bifrost-modules/module-framework'\n\n${call}`,
+      },
+      version,
+    )
     const scope = join(made.root, 'src', 'legacy', 'node_modules', '@bifrost-modules')
     mkdirSync(scope, { recursive: true })
     symlinkSync(join(made.store, 'sdk-copy'), join(scope, 'module-framework'))
@@ -635,11 +676,14 @@ test('aSecondCopyOfTheSdkIsRefusedWhereverItsReached', async t => {
   }
 
   const same = await compiler(t).check({ root: nested('0.0.0') })
-  assert.deepEqual(same.diagnostics.map(each => [each.code, each.file]), [
-    ['BF-CAP-001', 'src/legacy/old.ts'],
-    ['BF-CAP-001', 'src/module.tsx'],
-    ['TS2322', 'src/module.tsx'],
-  ])
+  assert.deepEqual(
+    same.diagnostics.map(each => [each.code, each.file]),
+    [
+      ['BF-CAP-001', 'src/legacy/old.ts'],
+      ['BF-CAP-001', 'src/module.tsx'],
+      ['TS2322', 'src/module.tsx'],
+    ],
+  )
 
   const other = nested('0.0.1')
   await assert.rejects(compiler(t).check({ root: other }), refusal)
@@ -648,27 +692,42 @@ test('aSecondCopyOfTheSdkIsRefusedWhereverItsReached', async t => {
   const fixture = join(import.meta.dirname, 'module-compiler', 'project', 'tsconfig.json')
   const own = JSON.parse(readFileSync(fixture, 'utf8'))
   const paths = { ...own.compilerOptions.paths, 'old-sdk': ['../store/sdk-copy/lib/index.d.ts'] }
-  const mapped = withCopy({
-    'src/old.ts': `import { bifrost } from 'old-sdk'\n\n${call}`,
-    'tsconfig.json': JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, paths } }),
-  }, '0.0.0')
+  const mapped = withCopy(
+    {
+      'src/old.ts': `import { bifrost } from 'old-sdk'\n\n${call}`,
+      'tsconfig.json': JSON.stringify({
+        ...own,
+        compilerOptions: { ...own.compilerOptions, paths },
+      }),
+    },
+    '0.0.0',
+  )
   await assert.rejects(compiler(t).check({ root: mapped.root }), refusal)
 
   // A file that only imports a type from another copy is refused too, as the program holds the
   // copy's files all the same.
-  const typeOnly = withCopy({
-    'src/old.ts': "import type { SlackPage } from 'old-sdk'\n\nexport type Old = SlackPage\n",
-    'tsconfig.json': JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, paths } }),
-  }, '0.0.1')
+  const typeOnly = withCopy(
+    {
+      'src/old.ts': "import type { SlackPage } from 'old-sdk'\n\nexport type Old = SlackPage\n",
+      'tsconfig.json': JSON.stringify({
+        ...own,
+        compilerOptions: { ...own.compilerOptions, paths },
+      }),
+    },
+    '0.0.1',
+  )
   await assert.rejects(compiler(t).check({ root: typeOnly.root }), refusal)
 
   // An entry that resolves no SDK at all can still have a file that reaches a copy.
   const unresolved = nested('0.0.1')
   rmSync(join(unresolved, 'node_modules', sdk.specifier))
-  await assert.rejects(compiler(t).check({ root: unresolved }), new ModuleCompilerError(
-    "src/module.tsx doesn't resolve @bifrost-modules/module-framework, but another file reaches " +
-      'a copy at ../store/sdk-copy. Install one copy, and check tsconfig paths.',
-  ))
+  await assert.rejects(
+    compiler(t).check({ root: unresolved }),
+    new ModuleCompilerError(
+      "src/module.tsx doesn't resolve @bifrost-modules/module-framework, but another file reaches " +
+        'a copy at ../store/sdk-copy. Install one copy, and check tsconfig paths.',
+    ),
+  )
 })
 
 // A package is the folder of the nearest package.json with a name, by its real path. So a second
@@ -680,7 +739,8 @@ test('aCopyIsKnownByTheRealFolderOfItsNamedPackage', async t => {
   const own = JSON.parse(readFileSync(fixture, 'utf8'))
   const settings = (options: Record<string, unknown>) =>
     JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, ...options } })
-  const old = "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
+  const old =
+    "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
     "export function old() {\n  return bifrost.slack.search('old')\n}\n"
   // The project with src/legacy/old.ts reaching the SDK, or a copy of it, through its own link.
   const linked = (options: Record<string, unknown>, copy?: (folder: string) => void) => {
@@ -709,10 +769,13 @@ test('aCopyIsKnownByTheRealFolderOfItsNamedPackage', async t => {
     withPackage(made, json => (json.version = '0.0.1'))
     writeFileSync(join(made, 'lib', 'package.json'), '{ "type": "module" }\n')
   })
-  await assert.rejects(compiler(t).check({ root: nameless }), new ModuleCompilerError(
-    "@bifrost-modules/module-framework at ../store/sdk-copy isn't the copy src/module.tsx " +
-      'resolves. Keep one copy installed, and check tsconfig paths.',
-  ))
+  await assert.rejects(
+    compiler(t).check({ root: nameless }),
+    new ModuleCompilerError(
+      "@bifrost-modules/module-framework at ../store/sdk-copy isn't the copy src/module.tsx " +
+        'resolves. Keep one copy installed, and check tsconfig paths.',
+    ),
+  )
 
   const both = [
     ['BF-CAP-001', 'src/legacy/old.ts'],
@@ -722,15 +785,19 @@ test('aCopyIsKnownByTheRealFolderOfItsNamedPackage', async t => {
   const found = (result: Diagnostics) => result.diagnostics.map(each => [each.code, each.file])
   for (const options of [{}, { preserveSymlinks: true }]) {
     const sameFolder = linked(options)
-    assert.deepEqual(found(await compiler(t).check({ root: sameFolder })), both,
-      JSON.stringify(options))
+    assert.deepEqual(
+      found(await compiler(t).check({ root: sameFolder })),
+      both,
+      JSON.stringify(options),
+    )
   }
 
   const paths = { ...own.compilerOptions.paths, 'sdk-types': ['../store/sdk/lib/types.d.ts'] }
   const typesOnly = project(t, {
     files: {
       'tsconfig.json': settings({ paths, preserveSymlinks: true }),
-      'src/page.ts': "import type { SlackPage } from 'sdk-types'\n\n" +
+      'src/page.ts':
+        "import type { SlackPage } from 'sdk-types'\n\n" +
         'export const empty: SlackPage = { messages: [] }\n',
     },
   })
@@ -745,24 +812,33 @@ test('aCopyIsKnownByTheRealFolderOfItsNamedPackage', async t => {
   withPackage(join(rooted, '..', 'store', 'sdk'), json => delete json.version)
   const spelling = 'src/legacy/node_modules/@bifrost-modules/module-framework'
   const rootedOwn = JSON.parse(readFileSync(join(rooted, 'tsconfig.json'), 'utf8'))
-  writeFileSync(join(rooted, 'tsconfig.json'), JSON.stringify({
-    ...rootedOwn,
-    files: [`${spelling}/lib/module-client.d.ts`],
-  }))
-  await assert.rejects(compiler(t).check({ root: rooted }), new ModuleCompilerError(
-    `@bifrost-modules/module-framework is reached at ${spelling} too, where the check can't ` +
-      'replace its client. Use one SDK path. Check your imports and tsconfig paths.',
-  ))
+  writeFileSync(
+    join(rooted, 'tsconfig.json'),
+    JSON.stringify({
+      ...rootedOwn,
+      files: [`${spelling}/lib/module-client.d.ts`],
+    }),
+  )
+  await assert.rejects(
+    compiler(t).check({ root: rooted }),
+    new ModuleCompilerError(
+      `@bifrost-modules/module-framework is reached at ${spelling} too, where the check can't ` +
+        'replace its client. Use one SDK path. Check your imports and tsconfig paths.',
+    ),
+  )
 
   // Without a version TypeScript doesn't take the two paths for one package, so with
   // preserveSymlinks on, src/legacy/old.ts gets the client from disk.
   const versionless = linked({ preserveSymlinks: true })
   withPackage(join(versionless, '..', 'store', 'sdk'), json => delete json.version)
-  await assert.rejects(compiler(t).check({ root: versionless }), new ModuleCompilerError(
-    '@bifrost-modules/module-framework is reached at ' +
-      'src/legacy/node_modules/@bifrost-modules/module-framework too, where the check can\'t ' +
-      'replace its client. Turn off preserveSymlinks in tsconfig.json.',
-  ))
+  await assert.rejects(
+    compiler(t).check({ root: versionless }),
+    new ModuleCompilerError(
+      '@bifrost-modules/module-framework is reached at ' +
+        "src/legacy/node_modules/@bifrost-modules/module-framework too, where the check can't " +
+        'replace its client. Turn off preserveSymlinks in tsconfig.json.',
+    ),
+  )
 })
 
 test('aCustomManifestAndEntryAreTheOnesChecked', async t => {
@@ -812,15 +888,18 @@ test('theProjectThatIncludesTheEntryIsTheOneChecked', async t => {
   const app = (options: Record<string, unknown> = {}) => settings({ ...built, ...options })
   const layouts: [string, Record<string, string>][] = [
     ['a solution-style tsconfig', solution(app())],
-    ['a module in a project the tsconfig references', {
-      'tsconfig.json': JSON.stringify({
-        compilerOptions: { strict: false, types: [], noEmit: true },
-        include: ['scripts'],
-        references: [{ path: './src' }],
-      }),
-      'scripts/tool.ts': 'export const tool = 1\n',
-      'src/tsconfig.json': settings({ ...built, paths: { '~/*': ['./*'] } }, { include: ['.'] }),
-    }],
+    [
+      'a module in a project the tsconfig references',
+      {
+        'tsconfig.json': JSON.stringify({
+          compilerOptions: { strict: false, types: [], noEmit: true },
+          include: ['scripts'],
+          references: [{ path: './src' }],
+        }),
+        'scripts/tool.ts': 'export const tool = 1\n',
+        'src/tsconfig.json': settings({ ...built, paths: { '~/*': ['./*'] } }, { include: ['.'] }),
+      },
+    ],
   ]
   for (const [name, files] of layouts) {
     const root = project(t, { files })
@@ -834,8 +913,10 @@ test('theProjectThatIncludesTheEntryIsTheOneChecked', async t => {
   // The settings that matter are the project's that checks the entry.
   const loose = project(t, { files: solution(app({ strict: false })) })
   const setting = { code: 'BF-CAP-003', file: 'tsconfig.app.json', line: null, column: null }
-  assert.deepEqual((await compiler(t).check({ root: loose })).diagnostics,
-    [{ ...setting, setting: 'strictNullChecks' }, unrelated])
+  assert.deepEqual((await compiler(t).check({ root: loose })).diagnostics, [
+    { ...setting, setting: 'strictNullChecks' },
+    unrelated,
+  ])
 
   // A solution none of whose projects include the entry has no settings to check it with.
   const orphan = project(t, { files: solution(settings(built, { include: ['elsewhere'] })) })
@@ -853,7 +934,8 @@ test('theProjectThatIncludesTheEntryIsTheOneChecked', async t => {
   const main = readFileSync(join(fixture, 'src', 'module.tsx'), 'utf8')
   const lib = (include: string[]) => ({
     'tsconfig.lib.json': settings({ ...built, outDir: 'out/lib' }, { include }),
-    'src/lib/helper.ts': "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
+    'src/lib/helper.ts':
+      "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
       "export function helper() {\n  return bifrost.slack.search('lib')\n}\n",
     'src/module.tsx': `${main}\nimport { helper } from './lib/helper'\nexport const h = helper\n`,
   })
@@ -869,19 +951,33 @@ test('theProjectThatIncludesTheEntryIsTheOneChecked', async t => {
   })
   const helper = held('src/lib/helper.ts')
   const splits: [string, Record<string, string>, ModuleDiagnostic[], ModuleDiagnostic[]][] = [
-    ['a lib project the checked one excludes', {
-      ...lib(['src/lib']),
-      'tsconfig.json': settings({}, { exclude: ['src/lib'], references }),
-    }, [helper, search(2), unrelated], [helper, unrelated]],
-    ['a lib project the checked one includes too', {
-      ...lib(['src/lib']),
-      'tsconfig.json': settings({}, { references }),
-    }, [helper, search(2), unrelated], [helper, unrelated]],
-    ['a lib project that includes the entry too', {
-      ...lib(['src']),
-      'tsconfig.json': settings({}, { references }),
-    }, [held('src/label.ts'), helper, held('src/module.tsx')],
-    [held('src/label.ts'), helper, held('src/module.tsx')]],
+    [
+      'a lib project the checked one excludes',
+      {
+        ...lib(['src/lib']),
+        'tsconfig.json': settings({}, { exclude: ['src/lib'], references }),
+      },
+      [helper, search(2), unrelated],
+      [helper, unrelated],
+    ],
+    [
+      'a lib project the checked one includes too',
+      {
+        ...lib(['src/lib']),
+        'tsconfig.json': settings({}, { references }),
+      },
+      [helper, search(2), unrelated],
+      [helper, unrelated],
+    ],
+    [
+      'a lib project that includes the entry too',
+      {
+        ...lib(['src']),
+        'tsconfig.json': settings({}, { references }),
+      },
+      [held('src/label.ts'), helper, held('src/module.tsx')],
+      [held('src/label.ts'), helper, held('src/module.tsx')],
+    ],
   ]
   for (const [name, files, checked, previewed] of splits) {
     const root = project(t, { files })
@@ -920,18 +1016,22 @@ test('aReferencedProjectsSourceIsReadWhateverTheSettingsSay', async t => {
         compilerOptions: { ...own.compilerOptions, ...built },
         include: ['src/lib'],
       }),
-      'src/lib/helper.ts': "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
+      'src/lib/helper.ts':
+        "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
         "export function helper() {\n  return bifrost.slack.search('lib')\n}\n",
       'out/lib/src/lib/helper.d.ts': 'export declare function helper(): Promise<unknown>\n',
       'src/module.tsx': `${main}\nimport { helper } from './lib/helper'\nexport const h = helper\n`,
     },
   })
   const result = await compiler(t).check({ root })
-  assert.deepEqual(result.diagnostics.map(each => [each.code, each.file]), [
-    ['BF-CAP-004', 'src/lib/helper.ts'],
-    ['BF-CAP-001', 'src/module.tsx'],
-    ['TS2322', 'src/module.tsx'],
-  ])
+  assert.deepEqual(
+    result.diagnostics.map(each => [each.code, each.file]),
+    [
+      ['BF-CAP-004', 'src/lib/helper.ts'],
+      ['BF-CAP-001', 'src/module.tsx'],
+      ['TS2322', 'src/module.tsx'],
+    ],
+  )
 })
 
 // At Slack 3 the replaced client says what the SDK's own file does, so every diagnostic is the one
@@ -1007,7 +1107,8 @@ function typescriptFolders(): string[] {
   const manifest = createRequire(adapter).resolve('typescript/package.json')
   const typescript = dirname(realpathSync(manifest))
   const scope = join(typescript, '..', '@typescript')
-  const native = existsSync(scope) ? readdirSync(scope).map(name => realpathSync(join(scope, name)))
+  const native = existsSync(scope)
+    ? readdirSync(scope).map(name => realpathSync(join(scope, name)))
     : []
   assert.ok(native.length > 0, `no native compiler beside ${typescript}`)
   return [typescript, ...native]
@@ -1057,7 +1158,10 @@ test('aBuildInfoOnDiskIsNeitherReadNorWritten', async t => {
     session.close()
   }
   assert.ok(read.includes(join(root, 'src', 'module.tsx')), read.join('\n'))
-  assert.deepEqual(read.filter(name => name.endsWith('.tsbuildinfo')), [])
+  assert.deepEqual(
+    read.filter(name => name.endsWith('.tsbuildinfo')),
+    [],
+  )
 
   const service = compiler(t)
   assert.deepEqual((await service.check({ root })).diagnostics, [search(2), unrelated])
@@ -1103,23 +1207,29 @@ test('theSdkImportHasToReachTheDeclarationsTheCheckMade', async t => {
     const text = readFileSync(join(sdkFolder, 'lib', name), 'utf8')
     writeFileSync(join(sdkFolder, 'src', name.replace(/\.d\.ts$/, '.ts')), text)
   }
-  writeFileSync(join(sdkFolder, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      ...own.compilerOptions,
-      paths: {},
-      composite: true,
-      noEmit: false,
-      emitDeclarationOnly: true,
-      rootDir: 'src',
-      outDir: 'lib',
-    },
-    include: ['src'],
-  }))
-  await assert.rejects(compiler(t).check({ root: source }), new ModuleCompilerError(
-    'tsconfig.json references ../store/sdk/tsconfig.json, which builds ' +
-      "@bifrost-modules/module-framework, so capability calls can't be checked. " +
-      'Remove the reference.',
-  ))
+  writeFileSync(
+    join(sdkFolder, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        ...own.compilerOptions,
+        paths: {},
+        composite: true,
+        noEmit: false,
+        emitDeclarationOnly: true,
+        rootDir: 'src',
+        outDir: 'lib',
+      },
+      include: ['src'],
+    }),
+  )
+  await assert.rejects(
+    compiler(t).check({ root: source }),
+    new ModuleCompilerError(
+      'tsconfig.json references ../store/sdk/tsconfig.json, which builds ' +
+        "@bifrost-modules/module-framework, so capability calls can't be checked. " +
+        'Remove the reference.',
+    ),
+  )
 
   // The reference to name is the one that holds it, so a project reached through another is
   // named by the tsconfig that references it, not the one that's checked.
@@ -1128,8 +1238,13 @@ test('theSdkImportHasToReachTheDeclarationsTheCheckMade', async t => {
       'tsconfig.json': JSON.stringify({ ...own, references: [{ path: './tsconfig.mid.json' }] }),
       'tsconfig.mid.json': JSON.stringify({
         ...own,
-        compilerOptions: { ...own.compilerOptions, composite: true, noEmit: false,
-          emitDeclarationOnly: true, outDir: 'out/mid' },
+        compilerOptions: {
+          ...own.compilerOptions,
+          composite: true,
+          noEmit: false,
+          emitDeclarationOnly: true,
+          outDir: 'out/mid',
+        },
         include: [],
         references: [{ path: '../store/sdk' }],
       }),
@@ -1141,16 +1256,29 @@ test('theSdkImportHasToReachTheDeclarationsTheCheckMade', async t => {
     const text = readFileSync(join(throughSdk, 'lib', name), 'utf8')
     writeFileSync(join(throughSdk, 'src', name.replace(/\.d\.ts$/, '.ts')), text)
   }
-  writeFileSync(join(throughSdk, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: { ...own.compilerOptions, paths: {}, composite: true, noEmit: false,
-      emitDeclarationOnly: true, rootDir: 'src', outDir: 'lib' },
-    include: ['src'],
-  }))
-  await assert.rejects(compiler(t).check({ root: through }), new ModuleCompilerError(
-    'tsconfig.mid.json references ../store/sdk/tsconfig.json, which builds ' +
-      "@bifrost-modules/module-framework, so capability calls can't be checked. " +
-      'Remove the reference.',
-  ))
+  writeFileSync(
+    join(throughSdk, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        ...own.compilerOptions,
+        paths: {},
+        composite: true,
+        noEmit: false,
+        emitDeclarationOnly: true,
+        rootDir: 'src',
+        outDir: 'lib',
+      },
+      include: ['src'],
+    }),
+  )
+  await assert.rejects(
+    compiler(t).check({ root: through }),
+    new ModuleCompilerError(
+      'tsconfig.mid.json references ../store/sdk/tsconfig.json, which builds ' +
+        "@bifrost-modules/module-framework, so capability calls can't be checked. " +
+        'Remove the reference.',
+    ),
+  )
 
   // The refusal is for source a reference puts in place of the declarations, which is
   // non-declaration code outside the module's folder. A referenced project that lists only the
@@ -1164,23 +1292,44 @@ test('theSdkImportHasToReachTheDeclarationsTheCheckMade', async t => {
   const declared = project(t, {
     files: { 'tsconfig.json': JSON.stringify({ ...own, references: [{ path: '../store/sdk' }] }) },
   })
-  writeFileSync(join(declared, '..', 'store', 'sdk', 'tsconfig.json'), JSON.stringify({
-    compilerOptions: { ...own.compilerOptions, paths: {}, composite: true, noEmit: false,
-      emitDeclarationOnly: true, rootDir: 'lib', outDir: 'out' },
-    include: ['lib'],
-  }))
+  writeFileSync(
+    join(declared, '..', 'store', 'sdk', 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        ...own.compilerOptions,
+        paths: {},
+        composite: true,
+        noEmit: false,
+        emitDeclarationOnly: true,
+        rootDir: 'lib',
+        outDir: 'out',
+      },
+      include: ['lib'],
+    }),
+  )
   assert.deepEqual(found(await compiler(t).check({ root: declared })), both)
 
-  const main = readFileSync(join(import.meta.dirname, 'module-compiler', 'project', 'src',
-    'module.tsx'), 'utf8')
+  const main = readFileSync(
+    join(import.meta.dirname, 'module-compiler', 'project', 'src', 'module.tsx'),
+    'utf8',
+  )
   const split = project(t, {
     files: {
-      'tsconfig.json': JSON.stringify({ ...own, exclude: ['src/lib'],
-        references: [{ path: './tsconfig.lib.json' }] }),
+      'tsconfig.json': JSON.stringify({
+        ...own,
+        exclude: ['src/lib'],
+        references: [{ path: './tsconfig.lib.json' }],
+      }),
       'tsconfig.lib.json': JSON.stringify({
         ...own,
-        compilerOptions: { ...own.compilerOptions, composite: true, noEmit: false,
-          emitDeclarationOnly: true, outDir: 'out/lib', rootDir: '.' },
+        compilerOptions: {
+          ...own.compilerOptions,
+          composite: true,
+          noEmit: false,
+          emitDeclarationOnly: true,
+          outDir: 'out/lib',
+          rootDir: '.',
+        },
         include: ['src/lib'],
       }),
       'src/lib/helper.ts': 'export const helper = 1\n',
@@ -1190,10 +1339,10 @@ test('theSdkImportHasToReachTheDeclarationsTheCheckMade', async t => {
   const inside = join(split, '..', 'store', 'sdk', 'example')
   cpSync(split, inside, { recursive: true })
   rmSync(join(inside, 'package.json'))
-  assert.deepEqual(
-    found(await compiler(t).check({ root: inside })),
-    [['BF-CAP-004', 'src/lib/helper.ts'], ...both],
-  )
+  assert.deepEqual(found(await compiler(t).check({ root: inside })), [
+    ['BF-CAP-004', 'src/lib/helper.ts'],
+    ...both,
+  ])
 })
 
 // The program has to resolve the SDK's import to the file the session found for it, or the calls
@@ -1308,10 +1457,17 @@ test('aFileTypeScriptDoesntCheckIsReportedAsUnchecked', async t => {
   const own = JSON.parse(readFileSync(fixture, 'utf8'))
   const withOptions = (options: Record<string, unknown>) =>
     JSON.stringify({ ...own, compilerOptions: { ...own.compilerOptions, ...options } })
-  const call = "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
+  const call =
+    "import { bifrost } from '@bifrost-modules/module-framework'\n\n" +
     "export function found() {\n  return bifrost.slack.search('x')\n}\n"
-  const unchecked = (file: string, reason: 'ts-nocheck' | 'checkJs'): ModuleDiagnostic =>
-    ({ code: 'BF-CAP-004', file, line: null, column: null, reason, tsconfig: 'tsconfig.json' })
+  const unchecked = (file: string, reason: 'ts-nocheck' | 'checkJs'): ModuleDiagnostic => ({
+    code: 'BF-CAP-004',
+    file,
+    line: null,
+    column: null,
+    reason,
+    tsconfig: 'tsconfig.json',
+  })
   const searchIn = (file: string, line = 4): ModuleDiagnostic => ({
     code: 'BF-CAP-001',
     file,
@@ -1325,22 +1481,36 @@ test('aFileTypeScriptDoesntCheckIsReportedAsUnchecked', async t => {
     fixes: ['guard', 'raise-minimum'],
   })
   const cases: [string, Record<string, string>, ModuleDiagnostic[]][] = [
-    ['@ts-nocheck in TypeScript', { 'src/quiet.ts': `// @ts-nocheck\n${call}` },
-      [unchecked('src/quiet.ts', 'ts-nocheck')]],
-    ['@ts-nocheck in a /// comment after a block comment',
+    [
+      '@ts-nocheck in TypeScript',
+      { 'src/quiet.ts': `// @ts-nocheck\n${call}` },
+      [unchecked('src/quiet.ts', 'ts-nocheck')],
+    ],
+    [
+      '@ts-nocheck in a /// comment after a block comment',
       { 'src/quiet.ts': `/* quiet */\n/// @TS-NOCHECK\n${call}` },
-      [unchecked('src/quiet.ts', 'ts-nocheck')]],
-    ['JavaScript with checkJs off',
+      [unchecked('src/quiet.ts', 'ts-nocheck')],
+    ],
+    [
+      'JavaScript with checkJs off',
       { 'src/quiet.js': call, 'tsconfig.json': withOptions({ allowJs: true }) },
-      [unchecked('src/quiet.js', 'checkJs')]],
-    ['@ts-nocheck that comes after the code', { 'src/loud.ts': `${call}// @ts-nocheck\n` },
-      [searchIn('src/loud.ts')]],
-    ['JavaScript with checkJs on',
+      [unchecked('src/quiet.js', 'checkJs')],
+    ],
+    [
+      '@ts-nocheck that comes after the code',
+      { 'src/loud.ts': `${call}// @ts-nocheck\n` },
+      [searchIn('src/loud.ts')],
+    ],
+    [
+      'JavaScript with checkJs on',
       { 'src/loud.js': call, 'tsconfig.json': withOptions({ allowJs: true, checkJs: true }) },
-      [searchIn('src/loud.js')]],
-    ['JavaScript with @ts-check',
+      [searchIn('src/loud.js')],
+    ],
+    [
+      'JavaScript with @ts-check',
       { 'src/loud.js': `// @ts-check\n${call}`, 'tsconfig.json': withOptions({ allowJs: true }) },
-      [searchIn('src/loud.js', 5)]],
+      [searchIn('src/loud.js', 5)],
+    ],
   ]
   for (const [name, files, wanted] of cases) {
     const root = project(t, { files })

@@ -53,7 +53,12 @@ test('cursorThenSinceArriveInSuccessiveRevisions', () => {
   assert.equal(history?.since, 1)
   assert.deepEqual(
     history?.args.map(({ name, since }) => [name, since]),
-    [['channel', 1], ['limit', 1], ['cursor', 2], ['since', 3]],
+    [
+      ['channel', 1],
+      ['limit', 1],
+      ['cursor', 2],
+      ['since', 3],
+    ],
   )
 })
 
@@ -68,10 +73,16 @@ test('theSeparateVariantBringsTheSameOptionsAsNewCalls', () => {
   ])
   // Nothing in the separate variant takes an option after its call came in.
   for (const [path, call] of Object.entries(catalogueOf('separate').calls)) {
-    assert.ok(call.args.every(arg => arg.since === call.since || arg.since === 1), path)
+    assert.ok(
+      call.args.every(arg => arg.since === call.since || arg.since === 1),
+      path,
+    )
   }
   const history = catalogueOf('separate').calls['bifrost.slack.history']
-  assert.deepEqual(history?.args.map(arg => arg.name), ['channel', 'limit'])
+  assert.deepEqual(
+    history?.args.map(arg => arg.name),
+    ['channel', 'limit'],
+  )
 })
 
 test('theFixtureLeavesTheRealSpecsLockAndClientAlone', () => {
@@ -80,7 +91,10 @@ test('theFixtureLeavesTheRealSpecsLockAndClientAlone', () => {
   assert.equal(createHash('sha256').update(base).digest('hex'), seedSha256)
   // The framework's own client has none of B3's files and still builds bifrost itself.
   const client = join(framework, 'src', 'client')
-  assert.deepEqual(readdirSync(client).filter(name => name.startsWith('b3-')), [])
+  assert.deepEqual(
+    readdirSync(client).filter(name => name.startsWith('b3-')),
+    [],
+  )
   assert.ok(!readdirSync(client).includes('module-client.ts'))
   assert.ok(!readFileSync(join(client, 'calls.ts'), 'utf8').includes('b3-client'))
   const catalogue = JSON.parse(

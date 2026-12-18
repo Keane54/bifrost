@@ -44,21 +44,35 @@ function typeErrors(given: string, exact: boolean, source = author): string[] {
   mkdirSync(join(folder, 'generated'))
   writeFileSync(join(folder, 'author.ts'), source)
   cpSync(join(fixtures, 'generated', given), join(folder, 'generated', 'slack.ts'))
-  writeFileSync(join(folder, 'calls.ts'), 'export type Json = null | boolean | number | string | ' +
-    'Json[] | { [key: string]: Json }\n')
+  writeFileSync(
+    join(folder, 'calls.ts'),
+    'export type Json = null | boolean | number | string | ' + 'Json[] | { [key: string]: Json }\n',
+  )
   const from = JSON.stringify(options)
-  writeFileSync(join(folder, 'options.ts'), `export { withOptions } from ${from}\n` +
-    `export type { Gated, Requested } from ${from}\n`)
+  writeFileSync(
+    join(folder, 'options.ts'),
+    `export { withOptions } from ${from}\n` + `export type { Gated, Requested } from ${from}\n`,
+  )
   writeFileSync(join(folder, 'package.json'), '{ "type": "module" }\n')
   const compilerOptions = {
-    strict: true, noEmit: true, target: 'es2022', lib: ['es2022'], types: [],
-    module: 'nodenext', allowImportingTsExtensions: true, verbatimModuleSyntax: true,
+    strict: true,
+    noEmit: true,
+    target: 'es2022',
+    lib: ['es2022'],
+    types: [],
+    module: 'nodenext',
+    allowImportingTsExtensions: true,
+    verbatimModuleSyntax: true,
     exactOptionalPropertyTypes: exact,
   }
-  writeFileSync(join(folder, 'tsconfig.json'),
-    JSON.stringify({ compilerOptions, files: ['author.ts'] }))
-  const done = spawnSync(tsc, ['-p', 'tsconfig.json', '--pretty', 'false'],
-    { cwd: folder, encoding: 'utf8' })
+  writeFileSync(
+    join(folder, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions, files: ['author.ts'] }),
+  )
+  const done = spawnSync(tsc, ['-p', 'tsconfig.json', '--pretty', 'false'], {
+    cwd: folder,
+    encoding: 'utf8',
+  })
   assert.equal(done.error, undefined, String(done.error))
   return `${done.stdout}${done.stderr}`.split('\n').filter(line => line.trim() !== '')
 }
@@ -163,11 +177,15 @@ test('aNameTheBaselineHasAlwaysGetsTheCall', () => {
 test('aGuardWrittenAtSlack1SendsItsArgsOnceAtEveryBaseline', async () => {
   for (const baseline of [1, 2, 3] as const) {
     const calls = stand()
-    const page = made[baseline](hostWith(3, ['channel', 'cursor', 'limit', 'since']))
-      .withOptions('cursor')
+    const page = made[baseline](hostWith(3, ['channel', 'cursor', 'limit', 'since'])).withOptions(
+      'cursor',
+    )
     const shown = page ? await page('C0123ABCD', { cursor: '1765101600.000100' }) : null
     assert.notEqual(shown, null, String(baseline))
-    assert.deepEqual(calls, [['slack.history',
-      { channel: 'C0123ABCD', cursor: '1765101600.000100' }]], String(baseline))
+    assert.deepEqual(
+      calls,
+      [['slack.history', { channel: 'C0123ABCD', cursor: '1765101600.000100' }]],
+      String(baseline),
+    )
   }
 })

@@ -34,8 +34,16 @@ const clientFolder = 'modules/framework/src/client/generated'
 
 // The module's own folder, and where the Swift tests keep its build.
 export const source = join(import.meta.dirname, 'fixtures', 'same-bundle')
-export const fixture = join(repo, 'Packages', 'Bifrost', 'Tests', 'HeimdallTests', 'Fixtures',
-  'SameBundle', 'built')
+export const fixture = join(
+  repo,
+  'Packages',
+  'Bifrost',
+  'Tests',
+  'HeimdallTests',
+  'Fixtures',
+  'SameBundle',
+  'built',
+)
 
 // What v1.7.0's module host answered: storage, notify, the Bifrost data reads, jobs before its
 // second revision and Discuss, with no Slack and no links (the design's "What each release
@@ -59,14 +67,17 @@ export function clientFiles(baseline?: Baseline): Map<string, string> {
   const specs = loadSpecs(protocol)
   const lock = readLock(readFileSync(join(protocol, 'wire.lock.json'), 'utf8'))
   const releases = loadReleases(protocol)
-  const made = baseline === undefined
-    ? outputs(specs, lock, releases)
-    : outputs(specs, lock, releases, undefined, baseline)
+  const made =
+    baseline === undefined
+      ? outputs(specs, lock, releases)
+      : outputs(specs, lock, releases, undefined, baseline)
   const client = generatedFolders.find(each => each.folder === clientFolder)
   if (client === undefined) throw new Error(`The generator no longer writes ${clientFolder}`)
-  return new Map([...made]
-    .filter(([path]) => path.startsWith(`${clientFolder}/`))
-    .map(([path, text]) => [resolve(repo, path), text]))
+  return new Map(
+    [...made]
+      .filter(([path]) => path.startsWith(`${clientFolder}/`))
+      .map(([path, text]) => [resolve(repo, path), text]),
+  )
 }
 
 // Loads each of the client's generated files from files rather than from disk, and records which
@@ -97,16 +108,17 @@ export type Entry = { root: string; entry: string } | { code: string }
 // generator's files, or it isn't the client these tests are about.
 export async function bundleAgainst(baseline: Baseline | undefined, entry: Entry): Promise<string> {
   const served = new Set<string>()
-  const start = 'code' in entry
-    ? {
-        stdin: {
-          contents: entry.code,
-          loader: 'tsx' as const,
-          resolveDir: import.meta.dirname,
-          sourcefile: 'module.tsx',
-        },
-      }
-    : { absWorkingDir: entry.root, entryPoints: [entry.entry] }
+  const start =
+    'code' in entry
+      ? {
+          stdin: {
+            contents: entry.code,
+            loader: 'tsx' as const,
+            resolveDir: import.meta.dirname,
+            sourcefile: 'module.tsx',
+          },
+        }
+      : { absWorkingDir: entry.root, entryPoints: [entry.entry] }
   const result = await build({
     ...start,
     write: false,
@@ -154,6 +166,9 @@ if (import.meta.main) {
   const files = await sameBundle(testBaseline)
   mkdirSync(fixture, { recursive: true })
   for (const name of builtFiles) writeFileSync(join(fixture, name), files[name])
-  console.log(`Wrote ${relative(repo, fixture)}: module.js is ${Buffer.byteLength(
-    files['module.js'])} bytes.`)
+  console.log(
+    `Wrote ${relative(repo, fixture)}: module.js is ${Buffer.byteLength(
+      files['module.js'],
+    )} bytes.`,
+  )
 }

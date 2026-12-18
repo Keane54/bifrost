@@ -83,7 +83,8 @@ export class OptionCompiler {
     const { catalogue } = compilerCatalogue(this.#model)
     const change = requirementsOf(changes, 'Proposed change', catalogue)
     return this.#run(module, { ...requires, ...change }, manifest, compiler =>
-      compiler.simulate(module, changes))
+      compiler.simulate(module, changes),
+    )
   }
 
   async #run(
@@ -103,7 +104,8 @@ export class OptionCompiler {
       return {
         minimums: found.minimums,
         diagnostics: found.diagnostics.map(each =>
-          this.#option(each, found.minimums, manifest, options)),
+          this.#option(each, found.minimums, manifest, options),
+        ),
       }
     } finally {
       compiler.close()
@@ -118,9 +120,13 @@ export class OptionCompiler {
     declarations: string,
   ): ReadonlyMap<string, OptionError> {
     if (this.#model.candidate !== 'with-options') return new Map()
-    const errors = found.diagnostics.filter(each =>
-      each.code.startsWith('TS') && each.file !== null && 'category' in each &&
-      each.category === 'error')
+    const errors = found.diagnostics.filter(
+      each =>
+        each.code.startsWith('TS') &&
+        each.file !== null &&
+        'category' in each &&
+        each.category === 'error',
+    )
     if (errors.length === 0) return new Map()
     const root = realpathSync(resolve(module.root))
     const { sdk } = compilerCatalogue(this.#model)
@@ -133,10 +139,12 @@ export class OptionCompiler {
       declarations,
       calls: laterInterfaces(this.#model),
     })
-    return new Map(classified.map(each => {
-      const file = relative(root, each.file).split(sep).join('/')
-      return [placeOf(file, each.line, each.column, `TS${each.code}`), each]
-    }))
+    return new Map(
+      classified.map(each => {
+        const file = relative(root, each.file).split(sep).join('/')
+        return [placeOf(file, each.line, each.column, `TS${each.code}`), each]
+      }),
+    )
   }
 
   // The manifest's requires as the real compiler reads them, which it checks again itself.

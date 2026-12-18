@@ -103,8 +103,10 @@ function expectCheck(run: Run, label: string): void {
   }
   const fine = run.status === 1 && run.stderr === '' && codes.join(' ') === 'BF-CAP-001 TS2322'
   if (!fine) {
-    throw new Error(`${label}: the check exited ${run.status} with ${JSON.stringify(codes)}, ` +
-      `stderr ${JSON.stringify(run.stderr.slice(0, 300))}`)
+    throw new Error(
+      `${label}: the check exited ${run.status} with ${JSON.stringify(codes)}, ` +
+        `stderr ${JSON.stringify(run.stderr.slice(0, 300))}`,
+    )
   }
 }
 
@@ -244,18 +246,24 @@ try {
       }
     }
   }
-  console.log(`${runs} rounds, each project in turn, the order swapped every round; ` +
-    'every run exited as expected.')
+  console.log(
+    `${runs} rounds, each project in turn, the order swapped every round; ` +
+      'every run exited as expected.',
+  )
   console.log('Both projects are tiny, so the ratios say little about a real module.')
   console.log(`bare node, after the first round: ${spread(bare)}`)
   for (const { label } of projects) {
     const { check, tsc: plain } = cold[label] ?? { check: [], tsc: [] }
     const once = first[label]
     console.log(`\n${label}:`)
-    console.log(`  first round (${projects[0]?.label === label ? 'ran first' : 'ran second'}): ` +
-      `cold check ${once?.check.toFixed(0)} ms, tsc --noEmit ${once?.tsc.toFixed(0)} ms`)
-    console.log(`  later rounds, median (range): cold check, own process ${spread(check)}, ` +
-      `tsc --noEmit ${spread(plain)}`)
+    console.log(
+      `  first round (${projects[0]?.label === label ? 'ran first' : 'ran second'}): ` +
+        `cold check ${once?.check.toFixed(0)} ms, tsc --noEmit ${once?.tsc.toFixed(0)} ms`,
+    )
+    console.log(
+      `  later rounds, median (range): cold check, own process ${spread(check)}, ` +
+        `tsc --noEmit ${spread(plain)}`,
+    )
   }
 
   console.log('\npeak memory of the process tree, in runs of their own:')
@@ -270,9 +278,11 @@ try {
       throw new Error(`${label}: a memory run didn't exit as expected`)
     }
     const gap = median([...check, ...plain].map(each => each.gap))
-    console.log(`  ${label}: cold check ${mb(check.map(each => each.mb))}, ` +
-      `tsc --noEmit ${mb(plain.map(each => each.mb))} ` +
-      `(a sample every ${gap.toFixed(0)} ms, not 10)`)
+    console.log(
+      `  ${label}: cold check ${mb(check.map(each => each.mb))}, ` +
+        `tsc --noEmit ${mb(plain.map(each => each.mb))} ` +
+        `(a sample every ${gap.toFixed(0)} ms, not 10)`,
+    )
   }
 
   for (const { label, root } of projects) {
@@ -289,11 +299,15 @@ try {
     for (const [name, times] of Object.entries(laps)) console.log(`    ${name}: ${ms(times)}`)
 
     const { checks, previews } = await warm(root, 30)
-    console.log(`  a whole check, which still starts its own compiler process: ${ms(checks)} ` +
-      `(${checks.length} checks)`)
-    console.log(`  a derived preview to Slack 3 ${ms(previews[3] ?? [])}, ` +
-      `Slack 1 ${ms(previews[1] ?? [])}, ` +
-      `back to the manifest's Slack 2 ${ms(previews[2] ?? [])} (${checks.length} each)`)
+    console.log(
+      `  a whole check, which still starts its own compiler process: ${ms(checks)} ` +
+        `(${checks.length} checks)`,
+    )
+    console.log(
+      `  a derived preview to Slack 3 ${ms(previews[3] ?? [])}, ` +
+        `Slack 1 ${ms(previews[1] ?? [])}, ` +
+        `back to the manifest's Slack 2 ${ms(previews[2] ?? [])} (${checks.length} each)`,
+    )
   }
 
   // A @ts-expect-error over an unrelated error is enough to bring in the second check, which
@@ -302,14 +316,18 @@ try {
   for (const { label, root } of projects) {
     const directed = project({ after })
     if (label !== 'fixture') withRealReact(directed)
-    writeFileSync(join(directed, 'src', 'module.tsx'),
-      `${main}\n// @ts-expect-error\nexport const quiet: number = 'x'\n`)
+    writeFileSync(
+      join(directed, 'src', 'module.tsx'),
+      `${main}\n// @ts-expect-error\nexport const quiet: number = 'x'\n`,
+    )
     const without = await warm(root, 30)
     const withIt = await warm(directed, 30)
-    console.log(`\n${label}, the cost of a directive (30 each, warm): ` +
-      `check ${ms(without.checks)} without, ${ms(withIt.checks)} with; ` +
-      `preview to Slack 3 ${ms(without.previews[3] ?? [])} without, ` +
-      `${ms(withIt.previews[3] ?? [])} with`)
+    console.log(
+      `\n${label}, the cost of a directive (30 each, warm): ` +
+        `check ${ms(without.checks)} without, ${ms(withIt.checks)} with; ` +
+        `preview to Slack 3 ${ms(without.previews[3] ?? [])} without, ` +
+        `${ms(withIt.previews[3] ?? [])} with`,
+    )
   }
 
   for (const { label, root } of projects) {

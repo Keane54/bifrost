@@ -82,8 +82,9 @@ export function runModule(code: string, options: HostOptions): Running {
   const sent: unknown[] = []
   const answer = (name: string, args: Record<string, unknown>): Promise<unknown> => {
     calls.push({ name, args: { ...args } })
-    const capability = Object.entries(options.takes.capabilities)
-      .find(([, entry]) => Object.hasOwn(entry.calls, name))
+    const capability = Object.entries(options.takes.capabilities).find(([, entry]) =>
+      Object.hasOwn(entry.calls, name),
+    )
     if (capability === undefined) return Promise.reject(refusal('unknown-call'))
     const [capabilityName, entry] = capability
     const known = entry.calls[name] ?? []

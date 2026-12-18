@@ -90,7 +90,10 @@ try {
     const sdk = buildSdk(root, candidate)
     const read = (name: string) => readFileSync(join(sdk, 'lib', 'client', name), 'utf8')
     const runtime = runtimeFiles[candidate].map(name => minified(read(name))).join('')
-    const helper = runtimeFiles[candidate].slice(3).map(name => minified(read(name))).join('')
+    const helper = runtimeFiles[candidate]
+      .slice(3)
+      .map(name => minified(read(name)))
+      .join('')
     const types = typeFiles[candidate]
       .map(name => typeLines(readFileSync(join(sdk, 'src', 'client', name), 'utf8')))
       .reduce((sum, count) => sum + count, 0)

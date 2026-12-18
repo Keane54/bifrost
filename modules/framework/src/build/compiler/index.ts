@@ -123,10 +123,7 @@ export interface UncheckedDiagnostic {
 }
 
 export type ModuleDiagnostic =
-  | CapabilityDiagnostic
-  | ConfigurationDiagnostic
-  | UncheckedDiagnostic
-  | TypeScriptDiagnostic
+  CapabilityDiagnostic | ConfigurationDiagnostic | UncheckedDiagnostic | TypeScriptDiagnostic
 
 export interface Diagnostics {
   // The revision of each capability the check counted on.
@@ -240,15 +237,19 @@ export class ModuleCompiler {
     }
     const found = run(session, !reuse)
     const tsconfig = fromRoot(inputs.files.root, session.tsconfig)
-    const unchecked = found.unchecked.map((each): UncheckedDiagnostic => ({
-      code: 'BF-CAP-004',
-      file: fromRoot(inputs.files.root, each.file),
-      line: null,
-      column: null,
-      reason: each.reason,
-      ...(each.project === undefined ? {} : { project: fromRoot(inputs.files.root, each.project) }),
-      tsconfig,
-    }))
+    const unchecked = found.unchecked.map(
+      (each): UncheckedDiagnostic => ({
+        code: 'BF-CAP-004',
+        file: fromRoot(inputs.files.root, each.file),
+        line: null,
+        column: null,
+        reason: each.reason,
+        ...(each.project === undefined
+          ? {}
+          : { project: fromRoot(inputs.files.root, each.project) }),
+        tsconfig,
+      }),
+    )
     const diagnostics = [
       ...unchecked,
       ...found.diagnostics.flatMap(each => {

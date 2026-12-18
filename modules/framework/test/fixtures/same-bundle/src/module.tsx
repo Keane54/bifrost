@@ -119,7 +119,9 @@ function Results() {
     <Stack gap={8}>
       <Text>{searched.scope}</Text>
       {searched.matches !== null && <Text>{found(searched.matches)}</Text>}
-      {searched.matches?.map(text => <Text key={text}>{text}</Text>)}
+      {searched.matches?.map(text => (
+        <Text key={text}>{text}</Text>
+      ))}
     </Stack>
   )
 }

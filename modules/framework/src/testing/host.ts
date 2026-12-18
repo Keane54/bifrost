@@ -7,8 +7,7 @@ import { Buffer } from 'node:buffer'
 // The prelude as the host runs it. It's a function that takes the host's native hooks, puts the
 // globals on the module's global object and gives back the four the host calls into the module
 // with: fire for a timer, event, signal and result.
-export const prelude =
-  `(function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone, inventory) {
+export const prelude = `(function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone, inventory) {
   'use strict';
   const timers = new Map();
   let nextTimer = 1;

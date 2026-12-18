@@ -1157,9 +1157,10 @@ test('aModulesFirstLineSeesTheInventory', async () => {
   }
   const run = runModule(code, { manifest, inventory })
   await run.settle()
-  assert.deepEqual(run.logs.map(line => JSON.parse(line) as unknown), [
-    { keys: ['locale', 'timeZone', 'inventory'], frozen: true, inventory, changed: 'TypeError' },
-  ])
+  assert.deepEqual(
+    run.logs.map(line => JSON.parse(line) as unknown),
+    [{ keys: ['locale', 'timeZone', 'inventory'], frozen: true, inventory, changed: 'TypeError' }],
+  )
 
   const older = runModule(
     `console.log(JSON.stringify(Object.keys(__bifrostEnvironment)),
@@ -1175,7 +1176,10 @@ test('aModulesFirstLineSeesTheInventory', async () => {
   for (const options of current) {
     const run = runModule(sent, options)
     await run.settle()
-    assert.deepEqual(run.logs.map(line => JSON.parse(line) as unknown), [hostInventory])
+    assert.deepEqual(
+      run.logs.map(line => JSON.parse(line) as unknown),
+      [hostInventory],
+    )
   }
 })
 
@@ -1330,8 +1334,7 @@ test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
   // @ts-expect-error github isn't a capability this framework knows
   assert.throws(() => inventoryAt({ github: 1 }), unknownName)
   for (const revision of [0, -1, 1.5, Number.NaN]) {
-    const message =
-      `Invalid revision for slack. Expected a whole number of 1 or more. Got ${revision}.`
+    const message = `Invalid revision for slack. Expected a whole number of 1 or more. Got ${revision}.`
     assert.throws(() => inventoryAt({ slack: revision }), { message })
   }
   const later = { message: "Can't simulate slack revision 2. This SDK supports up to revision 1." }
@@ -1587,7 +1590,11 @@ async function playMatrix(
       const has = at >= call.since
       const outcome = has ? 'answered' : inBaseline ? 'unknown-call' : 'absent'
       assert.ok(run.logs.includes(`${path} ${outcome}`), `${what}: ${run.logs.join(', ')}`)
-      assert.equal(run.calls.some(made => made.name === call.wire), outcome !== 'absent', what)
+      assert.equal(
+        run.calls.some(made => made.name === call.wire),
+        outcome !== 'absent',
+        what,
+      )
 
       const requires = { [call.capability]: call.since }
       const needing = { ...manifest, id: 'matrix', version: '1.0.0', requires }
@@ -1638,10 +1645,12 @@ test('oneBundleWithTheCallWithoutItAndWithoutItsPermission', async () => {
   const withList = inventoryFrom(fixtureCatalogue, latest)
   const withoutList = inventoryFrom(fixtureCatalogue, { ...latest, notes: 1 })
   const reading = { ...manifest, permissions: [{ id: 'notes-read', reason: 'Lists notes.' }] }
-  const router = (asked: typeof manifest): Answer => name => {
-    if (name === 'notes.list' && !('permissions' in asked)) throw refusal('not-allowed')
-    return []
-  }
+  const router =
+    (asked: typeof manifest): Answer =>
+    name => {
+      if (name === 'notes.list' && !('permissions' in asked)) throw refusal('not-allowed')
+      return []
+    }
   const cases: [typeof manifest, CatalogueInventory, string, number][] = [
     [reading, withList, 'listed 0', 1],
     [reading, withoutList, 'fell back to the notes it has', 0],
@@ -1713,14 +1722,16 @@ test('aHookOverACallBifrostHasntGotLeavesNothingUnhandled', async () => {
   assert.deepEqual([ran.status, ran.stderr], [0, ''])
   const run = JSON.parse(ran.stdout) as { logs: string[]; calls: { name: string }[]; tree: Json }
   assert.deepEqual(run.logs, [])
-  assert.deepEqual(run.calls.map(made => made.name), ['slack.channels'])
+  assert.deepEqual(
+    run.calls.map(made => made.name),
+    ['slack.channels'],
+  )
   assert.ok(JSON.stringify(run.tree).includes('"notes not-available-yet, slack unknown-call"'))
 
   const left = await strictRun("Promise.reject(new Error('left alone'))", { manifest })
   assert.notEqual(left.status, 0)
   assert.match(left.stderr, /left alone/)
 })
-
 
 // C2.2 review M3, at the C2W join: a later arg on the Bifrost a run plays. The protocol fixture's
 // next step has board.cards take limit from board 2, and the framework doesn't know board.cards,
