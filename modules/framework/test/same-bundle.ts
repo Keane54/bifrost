@@ -87,15 +87,28 @@ function generatedFrom(files: ReadonlyMap<string, string>, served: Set<string>):
   }
 }
 
-// The module's three built files, with its client made against the baseline given, or against
-// the release table's when it's left out. The esbuild options are the framework build's own
-// (bundleWithInputs in src/build/index.ts), and the manifest and sample data go through the same
-// checks buildModule gives them.
-export async function sameBundle(baseline?: Baseline): Promise<BuiltFiles> {
+// Where a bundle starts: a module's folder and its entry, or a module's code as text, whose imports
+// resolve from this folder as the framework's other test bundles' do.
+export type Entry = { root: string; entry: string } | { code: string }
+
+// The module bundled with its client made against the baseline given, or against the release
+// table's when it's left out. The esbuild options are the framework build's own (bundleWithInputs
+// in src/build/index.ts). The bundle has to have taken the baseline and the Slack calls from the
+// generator's files, or it isn't the client these tests are about.
+export async function bundleAgainst(baseline: Baseline | undefined, entry: Entry): Promise<string> {
   const served = new Set<string>()
+  const start = 'code' in entry
+    ? {
+        stdin: {
+          contents: entry.code,
+          loader: 'tsx' as const,
+          resolveDir: import.meta.dirname,
+          sourcefile: 'module.tsx',
+        },
+      }
+    : { absWorkingDir: entry.root, entryPoints: [entry.entry] }
   const result = await build({
-    absWorkingDir: source,
-    entryPoints: ['src/module.tsx'],
+    ...start,
     write: false,
     bundle: true,
     format: 'iife',
@@ -108,14 +121,19 @@ export async function sameBundle(baseline?: Baseline): Promise<BuiltFiles> {
   })
   const [output] = result.outputFiles
   if (output === undefined) throw new Error('esbuild gave no output for the module')
-  // The bundle has to have taken the baseline and the Slack calls from the generator, or it
-  // isn't the client this fixture is about.
   for (const name of ['baseline.ts', 'slack.ts']) {
     if (!served.has(`${clientFolder}/${name}`)) {
       throw new Error(`The bundle didn't load ${name} from the generator's files`)
     }
   }
-  const code = output.text
+  return output.text
+}
+
+// The module's three built files, with its client made against the baseline given, or against
+// the release table's when it's left out. The manifest and sample data go through the same checks
+// buildModule gives them.
+export async function sameBundle(baseline?: Baseline): Promise<BuiltFiles> {
+  const code = await bundleAgainst(baseline, { root: source, entry: 'src/module.tsx' })
   const manifest = readManifest(source)
   const sample = readFileSync(join(source, 'sample-data.json'), 'utf8')
   checkSampleData(JSON.parse(sample))

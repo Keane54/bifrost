@@ -4,14 +4,26 @@
 // When it isn't, the failure gives the one command that rebuilds it. Node runs this file as it
 // is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join, relative } from 'node:path'
 import { test } from 'node:test'
 
 import { bundle } from '../src/build/index.ts'
 import { inventoryAt, runModule, sampleAnswers } from '../src/testing/index.ts'
 import {
   builtFiles,
+  bundleAgainst,
   clientFiles,
   fixture,
   repo,
@@ -19,6 +31,7 @@ import {
   source,
   testBaseline,
 } from './same-bundle.ts'
+import type { Baseline } from '../../protocol/src/model.ts'
 
 const rebuild = 'node modules/framework/test/same-bundle.ts'
 
@@ -92,5 +105,112 @@ test('theFixtureFallsBackOnlyWhereSlackIsMissing', async () => {
     assert.deepEqual(run.calls.map(made => made.name), calls)
     const steps = run.logs.map(line => JSON.parse(line.replace(/^same-bundle /, '')).step)
     assert.deepEqual(steps, ['client', step, 'done'])
+  }
+
+})
+
+const modules = join(repo, 'modules')
+const framework = join(modules, 'framework')
+const tsc = join(dirname(createRequire(import.meta.url).resolve('typescript/package.json')), 'bin',
+  'tsc')
+
+// Type-checks the framework's client as its own tsconfig.json does, and the fixture's module, with
+// the client's generated files as the generator makes them against the baseline given, in a copy
+// of the framework with those files laid over it. Gives how tsc ended and what it printed, with
+// paths from the copy's framework folder.
+function typeCheck(baseline?: Baseline): { status: number | null; output: string } {
+  const root = mkdtempSync(join(tmpdir(), 'bifrost-client-types-'))
+  try {
+    const copy = join(root, 'framework')
+    cpSync(join(modules, 'tsconfig.base.json'), join(root, 'tsconfig.base.json'))
+    cpSync(join(framework, 'package.json'), join(copy, 'package.json'))
+    cpSync(join(framework, 'src'), join(copy, 'src'), { recursive: true })
+    cpSync(source, join(copy, relative(framework, source)), { recursive: true })
+    for (const [path, text] of clientFiles(baseline)) {
+      writeFileSync(join(copy, relative(framework, path)), text)
+    }
+    symlinkSync(join(modules, 'node_modules'), join(root, 'node_modules'))
+    symlinkSync(join(framework, 'node_modules'), join(copy, 'node_modules'))
+    // The framework's own settings, with the fixture's module in place of types.check.tsx, which
+    // holds the published types to a client where every call is direct.
+    const own = JSON.parse(readFileSync(join(framework, 'tsconfig.json'), 'utf8'))
+    const config = { ...own, include: ['src', `${relative(framework, source)}/src`] }
+    writeFileSync(join(copy, 'tsconfig.json'), JSON.stringify(config))
+    const result = spawnSync(process.execPath, [tsc, '-p', 'tsconfig.json'],
+      { cwd: copy, encoding: 'utf8' })
+    return { status: result.status, output: `${result.stdout}${result.stderr}`.trim() }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+// The client and the fixture's module type-check against the generated files for the release
+// table's baseline, which are the committed ones, and against the test baseline's, where every
+// Slack call is optional, so neither side can come to rely on a call the other baseline lacks.
+test('theClientAndTheFixtureTypeCheckAgainstEitherBaseline', () => {
+  for (const [label, baseline] of [['the release table', undefined], ['the test', testBaseline]] as
+    const) {
+    const checked = typeCheck(baseline)
+    assert.deepEqual(checked, { status: 0, output: '' }, `against ${label}'s baseline`)
+  }
+})
+
+// A module over the three Slack hooks, which shows what each one holds: the page's size or its
+// error's code, the channels' ids or their error's code, and the user's name.
+const slackHooks = `
+  import { BifrostCallError, Panels, Text, render, useSlack, useSlackChannels, useSlackUser }
+    from '../src/index.ts'
+  const shown = (error, value) => error === null ? value
+    : error instanceof BifrostCallError ? error.code : 'not a BifrostCallError'
+  function Main() {
+    const history = useSlack('C0123ABCD', { limit: 2 })
+    const { channels, error } = useSlackChannels()
+    const user = useSlackUser('U0123ABCD')
+    return <Text>{JSON.stringify({
+      history: shown(history.error, history.page?.messages.length ?? null),
+      channels: shown(error, channels.map(channel => channel.id)),
+      user,
+    })}</Text>
+  }
+  render(<Panels panels={{ main: () => <Main /> }} />)
+`
+
+// The Slack hooks in a client made against the test baseline, where Slack is above it. On a
+// Bifrost without Slack each hook sends nothing and reports not-available-yet, and useSlackUser
+// gives null, as it does for any lookup that finds no name, rather than the id. Where slack-read
+// isn't allowed each call goes out once and not-allowed comes back as it is, and where it's
+// allowed each one reads as it always has.
+test('theSlackHooksReportAMissingSlackWithoutACall', async () => {
+  const code = await bundleAgainst(testBaseline, { code: slackHooks })
+  const sample = JSON.parse(readFileSync(join(source, 'sample-data.json'), 'utf8'))
+  const answer = sampleAnswers({
+    ...sample, calls: { ...sample.calls, 'slack.user': { U0123ABCD: 'user-a' } },
+  })
+  const reading = [{ id: 'slack-read', reason: 'Reads the channel.' }]
+  const manifest = (permissions: typeof reading) => ({
+    framework: 1, id: 'slack-hooks', name: 'Slack hooks', version: '1.0.0',
+    panels: [{ id: 'main', title: 'Main' }], permissions,
+  })
+  const withoutSlack = inventoryAt({
+    storage: 1, notify: 1, 'bifrost-data': 1, jobs: 2, discuss: 1, links: 1,
+  })
+  const slackCalls = ['slack.channels', 'slack.history', 'slack.user']
+  const cases = [
+    { asks: reading, inventory: withoutSlack, calls: [],
+      seen: { history: 'not-available-yet', channels: 'not-available-yet', user: null } },
+    { asks: [], inventory: undefined, calls: slackCalls,
+      seen: { history: 'not-allowed', channels: 'not-allowed', user: null } },
+    { asks: reading, inventory: undefined, calls: slackCalls,
+      seen: { history: 2, channels: ['C0123ABCD'], user: 'user-a' } },
+  ]
+  for (const { asks, inventory, calls, seen } of cases) {
+    const run = runModule(code, inventory === undefined
+      ? { manifest: manifest(asks), answer }
+      : { manifest: manifest(asks), answer, inventory })
+    await run.settle()
+    assert.deepEqual(run.logs, [])
+    assert.deepEqual(run.calls.map(made => made.name).sort(), calls)
+    const [text] = run.find('Text').children
+    assert.deepEqual(JSON.parse(String(text)), seen)
   }
 })

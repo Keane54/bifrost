@@ -30,8 +30,10 @@ const notAvailableText = "This call isn't available in this version of Bifrost."
 
 // A call as a hook makes it: the call itself when the host has it, or, when it's absent, one that
 // makes no call and rejects with not-available-yet, so the hook reports it in error like any other
-// refusal. Every hook's call is in the framework baseline today, so this is for a later hook over
-// a call that isn't, which takes it off bifrost as it runs, as orAbsent(bifrost.slack.search).
+// refusal. Every hook's call is in the framework baseline today, but the Slack hooks go through it
+// anyway, so a client made against a lower baseline, as the same-bundle tests make, reports the
+// missing call rather than throwing, and a later hook over a call above the baseline uses it the
+// same way, as orAbsent(bifrost.slack.search).
 export function orAbsent<A extends unknown[], R>(
   made: ((...args: A) => Promise<R>) | undefined,
 ): (...args: A) => Promise<R> {

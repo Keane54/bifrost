@@ -8,11 +8,14 @@
 // error and waits for Refresh: asking again on every update would keep a failing Slack busy for as
 // long as the panel stays open. The updates Bifrost sends when Slack connects or goes, and when
 // the user changes the module's channels or slack-read, say so, and those wake every hook, as what
-// the module can read has changed.
+// the module can read has changed. Each hook makes its call through orAbsent, so on a Bifrost
+// that hasn't got the call it sends nothing and gets not-available-yet, which ends the read until
+// Refresh, as call-failed does.
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { bifrost } from './calls.ts'
 import type { BifrostCallError, Json, SlackChannel, SlackPage } from './calls.ts'
+import { orAbsent } from './hooks.ts'
 import type { CallState } from './hooks.ts'
 import { onSignal } from './signals.ts'
 
@@ -120,7 +123,7 @@ export function useSlack(
         if (now.channel !== channel) return { ...idle, channel, loading: true }
         return now.loading ? now : { ...now, loading: true }
       })
-      bifrost.slack.history(channel, { limit }).then(
+      orAbsent(bifrost.slack.history)(channel, { limit }).then(
         page => {
           if (!live || mine !== latest) return
           setState({ channel, page, loading: false, error: null })
@@ -203,7 +206,7 @@ export function useSlackChannels(): CallState & { channels: readonly SlackChanne
       stopped = false
       const mine = ++latest
       setState(now => (now.loading ? now : { ...now, loading: true }))
-      bifrost.slack.channels().then(
+      orAbsent(bifrost.slack.channels)().then(
         channels => {
           if (live && mine === latest) setState({ channels, loading: false, error: null })
         },
@@ -270,7 +273,7 @@ async function lookUp(id: string): Promise<Lookup> {
   if (lookingUp < mostLookups) lookingUp += 1
   else await new Promise<void>(resolve => waitingLookups.push(resolve))
   try {
-    const user = await bifrost.slack.user(id)
+    const user = await orAbsent(bifrost.slack.user)(id)
     if (user !== null) knownNames.set(id, user.name)
     return { name: user?.name ?? null, ended: false }
   } catch (error) {
