@@ -28,6 +28,7 @@ test('eachPartialRunNamesItsScopeWhatItSkipsAndTheFullSuite', () => {
   assert.deepEqual(scope(['run', '--changed', 'main']), scope(['run', '--changed']))
   assert.deepEqual(scope(['run', '--coverage']), [
     'Host-check tests only, with coverage of host-check/src.',
+    "Code that only runs bundled in a vm or in a child process reads 0%, as V8 can't see it there.",
     `Skipped: ${onNodeTest}.`,
     fullSuite,
   ])

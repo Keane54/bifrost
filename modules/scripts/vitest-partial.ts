@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { vitestPackages } from '../vitest.config.ts'
+import { coveredSource, vitestPackages } from '../vitest.config.ts'
 
 const workspace = join(import.meta.dirname, '..')
 
@@ -41,9 +41,14 @@ export function scope(args: readonly string[]): string[] {
     changed
       ? `${tests} affected by your changes only.`
       : coverage
-        ? `${tests} only, with coverage of ${joined(vitestPackages.map(name => `${name}/src`))}.`
+        ? `${tests} only, with coverage of ${joined(coveredSource)}.`
         : `${tests} only.`,
   ]
+  if (coverage) {
+    lines.push(
+      "Code that only runs bundled in a vm or in a child process reads 0%, as V8 can't see it there.",
+    )
+  }
   const skipped = types || changed ? [`the other tests of ${ran}`] : []
   const left = suites().filter(name => !vitestPackages.includes(name))
   if (left.length > 0) skipped.push(`${joined(left)}, which run on node:test`)

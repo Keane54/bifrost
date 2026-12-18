@@ -37,9 +37,16 @@ const projects = [
   },
 ]
 
-// The packages on Vitest, which scripts/vitest-partial.ts reads to say which suites a partial run
-// leaves out.
-export const vitestPackages = [...new Set(projects.map(project => project.test.root))]
+// The packages on Vitest, by project name less :types, which scripts/vitest-partial.ts reads to
+// say what a partial run skips. The workspace's own tests in test/ will be the workspace project.
+export const vitestPackages = [
+  ...new Set(projects.map(project => project.test.name.replace(/:types$/, ''))),
+]
+
+// The source coverage covers for each of them: a package's src, or the workspace's scripts.
+export const coveredSource = vitestPackages.map(name =>
+  name === 'workspace' ? 'scripts' : `${name}/src`,
+)
 
 export default defineConfig({
   test: {
@@ -54,7 +61,7 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'html', 'json', 'json-summary'],
       // Only the source of the packages above, so the report never reads as the whole workspace's.
-      include: vitestPackages.map(name => `${name}/src/**`),
+      include: coveredSource.map(folder => `${folder}/**`),
     },
     projects,
   },
