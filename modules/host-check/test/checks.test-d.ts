@@ -31,6 +31,7 @@ test('aStandInHasTheShapeOfWhatItStandsInFor', () => {
   expectTypeOf<Environment>().toEqualTypeOf<{
     readonly locale: string
     readonly timeZone: string
+    readonly inventory?: unknown
   }>()
   // @ts-expect-error A call answers with a promise, never straight away.
   assertType<Call>(() => 'answer')
