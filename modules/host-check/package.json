@@ -7,7 +7,7 @@
   },
   "scripts": {
     "build": "node build.ts",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json"
   },
   "dependencies": {
     "@bifrost-modules/module-framework": "workspace:*",

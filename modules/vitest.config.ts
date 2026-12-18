@@ -25,11 +25,13 @@ const projects = [
     test: {
       name: 'host-check:types',
       root: 'host-check',
+      // The type tests check in the module's own program, the tsconfig src is checked with, never
+      // with Node's types, so they see only what a module really gets.
       typecheck: {
         enabled: true,
         only: true,
-        tsconfig: 'test/tsconfig.json',
-        include: ['test/*.test-d.ts'],
+        tsconfig: 'test/tsconfig.types.json',
+        include: ['test/**/*.test-d.ts?(x)'],
       },
     },
   },
