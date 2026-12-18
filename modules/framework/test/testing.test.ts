@@ -1665,3 +1665,62 @@ test('aHookOverACallBifrostHasntGotLeavesNothingUnhandled', async () => {
   assert.notEqual(left.status, 0)
   assert.match(left.stderr, /left alone/)
 })
+
+
+// C2.2 review M3, at the C2W join: a later arg on the Bifrost a run plays. The protocol fixture's
+// next step has board.cards take limit from board 2, and the framework doesn't know board.cards,
+// so the run's Bifrost reads its args only from the inventory inventoryFrom makes, which leaves out
+// an arg that came after the revision it plays. A Bifrost on board 1 doesn't list limit, so sending
+// it anyway is bad-input, withOptions('limit') finds it missing and the module's fallback runs with
+// no call, and a Bifrost on board 2 takes it and gets it exactly once.
+const laterGolden = 'modules/protocol/test/golden/later-client-catalogue.json.golden'
+const laterCatalogue = JSON.parse(readFileSync(join(repo, laterGolden), 'utf8')) as Catalogue
+
+// The fixture's next step's board, made the way calls.ts makes the real calls.
+const laterBoard = `
+  import { call } from '../src/client/calls.ts'
+  import { readSupport } from '../src/client/support.ts'
+  import { baseline } from './fixtures/generated/baseline.ts'
+  import { boardCalls } from './fixtures/generated/board.ts'
+  const board = boardCalls(call, readSupport(globalThis.__bifrostEnvironment, baseline))
+`
+
+test('aLaterArgIsOnlyTakenByABifrostWhoseInventoryListsIt', async () => {
+  const latest = revisionsOf(laterCatalogue)
+  const older = inventoryFrom(laterCatalogue, { ...latest, board: 1 })
+  const newer = inventoryFrom(laterCatalogue, latest)
+  assert.deepEqual(older.capabilities.board?.calls['board.cards'], ['filter'])
+  assert.deepEqual(newer.capabilities.board?.calls['board.cards'], ['filter', 'limit'])
+
+  // Sent straight to the older Bifrost, past the types, limit is bad-input.
+  const direct = await bundle(`
+    ${laterBoard}
+    board.cards({ limit: 5 }).then(() => console.log('answered'), e => console.log(e.code))
+  `)
+  const sent = runModule(direct, { manifest, inventory: older, answer: () => [] })
+  await sent.settle()
+  assert.deepEqual(sent.logs, ['bad-input'])
+  assert.deepEqual(sent.calls, [{ name: 'board.cards', args: { limit: 5 } }])
+
+  // Asked for first, it's missing there, so the fallback runs and nothing is sent, while the newer
+  // Bifrost takes it and gets it once.
+  const guarded = await bundle(`
+    ${laterBoard}
+    const top = board.cards.withOptions('limit')
+    if (top) {
+      top({ limit: 5 }).then(found => console.log('top', found.length), e => console.log(e.code))
+    } else {
+      console.log('every card')
+    }
+  `)
+  const cases: [CatalogueInventory, string, number][] = [
+    [older, 'every card', 0],
+    [newer, 'top 1', 1],
+  ]
+  for (const [inventory, shown, calls] of cases) {
+    const run = runModule(guarded, { manifest, inventory, answer: () => [{ title: 'Plans' }] })
+    await run.settle()
+    assert.deepEqual(run.logs, [shown], shown)
+    assert.deepEqual(run.calls, calls === 0 ? [] : [{ name: 'board.cards', args: { limit: 5 } }])
+  }
+})

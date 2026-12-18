@@ -58,8 +58,8 @@ export type SlackHistoryOptions = {
   readonly since?: number
 }
 
-// slack.history taking the later options in P, and leaving out since, which the framework baseline
-// doesn't have, when P doesn't name it.
+// slack.history taking the later options in P, and leaving out since when P doesn't name it, as the
+// framework baseline doesn't have it.
 export type SlackHistoryCall<P extends keyof SlackHistoryLater> = (
   channel: string,
   options?: Gated<SlackHistoryOptions, 'since', P>,

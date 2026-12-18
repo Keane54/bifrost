@@ -29,8 +29,8 @@ export type BoardCardsOptions = {
   readonly limit?: number
 }
 
-// board.cards taking the later options in P, and leaving out limit, which the framework baseline
-// doesn't have, when P doesn't name it.
+// board.cards taking the later options in P, and leaving out limit when P doesn't name it, as the
+// framework baseline doesn't have it.
 export type BoardCardsCall<P extends keyof BoardCardsLater> = (
   options?: Gated<BoardCardsOptions, 'limit', P>,
 ) => Promise<BoardCard[]>

@@ -50,6 +50,11 @@ const local = (name: string, taken: readonly string[], suffix = 'Arg') =>
 class TSError extends Error {}
 
 // A TypeScript string literal in single quotes, with anything outside printable ASCII escaped.
+// A list of names as a sentence would say it: "a", "a and b", "a, b and c".
+function spoken(names: readonly string[]): string {
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+}
+
 export function tsString(text: string): string {
   let out = '\''
   for (const char of text) {
@@ -252,8 +257,11 @@ function laterTypes(model: CapabilityModel, call: CallModel, later: readonly Lat
   const [first] = later
   const takes = gated.length === 0
     ? `${call.wire} taking every option, as the framework baseline has them all.`
-    : `${call.wire} taking the later options in P, and leaving out ${gated.join(' and ')}, which ` +
-      'the framework baseline doesn\'t have, when P doesn\'t name it.'
+    : gated.length === 1
+      ? `${call.wire} taking the later options in P, and leaving out ${gated[0]} when P doesn't ` +
+        'name it, as the framework baseline doesn\'t have it.'
+      : `${call.wire} taking the later options in P, and leaving out whichever of ` +
+        `${spoken(gated)} P doesn't name, as the framework baseline doesn't have them.`
   return [
     '',
     ...comment([`${call.wire}'s options that came after it, with the ` +
