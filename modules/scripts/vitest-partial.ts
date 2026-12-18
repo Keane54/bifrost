@@ -46,7 +46,8 @@ export function scope(args: readonly string[]): string[] {
   ]
   if (coverage) {
     lines.push(
-      "Code that only runs bundled in a vm or in a child process reads 0%, as V8 can't see it there.",
+      'Code that only runs bundled in a vm or in a child process reads 0%, ' +
+        "as V8 can't see it there.",
     )
   }
   const skipped = types || changed ? [`the other tests of ${ran}`] : []

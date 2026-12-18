@@ -1,9 +1,9 @@
-// Holds the rule that only Vitest's exit status says whether a run passed, on a throwaway project in
-// the workspace, so the real projects are never touched. Vitest's type-check mode is experimental
-// and its summaries mislead: when a type project's tsc can't run, the run exits with 1 while the
-// counts say the type tests passed and the JSON says success. Each case runs straight through
-// Vitest, as pnpm test ends, and through scripts/vitest-partial.ts, as the partial commands do. If
-// a new Vitest changes any of this, a test here says so.
+// Holds the rule that only Vitest's exit status says whether a run passed, on a throwaway project
+// in the workspace, so the real projects are never touched. Vitest's type-check mode is
+// experimental and its summaries mislead: when a type project's tsc can't run, the run exits with
+// 1 while the counts say the type tests passed and the JSON says success. Each case runs straight
+// through Vitest, as pnpm test ends, and through scripts/vitest-partial.ts, as the partial
+// commands do. If a new Vitest changes any of this, a test here says so.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
