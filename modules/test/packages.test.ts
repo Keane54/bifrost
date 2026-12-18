@@ -224,7 +224,8 @@ test('bothPackagesArePublicAndUnlicensed', () => {
 // The workspace tests with Vitest, which brings Vite, the coverage tools and their native parts,
 // all dev dependencies of the workspace alone. None of them may reach what a module installs or
 // runs: neither package depends on one, nothing the framework depends on brings one in, and no
-// code either package ships imports one.
+// code either package ships imports one. Vite and Rolldown are on the list too, so a move of the
+// published build tooling to either has to revisit this test.
 const testTool = /^(?:vitest|vite|@vitest\/.+|rolldown|@rolldown\/.+|lightningcss(?:-.+)?)$/
 
 // The package an import names, so @vitest/expect/dist is @vitest/expect and vite/client is vite.

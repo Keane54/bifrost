@@ -23,7 +23,7 @@ export const slackDemo = {
   out: 'dist-slack',
 }
 
-const modules = [
+export const modules = [
   testModule,
   {
     entry: 'src/demo.tsx',
