@@ -152,9 +152,9 @@ function inventoryLines(specs: Specs, lock: Lock): string[] {
   return [
     ...comment(
       [
-        'What this build implements for modules, which every code line hands the ' +
-          "module: each capability at the revision wire.lock.json gives it, with each call's wire " +
-          'name and the arg keys its parse takes. catalogue.json holds the same inventory.',
+        'What this build implements for modules, which every code line hands the module: each ' +
+          "capability at the revision wire.lock.json gives it, with each call's wire name and " +
+          'the arg keys its parse takes. catalogue.json holds the same inventory.',
       ],
       '',
     ),
@@ -276,10 +276,10 @@ function servicesLines(all: CapabilityModel[]): string[] {
   const lines = [
     ...comment(
       [
-        "Every capability's service, which the router hands each call to: the core's " +
-          "services for a real run, or a sample run's samples, which hold no link to a real one. A " +
-          'spec with no calls, such as links.json, still has its service here, so each set says ' +
-          'what it holds for every capability.',
+        "Every capability's service, which the router hands each call to: the core's services " +
+          "for a real run, or a sample run's samples, which hold no link to a real one. A spec " +
+          'with no calls, such as links.json, still has its service here, so each set says what ' +
+          'it holds for every capability.',
       ],
       '',
     ),
@@ -339,10 +339,10 @@ function limitLines(specs: Specs): string[] {
   const lines = [
     ...comment(
       [
-        "The caps Heimdall keeps on a module's calls, under the names the specs give " +
-          'them. Every module gets standard, and the fields are vars so a test can lower one. Text ' +
-          'caps count UTF-16 units, a range is every value a setting or an arg can take, and a ' +
-          'time is a Duration.',
+        "The caps Heimdall keeps on a module's calls, under the names the specs give them. Every " +
+          'module gets standard, and the fields are vars so a test can lower one. Text caps ' +
+          'count UTF-16 units, a range is every value a ' +
+          'setting or an arg can take, and a time is a Duration.',
       ],
       '',
     ),
@@ -425,7 +425,8 @@ function permissionLines(specs: Specs): string[] {
     ...comment(
       [
         'What a module can ask for in bifrost-module.json, in the order the approval and ' +
-          "Settings list them, which is core.json's order of the specs. Comparable and ModuleTier " +
+          "Settings list them, which is core.json's " +
+          'order of the specs. Comparable and ModuleTier ' +
           'are in Permissions.swift.',
       ],
       '',
@@ -482,7 +483,8 @@ function envelopeLines(specs: Specs): string[] {
     ...comment(
       [
         'The keys sample-data.json takes: version, calls and any sample that sits at ' +
-          'the top of the file, and under calls each call whose answer the file gives. Any other key ' +
+          'the top of the file, and under calls each call ' +
+          'whose answer the file gives. Any other key ' +
           'is refused, so a typo fails rather than being ignored.',
       ],
       '',
@@ -699,7 +701,8 @@ class CapabilitySwift {
           form.most === undefined
             ? []
             : [
-                `most: ${typeof form.most === 'string' ? `limits.${form.most}` : grouped(form.most)}`,
+                'most: ' +
+                  (typeof form.most === 'string' ? `limits.${form.most}` : grouped(form.most)),
               ]
         const unique = form.unique === undefined ? [] : [`unique: \\.${ident(form.unique)}`]
         const parts = [value, ...most, ...unique, this.reader(form.item, call)]
@@ -808,7 +811,8 @@ class CapabilitySwift {
       ...comment(
         [
           `A call of ${spec.capability}.json, once its name and args have passed the ` +
-            'checks. parse is the only way in from the wire, so args of any other shape, an unknown ' +
+            'checks. parse is the only way in from the ' +
+            'wire, so args of any other shape, an unknown ' +
             'key included, are bad-input.',
         ],
         '',
@@ -1120,7 +1124,8 @@ class CapabilitySwift {
         ...comment(
           [
             `${spec.capability}.json has no calls, so its service and its samples meet ` +
-              "this only to sit among every capability's services, where each hears a module's run " +
+              "this only to sit among every capability's " +
+              "services, where each hears a module's run " +
               'end, a switch going off, a Remove and the quit.',
           ],
           '',
@@ -1584,7 +1589,8 @@ export function swiftExamples(specs: Specs): string {
     ...comment(
       [
         'One example from a capability spec: a call made in sample mode, with a ' +
-          'sample-data.json made from the sample it names (none when it names none) and a manifest ' +
+          'sample-data.json made from the sample it ' +
+          'names (none when it names none) and a manifest ' +
           "that asks for grants, and the answer or the refusal's code it gives.",
       ],
       '',

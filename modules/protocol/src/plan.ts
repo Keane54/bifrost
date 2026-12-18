@@ -190,9 +190,8 @@ export function stepSummary(
   const sections: string[] = []
   if (bootstrap) {
     sections.push(
-      '## Wire lock: bootstrap\n\nThe base has no `modules/protocol/wire.lock.json`, ' +
-        'so this run used the reviewed seed as its base. Only the commit that adds the lock should ' +
-        'see this.',
+      '## Wire lock: bootstrap\n\nThe base has no `modules/protocol/wire.lock.json`, so this run ' +
+        'used the reviewed seed as its base. Only the commit that adds the lock should see this.',
     )
   }
   if (breaches.length > 0) {

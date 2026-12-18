@@ -664,7 +664,8 @@ test('aSecondCopyOfTheSdkIsRefusedWhereverItsReached', async t => {
   const nested = (version: string) => {
     const made = withCopy(
       {
-        'src/legacy/old.ts': `import { bifrost } from '@bifrost-modules/module-framework'\n\n${call}`,
+        'src/legacy/old.ts':
+          `import { bifrost } from '@bifrost-modules/module-framework'\n\n` + call,
       },
       version,
     )
@@ -723,8 +724,8 @@ test('aSecondCopyOfTheSdkIsRefusedWhereverItsReached', async t => {
   await assert.rejects(
     compiler(t).check({ root: unresolved }),
     new ModuleCompilerError(
-      "src/module.tsx doesn't resolve @bifrost-modules/module-framework, but another file reaches " +
-        'a copy at ../store/sdk-copy. Install one copy, and check tsconfig paths.',
+      "src/module.tsx doesn't resolve @bifrost-modules/module-framework, but another file " +
+        'reaches a copy at ../store/sdk-copy. Install one copy, and check tsconfig paths.',
     ),
   )
 })

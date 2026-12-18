@@ -363,7 +363,8 @@ test('aCharacterOutsideASCIIInATableIsAnError', () => {
       error.message ===
         `${docsPath}:${line}: the refusals table ` +
           "after this marker would get a row holding a character outside ASCII, which the spec's " +
-          'text needs to say in plain ASCII: | `module-off` | This module has been turned off\\u2026 |',
+          'text needs to say in plain ASCII: | `module-off` ' +
+          '| This module has been turned off\\u2026 |',
   )
 })
 

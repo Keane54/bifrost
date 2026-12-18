@@ -286,8 +286,9 @@ export function tsClient(
       ...comment(
         [
           `${spec.capability}.json's calls, each made through call under its wire name ` +
-            'with only the args Bifrost takes, so a left-out one is dropped rather than sent. A call ' +
-            'that came after the framework baseline is only there when support says the host has ' +
+            'with only the args Bifrost takes, so a left-out one is dropped rather than sent. A ' +
+            'call that came after the framework baseline ' +
+            'is only there when support says the host has ' +
             `it, and is left out otherwise, so a module can test for it.${gated}`,
         ],
         '',
@@ -357,8 +358,8 @@ function laterTypes(model: CapabilityModel, call: CallModel, later: readonly Lat
     gated.length === 0
       ? `${call.wire} taking every option, as the framework baseline has them all.`
       : gated.length === 1
-        ? `${call.wire} taking the later options in P, and leaving out ${gated[0]} when P doesn't ` +
-          "name it, as the framework baseline doesn't have it."
+        ? `${call.wire} taking the later options in P, and leaving out ${gated[0]} ` +
+          "when P doesn't name it, as the framework baseline doesn't have it."
         : `${call.wire} taking the later options in P, and leaving out whichever of ` +
           `${spoken(gated)} P doesn't name, as the framework baseline doesn't have them.`
   return [
@@ -395,7 +396,8 @@ function laterTypes(model: CapabilityModel, call: CallModel, later: readonly Lat
       [
         `${call.wire} as bifrost has it, where withOptions(${tsString(first.name)}) ` +
           `hands back the call typed to take ${first.name} too when the host takes it, as every ` +
-          "host does once the baseline has it, and undefined when it doesn't. Asking makes no call.",
+          'host does once the baseline has it, and ' +
+          "undefined when it doesn't. Asking makes no call.",
       ],
       '',
     ),
@@ -534,8 +536,8 @@ export function tsClientIndex(specs: Specs): string {
     '',
     ...comment(
       [
-        'The caps Bifrost keeps on what a call sends (CallLimits.standard), every ' +
-          "spec's together, for a module to size what it sends: a range as its highest, a time in " +
+        "The caps Bifrost keeps on what a call sends (CallLimits.standard), every spec's " +
+          'together, for a module to size what it sends: a range as its highest, a time in ' +
           'milliseconds and text in UTF-16 units. A call past one is refused rather than cut.',
       ],
       '',
@@ -665,9 +667,9 @@ export function tsTestingIndex(specs: Specs): string {
     '',
     ...comment(
       [
-        'The keys sample-data.json takes (SampleData.topKeys and callKeys): version, ' +
-          'calls and any sample that sits at the top of the file, and under calls each call whose ' +
-          'answer the file gives.',
+        'The keys sample-data.json takes (SampleData.topKeys and callKeys): version, calls and ' +
+          'any sample that sits at the top of the file, and ' +
+          'under calls each call whose answer the file gives.',
       ],
       '',
     ),
@@ -684,9 +686,9 @@ export function tsTestingIndex(specs: Specs): string {
     '',
     ...comment(
       [
-        'What this build of Bifrost implements for modules (HostInventory.current), ' +
-          "which the harness's simulated host can hand a module as Bifrost's code line does. It's " +
-          "the catalogue's own, so the two can't differ.",
+        'What this build of Bifrost implements for modules (HostInventory.current), which the ' +
+          "harness's simulated host can hand a module as Bifrost's code line does. It's the " +
+          "catalogue's own, so the two can't differ.",
       ],
       '',
     ),
@@ -1391,7 +1393,8 @@ class TestingTS {
         'withoutHidden',
         [
           '// The text with every hidden character taken out but the tab and LF with lines, as',
-          "// Bifrost's cleanText leaves it, which drops them rather than turning them into spaces.",
+          "// Bifrost's cleanText leaves it, which drops " +
+            'them rather than turning them into spaces.',
           'function withoutHidden(text: string, lines: boolean): string {',
           "  let clean = ''",
           '  for (const char of text) {',
@@ -1472,7 +1475,8 @@ class TestingTS {
       [
         'list',
         [
-          '// An array of up to most items, each read with read, and with unique no two holding the',
+          '// An array of up to most items, each read ' +
+            'with read, and with unique no two holding the',
           '// same value of that field.',
           'function list<T>(',
           '  value: unknown,',

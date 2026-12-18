@@ -455,8 +455,8 @@ test('inCIARunWithoutABaseIsAnError', () => {
     (error: unknown) =>
       error instanceof BaseError &&
       error.message ===
-        '--base: CI has to name the commit whose ' +
-          'wire.lock.json the specs are checked against, as check.sh does with BIFROST_PROTOCOL_BASE',
+        '--base: CI has to name the commit whose wire.lock.json the specs are checked against, ' +
+          'as check.sh does with BIFROST_PROTOCOL_BASE',
   )
 })
 

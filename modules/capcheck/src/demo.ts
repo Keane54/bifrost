@@ -86,7 +86,8 @@ function text(each: ModuleDiagnostic): string {
     ...(each.suppressedBy === undefined
       ? []
       : [
-          `  // @${each.suppressedBy} above hides TypeScript's error for this call, not this check.`,
+          `  // @${each.suppressedBy} above hides TypeScript's error ` +
+            'for this call, not this check.',
         ]),
   ].join('\n')
 }

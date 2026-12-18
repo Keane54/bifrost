@@ -780,8 +780,8 @@ test('theStepSummaryShowsWhatNeedsAPerson', () => {
   const summary = stepSummary(narrowed.entries, narrowed.breaches, true)
   assert.ok(
     summary.startsWith(
-      '## Wire lock: bootstrap\n\nThe base has no ' +
-        '`modules/protocol/wire.lock.json`, so this run used the reviewed seed as its base. Only the ' +
+      '## Wire lock: bootstrap\n\nThe base has no `modules/protocol/wire.lock.json`, so this run ' +
+        'used the reviewed seed as its base. Only the ' +
         'commit that adds the lock should see this.\n',
     ),
     summary,
@@ -867,8 +867,8 @@ test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
       ),
     ).breaches,
     [
-      'capabilities/slack.json: the enum MessageKind gained the value ' +
-        "huddle, which an answer can give, so an installed module could meet a value it doesn't know",
+      'capabilities/slack.json: the enum MessageKind gained the value huddle, which an answer ' +
+        "can give, so an installed module could meet a value it doesn't know",
     ],
   )
 

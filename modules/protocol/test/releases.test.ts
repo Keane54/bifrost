@@ -243,9 +243,9 @@ test('aRecordNeverTakesAFabricatedOrMismatchedRow', () => {
     [earlier.releaseRefusals, earlier.written],
     [
       [
-        'releases.json: the framework 1 baseline has notes at 3, but 1.8.0, the first release with ' +
-          'the module host, has 2, and the baseline froze with 1.9.0, so look into it before ' +
-          'changing either',
+        'releases.json: the framework 1 baseline has notes at 3, but 1.8.0, the first release ' +
+          'with the module host, has 2, and the baseline froze ' +
+          'with 1.9.0, so look into it before changing either',
       ],
       [],
     ],
@@ -315,8 +315,8 @@ test('theBaselineRisesBeforeTheFirstRowAndIsFrozenAfterIt', () => {
     [record.releaseRefusals, record.written],
     [
       [
-        'releases.json: the framework 1 baseline has notes at 1, but 1.8.0, the first release with ' +
-          "the module host, has 2, so set the baseline to 1.8.0's",
+        'releases.json: the framework 1 baseline has notes at 1, but 1.8.0, the first release ' +
+          "with the module host, has 2, so set the baseline to 1.8.0's",
       ],
       [],
     ],
@@ -474,9 +474,8 @@ test('aLaterTagWithNoLockIsLookedInto', () => {
   writeTable(protocol, tableOf(shipped, [row180]))
   git(root, 'tag', 'v1.9.0', 'v1.7.0')
   assert.deepEqual(releaseCheck(protocol, root).refused, [
-    'v1.9.0 has no wire.lock.json, though ' +
-      'it came after v1.8.0, the first release with the module host, so look into what it shipped ' +
-      'before releasing.',
+    'v1.9.0 has no wire.lock.json, though it came after v1.8.0, the first release with the ' +
+      'module host, so look into what it shipped before releasing.',
   ])
 
   git(root, 'tag', '-d', 'v1.9.0')
