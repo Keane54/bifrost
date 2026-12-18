@@ -51,11 +51,12 @@ export async function bundle(options: BundleOptions): Promise<string> {
   return (await bundleWithInputs(options)).code
 }
 
-// The bundle, and every file esbuild read to make it, as esbuild's metafile names them: paths
-// from the module's folder, with / between folders.
+// The bundle, and every file esbuild read to make it, as esbuild's metafile names them (paths
+// from the module's folder, with / between folders), with how many bytes of the bundle each one
+// gave it.
 async function bundleWithInputs(
   options: BundleOptions,
-): Promise<{ code: string; inputs: string[] }> {
+): Promise<{ code: string; inputs: Record<string, number> }> {
   const result = await build({
     absWorkingDir: resolve(options.root),
     entryPoints: [options.entry ?? 'src/module.tsx'],
@@ -71,7 +72,14 @@ async function bundleWithInputs(
   })
   const [output] = result.outputFiles
   if (output === undefined) throw new BuildError('esbuild gave no output for the module.')
-  return { code: output.text, inputs: Object.keys(result.metafile.inputs) }
+  const inputs: Record<string, number> = {}
+  for (const path of Object.keys(result.metafile.inputs)) inputs[path] = 0
+  for (const { inputs: parts } of Object.values(result.metafile.outputs)) {
+    for (const [path, { bytesInOutput }] of Object.entries(parts)) {
+      inputs[path] = (inputs[path] ?? 0) + bytesInOutput
+    }
+  }
+  return { code: output.text, inputs }
 }
 
 export interface BuildModuleOptions extends BundleOptions {
@@ -90,6 +98,9 @@ export interface Built {
   codeSha256: string
   // The size of module.js.
   bytes: number
+  // Every file esbuild read to make module.js, as a path from the module's folder with / between
+  // folders, and how many bytes of module.js came from it, 0 for one that added nothing.
+  inputs: Readonly<Record<string, number>>
 }
 
 // Checks the manifest and the sample data, bundles the code, checks the out folder holds none of
@@ -110,7 +121,7 @@ export async function buildModule(options: BuildModuleOptions): Promise<Built> {
   if (code.length > moduleLimits.codeBytes) {
     throw new BuildError(`module.js is ${code.length} bytes, and Bifrost takes up to 4 MiB.`)
   }
-  refuseAnOutTheCodeUses(root, out, options.out ?? 'dist', bundled.inputs)
+  refuseAnOutTheCodeUses(root, out, options.out ?? 'dist', Object.keys(bundled.inputs))
   const codeSha256 = sha256(code)
 
   rmSync(out, { recursive: true, force: true })
@@ -119,7 +130,7 @@ export async function buildModule(options: BuildModuleOptions): Promise<Built> {
   const built = { ...manifest, codeSha256 }
   writeFileSync(join(out, 'bifrost-module.json'), `${JSON.stringify(built, null, 2)}\n`)
   if (sample !== null) writeFileSync(join(out, 'sample-data.json'), sample)
-  return { out, codeSha256, bytes: code.length }
+  return { out, codeSha256, bytes: code.length, inputs: bundled.inputs }
 }
 
 export function sha256(bytes: Uint8Array): string {

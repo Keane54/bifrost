@@ -15,7 +15,7 @@ import { sampleRefusals, sampleRules } from '../src/build/sample-data.ts'
 import type { SampleRefusal } from '../src/build/sample-data.ts'
 import { runModule } from '../src/testing/index.ts'
 import { findLet, readCaseTexts, readFields, readSwift, SwiftFields } from './swift-source.ts'
-import { manifest, tempModule } from './temp-module.ts'
+import { code as moduleCode, manifest, tempModule } from './temp-module.ts'
 
 const listing = (folder: string) => readdirSync(folder).sort()
 
@@ -46,6 +46,27 @@ test('theBuildWritesTheHashOfItsOwnCode', async t => {
 
   // The same code builds to the same file, so its hash names it.
   assert.equal((await buildModule({ root })).codeSha256, built.codeSha256)
+})
+
+// The build lists every file esbuild read, with how many bytes of module.js came from each, so a
+// test can tell whose code a module carries. A file that only brings types adds nothing.
+test('theBuildSaysHowMuchOfModuleJsEachFileGave', async t => {
+  const root = tempModule(t, {
+    'src/module.tsx': `import './logs.ts'\nimport './types.ts'\n${moduleCode}`,
+    'src/logs.ts': "console.log('started')\n",
+    'src/types.ts': 'export type Panel = { id: string }\n',
+  })
+  const built = await buildModule({ root })
+  assert.deepEqual(Object.keys(built.inputs).sort(), [
+    'src/logs.ts',
+    'src/module.tsx',
+    'src/types.ts',
+  ])
+  assert.ok((built.inputs['src/module.tsx'] ?? 0) > 0)
+  assert.ok((built.inputs['src/logs.ts'] ?? 0) > 0)
+  assert.equal(built.inputs['src/types.ts'], 0)
+  const total = Object.values(built.inputs).reduce((sum, bytes) => sum + bytes, 0)
+  assert.ok(total > 0 && total <= built.bytes, `${total} of ${built.bytes}`)
 })
 
 test('theBuildEmptiesDistFirst', async t => {
