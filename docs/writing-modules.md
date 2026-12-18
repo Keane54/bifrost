@@ -283,11 +283,15 @@ const lastWeek = ranged ? await ranged(channel, { cursor: oldest, since: weekAgo
 ```
 
 Asking makes no call, so it's fine on every render, and the call it hands back sends exactly what
-you pass it. You can only name an option that came after the baseline, so one every Bifrost takes,
+you pass it. You can name any option that came after the call itself, so one that came with it,
 or a misspelt one, is a type error, and a name that could be either of two, such as a variable typed
 `'cursor' | 'since'`, unlocks neither. Pass a later option without asking and your editor says the
-value isn't assignable to `undefined`, or to `never` with `exactOptionalPropertyTypes` on, as
-that's all the call can count on taking.
+value isn't assignable to `undefined` or `never`, as that's all the call can count on taking.
+
+Once a later framework's baseline has `cursor`, every Bifrost your module can run on takes it, so
+`history` takes it directly, but `withOptions('cursor')` still compiles and always hands back the
+call, so code you wrote against the older framework keeps working without a change. You can drop
+the guard then if you like, but you don't have to.
 
 The call `withOptions()` hands back fits anywhere `typeof bifrost.slack.history` does, so a hook or
 helper of your own that takes the call can be handed `page ?? bifrost.slack.history` on every

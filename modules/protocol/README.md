@@ -489,26 +489,37 @@ fixture's notes at 1, so `client-notes.ts.golden` shows a call above it, and the
 `test/fixtures/generated` holds copies of that file and `client-baseline.ts.golden`, which its
 client tests and types check run.
 
-An arg that came after both its call and the baseline is a later option, which a host that has
-the call may still not take. The generator types it out of the call and hands the call out through
-`withOptions` from the framework's `client/options.ts`, so
-`bifrost.slack.history.withOptions('cursor')` gives the same function back, typed to take cursor,
-when `support.hasArg(wire, 'cursor')` says the host lists it, and `undefined` otherwise, without
-making a call. Each such call gets four types:
-`<Name>Later`, its later options with the revision that brought each, `<Name>Options`, every
-option it takes, `<Name>Call<P>`, the call taking the later options in P, which `Gated` types the
-rest of as `never`, and `<Name><P>`, an intersection of that call and its `withOptions`, where
-`<Name>` is the capability and the client name in Pascal case, such as `SlackHistory`. It's an
-intersection rather than an interface because TypeScript compares two instances of one interface
-by P alone, and the call `withOptions` hands back wouldn't then fit where bifrost's own is asked
-for. A later option has to be in the call's `{ }` group, and the generator refuses one by position.
-A call with no later options, which is every real call today, is emitted as it was, so the real
-client doesn't change until a spec gains one. The emitter tests prove it on `test/later.ts`, the
-good fixture one step on, where slack.history takes cursor from slack 2 and since from slack 3
-against a baseline with slack at 1, with golden copies of that step's slack client and catalogue
-named `later-*.golden`, and the framework's `test/fixtures/generated/slack.ts` is a copy of the
-first for its client tests and its type tests, which `pnpm typecheck` runs with
-`exactOptionalPropertyTypes` off and on.
+An arg that came after its call is a later option, which a host that has the call may not take.
+The generator hands such a call out through `withOptions` from the framework's
+`client/options.ts`, so `bifrost.slack.history.withOptions('cursor')` gives the same function
+back, typed to take cursor, when `support.hasArg(wire, 'cursor')` says the host takes it, and
+`undefined` otherwise, without making a call. Each such call gets four types, all type aliases,
+so a spec type with one of their names fails to compile rather than merging into it:
+`<Name>Later`, every later option with the revision that brought it, `<Name>Options`, every
+option it takes, `<Name>Call<P>`, the call taking the later options in P, which `Gated` types as
+`never` only for the later options the baseline doesn't have yet, and `<Name><P>`, an
+intersection of that call and its `withOptions`, where `<Name>` is the capability and the client
+name in Pascal case, such as `SlackHistory`. It's an intersection rather than an interface because
+TypeScript compares two instances of one interface by P alone, and the call `withOptions` hands
+back wouldn't then fit where bifrost's own is asked for.
+
+`<Name>Later` only grows, whatever the baseline, so once a later framework's baseline has an
+option, the call takes it directly and `withOptions` still names it, and a module's guard for it
+keeps compiling. `support.hasArg` also answers true for an arg the baseline lists for the call,
+so that guard always gets the call back. A later option has to be in the call's `{ }` group, and
+the generator refuses one by position with the two lines `capabilities/<name>.json: <wire>` and
+`Move "<arg>" into the options object. Later arguments must support withOptions().` A call with
+no later options, which is every real call today, is emitted as it was, so the real client doesn't
+change until a spec gains one.
+
+The emitter tests prove it on `test/later.ts`, the good fixture one step on, where slack.history
+takes cursor from slack 2 and since from slack 3, and board.cards limit from board 2, against a
+baseline with slack and board at 1. Golden copies of that step's slack and board clients and
+catalogue are named `later-*.golden`, and its slack client and baseline made against baselines
+with slack at 2 and at 3 are `later-at2-*` and `later-at3-*`. The framework's
+`test/fixtures/generated` holds copies of them for its client tests and type tests, which
+`pnpm typecheck` runs with `exactOptionalPropertyTypes` off and on, and `baselines.test.ts`
+type-checks one author's unchanged code against the slack clients at all three baselines.
 
 On the host side, `not-available-yet` is only ever sent by a build with no call services, which no
 build with a host is, so a module sees it from a hook and not from Bifrost. The docs' row for it
