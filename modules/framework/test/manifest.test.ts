@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { icons } from '../src/blocks/schema.ts'
+import type { ManifestRefusal } from '../src/build/manifest.ts'
 import {
   checkManifest,
   checkRequires,
@@ -21,8 +22,8 @@ import {
   parseHost,
   permissionIds,
 } from '../src/build/manifest.ts'
-import type { ManifestRefusal } from '../src/build/manifest.ts'
 import { checkTag, parseVersion, versionRules } from '../src/build/version.ts'
+import type { Environment } from './swift-source.ts'
 import {
   findLet,
   matchesBetween,
@@ -32,7 +33,6 @@ import {
   readSwift,
   SwiftRange,
 } from './swift-source.ts'
-import type { Environment } from './swift-source.ts'
 import { manifest } from './temp-module.ts'
 
 const manifestSwift = readSwift('Heimdall/Model/ModuleManifest.swift')

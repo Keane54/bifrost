@@ -9,10 +9,10 @@ import {
   Heading,
   Panel,
   Row,
+  render,
   Stack,
   Text,
   TextField,
-  render,
 } from '@bifrost-modules/module-framework'
 import { useState } from 'react'
 

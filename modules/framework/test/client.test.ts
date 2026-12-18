@@ -5,13 +5,14 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { test } from 'node:test'
 
 import React from 'react'
 
 import { call, member } from '../src/client/calls.ts'
 import { orAbsent } from '../src/client/hooks.ts'
+import type { SlackPage } from '../src/client/index.ts'
 import {
   BifrostCallError,
   bifrost,
@@ -24,17 +25,16 @@ import {
   useSlackUser,
   useStorage,
 } from '../src/client/index.ts'
-import type { SlackPage } from '../src/client/index.ts'
 import { hostFrom, readSupport } from '../src/client/support.ts'
 import { createRoot } from '../src/renderer/renderer.ts'
 import { hostInventory } from '../src/testing/generated/index.ts'
-import { runModule } from '../src/testing/index.ts'
 import type { RunOptions } from '../src/testing/index.ts'
+import { runModule } from '../src/testing/index.ts'
 import { bundle } from './bundle.ts'
 import { baseline as fixtureBaseline } from './fixtures/generated/baseline.ts'
 import { notesCalls } from './fixtures/generated/notes.ts'
-import { slackCalls } from './fixtures/generated/slack.ts'
 import type { SlackHistory, SlackMessage } from './fixtures/generated/slack.ts'
+import { slackCalls } from './fixtures/generated/slack.ts'
 import { record, settle, waitFor } from './harness.ts'
 
 const h = React.createElement

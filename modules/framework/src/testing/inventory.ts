@@ -7,8 +7,8 @@
 // reads too.
 import { byCodePoint, printableID } from '../build/manifest.ts'
 import type { CapabilityName } from '../client/generated/baseline.ts'
-import { catalogue } from '../client/generated/catalogue.ts'
 import type { Catalogue, CatalogueInventory } from '../client/generated/catalogue.ts'
+import { catalogue } from '../client/generated/catalogue.ts'
 
 // The revision of each capability a host has. A capability left out is one it doesn't have.
 export type Revisions<Name extends string = string> = { readonly [name in Name]?: number }

@@ -2,13 +2,17 @@
 // answers turn a call down where Bifrost would, and the batch checker takes a DiscussButton's
 // cards exactly as a Discuss request does. A name Bifrost doesn't know is unknown-call, and args of
 // any other shape, a key it doesn't know included, are bad-input.
-import { limits } from '../client/calls.ts'
+
 import type { DiscussCard } from '../client/calls.ts'
+import { limits } from '../client/calls.ts'
 import { readDiscussCard } from './generated/discuss.ts'
 import type { ParsedCall } from './generated/index.ts'
 import { slackFormats } from './generated/slack.ts'
 import { storageFormats } from './generated/storage.ts'
 
+// The text checks the generated parse calls, which live in a file of their own so the generated
+// files never import this one, which imports them.
+export { callText, hasStackedMarks, maxMarksPerCharacter } from './call-text.ts'
 // A call as Bifrost reads it, and the reading itself, which the specs generate: every call is read
 // by its capability's parse, which takes a null that's there as a value, so notify's null body and
 // slack.history's null limit are bad-input as in Bifrost. A job's prompt and input are the one
@@ -16,9 +20,6 @@ import { storageFormats } from './generated/storage.ts'
 // text.
 export { parseCall } from './generated/index.ts'
 export type { ParsedCall }
-// The text checks the generated parse calls, which live in a file of their own so the generated
-// files never import this one, which imports them.
-export { callText, hasStackedMarks, maxMarksPerCharacter } from './call-text.ts'
 
 // The shapes of Slack's ids, slack.json's formats (SlackIDs.swift). A channel is C and 8 to 12
 // capital letters or digits, which leaves out direct messages (D) and group messages (G), a user

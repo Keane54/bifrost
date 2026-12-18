@@ -11,14 +11,15 @@
 //   also give module-client.ts, the file the SDK publishes and the compiler replaces.
 //
 // None of this is the framework's client: it's only built into a test SDK in a temporary folder.
+
+import { clientDeclarations } from '../../../framework/src/build/compiler/declarations.ts'
 import type {
   Catalogue,
   CatalogueOperation,
   SdkBinding,
 } from '../../../framework/src/build/compiler/index.ts'
-import { clientDeclarations } from '../../../framework/src/build/compiler/declarations.ts'
-import { baselineRevisions, generate } from './fixture.ts'
 import type { Variant } from './fixture.ts'
+import { baselineRevisions, generate } from './fixture.ts'
 
 export const candidates = ['supports', 'with-options', 'revision', 'separate'] as const
 export type Candidate = (typeof candidates)[number]

@@ -6,8 +6,8 @@
 // and caps keys, which the wire lock doesn't read, so rewording one of those never needs a new
 // revision, and when something came is the lock's, which the generator keeps.
 import type { Introduced, Lock } from './lock.ts'
-import { capabilityModel, isOptional } from './model.ts'
 import type { CallModel, CapabilityModel } from './model.ts'
+import { capabilityModel, isOptional } from './model.ts'
 import type { Releases } from './releases.ts'
 import type { CapRow, DocText, Limit, Refusal, Spec, Specs } from './spec.ts'
 

@@ -6,8 +6,9 @@
 // a module can run on has. It's advice for the module's own client and nothing more: Heimdall
 // checks every call again, so a wrong answer here can only cost a module a call, never get it
 // one, and nothing here knows what the user allowed or connected.
-import { baseline, inventorySchema } from './generated/baseline.ts'
+
 import type { CapabilityName } from './generated/baseline.ts'
+import { baseline, inventorySchema } from './generated/baseline.ts'
 
 // A capability as the inventory holds it: its revision, and each call's wire name with the arg
 // keys the host takes for it.

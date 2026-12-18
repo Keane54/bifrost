@@ -18,7 +18,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-
+import type { Candidate } from './emit.ts'
 import {
   clientText,
   model,
@@ -27,7 +27,6 @@ import {
   surfaceText,
   tablesText,
 } from './emit.ts'
-import type { Candidate } from './emit.ts'
 import { fixtureRoot } from './fixture.ts'
 
 const modules = join(import.meta.dirname, '..', '..', '..')

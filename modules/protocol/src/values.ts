@@ -3,8 +3,9 @@
 // than as a puzzling failure when the examples run. It's the checker's own reading of the forms.
 // The generated parse and wire code on each side, and the examples run through both, stay what
 // counts.
-import { countRange } from './pattern.ts'
+
 import type { PatternAtom, RangeLimits } from './pattern.ts'
+import { countRange } from './pattern.ts'
 import type { Field, ValueForm } from './spec.ts'
 
 // What a form can name: the spec's formats, enums and types, and the limits it and core.json

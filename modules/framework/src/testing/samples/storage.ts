@@ -3,12 +3,11 @@
 // module's real storage. It keeps the real storage's cap, measured the same way, so a module that
 // fills its storage here fills it for real too.
 import { Buffer } from 'node:buffer'
-
-import { BifrostCallError } from '../../client/calls.ts'
 import type { Json } from '../../client/calls.ts'
+import { BifrostCallError } from '../../client/calls.ts'
 import { storageLimits } from '../../client/generated/storage.ts'
-import { storageRefusalTexts } from '../generated/storage.ts'
 import type { StorageParsedCall } from '../generated/storage.ts'
+import { storageRefusalTexts } from '../generated/storage.ts'
 
 type JsonObject = { [key: string]: Json }
 

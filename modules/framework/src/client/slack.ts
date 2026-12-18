@@ -12,11 +12,10 @@
 // that hasn't got the call it sends nothing and gets not-available-yet, which ends the read until
 // Refresh, as call-failed does.
 import { useCallback, useEffect, useRef, useState } from 'react'
-
-import { bifrost } from './calls.ts'
 import type { BifrostCallError, Json, SlackChannel, SlackPage } from './calls.ts'
-import { orAbsent } from './hooks.ts'
+import { bifrost } from './calls.ts'
 import type { CallState } from './hooks.ts'
+import { orAbsent } from './hooks.ts'
 import { onSignal } from './signals.ts'
 
 // How long useSlack waits before it asks again for a pending page, and useSlackChannels after a

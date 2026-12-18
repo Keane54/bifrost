@@ -10,19 +10,18 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-
-import { API as AsyncAPI } from 'typescript/async'
+import { test } from 'node:test'
 import {
   getTouchingPropertyName,
   isCallExpression,
   isPropertyAccessExpression,
 } from 'typescript/ast'
-import { createFileSystemLayer, createFileSystemWithLib, serverFS } from 'typescript/fs'
+import { API as AsyncAPI } from 'typescript/async'
 import type { FileSystemCallbacks } from 'typescript/fs'
-import { API } from 'typescript/sync'
+import { createFileSystemLayer, createFileSystemWithLib, serverFS } from 'typescript/fs'
 import type { Diagnostic, Program, SyntheticProjectId } from 'typescript/sync'
+import { API } from 'typescript/sync'
 
 const pin = '7.1.1-rc'
 

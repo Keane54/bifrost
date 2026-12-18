@@ -13,11 +13,11 @@ import { after, test } from 'node:test'
 
 import { BaseError, chosenBase, defaultBase } from '../src/base.ts'
 import { loadSpecs, SpecError } from '../src/check.ts'
-import { lockText, readLock } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
+import { lockText, readLock } from '../src/lock.ts'
 import { planLock } from '../src/plan.ts'
-import { run } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
+import { run } from '../src/run.ts'
 import type { Spec } from '../src/spec.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')

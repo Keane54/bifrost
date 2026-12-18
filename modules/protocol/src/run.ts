@@ -35,11 +35,12 @@ import { basename, dirname, join, relative } from 'node:path'
 import { BaseError, fileAt, protocolIn, readBase } from './base.ts'
 import { loadSpecs, SpecError } from './check.ts'
 import { docsPath } from './emit-docs.ts'
-import { lockText, readLock } from './lock.ts'
 import type { Lock } from './lock.ts'
+import { lockText, readLock } from './lock.ts'
 import { checkOutput, generatedFolders, OutputError, outputs } from './outputs.ts'
-import { planLock } from './plan.ts'
 import type { EntryPlan } from './plan.ts'
+import { planLock } from './plan.ts'
+import type { ReleaseRow, Releases } from './releases.ts'
 import {
   loadReleases,
   readReleases,
@@ -49,7 +50,6 @@ import {
   tableProblems,
   tagReader,
 } from './releases.ts'
-import type { ReleaseRow, Releases } from './releases.ts'
 
 export interface RunOptions {
   // The repo has no modules.md, as a test's own repo often hasn't, so the run writes no tables.

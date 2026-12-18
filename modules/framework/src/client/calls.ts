@@ -5,13 +5,13 @@
 import { bifrostDataCalls } from './generated/bifrost-data.ts'
 import { discussCalls } from './generated/discuss.ts'
 import { limits, refusalCodes } from './generated/index.ts'
-import { jobsCalls } from './generated/jobs.ts'
 import type { JobAnswer } from './generated/jobs.ts'
+import { jobsCalls } from './generated/jobs.ts'
 import { notifyCalls } from './generated/notify.ts'
 import { slackCalls } from './generated/slack.ts'
 import { storageCalls } from './generated/storage.ts'
-import { hostFrom, support } from './support.ts'
 import type { Support } from './support.ts'
+import { hostFrom, support } from './support.ts'
 
 // The answers of the calls that read Bifrost's data, which bifrost-data.json describes.
 export type {
@@ -23,11 +23,11 @@ export type {
   Usage,
   UsageWindow,
 } from './generated/bifrost-data.ts'
-// A job's answer, which jobs.json describes.
-export type { JobAnswer } from './generated/jobs.ts'
 // A card the user can copy from when Bifrost shows a Discuss request, which discuss.json
 // describes. It never goes with their prompt.
 export type { DiscussCard } from './generated/discuss.ts'
+// A job's answer, which jobs.json describes.
+export type { JobAnswer } from './generated/jobs.ts'
 // What the Slack calls give, which slack.json describes: a public channel the user chose, one
 // message, whose text is in Slack's own markup for slackText to read, and a page of them. A page
 // can hold fewer messages than were asked for, as Bifrost keeps each answer under the host's size

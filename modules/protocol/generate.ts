@@ -36,7 +36,7 @@ import { BaseError, chosenBase } from './src/base.ts'
 import { SpecError } from './src/check.ts'
 import { OutputError } from './src/outputs.ts'
 import { stepSummary, summaryLines } from './src/plan.ts'
-import { releaseCheck, ReleaseError } from './src/releases.ts'
+import { ReleaseError, releaseCheck } from './src/releases.ts'
 import { run } from './src/run.ts'
 
 const usage =

@@ -17,9 +17,8 @@
 import { Buffer } from 'node:buffer'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-
-import { build } from 'esbuild'
 import type { Plugin } from 'esbuild'
+import { build } from 'esbuild'
 
 import { loadSpecs } from '../../protocol/src/check.ts'
 import { readLock } from '../../protocol/src/lock.ts'

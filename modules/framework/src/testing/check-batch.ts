@@ -8,8 +8,9 @@
 // would have hidden. Heimdall stops at the first op it refuses and takes nothing from that batch,
 // so a refused batch gives one line, saying what's wrong in plain words, and leaves the tree as it
 // was.
-import { blocks, icons, maxWireID, moduleLimits } from '../blocks/schema.ts'
+
 import type { BlockRule, BlockType, PropRule } from '../blocks/schema.ts'
+import { blocks, icons, maxWireID, moduleLimits } from '../blocks/schema.ts'
 import { isHostName } from '../build/manifest.ts'
 import type { Json } from '../client/calls.ts'
 import { limits } from '../client/calls.ts'

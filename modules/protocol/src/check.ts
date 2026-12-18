@@ -6,12 +6,12 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { camel, parseClient, sdkRoot } from './model.ts'
-import { parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
-import { primitives } from './spec.ts'
+import { parsePattern } from './pattern.ts'
 import type { Core, Field, Spec, Specs, ValueForm } from './spec.ts'
-import { codePoint, isHidden, valueProblem } from './values.ts'
+import { primitives } from './spec.ts'
 import type { Forms, Way } from './values.ts'
+import { codePoint, isHidden, valueProblem } from './values.ts'
 
 export interface Problem {
   file: string

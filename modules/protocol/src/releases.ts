@@ -15,10 +15,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 
 import { fileAt, isShallow, protocolLocks, tagCommit, tags } from './base.ts'
-import { pathText, SpecError } from './check.ts'
 import type { Problem } from './check.ts'
-import { readLock } from './lock.ts'
+import { pathText, SpecError } from './check.ts'
 import type { Lock } from './lock.ts'
+import { readLock } from './lock.ts'
 
 export interface ReleaseRow {
   // The release's version, such as 1.8.0, whose tag is v1.8.0.

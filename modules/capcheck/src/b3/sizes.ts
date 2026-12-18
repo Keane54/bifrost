@@ -14,8 +14,8 @@ import { gzipSync } from 'node:zlib'
 
 import { clientDeclarations } from '../../../framework/src/build/compiler/declarations.ts'
 import { bundle } from '../../../framework/src/build/index.ts'
-import { candidates, compilerCatalogue, model } from './emit.ts'
 import type { Candidate } from './emit.ts'
+import { candidates, compilerCatalogue, model } from './emit.ts'
 import { buildSdk, exampleFiles, moduleProject, removeWorkspace, workspace } from './workspace.ts'
 
 // esbuild is the framework's, as the lab doesn't install its own.

@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { test } from 'node:test'
 
 import { attachRelease } from '../src/release/index.ts'
-import { fakeGh } from './fake-gh.ts'
 import type { FakeGhOptions } from './fake-gh.ts'
+import { fakeGh } from './fake-gh.ts'
 import { manifest, tempModule } from './temp-module.ts'
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`

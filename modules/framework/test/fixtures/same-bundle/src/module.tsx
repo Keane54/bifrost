@@ -8,9 +8,8 @@
 // one. It logs a line for each step saying what it saw, which the Swift tests read from the
 // host's log, while they count the calls themselves as each one reaches Bifrost.
 import { useLayoutEffect, useSyncExternalStore } from 'react'
-
-import { BifrostCallError, Panels, Stack, Text, bifrost, render } from '../../../../src/index.ts'
 import type { Json } from '../../../../src/index.ts'
+import { BifrostCallError, bifrost, Panels, render, Stack, Text } from '../../../../src/index.ts'
 
 type Fields = Record<string, Json>
 

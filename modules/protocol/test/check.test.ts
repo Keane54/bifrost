@@ -9,9 +9,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-
-import { loadSpecs, problemLine, SpecError } from '../src/check.ts'
 import type { Problem } from '../src/check.ts'
+import { loadSpecs, problemLine, SpecError } from '../src/check.ts'
 import { isSafePattern, parsePattern } from '../src/pattern.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')

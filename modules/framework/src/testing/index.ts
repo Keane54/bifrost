@@ -17,9 +17,8 @@
 // calls that inventory lists and holds the module's requires to it before any code runs, as
 // Heimdall does.
 import vm from 'node:vm'
-
-import { maxWireID } from '../blocks/schema.ts'
 import type { BlockType } from '../blocks/schema.ts'
+import { maxWireID } from '../blocks/schema.ts'
 import { checkRequires, ManifestError } from '../build/manifest.ts'
 import type { Json } from '../client/calls.ts'
 import type { CatalogueInventory } from '../client/generated/catalogue.ts'
@@ -29,22 +28,22 @@ import { channelOf, parseCall } from './call-args.ts'
 import { BatchChecker } from './check-batch.ts'
 import { hostInventory } from './generated/index.ts'
 import { checkCall, isWellFormed, prelude } from './host.ts'
-import { incompatibleLine, playedHost, unmetOf } from './inventory.ts'
 import type { PlayedHost } from './inventory.ts'
-import { replay } from './replay.ts'
+import { incompatibleLine, playedHost, unmetOf } from './inventory.ts'
 import type { Shown, ShownNode } from './replay.ts'
-import { permissionFor, refusalTexts, sampleAnswers } from './sample.ts'
+import { replay } from './replay.ts'
 import type { Answer, AnswerContext } from './sample.ts'
+import { permissionFor, refusalTexts, sampleAnswers } from './sample.ts'
 
-export { BatchChecker } from './check-batch.ts'
-export { inventoryAt } from './inventory.ts'
-export { replay } from './replay.ts'
-export type { Shown, ShownNode } from './replay.ts'
-export { refusalTexts, sampleAnswers } from './sample.ts'
-export type { Answer, AnswerContext } from './sample.ts'
 export type { Json } from '../client/calls.ts'
 export type { SignalName } from '../client/signals.ts'
 export type { Op } from '../renderer/tree.ts'
+export { BatchChecker } from './check-batch.ts'
+export { inventoryAt } from './inventory.ts'
+export type { Shown, ShownNode } from './replay.ts'
+export { replay } from './replay.ts'
+export type { Answer, AnswerContext } from './sample.ts'
+export { refusalTexts, sampleAnswers } from './sample.ts'
 
 // JSON that's only read, such as the generated hostInventory, which is readonly all the way down.
 type ReadonlyJson =

@@ -15,13 +15,13 @@ import { test } from 'node:test'
 
 import { bifrost, bifrostFor } from '../src/client/calls.ts'
 import { baseline } from '../src/client/generated/baseline.ts'
-import { catalogue } from '../src/client/generated/catalogue.ts'
 import type {
   CatalogueCall,
   CatalogueCapability,
   CatalogueInventory,
   CatalogueRelease,
 } from '../src/client/generated/catalogue.ts'
+import { catalogue } from '../src/client/generated/catalogue.ts'
 import { readSupport } from '../src/client/support.ts'
 import { callPermissions, hostInventory, parseCall } from '../src/testing/generated/index.ts'
 

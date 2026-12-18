@@ -7,8 +7,9 @@
 // matter for a file nobody wrote by hand. The blank, reserved-name and stacked-mark checks read
 // Unicode's own tables, which Node and macOS can each have at a different version, so a character
 // newer than one of them can come out differently here, and Bifrost's Load has the last word.
-import { icons } from '../blocks/schema.ts'
+
 import type { IconName } from '../blocks/schema.ts'
+import { icons } from '../blocks/schema.ts'
 import { hasStackedMarks } from '../testing/call-args.ts'
 import { callLimits, permissionIds } from '../testing/generated/index.ts'
 import { openLinksTarget } from '../testing/generated/links.ts'

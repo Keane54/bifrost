@@ -5,9 +5,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import * as components from '../src/blocks/blocks.ts'
-import { blocks, icons, moduleLimits } from '../src/blocks/schema.ts'
 import type { BlockRule, BlockType } from '../src/blocks/schema.ts'
+import { blocks, icons, moduleLimits } from '../src/blocks/schema.ts'
 import { cleanText, hiddenRanges, isHidden } from '../src/text.ts'
+import type { Environment, SwiftFile } from './swift-source.ts'
 import {
   enumType,
   findLet,
@@ -17,10 +18,9 @@ import {
   readStrings,
   readSwift,
   readTrueCases,
-  swiftFile,
   SwiftFields,
+  swiftFile,
 } from './swift-source.ts'
-import type { Environment, SwiftFile } from './swift-source.ts'
 
 const blocksSwift = readSwift('Heimdall/Model/Blocks.swift')
 const moduleLimitsSwift = readSwift('Heimdall/Model/ModuleLimits.swift')

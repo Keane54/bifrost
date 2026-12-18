@@ -32,8 +32,8 @@ import { createHash } from 'node:crypto'
 
 import { pathText, SpecError } from './check.ts'
 import { size } from './emit-docs.ts'
-import { capabilityModel, isOptional, limitsIn, typesIn } from './model.ts'
 import type { ArgModel, CapabilityModel, Form } from './model.ts'
+import { capabilityModel, isOptional, limitsIn, typesIn } from './model.ts'
 import type { Core, Json, Limit, Spec } from './spec.ts'
 
 export const generatedBy = 'node modules/protocol/generate.ts'

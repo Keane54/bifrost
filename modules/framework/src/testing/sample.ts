@@ -12,8 +12,8 @@
 // it's never pending. Bifrost would never send a sample run an update.
 import type { PermissionId } from '../build/manifest.ts'
 import { checkSampleData } from '../build/sample-data.ts'
-import { BifrostCallError } from '../client/calls.ts'
 import type { Json } from '../client/calls.ts'
+import { BifrostCallError } from '../client/calls.ts'
 import { channelOf, parseCall } from './call-args.ts'
 import { fittedSessions } from './fit.ts'
 import { bifrostDataSampleAnswers } from './generated/bifrost-data.ts'

@@ -3,7 +3,7 @@
 // refusal leaves the disk as it was, and a write that fails part way takes out the folder the
 // scaffold made. It doesn't run pnpm install or git init, as those are the author's to run.
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 
 import { FRAMEWORK, packageManager, versions } from './versions.ts'

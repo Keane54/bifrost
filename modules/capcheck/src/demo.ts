@@ -10,9 +10,8 @@
 // Exit 0: nothing found. 1: diagnostics. 2: a usage the command doesn't take, or a module the
 // compiler can't check, with the reason on stderr.
 import { parseArgs } from 'node:util'
-
-import { ModuleCompiler, ModuleCompilerError } from '../../framework/src/build/compiler/index.ts'
 import type { Diagnostics, ModuleDiagnostic } from '../../framework/src/build/compiler/index.ts'
+import { ModuleCompiler, ModuleCompilerError } from '../../framework/src/build/compiler/index.ts'
 import { catalogue, sdk } from '../../framework/test/module-compiler-fixture.ts'
 
 const usage =

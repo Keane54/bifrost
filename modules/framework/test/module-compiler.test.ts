@@ -20,25 +20,24 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
-import { test } from 'node:test'
 import type { TestContext } from 'node:test'
-
-import { serverFS } from 'typescript/fs'
+import { test } from 'node:test'
 import type { FileSystemCallbacks } from 'typescript/fs'
+import { serverFS } from 'typescript/fs'
 import { API, Snapshot } from 'typescript/sync'
 
 import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import { clientDeclarations } from '../src/build/compiler/declarations.ts'
-import { ModuleCompiler, ModuleCompilerError } from '../src/build/compiler/index.ts'
 import type { Diagnostics, ModuleDiagnostic } from '../src/build/compiler/index.ts'
+import { ModuleCompiler, ModuleCompilerError } from '../src/build/compiler/index.ts'
 import { minimumsFor } from '../src/build/compiler/requirements.ts'
 import {
   checkTypeScript,
   isCompatible,
   requiredTypeScript,
 } from '../src/build/compiler/toolchain.ts'
-import { catalogue, edit, project, sdk, tree } from './module-compiler-fixture.ts'
 import type { ProjectChanges } from './module-compiler-fixture.ts'
+import { catalogue, edit, project, sdk, tree } from './module-compiler-fixture.ts'
 
 const modules = join(import.meta.dirname, '..', '..')
 

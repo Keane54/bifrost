@@ -4,8 +4,9 @@
 // exactOptionalPropertyTypes off and on, so a guard a module wrote for an option keeps compiling
 // once a later framework's baseline has the option. ./generated/slack.ts is the client it was
 // written against, and the test puts each of the others in its place.
-import { slackCalls } from './generated/slack.ts'
+
 import type { SlackMessage } from './generated/slack.ts'
+import { slackCalls } from './generated/slack.ts'
 
 declare const call: <T>(name: string, args?: Record<string, unknown>) => Promise<T>
 declare const support: {

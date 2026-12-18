@@ -6,6 +6,7 @@
 // are all the file's values, the sample answers. Nothing here is a check that counts at run time,
 // as Bifrost checks every call again.
 import { aOrAn, comment, fit, grouped } from './layout.ts'
+import type { ArgModel, CallModel, CapabilityModel, Form, LaterArg, TypeModel } from './model.ts'
 import {
   camel as camelName,
   clientOrder,
@@ -19,9 +20,8 @@ import {
   sampleKey,
   typesIn,
 } from './model.ts'
-import type { ArgModel, CallModel, CapabilityModel, Form, LaterArg, TypeModel } from './model.ts'
-import { countRange, parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
+import { countRange, parsePattern } from './pattern.ts'
 import type { Json, Limit, Specs, Target } from './spec.ts'
 
 export const header = (source: string) => [

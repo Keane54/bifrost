@@ -2,7 +2,7 @@
 // names. It draws one panel with the hook, and puts the examples and bifrost itself on
 // globalThis.b3, so B3's runtime test can call each one, and make the lookups, in the bundle the
 // build makes. A real module would only render.
-import { Button, Panels, Stack, Text, bifrost, render } from '@bifrost-modules/module-framework'
+import { Button, bifrost, Panels, render, Stack, Text } from '@bifrost-modules/module-framework'
 
 import { latest } from './guaranteed'
 import { useMessages } from './hook'

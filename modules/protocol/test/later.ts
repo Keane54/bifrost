@@ -12,8 +12,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { loadSpecs } from '../src/check.ts'
-import { readLock } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
+import { readLock } from '../src/lock.ts'
 import { planLock } from '../src/plan.ts'
 import type { Specs } from '../src/spec.ts'
 

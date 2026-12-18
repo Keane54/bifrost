@@ -1,6 +1,7 @@
 // The client library for module authors: the typed calls, Bifrost's signals and the hooks, from
 // one place. The renderer that draws the panel is ../renderer/renderer.ts, and Panels goes out
 // beside render in ../index.ts.
+// biome-ignore-all assist/source/organizeImports: the SDK's modules load in this order
 export { BifrostCallError, bifrost, limits } from './calls.ts'
 export type {
   DiscussCard,

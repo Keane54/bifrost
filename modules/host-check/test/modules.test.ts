@@ -9,8 +9,8 @@ import { test } from 'node:test'
 import vm from 'node:vm'
 
 import { bundle } from '@bifrost-modules/module-framework/build'
-import { runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
 import type { Shown, ShownNode } from '@bifrost-modules/module-framework/testing'
+import { runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
 
 import { slackDemo, testModule } from '../build.ts'
 

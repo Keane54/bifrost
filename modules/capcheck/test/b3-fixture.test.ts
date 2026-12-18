@@ -8,8 +8,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { seedSha256 } from '../../protocol/src/run.ts'
-import { fixtureRoot, generate, generatedFolder, variants } from '../src/b3/fixture.ts'
 import type { Variant } from '../src/b3/fixture.ts'
+import { fixtureRoot, generate, generatedFolder, variants } from '../src/b3/fixture.ts'
 
 const framework = join(import.meta.dirname, '..', '..', 'framework')
 

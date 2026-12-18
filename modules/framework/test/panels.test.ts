@@ -3,8 +3,8 @@
 // it needs first, and the ones that need no list yet are in panels-initial.test.ts, as the client
 // keeps the last list for the whole run. Node runs this file as it is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { test } from 'node:test'
 
 import type { ReactNode } from 'react'
 import React from 'react'
@@ -12,8 +12,8 @@ import React from 'react'
 import { Text } from '../src/blocks/blocks.ts'
 import { onSignal, useFocus, usePanels } from '../src/client/index.ts'
 import { Panels } from '../src/client/panels.ts'
-import { createRoot } from '../src/renderer/renderer.ts'
 import type { Op } from '../src/renderer/renderer.ts'
+import { createRoot } from '../src/renderer/renderer.ts'
 import { idOf, record, settle } from './harness.ts'
 
 const h = React.createElement

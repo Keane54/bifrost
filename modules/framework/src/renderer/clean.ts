@@ -4,8 +4,9 @@
 // with lines keep LF and tab, and every other string goes on one line. Heimdall still checks the
 // rest, such as caps and choices, and it still refuses an unknown block or prop, which is cleaned
 // here as one line.
-import { blocks } from '../blocks/schema.ts'
+
 import type { BlockRule, PropRule } from '../blocks/schema.ts'
+import { blocks } from '../blocks/schema.ts'
 import { cleanText } from '../text.ts'
 
 type Props = Record<string, unknown>

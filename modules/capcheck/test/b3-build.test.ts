@@ -11,10 +11,10 @@ import { after, before, test } from 'node:test'
 
 import { buildModule, bundle } from '../../framework/src/build/index.ts'
 import { tree } from '../../framework/test/module-compiler-fixture.ts'
-import { OptionCompiler, readable } from '../src/b3/compiler.ts'
 import type { B3Diagnostics } from '../src/b3/compiler.ts'
-import { candidates } from '../src/b3/emit.ts'
+import { OptionCompiler, readable } from '../src/b3/compiler.ts'
 import type { Candidate } from '../src/b3/emit.ts'
+import { candidates } from '../src/b3/emit.ts'
 import { shortForm } from '../src/b3/expect.ts'
 import {
   exampleFiles,

@@ -1,8 +1,9 @@
 // Plays a module's batches into a tree the way the host draws them, for a test to look at. It only
 // follows the ops, so it isn't a check: BatchChecker (check-batch.ts) holds the batches to
 // Heimdall's rules, and this only fails on an op that names a node it doesn't have.
-import type { Json } from '../client/calls.ts'
+
 import type { BlockType } from '../blocks/schema.ts'
+import type { Json } from '../client/calls.ts'
 import type { Op } from '../renderer/tree.ts'
 
 // What the tree shows: a text node as its string, and a block with its id, props and children.

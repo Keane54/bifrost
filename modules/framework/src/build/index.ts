@@ -19,15 +19,15 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { build } from 'esbuild'
 
 import { moduleLimits } from '../blocks/schema.ts'
-import { checkManifest, ManifestError } from './manifest.ts'
 import type { Manifest } from './manifest.ts'
-import { checkSampleData, sampleRules, SampleDataError } from './sample-data.ts'
+import { checkManifest, ManifestError } from './manifest.ts'
+import { checkSampleData, SampleDataError, sampleRules } from './sample-data.ts'
 
-export { checkManifest, checkRequires, ManifestError, permissionIds } from './manifest.ts'
 export type { Manifest, ManifestRefusal, PermissionId, Requires } from './manifest.ts'
+export { checkManifest, checkRequires, ManifestError, permissionIds } from './manifest.ts'
 export { checkSampleData, SampleDataError } from './sample-data.ts'
-export { checkTag, parseVersion } from './version.ts'
 export type { Version } from './version.ts'
+export { checkTag, parseVersion } from './version.ts'
 
 // A module the build won't make, with the reason in plain words.
 export class BuildError extends Error {

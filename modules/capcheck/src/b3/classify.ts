@@ -18,7 +18,7 @@
 // as a call's argument stays TypeScript's error, and an argument that has an option and another
 // error at once is reported for the option only.
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-
+import type { Node, SourceFile } from 'typescript/ast'
 import {
   getTokenAtPosition,
   isCallExpression,
@@ -28,11 +28,10 @@ import {
   isPropertyAssignment,
   isShorthandPropertyAssignment,
 } from 'typescript/ast'
-import type { Node, SourceFile } from 'typescript/ast'
-import { createFileSystemLayer, serverFS } from 'typescript/fs'
 import type { FileSystemCallbacks } from 'typescript/fs'
+import { createFileSystemLayer, serverFS } from 'typescript/fs'
+import type { Checker, Symbol as CompilerSymbol, Diagnostic, Program, Type } from 'typescript/sync'
 import { API, DiagnosticCategory, TypeFlags } from 'typescript/sync'
-import type { Checker, Diagnostic, Program, Symbol as CompilerSymbol, Type } from 'typescript/sync'
 
 import type { CallModel } from './emit.ts'
 

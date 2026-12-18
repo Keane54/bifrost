@@ -9,10 +9,10 @@ import { after, before, test } from 'node:test'
 
 import { bundle } from '../../framework/src/build/index.ts'
 import { parseCall } from '../../framework/src/testing/generated/index.ts'
-import { candidates, model } from '../src/b3/emit.ts'
 import type { Candidate, Model } from '../src/b3/emit.ts'
-import { inventoryAt, runModule } from '../src/b3/harness.ts'
+import { candidates, model } from '../src/b3/emit.ts'
 import type { HostOptions, Running } from '../src/b3/harness.ts'
+import { inventoryAt, runModule } from '../src/b3/harness.ts'
 import { exampleFiles, moduleProject, removeWorkspace, workspace } from '../src/b3/workspace.ts'
 
 const channel = 'C0123ABCD'

@@ -7,8 +7,8 @@ import { literal } from './emit-catalogue.ts'
 import { header, tsString } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
-import { baselineInventory, inventorySchema } from './model.ts'
 import type { Baseline } from './model.ts'
+import { baselineInventory, inventorySchema } from './model.ts'
 import type { Specs } from './spec.ts'
 
 export function tsBaseline(specs: Specs, lock: Lock, baseline: Baseline): string {

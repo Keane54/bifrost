@@ -1,7 +1,8 @@
 // Example 5, separate-operation candidate: a hook that offers older messages only where the host
 // has historyPage. more is undefined without it, so the panel just doesn't show the button.
-import { bifrost } from '@bifrost-modules/module-framework'
+
 import type { BifrostCallError, SlackMessage } from '@bifrost-modules/module-framework'
+import { bifrost } from '@bifrost-modules/module-framework'
 import { useEffect, useState } from 'react'
 
 export function useMessages(channel: string) {

@@ -28,9 +28,9 @@ import { fileURLToPath } from 'node:url'
 
 import type { CompilerSession, Found, FoundDiagnostic, ProjectFiles } from './adapter.ts'
 import type { Catalogue, SdkBinding } from './catalogue.ts'
-import { clientDeclarations } from './declarations.ts'
 import type { ClientDeclarations } from './declarations.ts'
-import { minimumsFor, ModuleCompilerError, requirementsOf } from './requirements.ts'
+import { clientDeclarations } from './declarations.ts'
+import { ModuleCompilerError, minimumsFor, requirementsOf } from './requirements.ts'
 import { checkTypeScript } from './toolchain.ts'
 
 export type { Catalogue, CatalogueCapability, CatalogueOperation, SdkBinding } from './catalogue.ts'

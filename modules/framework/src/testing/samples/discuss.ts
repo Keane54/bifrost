@@ -2,10 +2,11 @@
 // run's log, as Bifrost writes it to its Event log, so nothing shows and the module gets null. With
 // no desk to hold a module to one request at a time, each request waits discussWait after the last,
 // and one that comes sooner is turned down with discuss-too-soon and logs nothing.
-import { BifrostCallError } from '../../client/calls.ts'
+
 import type { Json } from '../../client/calls.ts'
-import { discussRefusalTexts } from '../generated/discuss.ts'
+import { BifrostCallError } from '../../client/calls.ts'
 import type { DiscussParsedCall } from '../generated/discuss.ts'
+import { discussRefusalTexts } from '../generated/discuss.ts'
 import { callLimits } from '../generated/index.ts'
 import type { AnswerContext } from '../sample.ts'
 

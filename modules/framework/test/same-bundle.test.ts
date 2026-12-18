@@ -18,10 +18,10 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { test } from 'node:test'
-
+import type { Baseline } from '../../protocol/src/model.ts'
 import { bundle } from '../src/build/index.ts'
-import { inventoryAt, runModule, sampleAnswers } from '../src/testing/index.ts'
 import type { Shown } from '../src/testing/index.ts'
+import { inventoryAt, runModule, sampleAnswers } from '../src/testing/index.ts'
 import {
   builtFiles,
   bundleAgainst,
@@ -32,7 +32,6 @@ import {
   source,
   testBaseline,
 } from './same-bundle.ts'
-import type { Baseline } from '../../protocol/src/model.ts'
 
 const rebuild = 'node modules/framework/test/same-bundle.ts'
 

@@ -8,8 +8,8 @@
 import { Buffer } from 'node:buffer'
 
 import type { Json, SlackChannel, SlackMessage } from '../../client/calls.ts'
-import { checkSlackSample } from '../generated/slack.ts'
 import type { SlackParsedCall } from '../generated/slack.ts'
+import { checkSlackSample } from '../generated/slack.ts'
 
 // The most bytes a Slack page's answer takes: the host's 64 KiB line, less a KiB for the rest of
 // the result line (SlackPage.answerBytes).

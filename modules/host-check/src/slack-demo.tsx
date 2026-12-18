@@ -5,6 +5,8 @@
 // last showed in its storage and opens on it next time, so the run can try Bifrost's offer to clear
 // what a module stored once it loses Slack. Every text the user sees here, and the reasons in
 // slack-demo-module.json, is demo text that only this module shows.
+
+import type { SlackMessage } from '@bifrost-modules/module-framework'
 import {
   Badge,
   Card,
@@ -14,18 +16,17 @@ import {
   Loading,
   Panel,
   Row,
+  render,
   Select,
   SourceLink,
   Stack,
-  Text,
-  render,
   slackText,
+  Text,
   useSlack,
   useSlackChannels,
   useSlackUser,
   useStorage,
 } from '@bifrost-modules/module-framework'
-import type { SlackMessage } from '@bifrost-modules/module-framework'
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 

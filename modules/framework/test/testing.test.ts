@@ -13,14 +13,15 @@ import { pathToFileURL } from 'node:url'
 import { checkRequires, ManifestError } from '../src/build/manifest.ts'
 import { limits } from '../src/client/calls.ts'
 import { baseline } from '../src/client/generated/baseline.ts'
-import { catalogue } from '../src/client/generated/catalogue.ts'
 import type { Catalogue, CatalogueInventory } from '../src/client/generated/catalogue.ts'
+import { catalogue } from '../src/client/generated/catalogue.ts'
 import { discussCards, maxMarksPerCharacter } from '../src/testing/call-args.ts'
-import { parseDiscussCall } from '../src/testing/generated/discuss.ts'
-import { hostInventory, permissionIds } from '../src/testing/generated/index.ts'
 import { linkUnits, webLink } from '../src/testing/check-batch.ts'
 import { sessionBytes, sessionRows } from '../src/testing/fit.ts'
+import { parseDiscussCall } from '../src/testing/generated/discuss.ts'
+import { hostInventory, permissionIds } from '../src/testing/generated/index.ts'
 import { hostLimits, prelude } from '../src/testing/host.ts'
+import type { Answer, Json, ModuleRun, Op, RunOptions } from '../src/testing/index.ts'
 import {
   BatchChecker,
   inventoryAt,
@@ -28,7 +29,6 @@ import {
   runModule,
   sampleAnswers,
 } from '../src/testing/index.ts'
-import type { Answer, Json, ModuleRun, Op, RunOptions } from '../src/testing/index.ts'
 import { incompatibleLine, inventoryFrom, playedHost, unmetOf } from '../src/testing/inventory.ts'
 import { answerBytes, discussWait, permissionFor, refusalTexts } from '../src/testing/sample.ts'
 import { bundle } from './bundle.ts'

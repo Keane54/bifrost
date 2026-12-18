@@ -17,8 +17,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { test } from 'node:test'
 
 import {
   checkManifest,
@@ -33,8 +33,8 @@ import {
   moduleManifest,
   nameRules,
   reservedNameText,
-  scaffold,
   ScaffoldError,
+  scaffold,
 } from '../src/scaffold.ts'
 import { FRAMEWORK, isTooOld, packageManager, versions } from '../src/versions.ts'
 

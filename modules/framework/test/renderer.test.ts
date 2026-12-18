@@ -8,12 +8,11 @@ import { test } from 'node:test'
 
 import React from 'react'
 import { jsx } from 'react/jsx-runtime'
-
-import { createRoot, render } from '../src/renderer/renderer.ts'
 import type { Op } from '../src/renderer/renderer.ts'
+import { createRoot, render } from '../src/renderer/renderer.ts'
 import { Tree } from '../src/renderer/tree.ts'
-import { replay } from '../src/testing/replay.ts'
 import type { Shown } from '../src/testing/replay.ts'
+import { replay } from '../src/testing/replay.ts'
 import { createOf, handlerOf, idOf, record, send, settle, waitFor } from './harness.ts'
 
 const h = React.createElement

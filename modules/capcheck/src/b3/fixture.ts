@@ -10,11 +10,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { loadSpecs } from '../../../protocol/src/check.ts'
-import { readLock } from '../../../protocol/src/lock.ts'
 import type { Lock } from '../../../protocol/src/lock.ts'
+import { readLock } from '../../../protocol/src/lock.ts'
 import { outputs } from '../../../protocol/src/outputs.ts'
-import { planLock } from '../../../protocol/src/plan.ts'
 import type { EntryPlan } from '../../../protocol/src/plan.ts'
+import { planLock } from '../../../protocol/src/plan.ts'
 
 export const fixtureRoot = join(import.meta.dirname, '..', '..', 'b3')
 export const variants = ['args', 'separate'] as const

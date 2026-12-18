@@ -12,9 +12,8 @@
 // wherever bifrost's own is asked for, so nothing else is needed. No hook's call has a later
 // option yet, and client.test.ts tries the pattern on the protocol fixture's next step.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-
+import type { DiscussCard, JobAnswer, JobRequest, Json } from './calls.ts'
 import { BifrostCallError, bifrost } from './calls.ts'
-import type { DiscussCard, Json, JobAnswer, JobRequest } from './calls.ts'
 import { onSignal } from './signals.ts'
 
 export interface CallState {

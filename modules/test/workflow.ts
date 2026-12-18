@@ -5,8 +5,8 @@
 // hold every ZIP the workflows unpack to the same checks, which live here (checkedUnpacks), and
 // run a step's script the way GitHub does (runStep).
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import type { SpawnSyncReturns } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

@@ -11,10 +11,10 @@ import { swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.
 import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
-import { aboveBaseline, laterArgs, lockBaseline, models } from './model.ts'
 import type { Baseline } from './model.ts'
-import { framework } from './releases.ts'
+import { aboveBaseline, laterArgs, lockBaseline, models } from './model.ts'
 import type { Releases } from './releases.ts'
+import { framework } from './releases.ts'
 import type { Specs } from './spec.ts'
 
 // A folder the generator owns files in, and how to tell its files from hand-written ones beside

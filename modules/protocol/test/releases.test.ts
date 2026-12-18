@@ -10,22 +10,21 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
-
+import { job, runStep, step } from '../../test/workflow.ts'
 import { loadSpecs, SpecError } from '../src/check.ts'
 import { docsTables } from '../src/emit-docs.ts'
 import { readLock } from '../src/lock.ts'
 import { outputs } from '../src/outputs.ts'
+import type { ReleaseRow, Releases } from '../src/releases.ts'
 import {
   loadReleases,
+  ReleaseError,
   readReleases,
   releaseCheck,
-  ReleaseError,
   releasesText,
 } from '../src/releases.ts'
-import type { ReleaseRow, Releases } from '../src/releases.ts'
-import { run } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
-import { job, runStep, step } from '../../test/workflow.ts'
+import { run } from '../src/run.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-releases-'))

@@ -10,9 +10,8 @@ import {
   DefaultEventPriority,
   NoEventPriority,
 } from 'react-reconciler/constants.js'
-
-import { Tree } from './tree.ts'
 import type { HostNode, Op, Props } from './tree.ts'
+import { Tree } from './tree.ts'
 
 export type { Op } from './tree.ts'
 

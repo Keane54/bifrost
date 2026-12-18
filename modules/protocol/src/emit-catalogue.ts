@@ -10,8 +10,8 @@
 // the SDK, the host's inventory and the CLI's diagnostics all read one history.
 import { header, tsString } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
-import { generatedBy } from './lock.ts'
 import type { Lock } from './lock.ts'
+import { generatedBy } from './lock.ts'
 import { clientOrder, inventory, inventorySchema, isOptional, models, sdkPath } from './model.ts'
 import type { Releases } from './releases.ts'
 import type { Json, Specs } from './spec.ts'

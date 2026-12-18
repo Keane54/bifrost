@@ -2,6 +2,7 @@
 // draws them in Bifrost with Panels to draw only the open ones, and the client library for its
 // calls, signals and hooks. The globals file gives a module's code the types of the few globals
 // the host adds, and nothing more.
+// biome-ignore-all assist/source/organizeImports: the SDK's modules load in this order
 import './globals.ts'
 
 export * from './blocks/blocks.ts'

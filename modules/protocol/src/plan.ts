@@ -6,8 +6,12 @@
 // came with the new revision. A change that narrows what a module relies on is refused whatever
 // else it does, and then the plan's lock means nothing and nothing is written. A change to a
 // policy that was already there takes the next revision and is listed for a person to review.
+
+import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import {
   capabilityItems,
+  changes,
+  coreChanges,
   coreFingerprint,
   coreItems,
   coreNarrowing,
@@ -18,19 +22,16 @@ import {
   generatedBy,
   historyOf,
   itemText,
+  limitNarrowing,
   lockVersion,
   narrowing,
   policy,
-  changes,
-  coreChanges,
-  limitNarrowing,
   policyChanges,
   rateNarrowing,
   revisionOf,
   surface,
   targetNarrowing,
 } from './lock.ts'
-import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
 import { capabilityModel } from './model.ts'
 import type { Specs } from './spec.ts'
 

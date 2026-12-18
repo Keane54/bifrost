@@ -21,12 +21,12 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { test } from 'node:test'
 import {
   checkedUnpacks,
-  job as jobOf,
   jobKeys,
+  job as jobOf,
   namesSecrets,
   readJobs,
   runStep,

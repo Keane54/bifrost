@@ -22,6 +22,7 @@ import { join, relative } from 'node:path'
 import { after, test } from 'node:test'
 
 import { loadSpecs, SpecError } from '../src/check.ts'
+import type { Lock } from '../src/lock.ts'
 import {
   coreFingerprint,
   fingerprint,
@@ -30,11 +31,10 @@ import {
   readLock,
   surface,
 } from '../src/lock.ts'
-import type { Lock } from '../src/lock.ts'
 import { OutputError } from '../src/outputs.ts'
 import { planLock, stepSummary, summaryLines } from '../src/plan.ts'
-import { run, seedSha256, writeAll } from '../src/run.ts'
 import type { RunOptions } from '../src/run.ts'
+import { run, seedSha256, writeAll } from '../src/run.ts'
 import type { Spec, Specs } from '../src/spec.ts'
 
 // A spec, core.json or lock as a case changes it. Many cases give it a shape its type rules out,

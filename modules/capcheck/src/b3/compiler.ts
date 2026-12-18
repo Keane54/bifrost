@@ -18,22 +18,22 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 
 import { clientDeclarations } from '../../../framework/src/build/compiler/declarations.ts'
-import { ModuleCompiler } from '../../../framework/src/build/compiler/index.ts'
 import type {
   Diagnostics,
   ModuleDiagnostic,
   ModuleInput,
   ProposedChanges,
 } from '../../../framework/src/build/compiler/index.ts'
+import { ModuleCompiler } from '../../../framework/src/build/compiler/index.ts'
 import {
-  minimumsFor,
   ModuleCompilerError,
+  minimumsFor,
   requirementsOf,
 } from '../../../framework/src/build/compiler/requirements.ts'
-import { optionErrors } from './classify.ts'
 import type { OptionError } from './classify.ts'
-import { compilerCatalogue, laterInterfaces, model } from './emit.ts'
+import { optionErrors } from './classify.ts'
 import type { Candidate, Model } from './emit.ts'
+import { compilerCatalogue, laterInterfaces, model } from './emit.ts'
 
 // An unguarded later option: BF-CAP-001, as for a call, with the option it's about. introduced
 // is the revision that brought the option, and the fixes are the same, guard it or require it.

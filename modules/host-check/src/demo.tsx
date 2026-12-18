@@ -1,30 +1,7 @@
 // The demo module: one panel that makes every call a module has, through the client library, so a
 // hands-on run can try each permission and see its refusal once it's removed. Every text the user
 // sees here, and the reasons in demo-module.json, is demo text that only this module shows.
-import {
-  Badge,
-  Button,
-  Card,
-  DiscussButton,
-  EmptyState,
-  ErrorLine,
-  Loading,
-  Panel,
-  Row,
-  Segmented,
-  Stack,
-  Stat,
-  Text,
-  TextField,
-  bifrost,
-  limits,
-  render,
-  useDiscuss,
-  useModuleJob,
-  useNotify,
-  useRefresh,
-  useStorage,
-} from '@bifrost-modules/module-framework'
+
 import type {
   BadgeProps,
   BifrostCallError,
@@ -33,6 +10,30 @@ import type {
   ServiceLevel,
   SessionState,
   UsageWindow,
+} from '@bifrost-modules/module-framework'
+import {
+  Badge,
+  Button,
+  bifrost,
+  Card,
+  DiscussButton,
+  EmptyState,
+  ErrorLine,
+  Loading,
+  limits,
+  Panel,
+  Row,
+  render,
+  Segmented,
+  Stack,
+  Stat,
+  Text,
+  TextField,
+  useDiscuss,
+  useModuleJob,
+  useNotify,
+  useRefresh,
+  useStorage,
 } from '@bifrost-modules/module-framework'
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'

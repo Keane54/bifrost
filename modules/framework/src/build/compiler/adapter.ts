@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-
+import type { Node, SourceFile } from 'typescript/ast'
 import {
   getCombinedNodeFlags,
   getLeadingCommentRanges,
@@ -25,24 +25,23 @@ import {
   isVariableDeclaration,
   NodeFlags,
 } from 'typescript/ast'
-import type { Node, SourceFile } from 'typescript/ast'
-import { createFileSystemLayer, serverFS } from 'typescript/fs'
 import type { FileSystemCallbacks } from 'typescript/fs'
-import {
-  API,
-  DiagnosticCategory,
-  ModuleKind,
-  flattenDiagnosticMessage,
-  sortAndDeduplicateDiagnostics,
-} from 'typescript/sync'
+import { createFileSystemLayer, serverFS } from 'typescript/fs'
 import type {
   Checker,
+  Symbol as CompilerSymbol,
   Diagnostic,
   ParsedCommandLine,
   Program,
   Snapshot,
-  Symbol as CompilerSymbol,
   SyntheticProjectId,
+} from 'typescript/sync'
+import {
+  API,
+  DiagnosticCategory,
+  flattenDiagnosticMessage,
+  ModuleKind,
+  sortAndDeduplicateDiagnostics,
 } from 'typescript/sync'
 
 import type { SdkBinding } from './catalogue.ts'

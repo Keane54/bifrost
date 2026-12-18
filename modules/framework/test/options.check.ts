@@ -11,8 +11,8 @@
 import { useEffect, useState } from 'react'
 
 import type { Json } from './fixtures/calls.ts'
-import { slackCalls } from './fixtures/generated/slack.ts'
 import type { SlackPage } from './fixtures/generated/slack.ts'
+import { slackCalls } from './fixtures/generated/slack.ts'
 import type { Gated } from './fixtures/options.ts'
 
 declare const call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>

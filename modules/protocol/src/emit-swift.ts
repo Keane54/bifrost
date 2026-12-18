@@ -7,6 +7,7 @@
 // columns.
 import { aOrAn, comment, fit, grouped, lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
+import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
 import {
   camel,
   hasKeptText,
@@ -21,9 +22,8 @@ import {
   sampleKey,
   typesIn,
 } from './model.ts'
-import type { ArgModel, CallModel, CapabilityModel, Form, TypeModel } from './model.ts'
-import { parsePattern } from './pattern.ts'
 import type { PatternAtom } from './pattern.ts'
+import { parsePattern } from './pattern.ts'
 import type { Example, Json, Limit, Spec, Specs } from './spec.ts'
 
 const swiftKeywords = new Set([
