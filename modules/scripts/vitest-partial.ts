@@ -1,8 +1,10 @@
 // Runs Vitest for pnpm test:changed, test:coverage and test:types while some packages still run
-// under node:test, and says before and after the run which packages it covers and which it leaves
-// out, so a run that passes here is never taken for the full check. The lines go to stderr, so a
-// run with --reporter=json keeps only the JSON on stdout. Once every package has moved to Vitest,
-// this goes and the three commands call Vitest straight away.
+// under node:test. Before and after the run it names what the run covers, what it skips and the
+// command for the full suite, so a run that passes here is never taken for the full check, and it
+// exits with Vitest's own status, which is the only thing to judge the run by: a type project
+// whose tsc can't run still counts its tests as passed, and the JSON can say success. The lines go
+// to stderr, so a run with --reporter=json keeps only the JSON on stdout. Once every package has
+// moved to Vitest, this goes and the three commands call Vitest straight away.
 //
 // Usage: node scripts/vitest-partial.ts <vitest arguments>
 import { spawnSync } from 'node:child_process'
@@ -27,22 +29,26 @@ function joined(names: readonly string[]): string {
   return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
 }
 
-// What the run covers, as the lines printed before and after it.
+// What the run covers, what it skips and the command for everything, as the lines printed before
+// and after it, such as "Host-check type tests only." for pnpm test:types.
 export function scope(args: readonly string[]): string[] {
   const changed = args.some(arg => arg === '--changed' || arg.startsWith('--changed='))
   const types = args.some(arg => arg.endsWith(':types'))
-  const left = suites().filter(name => !vitestPackages.includes(name))
+  const coverage = args.includes('--coverage')
   const ran = joined(vitestPackages)
+  const tests = `${ran.charAt(0).toUpperCase()}${ran.slice(1)} ${types ? 'type tests' : 'tests'}`
   const lines = [
     changed
-      ? `Partial run: Vitest runs only the tests of ${ran} that your changes reach.`
-      : `Partial run: Vitest runs the ${types ? 'type tests' : 'tests'} of ${ran} only.`,
+      ? `${tests} affected by your changes only.`
+      : coverage
+        ? `${tests} only, with coverage of ${joined(vitestPackages.map(name => `${name}/src`))}.`
+        : `${tests} only.`,
   ]
-  if (left.length > 0) lines.push(`Not run here, as they're still on node:test: ${joined(left)}.`)
-  if (args.includes('--coverage')) {
-    lines.push(`Coverage covers ${joined(vitestPackages.map(name => `${name}/src`))} only.`)
-  }
-  lines.push('Run pnpm test to check everything.')
+  const skipped = types || changed ? [`the other tests of ${ran}`] : []
+  const left = suites().filter(name => !vitestPackages.includes(name))
+  if (left.length > 0) skipped.push(`${joined(left)}, which run on node:test`)
+  if (skipped.length > 0) lines.push(`Skipped: ${skipped.join(', and ')}.`)
+  lines.push('Run pnpm test for the full suite.')
   return lines
 }
 
