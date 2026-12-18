@@ -34,9 +34,9 @@ declare function soon(run: () => void): void
 type History = typeof slack.history
 type Paging = NonNullable<ReturnType<typeof slack.history.withOptions<['cursor']>>>
 type Recent = NonNullable<ReturnType<typeof slack.history.withOptions<['since']>>>
-declare function useBase(read: History): void
-declare function useCursor(read: Paging): void
-declare function useSince(read: Recent): void
+declare function takesBase(read: History): void
+declare function takesCursor(read: Paging): void
+declare function takesSince(read: Recent): void
 
 export async function direct(): Promise<void> {
   const { history } = slack
@@ -143,19 +143,19 @@ export function assignment(): void {
   const { history } = slack
   const page = history.withOptions('cursor')
   // @ts-expect-error The call as bifrost has it never fits where cursor is promised.
-  useCursor(history)
+  takesCursor(history)
   if (page) {
     // The richer call fits wherever bifrost's own is asked for, and where cursor is.
-    useBase(page)
-    useCursor(page)
+    takesBase(page)
+    takesCursor(page)
     // @ts-expect-error Proving cursor says nothing about since.
-    useSince(page)
+    takesSince(page)
   }
   const both = history.withOptions('cursor', 'since')
   if (both) {
-    useBase(both)
-    useCursor(both)
-    useSince(both)
+    takesBase(both)
+    takesCursor(both)
+    takesSince(both)
   }
   // A variable of bifrost's own type takes the richer call and keeps its own type.
   let read = slack.history

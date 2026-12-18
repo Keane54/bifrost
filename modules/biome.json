@@ -12,6 +12,8 @@
       "**/*.tsx",
       "!framework/src/client/generated",
       "!framework/src/testing/generated",
+      "!framework/test/fixtures/generated",
+      "!capcheck/b3/generated",
       "!framework/test/types.check.tsx",
       "!protocol/capabilities",
       "!protocol/core.json",

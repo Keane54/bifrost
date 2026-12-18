@@ -24,8 +24,8 @@ const at2 = slackAt2(call, support).history
 const at3 = slackAt3(call, support).history
 
 type Since2 = NonNullable<ReturnType<typeof at2.withOptions<['since']>>>
-declare function useBase2(read: typeof at2): void
-declare function useSince2(read: Since2): void
+declare function takesBase2(read: typeof at2): void
+declare function takesSince2(read: Since2): void
 
 export async function atSlack2(): Promise<void> {
   // cursor is direct now, and since, which the baseline doesn't have yet, still isn't.
@@ -46,12 +46,12 @@ export async function atSlack2(): Promise<void> {
   if (either) await either(channel, { since })
   // The call withOptions gives fits where bifrost's own is asked for, and bifrost's own never
   // fits where since is promised.
-  if (both) useBase2(both)
+  if (both) takesBase2(both)
   let read = at2
   if (page) read = page
   void read(channel, { cursor })
   // @ts-expect-error since isn't promised.
-  useSince2(at2)
+  takesSince2(at2)
   // @ts-expect-error A misspelt option.
   at2.withOptions('cursr')
   // @ts-expect-error An option that came with the call.

@@ -279,7 +279,11 @@ try {
     console.log(`\n${label}, in a warm process:`)
     const laps: Record<string, number[]> = {}
     for (let run = 0; run < runs; run++) {
-      for (const [name, time] of Object.entries(steps(root))) (laps[name] ??= []).push(time)
+      for (const [name, time] of Object.entries(steps(root))) {
+        const times = laps[name] ?? []
+        times.push(time)
+        laps[name] = times
+      }
     }
     console.log('  a cold check through the adapter, step by step:')
     for (const [name, times] of Object.entries(laps)) console.log(`    ${name}: ${ms(times)}`)

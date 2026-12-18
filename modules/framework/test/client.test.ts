@@ -1455,23 +1455,23 @@ test('theRealClientReadsTheInventoryWhenItStarts', async () => {
 // error, with Bifrost's own text for it, rather than throwing while it renders. Every real hook's
 // call is in the baseline, so this one is written the way a later hook would be, over the
 // fixture's notes.list.
+type Notes = ReturnType<typeof fixtureClient>['notes']
+function useNotes(notes: Notes) {
+  const [state, setState] = React.useState<{
+    readonly found: unknown
+    readonly error: BifrostCallError | null
+  }>({ found: null, error: null })
+  React.useEffect(() => {
+    orAbsent(notes.list)({ limit: 5 }).then(
+      found => setState({ found, error: null }),
+      (error: BifrostCallError) => setState({ found: null, error }),
+    )
+  }, [notes])
+  return state
+}
+
 test('aHookMakesNoCallForAnAbsentCallAndReportsNotAvailableYet', async () => {
   const calls = stand(() => [])
-  type Notes = ReturnType<typeof fixtureClient>['notes']
-  function useNotes(notes: Notes) {
-    const [state, setState] = React.useState<{
-      readonly found: unknown
-      readonly error: BifrostCallError | null
-    }>({ found: null, error: null })
-    React.useEffect(() => {
-      orAbsent(notes.list)({ limit: 5 }).then(
-        found => setState({ found, error: null }),
-        (error: BifrostCallError) => setState({ found: null, error }),
-      )
-    }, [notes])
-    return state
-  }
-
   const without = fixtureClient(environment(withoutList())).notes
   const absent = probe(() => useNotes(without))
   await waitFor(() => absent().error !== null, 'the refusal')

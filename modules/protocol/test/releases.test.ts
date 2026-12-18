@@ -88,7 +88,7 @@ function pinNotes(protocol: string) {
   const spec = JSON.parse(readFileSync(path, 'utf8'))
   spec.calls['notes.write'].args.pinned = { type: 'bool', default: false }
   spec.calls['notes.write'].client = spec.calls['notes.write'].client.replace(' })', ', pinned })')
-  writeFileSync(path, JSON.stringify(spec, null, 2).replace(/[^\x00-\x7f]/g, char =>
+  writeFileSync(path, JSON.stringify(spec, null, 2).replace(/[\x80-\uffff]/g, char =>
     `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`))
 }
 

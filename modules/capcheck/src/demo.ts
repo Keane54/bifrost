@@ -90,10 +90,10 @@ function text(each: ModuleDiagnostic): string {
   ].join('\n')
 }
 
-async function main(args: string[]): Promise<number> {
-  let parsed
+// The args as parseArgs reads them, or undefined when they don't parse.
+function read(args: string[]) {
   try {
-    parsed = parseArgs({
+    return parseArgs({
       args,
       allowPositionals: true,
       options: {
@@ -104,6 +104,13 @@ async function main(args: string[]): Promise<number> {
       },
     })
   } catch {
+    return undefined
+  }
+}
+
+async function main(args: string[]): Promise<number> {
+  const parsed = read(args)
+  if (parsed === undefined) {
     console.error(usage)
     return 2
   }

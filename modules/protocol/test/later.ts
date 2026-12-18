@@ -60,7 +60,7 @@ const steps: { [file: string]: { [wire: string]: (call: SpecCall) => void } }[] 
 
 // JSON with anything outside ASCII as a \u escape, as the checker wants a spec, since
 // JSON.stringify writes the fixture's look-alike characters as they are.
-const ascii = (json: string) => json.replace(/[^\x00-\x7f]/g, char =>
+const ascii = (json: string) => json.replace(/[\x80-\uffff]/g, char =>
   `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`)
 
 export interface Later {
