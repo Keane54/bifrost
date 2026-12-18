@@ -622,20 +622,22 @@ export class CompilerSession {
     const reached = folder.reachable(wanted, others)
     const extra = new Set(others.filter(lib => !reached.has(lib)))
 
+    // Each file's package and each path's answer are kept, as finding a real path is a call to
+    // the disk, and Node's types alone have hundreds of declarations to ask about.
     const packages = new PackageLookup()
-    const packageOf = (file: string) => packages.of(realPath(file))
+    const packageOf = remembered((file: string) => packages.of(realPath(file)))
     const own = (file: string) => {
       const inside = relative(root, file)
       return !inside.startsWith('..') && !inside.split(sep).includes('node_modules')
     }
     const sdk = loaded.sdk === undefined ? undefined : packageOf(loaded.sdk.entry)
-    const allowed = (path: string) => {
+    const allowed = remembered((path: string) => {
       const lib = libs.get(path)
       if (lib !== undefined) return !extra.has(lib)
       const file = byPath.get(path)
       if (file === undefined) return true
       return own(file) || (sdk !== undefined && packageOf(file) === sdk)
-    }
+    })
 
     // Every global, from a place in a lib file, which no module binding can shadow, with each
     // declaration nothing allowed makes, under the API's JavaScript name.
@@ -696,7 +698,7 @@ export class CompilerSession {
     // What brought a package in: a types reference in the module or a package it names, then the
     // module's own types setting, then a types reference anywhere else, as a package's own
     // dependencies often point back at it, as undici-types does at Node's types.
-    const broughtBy = (name: string | undefined): Source | undefined => {
+    const broughtBy = remembered((name: string | undefined): Source | undefined => {
       if (name === undefined) return undefined
       const names = (each: string) => name === each || name === `@types/${each}`
       const [by] = references
@@ -708,7 +710,7 @@ export class CompilerSession {
       }
       return setting ? { cause: { kind: 'setting', setting: 'types' }, file: tsconfig, line: null }
         : undefined
-    }
+    })
     // Where a reference in a file came from: the file itself, unless a types reference brought in
     // the package it's in, as Node's types bring in their lib references.
     const rootOf = (file: string, line: number): Source => {
@@ -716,11 +718,11 @@ export class CompilerSession {
       const by = own(file) ? undefined : broughtBy(at === undefined ? undefined : packages.name(at))
       return by !== undefined && by.file !== file ? by : { cause: causeIn(file), file, line }
     }
+    const closure = remembered((name: string) => folder.closure([name]))
     const libSources = new Map<string, Source[]>()
     for (const lib of extra) {
       const by = references.flatMap(each =>
-        each.kind === 'lib' && folder.closure([each.name]).has(lib) ? [rootOf(each.file, each.line)]
-          : [])
+        each.kind === 'lib' && closure(each.name).has(lib) ? [rootOf(each.file, each.line)] : [])
       const setting: Source = {
         cause: { kind: 'setting', setting: 'lib' },
         file: tsconfig,
@@ -969,6 +971,17 @@ function apiOf(
   if (access === undefined || !isPropertyAccessExpression(access)) return undefined
   const container = checker.getTypeAtLocation(access.expression).getSymbol()
   return container === undefined ? undefined : jsName(container.name, name.text, globals)
+}
+
+// A function of one argument that works out each answer once.
+function remembered<A, R>(work: (argument: A) => R): (argument: A) => R {
+  const answers = new Map<A, R>()
+  return argument => {
+    if (answers.has(argument)) return answers.get(argument) as R
+    const answer = work(argument)
+    answers.set(argument, answer)
+    return answer
+  }
 }
 
 // A declaration by its file and its place in that file's tree, the same from every symbol that
