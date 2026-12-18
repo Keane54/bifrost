@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { Built } from '../src/build/index.ts'
-import { buildModule, checkManifest, sha256 } from '../src/build/index.ts'
+import { buildModule, bundle, checkManifest, sha256 } from '../src/build/index.ts'
 import { manifestRefusals } from '../src/build/manifest.ts'
 import { buildModuleWithInputs } from '../src/build/module-build.ts'
 import type { SampleRefusal } from '../src/build/sample-data.ts'
@@ -431,4 +431,56 @@ test('theCommandBuildsAndSaysHowToUseIt', async t => {
   const tag = command(root, 'release', 'v9.9.9')
   assert.equal(tag.status, 1)
   assert.match(tag.stderr, /^The tag v9\.9\.9 doesn't match the manifest's version, 1\.2\.0, /)
+})
+
+// esbuild 0.28.2 doesn't know ES2026, and warns whenever it reads a tsconfig whose target is, as a
+// module's is through the framework's module config. That one warning is left out, and anything
+// else esbuild has to say, about a tsconfig or the module's code, still reaches the author.
+test('theBuildLeavesOutOnlyEsbuildsWarningAboutAnES2026Target', t => {
+  const config = (compilerOptions: object, more: object = {}) => ({
+    'tsconfig.json': json({ compilerOptions, ...more }),
+  })
+  const quiet = command(tempModule(t, config({ target: 'ES2026' })), 'build')
+  assert.deepEqual([quiet.status, quiet.stderr], [0, ''])
+
+  const later = command(tempModule(t, config({ target: 'ES2027' })), 'build')
+  assert.equal(later.status, 0, later.stderr)
+  assert.match(later.stderr, /\[WARNING\] Unrecognized target environment "ES2027"/)
+
+  const base = config({ target: 'ES2026' }, { extends: './missing.json' })
+  const missing = command(tempModule(t, base), 'build')
+  assert.equal(missing.status, 0, missing.stderr)
+  assert.match(missing.stderr, /\[WARNING\] Cannot find base config file "\.\/missing\.json"/)
+  assert.doesNotMatch(missing.stderr, /ES2026/)
+
+  const broken = command(tempModule(t, { 'src/module.tsx': 'export const = 1\n' }), 'build')
+  assert.equal(broken.status, 1)
+  assert.match(broken.stderr, /\[ERROR\][\s\S]*src\/module\.tsx:1:\d+/)
+})
+
+// esbuild follows a module's extends through the framework's package exports, as tsc does, and
+// takes how class fields behave from the target there: ES2022 and later keep a field a field,
+// where an older target would turn it into an assignment in the constructor. So the build reads
+// the module config, and the quiet ES2026 above isn't esbuild ignoring it.
+test('theBuildReadsTheModuleConfigTheModuleExtends', async t => {
+  const config = JSON.parse(
+    readFileSync(join(import.meta.dirname, '..', 'tsconfig.module.json'), 'utf8'),
+  )
+  const installed = (target: string) =>
+    tempModule(t, {
+      'node_modules/@bifrost-modules/module-framework/package.json': json({
+        name: '@bifrost-modules/module-framework',
+        exports: { './tsconfig.module.json': './tsconfig.module.json' },
+      }),
+      'node_modules/@bifrost-modules/module-framework/tsconfig.module.json': json({
+        compilerOptions: { ...config.compilerOptions, target },
+      }),
+      'tsconfig.json': json({ extends: '@bifrost-modules/module-framework/tsconfig.module.json' }),
+      'src/module.tsx': 'class Count { value = 1 }\n__bifrostSend([new Count().value])\n',
+    })
+  const kept = await bundle({ root: installed(config.compilerOptions.target) })
+  assert.match(kept, /value=1/)
+  assert.doesNotMatch(kept, /this\.value=1/)
+  const older = await bundle({ root: installed('ES2020') })
+  assert.match(older, /this\.value=1/)
 })

@@ -1,6 +1,7 @@
 // The thin caller's output and exit codes, against the module compiler's own fixture project:
-// the readable BF-CAP-001, the JSON form with nothing else on stdout, a preview, and 2 for
-// anything the command or the compiler can't take.
+// the readable BF-CAP-001, the JSON form with nothing else on stdout, the module runtime's
+// diagnostics with their details, a preview, and 2 for anything the command or the compiler
+// can't take.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -242,4 +243,83 @@ test('whatCantBeCheckedExitsTwoWithAnEmptyStdout', t => {
     stdout: '',
     stderr: 'bifrost-module.json: requires.slack must be an integer from 1 to 3, not 9.\n',
   })
+})
+
+// A dependency's lib reference is a warning naming it and what it adds, and a use it lets through
+// is an error with the macOS that has it and the declaration it reached.
+test('theJsonFormCarriesTheRuntimeDiagnosticsDetails', t => {
+  const root = project(t, {
+    slack: 3,
+    leaky: ['leaky-lib'],
+    files: {
+      'src/leak.ts': "export type * from 'leaky-lib'\n",
+      'src/runtime.ts': 'export const sum = Math.sumPrecise([1])\n',
+    },
+  })
+  const done = run('--json', root)
+  assert.deepEqual([done.status, done.stderr], [1, ''])
+  // The warning first, then the rest in TypeScript's order, by file and place.
+  const [warning, typeError, error, ...rest] = JSON.parse(done.stdout)
+  assert.deepEqual([typeError, rest], [unrelated, []])
+  assert.deepEqual(
+    { ...warning, names: warning.names.includes('Math.sumPrecise') },
+    {
+      schemaVersion: 1,
+      code: 'BF-CAP-005',
+      file: '../store/leaky-lib/node_modules/leaky-lib/index.d.ts',
+      line: 3,
+      column: null,
+      message: 'leaky-lib adds types for APIs Bifrost modules may lack.',
+      dependency: 'leaky-lib',
+      names: true,
+    },
+  )
+  assert.deepEqual(
+    { ...error, declaration: { ...error.declaration, file: '', line: 0 } },
+    {
+      schemaVersion: 1,
+      code: 'BF-CAP-006',
+      file: 'src/runtime.ts',
+      line: 1,
+      column: 25,
+      message: 'Math.sumPrecise requires macOS 26.2. This module supports 26.0.',
+      api: 'Math.sumPrecise',
+      macOS: '26.2',
+      declaration: { file: '', line: 0, dependency: 'leaky-lib' },
+    },
+  )
+  assert.match(error.declaration.file, /\/lib\.es2026\.math\.d\.ts$/)
+})
+
+// The readable form gives a warning's place without a column it hasn't got, the APIs it's about,
+// and for an unavailable use, where the declaration it reached is and what brought that in.
+test('theReadableFormShowsTheRuntimeDiagnosticsDetails', t => {
+  const root = project(t, {
+    slack: 3,
+    leaky: ['leaky-lib'],
+    files: {
+      'src/leak.ts': "export type * from 'leaky-lib'\n",
+      'src/runtime.ts': 'export const sum = Math.sumPrecise([1])\n',
+    },
+  })
+  const done = run(root)
+  assert.equal(done.status, 1)
+  const [warning = '', , unavailable = ''] = done.stdout.split('\n\n')
+  const lines = warning.split('\n')
+  assert.deepEqual(lines.slice(0, 2), [
+    '../store/leaky-lib/node_modules/leaky-lib/index.d.ts:3  BF-CAP-005',
+    'leaky-lib adds types for APIs Bifrost modules may lack.',
+  ])
+  assert.match(lines[2] ?? '', /^ {2}APIs: .*Math\.sumPrecise/)
+  assert.doesNotMatch(done.stdout, /null/)
+  const [place, message, declared, brought] = unavailable.split('\n')
+  assert.deepEqual(
+    [place, message, brought],
+    [
+      'src/runtime.ts:1:25  BF-CAP-006',
+      'Math.sumPrecise requires macOS 26.2. This module supports 26.0.',
+      '  Types added by leaky-lib.',
+    ],
+  )
+  assert.match(declared ?? '', /^ {2}Declared at .*\/lib\.es2026\.math\.d\.ts:\d+\.$/)
 })

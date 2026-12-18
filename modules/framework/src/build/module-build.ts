@@ -16,7 +16,8 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
-import { build } from 'esbuild'
+import type { BuildFailure, Message } from 'esbuild'
+import { build, formatMessagesSync } from 'esbuild'
 
 import { moduleLimits } from '../blocks/schema.ts'
 import type { Manifest } from './manifest.ts'
@@ -54,9 +55,13 @@ export async function bundleWithInputs(
     jsx: 'automatic',
     minify: true,
     define: { 'process.env.NODE_ENV': '"production"' },
-    logLevel: 'warning',
+    logLevel: 'silent',
     metafile: true,
+  }).catch((error: unknown) => {
+    if (isBuildFailure(error)) report(error.warnings, error.errors)
+    throw error
   })
+  report(result.warnings, [])
   const [output] = result.outputFiles
   if (output === undefined) throw new BuildError('esbuild gave no output for the module.')
   const inputs: Record<string, number> = {}
@@ -67,6 +72,30 @@ export async function bundleWithInputs(
     }
   }
   return { code: output.text, inputs }
+}
+
+// esbuild 0.28.2 doesn't know ES2026 as a target, and warns whenever a tsconfig it reads says it,
+// which the framework's module config does for every module. It means nothing here, as the bundle
+// has a target of its own, so only that exact warning is left out, and everything else esbuild
+// has to say reaches the author, other tsconfig warnings included.
+const es2026Target = /^Unrecognized target environment "es2026"$/i
+
+function report(warnings: readonly Message[], errors: readonly Message[]): void {
+  const shown = warnings.filter(
+    each => each.id !== 'tsconfig.json' || !es2026Target.test(each.text),
+  )
+  const color = process.stderr.isTTY === true
+  for (const [kind, messages] of [
+    ['warning', shown],
+    ['error', errors],
+  ] as const) {
+    if (messages.length === 0) continue
+    process.stderr.write(formatMessagesSync([...messages], { kind, color }).join(''))
+  }
+}
+
+function isBuildFailure(error: unknown): error is BuildFailure {
+  return error instanceof Error && 'errors' in error && 'warnings' in error
 }
 
 export interface BuildModuleOptions extends BundleOptions {

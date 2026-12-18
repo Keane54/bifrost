@@ -15,8 +15,9 @@ export type { Version } from './version.ts'
 export { checkTag, parseVersion } from './version.ts'
 
 // The module's code as one script the host runs as it is: an IIFE for ES2022 with React's
-// production build inside and nothing it would need to load later. esbuild prints its own
-// warnings and errors, with where each one is, and a failed bundle throws.
+// production build inside and nothing it would need to load later. esbuild's warnings and errors
+// are printed as esbuild prints them, with where each one is, less the one about ES2026 (see
+// report in module-build.ts), and a failed bundle throws.
 export async function bundle(options: BundleOptions): Promise<string> {
   return (await bundleWithInputs(options)).code
 }

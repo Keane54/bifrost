@@ -10,7 +10,12 @@
 // Exit 0: nothing found. 1: diagnostics. 2: a usage the command doesn't take, or a module the
 // compiler can't check, with the reason on stderr.
 import { parseArgs } from 'node:util'
-import type { Diagnostics, ModuleDiagnostic } from '../../framework/src/build/compiler/index.ts'
+import type {
+  Diagnostics,
+  ExtraDeclarationsDiagnostic,
+  ModuleDiagnostic,
+  UnavailableDiagnostic,
+} from '../../framework/src/build/compiler/index.ts'
 import { ModuleCompiler, ModuleCompilerError } from '../../framework/src/build/compiler/index.ts'
 import { catalogue, sdk } from '../../framework/test/module-compiler-fixture.ts'
 
@@ -36,6 +41,22 @@ export function asJSON({ diagnostics }: Diagnostics): object[] {
       const project = each.project === undefined ? {} : { project: each.project }
       return { schemaVersion: 1, code, file, line, column, reason, ...project, tsconfig }
     }
+    if (each.code === 'BF-CAP-005') {
+      const { message, dependency, setting, names, remove } = each
+      const details = { dependency, setting, extends: each.extends, remove, names }
+      const given = Object.fromEntries(
+        Object.entries(details).filter(([, value]) => value !== undefined),
+      )
+      return { schemaVersion: 1, code, file, line, column, message, ...given }
+    }
+    if (each.code === 'BF-CAP-006') {
+      const { message, api, macOS, declaration, suppressedBy } = each
+      const details = { macOS, declaration, suppressedBy }
+      const given = Object.fromEntries(
+        Object.entries(details).filter(([, value]) => value !== undefined),
+      )
+      return { schemaVersion: 1, code, file, line, column, message, api, ...given }
+    }
     return { schemaVersion: 1, code, file, line, column, message: each.message }
   })
 }
@@ -46,8 +67,10 @@ export function asText({ diagnostics }: Diagnostics): string {
 }
 
 function text(each: ModuleDiagnostic): string {
-  const place = each.line === null ? each.file : `${each.file}:${each.line}:${each.column}`
+  const place = [each.file, each.line, each.column].filter(part => part !== null).join(':')
   const where = each.file === null ? each.code : `${place}  ${each.code}`
+  if (each.code === 'BF-CAP-005') return [where, each.message, ...extraDetails(each)].join('\n')
+  if (each.code === 'BF-CAP-006') return [where, each.message, ...useDetails(each)].join('\n')
   if (each.code === 'BF-CAP-003') {
     return [
       where,
@@ -108,6 +131,43 @@ function read(args: string[]) {
   } catch {
     return undefined
   }
+}
+
+// What BF-CAP-005 gives beyond its message: the first ten APIs, or for a tsconfig that doesn't
+// use the module config, the extends to add and the settings of its own to take out.
+function extraDetails(each: ExtraDeclarationsDiagnostic): string[] {
+  const lines: string[] = []
+  const names = each.names ?? []
+  if (names.length > 0) {
+    const more = names.length > 10 ? ` and ${names.length - 10} more` : ''
+    lines.push(`  APIs: ${names.slice(0, 10).join(', ')}${more}.`)
+  }
+  if (each.extends !== undefined) lines.push(`  Set "extends": "${each.extends}".`)
+  const remove = each.remove ?? []
+  if (remove.length > 0) lines.push(`  Remove these overrides: ${remove.join(', ')}.`)
+  return lines
+}
+
+// What BF-CAP-006 gives beyond its message: where the declaration the use reached is, what
+// brought it in, and the directive that hides TypeScript's error, when there's one.
+function useDetails(each: UnavailableDiagnostic): string[] {
+  const lines: string[] = []
+  const { declaration } = each
+  if (declaration !== undefined) {
+    lines.push(`  Declared at ${declaration.file}:${declaration.line}.`)
+    if (declaration.dependency !== undefined) {
+      lines.push(`  Types added by ${declaration.dependency}.`)
+    } else if (declaration.setting === 'extends') {
+      lines.push("  tsconfig.json doesn't extend the SDK's module configuration.")
+    } else if (declaration.setting !== undefined) {
+      lines.push(`  Types added by "${declaration.setting}" in tsconfig.json.`)
+    }
+  }
+  if (each.suppressedBy !== undefined) {
+    const directive = `// @${each.suppressedBy}`
+    lines.push(`  ${directive} suppresses TypeScript errors. Runtime checks still apply.`)
+  }
+  return lines
 }
 
 async function main(args: string[]): Promise<number> {

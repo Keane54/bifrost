@@ -4,7 +4,10 @@
 // enough of React's types for JSX, and module-compiler/project is a module shaped like the
 // scaffold's that requires Slack 2 and calls search unguarded next to an ordinary type error.
 // Each test gets its own copy of the project in a temporary folder, with the other two linked
-// into its node_modules from a store beside it, as pnpm would.
+// into its node_modules from a store beside it, as pnpm would. The SDK there carries the real
+// framework's tsconfig.module.json, which the project's tsconfig extends, as the scaffold's does.
+// The two leaky packages stand in for dependencies whose declarations widen the module's program,
+// and are only linked in when a test asks for them.
 import { createHash } from 'node:crypto'
 import {
   cpSync,
@@ -18,13 +21,21 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { TestContext } from 'node:test'
 
 import type { Catalogue, SdkBinding } from '../src/build/compiler/index.ts'
 
 const fixture = join(import.meta.dirname, 'module-compiler')
+
+// The one module config, which the framework ships and a module's tsconfig extends.
+export const moduleConfig = join(import.meta.dirname, '..', 'tsconfig.module.json')
+
+// The workspace's own Node types, which the leaky-node package's reference reaches, as a real
+// dependency that runs under Node would bring them.
+export const nodeTypes = join(import.meta.dirname, '..', '..', 'node_modules', '@types', 'node')
 
 export const catalogue: Catalogue = Object.freeze({
   capabilities: [{ name: 'slack', title: 'Slack', baseline: 1, latest: 3 }],
@@ -73,6 +84,8 @@ export interface ProjectChanges {
   readonly slack?: number | null
   // Settings to add to the tsconfig's compilerOptions.
   readonly compilerOptions?: Readonly<Record<string, unknown>>
+  // The leaky packages to install, which only project() can do.
+  readonly leaky?: readonly ('leaky-lib' | 'leaky-node')[]
 }
 
 // A new copy of the fixture project, with its real path, as the compiler reports real paths.
@@ -84,11 +97,51 @@ export function project(t: Pick<TestContext, 'after'>, changes: ProjectChanges =
   for (const name of ['sdk', 'react']) {
     cpSync(join(fixture, name), join(temp, 'store', name), { recursive: true })
   }
+  cpSync(moduleConfig, join(temp, 'store', 'sdk', 'tsconfig.module.json'))
   mkdirSync(join(root, 'node_modules', '@bifrost-modules'), { recursive: true })
   symlinkSync(join(temp, 'store', 'sdk'), join(root, 'node_modules', sdk.specifier))
   symlinkSync(join(temp, 'store', 'react'), join(root, 'node_modules', 'react'))
+  // Each leaky package goes in pnpm's layout, in a node_modules of its own in the store with its
+  // dependencies beside it, which is where its reference to Node's types finds them.
+  for (const name of changes.leaky ?? []) {
+    const modules = join(temp, 'store', name, 'node_modules')
+    cpSync(join(fixture, name), join(modules, name), { recursive: true })
+    if (name === 'leaky-node') {
+      mkdirSync(join(modules, '@types'), { recursive: true })
+      symlinkSync(realpathSync(nodeTypes), join(modules, '@types', 'node'))
+    }
+    symlinkSync(join(modules, name), join(root, 'node_modules', name))
+  }
+  // pnpm add names a dependency in the module's package.json too.
+  if ((changes.leaky ?? []).length > 0) {
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    manifest.dependencies = Object.fromEntries((changes.leaky ?? []).map(name => [name, '1.0.0']))
+    writeFileSync(join(root, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+  }
   edit(root, changes)
   return root
+}
+
+// The fixture project's tsconfig with the module config's settings written into it rather than
+// extended, for a project that can't reach the SDK's copy.
+export function selfContainedTsconfig(): string {
+  const own = JSON.parse(readFileSync(join(fixture, 'project', 'tsconfig.json'), 'utf8'))
+  const runtime = JSON.parse(readFileSync(moduleConfig, 'utf8')).compilerOptions
+  const { extends: _, ...rest } = own
+  return JSON.stringify({ ...rest, compilerOptions: { ...runtime, ...own.compilerOptions } })
+}
+
+// Puts the workspace's own React and its real types in place of the stand-in, for a project that
+// should be checked as an author's would be.
+export function withRealReact(root: string): void {
+  const framework = createRequire(join(import.meta.dirname, '..', 'package.json'))
+  const react = dirname(realpathSync(framework.resolve('react/package.json')))
+  const workspace = createRequire(join(import.meta.dirname, '..', '..', 'package.json'))
+  const types = dirname(realpathSync(workspace.resolve('@types/react/package.json')))
+  rmSync(join(root, 'node_modules', 'react'))
+  symlinkSync(react, join(root, 'node_modules', 'react'))
+  mkdirSync(join(root, 'node_modules', '@types'), { recursive: true })
+  symlinkSync(types, join(root, 'node_modules', '@types', 'react'))
 }
 
 // Changes a project in place, as an author would.
