@@ -192,12 +192,18 @@ function typeCheck(baseline?: Baseline): { status: number | null; output: string
     }
     symlinkSync(join(modules, 'node_modules'), join(root, 'node_modules'))
     symlinkSync(join(framework, 'node_modules'), join(copy, 'node_modules'))
-    // The framework's own settings, with the fixture's module in place of types.check.tsx, which
-    // holds the published types to a client where every call is direct.
-    const own = JSON.parse(readFileSync(join(framework, 'tsconfig.json'), 'utf8'))
-    const config = { ...own, include: ['src', `${relative(framework, source)}/src`] }
-    writeFileSync(join(copy, 'tsconfig.json'), JSON.stringify(config))
-    const result = spawnSync(process.execPath, [tsc, '-p', 'tsconfig.json'], {
+    // The framework's own settings as they are, with the module config they extend, and the
+    // fixture's module in place of types.check.tsx, which holds the published types to a client
+    // where every call is direct.
+    for (const name of ['tsconfig.json', 'tsconfig.module.json']) {
+      cpSync(join(framework, name), join(copy, name))
+    }
+    const config = {
+      extends: './tsconfig.json',
+      include: ['src', `${relative(framework, source)}/src`],
+    }
+    writeFileSync(join(copy, 'tsconfig.check.json'), JSON.stringify(config))
+    const result = spawnSync(process.execPath, [tsc, '-p', 'tsconfig.check.json'], {
       cwd: copy,
       encoding: 'utf8',
     })
