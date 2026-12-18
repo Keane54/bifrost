@@ -20,9 +20,11 @@
 # in .build/pkg with the same flags as check.sh's tests step, so after that step there's nothing
 # left to build. The run must end with each suite in the list below passing on its own, so a
 # filter that missed one, or a suite that was skipped, fails too, and a green suite can't hide
-# another that never ran. A new real-host suite goes in both the filter and the list.
+# another that never ran. A new real-host suite goes in both the filter and the list. A test that
+# fails outside the listed suites, such as in the old clients' fixture checks, fails the run too.
 #
-# Exit 0: every suite passed. Exit 1: the host is missing, a test failed or a suite didn't run.
+# Exit 0: every suite passed. Exit 1: the host is missing, a suite failed or didn't run, or another
+# test failed.
 
 # -f: no file name expansion. -u: an unset variable is an error.
 set -fu
@@ -51,10 +53,19 @@ BIFROST_TEST_MODULE_HOST=$host swift test --package-path Packages/Bifrost \
     --filter 'HeimdallTests\.(OldClient|ModuleRuntimeRealHostTests|SameBundleRealHostTests)' \
     >"$out" 2>&1 || code=$?
 cat "$out"
-[ "$code" -eq 0 ] || fail "A test failed in the real host (swift test exited $code)."
+# Each suite gets its own line, a failed one told apart from one that never ran. fail runs in a
+# subshell here, so it prints its line and the loop goes on to the next suite.
+problems=0
 for suite in "Old clients in the real host" "Module runtime in the real host" \
     "Same bundle in the real host"; do
-    grep -qF "Suite \"$suite\" passed" "$out" ||
-        fail "The suite \"$suite\" didn't run, so nothing in it was checked."
+    grep -qF "Suite \"$suite\" passed" "$out" && continue
+    problems=1
+    if grep -qF "Suite \"$suite\" failed" "$out"; then
+        (fail "Suite $suite failed.")
+    else
+        (fail "Suite $suite didn't run.")
+    fi
 done
+[ "$problems" -eq 0 ] || exit 1
+[ "$code" -eq 0 ] || fail "A test failed in the real host (swift test exited $code)."
 echo "The old clients, the module runtime and the same bundle passed in the real host."

@@ -21,6 +21,7 @@ import { test } from 'node:test'
 
 import { bundle } from '../src/build/index.ts'
 import { inventoryAt, runModule, sampleAnswers } from '../src/testing/index.ts'
+import type { Shown } from '../src/testing/index.ts'
 import {
   builtFiles,
   bundleAgainst,
@@ -79,6 +80,15 @@ test('theFixtureIsTheFrameworksOwnBuildApartFromItsBaseline', async () => {
   assert.ok((await sameBundle(testBaseline))['module.js'] !== own)
 })
 
+// The text of every Text block on screen, in the order a reader goes down the tree.
+function textsIn(shown: readonly Shown[]): string[] {
+  return shown.flatMap(each => {
+    if (typeof each === 'string') return []
+    const own = each.type === 'Text' ? each.children.filter(child => typeof child === 'string') : []
+    return [...own, ...textsIn(each.children)]
+  })
+}
+
 // The committed bundle in the test harness, on the three Bifrosts the Swift tests play: without
 // Slack it falls back to the messages it kept and makes no Slack call, with Slack it reads the
 // channel once and keeps what it read, and without slack-read the read is refused and nothing
@@ -107,6 +117,25 @@ test('theFixtureFallsBackOnlyWhereSlackIsMissing', async () => {
     assert.deepEqual(steps, ['client', step, 'done'])
   }
 
+  // Without Slack the panel says how many saved messages it searched, one in the singular, and
+  // with none it says there's nothing to search and shows no matches line.
+  const sample = JSON.parse(read('sample-data.json'))
+  const kept = sample.storage['read-messages'] as unknown[]
+  const scopes: [unknown[], string[]][] = [
+    [kept, ['Slack unavailable. Searched 2 saved messages.', 'One of them mentions release.',
+      'Release notes are in the doc.']],
+    [kept.slice(0, 1), ['Slack unavailable. Searched 1 saved message.',
+      'One of them mentions release.', 'Release notes are in the doc.']],
+    [[], ['Slack unavailable. No saved messages to search.']],
+  ]
+  for (const [saved, texts] of scopes) {
+    const storage = { ...sample.storage, 'read-messages': saved }
+    const run = runModule(code, {
+      manifest, inventory: withoutSlack, answer: sampleAnswers({ ...sample, storage }),
+    })
+    await run.settle()
+    assert.deepEqual(textsIn(run.tree()), texts, `${saved.length} saved`)
+  }
 })
 
 const modules = join(repo, 'modules')

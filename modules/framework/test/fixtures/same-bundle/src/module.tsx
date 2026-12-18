@@ -40,6 +40,13 @@ function matching(messages: readonly unknown[]): string[] {
   })
 }
 
+// What the panel says the fallback searched, which is only the messages kept from an earlier read.
+function savedScope(count: number): string {
+  if (count === 0) return 'Slack unavailable. No saved messages to search.'
+  if (count === 1) return 'Slack unavailable. Searched 1 saved message.'
+  return `Slack unavailable. Searched ${count} saved messages.`
+}
+
 async function search(): Promise<Searched> {
   const history = bifrost.slack.history
   report('client', {
@@ -52,9 +59,8 @@ async function search(): Promise<Searched> {
     const loaded = Array.isArray(kept) ? kept : []
     report('fallback', { count: loaded.length })
     return {
-      scope: `Slack isn't available in this Bifrost, so this searched only the ${loaded.length} ` +
-        'messages already loaded.',
-      matches: matching(loaded),
+      scope: savedScope(loaded.length),
+      matches: loaded.length === 0 ? null : matching(loaded),
     }
   }
   let messages: readonly unknown[]

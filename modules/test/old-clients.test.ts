@@ -1,10 +1,11 @@
 // scripts/module-host-check/old-clients.sh, which check.sh's old-clients step runs, and CI with
 // it. It runs HeimdallTests' real-host suites with swift test outside the test sandbox, and passes
 // only when every suite it lists says it passed, so a filter that misses one, or a suite that's
-// skipped, fails the step rather than passing with nothing checked. Its filter and its list have
-// to name every suite that needs the real host, which the first test holds to the Swift. The
-// others run the script itself in a folder of its own laid out like the repo, with a swift on the
-// PATH that prints what the test gives it, so nothing is built and no host starts.
+// skipped, fails the step rather than passing with nothing checked, and it says which suites
+// failed and which didn't run. Its filter and its list have to name every suite that needs the
+// real host, which the first test holds to the Swift. The others run the script itself in a folder
+// of its own laid out like the repo, with a swift on the PATH that prints what the test gives it,
+// so nothing is built and no host starts.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
@@ -108,17 +109,27 @@ test('theStepPassesOnlyWhenEverySuitePassed', () => {
   const known = listed.map(name => `${passed(name).slice(0, -1)} with 21 known issues.`)
   assert.equal(runScript(known.join('\n')).status, 0)
 
+  // A suite that didn't run, whether the filter missed it or it was skipped, and one that ran and
+  // failed each get their own line.
   for (const name of listed) {
-    const missed = `The suite "${name}" didn't run, so nothing in it was checked.`
     const others = listed.filter(other => other !== name).map(passed)
     const skipped = `Suite "${name}" skipped: "Needs a built host"`
     for (const lines of [others, [...others, skipped]]) {
       const run = runScript(lines.join('\n'))
       assert.equal(run.status, 1, name)
-      assert.equal(run.stderr, `error: ${missed}\n`, name)
+      assert.equal(run.stderr, `error: Suite ${name} didn't run.\n`, name)
     }
+    const failedSuite = `Suite "${name}" failed after 0.4 seconds with 2 issues.`
+    const run = runScript([...others, failedSuite].join('\n'), 1)
+    assert.equal(run.status, 1, name)
+    assert.equal(run.stderr, `error: Suite ${name} failed.\n`, name)
   }
-  const failed = runScript(listed.map(passed).join('\n'), 1)
-  assert.equal(failed.status, 1)
-  assert.equal(failed.stderr, 'error: A test failed in the real host (swift test exited 1).\n')
+  // A build that never got to the tests leaves every suite unrun, and each one says so.
+  const unbuilt = runScript('error: compile command failed', 1)
+  assert.equal(unbuilt.status, 1)
+  assert.equal(unbuilt.stderr, listed.map(name => `error: Suite ${name} didn't run.\n`).join(''))
+  // A test outside the listed suites, such as the old clients' fixture checks, fails it too.
+  const outside = runScript(listed.map(passed).join('\n'), 1)
+  assert.equal(outside.status, 1)
+  assert.equal(outside.stderr, 'error: A test failed in the real host (swift test exited 1).\n')
 })

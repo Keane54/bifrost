@@ -351,9 +351,8 @@ struct SameBundleRealHostTests {
         #expect(run.slack.isEmpty)
         #expect(
             run.texts == [
-                "Slack isn't available in this Bifrost, so this searched only the 2 messages "
-                    + "already loaded.",
-                "One of them mentions release.", "Release notes are in the doc.",
+                "Slack unavailable. Searched 2 saved messages.", "One of them mentions release.",
+                "Release notes are in the doc.",
             ])
     }
 
