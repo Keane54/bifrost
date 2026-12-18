@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { ModuleCompilerError } from './requirements.ts'
 
 // The framework's peer pin, which test/module-compiler.test.ts holds to its package.json.
-export const requiredTypeScript = '7.1.1-rc'
+export const requiredTypeScript = '7.1.2'
 
 // A version as [major, minor, patch, prerelease], where a release sorts after its prereleases.
 function parsed(version: string): [number, number, number, string] | undefined {

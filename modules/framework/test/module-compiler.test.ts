@@ -1548,7 +1548,8 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
   )
   const installed = join(folder, 'node_modules', 'typescript')
   mkdirSync(installed, { recursive: true })
-  for (const version of ['7.0.2', '7.1.0-beta', '7.2.0', '6.0.3']) {
+  const refused = ['7.0.2', '7.1.0-beta', '7.1.1-rc', '7.1.1-rc.2', '7.1.2-rc', '7.2.0', '6.0.3']
+  for (const version of refused) {
     const exports = { './package.json': './package.json' }
     writeFileSync(join(installed, 'package.json'), JSON.stringify({ version, exports }))
     assert.throws(
@@ -1559,7 +1560,7 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
       version,
     )
   }
-  for (const version of [requiredTypeScript, '7.1.1-rc.2', '7.1.1', '7.1.4']) {
+  for (const version of [requiredTypeScript, '7.1.3', '7.1.4']) {
     assert.equal(isCompatible(version), true, version)
   }
   // The workspace's own TypeScript is the one the compiler uses here, and passes.

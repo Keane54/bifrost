@@ -23,7 +23,7 @@ import { createFileSystemLayer, createFileSystemWithLib, serverFS } from 'typesc
 import type { Diagnostic, Program, SyntheticProjectId } from 'typescript/sync'
 import { API } from 'typescript/sync'
 
-const pin = '7.1.1-rc'
+const pin = '7.1.2'
 
 // A client whose two optional methods differ only in whether search is there yet, and a file that
 // calls search unguarded next to an ordinary type error.
