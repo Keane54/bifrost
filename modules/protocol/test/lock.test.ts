@@ -8,7 +8,14 @@
 // node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
 import {
-  chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -16,7 +23,12 @@ import { after, test } from 'node:test'
 
 import { loadSpecs, SpecError } from '../src/check.ts'
 import {
-  coreFingerprint, fingerprint, limitText, lockText, readLock, surface,
+  coreFingerprint,
+  fingerprint,
+  limitText,
+  lockText,
+  readLock,
+  surface,
 } from '../src/lock.ts'
 import type { Lock } from '../src/lock.ts'
 import { OutputError } from '../src/outputs.ts'
@@ -57,10 +69,11 @@ const changesOf = (name: string, change: (spec: Loose) => void) => {
   return plan.entries.find(entry => entry.name === name)?.changes
 }
 
-const revisions = (lock: Lock) => Object.fromEntries([
-  ['core', lock.core.revision],
-  ...Object.entries(lock.capabilities).map(([name, entry]) => [name, entry.revision]),
-])
+const revisions = (lock: Lock) =>
+  Object.fromEntries([
+    ['core', lock.core.revision],
+    ...Object.entries(lock.capabilities).map(([name, entry]) => [name, entry.revision]),
+  ])
 
 test('theFixturesLockIsWhatItsSpecsMake', () => {
   // Generating again from the same specs and the same base changes nothing, byte for byte.
@@ -93,10 +106,18 @@ test('aChangeGoesUpByOneFromTheBaseHoweverManyEditsMakeIt', () => {
   const once = planLock(locked, changed('storage', slower))
   assert.deepEqual(once.breaches, [])
   assert.deepEqual(revisions(once.lock), { core: 1, storage: 2, notes: 2, slack: 1, board: 1 })
-  assert.deepEqual(once.entries.find(entry => entry.name === 'storage'), {
-    name: 'storage', from: 1, to: 2, added: [], changes: [], refused: [],
-    review: ['the limit storageWriteEvery went from 1s to 2s'],
-  })
+  assert.deepEqual(
+    once.entries.find(entry => entry.name === 'storage'),
+    {
+      name: 'storage',
+      from: 1,
+      to: 2,
+      added: [],
+      changes: [],
+      refused: [],
+      review: ['the limit storageWriteEvery went from 1s to 2s'],
+    },
+  )
   // A second edit on the same branch is still one revision from the base, and so is planning
   // again against the same base from the lock the first run wrote.
   const twice = changed('storage', spec => {
@@ -106,9 +127,16 @@ test('aChangeGoesUpByOneFromTheBaseHoweverManyEditsMakeIt', () => {
   assert.equal(planLock(locked, twice).lock.capabilities.storage.revision, 2)
   assert.equal(lockText(planLock(locked, twice).lock), lockText(planLock(locked, twice).lock))
   // Once the first change has landed, it's the base, and the next change goes on from it.
-  const landed = planLock(once.lock, changed('storage', spec => {
-    spec.limits.storageWriteMost.seconds = 12
-  }, changed('storage', slower)))
+  const landed = planLock(
+    once.lock,
+    changed(
+      'storage',
+      spec => {
+        spec.limits.storageWriteMost.seconds = 12
+      },
+      changed('storage', slower),
+    ),
+  )
   assert.equal(landed.lock.capabilities.storage.revision, 3)
 })
 
@@ -117,19 +145,26 @@ test('takingEveryEditBackGivesTheBaseBack', () => {
     spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
   })
   assert.equal(planLock(locked, edited).lock.capabilities.slack.revision, 2)
-  const reverted = changed('slack', spec => {
-    delete spec.calls['slack.team']
-  }, edited)
+  const reverted = changed(
+    'slack',
+    spec => {
+      delete spec.calls['slack.team']
+    },
+    edited,
+  )
   assert.equal(lockText(planLock(locked, reverted).lock), lockedText)
 })
 
 test('newItemsComeWithTheNewRevisionAndOldOnesKeepTheirs', () => {
-  const plan = planLock(locked, changed('slack', spec => {
-    spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
-    spec.calls['slack.thread'].args.limit = { int: 'slackHistory', optional: true }
-    spec.calls['slack.thread'].client = 'thread(channel, ts, { limit })'
-    spec.types.SlackMessage.fields.pinned = 'bool'
-  }))
+  const plan = planLock(
+    locked,
+    changed('slack', spec => {
+      spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
+      spec.calls['slack.thread'].args.limit = { int: 'slackHistory', optional: true }
+      spec.calls['slack.thread'].client = 'thread(channel, ts, { limit })'
+      spec.types.SlackMessage.fields.pinned = 'bool'
+    }),
+  )
   assert.deepEqual(plan.breaches, [])
   const slack = plan.lock.capabilities.slack.introduced
   assert.equal(plan.lock.capabilities.slack.revision, 2)
@@ -140,15 +175,18 @@ test('newItemsComeWithTheNewRevisionAndOldOnesKeepTheirs', () => {
   assert.equal(slack.fields.SlackMessage.edited, 1)
   assert.deepEqual(plan.entries.find(entry => entry.name === 'slack')?.added, [
     { item: 'the call slack.team', revision: 2 },
-    { item: 'slack.thread\'s arg limit', revision: 2 },
-    { item: 'SlackMessage\'s field pinned', revision: 2 },
+    { item: "slack.thread's arg limit", revision: 2 },
+    { item: "SlackMessage's field pinned", revision: 2 },
   ])
 
   // notes is at 2, so an arg added to an old call comes in at 3, while what came at 2 stays at 2.
-  const notes = planLock(locked, changed('notes', spec => {
-    spec.calls['notes.write'].args.pinned = { type: 'bool', default: false }
-    spec.calls['notes.write'].client = 'write(title, body, { cards, parent, topic, pinned })'
-  })).lock.capabilities.notes
+  const notes = planLock(
+    locked,
+    changed('notes', spec => {
+      spec.calls['notes.write'].args.pinned = { type: 'bool', default: false }
+      spec.calls['notes.write'].client = 'write(title, body, { cards, parent, topic, pinned })'
+    }),
+  ).lock.capabilities.notes
   assert.equal(notes.revision, 3)
   assert.equal(notes.introduced.args['notes.write'].pinned, 3)
   assert.equal(notes.introduced.args['notes.write'].title, 1)
@@ -173,7 +211,10 @@ test('aDocChangeLeavesTheFingerprint', () => {
     }
     for (const permission of Object.values(spec.permissions)) permission.title = 'Another title'
   }
-  assert.deepEqual(specs.specs.map(spec => fingerprint(spec, specs.core)), before)
+  assert.deepEqual(
+    specs.specs.map(spec => fingerprint(spec, specs.core)),
+    before,
+  )
   const plan = planLock(locked, specs)
   assert.deepEqual(plan.breaches, [])
   assert.deepEqual(revisions(plan.lock), revisions(locked))
@@ -183,81 +224,155 @@ test('aDocChangeLeavesTheFingerprint', () => {
 // the spec file to edit.
 function refused(name: string, change: (spec: Loose) => void, wanted: string[]) {
   const plan = planLock(locked, changed(name, change))
-  assert.deepEqual(plan.breaches, wanted.map(line => `capabilities/${name}.json: ${line}`))
+  assert.deepEqual(
+    plan.breaches,
+    wanted.map(line => `capabilities/${name}.json: ${line}`),
+  )
   assert.deepEqual(plan.entries.find(entry => entry.name === name)?.refused, wanted)
 }
 
 test('aCallArgFieldOrCodeThatGoesIsRefused', () => {
-  refused('slack', spec => {
-    delete spec.calls['slack.user']
-  }, ['the call slack.user is gone'])
-  refused('slack', spec => {
-    delete spec.calls['slack.history'].args.limit
-  }, ['slack.history\'s arg limit is gone'])
-  refused('slack', spec => {
-    delete spec.types.SlackMessage.fields.edited
-  }, ['SlackMessage\'s field edited is gone'])
-  refused('slack', spec => {
-    delete spec.refusals['slack-not-connected']
-  }, ['the refusal slack-not-connected is gone'])
-  refused('notes', spec => {
-    spec.enums.NoteState = ['draft', 'done']
-  }, ['the enum NoteState lost the value needs-you'])
-  refused('notes', spec => {
-    delete spec.permissions['notes-tidy']
-    spec.calls['notes.tidy'].permission = 'notes-read'
-  }, ['the permission notes-tidy is gone', 'notes.tidy needs notes-read now, not notes-tidy'])
-  refused('slack', spec => {
-    delete spec.types.SlackUser
-    spec.calls['slack.user'].answer = 'json'
-  }, ['the type SlackUser is gone', 'slack.user\'s answer has another shape now'])
+  refused(
+    'slack',
+    spec => {
+      delete spec.calls['slack.user']
+    },
+    ['the call slack.user is gone'],
+  )
+  refused(
+    'slack',
+    spec => {
+      delete spec.calls['slack.history'].args.limit
+    },
+    ["slack.history's arg limit is gone"],
+  )
+  refused(
+    'slack',
+    spec => {
+      delete spec.types.SlackMessage.fields.edited
+    },
+    ["SlackMessage's field edited is gone"],
+  )
+  refused(
+    'slack',
+    spec => {
+      delete spec.refusals['slack-not-connected']
+    },
+    ['the refusal slack-not-connected is gone'],
+  )
+  refused(
+    'notes',
+    spec => {
+      spec.enums.NoteState = ['draft', 'done']
+    },
+    ['the enum NoteState lost the value needs-you'],
+  )
+  refused(
+    'notes',
+    spec => {
+      delete spec.permissions['notes-tidy']
+      spec.calls['notes.tidy'].permission = 'notes-read'
+    },
+    ['the permission notes-tidy is gone', 'notes.tidy needs notes-read now, not notes-tidy'],
+  )
+  refused(
+    'slack',
+    spec => {
+      delete spec.types.SlackUser
+      spec.calls['slack.user'].answer = 'json'
+    },
+    ['the type SlackUser is gone', "slack.user's answer has another shape now"],
+  )
 })
 
 test('anArgTurnedRequiredIsRefused', () => {
-  refused('slack', spec => {
-    delete spec.calls['slack.history'].args.limit.default
-  }, ['slack.history\'s arg limit is needed now, where it could be left out'])
-  refused('notes', spec => {
-    spec.calls['notes.write'].args.colour = 'string'
-  }, ['notes.write\'s new arg colour is needed, so old calls fail'])
+  refused(
+    'slack',
+    spec => {
+      delete spec.calls['slack.history'].args.limit.default
+    },
+    ["slack.history's arg limit is needed now, where it could be left out"],
+  )
+  refused(
+    'notes',
+    spec => {
+      spec.calls['notes.write'].args.colour = 'string'
+    },
+    ["notes.write's new arg colour is needed, so old calls fail"],
+  )
   // A new field in a type an arg takes would refuse what modules send without it.
-  refused('notes', spec => {
-    spec.types.NoteCard.fields.colour = 'string'
-  }, ['NoteCard\'s new field colour would refuse what modules send without it'])
+  refused(
+    'notes',
+    spec => {
+      spec.types.NoteCard.fields.colour = 'string'
+    },
+    ["NoteCard's new field colour would refuse what modules send without it"],
+  )
 })
 
 test('aSmallerRangeOrTextCapIsRefused', () => {
-  refused('slack', spec => {
-    spec.limits.slackHistory.range = [1, 40]
-  }, ['slack.history\'s arg limit takes less than it did'])
-  refused('notes', spec => {
-    spec.limits.noteTitle.value = 60
-  }, ['notes.write\'s arg title takes less than it did'])
-  refused('notes', spec => {
-    spec.calls['notes.write'].args.body.min = 1
-  }, ['notes.write\'s arg body takes less than it did'])
-  refused('notes', spec => {
-    spec.limits.noteCards.value = 4
-  }, ['notes.write\'s arg cards takes less than it did'])
-  refused('slack', spec => {
-    spec.calls['slack.history'].args.limit.default = 20
-  }, ['slack.history\'s arg limit has another default'])
+  refused(
+    'slack',
+    spec => {
+      spec.limits.slackHistory.range = [1, 40]
+    },
+    ["slack.history's arg limit takes less than it did"],
+  )
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteTitle.value = 60
+    },
+    ["notes.write's arg title takes less than it did"],
+  )
+  refused(
+    'notes',
+    spec => {
+      spec.calls['notes.write'].args.body.min = 1
+    },
+    ["notes.write's arg body takes less than it did"],
+  )
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteCards.value = 4
+    },
+    ["notes.write's arg cards takes less than it did"],
+  )
+  refused(
+    'slack',
+    spec => {
+      spec.calls['slack.history'].args.limit.default = 20
+    },
+    ["slack.history's arg limit has another default"],
+  )
   // An answer field of another shape, nullable included, is refused too.
-  refused('slack', spec => {
-    spec.types.SlackMessage.fields.ts = { nullable: 'ts' }
-  }, ['SlackMessage\'s field ts has another shape now'])
+  refused(
+    'slack',
+    spec => {
+      spec.types.SlackMessage.fields.ts = { nullable: 'ts' }
+    },
+    ["SlackMessage's field ts has another shape now"],
+  )
 })
 
 // A cap a module's arg meets through a type is still the arg's cap, so lowering it narrows the
 // call however the arg names the type.
 test('aSmallerCapInATypeAnArgTakesIsRefused', () => {
-  refused('notes', spec => {
-    spec.limits.noteLabel.value = 30
-  }, ['NoteCard\'s field label takes less than it did'])
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteLabel.value = 30
+    },
+    ["NoteCard's field label takes less than it did"],
+  )
   // Raising it only takes more, so it goes on to the next revision.
-  const plan = planLock(locked, changed('notes', spec => {
-    spec.limits.noteLabel.value = 60
-  }))
+  const plan = planLock(
+    locked,
+    changed('notes', spec => {
+      spec.limits.noteLabel.value = 60
+    }),
+  )
   assert.deepEqual(plan.breaches, [])
   assert.equal(plan.lock.capabilities.notes.revision, 3)
 })
@@ -265,38 +380,62 @@ test('aSmallerCapInATypeAnArgTakesIsRefused', () => {
 // A module reads an answer as it is, so any change to a cap an answer names, or a type only an
 // answer reaches, is another shape, whichever way the cap moves.
 test('aCapAnAnswerNamesKeepsItsValue', () => {
-  refused('notes', spec => {
-    spec.limits.noteRows.value = 100
-  }, ['notes.list\'s answer has another shape now'])
-  refused('notes', spec => {
-    spec.limits.noteRows.value = 300
-  }, ['notes.list\'s answer has another shape now'])
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteRows.value = 100
+    },
+    ["notes.list's answer has another shape now"],
+  )
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteRows.value = 300
+    },
+    ["notes.list's answer has another shape now"],
+  )
 })
 
 test('aCapInATypeOnlyAnAnswerReachesKeepsItsValue', () => {
-  refused('notes', spec => {
-    spec.limits.noteViews.range = [0, 2000000]
-  }, ['Note\'s field views has another shape now'])
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteViews.range = [0, 2000000]
+    },
+    ["Note's field views has another shape now"],
+  )
 })
 
 test('aChangedFormatIsRefused', () => {
-  refused('slack', spec => {
-    spec.formats.user = '[U][A-Z0-9]{8,12}'
-  }, ['the format user\'s pattern changed'])
-  refused('storage', spec => {
-    spec.limits.storageKey.range = [1, 32]
-  }, ['the format key\'s pattern changed'])
-  refused('slack', spec => {
-    delete spec.formats.user
-    spec.types.SlackMessage.fields.user = { nullable: 'ts' }
-    spec.types.SlackUser.fields.id = 'ts'
-    spec.calls['slack.user'].args.id = 'ts'
-  }, [
-    'the format user is gone',
-    'SlackMessage\'s field user has another shape now',
-    'SlackUser\'s field id has another shape now',
-    'slack.user\'s arg id takes less than it did',
-  ])
+  refused(
+    'slack',
+    spec => {
+      spec.formats.user = '[U][A-Z0-9]{8,12}'
+    },
+    ["the format user's pattern changed"],
+  )
+  refused(
+    'storage',
+    spec => {
+      spec.limits.storageKey.range = [1, 32]
+    },
+    ["the format key's pattern changed"],
+  )
+  refused(
+    'slack',
+    spec => {
+      delete spec.formats.user
+      spec.types.SlackMessage.fields.user = { nullable: 'ts' }
+      spec.types.SlackUser.fields.id = 'ts'
+      spec.calls['slack.user'].args.id = 'ts'
+    },
+    [
+      'the format user is gone',
+      "SlackMessage's field user has another shape now",
+      "SlackUser's field id has another shape now",
+      "slack.user's arg id takes less than it did",
+    ],
+  )
 })
 
 // The surface keeps each limit a form names with its kind and unit, so a change of either shows.
@@ -308,22 +447,37 @@ test('theSurfaceKeepsEachLimitsKindAndUnit', () => {
   const limits = surface(notes, fresh().core).limits
   assert.deepEqual([limits.noteTitle, limits.noteList], [{ value: 80 }, { range: [1, 50] }])
 
-  const unit = planLock(locked, changed('notes', spec => {
-    spec.limits.noteTitle.unit = 'bytes'
-  }))
+  const unit = planLock(
+    locked,
+    changed('notes', spec => {
+      spec.limits.noteTitle.unit = 'bytes'
+    }),
+  )
   assert.deepEqual(unit.breaches, [])
-  assert.deepEqual(unit.lock.capabilities.notes.surface.limits.noteTitle,
-    { value: 80, unit: 'bytes' })
+  assert.deepEqual(unit.lock.capabilities.notes.surface.limits.noteTitle, {
+    value: 80,
+    unit: 'bytes',
+  })
   const entry = unit.entries.find(each => each.name === 'notes')
-  assert.deepEqual([entry?.from, entry?.to, entry?.review],
-    [2, 3, ['the limit noteTitle\'s unit went from none to bytes']])
+  assert.deepEqual(
+    [entry?.from, entry?.to, entry?.review],
+    [2, 3, ["the limit noteTitle's unit went from none to bytes"]],
+  )
 
-  refused('notes', spec => {
-    spec.limits.noteTitle = { seconds: 80, time: 'wait' }
-  }, ['notes.write\'s arg title takes less than it did'])
-  refused('notes', spec => {
-    spec.limits.noteRows = { range: [0, 200] }
-  }, ['notes.list\'s answer has another shape now'])
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteTitle = { seconds: 80, time: 'wait' }
+    },
+    ["notes.write's arg title takes less than it did"],
+  )
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteRows = { range: [0, 200] }
+    },
+    ["notes.list's answer has another shape now"],
+  )
 
   // A limit of core.json's that a spec names is in that spec's surface with its unit too, which
   // is the only place it's kept, as neither the core's fingerprint nor policy holds it.
@@ -331,22 +485,31 @@ test('theSurfaceKeepsEachLimitsKindAndUnit', () => {
     spec.calls['notes.write'].args.title = { text: 'callBurst' }
   })
   const base = planLock(locked, named).lock
-  const plan = planLock(base, coreChanged(core => {
-    core.limits.callBurst.unit = 'bytes'
-  }, named))
+  const plan = planLock(
+    base,
+    coreChanged(core => {
+      core.limits.callBurst.unit = 'bytes'
+    }, named),
+  )
   assert.deepEqual(plan.breaches, [])
-  assert.deepEqual(revisions(plan.lock),
-    { ...revisions(base), notes: base.capabilities.notes.revision + 1 })
-  assert.deepEqual(plan.entries.find(each => each.name === 'notes')?.review,
-    ['the limit callBurst\'s unit went from none to bytes'])
+  assert.deepEqual(revisions(plan.lock), {
+    ...revisions(base),
+    notes: base.capabilities.notes.revision + 1,
+  })
+  assert.deepEqual(plan.entries.find(each => each.name === 'notes')?.review, [
+    "the limit callBurst's unit went from none to bytes",
+  ])
 })
 
 test('aWiderArgTakesTheNextRevision', () => {
   // A format that gives way to any string, or any form to json, takes everything it did.
-  const plan = planLock(locked, changed('slack', spec => {
-    spec.calls['slack.user'].args.id = 'string'
-    spec.calls['slack.history'].args.channel = { type: 'json', target: 'slack-read' }
-  }))
+  const plan = planLock(
+    locked,
+    changed('slack', spec => {
+      spec.calls['slack.user'].args.id = 'string'
+      spec.calls['slack.history'].args.channel = { type: 'json', target: 'slack-read' }
+    }),
+  )
   assert.deepEqual(plan.breaches, [])
   assert.equal(plan.lock.capabilities.slack.revision, 2)
 })
@@ -355,16 +518,24 @@ test('aWiderArgTakesTheNextRevision', () => {
 // leave every revision alone, though the generated files still change with them (see
 // aWordingChangeStillMakesTheOutputsStale).
 test('aWordingOrSampleChangeLeavesTheRevision', () => {
-  const specs = changed('slack', spec => {
-    spec.refusals['channel-not-chosen'].message = 'The user didn\'t choose this channel.'
-    spec.permissions['slack-read'].title = 'Read the channels you pick'
-    spec.calls['slack.history'].sample = { custom: true }
-  }, changed('notes', spec => {
-    spec.calls['notes.tidy'].sample = { shape: 'string', custom: true }
-    delete spec.calls['notes.list'].sample
-  }, coreChanged(core => {
-    core.refusals['too-fast'].message = 'This module is calling too fast, so wait a moment.'
-  })))
+  const specs = changed(
+    'slack',
+    spec => {
+      spec.refusals['channel-not-chosen'].message = "The user didn't choose this channel."
+      spec.permissions['slack-read'].title = 'Read the channels you pick'
+      spec.calls['slack.history'].sample = { custom: true }
+    },
+    changed(
+      'notes',
+      spec => {
+        spec.calls['notes.tidy'].sample = { shape: 'string', custom: true }
+        delete spec.calls['notes.list'].sample
+      },
+      coreChanged(core => {
+        core.refusals['too-fast'].message = 'This module is calling too fast, so wait a moment.'
+      }),
+    ),
+  )
   const plan = planLock(locked, specs)
   assert.deepEqual(plan.breaches, [])
   assert.equal(lockText(plan.lock), lockedText)
@@ -373,7 +544,7 @@ test('aWordingOrSampleChangeLeavesTheRevision', () => {
 test('aWordingChangeStillMakesTheOutputsStale', () => {
   const { root, protocol } = generated()
   edit(protocol, 'slack', spec => {
-    spec.refusals['channel-not-chosen'].message = 'The user didn\'t choose this channel.'
+    spec.refusals['channel-not-chosen'].message = "The user didn't choose this channel."
   })
   const result = run(protocol, root, true, noDocs)
   assert.deepEqual(result.breaches, [])
@@ -390,26 +561,31 @@ test('aWordingChangeStillMakesTheOutputsStale', () => {
 test('anOrderNothingReadsLeavesTheRevision', () => {
   const reversed = (record: Record<string, unknown>) =>
     Object.fromEntries(Object.entries(record).reverse())
-  const specs = coreChanged(core => {
-    core.refusalOrder.reverse()
-    core.refusals = reversed(core.refusals)
-    core.hostRefusals.reverse()
-  }, changed('notes', spec => {
-    spec.enums.NoteState.reverse()
-    spec.permissions = reversed(spec.permissions)
-    spec.calls['notes.tidy'].answer.oneOf.reverse()
-    spec.calls['notes.write'].args.body.lines = '\t\n'
-    spec.calls['notes.write'].args = reversed(spec.calls['notes.write'].args)
-    spec.calls = reversed(spec.calls)
-    spec.types.Note.fields = reversed(spec.types.Note.fields)
-    spec.types = reversed(spec.types)
-  }))
+  const specs = coreChanged(
+    core => {
+      core.refusalOrder.reverse()
+      core.refusals = reversed(core.refusals)
+      core.hostRefusals.reverse()
+    },
+    changed('notes', spec => {
+      spec.enums.NoteState.reverse()
+      spec.permissions = reversed(spec.permissions)
+      spec.calls['notes.tidy'].answer.oneOf.reverse()
+      spec.calls['notes.write'].args.body.lines = '\t\n'
+      spec.calls['notes.write'].args = reversed(spec.calls['notes.write'].args)
+      spec.calls = reversed(spec.calls)
+      spec.types.Note.fields = reversed(spec.types.Note.fields)
+      spec.types = reversed(spec.types)
+    }),
+  )
   const plan = planLock(locked, specs)
   assert.deepEqual(plan.breaches, [])
   assert.deepEqual(revisions(plan.lock), revisions(locked))
   assert.equal(coreFingerprint(specs.core), locked.core.sha256)
-  assert.deepEqual(specs.specs.map(spec => fingerprint(spec, specs.core)),
-    specs.specs.map(spec => locked.capabilities[spec.capability].sha256))
+  assert.deepEqual(
+    specs.specs.map(spec => fingerprint(spec, specs.core)),
+    specs.specs.map(spec => locked.capabilities[spec.capability].sha256),
+  )
 })
 
 // A map's key is its formats joined in order, so a module reading one would meet keys of another
@@ -419,46 +595,85 @@ test('anOrderAModuleReadsStillCounts', () => {
     spec.types.SlackPage.fields.seen = { map: { key: 'channel/ts', value: 'bool' } }
   })
   const base = planLock(locked, withMap).lock
-  assert.deepEqual(planLock(base, changed('slack', spec => {
-    spec.types.SlackPage.fields.seen.map.key = 'ts/channel'
-  }, withMap)).breaches, ['capabilities/slack.json: SlackPage\'s field seen has another shape ' +
-    'now'])
+  assert.deepEqual(
+    planLock(
+      base,
+      changed(
+        'slack',
+        spec => {
+          spec.types.SlackPage.fields.seen.map.key = 'ts/channel'
+        },
+        withMap,
+      ),
+    ).breaches,
+    ["capabilities/slack.json: SlackPage's field seen has another shape " + 'now'],
+  )
 })
 
 // A module paced to the old rate would be refused more often, so a bucket that allows fewer
 // calls, by its burst or its refill, is refused, and so is a call moved to such a bucket, or to a
 // bucket where it had none of its own. A rate that only allows more takes the next revision.
 test('aRateThatAllowsFewerCallsIsRefused', () => {
-  refused('notes', spec => {
-    spec.limits.noteBurst.value = 9
-  }, ['noteWrites.burst decreased from 10 to 9'])
-  refused('notes', spec => {
-    spec.limits.noteRefill.seconds = 7
-  }, ['noteWrites.refillEvery increased from 6s to 7s'])
-  refused('storage', spec => {
-    spec.limits.setsPerSecond.value = 5
-  }, ['sets.perSecond decreased from 10 to 5'])
-  refused('storage', spec => {
-    delete spec.buckets.sets.perSecond
-    spec.buckets.sets.refillEvery = 'storageWriteEvery'
-  }, ['sets.refill changed from perSecond to refillEvery'])
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteBurst.value = 9
+    },
+    ['noteWrites.burst decreased from 10 to 9'],
+  )
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteRefill.seconds = 7
+    },
+    ['noteWrites.refillEvery increased from 6s to 7s'],
+  )
+  refused(
+    'storage',
+    spec => {
+      spec.limits.setsPerSecond.value = 5
+    },
+    ['sets.perSecond decreased from 10 to 5'],
+  )
+  refused(
+    'storage',
+    spec => {
+      delete spec.buckets.sets.perSecond
+      spec.buckets.sets.refillEvery = 'storageWriteEvery'
+    },
+    ['sets.refill changed from perSecond to refillEvery'],
+  )
   // Each part that allows fewer is a line of its own.
-  refused('notes', spec => {
-    spec.limits.noteBurst.value = 9
-    spec.limits.noteRefill.seconds = 7
-  }, ['noteWrites.burst decreased from 10 to 9', 'noteWrites.refillEvery increased from 6s to 7s'])
+  refused(
+    'notes',
+    spec => {
+      spec.limits.noteBurst.value = 9
+      spec.limits.noteRefill.seconds = 7
+    },
+    ['noteWrites.burst decreased from 10 to 9', 'noteWrites.refillEvery increased from 6s to 7s'],
+  )
   // The same cut made by moving a call to another bucket, or giving it one where it had none.
-  refused('notes', spec => {
-    spec.buckets.slowWrites = { burst: 'noteCards', refillEvery: 'noteRefill' }
-    spec.calls['notes.write'].bucket = 'slowWrites'
-  }, ['notes.write.bucket changed from noteWrites to slowWrites, where burst decreased from 10 ' +
-    'to 8'])
-  refused('notes', spec => {
-    spec.calls['notes.tidy'].bucket = 'noteWrites'
-  }, [
-    'notes.tidy.bucket changed from none to noteWrites',
-    'notes.write and notes.tidy now share noteWrites',
-  ])
+  refused(
+    'notes',
+    spec => {
+      spec.buckets.slowWrites = { burst: 'noteCards', refillEvery: 'noteRefill' }
+      spec.calls['notes.write'].bucket = 'slowWrites'
+    },
+    [
+      'notes.write.bucket changed from noteWrites to slowWrites, where burst decreased from 10 ' +
+        'to 8',
+    ],
+  )
+  refused(
+    'notes',
+    spec => {
+      spec.calls['notes.tidy'].bucket = 'noteWrites'
+    },
+    [
+      'notes.tidy.bucket changed from none to noteWrites',
+      'notes.write and notes.tidy now share noteWrites',
+    ],
+  )
   // Two calls that had a bucket each and share one now each get less of it, though its values
   // are the same.
   const apart = changed('notes', spec => {
@@ -467,9 +682,19 @@ test('aRateThatAllowsFewerCallsIsRefused', () => {
   })
   const withoutNotes = structuredClone(locked)
   delete withoutNotes.capabilities.notes
-  assert.deepEqual(planLock(planLock(withoutNotes, apart).lock, changed('notes', spec => {
-    spec.calls['notes.list'].bucket = 'noteWrites'
-  }, apart)).breaches, ['capabilities/notes.json: notes.list and notes.write now share noteWrites'])
+  assert.deepEqual(
+    planLock(
+      planLock(withoutNotes, apart).lock,
+      changed(
+        'notes',
+        spec => {
+          spec.calls['notes.list'].bucket = 'noteWrites'
+        },
+        apart,
+      ),
+    ).breaches,
+    ['capabilities/notes.json: notes.list and notes.write now share noteWrites'],
+  )
 
   // The real notify spec's bucket, as the cuts first showed up there under "Needs review".
   const real = join(import.meta.dirname, '..')
@@ -479,12 +704,18 @@ test('aRateThatAllowsFewerCallsIsRefused', () => {
     change(specs.specs.find(spec => spec.capability === 'notify') as Spec)
     return planLock(realLock, specs).breaches
   }
-  assert.deepEqual(notify(spec => {
-    spec.limits.notifyBurst.value = 9
-  }), ['capabilities/notify.json: notifications.burst decreased from 10 to 9'])
-  assert.deepEqual(notify(spec => {
-    spec.limits.notifyRefill.seconds = 7
-  }), ['capabilities/notify.json: notifications.refillEvery increased from 6s to 7s'])
+  assert.deepEqual(
+    notify(spec => {
+      spec.limits.notifyBurst.value = 9
+    }),
+    ['capabilities/notify.json: notifications.burst decreased from 10 to 9'],
+  )
+  assert.deepEqual(
+    notify(spec => {
+      spec.limits.notifyRefill.seconds = 7
+    }),
+    ['capabilities/notify.json: notifications.refillEvery increased from 6s to 7s'],
+  )
 })
 
 test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
@@ -523,50 +754,80 @@ test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
 // release table's refusals, what needs review, and a base with no lock. A run with none of them
 // adds nothing.
 test('theStepSummaryShowsWhatNeedsAPerson', () => {
-  const review = planLock(locked, changed('notes', spec => {
-    spec.permissions['notes-read'].tier = 'permissive'
-  }))
-  assert.equal(stepSummary(review.entries, review.breaches, false), [
-    '## Wire lock: needs review',
-    '',
-    'Check each before this merges.',
-    '',
-    '- notes: the permission notes-read\'s tier went from standard to permissive',
-    '',
-  ].join('\n'))
-  const narrowed = planLock(locked, changed('notes', spec => {
-    spec.limits.noteBurst.value = 9
-  }))
+  const review = planLock(
+    locked,
+    changed('notes', spec => {
+      spec.permissions['notes-read'].tier = 'permissive'
+    }),
+  )
+  assert.equal(
+    stepSummary(review.entries, review.breaches, false),
+    [
+      '## Wire lock: needs review',
+      '',
+      'Check each before this merges.',
+      '',
+      "- notes: the permission notes-read's tier went from standard to permissive",
+      '',
+    ].join('\n'),
+  )
+  const narrowed = planLock(
+    locked,
+    changed('notes', spec => {
+      spec.limits.noteBurst.value = 9
+    }),
+  )
   const summary = stepSummary(narrowed.entries, narrowed.breaches, true)
-  assert.ok(summary.startsWith('## Wire lock: bootstrap\n\nThe base has no ' +
-    '`modules/protocol/wire.lock.json`, so this run used the reviewed seed as its base. Only the ' +
-    'commit that adds the lock should see this.\n'), summary)
-  assert.ok(summary.includes('\n## Wire lock: refused\n\nNothing was written.\n\n- ' +
-    'capabilities/notes.json: noteWrites.burst decreased from 10 to 9\n'), summary)
+  assert.ok(
+    summary.startsWith(
+      '## Wire lock: bootstrap\n\nThe base has no ' +
+        '`modules/protocol/wire.lock.json`, so this run used the reviewed seed as its base. Only the ' +
+        'commit that adds the lock should see this.\n',
+    ),
+    summary,
+  )
+  assert.ok(
+    summary.includes(
+      '\n## Wire lock: refused\n\nNothing was written.\n\n- ' +
+        'capabilities/notes.json: noteWrites.burst decreased from 10 to 9\n',
+    ),
+    summary,
+  )
   assert.ok(!summary.includes('needs review'), summary)
   const quiet = planLock(locked, fresh())
   assert.equal(stepSummary(quiet.entries, quiet.breaches, false), '')
-  assert.equal(stepSummary(quiet.entries, quiet.breaches, false,
-    ['releases.json: the row for 1.8.0 is gone']), [
-    '## Release table: refused',
-    '',
-    'Nothing was written.',
-    '',
-    '- releases.json: the row for 1.8.0 is gone',
-    '',
-  ].join('\n'))
+  assert.equal(
+    stepSummary(quiet.entries, quiet.breaches, false, ['releases.json: the row for 1.8.0 is gone']),
+    [
+      '## Release table: refused',
+      '',
+      'Nothing was written.',
+      '',
+      '- releases.json: the row for 1.8.0 is gone',
+      '',
+    ].join('\n'),
+  )
 })
 
 // Saved grants can already hold as many targets as a permission allowed, so a lower limit would
 // break them, while a higher one only allows more.
 test('aLowerTargetLimitIsRefused', () => {
-  refused('slack', spec => {
-    spec.permissions['slack-read'].target.most = 10
-  }, ['the permission slack-read\'s target went down from 20 to 10 channels; saved grants need a ' +
-    'migration'])
-  const plan = planLock(locked, changed('slack', spec => {
-    spec.permissions['slack-read'].target.most = 30
-  }))
+  refused(
+    'slack',
+    spec => {
+      spec.permissions['slack-read'].target.most = 10
+    },
+    [
+      "the permission slack-read's target went down from 20 to 10 channels; saved grants need a " +
+        'migration',
+    ],
+  )
+  const plan = planLock(
+    locked,
+    changed('slack', spec => {
+      spec.permissions['slack-read'].target.most = 30
+    }),
+  )
   assert.deepEqual(plan.breaches, [])
   assert.equal(plan.lock.capabilities.slack.revision, 2)
   assert.deepEqual(plan.entries.find(entry => entry.name === 'slack')?.review, [])
@@ -576,10 +837,16 @@ test('aLowerTargetLimitIsRefused', () => {
 // give, however deep, gains no value, while one only args take can.
 test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
   // NoteState is Note's state, and notes.list answers a list of Note.
-  refused('notes', spec => {
-    spec.enums.NoteState.push('archived')
-  }, ['the enum NoteState gained the value archived, which an answer can give, so an installed ' +
-    'module could meet a value it doesn\'t know'])
+  refused(
+    'notes',
+    spec => {
+      spec.enums.NoteState.push('archived')
+    },
+    [
+      'the enum NoteState gained the value archived, which an answer can give, so an installed ' +
+        "module could meet a value it doesn't know",
+    ],
+  )
 
   // SlackPage holds a list of SlackMessage, so an enum on a message is two types and a list down
   // from slack.history's answer.
@@ -588,10 +855,22 @@ test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
     spec.types.SlackMessage.fields.kind = 'MessageKind'
   })
   const base = planLock(locked, withKind).lock
-  assert.deepEqual(planLock(base, changed('slack', spec => {
-    spec.enums.MessageKind.push('huddle')
-  }, withKind)).breaches, ['capabilities/slack.json: the enum MessageKind gained the value ' +
-    'huddle, which an answer can give, so an installed module could meet a value it doesn\'t know'])
+  assert.deepEqual(
+    planLock(
+      base,
+      changed(
+        'slack',
+        spec => {
+          spec.enums.MessageKind.push('huddle')
+        },
+        withKind,
+      ),
+    ).breaches,
+    [
+      'capabilities/slack.json: the enum MessageKind gained the value ' +
+        "huddle, which an answer can give, so an installed module could meet a value it doesn't know",
+    ],
+  )
 
   // An enum only an arg takes can take more, as every old call still sends a value it knows.
   const withMood = changed('notes', spec => {
@@ -599,13 +878,22 @@ test('aNewValueInAnEnumAnAnswerGivesIsRefused', () => {
     spec.calls['notes.write'].args.mood = { type: 'NoteMood', optional: true }
   })
   const moodBase = planLock(locked, withMood).lock
-  const wider = planLock(moodBase, changed('notes', spec => {
-    spec.enums.NoteMood.push('away')
-  }, withMood))
+  const wider = planLock(
+    moodBase,
+    changed(
+      'notes',
+      spec => {
+        spec.enums.NoteMood.push('away')
+      },
+      withMood,
+    ),
+  )
   assert.deepEqual(wider.breaches, [])
   assert.equal(wider.lock.capabilities.notes.revision, moodBase.capabilities.notes.revision + 1)
-  assert.equal(wider.lock.capabilities.notes.introduced.enums.NoteMood.away,
-    moodBase.capabilities.notes.revision + 1)
+  assert.equal(
+    wider.lock.capabilities.notes.introduced.enums.NoteMood.away,
+    moodBase.capabilities.notes.revision + 1,
+  )
 })
 
 // An answer reaches an enum through a nullable, a map's values or a oneOf's types as well as
@@ -616,24 +904,51 @@ test('anAnswerReachesAnEnumThroughANullableAMapOrAOneOf', () => {
   const gains = (name: string, add: (spec: Loose) => void, enumName: string, value: string) => {
     const withEnum = changed(name, add)
     const base = planLock(locked, withEnum).lock
-    assert.deepEqual(planLock(base, changed(name, spec => {
-      spec.enums[enumName].push(value)
-    }, withEnum)).breaches, [`capabilities/${name}.json: the enum ${enumName} gained the value ` +
-      `${value}, which an answer can give, so an installed module could meet a value it ` +
-      'doesn\'t know'])
+    assert.deepEqual(
+      planLock(
+        base,
+        changed(
+          name,
+          spec => {
+            spec.enums[enumName].push(value)
+          },
+          withEnum,
+        ),
+      ).breaches,
+      [
+        `capabilities/${name}.json: the enum ${enumName} gained the value ` +
+          `${value}, which an answer can give, so an installed module could meet a value it ` +
+          "doesn't know",
+      ],
+    )
   }
-  gains('slack', spec => {
-    spec.enums = { UserKind: ['person', 'bot'] }
-    spec.types.SlackUser.fields.kind = 'UserKind'
-  }, 'UserKind', 'app')
-  gains('slack', spec => {
-    spec.enums = { Reaction: ['seen', 'done'] }
-    spec.types.SlackPage.fields.reactions = { map: { key: 'ts', value: 'Reaction' } }
-  }, 'Reaction', 'later')
-  gains('notes', spec => {
-    spec.enums.Tone = ['plain', 'formal']
-    spec.types.NoteText.fields.tone = 'Tone'
-  }, 'Tone', 'casual')
+  gains(
+    'slack',
+    spec => {
+      spec.enums = { UserKind: ['person', 'bot'] }
+      spec.types.SlackUser.fields.kind = 'UserKind'
+    },
+    'UserKind',
+    'app',
+  )
+  gains(
+    'slack',
+    spec => {
+      spec.enums = { Reaction: ['seen', 'done'] }
+      spec.types.SlackPage.fields.reactions = { map: { key: 'ts', value: 'Reaction' } }
+    },
+    'Reaction',
+    'later',
+  )
+  gains(
+    'notes',
+    spec => {
+      spec.enums.Tone = ['plain', 'formal']
+      spec.types.NoteText.fields.tone = 'Tone'
+    },
+    'Tone',
+    'casual',
+  )
 })
 
 // A change to a policy that was already there takes the next revision like any other, and each
@@ -647,49 +962,95 @@ test('aPolicyChangeTakesTheNextRevisionAndNeedsReview', () => {
     assert.equal(entry?.to, (entry?.from ?? 0) + 1)
     assert.deepEqual(entry?.review, wanted)
   }
-  review('notes', spec => {
-    spec.permissions['notes-read'].tier = 'permissive'
-  }, ['the permission notes-read\'s tier went from standard to permissive'])
-  review('storage', spec => {
-    delete spec.calls['storage.get'].filterAnswer
-  }, ['storage.get\'s answer goes through the secret filter now'])
-  review('notes', spec => {
-    delete spec.calls['notes.list'].fit
-  }, ['notes.list\'s answer is cut to fit by nothing now, not notes'])
-  review('storage', spec => {
-    spec.limits.storageWriteMost.seconds = 12
-  }, ['the limit storageWriteMost went from 16s to 12s'])
+  review(
+    'notes',
+    spec => {
+      spec.permissions['notes-read'].tier = 'permissive'
+    },
+    ["the permission notes-read's tier went from standard to permissive"],
+  )
+  review(
+    'storage',
+    spec => {
+      delete spec.calls['storage.get'].filterAnswer
+    },
+    ["storage.get's answer goes through the secret filter now"],
+  )
+  review(
+    'notes',
+    spec => {
+      delete spec.calls['notes.list'].fit
+    },
+    ["notes.list's answer is cut to fit by nothing now, not notes"],
+  )
+  review(
+    'storage',
+    spec => {
+      spec.limits.storageWriteMost.seconds = 12
+    },
+    ['the limit storageWriteMost went from 16s to 12s'],
+  )
   // A reviewOnly limit can change in any way, and become one modules count on, with a review.
-  review('storage', spec => {
-    spec.limits.storageWriteEvery = { seconds: 2, time: 'allowed', reviewOnly: true }
-  }, ['the limit storageWriteEvery went from 1s to 2s, and is a time allowed now'])
-  review('storage', spec => {
-    delete spec.limits.storageWriteStep.reviewOnly
-  }, ['the limit storageWriteStep is something installed modules count on now'])
+  review(
+    'storage',
+    spec => {
+      spec.limits.storageWriteEvery = { seconds: 2, time: 'allowed', reviewOnly: true }
+    },
+    ['the limit storageWriteEvery went from 1s to 2s, and is a time allowed now'],
+  )
+  review(
+    'storage',
+    spec => {
+      delete spec.limits.storageWriteStep.reviewOnly
+    },
+    ['the limit storageWriteStep is something installed modules count on now'],
+  )
   // A cap an arg names is the arg's to widen, which needs no review.
-  review('slack', spec => {
-    spec.limits.slackHistory.range = [1, 100]
-  }, [])
+  review(
+    'slack',
+    spec => {
+      spec.limits.slackHistory.range = [1, 100]
+    },
+    [],
+  )
 })
 
 // A target is what a saved grant holds, so anything about it but a higher limit changes what the
 // grants already saved mean, and needs a migration of its own first.
 test('aTargetThatChangesOtherThanByAHigherLimitIsRefused', () => {
   const migration = 'saved grants need a migration'
-  refused('slack', spec => {
-    spec.permissions['slack-read'].target.chosenBy = 'manifest'
-  }, [`the permission slack-read's target changed its chosenBy; ${migration}`])
-  refused('slack', spec => {
-    spec.permissions['slack-read'].target.kind = 'conversations'
-    spec.permissions['slack-read'].target.most = 10
-  }, [`the permission slack-read's target changed its kind; ${migration}`,
-    `the permission slack-read's target went down from 20 to 10 conversations; ${migration}`])
-  refused('slack', spec => {
-    delete spec.permissions['slack-read'].target
-  }, [`the permission slack-read lost its target; ${migration}`])
-  refused('board', spec => {
-    spec.permissions['board-read'].target = { kind: 'hosts', most: 3, chosenBy: 'manifest' }
-  }, [`the permission board-read gained a target; ${migration}`])
+  refused(
+    'slack',
+    spec => {
+      spec.permissions['slack-read'].target.chosenBy = 'manifest'
+    },
+    [`the permission slack-read's target changed its chosenBy; ${migration}`],
+  )
+  refused(
+    'slack',
+    spec => {
+      spec.permissions['slack-read'].target.kind = 'conversations'
+      spec.permissions['slack-read'].target.most = 10
+    },
+    [
+      `the permission slack-read's target changed its kind; ${migration}`,
+      `the permission slack-read's target went down from 20 to 10 conversations; ${migration}`,
+    ],
+  )
+  refused(
+    'slack',
+    spec => {
+      delete spec.permissions['slack-read'].target
+    },
+    [`the permission slack-read lost its target; ${migration}`],
+  )
+  refused(
+    'board',
+    spec => {
+      spec.permissions['board-read'].target = { kind: 'hosts', most: 3, chosenBy: 'manifest' }
+    },
+    [`the permission board-read gained a target; ${migration}`],
+  )
 })
 
 // The real specs' own limits, as each one means it, planned against the real lock: what the
@@ -705,72 +1066,144 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
   const cut = (name: string, change: (spec: Loose) => void, wanted: string) =>
     assert.deepEqual(plan(name, change).breaches, [`capabilities/${name}.json: ${wanted}`])
   const outside = 'saved values outside it stop loading'
-  cut('jobs', spec => {
-    spec.limits.dailyCapRange.range = [1, 400]
-  }, `the limit dailyCapRange narrowed from 1\u2013500 to 1\u2013400; ${outside}`)
-  cut('jobs', spec => {
-    spec.limits.dailyCapRange.range = [2, 500]
-  }, `the limit dailyCapRange narrowed from 1\u2013500 to 2\u2013500; ${outside}`)
-  cut('jobs', spec => {
-    spec.limits.dailyCapInAllRange.range = [1, 800]
-  }, `the limit dailyCapInAllRange narrowed from 1\u20131000 to 1\u2013800; ${outside}`)
-  cut('storage', spec => {
-    spec.limits.storageBytes.value = 524288
-  }, 'the limit storageBytes went down from 1 MiB to 512 KiB')
+  cut(
+    'jobs',
+    spec => {
+      spec.limits.dailyCapRange.range = [1, 400]
+    },
+    `the limit dailyCapRange narrowed from 1\u2013500 to 1\u2013400; ${outside}`,
+  )
+  cut(
+    'jobs',
+    spec => {
+      spec.limits.dailyCapRange.range = [2, 500]
+    },
+    `the limit dailyCapRange narrowed from 1\u2013500 to 2\u2013500; ${outside}`,
+  )
+  cut(
+    'jobs',
+    spec => {
+      spec.limits.dailyCapInAllRange.range = [1, 800]
+    },
+    `the limit dailyCapInAllRange narrowed from 1\u20131000 to 1\u2013800; ${outside}`,
+  )
+  cut(
+    'storage',
+    spec => {
+      spec.limits.storageBytes.value = 524288
+    },
+    'the limit storageBytes went down from 1 MiB to 512 KiB',
+  )
   // A new arg that names the limit in the same change doesn't take it out of the comparison, or
   // a cut could hide behind it.
-  cut('storage', spec => {
-    spec.limits.storageBytes.value = 1000
-    spec.calls['storage.set'].args.note = { text: 'storageBytes', optional: true }
-  }, 'the limit storageBytes went down from 1 MiB to 1,000 bytes')
-  cut('jobs', spec => {
-    spec.limits.dailyCapRange.range = [1, 400]
-    spec.calls['llm.job'].args.cap = { int: 'dailyCapRange', optional: true }
-  }, `the limit dailyCapRange narrowed from 1\u2013500 to 1\u2013400; ${outside}`)
-  cut('storage', spec => {
-    delete spec.limits.storageBytes.unit
-    spec.calls['storage.set'].args.note = { text: 'storageBytes', optional: true }
-  }, 'the limit storageBytes changed from a value in bytes to a value')
-  cut('jobs', spec => {
-    spec.limits.jobWait.seconds = 300
-  }, 'the limit jobWait went down from 600s to 300s')
-  cut('jobs', spec => {
-    spec.limits.jobsInAll.value = 1
-  }, 'the limit jobsInAll went down from 2 to 1')
-  cut('discuss', spec => {
-    spec.limits.discussCooldown.seconds = 10
-  }, 'the limit discussCooldown went up from 5s to 10s')
+  cut(
+    'storage',
+    spec => {
+      spec.limits.storageBytes.value = 1000
+      spec.calls['storage.set'].args.note = { text: 'storageBytes', optional: true }
+    },
+    'the limit storageBytes went down from 1 MiB to 1,000 bytes',
+  )
+  cut(
+    'jobs',
+    spec => {
+      spec.limits.dailyCapRange.range = [1, 400]
+      spec.calls['llm.job'].args.cap = { int: 'dailyCapRange', optional: true }
+    },
+    `the limit dailyCapRange narrowed from 1\u2013500 to 1\u2013400; ${outside}`,
+  )
+  cut(
+    'storage',
+    spec => {
+      delete spec.limits.storageBytes.unit
+      spec.calls['storage.set'].args.note = { text: 'storageBytes', optional: true }
+    },
+    'the limit storageBytes changed from a value in bytes to a value',
+  )
+  cut(
+    'jobs',
+    spec => {
+      spec.limits.jobWait.seconds = 300
+    },
+    'the limit jobWait went down from 600s to 300s',
+  )
+  cut(
+    'jobs',
+    spec => {
+      spec.limits.jobsInAll.value = 1
+    },
+    'the limit jobsInAll went down from 2 to 1',
+  )
+  cut(
+    'discuss',
+    spec => {
+      spec.limits.discussCooldown.seconds = 10
+    },
+    'the limit discussCooldown went up from 5s to 10s',
+  )
   // Bifrost hides the Discuss sessions whose ids it remembers from modules, so remembering fewer
   // could show a module one it had hidden.
-  cut('discuss', spec => {
-    spec.limits.discussSessions.value = 500
-  }, 'the limit discussSessions went down from 1000 to 500')
-  cut('slack', spec => {
-    spec.permissions['slack-read'].target.chosenBy = 'manifest'
-  }, 'the permission slack-read\'s target changed its chosenBy; saved grants need a migration')
+  cut(
+    'discuss',
+    spec => {
+      spec.limits.discussSessions.value = 500
+    },
+    'the limit discussSessions went down from 1000 to 500',
+  )
+  cut(
+    'slack',
+    spec => {
+      spec.permissions['slack-read'].target.chosenBy = 'manifest'
+    },
+    "the permission slack-read's target changed its chosenBy; saved grants need a migration",
+  )
   // A change of kind, unit or time, or a limit that's only for review now, can't be compared, so
   // it's refused whatever the number does.
-  cut('jobs', spec => {
-    spec.limits.jobRun = { value: 600 }
-  }, 'the limit jobRun changed from a time allowed to a value')
-  cut('storage', spec => {
-    delete spec.limits.storageBytes.unit
-  }, 'the limit storageBytes changed from a value in bytes to a value')
-  cut('discuss', spec => {
-    spec.limits.discussCooldown.time = 'allowed'
-  }, 'the limit discussCooldown changed from a wait to a time allowed')
-  cut('jobs', spec => {
-    spec.limits.jobsPerModule.reviewOnly = true
-  }, 'the limit jobsPerModule became reviewOnly')
+  cut(
+    'jobs',
+    spec => {
+      spec.limits.jobRun = { value: 600 }
+    },
+    'the limit jobRun changed from a time allowed to a value',
+  )
+  cut(
+    'storage',
+    spec => {
+      delete spec.limits.storageBytes.unit
+    },
+    'the limit storageBytes changed from a value in bytes to a value',
+  )
+  cut(
+    'discuss',
+    spec => {
+      spec.limits.discussCooldown.time = 'allowed'
+    },
+    'the limit discussCooldown changed from a wait to a time allowed',
+  )
+  cut(
+    'jobs',
+    spec => {
+      spec.limits.jobsPerModule.reviewOnly = true
+    },
+    'the limit jobsPerModule became reviewOnly',
+  )
   // A limit modules count on that goes is refused, and so is one renamed, as nothing maps the old
   // name to the new: the review that found it renamed storageBytes while halving it.
-  cut('storage', spec => {
-    delete spec.limits.storageBytes
-  }, 'the limit storageBytes is gone')
-  cut('storage', spec => {
-    spec.limits.storageByteLimit = { ...spec.limits.storageBytes, value: 524288 }
-    delete spec.limits.storageBytes
-  }, 'the limit storageBytes is gone')
+  cut(
+    'storage',
+    spec => {
+      delete spec.limits.storageBytes
+    },
+    'the limit storageBytes is gone',
+  )
+  cut(
+    'storage',
+    spec => {
+      spec.limits.storageByteLimit = { ...spec.limits.storageBytes, value: 524288 }
+      delete spec.limits.storageBytes
+    },
+    'the limit storageBytes is gone',
+  )
 
   // The other way each allows more, which takes the next revision with nothing to review.
   const widens = (name: string, change: (spec: Loose) => void) => {
@@ -802,12 +1235,20 @@ test('aLimitThatAllowsLessIsRefusedTheWayItMeansIt', () => {
     assert.deepEqual(result.breaches, [])
     assert.deepEqual(result.entries.find(each => each.name === name)?.review, wanted)
   }
-  reviewed('jobs', spec => {
-    spec.limits.dailyCap.value = 40
-  }, ['the limit dailyCap went from 50 to 40'])
-  reviewed('storage', spec => {
-    delete spec.limits.storageWriteStep
-  }, ['the limit storageWriteStep is gone'])
+  reviewed(
+    'jobs',
+    spec => {
+      spec.limits.dailyCap.value = 40
+    },
+    ['the limit dailyCap went from 50 to 40'],
+  )
+  reviewed(
+    'storage',
+    spec => {
+      delete spec.limits.storageWriteStep
+    },
+    ['the limit storageWriteStep is gone'],
+  )
 })
 
 // The revision summary says what a change did where the comparison data says it directly, a limit
@@ -825,53 +1266,99 @@ test('theSummarySaysWhatChanged', () => {
   }
 
   // A size, a range, a time allowed, a wait that got shorter and a value, each by its own way.
-  assert.deepEqual(inReal('storage', spec => {
-    spec.limits.storageBytes.value = 2097152
-  }), ['storageBytes increased from 1 MiB to 2 MiB'])
-  assert.deepEqual(inReal('jobs', spec => {
-    spec.limits.dailyCapRange.range = [1, 1000]
-  }), ['dailyCapRange expanded from 1\u2013500 to 1\u20131000'])
-  assert.deepEqual(inReal('jobs', spec => {
-    spec.limits.jobWait.seconds = 900
-  }), ['jobWait increased from 600s to 900s'])
-  assert.deepEqual(inReal('discuss', spec => {
-    spec.limits.discussCooldown.seconds = 3
-  }), ['discussCooldown decreased from 5s to 3s'])
-  assert.deepEqual(inReal('discuss', spec => {
-    spec.limits.discussSessions.value = 2000
-  }), ['discussSessions increased from 1000 to 2000'])
+  assert.deepEqual(
+    inReal('storage', spec => {
+      spec.limits.storageBytes.value = 2097152
+    }),
+    ['storageBytes increased from 1 MiB to 2 MiB'],
+  )
+  assert.deepEqual(
+    inReal('jobs', spec => {
+      spec.limits.dailyCapRange.range = [1, 1000]
+    }),
+    ['dailyCapRange expanded from 1\u2013500 to 1\u20131000'],
+  )
+  assert.deepEqual(
+    inReal('jobs', spec => {
+      spec.limits.jobWait.seconds = 900
+    }),
+    ['jobWait increased from 600s to 900s'],
+  )
+  assert.deepEqual(
+    inReal('discuss', spec => {
+      spec.limits.discussCooldown.seconds = 3
+    }),
+    ['discussCooldown decreased from 5s to 3s'],
+  )
+  assert.deepEqual(
+    inReal('discuss', spec => {
+      spec.limits.discussSessions.value = 2000
+    }),
+    ['discussSessions increased from 1000 to 2000'],
+  )
   // A size that isn't a round unit keeps its exact bytes.
-  assert.deepEqual(inReal('storage', spec => {
-    spec.limits.storageBytes.value = 1500000
-  }), ['storageBytes increased from 1 MiB to 1,500,000 bytes'])
+  assert.deepEqual(
+    inReal('storage', spec => {
+      spec.limits.storageBytes.value = 1500000
+    }),
+    ['storageBytes increased from 1 MiB to 1,500,000 bytes'],
+  )
 
   // A rate by its bucket and part, as the refusals say it.
-  assert.deepEqual(inReal('notify', spec => {
-    spec.limits.notifyBurst.value = 12
-    spec.limits.notifyRefill.seconds = 5
-  }), ['notifications.burst increased from 10 to 12',
-    'notifications.refillEvery decreased from 6s to 5s'])
+  assert.deepEqual(
+    inReal('notify', spec => {
+      spec.limits.notifyBurst.value = 12
+      spec.limits.notifyRefill.seconds = 5
+    }),
+    [
+      'notifications.burst increased from 10 to 12',
+      'notifications.refillEvery decreased from 6s to 5s',
+    ],
+  )
 
   // A target that allows more, an arg that takes more and a field that does.
-  assert.deepEqual(changesOf('slack', spec => {
-    spec.permissions['slack-read'].target.most = 30
-  }), ['slack-read.target.most increased from 20 to 30'])
-  assert.deepEqual(changesOf('notes', spec => {
-    spec.calls['notes.write'].args.body.lines = '\n\t\r'
-  }), ['notes.write\'s arg body takes more than it did'])
-  assert.deepEqual(changesOf('notes', spec => {
-    spec.types.NoteCard.fields.label = 'string'
-  }), ['NoteCard\'s field label takes more than it did'])
+  assert.deepEqual(
+    changesOf('slack', spec => {
+      spec.permissions['slack-read'].target.most = 30
+    }),
+    ['slack-read.target.most increased from 20 to 30'],
+  )
+  assert.deepEqual(
+    changesOf('notes', spec => {
+      spec.calls['notes.write'].args.body.lines = '\n\t\r'
+    }),
+    ["notes.write's arg body takes more than it did"],
+  )
+  assert.deepEqual(
+    changesOf('notes', spec => {
+      spec.types.NoteCard.fields.label = 'string'
+    }),
+    ["NoteCard's field label takes more than it did"],
+  )
 
   // The summary puts each under its name line, and says so when nothing is at hand, as for an
   // arg that can be left out now.
-  const lines = summaryLines(planLock(locked, changed('storage', spec => {
-    spec.limits.storageBytes.value = 2097152
-  }, changed('notes', spec => {
-    spec.calls['notes.write'].args.title.optional = true
-  }))).entries)
-  assert.deepEqual(lines, ['storage 1 -> 2', '  storageBytes increased from 1 MiB to 2 MiB',
-    'notes 2 -> 3', '  Existing contract updated.', 'Unchanged: core at 1, slack at 1, board at 1'])
+  const lines = summaryLines(
+    planLock(
+      locked,
+      changed(
+        'storage',
+        spec => {
+          spec.limits.storageBytes.value = 2097152
+        },
+        changed('notes', spec => {
+          spec.calls['notes.write'].args.title.optional = true
+        }),
+      ),
+    ).entries,
+  )
+  assert.deepEqual(lines, [
+    'storage 1 -> 2',
+    '  storageBytes increased from 1 MiB to 2 MiB',
+    'notes 2 -> 3',
+    '  Existing contract updated.',
+    'Unchanged: core at 1, slack at 1, board at 1',
+  ])
 })
 
 // Every line that prints a limit uses one formatter: seconds as 6s, a size the way the docs write
@@ -899,9 +1386,7 @@ test('aSpecThatGoesIsRefused', () => {
   const specs = structuredClone(fresh())
   specs.specs = specs.specs.filter(spec => spec.capability !== 'board')
   specs.core.capabilities = specs.core.capabilities.filter(name => name !== 'board')
-  assert.deepEqual(planLock(locked, specs).breaches, [
-    'core.json: the capability board is gone',
-  ])
+  assert.deepEqual(planLock(locked, specs).breaches, ['core.json: the capability board is gone'])
 })
 
 // A copy of the specs with core.json changed.
@@ -914,49 +1399,72 @@ function coreChanged(change: (core: Loose) => void, from: Specs = fresh()): Spec
 // Each narrowing of the core is refused, planned against the lock the from specs make.
 function coreRefused(change: (core: Loose) => void, wanted: string[], from = fresh()) {
   const base = planLock(locked, from).lock
-  assert.deepEqual(planLock(base, coreChanged(change, from)).breaches,
-    wanted.map(line => `core.json: ${line}`))
+  assert.deepEqual(
+    planLock(base, coreChanged(change, from)).breaches,
+    wanted.map(line => `core.json: ${line}`),
+  )
 }
 
 test('aCoreCodeThatGoesIsRefused', () => {
-  coreRefused(core => {
-    delete core.refusals['too-fast']
-  }, ['the refusal too-fast is gone'])
-  coreRefused(core => {
-    core.hostRefusals = core.hostRefusals.filter((code: string) => code !== 'bad-call')
-  }, ['the host\'s refusal bad-call is gone'])
+  coreRefused(
+    core => {
+      delete core.refusals['too-fast']
+    },
+    ['the refusal too-fast is gone'],
+  )
+  coreRefused(
+    core => {
+      core.hostRefusals = core.hostRefusals.filter((code: string) => code !== 'bad-call')
+    },
+    ["the host's refusal bad-call is gone"],
+  )
 })
 
 // Every module's calls run under the core's bucket, so a lower cap on them breaks a module that
 // was fine with the old one.
 test('aCoreLimitThatGoesOrDropsIsRefused', () => {
-  coreRefused(core => {
-    core.limits.callsPerSecond.value = 5
-  }, [
-    'the limit callsPerSecond allows less than it did',
-    'the bucket calls allows less than it did',
-  ])
-  coreRefused(core => {
-    delete core.limits.callBurst
-    core.limits.bigBurst = { value: 200 }
-    core.buckets.calls.burst = 'bigBurst'
-  }, ['the limit callBurst is gone'])
+  coreRefused(
+    core => {
+      core.limits.callsPerSecond.value = 5
+    },
+    [
+      'the limit callsPerSecond allows less than it did',
+      'the bucket calls allows less than it did',
+    ],
+  )
+  coreRefused(
+    core => {
+      delete core.limits.callBurst
+      core.limits.bigBurst = { value: 200 }
+      core.buckets.calls.burst = 'bigBurst'
+    },
+    ['the limit callBurst is gone'],
+  )
 })
 
 test('aCoreBucketThatGoesOrAllowsLessIsRefused', () => {
-  coreRefused(core => {
-    delete core.buckets.calls
-  }, ['the bucket calls is gone'])
+  coreRefused(
+    core => {
+      delete core.buckets.calls
+    },
+    ['the bucket calls is gone'],
+  )
   // A bucket that takes from a lower limit allows less, though no limit it named changed.
-  coreRefused(core => {
-    core.limits.slowCalls = { value: 5 }
-    core.buckets.calls.perSecond = 'slowCalls'
-  }, ['the bucket calls allows less than it did'])
-  coreRefused(core => {
-    core.limits.callWait = { seconds: 1, time: 'wait' }
-    delete core.buckets.calls.perSecond
-    core.buckets.calls.refillEvery = 'callWait'
-  }, ['the bucket calls allows less than it did'])
+  coreRefused(
+    core => {
+      core.limits.slowCalls = { value: 5 }
+      core.buckets.calls.perSecond = 'slowCalls'
+    },
+    ['the bucket calls allows less than it did'],
+  )
+  coreRefused(
+    core => {
+      core.limits.callWait = { seconds: 1, time: 'wait' }
+      delete core.buckets.calls.perSecond
+      core.buckets.calls.refillEvery = 'callWait'
+    },
+    ['the bucket calls allows less than it did'],
+  )
 })
 
 test('aCoreRangeOrWaitThatAllowsLessIsRefused', () => {
@@ -965,19 +1473,29 @@ test('aCoreRangeOrWaitThatAllowsLessIsRefused', () => {
     core.limits.callWait = { seconds: 2, time: 'wait' }
     core.buckets.waits = { burst: 'callBurst', refillEvery: 'callWait' }
   })
-  coreRefused(core => {
-    core.limits.callSize.range = [1, 50]
-  }, ['the limit callSize allows less than it did'], from)
-  coreRefused(core => {
-    core.limits.callWait.seconds = 4
-  }, ['the limit callWait allows less than it did', 'the bucket waits allows less than it did'],
-  from)
+  coreRefused(
+    core => {
+      core.limits.callSize.range = [1, 50]
+    },
+    ['the limit callSize allows less than it did'],
+    from,
+  )
+  coreRefused(
+    core => {
+      core.limits.callWait.seconds = 4
+    },
+    ['the limit callWait allows less than it did', 'the bucket waits allows less than it did'],
+    from,
+  )
   // A wider range and a shorter wait only allow more, so they go on to the next revision.
   const base = planLock(locked, from).lock
-  const plan = planLock(base, coreChanged(core => {
-    core.limits.callSize.range = [0, 200]
-    core.limits.callWait.seconds = 1
-  }, from))
+  const plan = planLock(
+    base,
+    coreChanged(core => {
+      core.limits.callSize.range = [0, 200]
+      core.limits.callWait.seconds = 1
+    }, from),
+  )
   assert.deepEqual(plan.breaches, [])
   assert.equal(plan.lock.core.revision, base.core.revision + 1)
 })
@@ -1001,8 +1519,9 @@ test('aCoreChangeThatAllowsMoreTakesTheNextRevision', () => {
   }
   // The core's summary names the limit that moved, as a capability's does.
   const was = (locked.core.surface.limits.callsPerSecond as { value: number }).value
-  assert.deepEqual(planLock(locked, coreChanged(changes[0])).entries[0].changes,
-    [`callsPerSecond increased from ${was} to 200`])
+  assert.deepEqual(planLock(locked, coreChanged(changes[0])).entries[0].changes, [
+    `callsPerSecond increased from ${was} to 200`,
+  ])
   const added = planLock(locked, coreChanged(changes[1])).lock.core.introduced
   assert.equal(added.refusals['too-slow'], 2)
   assert.equal(added.refusals['too-fast'], 1)
@@ -1029,32 +1548,52 @@ test('aCoreDocOrOrderChangeLeavesItsFingerprint', () => {
 test('theSummarySaysWhatEachRevisionGets', () => {
   const lock = structuredClone(locked)
   delete lock.capabilities.board
-  const specs = changed('slack', spec => {
-    spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
-  }, changed('notes', spec => {
-    spec.limits.noteLabel.value = 60
-  }))
-  const lines = summaryLines(planLock(lock, changed('storage', spec => {
-    spec.limits.storageWriteEvery.seconds = 2
-  }, specs)).entries)
-  assert.deepEqual(lines.filter(line => !line.startsWith('  + ') || !line.includes('board')), [
-    'storage 1 -> 2',
-    'notes 2 -> 3',
-    '  noteLabel increased from 40 to 60',
-    'slack 1 -> 2',
-    '  + the call slack.team (since slack 2)',
-    'board is new, at 1',
-    'Unchanged: core at 1',
-    'Needs review:',
-    '  storage: the limit storageWriteEvery went from 1s to 2s',
-  ])
+  const specs = changed(
+    'slack',
+    spec => {
+      spec.calls['slack.team'] = { client: 'team()', args: {}, answer: 'string', doc: ['Name.'] }
+    },
+    changed('notes', spec => {
+      spec.limits.noteLabel.value = 60
+    }),
+  )
+  const lines = summaryLines(
+    planLock(
+      lock,
+      changed(
+        'storage',
+        spec => {
+          spec.limits.storageWriteEvery.seconds = 2
+        },
+        specs,
+      ),
+    ).entries,
+  )
+  assert.deepEqual(
+    lines.filter(line => !line.startsWith('  + ') || !line.includes('board')),
+    [
+      'storage 1 -> 2',
+      'notes 2 -> 3',
+      '  noteLabel increased from 40 to 60',
+      'slack 1 -> 2',
+      '  + the call slack.team (since slack 2)',
+      'board is new, at 1',
+      'Unchanged: core at 1',
+      'Needs review:',
+      '  storage: the limit storageWriteEvery went from 1s to 2s',
+    ],
+  )
   assert.ok(lines.includes('  + the call board.cards (since board 1)'), lines.join('\n'))
   // A refused entry is left out, as the generator prints each breach once, by its spec file.
-  const breach = planLock(locked, changed('slack', spec => {
-    delete spec.calls['slack.user']
-  }))
-  assert.deepEqual(summaryLines(breach.entries),
-    ['Unchanged: core at 1, storage at 1, notes at 2, board at 1'])
+  const breach = planLock(
+    locked,
+    changed('slack', spec => {
+      delete spec.calls['slack.user']
+    }),
+  )
+  assert.deepEqual(summaryLines(breach.entries), [
+    'Unchanged: core at 1, storage at 1, notes at 2, board at 1',
+  ])
   assert.deepEqual(breach.breaches, ['capabilities/slack.json: the call slack.user is gone'])
 })
 
@@ -1063,12 +1602,16 @@ test('aMissingOrBrokenLockIsAnError', () => {
   const { root, protocol } = generated()
   const path = join(protocol, 'wire.lock.json')
   const fails = (message: string) => {
-    assert.throws(() => run(protocol, root, false, noDocs), (error: unknown) =>
-      error instanceof SpecError && error.message === message)
+    assert.throws(
+      () => run(protocol, root, false, noDocs),
+      (error: unknown) => error instanceof SpecError && error.message === message,
+    )
   }
   rmSync(path)
-  fails('wire.lock.json: isn\'t there, so put back the committed one rather than starting a ' +
-    'new lock')
+  fails(
+    "wire.lock.json: isn't there, so put back the committed one rather than starting a " +
+      'new lock',
+  )
   writeFileSync(path, '{"capabilities": ')
   assert.throws(() => run(protocol, root, true, noDocs), SpecError)
   writeFileSync(path, '{"generatedBy": "x"}')
@@ -1083,20 +1626,25 @@ test('aMissingOrBrokenLockIsAnError', () => {
   // A surface edited by hand names the member that's wrong, rather than crashing the comparison.
   lock.capabilities.notes.revision = 2
   writeFileSync(path, JSON.stringify(lock))
-  fails('wire.lock.json: capabilities.notes.surface.calls: needs to be an object of calls, each ' +
-    'with its permission, args and answer')
+  fails(
+    'wire.lock.json: capabilities.notes.surface.calls: needs to be an object of calls, each ' +
+      'with its permission, args and answer',
+  )
   const surface = JSON.parse(lockedText).capabilities.slack.surface
   delete surface.calls['slack.user'].args.id.form
   lock.capabilities.notes.surface = surface
   writeFileSync(path, JSON.stringify(lock))
-  fails('wire.lock.json: capabilities.notes.surface.calls: needs to be an object of calls, each ' +
-    'with its permission, args and answer')
+  fails(
+    'wire.lock.json: capabilities.notes.surface.calls: needs to be an object of calls, each ' +
+      'with its permission, args and answer',
+  )
   surface.calls = locked.capabilities.slack.surface.calls
   surface.refusals = 'slack-not-connected'
   writeFileSync(path, JSON.stringify(lock))
   fails('wire.lock.json: capabilities.notes.surface.refusals: needs to be a list of codes')
   surface.refusals = []
-  const surfaceLimits = 'wire.lock.json: capabilities.notes.surface.limits: needs to be an ' +
+  const surfaceLimits =
+    'wire.lock.json: capabilities.notes.surface.limits: needs to be an ' +
     'object of limits, each {"value": n}, {"range": [a, b]} or {"seconds": n, "time": "allowed" ' +
     'or "wait"}, with its unit'
   surface.limits = { slackHistory: { range: [1] } }
@@ -1114,13 +1662,17 @@ test('aMissingOrBrokenLockIsAnError', () => {
   const withPolicy = JSON.parse(lockedText)
   withPolicy.capabilities.slack.policy.calls['slack.history'].filterAnswer = 'yes'
   writeFileSync(path, JSON.stringify(withPolicy))
-  fails('wire.lock.json: capabilities.slack.policy.calls: needs to be an object of calls, each ' +
-    'with its bucket, secret filter and fit')
+  fails(
+    'wire.lock.json: capabilities.slack.policy.calls: needs to be an object of calls, each ' +
+      'with its bucket, secret filter and fit',
+  )
   withPolicy.capabilities.slack.policy = JSON.parse(lockedText).capabilities.slack.policy
   delete withPolicy.capabilities.slack.policy.permissions['slack-read'].target.most
   writeFileSync(path, JSON.stringify(withPolicy))
-  fails('wire.lock.json: capabilities.slack.policy.permissions: needs to be an object of ' +
-    'permissions, each with its tier and its target or null')
+  fails(
+    'wire.lock.json: capabilities.slack.policy.permissions: needs to be an object of ' +
+      'permissions, each with its tier and its target or null',
+  )
   delete withPolicy.capabilities.slack.policy
   writeFileSync(path, JSON.stringify(withPolicy))
   fails('wire.lock.json: capabilities.slack.policy: needs to be an object')
@@ -1130,12 +1682,16 @@ test('aMissingOrBrokenLockIsAnError', () => {
   const whole = JSON.parse(lockedText)
   delete whole.lockVersion
   writeFileSync(path, JSON.stringify(whole))
-  fails('wire.lock.json: lockVersion: needs to be 2, the only form of the lock this generator ' +
-    'reads')
+  fails(
+    'wire.lock.json: lockVersion: needs to be 2, the only form of the lock this generator ' +
+      'reads',
+  )
   whole.lockVersion = 1
   writeFileSync(path, JSON.stringify(whole))
-  fails('wire.lock.json: lockVersion: needs to be 2, the only form of the lock this generator ' +
-    'reads')
+  fails(
+    'wire.lock.json: lockVersion: needs to be 2, the only form of the lock this generator ' +
+      'reads',
+  )
   whole.lockVersion = 2
   delete whole.core
   writeFileSync(path, JSON.stringify(whole))
@@ -1147,13 +1703,17 @@ test('aMissingOrBrokenLockIsAnError', () => {
   whole.core.revision = 1
   whole.core.surface.limits.callBurst = { value: 100, range: [1, 2] }
   writeFileSync(path, JSON.stringify(whole))
-  fails('wire.lock.json: core.surface.limits: needs to be an object of limits, each ' +
-    '{"value": n}, {"range": [a, b]} or {"seconds": n}')
+  fails(
+    'wire.lock.json: core.surface.limits: needs to be an object of limits, each ' +
+      '{"value": n}, {"range": [a, b]} or {"seconds": n}',
+  )
   whole.core.surface.limits.callBurst = { value: 100 }
   whole.core.surface.buckets.calls.burst = 100
   writeFileSync(path, JSON.stringify(whole))
-  fails('wire.lock.json: core.surface.buckets: needs to be an object of buckets, each naming the ' +
-    'limits it takes from')
+  fails(
+    'wire.lock.json: core.surface.buckets: needs to be an object of buckets, each naming the ' +
+      'limits it takes from',
+  )
 })
 
 // The history is the one record of when each item came, so a lock whose history doesn't give
@@ -1162,8 +1722,11 @@ test('theHistoryHasToMatchTheSurface', () => {
   const fails = (change: (lock: Loose) => void, message: string) => {
     const lock = JSON.parse(lockedText)
     change(lock)
-    assert.throws(() => readLock(JSON.stringify(lock)), (error: unknown) =>
-      error instanceof SpecError && error.message === `wire.lock.json: ${message}`)
+    assert.throws(
+      () => readLock(JSON.stringify(lock)),
+      (error: unknown) =>
+        error instanceof SpecError && error.message === `wire.lock.json: ${message}`,
+    )
   }
   fails(lock => {
     delete lock.capabilities.notes.introduced.refusals['note-locked']
@@ -1171,25 +1734,25 @@ test('theHistoryHasToMatchTheSurface', () => {
     'the entry has')
   fails(lock => {
     delete lock.capabilities.notes.introduced.args['notes.list']
-  }, 'capabilities.notes.introduced.args: has no revision for notes.list\'s arg limit, which the ' +
+  }, "capabilities.notes.introduced.args: has no revision for notes.list's arg limit, which the " +
     'entry has')
   fails(lock => {
     lock.capabilities.notes.introduced.calls['notes.gone'] = 1
   }, 'capabilities.notes.introduced.calls: has a revision for the call notes.gone, which the ' +
-    'entry doesn\'t have')
+    "entry doesn't have")
   fails(lock => {
     lock.capabilities.notes.introduced.calls['notes.list'] = 3
   }, 'capabilities.notes.introduced.calls: needs to be an object of revisions from 1 to 2')
   fails(lock => {
     lock.capabilities.slack.introduced.fields.SlackMessage = 1
   }, 'capabilities.slack.introduced.fields: needs to be an object of revisions from 1 to 1, ' +
-    'under the name of each item\'s owner')
+    "under the name of each item's owner")
   fails(lock => {
     delete lock.capabilities.slack.introduced
   }, 'capabilities.slack.introduced: needs to be an object')
   fails(lock => {
     lock.capabilities.slack.introduced.types = {}
-  }, 'capabilities.slack.introduced.types: isn\'t a member the history has')
+  }, "capabilities.slack.introduced.types: isn't a member the history has")
   // A capability's limits are its policy's, all of them, not only the ones its surface names.
   fails(lock => {
     delete lock.capabilities.notes.introduced.limits.noteRefill
@@ -1198,10 +1761,10 @@ test('theHistoryHasToMatchTheSurface', () => {
   fails(lock => {
     lock.capabilities.notes.introduced.limits.noteGone = 1
   }, 'capabilities.notes.introduced.limits: has a revision for the limit noteGone, which the ' +
-    'entry doesn\'t have')
+    "entry doesn't have")
   fails(lock => {
     delete lock.core.introduced.hostRefusals['bad-call']
-  }, 'core.introduced.hostRefusals: has no revision for the host\'s refusal bad-call, which the ' +
+  }, "core.introduced.hostRefusals: has no revision for the host's refusal bad-call, which the " +
     'entry has')
 })
 
@@ -1214,8 +1777,10 @@ test('theRealLockKeepsTheSeed', () => {
   // The digest a base without a lock checks the checkout's lock against is the one recorded here.
   assert.ok(readme.includes(`\`${seedSha256}\``), 'README.md records seedSha256')
   const rows = [...readme.matchAll(/^\| ([a-z][a-z-]*) \| (\d+) \| `([0-9a-f]{64})` \|$/gm)]
-  assert.deepEqual(rows.map(([, name]) => name),
-    ['core', 'storage', 'notify', 'bifrost-data', 'jobs', 'discuss', 'slack', 'links'])
+  assert.deepEqual(
+    rows.map(([, name]) => name),
+    ['core', 'storage', 'notify', 'bifrost-data', 'jobs', 'discuss', 'slack', 'links'],
+  )
   const lock = readLock(readFileSync(join(real, 'wire.lock.json'), 'utf8'))
   for (const [, name, revision, sha256] of rows) {
     const entry = name === 'core' ? lock.core : lock.capabilities[name]
@@ -1224,13 +1789,23 @@ test('theRealLockKeepsTheSeed', () => {
     else assert.ok(entry.revision > Number(revision), name)
   }
   const jobs = lock.capabilities.jobs.introduced
-  assert.deepEqual([jobs.limits.dailyCapInAll, jobs.limits.dailyCapInAllRange,
-    jobs.refusals['bifrost-job-cap-reached']], [2, 2, 2])
+  assert.deepEqual(
+    [
+      jobs.limits.dailyCapInAll,
+      jobs.limits.dailyCapInAllRange,
+      jobs.refusals['bifrost-job-cap-reached'],
+    ],
+    [2, 2, 2],
+  )
 })
 
 test('theLockFileReadsBackAndFitsTheRepo', () => {
-  assert.deepEqual(Object.keys(JSON.parse(lockedText)),
-    ['generatedBy', 'lockVersion', 'core', 'capabilities'])
+  assert.deepEqual(Object.keys(JSON.parse(lockedText)), [
+    'generatedBy',
+    'lockVersion',
+    'core',
+    'capabilities',
+  ])
   assert.deepEqual(readLock(lockedText).capabilities, locked.capabilities)
   assert.deepEqual(readLock(lockedText).core, locked.core)
   for (const line of lockedText.split('\n')) assert.ok(line.length <= 100, line)
@@ -1264,8 +1839,13 @@ function edit(protocol: string, name: string, change: (spec: Loose) => void) {
   const path = join(protocol, 'capabilities', `${name}.json`)
   const spec = JSON.parse(readFileSync(path, 'utf8'))
   change(spec)
-  writeFileSync(path, JSON.stringify(spec, null, 2).replace(/[\x80-\uffff]/g, char =>
-    `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`))
+  writeFileSync(
+    path,
+    JSON.stringify(spec, null, 2).replace(
+      /[\x80-\uffff]/g,
+      char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    ),
+  )
 }
 
 // Drops slack.user from the copy's slack.json, with its sample and examples.
@@ -1284,7 +1864,7 @@ test('checkListsEachBreach', () => {
   const before = snapshot(root)
   const result = run(protocol, root, true, noDocs)
   assert.deepEqual(result.breaches, [
-    'capabilities/notes.json: notes.write\'s arg title takes less than it did',
+    "capabilities/notes.json: notes.write's arg title takes less than it did",
     'capabilities/slack.json: the call slack.user is gone',
   ])
   assert.deepEqual(result.stale, [])
@@ -1333,18 +1913,32 @@ test('aPlainRunWritesWholeFilesOrNone', () => {
 // renamed onto, once its temporary file is already written.
 test('aRenameThatFailsPartwayLeavesEveryFileWhole', () => {
   const root = mkdtempSync(join(scratch, 'renames-'))
-  const files = [['out/a.txt', 'new a'], ['out/b', 'new b'], ['out/c.txt', 'new c']] as const
+  const files = [
+    ['out/a.txt', 'new a'],
+    ['out/b', 'new b'],
+    ['out/c.txt', 'new c'],
+  ] as const
   mkdirSync(join(root, 'out', 'b'), { recursive: true })
   writeFileSync(join(root, 'out', 'a.txt'), 'old a')
   writeFileSync(join(root, 'out', 'b', 'kept.txt'), 'kept')
   writeFileSync(join(root, 'out', 'c.txt'), 'old c')
-  assert.throws(() => writeAll(root, files), (error: unknown) =>
-    error instanceof OutputError && error.message.startsWith('out/b: couldn\'t rename it into ' +
-      'place (') && error.message.endsWith('). 1 of 3 files written. Remaining files ' +
-      'unchanged. Run the generator again.'))
-  assert.deepEqual(snapshot(root), new Map([
-    ['out/a.txt', 'new a'], ['out/b/kept.txt', 'kept'], ['out/c.txt', 'old c'],
-  ]))
+  assert.throws(
+    () => writeAll(root, files),
+    (error: unknown) =>
+      error instanceof OutputError &&
+      error.message.startsWith("out/b: couldn't rename it into " + 'place (') &&
+      error.message.endsWith(
+        '). 1 of 3 files written. Remaining files ' + 'unchanged. Run the generator again.',
+      ),
+  )
+  assert.deepEqual(
+    snapshot(root),
+    new Map([
+      ['out/a.txt', 'new a'],
+      ['out/b/kept.txt', 'kept'],
+      ['out/c.txt', 'old c'],
+    ]),
+  )
 
   rmSync(join(root, 'out', 'b'), { recursive: true })
   writeAll(root, files)

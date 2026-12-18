@@ -6,7 +6,10 @@ export const lineMost = 100
 
 // The doc lines as one paragraph, reflowed into comment lines that fit at indent.
 export function comment(lines: readonly string[], indent: string): string[] {
-  const words = lines.join(' ').split(/\s+/).filter(word => word !== '')
+  const words = lines
+    .join(' ')
+    .split(/\s+/)
+    .filter(word => word !== '')
   const room = lineMost - indent.length - 3
   const out: string[] = []
   let line = ''
@@ -94,7 +97,7 @@ function scan(line: string, visit: (char: string, at: number, depth: number) => 
       else if (char === quote) quote = undefined
       continue
     }
-    if (char === '"' || char === '\'' || char === '`') {
+    if (char === '"' || char === "'" || char === '`') {
       quote = char
       continue
     }

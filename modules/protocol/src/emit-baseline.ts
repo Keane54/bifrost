@@ -17,7 +17,7 @@ export function tsBaseline(specs: Specs, lock: Lock, baseline: Baseline): string
   const lines = [
     ...header('every spec it lists and wire.lock.json'),
     '',
-    '// Every capability a module can ask bifrost.host about, in core.json\'s order.',
+    "// Every capability a module can ask bifrost.host about, in core.json's order.",
     ...(union.length <= lineMost
       ? [union]
       : ['export type CapabilityName =', ...names.map(name => `  | ${name}`)]),
@@ -26,8 +26,8 @@ export function tsBaseline(specs: Specs, lock: Lock, baseline: Baseline): string
     '// takes an inventory of any other form for none at all.',
     `export const inventorySchema = ${inventorySchema}`,
     '',
-    '// The framework baseline, which every Bifrost a module can run on has, in the inventory\'s',
-    '// own shape: each capability\'s revision, with each call it had by then and the arg keys it',
+    "// The framework baseline, which every Bifrost a module can run on has, in the inventory's",
+    "// own shape: each capability's revision, with each call it had by then and the arg keys it",
     '// took, sorted. The SDK assumes it for a host that sends no inventory, and a call in it is',
     '// always on bifrost, whatever an inventory says.',
     'export const baseline: {',

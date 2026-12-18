@@ -32,7 +32,16 @@ const isObject = (value: unknown): value is Obj =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const formKeys = [
-  'format', 'type', 'int', 'text', 'clean', 'kept', 'list', 'nullable', 'oneOf', 'map',
+  'format',
+  'type',
+  'int',
+  'text',
+  'clean',
+  'kept',
+  'list',
+  'nullable',
+  'oneOf',
+  'map',
 ] as const
 
 // The most combining marks one character can carry in a text a module sends (maxMarksPerCharacter
@@ -72,8 +81,11 @@ class ValueCheck {
         const given = object.int
         const range = typeof given === 'string' ? this.forms.ranges.get(given) : given
         if (!Array.isArray(range)) return undefined
-        if (!Number.isSafeInteger(value) || (value as number) < range[0] ||
-          (value as number) > range[1]) {
+        if (
+          !Number.isSafeInteger(value) ||
+          (value as number) < range[0] ||
+          (value as number) > range[1]
+        ) {
           return fail(`needs to be a whole number from ${range[0]} to ${range[1]}`)
         }
         return undefined
@@ -87,7 +99,7 @@ class ValueCheck {
         if (most !== undefined && clean.length > most) {
           return fail(`needs to be at most ${most} UTF-16 units once it's cleaned`)
         }
-        if (object.notBlank === true && isBlank(clean)) return fail('can\'t be blank')
+        if (object.notBlank === true && isBlank(clean)) return fail("can't be blank")
         return undefined
       }
       case 'kept':
@@ -99,8 +111,12 @@ class ValueCheck {
       case 'oneOf': {
         const names = object.oneOf as string[]
         const keys = isObject(value) ? Object.keys(value).sort().join(',') : undefined
-        const type = names.find(name =>
-          Object.keys(this.forms.types.get(name) ?? {}).sort().join(',') === keys)
+        const type = names.find(
+          name =>
+            Object.keys(this.forms.types.get(name) ?? {})
+              .sort()
+              .join(',') === keys,
+        )
         if (type === undefined) return fail(`needs to be ${names.join(' or ')}`)
         return this.named(type, value, at)
       }
@@ -177,7 +193,7 @@ class ValueCheck {
     const lines = form.lines === true
     if (this.way === 'read') {
       return form.trim === true && trimmed(cleanText(value, lines)) === ''
-        ? fail('can\'t be blank')
+        ? fail("can't be blank")
         : undefined
     }
     const most = form.kept as number
@@ -218,10 +234,12 @@ class ValueCheck {
     const formats = form.key.split('/')
     for (const [key, item] of Object.entries(value)) {
       const parts = key.split('/')
-      const good = parts.length === formats.length && parts.every((part, place) => {
-        const atoms = this.forms.formats.get(formats[place])
-        return atoms === undefined || matches(atoms, this.forms.ranges, part)
-      })
+      const good =
+        parts.length === formats.length &&
+        parts.every((part, place) => {
+          const atoms = this.forms.formats.get(formats[place])
+          return atoms === undefined || matches(atoms, this.forms.ranges, part)
+        })
       if (!good) return { at: [...at, key], message: `isn't a key of the form "${form.key}"` }
       const problem = this.check(form.value, item, [...at, key])
       if (problem !== undefined) return problem
@@ -256,10 +274,26 @@ const inRanges = (ranges: [number, number][], unit: number) =>
 // line and paragraph separators, the bidi controls and marks, and the default-ignorable
 // characters that show nothing.
 export const hiddenRanges: readonly (readonly [number, number])[] = [
-  [0x00, 0x1f], [0x7f, 0x9f], [0x00ad, 0x00ad], [0x034f, 0x034f], [0x061c, 0x061c],
-  [0x115f, 0x1160], [0x17b4, 0x17b5], [0x180e, 0x180e], [0x200b, 0x200b], [0x200e, 0x200f],
-  [0x2028, 0x2029], [0x202a, 0x202e], [0x2060, 0x206f], [0x3164, 0x3164], [0xfeff, 0xfeff],
-  [0xffa0, 0xffa0], [0xfff9, 0xfffb], [0x1bca0, 0x1bca3], [0x1d173, 0x1d17a], [0xe0000, 0xe007f],
+  [0x00, 0x1f],
+  [0x7f, 0x9f],
+  [0x00ad, 0x00ad],
+  [0x034f, 0x034f],
+  [0x061c, 0x061c],
+  [0x115f, 0x1160],
+  [0x17b4, 0x17b5],
+  [0x180e, 0x180e],
+  [0x200b, 0x200b],
+  [0x200e, 0x200f],
+  [0x2028, 0x2029],
+  [0x202a, 0x202e],
+  [0x2060, 0x206f],
+  [0x3164, 0x3164],
+  [0xfeff, 0xfeff],
+  [0xffa0, 0xffa0],
+  [0xfff9, 0xfffb],
+  [0x1bca0, 0x1bca3],
+  [0x1d173, 0x1d17a],
+  [0xe0000, 0xe007f],
 ]
 
 export const isHidden = (point: number) =>

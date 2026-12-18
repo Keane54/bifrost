@@ -73,23 +73,23 @@ const todaysRefusals = [
   '| Code | Message |',
   '| --- | --- |',
   '| `module-off` | This module has been turned off or removed. |',
-  '| `not-allowed` | This module doesn\'t have the permission this call needs. |',
-  '| `unknown-call` | Bifrost doesn\'t know this call. |',
-  '| `bad-input` | This call\'s args aren\'t in the shape it needs. |',
+  "| `not-allowed` | This module doesn't have the permission this call needs. |",
+  "| `unknown-call` | Bifrost doesn't know this call. |",
+  "| `bad-input` | This call's args aren't in the shape it needs. |",
   '| `too-fast` | This module is making calls too quickly, so wait a moment and try again. |',
-  '| `storage-full` | This module\'s storage can\'t go over 1 MB. |',
-  '| `call-failed` | Bifrost couldn\'t finish this call, so try again later. |',
+  "| `storage-full` | This module's storage can't go over 1 MB. |",
+  "| `call-failed` | Bifrost couldn't finish this call, so try again later. |",
   '| `job-cap-reached` | This module has used all its module jobs for today. |',
   '| `job-cancelled` | This module job was cancelled before it finished. |',
   '| `job-timed-out` | This module job took longer than 2 minutes, so Bifrost stopped it. |',
-  '| `job-failed` | This module job didn\'t give an answer. |',
-  '| `job-not-json` | This module job\'s answer wasn\'t one JSON value. |',
-  '| `discuss-open` | Bifrost is already showing a request, so wait until it\'s closed. |',
+  "| `job-failed` | This module job didn't give an answer. |",
+  "| `job-not-json` | This module job's answer wasn't one JSON value. |",
+  "| `discuss-open` | Bifrost is already showing a request, so wait until it's closed. |",
   '| `discuss-too-soon` | Wait a moment before you ask again. |',
   '| `no-sample-data` | sample-data.json has no answer for this call. |',
-  '| `slack-not-connected` | Slack isn\'t connected, so ask the user to connect it in Settings ' +
+  "| `slack-not-connected` | Slack isn't connected, so ask the user to connect it in Settings " +
     '> Modules. |',
-  '| `channel-not-chosen` | The user hasn\'t chosen this channel for this module. |',
+  "| `channel-not-chosen` | The user hasn't chosen this channel for this module. |",
   '| `not-available-yet` | If Bifrost lacks the call, the hook reports this error without ' +
     'sending a request. |',
 ]
@@ -104,7 +104,7 @@ const todaysCallCaps = [
     '64 KiB, up to 16 s |',
   '| A notification | A title of 1 to 80 units on one line, a body of up to 300 with LF allowed ' +
     '|',
-  '| A module job | A prompt of 1 to 8,000 units that isn\'t blank, an input of up to 24,000 |',
+  "| A module job | A prompt of 1 to 8,000 units that isn't blank, an input of up to 24,000 |",
   '| Module jobs | 50 a day unless set (1 to 500), 1 at a time for each module and 2 in all, 10 ' +
     'min to wait and 2 min to run, 1 MiB of output |',
   '| A Discuss request | A title of 1 to 80 units, up to 8 cards of a label up to 40 and a text ' +
@@ -129,8 +129,11 @@ test('theTablesMatchTodaysText', () => {
   const code = (name: string) => row(todaysRefusals, `\`${name}\``)
   const refusals = todaysRefusals.filter(line => line !== code('not-available-yet'))
   refusals.splice(refusals.indexOf(code('no-sample-data')), 0, code('not-available-yet'))
-  refusals.splice(refusals.indexOf(code('job-cap-reached')) + 1, 0,
-    '| `bifrost-job-cap-reached` | Daily module job cap reached. (since jobs 2) |')
+  refusals.splice(
+    refusals.indexOf(code('job-cap-reached')) + 1,
+    0,
+    '| `bifrost-job-cap-reached` | Daily module job cap reached. (since jobs 2) |',
+  )
   assert.deepEqual(tables.refusals, refusals)
 
   // The call rows left the Caps table for one of their own, with core.json's first and then each
@@ -165,12 +168,18 @@ test('aRowAddedAfterRevision1SaysSince', () => {
   // cap whose limits all came with revision 2 say so, while nothing from revision 1 does. The
   // list call's limit came with the call, so its Args cell doesn't say it again.
   const tables = docsTables(loadSpecs(good), goodLock, goodReleases)
-  assert.equal(row(tables.refusals, '`note-locked`'),
-    '| `note-locked` | This note is locked, so it can\'t change. (since notes 2) |')
-  assert.equal(row(tables.calls, '`notes.list`'),
-    '| `notes.list` | `notes-read` | optional `limit` | The notes, newest first (since notes 2) |')
-  assert.equal(row(tables['call-caps'], 'A notes list'),
-    '| A notes list | 1 to 50 notes, and 30 when limit is left out (since notes 2) |')
+  assert.equal(
+    row(tables.refusals, '`note-locked`'),
+    "| `note-locked` | This note is locked, so it can't change. (since notes 2) |",
+  )
+  assert.equal(
+    row(tables.calls, '`notes.list`'),
+    '| `notes.list` | `notes-read` | optional `limit` | The notes, newest first (since notes 2) |',
+  )
+  assert.equal(
+    row(tables['call-caps'], 'A notes list'),
+    '| A notes list | 1 to 50 notes, and 30 when limit is left out (since notes 2) |',
+  )
   const added = ['| `note-locked` |', '| `notes.list` |', '| A notes list |']
   for (const line of names.flatMap(name => tables[name])) {
     if (!added.some(start => line.startsWith(start))) assert.doesNotMatch(line, /\(since /)
@@ -183,16 +192,22 @@ test('aRowAddedAfterRevision1SaysSince', () => {
   notes.calls['notes.write'].args.pinned = { type: 'bool', default: false }
   notes.caps = [['A notes list', '{noteList} notes, and {noteRows} rows in all']]
   const changed = docsTables(specs, planLock(goodLock, specs).lock, goodReleases)
-  assert.equal(row(changed.calls, '`notes.write`'),
+  assert.equal(
+    row(changed.calls, '`notes.write`'),
     '| `notes.write` | `notes-read` | `title`, optional `body`, optional `cards`, optional ' +
-    '`parent`, optional `topic`, optional `pinned` (since notes 3) | `null` |')
-  assert.equal(row(changed['call-caps'], 'A notes list'),
-    '| A notes list | 1 to 50 notes, and 200 rows in all |')
+      '`parent`, optional `topic`, optional `pinned` (since notes 3) | `null` |',
+  )
+  assert.equal(
+    row(changed['call-caps'], 'A notes list'),
+    '| A notes list | 1 to 50 notes, and 200 rows in all |',
+  )
 
   // A value that ends in brackets takes the since inside them rather than a second pair.
   notes.caps = [['A notes list', '{noteListDefault} notes unless asked ({noteList})']]
-  assert.equal(row(docsTables(specs, goodLock, goodReleases)['call-caps'], 'A notes list'),
-    '| A notes list | 30 notes unless asked (1 to 50, since notes 2) |')
+  assert.equal(
+    row(docsTables(specs, goodLock, goodReleases)['call-caps'], 'A notes list'),
+    '| A notes list | 30 notes unless asked (1 to 50, since notes 2) |',
+  )
 })
 
 // A repo folder of its own with the good fixture, and its lock, as its protocol package.
@@ -216,12 +231,19 @@ test('textOutsideTheMarkersIsLeftAlone', () => {
   ]
   const stale = ['| stale | row |', '', 'more\n\n\nlines', '| an old release |']
   const doc = (inside: (name: TableName, place: number) => string) =>
-    parts[0] + names.map((name, place) =>
-      `${openMarker(name)}\n${inside(name, place)}\n${closeMarker(name)}${parts[place + 1]}`,
-    ).join('')
+    parts[0] +
+    names
+      .map(
+        (name, place) =>
+          `${openMarker(name)}\n${inside(name, place)}\n${closeMarker(name)}${parts[place + 1]}`,
+      )
+      .join('')
   const path = join(root, docsPath)
   mkdirSync(join(path, '..'), { recursive: true })
-  writeFileSync(path, doc((_, place) => stale[place]))
+  writeFileSync(
+    path,
+    doc((_, place) => stale[place]),
+  )
   const before = readFileSync(path, 'utf8')
 
   assert.ok(run(protocol, root, true).stale.includes(docsPath))
@@ -229,7 +251,10 @@ test('textOutsideTheMarkersIsLeftAlone', () => {
 
   assert.ok(run(protocol, root, false).written.includes(docsPath))
   const tables = docsTables(loadSpecs(good), goodLock, goodReleases)
-  assert.equal(readFileSync(path, 'utf8'), doc(name => `\n${tables[name].join('\n')}\n`))
+  assert.equal(
+    readFileSync(path, 'utf8'),
+    doc(name => `\n${tables[name].join('\n')}\n`),
+  )
   assert.deepEqual(run(protocol, root, true).stale, [])
 })
 
@@ -246,8 +271,10 @@ test('docsKeysDontTouchTheLock', () => {
     spec.caps = [[`A ${spec.capability} cap`, '{callBurst} of them']]
   }
   for (const name of specTables) {
-    assert.notDeepEqual(docsTables(changed, goodLock, goodReleases)[name],
-      docsTables(specs, goodLock, goodReleases)[name])
+    assert.notDeepEqual(
+      docsTables(changed, goodLock, goodReleases)[name],
+      docsTables(specs, goodLock, goodReleases)[name],
+    )
   }
   const plan = planLock(goodLock, changed)
   assert.deepEqual(plan.breaches, [])
@@ -263,15 +290,23 @@ test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
   const broken: [TableName, string][] = [
     ['refusals', markers.replace(`${openMarker('refusals')}\n`, '')],
     ['calls', `${markers}\n${openMarker('calls')}\n`],
-    ['call-caps', markers.replace(`${openMarker('call-caps')}\n${closeMarker('call-caps')}`,
-      `${closeMarker('call-caps')}\n${openMarker('call-caps')}`)],
+    [
+      'call-caps',
+      markers.replace(
+        `${openMarker('call-caps')}\n${closeMarker('call-caps')}`,
+        `${closeMarker('call-caps')}\n${openMarker('call-caps')}`,
+      ),
+    ],
     ['calls', markers.replace(openMarker('calls'), ` ${openMarker('calls')}`)],
   ]
   for (const [name, doc] of broken) {
-    const message = `${docsPath}: needs one line "${openMarker(name)}" and one ` +
+    const message =
+      `${docsPath}: needs one line "${openMarker(name)}" and one ` +
       `"${closeMarker(name)}" after it, for the table the generator writes there`
-    assert.throws(() => outputs(specs, goodLock, goodReleases, doc), (error: unknown) =>
-      error instanceof OutputError && error.message === message)
+    assert.throws(
+      () => outputs(specs, goodLock, goodReleases, doc),
+      (error: unknown) => error instanceof OutputError && error.message === message,
+    )
   }
 
   // A pair inside another table's pair, or crossing it, has each marker there once and in order,
@@ -280,21 +315,36 @@ test('aMarkerThatsMissingTwiceBackwardsOrOverlappingIsAnError', () => {
   // whether that line opens another table or closes one.
   const pair = (name: TableName) => `${openMarker(name)}\n${closeMarker(name)}`
   const overlapping: [TableName, number, string, string][] = [
-    ['calls', 2, openMarker('refusals'),
+    [
+      'calls',
+      2,
+      openMarker('refusals'),
       `${openMarker('calls')}\n${pair('refusals')}\n${closeMarker('calls')}\n\n` +
-        pair('call-caps')],
-    ['refusals', 5, openMarker('call-caps'),
+        pair('call-caps'),
+    ],
+    [
+      'refusals',
+      5,
+      openMarker('call-caps'),
       `${pair('calls')}\n\n${openMarker('refusals')}\n${openMarker('call-caps')}\n` +
-        `${closeMarker('refusals')}\n${closeMarker('call-caps')}`],
-    ['calls', 3, closeMarker('refusals'),
+        `${closeMarker('refusals')}\n${closeMarker('call-caps')}`,
+    ],
+    [
+      'calls',
+      3,
+      closeMarker('refusals'),
       `${openMarker('refusals')}\n${openMarker('calls')}\n${closeMarker('refusals')}\n` +
-        `${closeMarker('calls')}\n\n${pair('call-caps')}`],
+        `${closeMarker('calls')}\n\n${pair('call-caps')}`,
+    ],
   ]
   for (const [name, line, stray, doc] of overlapping) {
-    const message = `${docsPath}:${line}: "${stray}" is between the ${name} table's markers, ` +
+    const message =
+      `${docsPath}:${line}: "${stray}" is between the ${name} table's markers, ` +
       'so filling that table would take it out: give each table its own pair, outside the others'
-    assert.throws(() => outputs(specs, goodLock, goodReleases, doc), (error: unknown) =>
-      error instanceof OutputError && error.message === message)
+    assert.throws(
+      () => outputs(specs, goodLock, goodReleases, doc),
+      (error: unknown) => error instanceof OutputError && error.message === message,
+    )
   }
 })
 
@@ -306,10 +356,15 @@ test('aCharacterOutsideASCIIInATableIsAnError', () => {
   const line = markers.split('\n').indexOf(openMarker('refusals')) + 1
   assert.equal(line, 4)
   specs.core.refusals['module-off'].message = 'This module has been turned off\u2026'
-  assert.throws(() => outputs(specs, goodLock, goodReleases, markers), (error: unknown) =>
-    error instanceof OutputError && error.message === `${docsPath}:${line}: the refusals table ` +
-      'after this marker would get a row holding a character outside ASCII, which the spec\'s ' +
-      'text needs to say in plain ASCII: | `module-off` | This module has been turned off\\u2026 |')
+  assert.throws(
+    () => outputs(specs, goodLock, goodReleases, markers),
+    (error: unknown) =>
+      error instanceof OutputError &&
+      error.message ===
+        `${docsPath}:${line}: the refusals table ` +
+          "after this marker would get a row holding a character outside ASCII, which the spec's " +
+          'text needs to say in plain ASCII: | `module-off` | This module has been turned off\\u2026 |',
+  )
 })
 
 test('aRealRunNeedsModulesMd', () => {
@@ -317,11 +372,13 @@ test('aRealRunNeedsModulesMd', () => {
   // moving the doc can't leave its tables unchecked. Only a run that says the repo has none, as a
   // test's own repo does, goes on without it.
   const { root, protocol } = repo()
-  const message = `${docsPath}: isn't there, so put it back, as the generator writes its ` +
-    'tables into it'
+  const message =
+    `${docsPath}: isn't there, so put it back, as the generator writes its ` + 'tables into it'
   for (const check of [true, false]) {
-    assert.throws(() => run(protocol, root, check), (error: unknown) =>
-      error instanceof OutputError && error.message === message)
+    assert.throws(
+      () => run(protocol, root, check),
+      (error: unknown) => error instanceof OutputError && error.message === message,
+    )
   }
   assert.deepEqual(readdirSync(root), ['modules'])
   const result = run(protocol, root, false, { noDocs: true })

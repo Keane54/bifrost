@@ -112,15 +112,18 @@ function callModel(spec: Spec, wire: string, call: Call, permissions: string[]):
     client,
     args: Object.entries(call.args).map(([name, arg]) => argModel(spec, name, arg)),
     answer: resolve(spec, call.answer),
-    permission: call.permission === undefined ? permissions[0] ?? null : call.permission,
+    permission: call.permission === undefined ? (permissions[0] ?? null) : call.permission,
     bucket: call.bucket,
     filterAnswer: call.filterAnswer !== false,
     fit: call.fit,
-    sample: sample === undefined ? undefined : {
-      shape: sample.shape === undefined ? undefined : resolve(spec, sample.shape),
-      custom: sample.custom === true,
-      at: sample.at,
-    },
+    sample:
+      sample === undefined
+        ? undefined
+        : {
+            shape: sample.shape === undefined ? undefined : resolve(spec, sample.shape),
+            custom: sample.custom === true,
+            at: sample.at,
+          },
     doc: call.doc,
   }
 }
@@ -154,8 +157,9 @@ export function inventory(specs: Specs, lock: Lock): InventoryModel {
     const name = model.spec.capability
     capabilities[name] = {
       revision: lock.capabilities[name].revision,
-      calls: Object.fromEntries(model.calls.map(call =>
-        [call.wire, call.args.map(arg => arg.name).sort()])),
+      calls: Object.fromEntries(
+        model.calls.map(call => [call.wire, call.args.map(arg => arg.name).sort()]),
+      ),
     }
   }
   return { schema: inventorySchema, capabilities }
@@ -169,15 +173,19 @@ export type Baseline = { readonly [capability: string]: number }
 // The baseline until the release table records one: each capability at the lock's revision, as
 // no release with the module host has shipped yet, so nothing is above it.
 export function lockBaseline(lock: Lock): Baseline {
-  return Object.fromEntries(Object.entries(lock.capabilities).map(([name, entry]) =>
-    [name, entry.revision]))
+  return Object.fromEntries(
+    Object.entries(lock.capabilities).map(([name, entry]) => [name, entry.revision]),
+  )
 }
 
 // The inventory as the baseline had it, which the SDK assumes for a host that sends none: each
 // capability the baseline has, at its baseline revision, with only the calls and arg keys that
 // revision already had, in the inventory's own order.
-export function baselineInventory(specs: Specs, lock: Lock,
-  baseline: Baseline): InventoryModel['capabilities'] {
+export function baselineInventory(
+  specs: Specs,
+  lock: Lock,
+  baseline: Baseline,
+): InventoryModel['capabilities'] {
   const capabilities: InventoryModel['capabilities'] = {}
   for (const model of models(specs)) {
     const name = model.spec.capability
@@ -187,8 +195,10 @@ export function baselineInventory(specs: Specs, lock: Lock,
     const calls: { [wire: string]: string[] } = {}
     for (const call of model.calls) {
       if (introduced.calls[call.wire] > revision) continue
-      calls[call.wire] = call.args.map(arg => arg.name)
-        .filter(arg => introduced.args[call.wire][arg] <= revision).sort()
+      calls[call.wire] = call.args
+        .map(arg => arg.name)
+        .filter(arg => introduced.args[call.wire][arg] <= revision)
+        .sort()
     }
     capabilities[name] = { revision, calls }
   }
@@ -201,8 +211,9 @@ export function aboveBaseline(model: CapabilityModel, lock: Lock, baseline: Base
   const name = model.spec.capability
   const revision = baseline[name] ?? 0
   const { introduced } = lock.capabilities[name]
-  return new Set(model.calls.map(call => call.wire)
-    .filter(wire => introduced.calls[wire] > revision))
+  return new Set(
+    model.calls.map(call => call.wire).filter(wire => introduced.calls[wire] > revision),
+  )
 }
 
 // An arg that came after its call, with the revision that brought it, and whether it's still
@@ -218,8 +229,11 @@ export interface LaterArg {
 // module wrote stays valid once the baseline has the arg, and only the gated ones, still above the
 // baseline, are left out of the call's type until withOptions says the host takes them. An arg
 // that came with its call is there whenever the call is, so it never counts.
-export function laterArgs(model: CapabilityModel, lock: Lock,
-  baseline: Baseline): Map<string, LaterArg[]> {
+export function laterArgs(
+  model: CapabilityModel,
+  lock: Lock,
+  baseline: Baseline,
+): Map<string, LaterArg[]> {
   const name = model.spec.capability
   const revision = baseline[name] ?? 0
   const { introduced } = lock.capabilities[name]
@@ -340,7 +354,10 @@ export const clientOrder = (call: CallModel) =>
   )
 
 export function pascal(name: string): string {
-  return name.split(/[-.]/).map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('')
+  return name
+    .split(/[-.]/)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('')
 }
 
 export function camel(name: string): string {
@@ -377,14 +394,17 @@ export function refusalList(specs: Specs): { code: string; swift: string; messag
 }
 
 // Every permission of every spec, in core.json's order of the specs, with its Swift case.
-export function permissionList(specs: Specs): { id: string; swift: string; tier: string;
-  title: string }[] {
-  return specs.specs.flatMap(spec => Object.entries(spec.permissions).map(([id, permission]) => ({
-    id,
-    swift: permissionCase(spec, id),
-    tier: permission.tier,
-    title: permission.title,
-  })))
+export function permissionList(
+  specs: Specs,
+): { id: string; swift: string; tier: string; title: string }[] {
+  return specs.specs.flatMap(spec =>
+    Object.entries(spec.permissions).map(([id, permission]) => ({
+      id,
+      swift: permissionCase(spec, id),
+      tier: permission.tier,
+      title: permission.title,
+    })),
+  )
 }
 
 // Where a call's answer sits in sample-data.json: at the top of the file under its sample's at,
@@ -392,8 +412,10 @@ export function permissionList(specs: Specs): { id: string; swift: string; tier:
 // shape, or when it's custom and one of the spec's samples gives it a value, as llm.job's does. A
 // custom sample that none gives a value, such as notify's, which only logs, reads nothing from
 // the file, so Bifrost refuses that call's name there as a key it doesn't know.
-export function sampleKey(spec: Spec, call: CallModel): { at: string } | { call: string } |
-  undefined {
+export function sampleKey(
+  spec: Spec,
+  call: CallModel,
+): { at: string } | { call: string } | undefined {
   const sample = call.sample
   if (sample === undefined) return undefined
   if (sample.at !== undefined) return { at: sample.at }

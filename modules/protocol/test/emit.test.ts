@@ -80,9 +80,11 @@ function goldenName(path: string): string {
 
 // The later step's golden copies, by name, with the text each output has.
 function laterGoldens(): [string, string][] {
-  return laterSets.flatMap(([prefix, made, pick]) => [...made]
-    .filter(([path]) => pick.test(path))
-    .map(([path, text]): [string, string] => [`${prefix}${goldenName(path)}`, text]))
+  return laterSets.flatMap(([prefix, made, pick]) =>
+    [...made]
+      .filter(([path]) => pick.test(path))
+      .map(([path, text]): [string, string] => [`${prefix}${goldenName(path)}`, text]),
+  )
 }
 
 if (process.env.UPDATE_GOLDEN === '1') {
@@ -136,8 +138,10 @@ test('aFixtureSpecGivesTheCommittedTypeScript', () => {
 })
 
 test('aFixtureSpecGivesTheCommittedExamples', () => {
-  assert.deepEqual(matchGolden(path => path.endsWith('/CapabilityExamples.generated.swift')),
-    ['CapabilityExamples.generated.swift.golden'])
+  assert.deepEqual(
+    matchGolden(path => path.endsWith('/CapabilityExamples.generated.swift')),
+    ['CapabilityExamples.generated.swift.golden'],
+  )
 })
 
 test('everyGoldenCopyIsAnOutput', () => {
@@ -148,17 +152,22 @@ test('everyGoldenCopyIsAnOutput', () => {
 
 // The golden Swift with its comments and string literals taken out, so only code is searched.
 function swiftCode(): string[] {
-  return readdirSync(golden).filter(name => name.endsWith('.swift.golden')).map(name =>
-    readFileSync(join(golden, name), 'utf8')
-      .replace(/"(?:\\.|[^"\\])*"/g, '""')
-      .replace(/\/\/.*$/gm, ''))
+  return readdirSync(golden)
+    .filter(name => name.endsWith('.swift.golden'))
+    .map(name =>
+      readFileSync(join(golden, name), 'utf8')
+        .replace(/"(?:\\.|[^"\\])*"/g, '""')
+        .replace(/\/\/.*$/gm, ''),
+    )
 }
 
 test('noLineIsOver100Columns', () => {
   for (const name of readdirSync(golden)) {
-    readFileSync(join(golden, name), 'utf8').split('\n').forEach((line, place) => {
-      assert.ok(line.length <= 100, `${name}:${place + 1} is ${line.length} columns`)
-    })
+    readFileSync(join(golden, name), 'utf8')
+      .split('\n')
+      .forEach((line, place) => {
+        assert.ok(line.length <= 100, `${name}:${place + 1} is ${line.length} columns`)
+      })
   }
 })
 
@@ -175,24 +184,36 @@ test('noForceUnwrapOrAny', () => {
 test('noOutputHoldsALiteralCharacterOutsideASCII', () => {
   for (const [path, text] of files) assert.doesNotMatch(text, /[\x80-\uffff]/, path)
   // The fixture's look-alike name and hidden key come out as escapes.
-  const examples = files.get('Packages/Bifrost/Tests/HeimdallTests/Model/' +
-    'CapabilityExamples.generated.swift') ?? ''
+  const examples =
+    files.get(
+      'Packages/Bifrost/Tests/HeimdallTests/Model/' + 'CapabilityExamples.generated.swift',
+    ) ?? ''
   assert.match(examples, /call: "storage\.get\\u\{200B\}"/)
   assert.match(examples, /\.string\("the\\u\{200B\}me"\)/)
 })
 
 test('aLineOver100ColumnsFailsGenerationNamingTheFileAndLine', () => {
-  assert.throws(() => checkOutput('some/file.ts', `fine\n${'x'.repeat(101)}\n`), (error: unknown) =>
-    error instanceof OutputError &&
-    error.message === 'some/file.ts:2: the line is 101 columns, over the 100 a line can have')
+  assert.throws(
+    () => checkOutput('some/file.ts', `fine\n${'x'.repeat(101)}\n`),
+    (error: unknown) =>
+      error instanceof OutputError &&
+      error.message === 'some/file.ts:2: the line is 101 columns, over the 100 a line can have',
+  )
 })
 
 test('onlyStorageGetSkipsTheFilter', () => {
   const swift = [...files].filter(([path]) => swiftSource(path)).map(([, text]) => text)
   const skips = swift.flatMap(text => [...text.matchAll(/case (\.[\w, .]+): false/g)])
-  assert.deepEqual(skips.map(match => match[1]), ['.get'])
-  assert.match(files.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
-    'Storage.generated.swift') ?? '', /case \.get: false\n\s+case \.set: true/)
+  assert.deepEqual(
+    skips.map(match => match[1]),
+    ['.get'],
+  )
+  assert.match(
+    files.get(
+      'Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' + 'Storage.generated.swift',
+    ) ?? '',
+    /case \.get: false\n\s+case \.set: true/,
+  )
 })
 
 test('aFormatIsMatchedOverBytesNotARegex', () => {
@@ -215,8 +236,9 @@ function expanded(value: Json): Json {
 // answers from the file. An example refused before its args are read says nothing about them.
 test('theGeneratedTypeScriptTakesEachExample', async () => {
   const root = mkdtempSync(join(scratch, 'framework-'))
-  cpSync(join(import.meta.dirname, '..', '..', 'framework', 'src'), join(root, 'src'),
-    { recursive: true })
+  cpSync(join(import.meta.dirname, '..', '..', 'framework', 'src'), join(root, 'src'), {
+    recursive: true,
+  })
   writeFileSync(join(root, 'package.json'), '{ "type": "module" }\n')
   for (const [path, text] of files) {
     if (path.startsWith('modules/framework/src/')) {
@@ -255,8 +277,10 @@ test('theGeneratedTypeScriptTakesEachExample', async () => {
       for (const [key, value] of Object.entries(values)) {
         // A sample at the top of the file, such as storage's, is read by hand, so only the
         // answers under calls have a generated check.
-        const shaped = Object.entries(spec.calls).some(([name, call]) =>
-          call.sample?.shape !== undefined && call.sample.at === undefined && name === key)
+        const shaped = Object.entries(spec.calls).some(
+          ([name, call]) =>
+            call.sample?.shape !== undefined && call.sample.at === undefined && name === key,
+        )
         if (shaped) assert.notEqual(check(key, value), null, `${spec.capability}: ${key}`)
       }
     }
@@ -270,12 +294,23 @@ test('theCatalogueListsEachCallByItsPathWithItsHistory', () => {
   const json = JSON.parse(files.get('modules/framework/src/client/generated/catalogue.json') ?? '')
   assert.equal(json.catalogueVersion, 1)
   assert.deepEqual(Object.keys(json.calls), [
-    'bifrost.storage.get', 'bifrost.storage.set', 'bifrost.notes.list', 'bifrost.notes.write',
-    'bifrost.notes.tidy', 'bifrost.slack.channels', 'bifrost.slack.history',
-    'bifrost.slack.thread', 'bifrost.slack.user', 'bifrost.cards', 'bifrost.size',
+    'bifrost.storage.get',
+    'bifrost.storage.set',
+    'bifrost.notes.list',
+    'bifrost.notes.write',
+    'bifrost.notes.tidy',
+    'bifrost.slack.channels',
+    'bifrost.slack.history',
+    'bifrost.slack.thread',
+    'bifrost.slack.user',
+    'bifrost.cards',
+    'bifrost.size',
   ])
   assert.deepEqual(json.calls['bifrost.notes.list'], {
-    wire: 'notes.list', capability: 'notes', since: 2, permission: 'notes-read',
+    wire: 'notes.list',
+    capability: 'notes',
+    since: 2,
+    permission: 'notes-read',
     args: [{ name: 'limit', since: 2, optional: true, options: true }],
   })
   assert.deepEqual(json.calls['bifrost.slack.history'].args, [
@@ -316,22 +351,28 @@ test('theInventoryIsEachCapabilityAtTheLocksRevisionWithItsCallsArgKeys', () => 
       slack: {
         revision: 1,
         calls: {
-          'slack.channels': [], 'slack.history': ['channel', 'limit'],
-          'slack.thread': ['channel', 'ts'], 'slack.user': ['id'],
+          'slack.channels': [],
+          'slack.history': ['channel', 'limit'],
+          'slack.thread': ['channel', 'ts'],
+          'slack.user': ['id'],
         },
       },
       board: { revision: 1, calls: { 'board.cards': ['filter'], 'board.size': [] } },
     },
   })
   // The Swift holds each capability at the same revision with the same calls and keys.
-  const swift = files.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
-    'Capabilities.generated.swift') ?? ''
+  const swift =
+    files.get(
+      'Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' + 'Capabilities.generated.swift',
+    ) ?? ''
   const start = swift.indexOf('\nextension HostInventory {\n')
   assert.ok(start > 0)
   const current = swift.slice(start)
   const quoted = (text: string) => `"${text}"`
-  for (const [name, { revision, calls }] of Object.entries(json.inventory.capabilities) as
-    [string, { revision: number; calls: Record<string, string[]> }][]) {
+  for (const [name, { revision, calls }] of Object.entries(json.inventory.capabilities) as [
+    string,
+    { revision: number; calls: Record<string, string[]> },
+  ][]) {
     assert.match(current, new RegExp(`${quoted(name)}: Capability\\(\\s*revision: ${revision}\\b`))
     for (const [wire, keys] of Object.entries(calls)) {
       assert.ok(current.includes(`${quoted(wire)}: [${keys.map(quoted).join(', ')}]`), wire)
@@ -369,15 +410,20 @@ test('onlyACallAboveTheBaselineWaitsForTheHost', () => {
     assert.deepEqual(guarded(text), name === 'notes' ? ['notes.list'] : [], name)
   }
   const notes = clientFile(files, 'notes.ts')
-  assert.ok(notes.includes([
-    "    ...(support.has('notes.list')",
-    '      ? {',
-    '          // The notes, newest first, up to limit of them.',
-    '          list: (options?: { readonly limit?: number }): Promise<Note[]> =>',
-    "            call('notes.list', { limit: options?.limit }),",
-    '        }',
-    '      : {}),',
-  ].join('\n')), notes)
+  assert.ok(
+    notes.includes(
+      [
+        "    ...(support.has('notes.list')",
+        '      ? {',
+        '          // The notes, newest first, up to limit of them.',
+        '          list: (options?: { readonly limit?: number }): Promise<Note[]> =>',
+        "            call('notes.list', { limit: options?.limit }),",
+        '        }',
+        '      : {}),',
+      ].join('\n'),
+    ),
+    notes,
+  )
 })
 
 // The baseline the SDK assumes for a host that sends no inventory is the inventory as the
@@ -392,8 +438,11 @@ test('theBaselineIsTheInventoryAsTheBaselineHadIt', async () => {
   assert.deepEqual(made.baseline, { ...rest, notes: { revision: 1, calls: older } })
   assert.deepEqual(Object.keys(made).sort(), ['baseline', 'inventorySchema'])
   // Every capability the specs have can be named, whether or not the baseline has it.
-  assert.ok(clientFile(files, 'baseline.ts').includes(
-    "\nexport type CapabilityName = 'storage' | 'notes' | 'slack' | 'board'\n"))
+  assert.ok(
+    clientFile(files, 'baseline.ts').includes(
+      "\nexport type CapabilityName = 'storage' | 'notes' | 'slack' | 'board'\n",
+    ),
+  )
 })
 
 // The generator takes the lock as the baseline while the release table has none, so with it
@@ -423,20 +472,31 @@ test('anArgThatCameAfterTheBaselineIsLeftOutOfIt', () => {
   const before = baselineInventory(specs, goodLock, fixtureBaseline).notes.calls['notes.write']
   const after = baselineInventory(specs, later, fixtureBaseline).notes.calls['notes.write']
   assert.ok(before.includes('topic'))
-  assert.deepEqual(after, before.filter(arg => arg !== 'topic'))
-  assert.deepEqual(baselineInventory(specs, later, { ...fixtureBaseline, notes: 2 })
-    .notes.calls['notes.write'], before)
+  assert.deepEqual(
+    after,
+    before.filter(arg => arg !== 'topic'),
+  )
+  assert.deepEqual(
+    baselineInventory(specs, later, { ...fixtureBaseline, notes: 2 }).notes.calls['notes.write'],
+    before,
+  )
 })
 
 // The later step plans as the generator would: slack.history's cursor at slack 2 and since at 3,
 // and board.cards' limit at board 2, with the rest of the fixture as it was.
 test('theLaterStepIsTheGeneratorsOwn', () => {
   assert.equal(later.lock.capabilities.slack.revision, 3)
-  assert.deepEqual(later.lock.capabilities.slack.introduced.args['slack.history'],
-    { channel: 1, limit: 1, cursor: 2, since: 3 })
+  assert.deepEqual(later.lock.capabilities.slack.introduced.args['slack.history'], {
+    channel: 1,
+    limit: 1,
+    cursor: 2,
+    since: 3,
+  })
   assert.equal(later.lock.capabilities.board.revision, 2)
-  assert.deepEqual(later.lock.capabilities.board.introduced.args['board.cards'],
-    { filter: 1, limit: 2 })
+  assert.deepEqual(later.lock.capabilities.board.introduced.args['board.cards'], {
+    filter: 1,
+    limit: 2,
+  })
   for (const name of ['storage', 'notes']) {
     assert.deepEqual(later.lock.capabilities[name], goodLock.capabilities[name], name)
   }
@@ -454,35 +514,54 @@ test('aCallWithLaterOptionsGetsWithOptions', () => {
   assert.equal(goldens.length, 7)
   const slack = clientFile(laterFiles, 'slack.ts')
   assert.equal(slack.match(/^ +\w+: withOptions</gm)?.length, 1)
-  assert.ok(slack.includes([
-    '    history: withOptions<SlackHistory>(',
-    '      (channel: string, options?: SlackHistoryOptions): Promise<SlackPage> =>',
-  ].join('\n')), slack)
+  assert.ok(
+    slack.includes(
+      [
+        '    history: withOptions<SlackHistory>(',
+        '      (channel: string, options?: SlackHistoryOptions): Promise<SlackPage> =>',
+      ].join('\n'),
+    ),
+    slack,
+  )
   assert.ok(slack.includes("      option => support.hasArg('slack.history', option),\n    ),\n"))
-  assert.ok(slack.includes([
-    'export type SlackHistoryLater = {',
-    '  readonly cursor: 2',
-    '  readonly since: 3',
-    '}',
-  ].join('\n')))
+  assert.ok(
+    slack.includes(
+      [
+        'export type SlackHistoryLater = {',
+        '  readonly cursor: 2',
+        '  readonly since: 3',
+        '}',
+      ].join('\n'),
+    ),
+  )
   assert.ok(slack.includes('export type SlackHistoryOptions = {\n'))
-  assert.ok(slack.includes(
-    "  options?: Gated<SlackHistoryOptions, 'cursor' | 'since', P>,\n"), slack)
-  assert.ok(slack.includes([
-    'export type SlackHistory<P extends keyof SlackHistoryLater = never> = ' +
-      'SlackHistoryCall<P> & {',
-    '  withOptions<const A extends readonly (keyof SlackHistoryLater)[]>(',
-    '    ...options: A',
-    '  ): SlackHistory<P | Requested<keyof SlackHistoryLater, A>> | undefined',
-    '}',
-  ].join('\n')))
+  assert.ok(
+    slack.includes("  options?: Gated<SlackHistoryOptions, 'cursor' | 'since', P>,\n"),
+    slack,
+  )
+  assert.ok(
+    slack.includes(
+      [
+        'export type SlackHistory<P extends keyof SlackHistoryLater = never> = ' +
+          'SlackHistoryCall<P> & {',
+        '  withOptions<const A extends readonly (keyof SlackHistoryLater)[]>(',
+        '    ...options: A',
+        '  ): SlackHistory<P | Requested<keyof SlackHistoryLater, A>> | undefined',
+        '}',
+      ].join('\n'),
+    ),
+  )
   assert.ok(!slack.includes('export interface SlackHistory'))
   const board = clientFile(laterFiles, 'board.ts')
   assert.ok(board.includes('    cards: withOptions<BoardCards>(\n'), board)
   assert.ok(board.includes("  options?: Gated<BoardCardsOptions, 'limit', P>,\n"), board)
   for (const [path, text] of laterFiles) {
-    if (!path.startsWith('modules/framework/') || /\/(slack|board)\.ts$/.test(path) ||
-      path.includes('/catalogue.')) continue
+    if (
+      !path.startsWith('modules/framework/') ||
+      /\/(slack|board)\.ts$/.test(path) ||
+      path.includes('/catalogue.')
+    )
+      continue
     assert.equal(text, files.get(path), path)
   }
 })
@@ -516,10 +595,14 @@ test('anOptionTheBaselineHasIsDirectAndStillNamed', () => {
   assert.ok(at3.includes("      option => support.hasArg('slack.history', option),\n"), at3)
   // The baseline each one assumes for a host with no inventory has the options it guarantees.
   const baselineOf = (made: Map<string, string>) => clientFile(made, 'baseline.ts')
-  assert.ok(baselineOf(laterSets[1][1]).includes(
-    "'slack.history': ['channel', 'cursor', 'limit'],"))
-  assert.ok(baselineOf(laterSets[2][1]).includes(
-    "'slack.history': ['channel', 'cursor', 'limit', 'since'],"))
+  assert.ok(
+    baselineOf(laterSets[1][1]).includes("'slack.history': ['channel', 'cursor', 'limit'],"),
+  )
+  assert.ok(
+    baselineOf(laterSets[2][1]).includes(
+      "'slack.history': ['channel', 'cursor', 'limit', 'since'],",
+    ),
+  )
 })
 
 // A call that came after the baseline and has later options of its own is spread on only when the
@@ -528,19 +611,27 @@ test('anOptionTheBaselineHasIsDirectAndStillNamed', () => {
 // history.
 test('aCallAboveTheBaselineKeepsItsWithOptions', () => {
   const { slack: _slack, ...noSlack } = fixtureBaseline
-  const made = clientFile(outputs(later.specs, later.lock, goodReleases, undefined, noSlack),
-    'slack.ts')
+  const made = clientFile(
+    outputs(later.specs, later.lock, goodReleases, undefined, noSlack),
+    'slack.ts',
+  )
   assert.deepEqual(guarded(made), ['slack.channels', 'slack.history', 'slack.thread', 'slack.user'])
-  assert.ok(made.includes([
-    "    ...(support.has('slack.history')",
-    '      ? {',
-  ].join('\n')), made)
-  assert.ok(made.includes([
-    '          history: withOptions<SlackHistory>(',
-    '            (channel: string, options?: SlackHistoryOptions): Promise<SlackPage> =>',
-  ].join('\n')), made)
-  assert.ok(made.includes('export type SlackHistoryLater = {\n  readonly cursor: 2\n' +
-    '  readonly since: 3\n}'), made)
+  assert.ok(made.includes(["    ...(support.has('slack.history')", '      ? {'].join('\n')), made)
+  assert.ok(
+    made.includes(
+      [
+        '          history: withOptions<SlackHistory>(',
+        '            (channel: string, options?: SlackHistoryOptions): Promise<SlackPage> =>',
+      ].join('\n'),
+    ),
+    made,
+  )
+  assert.ok(
+    made.includes(
+      'export type SlackHistoryLater = {\n  readonly cursor: 2\n' + '  readonly since: 3\n}',
+    ),
+    made,
+  )
 })
 
 // withOptions only names and gates a call's { } group, so the generator refuses a later arg by
@@ -553,13 +644,16 @@ test('aLaterArgByPositionIsRefused', () => {
   slack.calls['slack.history'].client = 'history(channel, since, { limit, cursor })'
   const refusal = {
     name: 'Error',
-    message: 'capabilities/slack.json: slack.history\n' +
+    message:
+      'capabilities/slack.json: slack.history\n' +
       'Move "since" into the options object. Later arguments must support withOptions().',
   }
   assert.throws(() => outputs(specs, later.lock, goodReleases), refusal)
   assert.throws(() => outputs(specs, later.lock, goodReleases), OutputError)
-  assert.throws(() => outputs(specs, later.lock, goodReleases, undefined,
-    { ...fixtureBaseline, slack: 3 }), refusal)
+  assert.throws(
+    () => outputs(specs, later.lock, goodReleases, undefined, { ...fixtureBaseline, slack: 3 }),
+    refusal,
+  )
 })
 
 // What tsc says about a folder holding a generated client file as generated/<name>, beside the
@@ -568,17 +662,41 @@ function typeErrors(name: string, text: string): string[] {
   const folder = mkdtempSync(join(scratch, 'types-'))
   mkdirSync(join(folder, 'generated'))
   writeFileSync(join(folder, 'package.json'), '{ "type": "module" }\n')
-  writeFileSync(join(folder, 'calls.ts'), 'export type Json = null | boolean | number | string | ' +
-    'Json[] | { [key: string]: Json }\n')
-  cpSync(join(import.meta.dirname, '..', '..', 'framework', 'src', 'client', 'options.ts'),
-    join(folder, 'options.ts'))
+  writeFileSync(
+    join(folder, 'calls.ts'),
+    'export type Json = null | boolean | number | string | ' + 'Json[] | { [key: string]: Json }\n',
+  )
+  cpSync(
+    join(import.meta.dirname, '..', '..', 'framework', 'src', 'client', 'options.ts'),
+    join(folder, 'options.ts'),
+  )
   writeFileSync(join(folder, 'generated', name), text)
   const tsc = join(import.meta.dirname, '..', '..', 'node_modules', '.bin', 'tsc')
-  const done = spawnSync(tsc, ['--ignoreConfig', '--strict', '--noEmit', '--pretty', 'false',
-    '--module', 'nodenext', '--target', 'es2022', '--lib', 'es2022', '--types', '',
-    '--allowImportingTsExtensions', '--verbatimModuleSyntax', join('generated', name)],
-  { cwd: folder, encoding: 'utf8' })
-  return done.stdout.split('\n').filter(line => line.includes(': error TS'))
+  const done = spawnSync(
+    tsc,
+    [
+      '--ignoreConfig',
+      '--strict',
+      '--noEmit',
+      '--pretty',
+      'false',
+      '--module',
+      'nodenext',
+      '--target',
+      'es2022',
+      '--lib',
+      'es2022',
+      '--types',
+      '',
+      '--allowImportingTsExtensions',
+      '--verbatimModuleSyntax',
+      join('generated', name),
+    ],
+    { cwd: folder, encoding: 'utf8' },
+  )
+  return done.stdout
+    .split('\n')
+    .filter(line => line.includes(': error TS'))
     .map(line => line.replace(/: error (TS\d+):.*$/, ' $1'))
 }
 
@@ -594,8 +712,9 @@ test('aSpecTypeWithALaterTypesNameClashes', () => {
   const clashing = clientFile(outputs(specs, later.lock, goodReleases), 'slack.ts')
   const errors = typeErrors('slack.ts', clashing)
   for (const type of ['SlackHistoryOptions', 'SlackHistoryLater']) {
-    const declared = [...clashing.matchAll(new RegExp(`^export (?:interface|type) ${type}\\b`,
-      'gm'))].length
+    const declared = [
+      ...clashing.matchAll(new RegExp(`^export (?:interface|type) ${type}\\b`, 'gm')),
+    ].length
     assert.equal(declared, 2, type)
   }
   // Each name's two declarations are a duplicate identifier, TS2300, whatever follows from it.
@@ -617,20 +736,30 @@ test('noSpecsListedWritesNothing', () => {
 test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
   const core = loadSpecs(good).core
   const pins: Spec = {
-    capability: 'pins', doc: ['Pins a module shows, which only the user opens.'],
+    capability: 'pins',
+    doc: ['Pins a module shows, which only the user opens.'],
     permissions: {
       'open-pins': {
-        tier: 'permissive', approved: '2026-12-16', title: 'Open pins',
+        tier: 'permissive',
+        approved: '2026-12-16',
+        title: 'Open pins',
         target: { kind: 'hosts', most: 3, chosenBy: 'manifest' },
       },
     },
-    formats: {}, enums: {}, limits: {}, buckets: {}, refusals: {}, types: {}, calls: {},
-    samples: {}, examples: [],
+    formats: {},
+    enums: {},
+    limits: {},
+    buckets: {},
+    refusals: {},
+    types: {},
+    calls: {},
+    samples: {},
+    examples: [],
   }
   const specs = { core: { ...core, capabilities: ['pins'] }, specs: [pins] }
   const made = outputs(specs, planLock({ ...goodLock, capabilities: {} }, specs).lock, noReleases)
-  const swift = made.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
-    'Pins.generated.swift') ?? ''
+  const swift =
+    made.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' + 'Pins.generated.swift') ?? ''
   assert.doesNotMatch(swift, /enum /)
   assert.match(swift, /\n@MainActor package protocol PinsCalls: CapabilityService \{\}\n/)
   assert.match(swift, /\n@MainActor package final class PinsSamples: PinsCalls \{\n/)
@@ -640,24 +769,32 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
   const target = [
     '// What open-pins is limited to: the hosts the manifest names, 3 at most.',
     'export const openPinsTarget = Object.freeze({',
-    '  permission: \'open-pins\',',
-    '  kind: \'hosts\',',
-    '  chosenBy: \'manifest\',',
+    "  permission: 'open-pins',",
+    "  kind: 'hosts',",
+    "  chosenBy: 'manifest',",
     '  most: 3,',
     '} as const)',
   ]
   assert.ok(testing.includes(`\n${target.join('\n')}\n`), testing)
   // The catalogue still lists what it lets a module ask for.
-  const catalogue = JSON.parse(made.get('modules/framework/src/client/generated/catalogue.json') ??
-    '')
-  assert.deepEqual(catalogue.capabilities.pins,
-    { revision: 1, permissions: { 'open-pins': { since: 1 } }, calls: [] })
+  const catalogue = JSON.parse(
+    made.get('modules/framework/src/client/generated/catalogue.json') ?? '',
+  )
+  assert.deepEqual(catalogue.capabilities.pins, {
+    revision: 1,
+    permissions: { 'open-pins': { since: 1 } },
+    calls: [],
+  })
   assert.deepEqual(catalogue.calls, {})
   // And the inventory says this build has it, with no calls.
-  assert.deepEqual(catalogue.inventory,
-    { schema: 1, capabilities: { pins: { revision: 1, calls: {} } } })
-  const shared = made.get('Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' +
-    'Capabilities.generated.swift') ?? ''
+  assert.deepEqual(catalogue.inventory, {
+    schema: 1,
+    capabilities: { pins: { revision: 1, calls: {} } },
+  })
+  const shared =
+    made.get(
+      'Packages/Bifrost/Sources/Heimdall/Model/Capabilities/' + 'Capabilities.generated.swift',
+    ) ?? ''
   assert.match(shared, /\n {8}"pins": Capability\(revision: 1\),\n/)
 })
 
@@ -701,12 +838,15 @@ test('checkWritesNothingAndListsEachStaleFile', () => {
   const before = snapshot(root)
 
   const result = run(protocol, root, true, noDocs)
-  assert.deepEqual(result.stale, [
-    `${model}/Gone.generated.swift`,
-    `${model}/Slack.generated.swift`,
-    `${client}/gone.ts`,
-    `${client}/notes.ts`,
-  ].sort())
+  assert.deepEqual(
+    result.stale,
+    [
+      `${model}/Gone.generated.swift`,
+      `${model}/Slack.generated.swift`,
+      `${client}/gone.ts`,
+      `${client}/notes.ts`,
+    ].sort(),
+  )
   assert.deepEqual(result.written, [])
   assert.deepEqual(result.removed, [])
   assert.deepEqual(snapshot(root), before)

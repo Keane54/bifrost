@@ -96,7 +96,7 @@ const beforeArgs = new Set(['module-off', 'unknown-call', 'not-allowed', 'bad-in
 // the message doesn't say this one did.
 const lockHolds: Record<string, string> = {
   version: 'the generator keeps the revision in wire.lock.json',
-  since: 'the generator keeps each item\'s revision in wire.lock.json',
+  since: "the generator keeps each item's revision in wire.lock.json",
 }
 
 // One file's checks, which add their problems to the shared list.
@@ -133,9 +133,12 @@ class FileCheck {
     }
     for (const key of Object.keys(value)) {
       if (keys.includes(key)) continue
-      this.fail([...path, key], Object.hasOwn(lockHolds, key)
-        ? `isn't a key ${what} takes; ${lockHolds[key]}`
-        : `isn't a key ${what} takes`)
+      this.fail(
+        [...path, key],
+        Object.hasOwn(lockHolds, key)
+          ? `isn't a key ${what} takes; ${lockHolds[key]}`
+          : `isn't a key ${what} takes`,
+      )
     }
     for (const key of required) {
       if (!has(value, key)) this.fail(path, `${what} needs "${key}"`)
@@ -160,7 +163,7 @@ class FileCheck {
 
   string(path: Path, value: unknown): void {
     if (typeof value !== 'string' || value === '') {
-      this.fail(path, 'needs to be a string that isn\'t empty')
+      this.fail(path, "needs to be a string that isn't empty")
     }
   }
 
@@ -255,7 +258,16 @@ type Resolved =
   | undefined
 
 const formKeys = [
-  'format', 'type', 'int', 'text', 'clean', 'kept', 'list', 'nullable', 'oneOf', 'map',
+  'format',
+  'type',
+  'int',
+  'text',
+  'clean',
+  'kept',
+  'list',
+  'nullable',
+  'oneOf',
+  'map',
 ] as const
 type FormKey = (typeof formKeys)[number]
 
@@ -286,13 +298,33 @@ const placeOptions: Record<Place, readonly string[]> = {
 const coreNeeds = ['capabilities', 'refusalOrder', 'refusals', 'hostRefusals', 'limits', 'buckets']
 const coreKeys = [...coreNeeds, 'caps']
 const specKeys = [
-  'capability', 'sdk', 'doc', 'permissions', 'formats', 'enums', 'limits', 'buckets',
-  'refusals', 'types', 'calls', 'samples', 'examples', 'caps',
+  'capability',
+  'sdk',
+  'doc',
+  'permissions',
+  'formats',
+  'enums',
+  'limits',
+  'buckets',
+  'refusals',
+  'types',
+  'calls',
+  'samples',
+  'examples',
+  'caps',
 ]
 const permissionKeys = ['tier', 'approved', 'title', 'target', 'swift']
 const targetKeys = ['kind', 'format', 'most', 'chosenBy', 'refusal']
 const callKeys = [
-  'client', 'args', 'answer', 'doc', 'table', 'sample', 'bucket', 'permission', 'filterAnswer',
+  'client',
+  'args',
+  'answer',
+  'doc',
+  'table',
+  'sample',
+  'bucket',
+  'permission',
+  'filterAnswer',
   'fit',
 ]
 const exampleKeys = ['name', 'call', 'args', 'sample', 'grants', 'answer', 'refused']
@@ -329,7 +361,7 @@ export function loadSpecs(root: string): Specs {
   if (existsSync(folder)) {
     for (const entry of readdirSync(folder).sort()) {
       if (entry.endsWith('.json') && !core.capabilities.includes(entry.slice(0, -5))) {
-        new FileCheck(`capabilities/${entry}`, problems).fail([], 'core.json doesn\'t list it')
+        new FileCheck(`capabilities/${entry}`, problems).fail([], "core.json doesn't list it")
       }
     }
   }
@@ -370,7 +402,7 @@ function fillSpec(raw: Obj): Spec {
 function readJSON(root: string, check: FileCheck): Obj | undefined {
   const path = join(root, check.file)
   if (!existsSync(path)) {
-    check.fail([], 'isn\'t there')
+    check.fail([], "isn't there")
     return undefined
   }
   const text = readFileSync(path, 'utf8')
@@ -379,8 +411,11 @@ function readJSON(root: string, check: FileCheck): Obj | undefined {
     const lines = text.slice(0, outside.index).split('\n')
     const code = (outside[0].codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')
     const column = (lines.at(-1) ?? '').length + 1
-    check.fail([], `holds U+${code} at line ${lines.length}, column ${column}, which needs ` +
-      'to be written as a \\u escape')
+    check.fail(
+      [],
+      `holds U+${code} at line ${lines.length}, column ${column}, which needs ` +
+        'to be written as a \\u escape',
+    )
   }
   let value: unknown
   try {
@@ -533,10 +568,17 @@ function checkLimits(scope: Scope, value: unknown, define: Define): Map<string, 
       continue
     }
     const kind = kinds[0]
-    const options = kind === 'seconds' ? ['time', 'client', 'doc', 'reviewOnly']
-      : ['client', 'unit', 'doc', 'reviewOnly']
-    const limit = check.object(path, raw, `a ${kind} limit`, [kind, ...options],
-      kind === 'seconds' ? [kind, 'time'] : [kind])
+    const options =
+      kind === 'seconds'
+        ? ['time', 'client', 'doc', 'reviewOnly']
+        : ['client', 'unit', 'doc', 'reviewOnly']
+    const limit = check.object(
+      path,
+      raw,
+      `a ${kind} limit`,
+      [kind, ...options],
+      kind === 'seconds' ? [kind, 'time'] : [kind],
+    )
     if (limit === undefined) continue
     check.boolean([...path, 'client'], limit.client)
     if (has(limit, 'doc')) check.doc([...path, 'doc'], limit.doc)
@@ -579,7 +621,7 @@ function checkRefusals(scope: Scope, value: unknown, define: Define): Set<string
     const keys = ['approved', 'message', 'swift', 'table']
     const refusal = check.object(path, raw, 'a refusal', keys, ['approved', 'message'])
     if (refusal === undefined) continue
-    swiftCase(check, path, code, refusal, 'refusalCase', 'refusal\'s Swift case', define)
+    swiftCase(check, path, code, refusal, 'refusalCase', "refusal's Swift case", define)
     check.date([...path, 'approved'], refusal.approved)
     check.string([...path, 'message'], refusal.message)
     // The docs' refusal table shows the table text where there is one, and the message otherwise,
@@ -587,8 +629,12 @@ function checkRefusals(scope: Scope, value: unknown, define: Define): Set<string
     if (has(refusal, 'table')) {
       cellText(check, [...path, 'table'], refusal.table)
     } else if (typeof refusal.message === 'string') {
-      shownText(check, [...path, 'message'], refusal.message,
-        ', so give the refusal a "table" text')
+      shownText(
+        check,
+        [...path, 'message'],
+        refusal.message,
+        ', so give the refusal a "table" text',
+      )
     }
   }
   return refusals
@@ -631,8 +677,11 @@ function checkBuckets(scope: Scope, value: unknown, define: Define): void {
     } else {
       const refill = limitNamed(scope, [...path, 'refillEvery'], bucket.refillEvery, 'seconds')
       if (refill?.time === 'allowed') {
-        check.fail([...path, 'refillEvery'], `"${bucket.refillEvery}" is an "allowed" time, ` +
-          'where a refill is how long a call waits for its next token, so it needs "wait"')
+        check.fail(
+          [...path, 'refillEvery'],
+          `"${bucket.refillEvery}" is an "allowed" time, ` +
+            'where a refill is how long a call waits for its next token, so it needs "wait"',
+        )
       }
     }
   }
@@ -693,7 +742,7 @@ function checkCaps(scope: Scope, rows: unknown, define: Define): void {
 function cellText(check: FileCheck, path: Path, value: unknown): string | undefined {
   const lines = Array.isArray(value) && value.length > 0 ? value : [value]
   if (!lines.every(line => typeof line === 'string' && line !== '')) {
-    check.fail(path, 'needs to be a string that isn\'t empty, or a list of them')
+    check.fail(path, "needs to be a string that isn't empty, or a list of them")
     return undefined
   }
   const text = lines.join(' ')
@@ -719,7 +768,8 @@ function shownText(check: FileCheck, path: Path, text: string, hint = ''): void 
 // An Args cell written by hand names each of the call's args in backticks and no other, so it
 // can't drift from the args the call takes. A value in backticks, such as `null`, isn't a name.
 function argsNamed(check: FileCheck, path: Path, text: string, args: string[]): void {
-  const named = [...text.matchAll(/`([A-Za-z_$][\w$]*)`/g)].map(([, name]) => name)
+  const named = [...text.matchAll(/`([A-Za-z_$][\w$]*)`/g)]
+    .map(([, name]) => name)
     .filter(name => !['null', 'true', 'false'].includes(name))
   for (const name of new Set(named)) {
     if (!args.includes(name)) {
@@ -733,7 +783,7 @@ function argsNamed(check: FileCheck, path: Path, text: string, args: string[]): 
 
 function noBar(check: FileCheck, path: Path, value: unknown): void {
   if (typeof value === 'string' && value.includes('|')) {
-    check.fail(path, 'holds a |, which would end its cell in the docs\' table')
+    check.fail(path, "holds a |, which would end its cell in the docs' table")
   }
 }
 
@@ -761,8 +811,10 @@ function checkSpec(
       if (group !== sdkRoot) define(check, 'sdkPath', 'path on bifrost', group, ['sdk'])
     } else {
       group = undefined
-      check.fail(['sdk'], 'needs to be bifrost, or bifrost and one more name, such as ' +
-        'bifrost.slack')
+      check.fail(
+        ['sdk'],
+        'needs to be bifrost, or bifrost and one more name, such as ' + 'bifrost.slack',
+      )
     }
   }
   const scope = emptyScope(check)
@@ -780,7 +832,7 @@ function checkSpec(
     const permission = check.object(path, raw, 'a permission', permissionKeys, required)
     if (permission === undefined) continue
     scope.permissions.set(id, permission)
-    swiftCase(check, path, id, permission, 'permissionCase', 'permission\'s Swift case', define)
+    swiftCase(check, path, id, permission, 'permissionCase', "permission's Swift case", define)
     if (permission.tier !== 'standard' && permission.tier !== 'permissive') {
       check.fail([...path, 'tier'], 'needs to be "standard" or "permissive"')
     }
@@ -837,11 +889,16 @@ function checkSpec(
   const callNames = new Set(calls.map(([callName]) => callName))
   checkExamples(scope, spec.examples, callNames, sampleNames, unknownCalls)
 
-  texts(check, spec, [], path =>
-    path[0] === 'samples' ||
-    (path[0] === 'examples' && path.length === 3 &&
-      (path[2] === 'args' || path[2] === 'answer' || path[2] === 'call')) ||
-    (path[0] === 'calls' && path.length === 5 && path[2] === 'args' && path[4] === 'default'),
+  texts(
+    check,
+    spec,
+    [],
+    path =>
+      path[0] === 'samples' ||
+      (path[0] === 'examples' &&
+        path.length === 3 &&
+        (path[2] === 'args' || path[2] === 'answer' || path[2] === 'call')) ||
+      (path[0] === 'calls' && path.length === 5 && path[2] === 'args' && path[4] === 'default'),
   )
 
   // The values are only read against their forms once the forms themselves have passed, so a
@@ -862,7 +919,7 @@ function checkArgTexts(scope: Scope, calls: unknown): void {
     }
     if (!isObject(form)) return
     if (has(form, 'kept')) {
-      scope.check.fail(path, 'kept text is cut to fit, so it can\'t be in what a module sends')
+      scope.check.fail(path, "kept text is cut to fit, so it can't be in what a module sends")
     }
     if (has(form, 'type')) visit(form.type, path)
     if (has(form, 'list')) visit(form.list, [...path, 'list'])
@@ -893,7 +950,8 @@ function checkValues(scope: Scope, spec: Obj): void {
     types: scope.fields,
     values: new Map(
       [...scope.limits].flatMap(([name, limit]) =>
-        limit.value === undefined ? [] : [[name, limit.value] as const]),
+        limit.value === undefined ? [] : [[name, limit.value] as const],
+      ),
     ),
     ranges: rangeLimits(scope),
   }
@@ -934,7 +992,7 @@ function checkValues(scope: Scope, spec: Obj): void {
     const args = expanded(example.args) as Obj
     const argForms = call.args as Record<string, ValueForm & Obj>
     for (const key of Object.keys(args)) {
-      if (!has(argForms, key)) check.fail([...path, 'args', key], 'isn\'t an arg of the call')
+      if (!has(argForms, key)) check.fail([...path, 'args', key], "isn't an arg of the call")
     }
     for (const [arg, form] of Object.entries(argForms)) {
       if (has(args, arg)) {
@@ -958,7 +1016,8 @@ function expanded(value: unknown): unknown {
 function rangeLimits(scope: Scope): Map<string, [number, number]> {
   return new Map(
     [...scope.limits].flatMap(([name, limit]) =>
-      limit.range === undefined ? [] : [[name, limit.range] as const]),
+      limit.range === undefined ? [] : [[name, limit.range] as const],
+    ),
   )
 }
 
@@ -984,11 +1043,16 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
     const path = ['enums', enumName]
     define(check, 'form', 'enum', enumName, path)
     const list: unknown[] = Array.isArray(values) ? values : []
-    scope.enums.set(enumName, list.filter(value => typeof value === 'string'))
+    scope.enums.set(
+      enumName,
+      list.filter(value => typeof value === 'string'),
+    )
     const good = (value: unknown) => typeof value === 'string' && names.enumValue.test(value)
     if (list.length === 0 || !list.every(good) || new Set(list).size !== list.length) {
-      check.fail(path, 'needs to be a list of different values, each of letters, digits, ., _ ' +
-        'and -')
+      check.fail(
+        path,
+        'needs to be a list of different values, each of letters, digits, ., _ ' + 'and -',
+      )
     }
   }
 
@@ -1014,8 +1078,11 @@ function forms(scope: Scope, spec: Obj, define: Define): void {
     const fields = check.entries([...path, 'fields'], type.fields, 'field', names.lower)
     for (const [field, form] of fields) {
       if (fieldNamesTaken.includes(field)) {
-        check.fail([...path, 'fields', field], `a field can't be called "${field}", as the ` +
-          'code generated for its type uses that name itself')
+        check.fail(
+          [...path, 'fields', field],
+          `a field can't be called "${field}", as the ` +
+            'code generated for its type uses that name itself',
+        )
       }
       checkForm(scope, [...path, 'fields', field], form, 'field')
     }
@@ -1038,8 +1105,10 @@ function checkTarget(scope: Scope, path: Path, raw: unknown): void {
     check.fail([...path, 'format'], `${shown(target.format)} isn't a format of this spec`)
   }
   if (has(target, 'refusal') && !scope.refusals.has(target.refusal as string)) {
-    check.fail([...path, 'refusal'],
-      `${shown(target.refusal)} isn't a refusal of this spec or core.json`)
+    check.fail(
+      [...path, 'refusal'],
+      `${shown(target.refusal)} isn't a refusal of this spec or core.json`,
+    )
   }
 }
 
@@ -1055,11 +1124,17 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
   }
   for (const [arg, form] of check.entries([...path, 'args'], call.args, 'arg', names.lower)) {
     if (argNamesTaken.includes(arg)) {
-      check.fail([...path, 'args', arg], `an arg can't be called "${arg}", as the code ` +
-        'generated for the call uses that name itself')
+      check.fail(
+        [...path, 'args', arg],
+        `an arg can't be called "${arg}", as the code ` +
+          'generated for the call uses that name itself',
+      )
     } else if (objectNames.includes(arg)) {
-      check.fail([...path, 'args', arg], `an arg can't be called "${arg}", as every JavaScript ` +
-        'object has it, so the framework would take a call that leaves it out as sending it')
+      check.fail(
+        [...path, 'args', arg],
+        `an arg can't be called "${arg}", as every JavaScript ` +
+          'object has it, so the framework would take a call that leaves it out as sending it',
+      )
     }
     checkForm(scope, [...path, 'args', arg], form, 'arg')
   }
@@ -1070,8 +1145,13 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
   if (has(call, 'answer')) checkForm(scope, [...path, 'answer'], call.answer, 'answer')
   if (has(call, 'doc')) check.doc([...path, 'doc'], call.doc)
   if (has(call, 'table')) {
-    const table = check.object([...path, 'table'], call.table, 'a table', ['answer', 'args'],
-      ['answer'])
+    const table = check.object(
+      [...path, 'table'],
+      call.table,
+      'a table',
+      ['answer', 'args'],
+      ['answer'],
+    )
     if (table !== undefined && has(table, 'answer')) {
       cellText(check, [...path, 'table', 'answer'], table.answer)
     }
@@ -1089,8 +1169,10 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
   // mistake can't make its calls open. Only in a spec with one can a call leave it out to take it.
   if (has(call, 'permission')) {
     if (call.permission !== null && !scope.permissions.has(call.permission as string)) {
-      check.fail([...path, 'permission'],
-        `${shown(call.permission)} isn't a permission of this spec`)
+      check.fail(
+        [...path, 'permission'],
+        `${shown(call.permission)} isn't a permission of this spec`,
+      )
     }
   } else if (scope.permissions.size === 0) {
     check.fail(path, 'a call needs "permission": null in a spec with no permissions')
@@ -1112,11 +1194,13 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
   if (sample === undefined) return undefined
   check.boolean([...at, 'custom'], sample.custom)
   if (has(sample, 'shape')) checkForm(scope, [...at, 'shape'], sample.shape, 'inner')
-  else if (sample.custom !== true) check.fail(at, 'a sample needs a shape unless it\'s custom')
+  else if (sample.custom !== true) check.fail(at, "a sample needs a shape unless it's custom")
   if (!has(sample, 'at')) return name
   if (sample.at === 'storage') return sample.at
-  check.fail([...at, 'at'], 'can only be "storage", the one other place sample-data.json holds ' +
-    'a sample')
+  check.fail(
+    [...at, 'at'],
+    'can only be "storage", the one other place sample-data.json holds ' + 'a sample',
+  )
   return undefined
 }
 
@@ -1146,8 +1230,10 @@ function checkClient(check: FileCheck, path: Path, client: string, args: Obj): v
   let optional: string | undefined
   for (const name of signature.positional) {
     if (optional !== undefined && has(args, name) && !canBeLeftOut(name)) {
-      check.fail(path, `"${name}" is needed, so it can't come after "${optional}", which can be ` +
-        'left out')
+      check.fail(
+        path,
+        `"${name}" is needed, so it can't come after "${optional}", which can be ` + 'left out',
+      )
     }
     if (canBeLeftOut(name)) optional ??= name
   }
@@ -1164,14 +1250,17 @@ function checkForm(scope: Scope, path: Path, value: unknown, place: Place): Reso
   const present = formKeys.filter(key => has(value, key))
   if (present.length !== 1) {
     const listed = (present.length === 0 ? formKeys : present).map(key => `"${key}"`)
-    check.fail(path, present.length === 0
-      ? `a form needs one of ${listed.join(', ')}`
-      : `a form can't be ${listed.join(' and ')} at once`)
+    check.fail(
+      path,
+      present.length === 0
+        ? `a form needs one of ${listed.join(', ')}`
+        : `a form can't be ${listed.join(' and ')} at once`,
+    )
     return undefined
   }
   const form = present[0]
   if (form === 'oneOf' && place !== 'answer') {
-    check.fail(path, 'a oneOf can only be a call\'s whole answer')
+    check.fail(path, "a oneOf can only be a call's whole answer")
     return undefined
   }
   const keys = [form, ...formOptions[form], ...placeOptions[place]]
@@ -1222,8 +1311,10 @@ function formOf(scope: Scope, path: Path, form: FormKey, value: Obj): Resolved {
           ![...lines].every(char => char === '\n' || char === '\t') ||
           new Set(lines).size !== lines.length)
       ) {
-        check.fail([...path, 'lines'], 'needs to hold the hidden characters the text can have, ' +
-          'from "\\n" and "\\t"')
+        check.fail(
+          [...path, 'lines'],
+          'needs to hold the hidden characters the text can have, ' + 'from "\\n" and "\\t"',
+        )
       }
       return { kind: 'text' }
     }
@@ -1372,7 +1463,7 @@ function defaultProblem(scope: Scope, value: unknown, form: Resolved): string | 
     case 'nullable':
       return value === null ? undefined : defaultProblem(scope, value, form.inner)
     case 'null':
-      return 'can\'t be given'
+      return "can't be given"
     case 'int':
       return intDefaultProblem(scope, value, form.range)
   }
@@ -1434,15 +1525,18 @@ function checkExamples(
     }
     const call = example.call
     if (typeof call !== 'string') {
-      check.fail([...path, 'call'], 'needs to be a call\'s name')
+      check.fail([...path, 'call'], "needs to be a call's name")
     } else if (code === 'unknown-call') {
       // A look-alike name is the point of such an example, so it can name any call that no spec
       // defines.
       if (calls.has(call)) check.fail([...path, 'call'], `"${call}" is a call of this spec`)
       else unknownCalls.push({ check, path: [...path, 'call'], name: call })
     } else if (!calls.has(call)) {
-      check.fail([...path, 'call'], `${shown(call)} isn't a call of this spec, and only an ` +
-        'unknown-call example can name one')
+      check.fail(
+        [...path, 'call'],
+        `${shown(call)} isn't a call of this spec, and only an ` +
+          'unknown-call example can name one',
+      )
     } else if (answers) {
       answered.add(call)
     } else if (has(example, 'refused')) {
@@ -1459,7 +1553,7 @@ function checkExamples(
   }
   for (const call of calls) {
     if (!answered.has(call)) check.fail(['calls', call], 'a call needs an example that answers')
-    if (!refused.has(call)) check.fail(['calls', call], 'a call needs an example that\'s refused')
+    if (!refused.has(call)) check.fail(['calls', call], "a call needs an example that's refused")
   }
 }
 
@@ -1498,12 +1592,14 @@ function repeats(check: FileCheck, path: Path, value: unknown): void {
 // Reports each $repeat outside an example, and says whether there was one.
 function noRepeats(check: FileCheck, path: Path, value: unknown): boolean {
   if (isObject(value) && has(value, '$repeat')) {
-    check.fail(path, 'a $repeat can only go in an example\'s args or answer')
+    check.fail(path, "a $repeat can only go in an example's args or answer")
     return true
   }
   const items: [string | number, unknown][] = Array.isArray(value)
     ? [...value.entries()]
-    : isObject(value) ? Object.entries(value) : []
+    : isObject(value)
+      ? Object.entries(value)
+      : []
   return items.map(([key, item]) => noRepeats(check, [...path, key], item)).includes(true)
 }
 
@@ -1530,11 +1626,15 @@ function texts(check: FileCheck, value: unknown, path: Path, skip: (path: Path) 
 
 function textProblem(check: FileCheck, path: Path, text: string, lines: boolean, what: string) {
   if (text.includes(emDash)) check.fail(path, `${what}holds an em dash, which no text here uses`)
-  const hidden = [...text].find(char =>
-    isHidden(char.codePointAt(0) ?? 0) && !(lines && (char === '\n' || char === '\t')))
+  const hidden = [...text].find(
+    char => isHidden(char.codePointAt(0) ?? 0) && !(lines && (char === '\n' || char === '\t')),
+  )
   if (hidden !== undefined) {
-    check.fail(path, `${what}holds ${codePoint(hidden)}, a hidden or bidi character, which no ` +
-      'text here can hold')
+    check.fail(
+      path,
+      `${what}holds ${codePoint(hidden)}, a hidden or bidi character, which no ` +
+        'text here can hold',
+    )
   }
 }
 
@@ -1568,8 +1668,8 @@ function checkDefinitions(definitions: Definition[], problems: Problem[]): void 
       first.set(key, definition)
       continue
     }
-    const sameID = !isNamed(definition) && !isNamed(earlier) &&
-      definition.path.at(-1) === earlier.path.at(-1)
+    const sameID =
+      !isNamed(definition) && !isNamed(earlier) && definition.path.at(-1) === earlier.path.at(-1)
     if (isCase(definition) && sameID) continue
     const article = /^[aeiou]/i.test(earlier.what) ? 'an' : 'a'
     new FileCheck(definition.file, problems).fail(

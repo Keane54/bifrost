@@ -79,9 +79,11 @@ function oneWayToMatch(atoms: PatternAtom[], limits: RangeLimits): void {
     if (min === max) return
     for (let next = place + 1; next < atoms.length; next += 1) {
       if (overlaps(atom.ranges, atoms[next].ranges)) {
-        throw new PatternProblem(`atom ${place + 1} repeats a varying number of times and ` +
-          `atom ${next + 1} after it can take the same character, so a match could stop in ` +
-          'more than one place')
+        throw new PatternProblem(
+          `atom ${place + 1} repeats a varying number of times and ` +
+            `atom ${next + 1} after it can take the same character, so a match could stop in ` +
+            'more than one place',
+        )
       }
       if (ranges[next][0] > 0) break
     }
@@ -128,8 +130,9 @@ class PatternReader {
     const escaped = this.peek()
     if (escaped === undefined) throw new PatternProblem('the pattern ends in a backslash')
     if (!special.has(escaped) && !(inClass && escaped === '-')) {
-      const which = inClass ? 'a regex\'s special characters and "-"' : 'a regex\'s special ' +
-        'characters'
+      const which = inClass
+        ? 'a regex\'s special characters and "-"'
+        : "a regex's special " + 'characters'
       throw new PatternProblem(`"\\${escaped}" isn't taken, as only ${which} can be escaped`)
     }
     this.at += 1
@@ -163,14 +166,16 @@ class PatternReader {
         throw new PatternProblem(`a class can't hold "${char}${char}" without a backslash`)
       }
       if (char === '-' && !first && this.peek(1) !== ']') {
-        throw new PatternProblem('a dash inside a class needs a backslash unless it comes first, ' +
-          'comes last or makes a range')
+        throw new PatternProblem(
+          'a dash inside a class needs a backslash unless it comes first, ' +
+            'comes last or makes a range',
+        )
       }
       const low = this.character(true).charCodeAt(0)
       let high = low
       if (this.peek() === '-' && this.peek(1) !== undefined && this.peek(1) !== ']') {
         if (char === '-' || this.peek(1) === '-') {
-          throw new PatternProblem('a range can\'t start or end with a dash without a backslash')
+          throw new PatternProblem("a range can't start or end with a dash without a backslash")
         }
         this.at += 1
         high = this.character(true).charCodeAt(0)
@@ -206,8 +211,9 @@ class PatternReader {
     const min = Number(numbers[1])
     const max = Number(numbers[2] ?? numbers[1])
     if (max < 1 || min > max || max > countMost) {
-      throw new PatternProblem(`{${body}} isn't a count from a lowest to a highest of 1 to ` +
-        `${countMost}`)
+      throw new PatternProblem(
+        `{${body}} isn't a count from a lowest to a highest of 1 to ` + `${countMost}`,
+      )
     }
     return { min, max }
   }

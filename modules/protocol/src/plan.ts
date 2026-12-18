@@ -7,9 +7,27 @@
 // else it does, and then the plan's lock means nothing and nothing is written. A change to a
 // policy that was already there takes the next revision and is listed for a person to review.
 import {
-  capabilityItems, coreFingerprint, coreItems, coreNarrowing, coreSurface, emptyCoreIntroduced,
-  emptyIntroduced, fingerprint, generatedBy, historyOf, itemText, lockVersion, narrowing, policy,
-  changes, coreChanges, limitNarrowing, policyChanges, rateNarrowing, revisionOf, surface,
+  capabilityItems,
+  coreFingerprint,
+  coreItems,
+  coreNarrowing,
+  coreSurface,
+  emptyCoreIntroduced,
+  emptyIntroduced,
+  fingerprint,
+  generatedBy,
+  historyOf,
+  itemText,
+  lockVersion,
+  narrowing,
+  policy,
+  changes,
+  coreChanges,
+  limitNarrowing,
+  policyChanges,
+  rateNarrowing,
+  revisionOf,
+  surface,
   targetNarrowing,
 } from './lock.ts'
 import type { CoreIntroduced, Introduced, Item, Lock, LockEntry } from './lock.ts'
@@ -45,12 +63,15 @@ export interface Plan {
 }
 
 // The file that holds what an entry of the plan is made from: core.json, or a capability's spec.
-export const specFile = (name: string) => (name === 'core' ? 'core.json'
-  : `capabilities/${name}.json`)
+export const specFile = (name: string) =>
+  name === 'core' ? 'core.json' : `capabilities/${name}.json`
 
 // The items the base has no revision for, with the one they come in.
-function added(items: Item[], base: Introduced | CoreIntroduced | undefined,
-  revision: number): EntryPlan['added'] {
+function added(
+  items: Item[],
+  base: Introduced | CoreIntroduced | undefined,
+  revision: number,
+): EntryPlan['added'] {
   return items
     .filter(item => base === undefined || revisionOf(base, item) === undefined)
     .map(item => ({ item: itemText(item), revision }))
@@ -102,18 +123,22 @@ export function planLock(base: Lock, specs: Specs): Plan {
       to: revision,
       added: added(items, old?.introduced, revision),
       changes: old === undefined ? [] : changes(old.surface, old.policy, now, nowPolicy),
-      refused: old === undefined ? [] : [
-        ...narrowing(old.surface, now, model),
-        ...targetNarrowing(old.policy, nowPolicy),
-        ...rateNarrowing(old.policy, nowPolicy),
-        ...limitNarrowing(old.surface, old.policy, now, nowPolicy),
-      ],
+      refused:
+        old === undefined
+          ? []
+          : [
+              ...narrowing(old.surface, now, model),
+              ...targetNarrowing(old.policy, nowPolicy),
+              ...rateNarrowing(old.policy, nowPolicy),
+              ...limitNarrowing(old.surface, old.policy, now, nowPolicy),
+            ],
       review: old === undefined ? [] : policyChanges(old.surface, old.policy, now, nowPolicy),
     })
   }
 
   const breaches = entries.flatMap(entry =>
-    entry.refused.map(line => `${specFile(entry.name)}: ${line}`))
+    entry.refused.map(line => `${specFile(entry.name)}: ${line}`),
+  )
   const listed = new Set(specs.specs.map(spec => spec.capability))
   for (const name of Object.keys(base.capabilities).filter(each => !listed.has(each))) {
     breaches.push(`core.json: the capability ${name} is gone`)
@@ -127,8 +152,9 @@ export function planLock(base: Lock, specs: Specs): Plan {
 export function summaryLines(entries: EntryPlan[]): string[] {
   const lines: string[] = []
   const unchanged: string[] = []
-  const review = entries.flatMap(entry => (entry.refused.length > 0 ? [] : entry.review
-    .map(line => `  ${entry.name}: ${line}`)))
+  const review = entries.flatMap(entry =>
+    entry.refused.length > 0 ? [] : entry.review.map(line => `  ${entry.name}: ${line}`),
+  )
   for (const entry of entries) {
     const { name, from, to } = entry
     if (entry.refused.length > 0) continue
@@ -138,8 +164,9 @@ export function summaryLines(entries: EntryPlan[]): string[] {
     }
     lines.push(from === undefined ? `${name} is new, at ${to}` : `${name} ${from} -> ${to}`)
     lines.push(...entry.changes.map(line => `  ${line}`))
-    lines.push(...entry.added.map(({ item, revision }) =>
-      `  + ${item} (since ${name} ${revision})`))
+    lines.push(
+      ...entry.added.map(({ item, revision }) => `  + ${item} (since ${name} ${revision})`),
+    )
     if (entry.changes.length === 0 && entry.added.length === 0 && entry.review.length === 0) {
       lines.push('  Existing contract updated.')
     }
@@ -153,27 +180,51 @@ export function summaryLines(entries: EntryPlan[]): string[] {
 // for anything refused, the release table's refusals under one of their own, one for anything
 // that needs review and one when the base had no lock, which only the commit that brings the lock
 // in should see. A run with none of them shows nothing.
-export function stepSummary(entries: EntryPlan[], breaches: string[], bootstrap: boolean,
-  releaseRefusals: string[] = []): string {
+export function stepSummary(
+  entries: EntryPlan[],
+  breaches: string[],
+  bootstrap: boolean,
+  releaseRefusals: string[] = [],
+): string {
   const sections: string[] = []
   if (bootstrap) {
-    sections.push('## Wire lock: bootstrap\n\nThe base has no `modules/protocol/wire.lock.json`, ' +
-      'so this run used the reviewed seed as its base. Only the commit that adds the lock should ' +
-      'see this.')
+    sections.push(
+      '## Wire lock: bootstrap\n\nThe base has no `modules/protocol/wire.lock.json`, ' +
+        'so this run used the reviewed seed as its base. Only the commit that adds the lock should ' +
+        'see this.',
+    )
   }
   if (breaches.length > 0) {
-    sections.push(['## Wire lock: refused', '', 'Nothing was written.', '',
-      ...breaches.map(line => `- ${line}`)].join('\n'))
+    sections.push(
+      [
+        '## Wire lock: refused',
+        '',
+        'Nothing was written.',
+        '',
+        ...breaches.map(line => `- ${line}`),
+      ].join('\n'),
+    )
   }
   if (releaseRefusals.length > 0) {
-    sections.push(['## Release table: refused', '', 'Nothing was written.', '',
-      ...releaseRefusals.map(line => `- ${line}`)].join('\n'))
+    sections.push(
+      [
+        '## Release table: refused',
+        '',
+        'Nothing was written.',
+        '',
+        ...releaseRefusals.map(line => `- ${line}`),
+      ].join('\n'),
+    )
   }
-  const review = entries.flatMap(entry => (entry.refused.length > 0 ? []
-    : entry.review.map(line => `- ${entry.name}: ${line}`)))
+  const review = entries.flatMap(entry =>
+    entry.refused.length > 0 ? [] : entry.review.map(line => `- ${entry.name}: ${line}`),
+  )
   if (review.length > 0) {
-    sections.push(['## Wire lock: needs review', '', 'Check each before this merges.', '',
-      ...review].join('\n'))
+    sections.push(
+      ['## Wire lock: needs review', '', 'Check each before this merges.', '', ...review].join(
+        '\n',
+      ),
+    )
   }
   return sections.length === 0 ? '' : `${sections.join('\n\n')}\n`
 }

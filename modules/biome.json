@@ -51,13 +51,5 @@
       "trailingCommas": "all",
       "arrowParentheses": "asNeeded"
     }
-  },
-  "overrides": [
-    {
-      "includes": ["protocol/**"],
-      "formatter": {
-        "enabled": false
-      }
-    }
-  ]
+  }
 }

@@ -208,7 +208,8 @@ function surfaceLimit(limit: Limit): SurfaceLimit {
 export type PolicyLimit = SurfaceLimit & { reviewOnly?: true }
 
 function policyLimit(limit: Limit): PolicyLimit {
-  return limit.reviewOnly === true ? { ...surfaceLimit(limit), reviewOnly: true }
+  return limit.reviewOnly === true
+    ? { ...surfaceLimit(limit), reviewOnly: true }
     : surfaceLimit(limit)
 }
 
@@ -239,10 +240,12 @@ export function surface(spec: Spec, core: Core = emptyCore): Surface {
   }
   return {
     calls,
-    types: Object.fromEntries(model.types.map(type => [
-      type.name,
-      Object.fromEntries(type.fields.map(field => [field.name, formJson(field.form)])),
-    ])),
+    types: Object.fromEntries(
+      model.types.map(type => [
+        type.name,
+        Object.fromEntries(type.fields.map(field => [field.name, formJson(field.form)])),
+      ]),
+    ),
     enums: { ...spec.enums },
     formats: { ...spec.formats },
     refusals: model.refusals,
@@ -263,13 +266,20 @@ export interface Policy {
 
 export function policy(spec: Spec, core: Core = emptyCore): Policy {
   return {
-    permissions: entries(spec.permissions, permission =>
-      ({ tier: permission.tier, target: (permission.target ?? null) as unknown as Json })),
-    calls: Object.fromEntries(capabilityModel(spec, core).calls.map(call => [call.wire, {
-      bucket: call.bucket ?? null,
-      filterAnswer: call.filterAnswer,
-      fit: call.fit ?? null,
-    }])),
+    permissions: entries(spec.permissions, permission => ({
+      tier: permission.tier,
+      target: (permission.target ?? null) as unknown as Json,
+    })),
+    calls: Object.fromEntries(
+      capabilityModel(spec, core).calls.map(call => [
+        call.wire,
+        {
+          bucket: call.bucket ?? null,
+          filterAnswer: call.filterAnswer,
+          fit: call.fit ?? null,
+        },
+      ]),
+    ),
     limits: entries(spec.limits, policyLimit),
     buckets: entries(spec.buckets, bucket => ({ ...bucket }) as Record<string, string>),
   }
@@ -291,7 +301,9 @@ function canonical(value: Json): string {
 // something in another order that nothing reads (see unordered).
 export function fingerprint(spec: Spec, core: Core = emptyCore): string {
   const parts = { surface: unordered(surface(spec, core)), policy: policy(spec, core) }
-  return createHash('sha256').update(canonical(parts as unknown as Json)).digest('hex')
+  return createHash('sha256')
+    .update(canonical(parts as unknown as Json))
+    .digest('hex')
 }
 
 // The surface as its fingerprint takes it, with each list whose order nothing reads sorted: the
@@ -335,8 +347,11 @@ function unorderedForm(form: Json): Json {
 }
 
 const coreLimit = (limit: Limit): CoreLimit =>
-  'range' in limit ? { range: [...limit.range] } :
-    'value' in limit ? { value: limit.value } : { seconds: limit.seconds }
+  'range' in limit
+    ? { range: [...limit.range] }
+    : 'value' in limit
+      ? { value: limit.value }
+      : { seconds: limit.seconds }
 
 const entries = <T, U>(record: Record<string, T>, each: (item: T) => U): Record<string, U> =>
   Object.fromEntries(Object.entries(record).map(([name, item]) => [name, each(item)]))
@@ -356,9 +371,16 @@ export function coreSurface(core: Core): CoreSurface {
 // at a time, the caps rows, and each refusal's message, table text, day and Swift name stay out.
 export function coreFingerprint(core: Core): string {
   const surface = coreSurface(core)
-  const parts = { surface: { ...surface, refusals: [...surface.refusals].sort(),
-    hostRefusals: [...surface.hostRefusals].sort() } }
-  return createHash('sha256').update(canonical(parts as unknown as Json)).digest('hex')
+  const parts = {
+    surface: {
+      ...surface,
+      refusals: [...surface.refusals].sort(),
+      hostRefusals: [...surface.hostRefusals].sort(),
+    },
+  }
+  return createHash('sha256')
+    .update(canonical(parts as unknown as Json))
+    .digest('hex')
 }
 
 export function lockText(lock: Lock): string {
@@ -378,11 +400,22 @@ export interface Item {
 // enum and a field under its type.
 const ownedMembers = new Set(['args', 'enums', 'fields'])
 
-export const emptyIntroduced = (): Introduced =>
-  ({ calls: {}, args: {}, refusals: {}, enums: {}, fields: {}, limits: {}, permissions: {} })
+export const emptyIntroduced = (): Introduced => ({
+  calls: {},
+  args: {},
+  refusals: {},
+  enums: {},
+  fields: {},
+  limits: {},
+  permissions: {},
+})
 
-export const emptyCoreIntroduced = (): CoreIntroduced =>
-  ({ refusals: {}, hostRefusals: {}, limits: {}, buckets: {} })
+export const emptyCoreIntroduced = (): CoreIntroduced => ({
+  refusals: {},
+  hostRefusals: {},
+  limits: {},
+  buckets: {},
+})
 
 // Every item of a capability in the order its surface has them, with limits naming each of the
 // spec's own limits, as the surface only holds the ones an arg, an answer or a type names.
@@ -391,12 +424,15 @@ export function capabilityItems(surface: Surface, limits: string[]): Item[] {
   return [
     ...calls.map(([call]) => ({ member: 'calls', name: call })),
     ...calls.flatMap(([call, { args }]) =>
-      Object.keys(args).map(arg => ({ member: 'args', owner: call, name: arg }))),
+      Object.keys(args).map(arg => ({ member: 'args', owner: call, name: arg })),
+    ),
     ...surface.refusals.map(code => ({ member: 'refusals', name: code })),
     ...Object.entries(surface.enums).flatMap(([name, values]) =>
-      values.map(value => ({ member: 'enums', owner: name, name: value }))),
+      values.map(value => ({ member: 'enums', owner: name, name: value })),
+    ),
     ...Object.entries(surface.types).flatMap(([type, fields]) =>
-      Object.keys(fields).map(field => ({ member: 'fields', owner: type, name: field }))),
+      Object.keys(fields).map(field => ({ member: 'fields', owner: type, name: field })),
+    ),
     ...limits.map(limit => ({ member: 'limits', name: limit })),
     ...surface.permissions.map(id => ({ member: 'permissions', name: id })),
   ]
@@ -427,8 +463,12 @@ export function revisionOf(history: History, item: Item): number | undefined {
 // The history of the items, each with the revision base gives it, or revision when base has none,
 // which makes the item new at that revision. The members and owners come in the items' order, so
 // the same items always write the same text.
-export function historyOf<T extends History>(empty: T, items: Item[], base: T | undefined,
-  revision: number): T {
+export function historyOf<T extends History>(
+  empty: T,
+  items: Item[],
+  base: T | undefined,
+  revision: number,
+): T {
   const history = empty as unknown as HistoryJson
   for (const item of items) {
     const at = (base === undefined ? undefined : revisionOf(base, item)) ?? revision
@@ -474,20 +514,26 @@ const recordOf = (value: Json | undefined, each: (item: Json) => boolean): boole
 const isStrings = (value: Json | undefined): boolean =>
   Array.isArray(value) && value.every(item => typeof item === 'string')
 
-const isLimitValue = (value: Json): boolean => typeof value === 'number' ||
+const isLimitValue = (value: Json): boolean =>
+  typeof value === 'number' ||
   (Array.isArray(value) && value.length === 2 && value.every(end => typeof end === 'number'))
 
-const limitKinds = 'each {"value": n}, {"range": [a, b]} or {"seconds": n, "time": "allowed" ' +
+const limitKinds =
+  'each {"value": n}, {"range": [a, b]} or {"seconds": n, "time": "allowed" ' +
   'or "wait"}, with its unit'
 
 // A call's permission or null, its args, each with a form and whether it's needed, and its answer.
 function isCallSurface(value: Json): boolean {
   if (!isObjectJson(value)) return false
   const { permission, args } = value
-  return (permission === null || typeof permission === 'string') &&
+  return (
+    (permission === null || typeof permission === 'string') &&
     Object.hasOwn(value, 'answer') &&
-    recordOf(args, arg => isObjectJson(arg) && Object.hasOwn(arg, 'form') &&
-      typeof arg.required === 'boolean')
+    recordOf(
+      args,
+      arg => isObjectJson(arg) && Object.hasOwn(arg, 'form') && typeof arg.required === 'boolean',
+    )
+  )
 }
 
 // What each member of a lock entry's surface has to hold for the comparison to read it, so a
@@ -496,8 +542,10 @@ type Member = [(value: Json | undefined) => boolean, string]
 type Members<T> = Record<keyof T, Member>
 
 const surfaceMembers: Members<Surface> = {
-  calls: [value => recordOf(value, isCallSurface),
-    'an object of calls, each with its permission, args and answer'],
+  calls: [
+    value => recordOf(value, isCallSurface),
+    'an object of calls, each with its permission, args and answer',
+  ],
   types: [value => recordOf(value, isObjectJson), 'an object of types, each an object of fields'],
   enums: [value => recordOf(value, isStrings), 'an object of enums, each a list of strings'],
   formats: [value => recordOf(value, item => typeof item === 'string'), 'an object of patterns'],
@@ -510,26 +558,49 @@ const surfaceMembers: Members<Surface> = {
 const isCoreLimit = (value: Json): boolean => {
   if (!isObjectJson(value) || Object.keys(value).length !== 1) return false
   const [kind, number] = Object.entries(value)[0]
-  return kind === 'range' ? Array.isArray(number) && isLimitValue(number)
+  return kind === 'range'
+    ? Array.isArray(number) && isLimitValue(number)
     : (kind === 'value' || kind === 'seconds') && typeof number === 'number'
 }
 
 // A target as policy holds it, with at least its kind and how many it allows, or null.
-const isTarget = (value: Json): boolean => value === null ||
+const isTarget = (value: Json): boolean =>
+  value === null ||
   (isObjectJson(value) && typeof value.kind === 'string' && Number.isSafeInteger(value.most))
 
 const policyMembers: Members<Policy> = {
-  permissions: [value => recordOf(value, item => isObjectJson(item) &&
-    typeof item.tier === 'string' && Object.hasOwn(item, 'target') && isTarget(item.target)),
-  'an object of permissions, each with its tier and its target or null'],
-  calls: [value => recordOf(value, item => isObjectJson(item) &&
-    (item.bucket === null || typeof item.bucket === 'string') &&
-    typeof item.filterAnswer === 'boolean' && (item.fit === null || typeof item.fit === 'string')),
-  'an object of calls, each with its bucket, secret filter and fit'],
-  limits: [value => recordOf(value, isPolicyLimit),
-    `an object of limits, ${limitKinds} and reviewOnly`],
-  buckets: [value => recordOf(value, bucket => recordOf(bucket, item => typeof item === 'string')),
-    'an object of buckets, each naming the limits it takes from'],
+  permissions: [
+    value =>
+      recordOf(
+        value,
+        item =>
+          isObjectJson(item) &&
+          typeof item.tier === 'string' &&
+          Object.hasOwn(item, 'target') &&
+          isTarget(item.target),
+      ),
+    'an object of permissions, each with its tier and its target or null',
+  ],
+  calls: [
+    value =>
+      recordOf(
+        value,
+        item =>
+          isObjectJson(item) &&
+          (item.bucket === null || typeof item.bucket === 'string') &&
+          typeof item.filterAnswer === 'boolean' &&
+          (item.fit === null || typeof item.fit === 'string'),
+      ),
+    'an object of calls, each with its bucket, secret filter and fit',
+  ],
+  limits: [
+    value => recordOf(value, isPolicyLimit),
+    `an object of limits, ${limitKinds} and reviewOnly`,
+  ],
+  buckets: [
+    value => recordOf(value, bucket => recordOf(bucket, item => typeof item === 'string')),
+    'an object of buckets, each naming the limits it takes from',
+  ],
 }
 
 // A limit as surfaceLimit keeps it, or policyLimit when it can say reviewOnly, with nothing else
@@ -540,14 +611,21 @@ function isLimit(value: Json, canReview: boolean): boolean {
   if (reviewOnly !== undefined && reviewOnly !== true) return false
   const review = canReview ? ['reviewOnly'] : []
   if (Object.hasOwn(value, 'seconds')) {
-    return typeof value.seconds === 'number' && (time === 'allowed' || time === 'wait') &&
+    return (
+      typeof value.seconds === 'number' &&
+      (time === 'allowed' || time === 'wait') &&
       Object.keys(value).every(key => ['seconds', 'time', ...review].includes(key))
+    )
   }
   const kind = Object.hasOwn(value, 'range') ? 'range' : 'value'
   const number = value[kind]
-  return (kind === 'range' ? Array.isArray(number) && isLimitValue(number)
-    : typeof number === 'number') && (unit === undefined || unit === 'bytes') &&
+  return (
+    (kind === 'range'
+      ? Array.isArray(number) && isLimitValue(number)
+      : typeof number === 'number') &&
+    (unit === undefined || unit === 'bytes') &&
     Object.keys(value).every(key => [kind, 'unit', ...review].includes(key))
+  )
 }
 
 const isSurfaceLimit = (value: Json): boolean => isLimit(value, false)
@@ -556,10 +634,14 @@ const isPolicyLimit = (value: Json): boolean => isLimit(value, true)
 const coreMembers: Members<CoreSurface> = {
   refusals: [isStrings, 'a list of codes'],
   hostRefusals: [isStrings, 'a list of codes'],
-  limits: [value => recordOf(value, isCoreLimit),
-    'an object of limits, each {"value": n}, {"range": [a, b]} or {"seconds": n}'],
-  buckets: [value => recordOf(value, bucket => recordOf(bucket, item => typeof item === 'string')),
-    'an object of buckets, each naming the limits it takes from'],
+  limits: [
+    value => recordOf(value, isCoreLimit),
+    'an object of limits, each {"value": n}, {"range": [a, b]} or {"seconds": n}',
+  ],
+  buckets: [
+    value => recordOf(value, bucket => recordOf(bucket, item => typeof item === 'string')),
+    'an object of buckets, each naming the limits it takes from',
+  ],
 }
 
 // Reads a wire.lock.json, the checkout's or a base's as file names it, or throws a SpecError
@@ -581,15 +663,22 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
   }
   const lock = value as Lock
   if (lock.lockVersion !== lockVersion) {
-    fail(['lockVersion'], `needs to be ${lockVersion}, the only form of the lock this generator ` +
-      'reads')
+    fail(
+      ['lockVersion'],
+      `needs to be ${lockVersion}, the only form of the lock this generator ` + 'reads',
+    )
   }
   // An entry's revision and fingerprint, each of its parts with each member as the part's members
   // say, such as its surface, and the history of its items under the names in history, which has
   // to give each item the entry has a revision from 1 to the entry's, and nothing else. items
   // gives those items from the entry.
-  const entry = <T>(path: string[], raw: unknown, parts: [string, Record<string, Member>][],
-    history: string[], items: (entry: T) => Item[]) => {
+  const entry = <T>(
+    path: string[],
+    raw: unknown,
+    parts: [string, Record<string, Member>][],
+    history: string[],
+    items: (entry: T) => Item[],
+  ) => {
     const fields = raw as Partial<LockEntry>
     if (!isObjectJson(raw as Json)) fail(path, 'needs to be an object')
     if (!Number.isSafeInteger(fields.revision) || (fields.revision ?? 0) < 1) {
@@ -616,15 +705,19 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
       Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= revision
     for (const member of history) {
       const owned = ownedMembers.has(member)
-      const fits = owned ? recordOf(given[member], owner => recordOf(owner, isRevision))
+      const fits = owned
+        ? recordOf(given[member], owner => recordOf(owner, isRevision))
         : recordOf(given[member], isRevision)
       if (!fits) {
-        fail([...at, member], `needs to be an object of revisions from 1 to ${revision}` +
-          (owned ? ', under the name of each item\'s owner' : ''))
+        fail(
+          [...at, member],
+          `needs to be an object of revisions from 1 to ${revision}` +
+            (owned ? ", under the name of each item's owner" : ''),
+        )
       }
     }
     for (const extra of Object.keys(given).filter(key => !history.includes(key))) {
-      fail([...at, extra], 'isn\'t a member the history has')
+      fail([...at, extra], "isn't a member the history has")
     }
     const expected = items(raw as T)
     for (const item of expected) {
@@ -634,22 +727,37 @@ export function readLock(text: string, file = 'wire.lock.json'): Lock {
     }
     const keys = new Set(expected.map(itemKey))
     for (const member of history) {
-      const extra = itemsIn(member, given[member] as { [key: string]: Json })
-        .find(item => !keys.has(itemKey(item)))
+      const extra = itemsIn(member, given[member] as { [key: string]: Json }).find(
+        item => !keys.has(itemKey(item)),
+      )
       if (extra !== undefined) {
-        fail([...at, member], `has a revision for ${itemText(extra)}, which the entry doesn't ` +
-          'have')
+        fail(
+          [...at, member],
+          `has a revision for ${itemText(extra)}, which the entry doesn't ` + 'have',
+        )
       }
     }
     return undefined
   }
-  entry(['core'], lock.core, [['surface', coreMembers]], Object.keys(emptyCoreIntroduced()),
-    (core: CoreEntry) => coreItems(core.surface))
+  entry(
+    ['core'],
+    lock.core,
+    [['surface', coreMembers]],
+    Object.keys(emptyCoreIntroduced()),
+    (core: CoreEntry) => coreItems(core.surface),
+  )
   for (const [name, raw] of Object.entries(lock.capabilities)) {
-    entry(['capabilities', name], raw, [['surface', surfaceMembers], ['policy', policyMembers]],
+    entry(
+      ['capabilities', name],
+      raw,
+      [
+        ['surface', surfaceMembers],
+        ['policy', policyMembers],
+      ],
       Object.keys(emptyIntroduced()),
-      (capability: LockEntry) => capabilityItems(capability.surface,
-        Object.keys(capability.policy.limits)))
+      (capability: LockEntry) =>
+        capabilityItems(capability.surface, Object.keys(capability.policy.limits)),
+    )
   }
   return {
     generatedBy: lock.generatedBy,
@@ -665,7 +773,8 @@ const itemKey = (item: Item) => JSON.stringify([item.member, item.owner ?? null,
 function itemsIn(member: string, given: { [key: string]: Json }): Item[] {
   if (!ownedMembers.has(member)) return Object.keys(given).map(name => ({ member, name }))
   return Object.entries(given).flatMap(([owner, names]) =>
-    Object.keys(names as { [key: string]: Json }).map(name => ({ member, owner, name })))
+    Object.keys(names as { [key: string]: Json }).map(name => ({ member, owner, name })),
+  )
 }
 
 // What the core's surface now takes away from the old: a code of its own or the host's that
@@ -716,8 +825,9 @@ function allowsAsMuch(was: CoreLimit, is: CoreLimit): boolean {
 export function narrowing(old: Surface, now: Surface, model: CapabilityModel): string[] {
   const lines: string[] = []
   const gone = <T>(from: Record<string, T> | string[], to: Record<string, T> | string[]) =>
-    (Array.isArray(from) ? from : Object.keys(from)).filter(key =>
-      !(Array.isArray(to) ? to.includes(key) : Object.hasOwn(to, key)))
+    (Array.isArray(from) ? from : Object.keys(from)).filter(
+      key => !(Array.isArray(to) ? to.includes(key) : Object.hasOwn(to, key)),
+    )
 
   for (const call of gone(old.calls, now.calls)) lines.push(`the call ${call} is gone`)
   for (const type of gone(old.types, now.types)) lines.push(`the type ${type} is gone`)
@@ -729,9 +839,10 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
   for (const [name, values] of Object.entries(old.enums)) {
     const kept = now.enums[name]
     if (kept === undefined) lines.push(`the enum ${name} is gone`)
-    else for (const value of values.filter(each => !kept.includes(each))) {
-      lines.push(`the enum ${name} lost the value ${value}`)
-    }
+    else
+      for (const value of values.filter(each => !kept.includes(each))) {
+        lines.push(`the enum ${name} lost the value ${value}`)
+      }
   }
   for (const [format, pattern] of Object.entries(old.formats)) {
     const kept = now.formats[format]
@@ -745,8 +856,10 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
   for (const name of answerEnums(old)) {
     const known = old.enums[name] ?? []
     for (const value of (now.enums[name] ?? []).filter(each => !known.includes(each))) {
-      lines.push(`the enum ${name} gained the value ${value}, which an answer can give, so an ` +
-        'installed module could meet a value it doesn\'t know')
+      lines.push(
+        `the enum ${name} gained the value ${value}, which an answer can give, so an ` +
+          "installed module could meet a value it doesn't know",
+      )
     }
   }
 
@@ -754,10 +867,10 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
   // be refused. A type only args take can take more than it did in a field, but never less,
   // while any other type keeps each field's shape and the value of each limit it names, as a
   // module reads it.
-  const argTypes = new Set(model.calls.flatMap(call =>
-    call.args.flatMap(arg => reachable(typesIn(arg.form), model))))
-  const answerTypes = new Set(model.calls.flatMap(call =>
-    reachable(typesIn(call.answer), model)))
+  const argTypes = new Set(
+    model.calls.flatMap(call => call.args.flatMap(arg => reachable(typesIn(arg.form), model))),
+  )
+  const answerTypes = new Set(model.calls.flatMap(call => reachable(typesIn(call.answer), model)))
   for (const [type, fields] of Object.entries(old.types)) {
     const kept = now.types[type]
     if (kept === undefined) continue
@@ -782,8 +895,10 @@ export function narrowing(old: Surface, now: Surface, model: CapabilityModel): s
     const after = now.calls[call]
     if (after === undefined) continue
     if (before.permission !== after.permission) {
-      lines.push(`${call} needs ${after.permission ?? 'no permission'} now, not ` +
-        `${before.permission ?? 'none'}`)
+      lines.push(
+        `${call} needs ${after.permission ?? 'no permission'} now, not ` +
+          `${before.permission ?? 'none'}`,
+      )
     }
     if (!sameShape(before.answer, old, after.answer, now)) {
       lines.push(`${call}'s answer has another shape now`)
@@ -821,23 +936,26 @@ export function targetNarrowing(old: Policy, now: Policy): string[] {
     }
     const before = was.target as { [key: string]: Json }
     const after = is.target as { [key: string]: Json }
-    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key =>
-      key !== 'most' && canonical(before[key] ?? null) !== canonical(after[key] ?? null))
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+      key => key !== 'most' && canonical(before[key] ?? null) !== canonical(after[key] ?? null),
+    )
     if (keys.length > 0) {
       lines.push(`the permission ${id}'s target changed its ${keys.join(' and ')}; ${migration}`)
     }
     const least = targetOf(was.target)
     const most = targetOf(is.target)
     if (least !== undefined && most !== undefined && most.most < least.most) {
-      lines.push(`the permission ${id}'s target went down from ${least.most} to ${most.most} ` +
-        `${most.kind}; ${migration}`)
+      lines.push(
+        `the permission ${id}'s target went down from ${least.most} to ${most.most} ` +
+          `${most.kind}; ${migration}`,
+      )
     }
   }
   return lines
 }
 
 const targetOf = (target: Json): { kind: string; most: number } | undefined =>
-  (isObjectJson(target) ? { kind: String(target.kind), most: Number(target.most) } : undefined)
+  isObjectJson(target) ? { kind: String(target.kind), most: Number(target.most) } : undefined
 
 // What the new policy takes away from how often a call can be made: a bucket that allows fewer
 // calls than it did, by a smaller burst or a slower refill, a call that takes from a bucket
@@ -865,8 +983,9 @@ export function rateNarrowing(old: Policy, now: Policy): string[] {
     }
     const cuts = fewerCalls(before, after).map(cut => cutText('', cut))
     if (cuts.length > 0) {
-      lines.push(`${call}.bucket changed from ${was.bucket} to ${is.bucket}, where ` +
-        cuts.join(' and '))
+      lines.push(
+        `${call}.bucket changed from ${was.bucket} to ${is.bucket}, where ` + cuts.join(' and '),
+      )
     }
   }
   for (const name of Object.keys(now.buckets)) {
@@ -896,8 +1015,13 @@ function rateOf(policy: Policy, name: string | null): Rate | undefined {
   if (bucket === undefined) return undefined
   const value = (limit: string | undefined) => {
     const found = limit === undefined ? undefined : policy.limits[limit]
-    return found === undefined ? undefined
-      : 'value' in found ? found.value : 'seconds' in found ? found.seconds : undefined
+    return found === undefined
+      ? undefined
+      : 'value' in found
+        ? found.value
+        : 'seconds' in found
+          ? found.seconds
+          : undefined
   }
   return {
     burst: value(bucket.burst) ?? 0,
@@ -924,13 +1048,21 @@ function fewerCalls(was: Rate, is: Rate): Cut[] {
   }
   if (was.perSecond !== undefined && is.perSecond !== undefined) {
     if (is.perSecond < was.perSecond) {
-      cuts.push({ part: 'perSecond', way: 'decreased', was: `${was.perSecond}`,
-        is: `${is.perSecond}` })
+      cuts.push({
+        part: 'perSecond',
+        way: 'decreased',
+        was: `${was.perSecond}`,
+        is: `${is.perSecond}`,
+      })
     }
   } else if (was.refillEvery !== undefined && is.refillEvery !== undefined) {
     if (is.refillEvery > was.refillEvery) {
-      cuts.push({ part: 'refillEvery', way: 'increased', was: secondsText(was.refillEvery),
-        is: secondsText(is.refillEvery) })
+      cuts.push({
+        part: 'refillEvery',
+        way: 'increased',
+        was: secondsText(was.refillEvery),
+        is: secondsText(is.refillEvery),
+      })
     }
   } else {
     const kind = (rate: Rate) => (rate.perSecond === undefined ? 'refillEvery' : 'perSecond')
@@ -956,8 +1088,12 @@ function policyOnlyLimits(oldSurface: Surface, old: Policy): string[] {
 // only for review now, as installed modules can't count on it the same way. A narrower range also
 // refuses a saved manifest or setting with a value outside it. One that allows more takes the
 // next revision and needs nothing else.
-export function limitNarrowing(oldSurface: Surface, old: Policy, nowSurface: Surface,
-  now: Policy): string[] {
+export function limitNarrowing(
+  oldSurface: Surface,
+  old: Policy,
+  nowSurface: Surface,
+  now: Policy,
+): string[] {
   const lines: string[] = []
   for (const name of policyOnlyLimits(oldSurface, old)) {
     const was = old.limits[name]
@@ -972,12 +1108,20 @@ export function limitNarrowing(oldSurface: Surface, old: Policy, nowSurface: Sur
       lines.push(`${limit} changed from ${kindText(was)} to ${kindText(is)}`)
     } else if ('value' in was && 'value' in is && is.value < was.value) {
       lines.push(`${limit} went down from ${limitText(was)} to ${limitText(is)}`)
-    } else if ('range' in was && 'range' in is &&
-      (is.range[0] > was.range[0] || is.range[1] < was.range[1])) {
-      lines.push(`${limit} narrowed from ${limitText(was)} to ${limitText(is)}; saved values ` +
-        'outside it stop loading')
-    } else if ('seconds' in was && 'seconds' in is &&
-      (was.time === 'allowed' ? is.seconds < was.seconds : is.seconds > was.seconds)) {
+    } else if (
+      'range' in was &&
+      'range' in is &&
+      (is.range[0] > was.range[0] || is.range[1] < was.range[1])
+    ) {
+      lines.push(
+        `${limit} narrowed from ${limitText(was)} to ${limitText(is)}; saved values ` +
+          'outside it stop loading',
+      )
+    } else if (
+      'seconds' in was &&
+      'seconds' in is &&
+      (was.time === 'allowed' ? is.seconds < was.seconds : is.seconds > was.seconds)
+    ) {
       const way = was.time === 'allowed' ? 'down' : 'up'
       lines.push(`${limit} went ${way} from ${limitText(was)} to ${limitText(is)}`)
     }
@@ -997,9 +1141,10 @@ const kindText = (limit: PolicyLimit): string => {
 // limit has one.
 export function limitText(limit: SurfaceLimit | CoreLimit): string {
   if ('seconds' in limit) return secondsText(limit.seconds)
-  const each = (number: number) => ('unit' in limit && limit.unit === 'bytes' ? size(number)
-    : String(number))
-  return 'range' in limit ? `${each(limit.range[0])}\u2013${each(limit.range[1])}`
+  const each = (number: number) =>
+    'unit' in limit && limit.unit === 'bytes' ? size(number) : String(number)
+  return 'range' in limit
+    ? `${each(limit.range[0])}\u2013${each(limit.range[1])}`
     : each(limit.value)
 }
 
@@ -1018,8 +1163,12 @@ const cutText = (owner: string, cut: Cut): string =>
 // something away, and rates and buckets are rateNarrowing's, so one that only allows more needs
 // no review. A new unit on a limit the surface names is reviewed too, as only the docs read it but
 // it says what the limit counts.
-export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surface,
-  now: Policy): string[] {
+export function policyChanges(
+  oldSurface: Surface,
+  old: Policy,
+  nowSurface: Surface,
+  now: Policy,
+): string[] {
   const lines: string[] = []
   const unitOf = (limit: SurfaceLimit) => ('seconds' in limit ? undefined : limit.unit) ?? 'none'
   for (const [id, was] of Object.entries(old.permissions)) {
@@ -1032,12 +1181,15 @@ export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surf
     const is = now.calls[call]
     if (is === undefined) continue
     if (is.filterAnswer !== was.filterAnswer) {
-      lines.push(`${call}'s answer ${is.filterAnswer ? 'goes through' : 'skips'} the secret ` +
-        'filter now')
+      lines.push(
+        `${call}'s answer ${is.filterAnswer ? 'goes through' : 'skips'} the secret ` + 'filter now',
+      )
     }
     if (is.fit !== was.fit) {
-      lines.push(`${call}'s answer is cut to fit by ${is.fit ?? 'nothing'} now, not ` +
-        `${was.fit ?? 'nothing'}`)
+      lines.push(
+        `${call}'s answer is cut to fit by ${is.fit ?? 'nothing'} now, not ` +
+          `${was.fit ?? 'nothing'}`,
+      )
     }
   }
   for (const [name, was] of Object.entries(oldSurface.limits)) {
@@ -1053,7 +1205,8 @@ export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surf
     if (is === undefined) lines.push(`the limit ${name} is gone`)
     else if (canonical(is) !== canonical(was)) {
       const parts = [
-        ...(limitText(is) === limitText(was) ? []
+        ...(limitText(is) === limitText(was)
+          ? []
           : [`went from ${limitText(was)} to ${limitText(is)}`]),
         ...(kindText(is) === kindText(was) ? [] : [`is ${kindText(is)} now`]),
         ...(is.reviewOnly === true ? [] : ['is something installed modules count on now']),
@@ -1067,8 +1220,11 @@ export function policyChanges(oldSurface: Surface, old: Policy, nowSurface: Surf
 // One limit that's there before and after, as the revision summary says what became of it: a
 // value or a time that's higher or lower, or a range that's wider or narrower. A limit whose kind
 // changed, or whose unit alone did, has a line of its own elsewhere, so it has none here.
-function limitChange(label: string, was: SurfaceLimit | CoreLimit, is: SurfaceLimit | CoreLimit):
-  string | undefined {
+function limitChange(
+  label: string,
+  was: SurfaceLimit | CoreLimit,
+  is: SurfaceLimit | CoreLimit,
+): string | undefined {
   let way: string | undefined
   if ('value' in was && 'value' in is && was.value !== is.value) {
     way = is.value > was.value ? 'increased' : 'decreased'
@@ -1077,7 +1233,8 @@ function limitChange(label: string, was: SurfaceLimit | CoreLimit, is: SurfaceLi
   } else if ('range' in was && 'range' in is && canonical(was.range) !== canonical(is.range)) {
     way = is.range[0] <= was.range[0] && is.range[1] >= was.range[1] ? 'expanded' : 'narrowed'
   }
-  return way === undefined ? undefined
+  return way === undefined
+    ? undefined
     : `${label} ${way} from ${limitText(was)} to ${limitText(is)}`
 }
 
@@ -1094,18 +1251,31 @@ export function coreChanges(old: CoreSurface, now: CoreSurface): string[] {
 // moved a part, a target that allows more, or an arg or a field that takes more. Limits that
 // only a bucket takes from are the rate's, and ones only for review are listed under review.
 // Anything else has no line, so the summary falls back to a general one.
-export function changes(oldSurface: Surface, old: Policy, nowSurface: Surface,
-  now: Policy): string[] {
+export function changes(
+  oldSurface: Surface,
+  old: Policy,
+  nowSurface: Surface,
+  now: Policy,
+): string[] {
   const lines: string[] = []
-  const rated = new Set([old, now].flatMap(each =>
-    Object.values(each.buckets).flatMap(bucket => Object.values(bucket))))
+  const rated = new Set(
+    [old, now].flatMap(each =>
+      Object.values(each.buckets).flatMap(bucket => Object.values(bucket)),
+    ),
+  )
   const limitOf = (surface: Surface, policy: Policy, name: string): PolicyLimit | undefined =>
     policy.limits[name] ?? surface.limits[name]
   for (const name of new Set([...Object.keys(oldSurface.limits), ...Object.keys(old.limits)])) {
     const was = limitOf(oldSurface, old, name)
     const is = limitOf(nowSurface, now, name)
-    if (was === undefined || is === undefined || rated.has(name) ||
-      was.reviewOnly === true || is.reviewOnly === true) continue
+    if (
+      was === undefined ||
+      is === undefined ||
+      rated.has(name) ||
+      was.reviewOnly === true ||
+      is.reviewOnly === true
+    )
+      continue
     const line = limitChange(name, was, is)
     if (line !== undefined) lines.push(line)
   }
@@ -1119,8 +1289,10 @@ export function changes(oldSurface: Surface, old: Policy, nowSurface: Surface,
       const after = is[part]
       if (before === undefined || after === undefined || before === after) continue
       const text = (number: number) => (part === 'refillEvery' ? secondsText(number) : `${number}`)
-      lines.push(`${name}.${part} ${after > before ? 'increased' : 'decreased'} from ` +
-        `${text(before)} to ${text(after)}`)
+      lines.push(
+        `${name}.${part} ${after > before ? 'increased' : 'decreased'} from ` +
+          `${text(before)} to ${text(after)}`,
+      )
     }
   }
 
@@ -1128,8 +1300,10 @@ export function changes(oldSurface: Surface, old: Policy, nowSurface: Surface,
     const least = targetOf(was.target)
     const most = targetOf(now.permissions[id]?.target ?? null)
     if (least !== undefined && most !== undefined && most.most !== least.most) {
-      lines.push(`${id}.target.most ${most.most > least.most ? 'increased' : 'decreased'} from ` +
-        `${least.most} to ${most.most}`)
+      lines.push(
+        `${id}.target.most ${most.most > least.most ? 'increased' : 'decreased'} from ` +
+          `${least.most} to ${most.most}`,
+      )
     }
   }
 
@@ -1192,8 +1366,11 @@ function argNarrowing(
     lines.push(`${what} is needed now, where it could be left out`)
   }
   // An arg that's needed now has lost its default too, which the line above already says.
-  if (Object.hasOwn(before, 'default') && !after.required &&
-    canonical(resolveDefault(before, old)) !== canonical(resolveDefault(after, now))) {
+  if (
+    Object.hasOwn(before, 'default') &&
+    !after.required &&
+    canonical(resolveDefault(before, old)) !== canonical(resolveDefault(after, now))
+  ) {
     lines.push(`${what} has another default`)
   }
   if (after.target !== undefined && after.target !== before.target) {
@@ -1225,7 +1402,7 @@ function valueIn(value: Json, surface: Surface): number | undefined {
 // A literal range, or the ends of the range limit it names in surface, or undefined when it names
 // a limit of another kind.
 function rangeIn(value: Json, surface: Surface): [number, number] | undefined {
-  if (Array.isArray(value)) return isLimitValue(value) ? value as [number, number] : undefined
+  if (Array.isArray(value)) return isLimitValue(value) ? (value as [number, number]) : undefined
   const limit = typeof value === 'string' ? surface.limits[value] : undefined
   return limit !== undefined && 'range' in limit ? limit.range : undefined
 }
@@ -1243,8 +1420,10 @@ function resolvePattern(pattern: string, surface: Surface): string {
 function sameShape(before: Json, old: Surface, after: Json, now: Surface): boolean {
   const was = unorderedForm(before)
   const is = unorderedForm(after)
-  return canonical(was) === canonical(is) &&
+  return (
+    canonical(was) === canonical(is) &&
     canonical(limitValues(was, old)) === canonical(limitValues(is, now))
+  )
 }
 
 // True when the new form takes everything the old one did, reading limits from each surface.
@@ -1253,8 +1432,11 @@ function widens(before: Json, old: Surface, after: Json, now: Surface): boolean 
   // Any JSON takes everything, and any string takes every string a narrower form did.
   if (after === 'json') return true
   const textual = ['format', 'enum', 'text', 'clean', 'kept']
-  if (after === 'string' && (before === 'string' ||
-    (isObjectJson(before) && textual.some(key => Object.hasOwn(before, key))))) {
+  if (
+    after === 'string' &&
+    (before === 'string' ||
+      (isObjectJson(before) && textual.some(key => Object.hasOwn(before, key))))
+  ) {
     return true
   }
   if (!isObjectJson(before) || !isObjectJson(after)) return false
@@ -1273,15 +1455,24 @@ function widens(before: Json, old: Surface, after: Json, now: Surface): boolean 
     const was = valueIn(before.text, old)
     const is = valueIn(after.text, now)
     const lines = String(before.lines)
-    return was !== undefined && is !== undefined && is >= was &&
+    return (
+      was !== undefined &&
+      is !== undefined &&
+      is >= was &&
       (after.min as number) <= (before.min as number) &&
       [...lines].every(char => String(after.lines).includes(char))
+    )
   }
   if (Object.hasOwn(before, 'clean') && Object.hasOwn(after, 'clean')) {
     const was = valueIn(before.clean, old)
     const is = valueIn(after.clean, now)
-    return was !== undefined && is !== undefined && is >= was &&
-      before.lines === after.lines && (before.notBlank === true || after.notBlank !== true)
+    return (
+      was !== undefined &&
+      is !== undefined &&
+      is >= was &&
+      before.lines === after.lines &&
+      (before.notBlank === true || after.notBlank !== true)
+    )
   }
   if (Object.hasOwn(before, 'list') && Object.hasOwn(after, 'list')) {
     const was = before.most === null ? null : valueIn(before.most, old)
@@ -1305,8 +1496,9 @@ function limitValues(form: Json, surface: Surface): Json {
   }
   if (Array.isArray(form)) return form.map(item => limitValues(item, surface))
   if (isObjectJson(form)) {
-    return Object.fromEntries(Object.entries(form).map(([key, item]) =>
-      [key, limitValues(item, surface)]))
+    return Object.fromEntries(
+      Object.entries(form).map(([key, item]) => [key, limitValues(item, surface)]),
+    )
   }
   return null
 }

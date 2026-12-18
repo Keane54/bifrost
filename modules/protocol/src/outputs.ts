@@ -48,8 +48,13 @@ export class OutputError extends Error {}
 // and a repo without the file, such as a test's own, gets no docs. baseline is the framework
 // baseline the client is made against: the release table's frozen one, or the lock's own
 // revisions while the table has none.
-export function outputs(specs: Specs, lock: Lock, releases: Releases, docs?: string,
-  baseline: Baseline = releases.baselines[framework] ?? lockBaseline(lock)): Map<string, string> {
+export function outputs(
+  specs: Specs,
+  lock: Lock,
+  releases: Releases,
+  docs?: string,
+  baseline: Baseline = releases.baselines[framework] ?? lockBaseline(lock),
+): Map<string, string> {
   const files = new Map<string, string>()
   if (specs.specs.length === 0) return files
   const [model, tests, client, testing] = generatedFolders.map(each => each.folder)
@@ -61,11 +66,14 @@ export function outputs(specs: Specs, lock: Lock, releases: Releases, docs?: str
     // withOptions only names and gates a call's { } group, so a later arg by position would be
     // typed as if every host took it.
     for (const call of capability.calls) {
-      const loose = (later.get(call.wire) ?? [])
-        .find(arg => !(call.client.options ?? []).includes(arg.name))
+      const loose = (later.get(call.wire) ?? []).find(
+        arg => !(call.client.options ?? []).includes(arg.name),
+      )
       if (loose === undefined) continue
-      throw new OutputError(`capabilities/${name}.json: ${call.wire}\nMove "${loose.name}" into ` +
-        'the options object. Later arguments must support withOptions().')
+      throw new OutputError(
+        `capabilities/${name}.json: ${call.wire}\nMove "${loose.name}" into ` +
+          'the options object. Later arguments must support withOptions().',
+      )
     }
     files.set(`${client}/${name}.ts`, tsClient(capability, above, later))
     files.set(`${testing}/${name}.ts`, tsTesting(capability))
@@ -93,13 +101,17 @@ export function outputs(specs: Specs, lock: Lock, releases: Releases, docs?: str
 export function checkOutput(path: string, text: string): void {
   text.split('\n').forEach((line, place) => {
     if (line.length > lineMost) {
-      throw new OutputError(`${path}:${place + 1}: the line is ${line.length} columns, over ` +
-        `the ${lineMost} a line can have`)
+      throw new OutputError(
+        `${path}:${place + 1}: the line is ${line.length} columns, over ` +
+          `the ${lineMost} a line can have`,
+      )
     }
     const outside = /[\x80-\uffff]/.exec(line)
     if (outside !== null) {
-      throw new OutputError(`${path}:${place + 1}: the line holds a character outside ASCII, ` +
-        'which needs to be an escape')
+      throw new OutputError(
+        `${path}:${place + 1}: the line holds a character outside ASCII, ` +
+          'which needs to be an escape',
+      )
     }
   })
 }

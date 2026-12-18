@@ -6,9 +6,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
-} from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -64,7 +62,9 @@ const readCheckoutLock = (protocol: string): Lock =>
   readLock(readFileSync(lockPath(protocol), 'utf8'))
 // The SHA-256 of the checkout's lock, the seed a test's own first lock stands for.
 const seedOf = (protocol: string): string =>
-  createHash('sha256').update(readFileSync(lockPath(protocol), 'utf8')).digest('hex')
+  createHash('sha256')
+    .update(readFileSync(lockPath(protocol), 'utf8'))
+    .digest('hex')
 
 // Rewrites the checkout's lock so the specs pass against it as they are, as a hand edit could:
 // the capability's entry goes, so the specs make it again as if it were new.
@@ -87,8 +87,13 @@ function edit(protocol: string, name: string, change: (spec: Spec) => void) {
   const path = join(protocol, 'capabilities', `${name}.json`)
   const spec = JSON.parse(readFileSync(path, 'utf8'))
   change(spec)
-  writeFileSync(path, JSON.stringify(spec, null, 2).replace(/[\x80-\uffff]/g, char =>
-    `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`))
+  writeFileSync(
+    path,
+    JSON.stringify(spec, null, 2).replace(
+      /[\x80-\uffff]/g,
+      char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    ),
+  )
 }
 
 // Drops slack.user with its sample and examples, which takes a call away from installed modules.
@@ -170,8 +175,15 @@ test('manyEditsOnOneBranchTakeOneRevision', () => {
   }
   const notes = notesOf(protocol)
   assert.equal(notes.revision, 3)
-  assert.deepEqual(notes.introduced.args['notes.write'],
-    { title: 1, body: 1, cards: 1, parent: 1, topic: 1, pinned: 3, colour: 3 })
+  assert.deepEqual(notes.introduced.args['notes.write'], {
+    title: 1,
+    body: 1,
+    cards: 1,
+    parent: 1,
+    topic: 1,
+    pinned: 3,
+    colour: 3,
+  })
   assert.equal(notes.introduced.calls['notes.list'], 2)
   assert.deepEqual(run(protocol, root, true, withBase(base)).stale, [])
 })
@@ -210,8 +222,9 @@ test('twoBranchesLandingInTurnGetTheirOwnRevisions', () => {
   git(root, 'checkout', '-q', '-b', 'second-updated', 'main')
   edit(protocol, 'notes', addArg('colour'))
   writeFileSync(lockPath(protocol), secondLock)
-  assert.ok(run(protocol, root, true, withBase('main')).stale
-    .includes('modules/protocol/wire.lock.json'))
+  assert.ok(
+    run(protocol, root, true, withBase('main')).stale.includes('modules/protocol/wire.lock.json'),
+  )
   assert.deepEqual(run(protocol, root, false, withBase('main')).breaches, [])
   const notes = notesOf(protocol)
   assert.equal(notes.revision, 4)
@@ -227,8 +240,9 @@ test('aMarkerTakenOutOfTheCheckoutsLockIsPutBack', () => {
   const lock = JSON.parse(readFileSync(lockPath(protocol), 'utf8'))
   delete lock.capabilities.notes.introduced.refusals['note-locked']
   writeFileSync(lockPath(protocol), `${JSON.stringify(lock, null, 2)}\n`)
-  assert.deepEqual(run(protocol, root, true, withBase(base)).stale,
-    ['modules/protocol/wire.lock.json'])
+  assert.deepEqual(run(protocol, root, true, withBase(base)).stale, [
+    'modules/protocol/wire.lock.json',
+  ])
   run(protocol, root, false, withBase(base))
   assert.equal(notesOf(protocol).introduced.refusals['note-locked'], 2)
 })
@@ -248,14 +262,20 @@ test('aBaseWithNoLockFallsBackToTheCheckoutsLock', () => {
 })
 
 const notSeed = (lockFile: string, base: string) => (error: unknown) =>
-  error instanceof BaseError && error.message === `--base: ${base.slice(0, 12)} has no ` +
-    `wire.lock.json and ${lockFile} isn't the reviewed seed (seedSha256).`
+  error instanceof BaseError &&
+  error.message ===
+    `--base: ${base.slice(0, 12)} has no ` +
+      `wire.lock.json and ${lockFile} isn't the reviewed seed (seedSha256).`
 const hasLock = (path: string, base: string) => (error: unknown) =>
-  error instanceof BaseError && error.message === `--base: ${base.slice(0, 12)} has ${path}. ` +
-    `If the protocol folder moved, pass --base-lock ${path}.`
+  error instanceof BaseError &&
+  error.message ===
+    `--base: ${base.slice(0, 12)} has ${path}. ` +
+      `If the protocol folder moved, pass --base-lock ${path}.`
 const hasSpecs = (path: string, base: string) => (error: unknown) =>
-  error instanceof BaseError && error.message === `--base: ${base.slice(0, 12)} has ${path} but ` +
-    'no wire.lock.json, so it isn\'t a base from before the lock. Use a base that has the lock.'
+  error instanceof BaseError &&
+  error.message ===
+    `--base: ${base.slice(0, 12)} has ${path} but ` +
+      "no wire.lock.json, so it isn't a base from before the lock. Use a base that has the lock."
 
 // A lock rewritten to match a narrowing can't pass as the first one, or the bootstrap would let
 // anything through, and nor can the fixture's own lock when the seed is the real one.
@@ -265,12 +285,16 @@ test('theFirstLockHasToBeTheReviewedSeed', () => {
   const base = commit(root, 'before the lock')
   const { protocol } = addProtocol(root)
   const seed = seedOf(protocol)
-  assert.throws(() => run(protocol, root, true, withBase(base)),
-    notSeed('modules/protocol/wire.lock.json', base))
+  assert.throws(
+    () => run(protocol, root, true, withBase(base)),
+    notSeed('modules/protocol/wire.lock.json', base),
+  )
   edit(protocol, 'slack', dropSlackUser)
   rewriteLockToMatch(protocol, 'slack')
-  assert.throws(() => run(protocol, root, true, { ...withBase(base), seed }),
-    notSeed('modules/protocol/wire.lock.json', base))
+  assert.throws(
+    () => run(protocol, root, true, { ...withBase(base), seed }),
+    notSeed('modules/protocol/wire.lock.json', base),
+  )
 })
 
 // Moves the protocol folder to tools/protocol, as a change could, and gives its new path.
@@ -290,23 +314,35 @@ test('aMovedProtocolFolderIsCheckedAgainstTheLockWhereTheBaseHadIt', () => {
   const moved = moveProtocol(root)
   const from = { ...withBase(base), baseLock: 'modules/protocol/wire.lock.json' }
   const result = run(moved, root, true, from)
-  assert.deepEqual(result.base,
-    { ref: base, commit: base, hadLock: true, movedFrom: 'modules/protocol/wire.lock.json' })
+  assert.deepEqual(result.base, {
+    ref: base,
+    commit: base,
+    hadLock: true,
+    movedFrom: 'modules/protocol/wire.lock.json',
+  })
   assert.deepEqual([result.breaches, result.stale], [[], []])
-  assert.throws(() => run(moved, root, true, { ...withBase(base), seed }),
-    hasLock('modules/protocol/wire.lock.json', base))
+  assert.throws(
+    () => run(moved, root, true, { ...withBase(base), seed }),
+    hasLock('modules/protocol/wire.lock.json', base),
+  )
   // The same move with a narrowing and a lock rewritten to match it is refused against the base's
   // lock, and without --base-lock it can't fall back to the checkout's.
   edit(moved, 'slack', dropSlackUser)
   rewriteLockToMatch(moved, 'slack')
-  assert.deepEqual(run(moved, root, true, from).breaches,
-    ['capabilities/slack.json: the call slack.user is gone'])
-  assert.throws(() => run(moved, root, true, withBase(base)),
-    hasLock('modules/protocol/wire.lock.json', base))
+  assert.deepEqual(run(moved, root, true, from).breaches, [
+    'capabilities/slack.json: the call slack.user is gone',
+  ])
+  assert.throws(
+    () => run(moved, root, true, withBase(base)),
+    hasLock('modules/protocol/wire.lock.json', base),
+  )
   // --base-lock has to name a lock the base has.
-  assert.throws(() => run(moved, root, true, { ...withBase(base), baseLock: 'nowhere.json' }),
-    (error: unknown) => error instanceof BaseError &&
-      error.message === `--base-lock: nowhere.json isn't at ${base.slice(0, 12)}.`)
+  assert.throws(
+    () => run(moved, root, true, { ...withBase(base), baseLock: 'nowhere.json' }),
+    (error: unknown) =>
+      error instanceof BaseError &&
+      error.message === `--base-lock: nowhere.json isn't at ${base.slice(0, 12)}.`,
+  )
 })
 
 // A base from after the lock came in that has lost it, as a bad merge could leave main, still has
@@ -320,39 +356,52 @@ test('aLockTheBaseLostLaterIsAnError', () => {
   rmSync(lockPath(protocol))
   const lost = commit(root, 'the lock goes missing')
   writeFileSync(lockPath(protocol), kept)
-  assert.throws(() => run(protocol, root, true, { ...withBase(lost), seed }),
-    hasSpecs('modules/protocol/core.json', lost))
+  assert.throws(
+    () => run(protocol, root, true, { ...withBase(lost), seed }),
+    hasSpecs('modules/protocol/core.json', lost),
+  )
   mkdirSync(join(root, 'elsewhere'))
   writeFileSync(join(root, 'elsewhere', 'wire.lock.json'), kept)
   rmSync(lockPath(protocol))
   const copied = commit(root, 'a copy of the lock elsewhere')
   writeFileSync(lockPath(protocol), kept)
-  assert.throws(() => run(protocol, root, true, { ...withBase(copied), seed }),
-    hasLock('elsewhere/wire.lock.json', copied))
+  assert.throws(
+    () => run(protocol, root, true, { ...withBase(copied), seed }),
+    hasLock('elsewhere/wire.lock.json', copied),
+  )
 })
 
 test('aBaseGitCantReadIsAnError', () => {
   const root = newRepo()
   const { protocol } = addProtocol(root)
   for (const ref of ['no-such-ref', '--output=x']) {
-    assert.throws(() => run(protocol, root, true, withBase(ref)), (error: unknown) =>
-      error instanceof BaseError &&
-      error.message === `--base: "${ref}" isn't a commit git can find here, so fetch it first`)
+    assert.throws(
+      () => run(protocol, root, true, withBase(ref)),
+      (error: unknown) =>
+        error instanceof BaseError &&
+        error.message === `--base: "${ref}" isn't a commit git can find here, so fetch it first`,
+    )
   }
   // A folder that isn't a repo can't have the base either.
   const folder = mkdtempSync(join(scratch, 'plain-'))
   cpSync(good, join(folder, 'modules', 'protocol'), { recursive: true })
-  assert.throws(() => run(join(folder, 'modules', 'protocol'), folder, true, withBase('HEAD')),
-    BaseError)
+  assert.throws(
+    () => run(join(folder, 'modules', 'protocol'), folder, true, withBase('HEAD')),
+    BaseError,
+  )
   // A broken lock at the base is an error naming where it came from, never an empty lock.
   const fine = readFileSync(lockPath(protocol), 'utf8')
   writeFileSync(lockPath(protocol), '{"capabilities": {}}')
   const broken = commit(root, 'a broken lock')
   writeFileSync(lockPath(protocol), fine)
-  assert.throws(() => run(protocol, root, true, withBase(broken)), (error: unknown) =>
-    error instanceof SpecError && error.message ===
-      `modules/protocol/wire.lock.json at ${broken.slice(0, 12)}: lockVersion: needs to be 2, ` +
-      'the only form of the lock this generator reads')
+  assert.throws(
+    () => run(protocol, root, true, withBase(broken)),
+    (error: unknown) =>
+      error instanceof SpecError &&
+      error.message ===
+        `modules/protocol/wire.lock.json at ${broken.slice(0, 12)}: lockVersion: needs to be 2, ` +
+          'the only form of the lock this generator reads',
+  )
 })
 
 // git failing to read the base is an error, never a base without a lock, which would plan
@@ -364,9 +413,14 @@ test('aBaseWhoseTreeGitCantReadIsAnErrorNotABaseWithoutALock', () => {
   commit(root, 'after the protocol')
   const tree = git(root, 'rev-parse', `${base}^{tree}`)
   rmSync(join(root, '.git', 'objects', tree.slice(0, 2), tree.slice(2)))
-  assert.throws(() => run(protocol, root, true, withBase(base)), (error: unknown) =>
-    error instanceof BaseError && error.message.startsWith('--base: git couldn\'t read ' +
-      `modules/protocol/wire.lock.json at ${base.slice(0, 12)}`))
+  assert.throws(
+    () => run(protocol, root, true, withBase(base)),
+    (error: unknown) =>
+      error instanceof BaseError &&
+      error.message.startsWith(
+        "--base: git couldn't read " + `modules/protocol/wire.lock.json at ${base.slice(0, 12)}`,
+      ),
+  )
 })
 
 // The tree can be fine and the lock's own blob missing, as a fetch that left objects out could
@@ -376,9 +430,15 @@ test('aBaseWhoseLockGitCantReadIsAnErrorNotABaseWithoutALock', () => {
   const { protocol, base } = addProtocol(root)
   const blob = git(root, 'rev-parse', `${base}:modules/protocol/wire.lock.json`)
   rmSync(join(root, '.git', 'objects', blob.slice(0, 2), blob.slice(2)))
-  assert.throws(() => run(protocol, root, true, withBase(base)), (error: unknown) =>
-    error instanceof BaseError && error.message.startsWith('--base: modules/protocol/' +
-      `wire.lock.json is at ${base.slice(0, 12)}, but git couldn't read it`))
+  assert.throws(
+    () => run(protocol, root, true, withBase(base)),
+    (error: unknown) =>
+      error instanceof BaseError &&
+      error.message.startsWith(
+        '--base: modules/protocol/' +
+          `wire.lock.json is at ${base.slice(0, 12)}, but git couldn't read it`,
+      ),
+  )
 })
 
 // CI has to name its base, so a run there never falls back to one it picked for itself, which
@@ -390,9 +450,14 @@ test('inCIARunWithoutABaseIsAnError', () => {
   git(root, 'update-ref', 'refs/remotes/origin/main', first)
   assert.equal(chosenBase(root, 'HEAD', true), 'HEAD')
   assert.equal(chosenBase(root, undefined, false), first)
-  assert.throws(() => chosenBase(root, undefined, true), (error: unknown) =>
-    error instanceof BaseError && error.message === '--base: CI has to name the commit whose ' +
-      'wire.lock.json the specs are checked against, as check.sh does with BIFROST_PROTOCOL_BASE')
+  assert.throws(
+    () => chosenBase(root, undefined, true),
+    (error: unknown) =>
+      error instanceof BaseError &&
+      error.message ===
+        '--base: CI has to name the commit whose ' +
+          'wire.lock.json the specs are checked against, as check.sh does with BIFROST_PROTOCOL_BASE',
+  )
 })
 
 test('aPlainRunComparesWithOriginMainWhereTheBranchLeftIt', () => {

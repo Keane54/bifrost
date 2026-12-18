@@ -33,16 +33,20 @@ const steps: { [file: string]: { [wire: string]: (call: SpecCall) => void } }[] 
       'slack.history': call => {
         call.args.cursor = { format: 'ts', optional: true }
         call.client = 'history(channel, { limit, cursor })'
-        call.doc = ['The channel\'s newest messages, newest first, up to limit of them, or with',
-          'cursor the ones before that message.']
+        call.doc = [
+          "The channel's newest messages, newest first, up to limit of them, or with",
+          'cursor the ones before that message.',
+        ]
       },
     },
     board: {
       'board.cards': call => {
         call.args.limit = { int: [1, 50], optional: true }
         call.client = 'cards({ filter, limit })'
-        call.doc = ['The cards on the board, top first, up to limit of them, which a module can',
-          'pass any filter to.']
+        call.doc = [
+          'The cards on the board, top first, up to limit of them, which a module can',
+          'pass any filter to.',
+        ]
       },
     },
   },
@@ -51,8 +55,10 @@ const steps: { [file: string]: { [wire: string]: (call: SpecCall) => void } }[] 
       'slack.history': call => {
         call.args.since = { type: 'time', optional: true }
         call.client = 'history(channel, { limit, cursor, since })'
-        call.doc = ['The channel\'s newest messages, newest first, up to limit of them, or with',
-          'cursor the ones before that message, and with since none from before then.']
+        call.doc = [
+          "The channel's newest messages, newest first, up to limit of them, or with",
+          'cursor the ones before that message, and with since none from before then.',
+        ]
       },
     },
   },
@@ -60,8 +66,11 @@ const steps: { [file: string]: { [wire: string]: (call: SpecCall) => void } }[] 
 
 // JSON with anything outside ASCII as a \u escape, as the checker wants a spec, since
 // JSON.stringify writes the fixture's look-alike characters as they are.
-const ascii = (json: string) => json.replace(/[\x80-\uffff]/g, char =>
-  `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`)
+const ascii = (json: string) =>
+  json.replace(
+    /[\x80-\uffff]/g,
+    char => `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`,
+  )
 
 export interface Later {
   readonly specs: Specs

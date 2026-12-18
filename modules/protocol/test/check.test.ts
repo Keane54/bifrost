@@ -68,7 +68,7 @@ function problems(root: string): Problem[] {
 
 // What the checker says about a since it finds, as wire.lock.json holds them now. Only some
 // objects ever took one, so it never says the object did.
-const sinceHeld = 'the generator keeps each item\'s revision in wire.lock.json'
+const sinceHeld = "the generator keeps each item's revision in wire.lock.json"
 
 const core = (files: Files) => files['core.json']
 const storage = (files: Files) => files['capabilities/storage.json']
@@ -92,83 +92,173 @@ function rawProblem(text: string): string {
   const at = text.search(/[\x80-\uffff]/)
   const before = text.slice(0, at).split('\n')
   const code = (text.codePointAt(at) ?? 0).toString(16).toUpperCase().padStart(4, '0')
-  return `holds U+${code} at line ${before.length}, column ${(before.at(-1) ?? '').length + 1}, ` +
+  return (
+    `holds U+${code} at line ${before.length}, column ${(before.at(-1) ?? '').length + 1}, ` +
     'which needs to be written as a \\u escape'
+  )
 }
 
 const unknownKeys: [string, string, string, (files: Files) => Record<string, unknown>][] = [
   ['core.json', 'colour', 'core.json', files => core(files)],
-  ['core.json', 'refusals["bad-input"].colour', 'a refusal',
-    files => core(files).refusals['bad-input']],
+  [
+    'core.json',
+    'refusals["bad-input"].colour',
+    'a refusal',
+    files => core(files).refusals['bad-input'],
+  ],
   ['core.json', 'limits.callBurst.colour', 'a value limit', files => core(files).limits.callBurst],
   ['core.json', 'buckets.calls.colour', 'a bucket', files => core(files).buckets.calls],
   ['capabilities/storage.json', 'colour', 'a spec', files => storage(files)],
-  ['capabilities/slack.json', 'permissions["slack-read"].colour', 'a permission',
-    files => slack(files).permissions['slack-read']],
-  ['capabilities/slack.json', 'permissions["slack-read"].target.colour', 'a target',
-    files => slack(files).permissions['slack-read'].target],
-  ['capabilities/slack.json', 'limits.slackHistory.colour', 'a range limit',
-    files => slack(files).limits.slackHistory],
-  ['capabilities/storage.json', 'buckets.sets.colour', 'a bucket',
-    files => storage(files).buckets.sets],
-  ['capabilities/storage.json', 'refusals["storage-full"].colour', 'a refusal',
-    files => storage(files).refusals['storage-full']],
-  ['capabilities/slack.json', 'types.SlackPage.colour', 'a type',
-    files => slack(files).types.SlackPage],
-  ['capabilities/slack.json', 'types.SlackMessage.fields.text.colour', 'a kept form',
-    files => slack(files).types.SlackMessage.fields.text],
-  ['capabilities/slack.json', 'calls["slack.history"].colour', 'a call',
-    files => slack(files).calls['slack.history']],
-  ['capabilities/slack.json', 'calls["slack.history"].table.colour', 'a table',
-    files => slack(files).calls['slack.history'].table],
-  ['capabilities/slack.json', 'calls["slack.history"].args.limit.colour', 'an int form',
-    files => slack(files).calls['slack.history'].args.limit],
-  ['capabilities/slack.json', 'calls["slack.history"].sample.colour', 'a sample',
-    files => slack(files).calls['slack.history'].sample],
-  ['capabilities/slack.json', 'calls["slack.history"].sample.shape.colour', 'a map form',
-    files => slack(files).calls['slack.history'].sample.shape],
-  ['capabilities/slack.json', 'calls["slack.history"].sample.shape.map.colour', 'a map',
-    files => slack(files).calls['slack.history'].sample.shape.map],
-  ['capabilities/slack.json', 'calls["slack.history"].sample.shape.map.value.colour',
-    'a list form', files => slack(files).calls['slack.history'].sample.shape.map.value],
-  ['capabilities/slack.json', 'examples[0].colour', 'an example',
-    files => slack(files).examples[0]],
-  ['capabilities/storage.json', 'examples[4].args.key.colour', 'a $repeat',
-    files => storage(files).examples[4].args.key],
+  [
+    'capabilities/slack.json',
+    'permissions["slack-read"].colour',
+    'a permission',
+    files => slack(files).permissions['slack-read'],
+  ],
+  [
+    'capabilities/slack.json',
+    'permissions["slack-read"].target.colour',
+    'a target',
+    files => slack(files).permissions['slack-read'].target,
+  ],
+  [
+    'capabilities/slack.json',
+    'limits.slackHistory.colour',
+    'a range limit',
+    files => slack(files).limits.slackHistory,
+  ],
+  [
+    'capabilities/storage.json',
+    'buckets.sets.colour',
+    'a bucket',
+    files => storage(files).buckets.sets,
+  ],
+  [
+    'capabilities/storage.json',
+    'refusals["storage-full"].colour',
+    'a refusal',
+    files => storage(files).refusals['storage-full'],
+  ],
+  [
+    'capabilities/slack.json',
+    'types.SlackPage.colour',
+    'a type',
+    files => slack(files).types.SlackPage,
+  ],
+  [
+    'capabilities/slack.json',
+    'types.SlackMessage.fields.text.colour',
+    'a kept form',
+    files => slack(files).types.SlackMessage.fields.text,
+  ],
+  [
+    'capabilities/slack.json',
+    'calls["slack.history"].colour',
+    'a call',
+    files => slack(files).calls['slack.history'],
+  ],
+  [
+    'capabilities/slack.json',
+    'calls["slack.history"].table.colour',
+    'a table',
+    files => slack(files).calls['slack.history'].table,
+  ],
+  [
+    'capabilities/slack.json',
+    'calls["slack.history"].args.limit.colour',
+    'an int form',
+    files => slack(files).calls['slack.history'].args.limit,
+  ],
+  [
+    'capabilities/slack.json',
+    'calls["slack.history"].sample.colour',
+    'a sample',
+    files => slack(files).calls['slack.history'].sample,
+  ],
+  [
+    'capabilities/slack.json',
+    'calls["slack.history"].sample.shape.colour',
+    'a map form',
+    files => slack(files).calls['slack.history'].sample.shape,
+  ],
+  [
+    'capabilities/slack.json',
+    'calls["slack.history"].sample.shape.map.colour',
+    'a map',
+    files => slack(files).calls['slack.history'].sample.shape.map,
+  ],
+  [
+    'capabilities/slack.json',
+    'calls["slack.history"].sample.shape.map.value.colour',
+    'a list form',
+    files => slack(files).calls['slack.history'].sample.shape.map.value,
+  ],
+  [
+    'capabilities/slack.json',
+    'examples[0].colour',
+    'an example',
+    files => slack(files).examples[0],
+  ],
+  [
+    'capabilities/storage.json',
+    'examples[4].args.key.colour',
+    'a $repeat',
+    files => storage(files).examples[4].args.key,
+  ],
 ]
 
 // A pattern outside the grammar, put in slack's user format, and why it's refused.
 const badPatterns: [string, string, string][] = [
   ['a dot', '[UW].{8,12}', '"." isn\'t in the grammar'],
   ['a bar', 'U|W', '"|" isn\'t in the grammar'],
-  ['a \\d', '[UW]\\d{8,12}',
-    '"\\d" isn\'t taken, as only a regex\'s special characters can be escaped'],
+  [
+    'a \\d',
+    '[UW]\\d{8,12}',
+    '"\\d" isn\'t taken, as only a regex\'s special characters can be escaped',
+  ],
   ['a plus', '[UW][A-Z0-9]+', '"+" isn\'t in the grammar'],
   ['a group', '([UW])[A-Z0-9]{8,12}', '"(" isn\'t in the grammar'],
   ['an anchor', '^[UW][A-Z0-9]{8,12}$', '"^" isn\'t in the grammar'],
-  ['a non-ASCII class', `[UW${String.fromCodePoint(0xc9)}][A-Z0-9]{8,12}`,
-    'U+00C9 isn\'t printable ASCII'],
-  ['a varying count before a character it also takes', '[UW][A-Z0-9]{8,12}A',
+  [
+    'a non-ASCII class',
+    `[UW${String.fromCodePoint(0xc9)}][A-Z0-9]{8,12}`,
+    "U+00C9 isn't printable ASCII",
+  ],
+  [
+    'a varying count before a character it also takes',
+    '[UW][A-Z0-9]{8,12}A',
     'atom 2 repeats a varying number of times and atom 3 after it can take the same character, ' +
-    'so a match could stop in more than one place'],
-  ['a count past the most', '[UW][A-Z0-9]{8,1001}',
-    '{8,1001} isn\'t a count from a lowest to a highest of 1 to 1000'],
-  ['a pattern that can match nothing', '[UW]{0,1}[A-Z0-9]{0,12}',
-    'the pattern can match an empty string'],
-  ['an escape the u flag refuses', '[UW]\\-[A-Z0-9]{8,12}',
-    '"\\-" isn\'t taken, as only a regex\'s special characters can be escaped'],
+      'so a match could stop in more than one place',
+  ],
+  [
+    'a count past the most',
+    '[UW][A-Z0-9]{8,1001}',
+    "{8,1001} isn't a count from a lowest to a highest of 1 to 1000",
+  ],
+  [
+    'a pattern that can match nothing',
+    '[UW]{0,1}[A-Z0-9]{0,12}',
+    'the pattern can match an empty string',
+  ],
+  [
+    'an escape the u flag refuses',
+    '[UW]\\-[A-Z0-9]{8,12}',
+    '"\\-" isn\'t taken, as only a regex\'s special characters can be escaped',
+  ],
 ]
 
 const badCases: BadCase[] = [
-  ...unknownKeys.map(([file, path, what, at]): BadCase => ({
-    name: `an unknown key at ${file}: ${path}`,
-    change: files => {
-      at(files).colour = 'red'
-    },
-    file,
-    path,
-    message: `isn't a key ${what} takes`,
-  })),
+  ...unknownKeys.map(
+    ([file, path, what, at]): BadCase => ({
+      name: `an unknown key at ${file}: ${path}`,
+      change: files => {
+        at(files).colour = 'red'
+      },
+      file,
+      path,
+      message: `isn't a key ${what} takes`,
+    }),
+  ),
 
   // A name two specs both define, or a spec and core.json. The specs are read in core.json's
   // order (storage, notes, slack), so the second definition is the one refused.
@@ -200,7 +290,7 @@ const badCases: BadCase[] = [
     message: '"NoteCard" is already a type in capabilities/notes.json',
   },
   {
-    name: 'a type with an enum\'s name',
+    name: "a type with an enum's name",
     change: files => {
       slack(files).types.NoteState = { fields: { label: 'string' } }
     },
@@ -248,7 +338,9 @@ const badCases: BadCase[] = [
     name: 'a permission two specs define',
     change: files => {
       slack(files).permissions['notes-read'] = {
-        tier: 'standard', approved: '2026-12-16', title: 'Read notes',
+        tier: 'standard',
+        approved: '2026-12-16',
+        title: 'Read notes',
       }
       // With two permissions, each call has to name the one it needs.
       for (const call of Object.values<Loose>(slack(files).calls)) call.permission = 'slack-read'
@@ -266,12 +358,21 @@ const badCases: BadCase[] = [
     path: 'calls["storage.set"]',
     message: '"storage.set" is already a call in capabilities/storage.json',
     more: [
-      { file: 'capabilities/slack.json', path: 'calls["storage.set"]',
-        message: 'a call needs an example that answers' },
-      { file: 'capabilities/slack.json', path: 'calls["storage.set"]',
-        message: 'a call needs an example that\'s refused' },
-      { file: 'capabilities/slack.json', path: 'calls["storage.set"].client',
-        message: '"user" is already the client name of "slack.user"' },
+      {
+        file: 'capabilities/slack.json',
+        path: 'calls["storage.set"]',
+        message: 'a call needs an example that answers',
+      },
+      {
+        file: 'capabilities/slack.json',
+        path: 'calls["storage.set"]',
+        message: "a call needs an example that's refused",
+      },
+      {
+        file: 'capabilities/slack.json',
+        path: 'calls["storage.set"].client',
+        message: '"user" is already the client name of "slack.user"',
+      },
     ],
   },
   {
@@ -293,7 +394,7 @@ const badCases: BadCase[] = [
     message: '"NoteCard" is already a type in capabilities/notes.json',
   },
   {
-    name: 'a permission\'s Swift case another permission has',
+    name: "a permission's Swift case another permission has",
     change: files => {
       notes(files).permissions['notes-tidy'].swift = 'notesRead'
     },
@@ -302,7 +403,7 @@ const badCases: BadCase[] = [
     message: '"notesRead" is already a permission\'s Swift case in capabilities/notes.json',
   },
   {
-    name: 'a refusal\'s Swift case core.json has',
+    name: "a refusal's Swift case core.json has",
     change: files => {
       storage(files).refusals['storage-full'].swift = 'moduleOff'
     },
@@ -311,13 +412,13 @@ const badCases: BadCase[] = [
     message: '"moduleOff" is already a refusal\'s Swift case in core.json',
   },
   {
-    name: 'a Swift case that isn\'t a case name',
+    name: "a Swift case that isn't a case name",
     change: files => {
       notes(files).permissions['notes-tidy'].swift = 'NotesTidy'
     },
     file: 'capabilities/notes.json',
     path: 'permissions["notes-tidy"].swift',
-    message: 'isn\'t a name a permission\'s Swift case can have',
+    message: "isn't a name a permission's Swift case can have",
   },
   {
     name: 'two refusal ids whose cases meet',
@@ -333,7 +434,7 @@ const badCases: BadCase[] = [
 
   // A reference that doesn't resolve.
   {
-    name: 'a type that isn\'t there',
+    name: "a type that isn't there",
     change: files => {
       slack(files).calls['slack.history'].answer = 'SlackPages'
     },
@@ -342,7 +443,7 @@ const badCases: BadCase[] = [
     message: '"SlackPages" isn\'t "null", a primitive or a format, enum or type of this spec',
   },
   {
-    name: 'an enum that isn\'t there',
+    name: "an enum that isn't there",
     change: files => {
       notes(files).calls['notes.tidy'].args.state.type = 'NoteStates'
     },
@@ -351,7 +452,7 @@ const badCases: BadCase[] = [
     message: '"NoteStates" isn\'t a primitive or a format, enum or type of this spec',
   },
   {
-    name: 'a format that isn\'t there',
+    name: "a format that isn't there",
     change: files => {
       slack(files).calls['slack.history'].args.channel.format = 'chanel'
     },
@@ -360,7 +461,7 @@ const badCases: BadCase[] = [
     message: '"chanel" isn\'t a format of this spec',
   },
   {
-    name: 'a map key whose format isn\'t there',
+    name: "a map key whose format isn't there",
     change: files => {
       slack(files).calls['slack.thread'].sample.shape.map.key = 'channel/stamp'
     },
@@ -369,7 +470,7 @@ const badCases: BadCase[] = [
     message: 'needs to name a format of this spec, or two joined with "/"',
   },
   {
-    name: 'a limit that isn\'t there',
+    name: "a limit that isn't there",
     change: files => {
       slack(files).calls['slack.history'].args.limit.int = 'slackHistoryMost'
     },
@@ -387,7 +488,7 @@ const badCases: BadCase[] = [
     message: '"noteRefill" is a seconds limit, where a value one is needed',
   },
   {
-    name: 'a time that doesn\'t say whether it\'s allowed or a wait',
+    name: "a time that doesn't say whether it's allowed or a wait",
     change: files => {
       delete storage(files).limits.storageWriteMost.time
     },
@@ -396,7 +497,7 @@ const badCases: BadCase[] = [
     message: 'a seconds limit needs "time"',
   },
   {
-    name: 'a time that\'s neither allowed nor a wait',
+    name: "a time that's neither allowed nor a wait",
     change: files => {
       storage(files).limits.storageWriteMost.time = 'most'
     },
@@ -405,17 +506,18 @@ const badCases: BadCase[] = [
     message: 'needs to be "allowed" or "wait"',
   },
   {
-    name: 'a refill that\'s a time allowed',
+    name: "a refill that's a time allowed",
     change: files => {
       notes(files).limits.noteRefill.time = 'allowed'
     },
     file: 'capabilities/notes.json',
     path: 'buckets.noteWrites.refillEvery',
-    message: '"noteRefill" is an "allowed" time, where a refill is how long a call waits for its ' +
+    message:
+      '"noteRefill" is an "allowed" time, where a refill is how long a call waits for its ' +
       'next token, so it needs "wait"',
   },
   {
-    name: 'a reviewOnly that isn\'t true',
+    name: "a reviewOnly that isn't true",
     change: files => {
       storage(files).limits.storageWriteStep.reviewOnly = false
     },
@@ -424,7 +526,7 @@ const badCases: BadCase[] = [
     message: 'can only be true, or left out',
   },
   {
-    name: 'a bucket\'s limit that isn\'t there',
+    name: "a bucket's limit that isn't there",
     change: files => {
       storage(files).buckets.sets.perSecond = 'setRate'
     },
@@ -433,7 +535,7 @@ const badCases: BadCase[] = [
     message: '"setRate" isn\'t a limit of this spec or core.json',
   },
   {
-    name: 'a call\'s permission that isn\'t there',
+    name: "a call's permission that isn't there",
     change: files => {
       notes(files).calls['notes.list'].permission = 'notes-write'
     },
@@ -442,7 +544,7 @@ const badCases: BadCase[] = [
     message: '"notes-write" isn\'t a permission of this spec',
   },
   {
-    name: 'an arg\'s target that isn\'t there',
+    name: "an arg's target that isn't there",
     change: files => {
       slack(files).calls['slack.history'].args.channel.target = 'slack-write'
     },
@@ -451,7 +553,7 @@ const badCases: BadCase[] = [
     message: '"slack-write" isn\'t a permission of this spec',
   },
   {
-    name: 'an example\'s grant that isn\'t there',
+    name: "an example's grant that isn't there",
     change: files => {
       slack(files).examples[4].grants = ['slack-write']
     },
@@ -460,7 +562,7 @@ const badCases: BadCase[] = [
     message: '"slack-write" isn\'t a permission of this spec',
   },
   {
-    name: 'a target\'s refusal that isn\'t there',
+    name: "a target's refusal that isn't there",
     change: files => {
       slack(files).permissions['slack-read'].target.refusal = 'channel-not-picked'
     },
@@ -469,7 +571,7 @@ const badCases: BadCase[] = [
     message: '"channel-not-picked" isn\'t a refusal of this spec or core.json',
   },
   {
-    name: 'an example\'s sample that isn\'t there',
+    name: "an example's sample that isn't there",
     change: files => {
       slack(files).examples[0].sample = 'demos'
     },
@@ -478,7 +580,7 @@ const badCases: BadCase[] = [
     message: '"demos" isn\'t a sample of this spec',
   },
   {
-    name: 'an example\'s call that isn\'t there',
+    name: "an example's call that isn't there",
     change: files => {
       storage(files).examples[0].call = 'storage.got'
     },
@@ -488,7 +590,7 @@ const badCases: BadCase[] = [
       '"storage.got" isn\'t a call of this spec, and only an unknown-call example can name one',
   },
   {
-    name: 'an example\'s refusal that isn\'t there',
+    name: "an example's refusal that isn't there",
     change: files => {
       storage(files).examples[5].refused = 'bad-inputs'
     },
@@ -507,28 +609,30 @@ const badCases: BadCase[] = [
   },
 
   // A pattern outside the grammar.
-  ...badPatterns.map(([what, pattern, problem]): BadCase => ({
-    name: `a pattern with ${what}`,
-    change: files => {
-      slack(files).formats.user = pattern
-    },
-    file: 'capabilities/slack.json',
-    path: 'formats.user',
-    message: `isn't in the safe grammar: ${problem}`,
-  })),
+  ...badPatterns.map(
+    ([what, pattern, problem]): BadCase => ({
+      name: `a pattern with ${what}`,
+      change: files => {
+        slack(files).formats.user = pattern
+      },
+      file: 'capabilities/slack.json',
+      path: 'formats.user',
+      message: `isn't in the safe grammar: ${problem}`,
+    }),
+  ),
   {
-    name: 'a pattern count naming a limit that isn\'t a range',
+    name: "a pattern count naming a limit that isn't a range",
     change: files => {
       storage(files).formats.key = '[a-z0-9._-]{setBurst}'
     },
     file: 'capabilities/storage.json',
     path: 'formats.key',
-    message: 'isn\'t in the safe grammar: {setBurst} doesn\'t name a range limit',
+    message: "isn't in the safe grammar: {setBurst} doesn't name a range limit",
   },
 
   // An em dash in any text.
   {
-    name: 'an em dash in a spec\'s doc',
+    name: "an em dash in a spec's doc",
     change: files => {
       notes(files).doc[0] = `Notes ${emDash} and jobs`
     },
@@ -537,7 +641,7 @@ const badCases: BadCase[] = [
     message: 'holds an em dash, which no text here uses',
   },
   {
-    name: 'an em dash in a call\'s doc',
+    name: "an em dash in a call's doc",
     change: files => {
       notes(files).calls['notes.list'].doc[0] = `The notes ${emDash} newest first.`
     },
@@ -546,7 +650,7 @@ const badCases: BadCase[] = [
     message: 'holds an em dash, which no text here uses',
   },
   {
-    name: 'an em dash in a type\'s doc',
+    name: "an em dash in a type's doc",
     change: files => {
       slack(files).types.SlackPage.doc[1] = `the first read ${emDash} and pending.`
     },
@@ -555,7 +659,7 @@ const badCases: BadCase[] = [
     message: 'holds an em dash, which no text here uses',
   },
   {
-    name: 'an em dash in a limit\'s doc',
+    name: "an em dash in a limit's doc",
     change: files => {
       notes(files).limits.noteRows.doc[0] = `The most rows ${emDash} notes.list gives.`
     },
@@ -564,7 +668,7 @@ const badCases: BadCase[] = [
     message: 'holds an em dash, which no text here uses',
   },
   {
-    name: 'an em dash in a permission\'s title',
+    name: "an em dash in a permission's title",
     change: files => {
       slack(files).permissions['slack-read'].title = `Read messages ${emDash} public ones`
     },
@@ -573,7 +677,7 @@ const badCases: BadCase[] = [
     message: 'holds an em dash, which no text here uses',
   },
   {
-    name: 'an em dash in a refusal\'s message',
+    name: "an em dash in a refusal's message",
     change: files => {
       core(files).refusals['call-failed'].message = `Bifrost couldn't finish ${emDash} try again.`
     },
@@ -602,7 +706,7 @@ const badCases: BadCase[] = [
     message: 'needs to be a list of lines with some text in it',
   },
   {
-    name: 'a limit doc that isn\'t a list',
+    name: "a limit doc that isn't a list",
     change: files => {
       notes(files).limits.noteRows.doc = 'The most rows notes.list gives.'
     },
@@ -632,7 +736,7 @@ const badCases: BadCase[] = [
     message: 'a call needs an example that answers',
   },
   {
-    name: 'a call with no example that\'s refused',
+    name: "a call with no example that's refused",
     change: files => {
       const examples: { call: string }[] = notes(files).examples
       notes(files).examples = examples.filter(
@@ -641,18 +745,18 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'calls["notes.write"]',
-    message: 'a call needs an example that\'s refused',
+    message: "a call needs an example that's refused",
   },
 
   // core.json's lists.
   {
-    name: 'core.json naming a spec that isn\'t there',
+    name: "core.json naming a spec that isn't there",
     change: files => {
       core(files).capabilities.push('links')
     },
     file: 'core.json',
     path: 'capabilities[4]',
-    message: 'there\'s no capabilities/links.json',
+    message: "there's no capabilities/links.json",
   },
   {
     name: 'a refusalOrder code no spec defines',
@@ -684,7 +788,7 @@ const badCases: BadCase[] = [
 
   // A spec's raw text, which holds only ASCII.
   {
-    name: 'a character outside ASCII in a spec\'s raw text',
+    name: "a character outside ASCII in a spec's raw text",
     change: () => {},
     raw: files => ({
       'capabilities/storage.json': JSON.stringify(storage(files), null, 2),
@@ -704,7 +808,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/slack.json',
     path: 'version',
-    message: 'isn\'t a key a spec takes; the generator keeps the revision in wire.lock.json',
+    message: "isn't a key a spec takes; the generator keeps the revision in wire.lock.json",
   },
   {
     name: 'a version in core.json',
@@ -713,7 +817,7 @@ const badCases: BadCase[] = [
     },
     file: 'core.json',
     path: 'version',
-    message: 'isn\'t a key core.json takes; the generator keeps the revision in wire.lock.json',
+    message: "isn't a key core.json takes; the generator keeps the revision in wire.lock.json",
   },
   {
     name: 'since on a call',
@@ -799,7 +903,7 @@ const badCases: BadCase[] = [
     message: 'needs to be a whole number from 1 to 100000',
   },
   {
-    name: 'a $repeat as an example\'s args',
+    name: "a $repeat as an example's args",
     change: files => {
       storage(files).examples[4].args = { $repeat: 'k', times: 2 }
     },
@@ -810,7 +914,7 @@ const badCases: BadCase[] = [
 
   // The rest of what a spec can get wrong.
   {
-    name: 'a spec whose capability isn\'t its file\'s name',
+    name: "a spec whose capability isn't its file's name",
     change: files => {
       notes(files).capability = 'note'
     },
@@ -819,7 +923,7 @@ const badCases: BadCase[] = [
     message: 'needs to be "notes", the spec\'s file name',
   },
   {
-    name: 'a day that isn\'t one',
+    name: "a day that isn't one",
     change: files => {
       slack(files).refusals['channel-not-chosen'].approved = '2026-02-30'
     },
@@ -846,16 +950,16 @@ const badCases: BadCase[] = [
     message: 'only storage.get can skip the secret filter',
   },
   {
-    name: 'an int default outside the arg\'s range',
+    name: "an int default outside the arg's range",
     change: files => {
       slack(files).calls['slack.history'].args.limit.default = 51
     },
     file: 'capabilities/slack.json',
     path: 'calls["slack.history"].args.limit.default',
-    message: 'needs to be in the arg\'s range, 1 to 50',
+    message: "needs to be in the arg's range, 1 to 50",
   },
   {
-    name: 'an enum default that isn\'t one of its values',
+    name: "an enum default that isn't one of its values",
     change: files => {
       notes(files).calls['notes.tidy'].args.state.default = 'drafted'
     },
@@ -864,7 +968,7 @@ const badCases: BadCase[] = [
     message: 'needs to be a value of the enum',
   },
   {
-    name: 'an arg that isn\'t its target\'s format',
+    name: "an arg that isn't its target's format",
     change: files => {
       slack(files).calls['slack.history'].args.channel = { type: 'string', target: 'slack-read' }
     },
@@ -882,7 +986,7 @@ const badCases: BadCase[] = [
     message: 'has the same keys as "NoteText"',
   },
   {
-    name: 'a list unique on a field its type doesn\'t have',
+    name: "a list unique on a field its type doesn't have",
     change: files => {
       slack(files).calls['slack.channels'].sample.shape.unique = 'key'
     },
@@ -891,7 +995,7 @@ const badCases: BadCase[] = [
     message: '"key" isn\'t a field of the list\'s type',
   },
   {
-    name: 'a form that\'s two forms at once',
+    name: "a form that's two forms at once",
     change: files => {
       slack(files).types.SlackPage.fields.pending = { int: [0, 1], kept: 4 }
     },
@@ -938,7 +1042,7 @@ const badCases: BadCase[] = [
     message: 'holds U+202E, a hidden or bidi character, which no text here can hold',
   },
   {
-    name: 'a hidden character in a permission\'s title',
+    name: "a hidden character in a permission's title",
     change: files => {
       slack(files).permissions['slack-read'].title = `Read${zeroWidth} messages`
     },
@@ -953,12 +1057,14 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/storage.json',
     path: '["col\\u202Eour"]',
-    message: 'isn\'t a key a spec takes',
-    more: [{
-      file: 'capabilities/storage.json',
-      path: '["col\\u202Eour"]',
-      message: 'its name holds U+202E, a hidden or bidi character, which no text here can hold',
-    }],
+    message: "isn't a key a spec takes",
+    more: [
+      {
+        file: 'capabilities/storage.json',
+        path: '["col\\u202Eour"]',
+        message: 'its name holds U+202E, a hidden or bidi character, which no text here can hold',
+      },
+    ],
   },
 
   // A call that needs no permission says so.
@@ -998,18 +1104,22 @@ const badCases: BadCase[] = [
     change: () => {},
     raw: files => ({
       'capabilities/storage.json': ascii(JSON.stringify(storage(files), null, 2)).replace(
-        '"formats": {', '"formats": {\n    "key": "[a-z]{storageKey}",'),
+        '"formats": {',
+        '"formats": {\n    "key": "[a-z]{storageKey}",',
+      ),
     }),
     file: 'capabilities/storage.json',
     path: 'formats.key',
     message: 'is in its object twice, and JSON.parse would keep only the last',
   },
   {
-    name: 'a key twice in an example\'s args',
+    name: "a key twice in an example's args",
     change: () => {},
     raw: files => ({
       'capabilities/storage.json': ascii(JSON.stringify(storage(files), null, 2)).replace(
-        '"value": "light"', '"value": "light", "key": "theme"'),
+        '"value": "light"',
+        '"value": "light", "key": "theme"',
+      ),
     }),
     file: 'capabilities/storage.json',
     path: 'examples[2].args.key',
@@ -1036,7 +1146,7 @@ const badCases: BadCase[] = [
     message: 'isn\'t a key of the form "key"',
   },
   {
-    name: 'an example answer Bifrost couldn\'t give',
+    name: "an example answer Bifrost couldn't give",
     change: files => {
       slack(files).examples[5].answer[0].name = ' team-chat'
     },
@@ -1045,13 +1155,13 @@ const badCases: BadCase[] = [
     message: 'needs to be trimmed already, and not empty',
   },
   {
-    name: 'an example answer with a field its type doesn\'t have',
+    name: "an example answer with a field its type doesn't have",
     change: files => {
       slack(files).examples[8].answer.team = 'T0123ABCD'
     },
     file: 'capabilities/slack.json',
     path: 'examples[8].answer.team',
-    message: 'isn\'t a field of SlackUser',
+    message: "isn't a field of SlackUser",
   },
   {
     name: 'an answering example whose args are wrong',
@@ -1072,16 +1182,16 @@ const badCases: BadCase[] = [
     message: 'needs "title", as the call has no default for it',
   },
   {
-    name: 'an answering example with an arg the call doesn\'t take',
+    name: "an answering example with an arg the call doesn't take",
     change: files => {
       notes(files).examples[3].args.colour = 'red'
     },
     file: 'capabilities/notes.json',
     path: 'examples[3].args.colour',
-    message: 'isn\'t an arg of the call',
+    message: "isn't an arg of the call",
   },
   {
-    name: 'a target\'s refusal example whose args are wrong',
+    name: "a target's refusal example whose args are wrong",
     change: files => {
       slack(files).examples[2].args.channel = 'D0999ZZZZ'
     },
@@ -1091,7 +1201,7 @@ const badCases: BadCase[] = [
   },
   // A call's client signature: name(arg, arg, { arg, arg }), naming every arg once (R34).
   {
-    name: 'a client that isn\'t a name and its args',
+    name: "a client that isn't a name and its args",
     change: files => {
       slack(files).calls['slack.channels'].client = 'channels'
     },
@@ -1107,14 +1217,16 @@ const badCases: BadCase[] = [
     file: 'capabilities/slack.json',
     path: 'calls["slack.thread"].client',
     message: 'names "channel" twice',
-    more: [{
-      file: 'capabilities/slack.json',
-      path: 'calls["slack.thread"].client',
-      message: 'leaves out the arg "ts"',
-    }],
+    more: [
+      {
+        file: 'capabilities/slack.json',
+        path: 'calls["slack.thread"].client',
+        message: 'leaves out the arg "ts"',
+      },
+    ],
   },
   {
-    name: 'a client that names an arg the call doesn\'t have',
+    name: "a client that names an arg the call doesn't have",
     change: files => {
       slack(files).calls['slack.user'].client = 'user(id, team)'
     },
@@ -1152,7 +1264,7 @@ const badCases: BadCase[] = [
 
   // What the emitters rely on.
   {
-    name: 'an arg that\'s optional and nullable at once',
+    name: "an arg that's optional and nullable at once",
     change: files => {
       notes(files).calls['notes.write'].args.parent = { nullable: 'noteId', optional: true }
     },
@@ -1180,7 +1292,7 @@ const badCases: BadCase[] = [
     message: '"bifrost.slack" is already a path on bifrost in capabilities/slack.json',
   },
   {
-    name: 'a call on the path of another spec\'s sdk',
+    name: "a call on the path of another spec's sdk",
     change: files => {
       files['capabilities/board.json'].calls['board.size'].client = 'notes()'
     },
@@ -1189,22 +1301,22 @@ const badCases: BadCase[] = [
     message: '"bifrost.notes" is already a path on bifrost in capabilities/notes.json',
   },
   {
-    name: 'a oneOf anywhere but a call\'s whole answer',
+    name: "a oneOf anywhere but a call's whole answer",
     change: files => {
       slack(files).types.SlackPage.fields.pending = { oneOf: ['SlackUser', 'SlackChannel'] }
     },
     file: 'capabilities/slack.json',
     path: 'types.SlackPage.fields.pending',
-    message: 'a oneOf can only be a call\'s whole answer',
+    message: "a oneOf can only be a call's whole answer",
   },
   {
-    name: 'a default its arg\'s form refuses',
+    name: "a default its arg's form refuses",
     change: files => {
       notes(files).calls['notes.write'].args.body.default = `body${zeroWidth}`
     },
     file: 'capabilities/notes.json',
     path: 'calls["notes.write"].args.body.default',
-    message: 'holds U+200B, which this text can\'t hold',
+    message: "holds U+200B, which this text can't hold",
   },
   {
     name: 'an example answer of the wrong whole number',
@@ -1224,7 +1336,8 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'calls["notes.write"].args.module',
-    message: 'an arg can\'t be called "module", as the code generated for the call uses that ' +
+    message:
+      'an arg can\'t be called "module", as the code generated for the call uses that ' +
       'name itself',
   },
   {
@@ -1236,7 +1349,8 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'calls["notes.write"].args.valueOf',
-    message: 'an arg can\'t be called "valueOf", as every JavaScript object has it, so the ' +
+    message:
+      'an arg can\'t be called "valueOf", as every JavaScript object has it, so the ' +
       'framework would take a call that leaves it out as sending it',
   },
   {
@@ -1246,7 +1360,8 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/slack.json',
     path: 'types.SlackUser.fields.wire',
-    message: 'a field can\'t be called "wire", as the code generated for its type uses that ' +
+    message:
+      'a field can\'t be called "wire", as the code generated for its type uses that ' +
       'name itself',
   },
   {
@@ -1267,7 +1382,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'types.NoteCard.fields.label',
-    message: 'kept text is cut to fit, so it can\'t be in what a module sends',
+    message: "kept text is cut to fit, so it can't be in what a module sends",
   },
   {
     name: 'kept text in an arg',
@@ -1276,7 +1391,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/notes.json',
     path: 'calls["notes.write"].args.title',
-    message: 'kept text is cut to fit, so it can\'t be in what a module sends',
+    message: "kept text is cut to fit, so it can't be in what a module sends",
   },
 
   // The docs keys, which the docs show in their tables as they are.
@@ -1299,13 +1414,13 @@ const badCases: BadCase[] = [
     message: 'a table needs "answer"',
   },
   {
-    name: 'a table cell that\'s an empty list',
+    name: "a table cell that's an empty list",
     change: files => {
       slack(files).calls['slack.user'].table.answer = []
     },
     file: 'capabilities/slack.json',
     path: 'calls["slack.user"].table.answer',
-    message: 'needs to be a string that isn\'t empty, or a list of them',
+    message: "needs to be a string that isn't empty, or a list of them",
   },
   {
     name: 'a bar in a table cell',
@@ -1314,7 +1429,7 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/slack.json',
     path: 'calls["slack.user"].table.args',
-    message: 'holds a |, which would end its cell in the docs\' table',
+    message: "holds a |, which would end its cell in the docs' table",
   },
   {
     name: 'a bar in a message the docs show',
@@ -1323,10 +1438,10 @@ const badCases: BadCase[] = [
     },
     file: 'capabilities/storage.json',
     path: 'refusals["storage-full"].message',
-    message: 'holds a |, which would end its cell in the docs\' table',
+    message: "holds a |, which would end its cell in the docs' table",
   },
   {
-    name: 'a character outside ASCII in a refusal\'s table text',
+    name: "a character outside ASCII in a refusal's table text",
     change: files => {
       core(files).refusals['not-available-yet'].table = `Not yet${String.fromCodePoint(0x2026)}`
     },
@@ -1345,13 +1460,13 @@ const badCases: BadCase[] = [
     message: 'holds U+2026, where the docs need plain ASCII, so give the refusal a "table" text',
   },
   {
-    name: 'an Args cell naming an arg the call doesn\'t have',
+    name: "an Args cell naming an arg the call doesn't have",
     change: files => {
       storage(files).calls['storage.set'].table.args = '`key`, `value` (`null` removes), `ttl`'
     },
     file: 'capabilities/storage.json',
     path: 'calls["storage.set"].table.args',
-    message: 'names `ttl`, which isn\'t an arg of this call',
+    message: "names `ttl`, which isn't an arg of this call",
   },
   {
     name: 'an Args cell leaving out an arg the call has',
@@ -1363,7 +1478,7 @@ const badCases: BadCase[] = [
     message: 'leaves out `value`, an arg of this call',
   },
   {
-    name: 'a cap that isn\'t a pair',
+    name: "a cap that isn't a pair",
     change: files => {
       notes(files).caps[0] = ['Note writes per module']
     },
@@ -1372,7 +1487,7 @@ const badCases: BadCase[] = [
     message: 'needs to be a cap and its value, as [cap, value]',
   },
   {
-    name: 'a cap naming a limit that isn\'t there',
+    name: "a cap naming a limit that isn't there",
     change: files => {
       notes(files).caps[1][1] = '{noteLists} notes'
     },
@@ -1381,7 +1496,7 @@ const badCases: BadCase[] = [
     message: '"{noteLists}" isn\'t a limit of this spec or core.json',
   },
   {
-    name: 'a cap in core.json naming a spec\'s limit',
+    name: "a cap in core.json naming a spec's limit",
     change: files => {
       core(files).caps[0][1] = 'A bucket of {setBurst}'
     },
@@ -1390,7 +1505,7 @@ const badCases: BadCase[] = [
     message: '"{setBurst}" isn\'t a limit of this spec or core.json',
   },
   {
-    name: 'a brace in a cap that isn\'t around a limit',
+    name: "a brace in a cap that isn't around a limit",
     change: files => {
       notes(files).caps[1][1] = ['{noteList} notes {', 'or so']
     },
@@ -1412,7 +1527,10 @@ const badCases: BadCase[] = [
 test('aGoodFixturePasses', () => {
   const { core, specs } = loadSpecs(good)
   assert.deepEqual(core.capabilities, ['storage', 'notes', 'slack', 'board'])
-  assert.deepEqual(specs.map(spec => spec.capability), ['storage', 'notes', 'slack', 'board'])
+  assert.deepEqual(
+    specs.map(spec => spec.capability),
+    ['storage', 'notes', 'slack', 'board'],
+  )
   // A section a spec leaves out loads as an empty one.
   assert.deepEqual(specs[0].permissions, {})
   assert.deepEqual(specs[0].enums, {})
@@ -1435,8 +1553,10 @@ test('eachBadSpecIsRefused', async t => {
     await t.test(bad.name, () => {
       const files = goodFiles()
       bad.change(files)
-      const found = problems(write(files, bad.raw?.(files))).map(problemLine).sort()
-      const wanted = [{ file: bad.file, path: bad.path, message: bad.message }, ...bad.more ?? []]
+      const found = problems(write(files, bad.raw?.(files)))
+        .map(problemLine)
+        .sort()
+      const wanted = [{ file: bad.file, path: bad.path, message: bad.message }, ...(bad.more ?? [])]
       assert.deepEqual(found, wanted.map(problemLine).sort())
     })
   }
@@ -1445,7 +1565,7 @@ test('eachBadSpecIsRefused', async t => {
 test('aSpecFileCoreJsonDoesntListIsRefused', () => {
   const root = write(goodFiles(), { 'capabilities/links.json': '{}\n' })
   assert.deepEqual(problems(root), [
-    { file: 'capabilities/links.json', path: '', message: 'core.json doesn\'t list it' },
+    { file: 'capabilities/links.json', path: '', message: "core.json doesn't list it" },
   ])
 })
 
@@ -1458,18 +1578,21 @@ test('aRepeatOutsideExamplesIsRefused', () => {
     {
       file: 'capabilities/notes.json',
       path: 'calls["notes.write"].args.body.default',
-      message: 'a $repeat can only go in an example\'s args or answer',
+      message: "a $repeat can only go in an example's args or answer",
     },
     {
       file: 'capabilities/slack.json',
       path: 'samples.demo["slack.history"].C0123ABCD[0].text',
-      message: 'a $repeat can only go in an example\'s args or answer',
+      message: "a $repeat can only go in an example's args or answer",
     },
   ])
 })
 
-const limits = new Map([['storageKey', [1, 64] as const], ['bigRange', [1, 5_000] as const],
-  ['fromNone', [0, 8] as const]])
+const limits = new Map([
+  ['storageKey', [1, 64] as const],
+  ['bigRange', [1, 5_000] as const],
+  ['fromNone', [0, 8] as const],
+])
 
 test('theGrammarTakesTodaysPatterns', () => {
   const today = [
@@ -1482,16 +1605,18 @@ test('theGrammarTakesTodaysPatterns', () => {
   for (const pattern of today) assert.ok(isSafePattern(pattern, limits), pattern)
   const code = (char: string) => char.charCodeAt(0)
   assert.deepEqual(parsePattern('[a-z0-9._-]{storageKey}', limits), {
-    atoms: [{
-      ranges: [
-        [code('a'), code('z')],
-        [code('0'), code('9')],
-        [code('.'), code('.')],
-        [code('_'), code('_')],
-        [code('-'), code('-')],
-      ],
-      count: { limit: 'storageKey' },
-    }],
+    atoms: [
+      {
+        ranges: [
+          [code('a'), code('z')],
+          [code('0'), code('9')],
+          [code('.'), code('.')],
+          [code('_'), code('_')],
+          [code('-'), code('-')],
+        ],
+        count: { limit: 'storageKey' },
+      },
+    ],
   })
   assert.deepEqual(parsePattern('[0-9]{10}\\.[0-9]{6}', limits), {
     atoms: [
@@ -1526,7 +1651,8 @@ function problem(pattern: string): string | undefined {
 }
 
 test('theGrammarRefusesAPatternWithTwoWaysToMatch', () => {
-  const twoWays = (first: number, then: number) => `atom ${first} repeats a varying number of ` +
+  const twoWays = (first: number, then: number) =>
+    `atom ${first} repeats a varying number of ` +
     `times and atom ${then} after it can take the same character, so a match could stop in ` +
     'more than one place'
   assert.equal(problem('[a-z]{1,3}a'), twoWays(1, 2))
@@ -1536,15 +1662,21 @@ test('theGrammarRefusesAPatternWithTwoWaysToMatch', () => {
   assert.equal(problem('[a-z0-9._-]{storageKey}a'), twoWays(1, 2))
   assert.equal(problem('a{0,3}'), 'the pattern can match an empty string')
   assert.equal(problem('a{0,3}[0-9]{fromNone}'), 'the pattern can match an empty string')
-  assert.equal(problem('a{1,1001}'),
-    '{1,1001} isn\'t a count from a lowest to a highest of 1 to 1000')
+  assert.equal(
+    problem('a{1,1001}'),
+    "{1,1001} isn't a count from a lowest to a highest of 1 to 1000",
+  )
   assert.equal(problem('a{bigRange}'), '{bigRange} needs to reach a highest of 1 to 1000')
   for (const escaped of ['\\-', '\\<', '\\/', '\\!', '\\_']) {
-    assert.equal(problem(`a${escaped}`),
-      `"${escaped}" isn't taken, as only a regex's special characters can be escaped`)
+    assert.equal(
+      problem(`a${escaped}`),
+      `"${escaped}" isn't taken, as only a regex's special characters can be escaped`,
+    )
   }
-  assert.equal(problem('[a\\_]'),
-    '"\\_" isn\'t taken, as only a regex\'s special characters and "-" can be escaped')
+  assert.equal(
+    problem('[a\\_]'),
+    '"\\_" isn\'t taken, as only a regex\'s special characters and "-" can be escaped',
+  )
 })
 
 test('theGrammarRefusesEverythingElse', () => {
@@ -1580,11 +1712,14 @@ test('anErrorNamesTheFileAndThePath', () => {
   slack(files).calls['slack.history'].args.limit.default = 'slackHistoryMost'
   const root = write(files)
   const message = '"slackHistoryMost" isn\'t a value limit of this spec or core.json'
-  assert.throws(() => loadSpecs(root), (error: unknown) => {
-    assert.ok(error instanceof SpecError)
-    const path = 'calls["slack.history"].args.limit.default'
-    assert.deepEqual(error.problems, [{ file: 'capabilities/slack.json', path, message }])
-    assert.equal(error.message, `capabilities/slack.json: ${path}: ${message}`)
-    return true
-  })
+  assert.throws(
+    () => loadSpecs(root),
+    (error: unknown) => {
+      assert.ok(error instanceof SpecError)
+      const path = 'calls["slack.history"].args.limit.default'
+      assert.deepEqual(error.problems, [{ file: 'capabilities/slack.json', path, message }])
+      assert.equal(error.message, `capabilities/slack.json: ${path}: ${message}`)
+      return true
+    },
+  )
 })

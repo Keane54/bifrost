@@ -49,8 +49,12 @@ export function readBase(repo: string, ref: string, lockFile: string): Base {
 // The text of the file at path, from the repo's root, in the commit, or undefined when the commit
 // has no such file. Any other trouble git has reading it is a BaseError starting with flag, the
 // option that asked for it, as a file that can't be read mustn't pass for one that isn't there.
-export function fileAt(repo: string, commit: string, path: string,
-  flag: string): string | undefined {
+export function fileAt(
+  repo: string,
+  commit: string,
+  path: string,
+  flag: string,
+): string | undefined {
   // ls-tree lists nothing and succeeds when the commit has no such file, and fails when git
   // can't read the commit's tree at all.
   let listed: string
@@ -58,8 +62,10 @@ export function fileAt(repo: string, commit: string, path: string,
     listed = git(repo, ['ls-tree', '-z', '--full-tree', commit, '--', path])
   } catch (error) {
     const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
-    throw new BaseError(`${flag}: git couldn't read ${path} at ${commit.slice(0, 12)}` +
-      (said === '' ? '' : `: ${said}`))
+    throw new BaseError(
+      `${flag}: git couldn't read ${path} at ${commit.slice(0, 12)}` +
+        (said === '' ? '' : `: ${said}`),
+    )
   }
   if (listed === '') return undefined
   const [mode, type, object] = listed.split('\t')[0].split(' ')
@@ -70,8 +76,10 @@ export function fileAt(repo: string, commit: string, path: string,
     return git(repo, ['cat-file', 'blob', object])
   } catch (error) {
     const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
-    throw new BaseError(`${flag}: ${path} is at ${commit.slice(0, 12)}, but git couldn't read ` +
-      `it${said === '' ? '' : `: ${said}`}`)
+    throw new BaseError(
+      `${flag}: ${path} is at ${commit.slice(0, 12)}, but git couldn't read ` +
+        `it${said === '' ? '' : `: ${said}`}`,
+    )
   }
 }
 
@@ -83,7 +91,9 @@ export function tagCommit(repo: string, tag: string): string | undefined {
 
 // Every tag here, by name.
 export function tags(repo: string): string[] {
-  return git(repo, ['tag', '--list']).split('\n').filter(tag => tag !== '')
+  return git(repo, ['tag', '--list'])
+    .split('\n')
+    .filter(tag => tag !== '')
 }
 
 // Whether the clone is shallow, so it may be missing commits and the tags on them.
@@ -99,8 +109,9 @@ function treePaths(repo: string, commit: string, flag: string): string[] {
     listed = git(repo, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', commit])
   } catch (error) {
     const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
-    throw new BaseError(`${flag}: git couldn't list ${commit.slice(0, 12)}` +
-      (said === '' ? '' : `: ${said}`))
+    throw new BaseError(
+      `${flag}: git couldn't list ${commit.slice(0, 12)}` + (said === '' ? '' : `: ${said}`),
+    )
   }
   return listed.split('\0').filter(path => path !== '')
 }
@@ -130,8 +141,11 @@ export function protocolIn(repo: string, commit: string): string | undefined {
 // such folder, as the protocol's own test fixtures are. So one folder is the protocol's, none
 // means there's no protocol lock to read, and two or more can't be told apart. Throws BaseError
 // starting with flag when git can't list the tree.
-export function protocolLocks(repo: string, commit: string,
-  flag: string): { locks: string[]; folders: string[] } {
+export function protocolLocks(
+  repo: string,
+  commit: string,
+  flag: string,
+): { locks: string[]; folders: string[] } {
   const paths = treePaths(repo, commit, flag)
   const locks = paths.filter(path => named(path, 'wire.lock.json'))
   const folderOf = (lock: string) => lock.slice(0, -'wire.lock.json'.length)
@@ -139,20 +153,26 @@ export function protocolLocks(repo: string, commit: string,
     const core = `${folderOf(lock)}core.json`
     return paths.includes(core) && besideCapabilities(paths, core)
   })
-  const folders = candidates.filter(lock => !candidates.some(other => other !== lock &&
-    folderOf(lock).startsWith(folderOf(other))))
+  const folders = candidates.filter(
+    lock => !candidates.some(other => other !== lock && folderOf(lock).startsWith(folderOf(other))),
+  )
   return { locks, folders }
 }
 
 // The base a run compares with: the one it's given, or with none, origin/main where HEAD left it
 // for a local run. CI has to give one, as a base the run picked for itself there could be the
 // change's own lock, so in CI a run without one is an error rather than a quiet fallback.
-export function chosenBase(repo: string, given: string | undefined,
-  ci: boolean): string | undefined {
+export function chosenBase(
+  repo: string,
+  given: string | undefined,
+  ci: boolean,
+): string | undefined {
   if (given !== undefined) return given
   if (ci) {
-    throw new BaseError('--base: CI has to name the commit whose wire.lock.json the specs are ' +
-      'checked against, as check.sh does with BIFROST_PROTOCOL_BASE')
+    throw new BaseError(
+      '--base: CI has to name the commit whose wire.lock.json the specs are ' +
+        'checked against, as check.sh does with BIFROST_PROTOCOL_BASE',
+    )
   }
   return defaultBase(repo)
 }

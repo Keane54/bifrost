@@ -39,7 +39,8 @@ import { stepSummary, summaryLines } from './src/plan.ts'
 import { releaseCheck, ReleaseError } from './src/releases.ts'
 import { run } from './src/run.ts'
 
-const usage = 'usage: node modules/protocol/generate.ts [--check] [--base <git ref>] ' +
+const usage =
+  'usage: node modules/protocol/generate.ts [--check] [--base <git ref>] ' +
   '[--base-lock <path>] [--record-release <tag>] | --check-release [--dry-run]'
 let check: boolean
 let given: string | undefined
@@ -50,8 +51,11 @@ let dryRun: boolean
 try {
   const { values } = parseArgs({
     options: {
-      check: { type: 'boolean' }, base: { type: 'string' }, 'base-lock': { type: 'string' },
-      'record-release': { type: 'string' }, 'check-release': { type: 'boolean' },
+      check: { type: 'boolean' },
+      base: { type: 'string' },
+      'base-lock': { type: 'string' },
+      'record-release': { type: 'string' },
+      'check-release': { type: 'boolean' },
       'dry-run': { type: 'boolean' },
     },
   })
@@ -62,10 +66,12 @@ try {
   checkRelease = values['check-release'] === true
   dryRun = values['dry-run'] === true
   if (check && record !== undefined) {
-    throw new Error('--record-release writes a row, so it can\'t go with --check')
+    throw new Error("--record-release writes a row, so it can't go with --check")
   }
-  if (checkRelease && Object.keys(values).some(key => key !== 'check-release' &&
-    key !== 'dry-run')) {
+  if (
+    checkRelease &&
+    Object.keys(values).some(key => key !== 'check-release' && key !== 'dry-run')
+  ) {
     throw new Error('--check-release only takes --dry-run')
   }
   if (dryRun && !checkRelease) throw new Error('--dry-run only goes with --check-release')
@@ -75,8 +81,11 @@ try {
 }
 
 const repo = join(import.meta.dirname, '..', '..')
-const known = (error: unknown) => error instanceof SpecError || error instanceof OutputError ||
-  error instanceof BaseError || error instanceof ReleaseError
+const known = (error: unknown) =>
+  error instanceof SpecError ||
+  error instanceof OutputError ||
+  error instanceof BaseError ||
+  error instanceof ReleaseError
 
 if (checkRelease) {
   try {
@@ -102,22 +111,30 @@ try {
   const base = chosenBase(repo, given, process.env.CI === 'true')
   const result = run(import.meta.dirname, repo, check, { base, baseLock, record })
   const short = result.base?.commit.slice(0, 12)
-  const named = given === undefined ? `origin/main where this branch left it (${short})`
-    : `${given} (${short})`
+  const named =
+    given === undefined ? `origin/main where this branch left it (${short})` : `${given} (${short})`
   if (result.base === undefined) {
-    console.log('There\'s no origin/main to compare with, so this took the checkout\'s ' +
-      'wire.lock.json as the base.')
+    console.log(
+      "There's no origin/main to compare with, so this took the checkout's " +
+        'wire.lock.json as the base.',
+    )
   } else if (!result.base.hadLock) {
-    console.log(`${named} has no wire.lock.json yet, so this is the lock's first commit and ` +
-      'took the checkout\'s lock as the base.')
+    console.log(
+      `${named} has no wire.lock.json yet, so this is the lock's first commit and ` +
+        "took the checkout's lock as the base.",
+    )
   } else if (result.base.movedFrom !== undefined) {
     console.log(`Checked the specs against ${result.base.movedFrom} at ${named}.`)
   } else {
     console.log(`Checked the specs against wire.lock.json at ${named}.`)
   }
   for (const line of summaryLines(result.plan)) console.log(line)
-  const summary = stepSummary(result.plan, result.breaches, result.base?.hadLock === false,
-    result.releaseRefusals)
+  const summary = stepSummary(
+    result.plan,
+    result.breaches,
+    result.base?.hadLock === false,
+    result.releaseRefusals,
+  )
   const summaryFile = process.env.GITHUB_STEP_SUMMARY
   if (summary !== '' && summaryFile !== undefined && summaryFile !== '') {
     appendFileSync(summaryFile, summary)
@@ -126,8 +143,10 @@ try {
   if (result.breaches.length > 0) {
     // Each breach once, by the spec file to edit, as the summary above leaves them out.
     for (const breach of result.breaches) console.error(breach)
-    console.error('Nothing was written. Undo these changes, or add the new call or limit ' +
-      'beside the old one.')
+    console.error(
+      'Nothing was written. Undo these changes, or add the new call or limit ' +
+        'beside the old one.',
+    )
     process.exit(1)
   }
   if (result.releaseRefusals.length > 0) {

@@ -22,7 +22,13 @@
 // the lock with baseLock instead.
 import { createHash } from 'node:crypto'
 import {
-  existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 
@@ -35,7 +41,13 @@ import { checkOutput, generatedFolders, OutputError, outputs } from './outputs.t
 import { planLock } from './plan.ts'
 import type { EntryPlan } from './plan.ts'
 import {
-  loadReleases, readReleases, recordRelease, releasesName, releasesText, tableProblems, tagReader,
+  loadReleases,
+  readReleases,
+  recordRelease,
+  releasesName,
+  releasesText,
+  tableProblems,
+  tagReader,
 } from './releases.ts'
 import type { ReleaseRow, Releases } from './releases.ts'
 
@@ -104,13 +116,17 @@ export function run(
   let base: RunResult['base']
   let baseLock: Lock | undefined
   let baseTable: Releases | undefined
-  const moved = options.baseLock !== undefined && options.baseLock !== lockFile
-    ? options.baseLock : undefined
+  const moved =
+    options.baseLock !== undefined && options.baseLock !== lockFile ? options.baseLock : undefined
   if (options.base !== undefined) {
     const found = readBase(repo, options.base, moved ?? lockFile)
     const short = found.commit.slice(0, 12)
-    base = { ref: found.ref, commit: found.commit, hadLock: found.lock !== undefined,
-      ...(moved === undefined ? {} : { movedFrom: moved }) }
+    base = {
+      ref: found.ref,
+      commit: found.commit,
+      hadLock: found.lock !== undefined,
+      ...(moved === undefined ? {} : { movedFrom: moved }),
+    }
     if (found.lock !== undefined) {
       baseLock = readLock(found.lock, `${moved ?? lockFile} at ${short}`)
       // The base's table sits beside its lock. A base from before the table has none, and then
@@ -124,35 +140,49 @@ export function run(
       // Only a base from before the lock can go without one.
       const trace = protocolIn(repo, base.commit)
       if (trace?.endsWith('wire.lock.json')) {
-        throw new BaseError(`--base: ${short} has ${trace}. If the protocol folder moved, pass ` +
-          `--base-lock ${trace}.`)
+        throw new BaseError(
+          `--base: ${short} has ${trace}. If the protocol folder moved, pass ` +
+            `--base-lock ${trace}.`,
+        )
       }
       if (trace !== undefined) {
-        throw new BaseError(`--base: ${short} has ${trace} but no wire.lock.json, so it isn't ` +
-          'a base from before the lock. Use a base that has the lock.')
+        throw new BaseError(
+          `--base: ${short} has ${trace} but no wire.lock.json, so it isn't ` +
+            'a base from before the lock. Use a base that has the lock.',
+        )
       }
     }
   }
   if (baseLock === undefined) {
     // A missing lock isn't an empty one, or deleting it would let any change through.
     if (!existsSync(lockPath)) {
-      throw new SpecError([{ file: 'wire.lock.json', path: '', message: 'isn\'t there, so put ' +
-        'back the committed one rather than starting a new lock' }])
+      throw new SpecError([
+        {
+          file: 'wire.lock.json',
+          path: '',
+          message:
+            "isn't there, so put " + 'back the committed one rather than starting a new lock',
+        },
+      ])
     }
     const text = readFileSync(lockPath, 'utf8')
     // Only the reviewed seed can stand in for a base's lock, as anything else could be a lock
     // rewritten to match a narrowing. Planning against the seed still refuses a narrowing.
-    if (base !== undefined &&
-      createHash('sha256').update(text).digest('hex') !== (options.seed ?? seedSha256)) {
-      throw new BaseError(`--base: ${base.commit.slice(0, 12)} has no wire.lock.json and ` +
-        `${lockFile} isn't the reviewed seed (seedSha256).`)
+    if (
+      base !== undefined &&
+      createHash('sha256').update(text).digest('hex') !== (options.seed ?? seedSha256)
+    ) {
+      throw new BaseError(
+        `--base: ${base.commit.slice(0, 12)} has no wire.lock.json and ` +
+          `${lockFile} isn't the reviewed seed (seedSha256).`,
+      )
     }
     baseLock = readLock(text)
   }
   let table = loadReleases(protocol)
   let recorded: ReleaseRow | undefined
   if (options.record !== undefined) {
-    ({ table, row: recorded } = recordRelease(repo, table, options.record, lockFile))
+    ;({ table, row: recorded } = recordRelease(repo, table, options.record, lockFile))
   }
   const plan = planLock(baseLock, specs)
   const result: RunResult = {
@@ -169,14 +199,20 @@ export function run(
   if (result.breaches.length > 0) return result
   // Recording a row needs the tags here anyway, so then every row has to have its tag, which
   // keeps a row no tag backs from riding in with it.
-  result.releaseRefusals = tableProblems(table, plan.lock, baseTable,
-    tagReader(repo, lockFile, releasesName), options.record !== undefined)
+  result.releaseRefusals = tableProblems(
+    table,
+    plan.lock,
+    baseTable,
+    tagReader(repo, lockFile, releasesName),
+    options.record !== undefined,
+  )
   if (result.releaseRefusals.length > 0) return result
 
   const docsFile = join(repo, docsPath)
   if (options.noDocs !== true && !existsSync(docsFile)) {
-    throw new OutputError(`${docsPath}: isn't there, so put it back, as the generator writes ` +
-      'its tables into it')
+    throw new OutputError(
+      `${docsPath}: isn't there, so put it back, as the generator writes ` + 'its tables into it',
+    )
   }
   const docs = options.noDocs === true ? undefined : readFileSync(docsFile, 'utf8')
   const files = outputs(specs, plan.lock, table, docs)
@@ -243,9 +279,11 @@ export function writeAll(repo: string, files: readonly (readonly [string, string
       renameSync(temp, full)
     } catch (error) {
       removeTemps()
-      throw new OutputError(`${path}: couldn't rename it into place ` +
-        `(${(error as Error).message}). ${place} of ${temps.length} files written. Remaining ` +
-        'files unchanged. Run the generator again.')
+      throw new OutputError(
+        `${path}: couldn't rename it into place ` +
+          `(${(error as Error).message}). ${place} of ${temps.length} files written. Remaining ` +
+          'files unchanged. Run the generator again.',
+      )
     }
   })
 }
