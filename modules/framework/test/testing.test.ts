@@ -1275,7 +1275,9 @@ test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
   // @ts-expect-error github isn't a capability this framework knows
   assert.throws(() => inventoryAt({ github: 1 }), unknownName)
   for (const revision of [0, -1, 1.5, Number.NaN]) {
-    assert.throws(() => inventoryAt({ slack: revision }), /slack needs a revision that's a whole/)
+    const message =
+      `Invalid revision for slack. Expected a whole number of 1 or more. Got ${revision}.`
+    assert.throws(() => inventoryAt({ slack: revision }), { message })
   }
   const later = { message: "Can't simulate slack revision 2. This SDK supports up to revision 1." }
   assert.throws(() => inventoryAt({ slack: 2 }), later)

@@ -37,7 +37,8 @@ export function inventoryFrom(
       throw new Error(`Unknown capability ${JSON.stringify(name)}.`)
     }
     if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) {
-      throw new Error(`${name} needs a revision that's a whole number from 1, not ${revision}`)
+      const expected = 'Expected a whole number of 1 or more.'
+      throw new Error(`Invalid revision for ${name}. ${expected} Got ${revision}.`)
     }
     if (revision > most) {
       const supported = `This SDK supports up to revision ${most}.`
