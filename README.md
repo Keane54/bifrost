@@ -101,9 +101,13 @@ framework:
     pnpm test:types             # the type tests, which tsc checks
     pnpm test:coverage          # V8 coverage, in modules/coverage as text, HTML and JSON
 
-`test:changed`, `test:types` and `test:coverage` print which packages they cover and which they
-leave out, before and after the run, so a pass there isn't the full check. `pnpm test:watch` and
-`pnpm test:ui` are there when you want them.
+`test:changed`, `test:types` and `test:coverage` print what they cover, what they skip and the
+command for the full suite, before and after the run, so a pass there isn't the full check. Judge
+any run by its exit status alone: when a type project's tsc can't run, Vitest exits with 1 but
+still counts its type tests as passed, and its JSON can say `"success": true`. Coverage has no
+thresholds yet, as V8 can't see code that runs bundled in a vm or in a child process, and they wait
+until that code is accounted for. `pnpm test:watch` and `pnpm test:ui` are there when you want
+them.
 
 Run any other test through the test sandbox, which keeps tests away from your real Claude Code
 files, the network and the Keychain:
