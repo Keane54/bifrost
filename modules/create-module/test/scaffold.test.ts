@@ -80,6 +80,7 @@ test('theIdComesFromTheFolderName', async t => {
     '.gitignore',
     'README.md',
     'bifrost-module.json',
+    'biome.json',
     'package.json',
     'pnpm-workspace.yaml',
     'sample-data.json',
@@ -369,20 +370,74 @@ test('theScaffoldsRulesAgreeWithTheFramework', async t => {
   const mark = '\u{301}'
   const memo = '\u{1F4DD}'
   const ids = [
-    'hello-module', 'ab', 'a', 'a'.repeat(40), 'a'.repeat(41), 'a1-', 'x-1-2', '1abc', '-abc',
-    'Hello', 'hello_module', 'hello.module', 'hello module', 'h\u{E9}llo', 'bifrost',
-    'heimdall', 'bifrost-tools', 'heimdall2', 'my\u{200B}module', '',
+    'hello-module',
+    'ab',
+    'a',
+    'a'.repeat(40),
+    'a'.repeat(41),
+    'a1-',
+    'x-1-2',
+    '1abc',
+    '-abc',
+    'Hello',
+    'hello_module',
+    'hello.module',
+    'hello module',
+    'h\u{E9}llo',
+    'bifrost',
+    'heimdall',
+    'bifrost-tools',
+    'heimdall2',
+    'my\u{200B}module',
+    '',
   ]
   const names = [
-    'Hello module', 'H', 'x'.repeat(40), 'x'.repeat(41), '', ' ', '\u{2800}', 'A\u{2800}',
-    '\u{3164}', 'Heimdall', 'heimdall', 'HEIMDALL', 'Bifrost', 'Bif rost', 'Heim\u{200D}dall',
-    'Bifrost tools', 'Notes\u{200B}', 'Notes\n', 'Notes\t', 'Note\u{202E}s', 'A\u{AD}B',
-    'Caf\u{E9}', `e${mark}`, `e${mark.repeat(4)}`, `e${mark.repeat(5)}`, '\u{65E5}\u{672C}',
-    `${memo} Notes`, memo.repeat(20), memo.repeat(21), 'Notes\u{FE0F}', '\u{200D}',
-    'Settings', 'event LOG', 'Re\u{200C}views', 'New\u{2800}session', 'Settings sync',
-    'Daily update - Not sent yet', 'Reviews \u{2013} mine', 'Launch\u{2212}pad', 'Reviews 2 - mine',
-    'Settings-sync', 'Launch -pad', 'Reviews \u{200C}- mine', 'Settings\u{2800}- sync',
-    'Settings\u{200C}-sync', 'PERFORMANCE\u{2014}Warning',
+    'Hello module',
+    'H',
+    'x'.repeat(40),
+    'x'.repeat(41),
+    '',
+    ' ',
+    '\u{2800}',
+    'A\u{2800}',
+    '\u{3164}',
+    'Heimdall',
+    'heimdall',
+    'HEIMDALL',
+    'Bifrost',
+    'Bif rost',
+    'Heim\u{200D}dall',
+    'Bifrost tools',
+    'Notes\u{200B}',
+    'Notes\n',
+    'Notes\t',
+    'Note\u{202E}s',
+    'A\u{AD}B',
+    'Caf\u{E9}',
+    `e${mark}`,
+    `e${mark.repeat(4)}`,
+    `e${mark.repeat(5)}`,
+    '\u{65E5}\u{672C}',
+    `${memo} Notes`,
+    memo.repeat(20),
+    memo.repeat(21),
+    'Notes\u{FE0F}',
+    '\u{200D}',
+    'Settings',
+    'event LOG',
+    'Re\u{200C}views',
+    'New\u{2800}session',
+    'Settings sync',
+    'Daily update - Not sent yet',
+    'Reviews \u{2013} mine',
+    'Launch\u{2212}pad',
+    'Reviews 2 - mine',
+    'Settings-sync',
+    'Launch -pad',
+    'Reviews \u{200C}- mine',
+    'Settings\u{2800}- sync',
+    'Settings\u{200C}-sync',
+    'PERFORMANCE\u{2014}Warning',
   ]
   const cases = [
     ...ids.map(id => [id, 'Demo module'] as const),
@@ -412,6 +467,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
     esbuild: framework.peerDependencies.esbuild,
     typescript: root.devDependencies.typescript,
     '@types/react': root.devDependencies['@types/react'],
+    '@biomejs/biome': root.devDependencies['@biomejs/biome'],
     pnpm: '12.3.4',
   })
   // The framework's command takes the module's own TypeScript as a peer, so the two can't differ.
@@ -441,6 +497,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   assert.equal(made.packageManager, packageManager)
   assert.deepEqual(made.dependencies, { [FRAMEWORK]: '1.4.0', react: versions.react })
   assert.deepEqual(made.devDependencies, {
+    '@biomejs/biome': versions['@biomejs/biome'],
     '@types/react': versions['@types/react'],
     esbuild: versions.esbuild,
     typescript: versions.typescript,
@@ -456,7 +513,29 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
     build: 'bifrost-module build',
     test: "bifrost-module build && node --test 'test/*.test.ts'",
     typecheck: 'tsc --noEmit',
+    lint: 'biome check',
+    format: 'biome format --write',
   })
+})
+
+// A new module lints with the workspace's own rules, so a non-null assertion or an explicit any is
+// an error there too, and its config names the schema of the Biome it pins. It formats the way the
+// workspace does, and the rest of the workspace's config is about its own files.
+test('aNewModuleLintsAsTheWorkspaceDoes', async t => {
+  const own = readJSON(join(workspace, 'biome.json'))
+  assert.deepEqual(own.linter.rules.style, { noNonNullAssertion: 'error' })
+  assert.deepEqual(own.linter.rules.suspicious, { noExplicitAny: 'error' })
+  const made = await scaffold({ folder: join(tempFolder(t), 'hello-module'), framework: '1.4.0' })
+  assert.deepEqual(readJSON(join(made.folder, 'biome.json')), {
+    $schema: `https://biomejs.dev/schemas/${versions['@biomejs/biome']}/schema.json`,
+    files: { includes: ['**/*.ts', '**/*.tsx'] },
+    formatter: own.formatter,
+    javascript: own.javascript,
+    json: { formatter: { enabled: false } },
+    assist: { enabled: false },
+    linter: own.linter,
+  })
+  assert.equal(own.$schema, `https://biomejs.dev/schemas/${versions['@biomejs/biome']}/schema.json`)
 })
 
 test('anUnreleasedCopyNeedsAFramework', t => {

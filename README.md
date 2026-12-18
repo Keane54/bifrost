@@ -84,9 +84,10 @@ Before each commit, run the same check as CI:
 The check also builds and tests the module workspace in `modules/`, so it needs Node 24.2 or later
 and pnpm, and its `modules-install` step needs the network, as it installs the workspace from its
 lockfile and fills pnpm's cache for the scaffold's offline test. To run only the workspace's
-checks, use `pnpm --dir modules test`. For one package's tests, run `node --test 'test/*.test.ts'`
-in its folder, with the glob in quotes so Node expands it, as Node 24 reads a bare folder after
-`--test` as a file to run.
+checks, use `pnpm --dir modules test`, and `pnpm --dir modules lint` to check its lint and layout
+with Biome, as a new module's `pnpm lint` does, writing nothing. For one
+package's tests, run `node --test 'test/*.test.ts'` in its folder, with the glob in quotes so Node
+expands it, as Node 24 reads a bare folder after `--test` as a file to run.
 
 Run any other test through the test sandbox, which keeps tests away from your real Claude Code
 files, the network and the Keychain:

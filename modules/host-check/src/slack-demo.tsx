@@ -26,6 +26,7 @@ import {
   useStorage,
 } from '@bifrost-modules/module-framework'
 import type { SlackMessage } from '@bifrost-modules/module-framework'
+import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 
 const ABOUT = 'https://example.com/'
@@ -120,7 +121,7 @@ function Digest() {
   const names = Object.fromEntries(channels.map(each => [each.id, each.name]))
   const failed =
     error === null ? null : <ErrorLine>{`Couldn't list the channels (${error.code}).`}</ErrorLine>
-  let body
+  let body: ReactNode
   if (failed !== null && channel === null) {
     body = failed
   } else if (channel === null && (loading || stored.loading)) {

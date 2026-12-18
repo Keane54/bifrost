@@ -330,24 +330,24 @@ export function useSlackUser(id: string | null): string | null {
 // ids to names, such as the ones useSlackUser and useSlackChannels give.
 export function slackText(text: string, names: Readonly<Record<string, string>> = {}): string {
   const named = (id: string) => (Object.hasOwn(names, id) ? names[id] : undefined)
-  return text.replace(/<([^<>]*)>|&(amp|lt|gt);/g, (_, inside?: string, escape = '') => {
-    if (inside === undefined) return escapes[escape] ?? ''
+  return text.replace(/<([^<>]*)>|&(amp|lt|gt);/g, (_, inside?: string, entity = '') => {
+    if (inside === undefined) return escapes[entity] ?? ''
     const bar = inside.indexOf('|')
     const target = bar < 0 ? inside : inside.slice(0, bar)
-    const label = bar < 0 ? '' : unescape(inside.slice(bar + 1))
+    const label = bar < 0 ? '' : unescapeSlack(inside.slice(bar + 1))
     if (target.startsWith('@')) return `@${named(target.slice(1)) ?? (label || 'someone')}`
     if (target.startsWith('#')) {
       const id = target.slice(1)
       return `#${named(id) ?? (label || id)}`
     }
     if (target.startsWith('!')) return label || `@${target.slice(1).split('^')[0]}`
-    return label || unescape(target)
+    return label || unescapeSlack(target)
   })
 }
 
 const escapes: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>' }
 
 // Turns Slack's three escapes back into their characters in one pass, so &amp;lt; becomes &lt;.
-function unescape(text: string): string {
-  return text.replace(/&(amp|lt|gt);/g, (_, escape: string) => escapes[escape] ?? '')
+function unescapeSlack(text: string): string {
+  return text.replace(/&(amp|lt|gt);/g, (_, entity: string) => escapes[entity] ?? '')
 }

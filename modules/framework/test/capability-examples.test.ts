@@ -92,8 +92,14 @@ test('everyCallHasAnAnswerAndARefusal', () => {
     assert.ok(calls.length > 0, spec.capability)
     for (const call of calls) {
       const own = spec.examples.filter(example => example.call === call)
-      assert.ok(own.some(example => 'answer' in example), `${call} has no example that answers`)
-      assert.ok(own.some(example => 'refused' in example), `${call} has no example that's refused`)
+      assert.ok(
+        own.some(example => 'answer' in example),
+        `${call} has no example that answers`,
+      )
+      assert.ok(
+        own.some(example => 'refused' in example),
+        `${call} has no example that's refused`,
+      )
     }
   }
 })

@@ -46,6 +46,12 @@ const host = globalThis as typeof globalThis & {
   __bifrostOnSignal?: (name: string, value: unknown) => void
 }
 
+// Sends one of Bifrost's signals the way the host does, through the dispatcher onSignal sets.
+function signal(name: string, value: unknown) {
+  assert.ok(host.__bifrostOnSignal, 'onSignal sets __bifrostOnSignal')
+  host.__bifrostOnSignal(name, value)
+}
+
 // The error the host rejects a call with, for a refusal of its own or one from Bifrost.
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { code })
 
@@ -79,6 +85,7 @@ function hold(): Held[] {
 // in its latest render.
 function probe<T>(hook: () => T): () => T {
   let latest: { value: T } | undefined
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Probe() {
     latest = { value: hook() }
     return null
@@ -173,6 +180,7 @@ test('aRefusalRejectsWithItsCode', async () => {
   await assert.rejects(lost, error => {
     assert.ok(error instanceof BifrostCallError)
     assert.equal(error.code, 'call-failed')
+    assert.equal(error.message, "Can't send sessions.list. The module host is unavailable.")
     return true
   })
 })
@@ -187,20 +195,24 @@ test('signalsReachEveryListenerAndUnsubscribeWorks', t => {
   })
   const second = onSignal('refresh', hear('second'))
   const update = onSignal('update', hear('update'))
-  t.after(() => [second, update, broken].forEach(unsubscribe => unsubscribe()))
+  t.after(() =>
+    [second, update, broken].forEach(unsubscribe => {
+      unsubscribe()
+    }),
+  )
   assert.equal(typeof host.__bifrostOnSignal, 'function')
 
   // A listener that throws is reported and doesn't stop the ones after it.
-  host.__bifrostOnSignal!('refresh', null)
+  signal('refresh', null)
   assert.deepEqual(heard, ['first null', 'second null'])
   assert.equal(errors.mock.callCount(), 1)
 
   // Unsubscribing twice is harmless, and a signal nobody listens for is dropped.
   first()
   first()
-  host.__bifrostOnSignal!('refresh', null)
-  host.__bifrostOnSignal!('update', { channel: 'general' })
-  host.__bifrostOnSignal!('later', null)
+  signal('refresh', null)
+  signal('update', { channel: 'general' })
+  signal('later', null)
   assert.deepEqual(heard, [
     'first null',
     'second null',
@@ -214,10 +226,14 @@ test('panelsAndFocusReachTheirListeners', t => {
   const heard: string[] = []
   const panels = onSignal('panels', value => heard.push(`panels ${JSON.stringify(value)}`))
   const focus = onSignal('focus', value => heard.push(`focus ${JSON.stringify(value)}`))
-  t.after(() => [panels, focus].forEach(unsubscribe => unsubscribe()))
+  t.after(() =>
+    [panels, focus].forEach(unsubscribe => {
+      unsubscribe()
+    }),
+  )
 
-  host.__bifrostOnSignal!('panels', ['main', 'detail'])
-  host.__bifrostOnSignal!('focus', 'detail')
+  signal('panels', ['main', 'detail'])
+  signal('focus', 'detail')
   assert.deepEqual(heard, ['panels ["main","detail"]', 'focus "detail"'])
 })
 
@@ -228,9 +244,13 @@ test('onSignalPutsTheDispatcherBackAfterAReplace', t => {
   const first = onSignal('refresh', () => heard.push('first'))
   host.__bifrostOnSignal = () => heard.push('replaced')
   const second = onSignal('refresh', () => heard.push('second'))
-  t.after(() => [first, second].forEach(unsubscribe => unsubscribe()))
+  t.after(() =>
+    [first, second].forEach(unsubscribe => {
+      unsubscribe()
+    }),
+  )
 
-  host.__bifrostOnSignal!('refresh', null)
+  signal('refresh', null)
   assert.deepEqual(heard, ['first', 'second'])
 })
 
@@ -341,6 +361,7 @@ test('useRefreshRunsOnTheSignal', async () => {
   let removed = false
   let setLabel = (_label: string) => {}
   let setShown = (_shown: boolean) => {}
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Listener({ label }: { label: string }) {
     useRefresh(() => heard.push(label))
     React.useEffect(() => {
@@ -354,6 +375,7 @@ test('useRefreshRunsOnTheSignal', async () => {
     )
     return null
   }
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Shelf() {
     const [label, changeLabel] = React.useState('first')
     const [shown, changeShown] = React.useState(true)
@@ -365,20 +387,20 @@ test('useRefreshRunsOnTheSignal', async () => {
   createRoot().render(h(Shelf))
   await waitFor(() => committed.includes('first'), 'the listener going on')
 
-  host.__bifrostOnSignal!('refresh', null)
-  host.__bifrostOnSignal!('update', null)
+  signal('refresh', null)
+  signal('update', null)
   assert.deepEqual(heard, ['first'])
 
   // The listener from the latest render is the one that runs.
   setLabel('second')
   await waitFor(() => committed.includes('second'), 'the new listener')
-  host.__bifrostOnSignal!('refresh', null)
+  signal('refresh', null)
   assert.deepEqual(heard, ['first', 'second'])
 
   // Once the component has gone it hears nothing.
   setShown(false)
   await waitFor(() => removed, 'the listener going')
-  host.__bifrostOnSignal!('refresh', null)
+  signal('refresh', null)
   assert.deepEqual(heard, ['first', 'second'])
 })
 
@@ -454,6 +476,7 @@ test('useModuleJobKeepsOnlyTheNewestRun', async () => {
 // reach its listeners.
 function mount<T>(t: TestContext, hook: () => T): () => T {
   let latest: { value: T } | undefined
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Probe() {
     latest = { value: hook() }
     return null
@@ -467,9 +490,6 @@ function mount<T>(t: TestContext, hook: () => T): () => T {
     return latest.value
   }
 }
-
-// Sends one of Bifrost's signals the way the host does.
-const signal = (name: string, value: unknown) => host.__bifrostOnSignal!(name, value)
 
 const channel = 'C0123ABCD'
 const otherChannel = 'C0456EFGH'
@@ -552,6 +572,7 @@ test('useSlackKeepsTheLastPageWhileItReloads', async t => {
 test('useSlackStartsANewChannelFromNothing', async t => {
   const calls = hold()
   let latest: ReturnType<typeof useSlack> | undefined
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Probe({ id }: { id: string | null }) {
     latest = useSlack(id)
     return null
@@ -559,7 +580,10 @@ test('useSlackStartsANewChannelFromNothing', async t => {
   record()
   const root = createRoot()
   t.after(() => root.render(null))
-  const slack = () => latest!
+  const slack = () => {
+    assert.ok(latest, 'the probe rendered')
+    return latest
+  }
   root.render(h(Probe, { id: channel }))
   await waitFor(() => calls.length === 1, 'the first ask')
   calls[0].answer(pageOf('First'))
@@ -714,6 +738,7 @@ test('aFailedReadWaitsForRefresh', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { calls, state } = standOrRefuse(() => pageOf('Waiting', true))
   let latest: ReturnType<typeof useSlack> | undefined
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Moving({ id }: { id: string }) {
     latest = useSlack(id)
     return null
@@ -722,11 +747,12 @@ test('aFailedReadWaitsForRefresh', async t => {
   const root = createRoot()
   t.after(() => root.render(null))
   root.render(h(Moving, { id: channel }))
-  const hooks = [
-    () => latest!,
-    mount(t, () => useSlack(channel)),
-    mount(t, () => useSlack(otherChannel)),
-  ]
+  const moving = () => {
+    assert.ok(latest, 'Moving rendered')
+    return latest
+  }
+  const onChannel = mount(t, () => useSlack(channel))
+  const hooks = [moving, onChannel, mount(t, () => useSlack(otherChannel))]
   const asked = async (count: number, what: string) => {
     await drain()
     assert.equal(calls.length, count, what)
@@ -756,7 +782,7 @@ test('aFailedReadWaitsForRefresh', async t => {
   state.code = 'call-failed'
   signal('update', both)
   await asked(15, 'the updates that find the next failed reads')
-  hooks[1]!().reload()
+  onChannel().reload()
   await asked(16, 'the reload')
   root.render(h(Moving, { id: otherChannel }))
   await asked(17, 'another channel')
@@ -822,6 +848,7 @@ test('slackConnectingOrGoingWakesAStoppedHook', async t => {
 test('theRetryStopsOnUnmountAndOnANewChannel', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const calls = stand((_, args) => pageOf('Waiting', args.channel === channel))
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Probe({ id }: { id: string }) {
     useSlack(id)
     return null

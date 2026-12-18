@@ -369,6 +369,12 @@ show_review "$logs/capabilities.log"
 # The module workspace's build, type check and tests: the framework, the scaffold, the host check's
 # test module and the workspace's own tests of the Release and host check workflows.
 run_step modules-install modules_install
+# Biome's lint of the module workspace's TypeScript, with the rules in modules/biome.json. biome ci
+# only reads, and the log lists only the errors, which are what fail the step, so the warnings
+# can't push them past the 20 diagnostics Biome shows. Biome colours its output whenever the
+# terminal type allows it, even into a file, so the colours are off for a log that reads plainly.
+run_step modules-lint --after modules-install \
+    pnpm --dir modules exec biome ci --colors=off --diagnostic-level=error
 run_step modules --after modules-install pnpm --dir modules test
 run_step resolve resolve_package
 run_step sandbox-selftest scripts/test-run-sandboxed.sh

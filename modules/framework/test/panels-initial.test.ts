@@ -35,9 +35,9 @@ test('theDispatcherIsInPlaceAtImport', async () => {
     const url = new URL('../src/client/signals.ts?fresh', import.meta.url).href
     const fresh: typeof import('../src/client/signals.ts') = await import(url)
     const installed = hook()
-    assert.equal(typeof installed, 'function')
+    assert.ok(typeof installed === 'function')
     assert.equal(fresh.lastPanels(), null)
-    installed!('panels', ['main'])
+    installed('panels', ['main'])
     assert.deepEqual(fresh.lastPanels(), ['main'])
   } finally {
     host.__bifrostOnSignal = loaded
@@ -49,6 +49,7 @@ test('theDispatcherIsInPlaceAtImport', async () => {
 test('panelsRendersEveryPanelUntilTheFirstSignal', t => {
   const batches = record()
   const seen: (readonly string[] | null)[] = []
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Watcher() {
     seen.push(usePanels())
     return null

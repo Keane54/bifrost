@@ -9,6 +9,7 @@
   "scripts": {
     "build": "pnpm --filter '@bifrost-modules/*' run build",
     "typecheck": "pnpm -r run typecheck",
+    "lint": "biome check",
     "test": "pnpm build && pnpm typecheck && pnpm test:packages && pnpm test:workspace",
     "test:packages": "pnpm -r --workspace-concurrency 1 run test",
     "test:workspace": "node --test 'test/*.test.ts'",
@@ -16,6 +17,7 @@
     "seed-offline": "node scripts/seed-offline.ts"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "typescript": "7.1.1-rc"

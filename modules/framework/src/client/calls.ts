@@ -102,7 +102,10 @@ export async function call<T>(
   given: Record<string, Json | undefined> = {},
 ): Promise<T> {
   try {
-    return (await host.__bifrostCall!(name, args(given))) as T
+    if (host.__bifrostCall === undefined) {
+      throw new Error(`Can't send ${name}. The module host is unavailable.`)
+    }
+    return (await host.__bifrostCall(name, args(given))) as T
   } catch (error) {
     const code = (error as { code?: unknown } | null | undefined)?.code
     const message = error instanceof Error ? error.message : String(error)

@@ -162,7 +162,10 @@ const mainPanel: Op[] = [
 const check = (ops: unknown[]) => new BatchChecker(['main']).check([...mainPanel, ...ops])
 
 test('aGapOutsideItsRangeIsRefused', () => {
-  const stack = (gap: number) => [['create', 2, 'Stack', { gap }], ['append', 1, 2]]
+  const stack = (gap: number) => [
+    ['create', 2, 'Stack', { gap }],
+    ['append', 1, 2],
+  ]
   assert.deepEqual(check(stack(40)), ["Stack node 2: gap 40 isn't a whole number from 0 to 32"])
   assert.deepEqual(check(stack(8.5)), ["Stack node 2: gap 8.5 isn't a whole number from 0 to 32"])
   assert.deepEqual(check(stack(32)), [])
@@ -170,7 +173,10 @@ test('aGapOutsideItsRangeIsRefused', () => {
 
 // The cap counts UTF-16 units, so 100 emoji and a letter are 201 of them.
 test('aLabelOverItsCapIsRefused', () => {
-  const button = (label: string) => [['create', 2, 'Button', { label }], ['append', 1, 2]]
+  const button = (label: string) => [
+    ['create', 2, 'Button', { label }],
+    ['append', 1, 2],
+  ]
   const label = '\u{1F600}'.repeat(100) + 'x'
   assert.equal(label.length, 201)
   assert.deepEqual(check(button(label)), [
@@ -209,37 +215,65 @@ test('aPanelTheManifestDoesntNameIsRefused', () => {
 
 test('aBlockAtTheRootThatIsntAPanelIsRefused', () => {
   const checker = new BatchChecker(['main'])
-  assert.deepEqual(checker.check([['create', 1, 'Stack', {}], ['append', 0, 1]]), [
-    "Stack node 1 can't go at the root, which only takes Panels",
-  ])
-  assert.deepEqual(checker.check([['text', 1, 'Loose'], ['append', 0, 1]]), [
-    "The text node 1 can't go at the root, which only takes Panels",
-  ])
+  assert.deepEqual(
+    checker.check([
+      ['create', 1, 'Stack', {}],
+      ['append', 0, 1],
+    ]),
+    ["Stack node 1 can't go at the root, which only takes Panels"],
+  )
+  assert.deepEqual(
+    checker.check([
+      ['text', 1, 'Loose'],
+      ['append', 0, 1],
+    ]),
+    ["The text node 1 can't go at the root, which only takes Panels"],
+  )
   // And a Panel only goes at the root.
-  const inner = [['create', 2, 'Panel', { id: 'detail' }], ['append', 1, 2]]
+  const inner = [
+    ['create', 2, 'Panel', { id: 'detail' }],
+    ['append', 1, 2],
+  ]
   assert.deepEqual(new BatchChecker(['main', 'detail']).check([...mainPanel, ...inner]), [
     "Panel node 2 can't go in Panel node 1, as a Panel only goes at the root",
   ])
 })
 
 test('anUnknownPropIsRefused', () => {
-  assert.deepEqual(check([['create', 2, 'Stack', { colour: 'red' }], ['append', 1, 2]]), [
-    `Stack node 2 has a prop Heimdall doesn't know, "colour", as it only takes gap and align`,
-  ])
+  assert.deepEqual(
+    check([
+      ['create', 2, 'Stack', { colour: 'red' }],
+      ['append', 1, 2],
+    ]),
+    [`Stack node 2 has a prop Heimdall doesn't know, "colour", as it only takes gap and align`],
+  )
   // A null prop is left out on the way to the screen, but an update can't take away one the block
   // doesn't have.
-  assert.deepEqual(check([['create', 2, 'Stack', { colour: null }], ['append', 1, 2]]), [])
+  assert.deepEqual(
+    check([
+      ['create', 2, 'Stack', { colour: null }],
+      ['append', 1, 2],
+    ]),
+    [],
+  )
   assert.deepEqual(check([['update', 1, { colour: null }]]), [
     `Panel node 1 has a prop Heimdall doesn't know, "colour", as it only takes id`,
   ])
 })
 
 test('aMissingRequiredPropIsRefused', () => {
-  assert.deepEqual(check([['create', 2, 'Stat', { label: 'Sessions' }], ['append', 1, 2]]), [
-    'Stat node 2: value is required',
-  ])
+  assert.deepEqual(
+    check([
+      ['create', 2, 'Stat', { label: 'Sessions' }],
+      ['append', 1, 2],
+    ]),
+    ['Stat node 2: value is required'],
+  )
   // Taking one away later is refused too.
-  const stat = [['create', 2, 'Stat', { label: 'Sessions', value: '3' }], ['append', 1, 2]]
+  const stat = [
+    ['create', 2, 'Stat', { label: 'Sessions', value: '3' }],
+    ['append', 1, 2],
+  ]
   assert.deepEqual(check([...stat, ['update', 2, { value: null }]]), [
     'Stat node 2: value is required',
   ])
@@ -258,7 +292,10 @@ test('aHiddenCharacterInARawOpIsRefused', () => {
   // A text node can hold lines.
   assert.deepEqual(check(text('one\ntwo\tthree')), [])
 
-  const button = (label: string) => [['create', 2, 'Button', { label }], ['append', 1, 2]]
+  const button = (label: string) => [
+    ['create', 2, 'Button', { label }],
+    ['append', 1, 2],
+  ]
   assert.deepEqual(check(button('Save\u{202E}')), [
     'Button node 2: label holds the hidden character U+202E, which Heimdall refuses in any text',
   ])
@@ -278,14 +315,14 @@ test('aHiddenCharacterInARawOpIsRefused', () => {
 // A chain of Stacks under the Panel, where node n sits at depth n, built top down as a person
 // would write the ops, or bottom up and hung on the root last, as the renderer sends a new tree.
 function chain(deepest: number, bottomUp = false): Op[] {
-  const made: Op[] = [['create', 1, 'Panel', { id: 'main' }]]
-  const hung: Op[] = []
+  const stacks: { made: Op; hung: Op }[] = []
   for (let id = 2; id <= deepest; id++) {
-    made.push(['create', id, 'Stack', {}])
-    hung.push(['append', id - 1, id])
+    stacks.push({ made: ['create', id, 'Stack', {}], hung: ['append', id - 1, id] })
   }
-  if (!bottomUp) return [...mainPanel, ...made.slice(1).flatMap((op, at) => [op, hung[at]!])]
-  return [...made, ...hung.reverse(), ['append', 0, 1]]
+  if (!bottomUp) return [...mainPanel, ...stacks.flatMap(stack => [stack.made, stack.hung])]
+  const made = stacks.map(stack => stack.made)
+  const hung = stacks.map(stack => stack.hung).reverse()
+  return [['create', 1, 'Panel', { id: 'main' }], ...made, ...hung, ['append', 0, 1]]
 }
 
 test('tooDeepATreeIsRefused', () => {
@@ -309,7 +346,10 @@ test('aNodeOverTheCapIsRefused', () => {
   const full: Op[] = [...mainPanel]
   for (let id = 2; id <= 5_000; id++) full.push(['create', id, 'Stack', {}], ['append', 1, id])
   assert.deepEqual(checker.check(full), [])
-  const one = (id: number): Op[] => [['create', id, 'Stack', {}], ['append', 1, id]]
+  const one = (id: number): Op[] => [
+    ['create', id, 'Stack', {}],
+    ['append', 1, id],
+  ]
   assert.deepEqual(checker.check(one(5_001)), [
     "Op 0 makes node 5001, which would take the tree over Heimdall's cap of 5,000 nodes",
   ])
@@ -322,7 +362,10 @@ test('aNodeOverTheCapIsRefused', () => {
 test('aRefusedBatchChangesNothing', () => {
   const checker = new BatchChecker(['main'])
   assert.deepEqual(checker.check(mainPanel), [])
-  const stack: Op[] = [['create', 2, 'Stack', {}], ['append', 1, 2]]
+  const stack: Op[] = [
+    ['create', 2, 'Stack', {}],
+    ['append', 1, 2],
+  ]
   assert.deepEqual(checker.check([...stack, ['setText', 2, 'Not text']]), [
     "Op 2 sets the text of Stack node 2, which isn't a text node",
   ])
@@ -396,8 +439,7 @@ test('aSourceLinkNeedsExactlyOneTarget', () => {
 
 test('aSourceLinkWithABadHrefIsRefused', () => {
   const refused = (href: Json) => check(sourceLink({ label: 'Docs', href }))
-  const rule =
-    'must be an https URL to a public host, with no login details or custom port.'
+  const rule = 'must be an https URL to a public host, with no login details or custom port.'
   for (const href of ['http://example.com/', 'https://a.com@evil.test/', 'https://localhost/']) {
     assert.deepEqual(refused(href), [`SourceLink node 2: href ${JSON.stringify(href)} ${rule}`])
   }
@@ -411,8 +453,7 @@ test('aSourceLinkWithABadHrefIsRefused', () => {
 
   // A slack ref is exactly channel and ts, and thread for a reply, each one of Slack's ids, so a
   // direct message's id, an extra key or a thread that isn't a ts is refused.
-  const message =
-    'must be {channel, ts} with Slack ids, plus thread for a reply.'
+  const message = 'must be {channel, ts} with Slack ids, plus thread for a reply.'
   for (const slack of [
     { ...slackRef, channel: 'D0123ABCD' },
     { ...slackRef, ts: '1765101800' },
@@ -738,7 +779,13 @@ test('aSampleBifrostWouldRefuseIsRefused', () => {
   }))
   const slack: [string, unknown][] = [
     ['slack.channels', twentyOne],
-    ['slack.channels', [{ id: channel, name: 'a' }, { id: channel, name: 'b' }]],
+    [
+      'slack.channels',
+      [
+        { id: channel, name: 'a' },
+        { id: channel, name: 'b' },
+      ],
+    ],
     ['slack.channels', [{ id: 'D0123ABCD', name: 'direct' }]],
     ['slack.channels', [{ id: channel, name: ' \u{200B} ' }]],
     ['slack.channels', [{ id: channel }]],
@@ -878,14 +925,16 @@ test('aChannelNotInTheSampleIsNotChosen', async () => {
 // oldest first.
 test('aSlackPageFitsTheHostsLine', async () => {
   const stamps = Array.from({ length: 50 }, (_, index) => `${1765101600 + index}.000100`)
-  const long = stamps.map(ts => message(ts, { text: '\u{E9}'.repeat(4_000) })).reverse()
+  const oldestFirst = stamps.map(ts => message(ts, { text: '\u{E9}'.repeat(4_000) }))
+  const long = [...oldestFirst].reverse()
   const threadKey = `${channel}/${stamps[0]}`
   const answer = sampleAnswers({
     version: 1,
     calls: {
       'slack.channels': [{ id: channel, name: 'team-chat' }],
       'slack.history': { [channel]: long },
-      'slack.thread': { [threadKey]: [long.at(-1)!, ...long.slice(0, -1).reverse()] },
+      // The thread's parent, then its replies, oldest first.
+      'slack.thread': { [threadKey]: oldestFirst },
     },
   })
   const fitted = async (name: string, args: Json) => {
@@ -965,12 +1014,18 @@ test('slackCallsNeedSlackRead', async () => {
   const without = runModule(code, { manifest, answer })
   await without.settle()
   const names = ['slack.channels', 'slack.history', 'slack.thread', 'slack.user']
-  assert.deepEqual([...without.logs].sort(), names.map(name => `${name} not-allowed`))
+  assert.deepEqual(
+    [...without.logs].sort(),
+    names.map(name => `${name} not-allowed`),
+  )
 
   const permissions = [{ id: 'slack-read', reason: 'Shows the newest messages.' }]
   const asking = runModule(code, { manifest: { ...manifest, permissions }, answer })
   await asking.settle()
-  assert.deepEqual([...asking.logs].sort(), names.map(name => `${name} answered true`))
+  assert.deepEqual(
+    [...asking.logs].sort(),
+    names.map(name => `${name} answered true`),
+  )
 })
 
 // A run's slackChannels are the channels the user chose, so a call for any other is turned down

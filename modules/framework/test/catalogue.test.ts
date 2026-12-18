@@ -103,8 +103,11 @@ test('eachPathSendsItsWireNameWithTheArgsTheCatalogueLists', async () => {
     const options = entry.args.filter(arg => arg.options)
     const group = Object.fromEntries(options.map(arg => [arg.name, value(arg.name)]))
     await sdk.get(path)?.(...positional, ...(options.length > 0 ? [group] : []))
-    assert.deepEqual(sent, [[entry.wire,
-      Object.fromEntries(entry.args.map(arg => [arg.name, value(arg.name)]))]], path)
+    assert.deepEqual(
+      sent,
+      [[entry.wire, Object.fromEntries(entry.args.map(arg => [arg.name, value(arg.name)]))]],
+      path,
+    )
   }
 })
 

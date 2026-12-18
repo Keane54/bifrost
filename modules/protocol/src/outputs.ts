@@ -96,7 +96,7 @@ export function checkOutput(path: string, text: string): void {
       throw new OutputError(`${path}:${place + 1}: the line is ${line.length} columns, over ` +
         `the ${lineMost} a line can have`)
     }
-    const outside = /[^\x00-\x7f]/.exec(line)
+    const outside = /[\x80-\uffff]/.exec(line)
     if (outside !== null) {
       throw new OutputError(`${path}:${place + 1}: the line holds a character outside ASCII, ` +
         'which needs to be an escape')

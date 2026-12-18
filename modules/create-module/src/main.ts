@@ -11,8 +11,7 @@ import { parseArgs } from 'node:util'
 import { scaffold } from './scaffold.ts'
 import { isTooOld } from './versions.ts'
 
-const usage =
-  'Usage: pnpm create @bifrost-modules/module <folder> [--id <id>] [--name <name>]'
+const usage = 'Usage: pnpm create @bifrost-modules/module <folder> [--id <id>] [--name <name>]'
 
 // Every copy in the repo is 0.0.0, and the Release workflow writes the real version in before it
 // packs one, so 0.0.0 means this copy has no framework release to pin.
@@ -24,14 +23,10 @@ function ownVersion(): string {
   return version
 }
 
-async function main(args: string[]): Promise<number> {
-  if (isTooOld(process.versions.node)) {
-    console.error(`create-module needs Node 24.2 or later, and this is ${process.versions.node}.`)
-    return 1
-  }
-  let parsed
+// The arguments as parseArgs reads them, or null for ones it can't read, such as an unknown flag.
+function parse(args: string[]) {
   try {
-    parsed = parseArgs({
+    return parseArgs({
       args,
       allowPositionals: true,
       options: {
@@ -41,6 +36,17 @@ async function main(args: string[]): Promise<number> {
       },
     })
   } catch {
+    return null
+  }
+}
+
+async function main(args: string[]): Promise<number> {
+  if (isTooOld(process.versions.node)) {
+    console.error(`create-module needs Node 24.2 or later, and this is ${process.versions.node}.`)
+    return 1
+  }
+  const parsed = parse(args)
+  if (parsed === null) {
     console.error(usage)
     return 2
   }

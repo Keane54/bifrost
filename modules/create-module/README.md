@@ -32,6 +32,8 @@ releasing, and Bifrost's module guide, `docs/writing-modules.md` in the Bifrost 
 rest.
 
 The new module pins `@bifrost-modules/module-framework` at this package's own version, so it starts
-on the framework it was released with, and pins React, esbuild and TypeScript exactly too. It needs
-Node 24.2 or later and pnpm, and it won't go inside a Bifrost checkout, as a module lives in a repo
-of its own.
+on the framework it was released with, and pins React, esbuild, TypeScript and Biome exactly too.
+`pnpm lint` runs `biome check` over its code, so it checks formatting as well as lint, with a
+non-null assertion or an explicit `any` as an error, and `pnpm format` tidies the formatting.
+It needs Node 24.2 or later and pnpm, and it won't go inside a Bifrost checkout, as a module lives
+in a repo of its own.

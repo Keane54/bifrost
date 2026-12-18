@@ -374,7 +374,7 @@ function readJSON(root: string, check: FileCheck): Obj | undefined {
     return undefined
   }
   const text = readFileSync(path, 'utf8')
-  const outside = /[^\x00-\x7f]/.exec(text)
+  const outside = /[\x80-\uffff]/.exec(text)
   if (outside !== null) {
     const lines = text.slice(0, outside.index).split('\n')
     const code = (outside[0].codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')
@@ -606,7 +606,10 @@ function swiftCase(
   what: string,
   define: Define,
 ): void {
-  if (!has(raw, 'swift')) return define(check, space, what, camel(id), path)
+  if (!has(raw, 'swift')) {
+    define(check, space, what, camel(id), path)
+    return
+  }
   const name = check.name([...path, 'swift'], raw.swift, names.lower, what)
   if (name !== undefined) define(check, space, what, name, [...path, 'swift'])
 }
@@ -1476,7 +1479,9 @@ function grants(scope: Scope, path: Path, value: unknown): void {
 // as a long string wouldn't fit on a line of the spec.
 function repeats(check: FileCheck, path: Path, value: unknown): void {
   if (Array.isArray(value)) {
-    value.forEach((item, place) => repeats(check, [...path, place], item))
+    value.forEach((item, place) => {
+      repeats(check, [...path, place], item)
+    })
   } else if (isObject(value) && has(value, '$repeat')) {
     check.object(path, value, 'a $repeat', ['$repeat', 'times'], ['times'])
     check.string([...path, '$repeat'], value.$repeat)
@@ -1511,7 +1516,9 @@ function texts(check: FileCheck, value: unknown, path: Path, skip: (path: Path) 
   if (typeof value === 'string') {
     textProblem(check, path, value, path.at(-1) === 'lines', '')
   } else if (Array.isArray(value)) {
-    value.forEach((item, place) => texts(check, item, [...path, place], skip))
+    value.forEach((item, place) => {
+      texts(check, item, [...path, place], skip)
+    })
   } else if (isObject(value)) {
     for (const [key, item] of Object.entries(value)) {
       if (skip([...path, key])) continue

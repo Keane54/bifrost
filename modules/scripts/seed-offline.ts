@@ -4,9 +4,11 @@
 // but a --frozen-lockfile install of this workspace never fills that cache, so on a fresh machine
 // the test fails with ERR_PNPM_NO_OFFLINE_META. This scaffolds a module in a temporary folder,
 // against this workspace's framework, and resolves it with pnpm install --lockfile-only, which
-// reads the registry into the cache without installing anything. It's the one step of the module
-// checks that needs the network, so check.sh runs it in its install step, after the workspace's
-// own install.
+// reads the registry into the cache without installing anything. The packages themselves, the
+// platform binaries of esbuild, TypeScript and Biome included, come from the workspace's own
+// install into pnpm's store, as scaffold.test.ts holds the scaffold to the workspace's versions.
+// It's the one step of the module checks that needs the network, so check.sh runs it in its
+// install step, after the workspace's own install.
 //
 // Usage: node scripts/seed-offline.ts, or pnpm seed-offline from the workspace.
 import { execFileSync } from 'node:child_process'

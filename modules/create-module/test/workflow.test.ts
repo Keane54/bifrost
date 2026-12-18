@@ -187,7 +187,10 @@ test('onlyTheReleaseJobCanWriteAndItRunsNoTests', () => {
   const last = releaseSteps.at(-1) ?? []
   assert.deepEqual(pairs(child(last, 'env').children), ['GH_TOKEN: ${{ github.token }}'])
   const others = [...checkSteps, ...releaseSteps.slice(0, -1)]
-  assert.deepEqual(others.filter(step => keys(step).includes('env')), [])
+  assert.deepEqual(
+    others.filter(step => keys(step).includes('env')),
+    [],
+  )
   assert.equal(text.match(/GH_TOKEN|GITHUB_TOKEN/g)?.length, 1)
 
   // Each job's checkout leaves no credentials behind for the steps that follow it, and neither
@@ -225,9 +228,16 @@ test('aTagThatIsntTheVersionStopsTheRunBeforeTheInstall', t => {
   // It takes the same tags as the framework's checkTag for a good version. A bad version is the
   // release step's to refuse, as only the framework knows the version's rules.
   const cases = [
-    ['0.1.0', 'v0.1.0'], ['0.1.0', '0.1.0'], ['0.1.0', 'v0.2.0'], ['0.1.0', '0.1'],
-    ['0.1.0', 'V0.1.0'], ['0.1.0', 'release-0.1.0'], ['0.1.0', 'v0.1.0-beta.1'],
-    ['1.0.0-beta.1', 'v1.0.0-beta.1'], ['1.0.0-beta.1', '1.0.0-beta.1'], ['1.0.0-beta.1', 'v1.0.0'],
+    ['0.1.0', 'v0.1.0'],
+    ['0.1.0', '0.1.0'],
+    ['0.1.0', 'v0.2.0'],
+    ['0.1.0', '0.1'],
+    ['0.1.0', 'V0.1.0'],
+    ['0.1.0', 'release-0.1.0'],
+    ['0.1.0', 'v0.1.0-beta.1'],
+    ['1.0.0-beta.1', 'v1.0.0-beta.1'],
+    ['1.0.0-beta.1', '1.0.0-beta.1'],
+    ['1.0.0-beta.1', 'v1.0.0'],
   ] as const
   for (const [version, tag] of cases) {
     const done = check(version, tag)

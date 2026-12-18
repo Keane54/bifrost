@@ -75,6 +75,7 @@ test('aClickSendsOneSetTextBeforeAnyTimer', async () => {
 
 test('aFieldEditEchoesItsSeq', async () => {
   const batches = record()
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Field() {
     const [text, setText] = React.useState('')
     return h('TextField', {
@@ -102,6 +103,7 @@ test('aFieldEditEchoesItsSeq', async () => {
 // nothing, but the field still hears back, with the module's value and the edit's seq.
 test('aRejectedEditStillEchoesItsSeq', async () => {
   const batches = record()
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Letters() {
     const [text, setText] = React.useState('ab')
     return h('TextField', {
@@ -122,6 +124,7 @@ test('aRejectedEditStillEchoesItsSeq', async () => {
 
 test('aRemovedOrUncontrolledFieldGetsNoEcho', async () => {
   const batches = record()
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Once() {
     const [shown, setShown] = React.useState(true)
     const field = h('TextField', { label: 'Once', value: '', onChange: () => setShown(false) })
@@ -160,11 +163,13 @@ test('hideAndUnhideSendTheirOwnOps', async () => {
   const loaded = new Promise<string>(done => {
     resolve = done
   })
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Late() {
     return h('Text', null, React.use(loaded))
   }
   // The Text element and the loose text node are already on screen when Late suspends, so React
   // hides them while the fallback shows, rather than removing them.
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Shelf() {
     const [waiting, setWaiting] = React.useState(false)
     return h(
@@ -225,6 +230,7 @@ test('aNewClosureSendsNothing', async () => {
   const seen: number[] = []
   let renders = 0
   // Every render hands the button a new closure, and nothing else about it changes.
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Presses() {
     const [presses, setPresses] = React.useState(0)
     renders += 1
@@ -250,6 +256,7 @@ test('aNewClosureSendsNothing', async () => {
 
 test('laterCommitsKeepTheTreeInStep', async () => {
   const batches = record()
+  // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Shelf() {
     const [items, setItems] = React.useState(['a', 'b'])
     return h(
@@ -276,7 +283,10 @@ test('laterCommitsKeepTheTreeInStep', async () => {
 
   // A new node goes in before an old one and another comes out, then an old one moves and a new
   // one goes on the end.
-  for (const items of [['c', 'a'], ['a', 'c', 'd']]) {
+  for (const items of [
+    ['c', 'a'],
+    ['a', 'c', 'd'],
+  ]) {
     const sent = batches.length
     send(handler, items)
     await settle()
@@ -307,7 +317,10 @@ test('eachRootStartsItsOwnNumbers', async () => {
   createRoot().render(app('Second'))
   await settle()
 
-  for (const [batches, name] of [[first, 'First'], [second, 'Second']] as const) {
+  for (const [batches, name] of [
+    [first, 'First'],
+    [second, 'Second'],
+  ] as const) {
     assert.deepEqual(batches, [
       [
         ['create', 1, 'Button', { label: name, onPress: { $fn: 1 } }],

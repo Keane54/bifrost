@@ -173,7 +173,7 @@ test('noForceUnwrapOrAny', () => {
 })
 
 test('noOutputHoldsALiteralCharacterOutsideASCII', () => {
-  for (const [path, text] of files) assert.doesNotMatch(text, /[^\x00-\x7f]/, path)
+  for (const [path, text] of files) assert.doesNotMatch(text, /[\x80-\uffff]/, path)
   // The fixture's look-alike name and hidden key come out as escapes.
   const examples = files.get('Packages/Bifrost/Tests/HeimdallTests/Model/' +
     'CapabilityExamples.generated.swift') ?? ''

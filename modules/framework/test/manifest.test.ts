@@ -330,8 +330,14 @@ test('theReservedNamesMatchHeimdall', () => {
   withField('name', 'Launch - pad', 'reservedName', 'Launch')
   withField('name', 'Event log \u{FF0D} x', 'reservedName', 'Event log')
   const fine = [
-    'Overviews - mine', 'Reviews 2 - mine', 'Settings: sync', 'Settings-sync', 'Launch-pad',
-    'PERFORMANCE\u{2014}Warning', 'Settings\u{200C}-sync', 'Daily update\u{2013} notes',
+    'Overviews - mine',
+    'Reviews 2 - mine',
+    'Settings: sync',
+    'Settings-sync',
+    'Launch-pad',
+    'PERFORMANCE\u{2014}Warning',
+    'Settings\u{200C}-sync',
+    'Daily update\u{2013} notes',
   ]
   for (const name of fine) withField('name', name, null)
   withField('name', 'Heimdall', 'badName')

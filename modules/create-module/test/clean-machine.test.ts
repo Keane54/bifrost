@@ -1,7 +1,7 @@
 // A module made from the packed create package, in a folder outside the repo, installs with no
-// network, type-checks, passes its own test and builds, with the framework sharing the module's own
-// TypeScript and no compiler in the bundle. It catches a module that leans on something only this
-// workspace has, or on a file npm leaves out of a package.
+// network, type-checks, lints, passes its own test and builds, with the framework sharing the
+// module's own TypeScript and no compiler in the bundle. It catches a module that leans on
+// something only this workspace has, or on a file npm leaves out of a package.
 //
 // pnpm resolves a project with no lockfile from its metadata cache, even with --offline, and a
 // --frozen-lockfile install never fills that cache. So on a fresh machine, such as a CI runner,
@@ -70,7 +70,7 @@ function tempRoot(t: TestContext): string {
 }
 
 const missingMetadata =
-  "\npnpm has no metadata for a package the module needs. Run pnpm --dir modules seed-offline " +
+  '\npnpm has no metadata for a package the module needs. Run pnpm --dir modules seed-offline ' +
   'once with the network, as check.sh does, and try again.'
 
 // pnpm 12 says an offline install has no metadata in one of two ways: with the NO_OFFLINE_META
@@ -172,13 +172,51 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   await run('pnpm', ['typecheck'], folder, env)
   rmSync(check)
 
+  // The module lints clean with the Biome it pins, and that Biome holds a non-null assertion and
+  // an explicit any as errors, which fail the lint, rather than the warnings they'd be by default.
+  // Each rule gets a probe file of its own, as a warning still prints its rule's name and the other
+  // rule's error would fail the lint anyway.
+  await run('pnpm', ['lint'], folder, env)
+  // The lint checks formatting too, and the template it starts from is already in its layout, so
+  // that run passed it above. A badly formatted file fails it without a rule to blame, and
+  // `pnpm format` puts it right.
+  const untidy = join(folder, 'src', 'untidy.ts')
+  writeFileSync(untidy, 'export const   answer =   42\n')
+  const unformatted = await attempt('pnpm', ['lint'], folder, env)
+  assert.equal(unformatted.ok, false, 'the lint passed a badly formatted file')
+  assert.match(unformatted.output, /format/)
+  await run('pnpm', ['format'], folder, env)
+  assert.equal(readFileSync(untidy, 'utf8'), 'export const answer = 42\n')
+  await run('pnpm', ['lint'], folder, env)
+  rmSync(untidy)
+  const probes = [
+    {
+      rule: /lint\/style\/noNonNullAssertion/,
+      code: ['export function size(text?: string): number {', '  return text!.length', '}', ''],
+    },
+    {
+      rule: /lint\/suspicious\/noExplicitAny/,
+      code: ['export function size(extra: any): number {', '  return Number(extra)', '}', ''],
+    },
+  ]
+  for (const probe of probes) {
+    const loose = join(folder, 'src', 'lint-check.ts')
+    writeFileSync(loose, probe.code.join('\n'))
+    const linted = await attempt('pnpm', ['lint'], folder, env)
+    assert.equal(linted.ok, false, `the lint passed a probe for ${probe.rule}`)
+    assert.match(linted.output, probe.rule)
+    rmSync(loose)
+  }
+
   await run('pnpm', ['test'], folder, env)
   await run('pnpm', ['build'], folder, env)
   const dist = join(folder, 'dist')
   const files = readdirSync(dist).sort()
   assert.deepEqual(files, ['bifrost-module.json', 'module.js', 'sample-data.json'])
   const built = JSON.parse(readFileSync(join(dist, 'bifrost-module.json'), 'utf8'))
-  const hash = createHash('sha256').update(readFileSync(join(dist, 'module.js'))).digest('hex')
+  const hash = createHash('sha256')
+    .update(readFileSync(join(dist, 'module.js')))
+    .digest('hex')
   assert.equal(built.codeSha256, hash)
   // The compiler stays in the build tools: nothing of it reaches the bundle the host runs.
   const code = readFileSync(join(dist, 'module.js'), 'utf8')
