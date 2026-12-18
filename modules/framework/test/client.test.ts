@@ -1194,10 +1194,21 @@ test('theFixtureClientIsTheGeneratorsOwn', () => {
     const copy = readFileSync(join(import.meta.dirname, 'fixtures', 'generated', name), 'utf8')
     assert.equal(copy, golden(`client-${name}.golden`), name)
   }
-  // slack.ts is from the fixture's next step, whose slack.history has later options and whose
-  // baseline is the same.
-  const slack = readFileSync(join(import.meta.dirname, 'fixtures', 'generated', 'slack.ts'), 'utf8')
-  assert.equal(slack, golden('later-client-slack.ts.golden'))
+  // slack.ts and board.ts are from the fixture's next step, whose slack.history and board.cards
+  // have later options and whose baseline is the same, and the -at2 and -at3 files are that step
+  // made against framework baselines with slack at 2 and at 3.
+  const copies = [
+    ['slack.ts', 'later-client-slack.ts.golden'],
+    ['board.ts', 'later-client-board.ts.golden'],
+    ['slack-at2.ts', 'later-at2-client-slack.ts.golden'],
+    ['baseline-at2.ts', 'later-at2-client-baseline.ts.golden'],
+    ['slack-at3.ts', 'later-at3-client-slack.ts.golden'],
+    ['baseline-at3.ts', 'later-at3-client-baseline.ts.golden'],
+  ]
+  for (const [name, from] of copies) {
+    const copy = readFileSync(join(import.meta.dirname, 'fixtures', 'generated', name), 'utf8')
+    assert.equal(copy, golden(from), name)
+  }
 })
 
 // With the whole inventory every call is there and goes out under its wire name, and the host's

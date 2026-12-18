@@ -140,7 +140,7 @@ function namedTypes(forms: Form[]): Set<string> {
 
 // client/generated/<name>.ts. above holds the wire names of the calls that came after the
 // framework baseline, which the factory only hands out when the host has them, and later each
-// call's args that came after it and the baseline, which it only takes through withOptions.
+// call's args that came after it, which withOptions names.
 export function tsClient(model: CapabilityModel, above: ReadonlySet<string> = new Set(),
   later: ReadonlyMap<string, readonly LaterArg[]> = new Map()): string {
   const { spec, calls, types, camel } = model
@@ -185,8 +185,8 @@ export function tsClient(model: CapabilityModel, above: ReadonlySet<string> = ne
       const args = later.get(call.wire)
       if (args !== undefined) lines.push(...laterTypes(model, call, args))
     }
-    const gated = later.size === 0 ? '' : ' A call with options that came after it and the ' +
-      'baseline only takes them through withOptions, which asks support whether the host does.'
+    const gated = later.size === 0 ? '' : ' A call with options that came after it has ' +
+      'withOptions, which asks support whether the host takes them.'
     lines.push(
       '',
       ...comment([`${spec.capability}.json's calls, each made through call under its wire name ` +
@@ -233,9 +233,13 @@ const laterName = (model: CapabilityModel, call: CallModel) =>
 const groupMembers = (options: readonly ArgModel[]) => options.map(arg =>
   `readonly ${arg.name}${isOptional(arg) ? '?' : ''}: ${tsType(arg.form)}`)
 
-// The types of a call with later options: which options they are, with the revision that brought
-// each, every option it takes, the call taking the later ones in P, and the call as bifrost has it,
-// an intersection of that call and withOptions, which options.ts says why it is.
+// The types of a call with later options: the options that came after it, with the revision that
+// brought each, every option it takes, the call taking the later ones in P, which leaves out only
+// those the framework baseline doesn't have yet until they're asked for, and the call as bifrost
+// has it, an intersection of that call and withOptions, which options.ts says why it is.
+// withOptions names every later option whatever the baseline, so a module's guard keeps compiling
+// once the baseline has the option. Later and Options are type aliases rather than interfaces, so
+// a spec type of the same name clashes with them rather than quietly merging.
 function laterTypes(model: CapabilityModel, call: CallModel, later: readonly LaterArg[]): string[] {
   const type = laterName(model, call)
   const keys = `keyof ${type}Later`
@@ -243,30 +247,37 @@ function laterTypes(model: CapabilityModel, call: CallModel, later: readonly Lat
   const positional = order.slice(0, call.client.positional.length)
   const options = order.slice(call.client.positional.length)
   const group = options.every(isOptional) ? 'options?' : 'request'
+  const gated = later.filter(arg => arg.gated).map(arg => arg.name)
+  const gate = gated.length === 0 ? 'never' : gated.map(tsString).join(' | ')
   const [first] = later
+  const takes = gated.length === 0
+    ? `${call.wire} taking every option, as the framework baseline has them all.`
+    : `${call.wire} taking the later options in P, and leaving out ${gated.join(' and ')}, which ` +
+      'the framework baseline doesn\'t have, when P doesn\'t name it.'
   return [
     '',
-    ...comment([`${call.wire}'s options that came after it and the framework baseline, with the ` +
+    ...comment([`${call.wire}'s options that came after it, with the ` +
       `${model.spec.capability} revision that brought each.`], ''),
-    `export interface ${type}Later {`,
+    `export type ${type}Later = {`,
     ...later.map(arg => `  readonly ${arg.name}: ${arg.since}`),
     '}',
     '',
     ...comment([`Every option ${call.wire} takes, the later ones included.`], ''),
-    `export interface ${type}Options {`,
+    `export type ${type}Options = {`,
     ...groupMembers(options).map(member => `  ${member}`),
     '}',
     '',
-    ...comment([`${call.wire} taking the later options in P and none of the others.`], ''),
+    ...comment([takes], ''),
     `export type ${type}Call<P extends ${keys}> = (`,
     ...positional.flatMap(arg => fit(`${local(arg.name, clientNames)}` +
       `${isOptional(arg) ? '?' : ''}: ${tsType(arg.form)},`, '  ', 'ts')),
-    ...fit(`${group}: Gated<${type}Options, ${type}Later, P>,`, '  ', 'ts'),
+    ...fit(`${group}: Gated<${type}Options, ${gate}, P>,`, '  ', 'ts'),
     `) => Promise<${tsType(call.answer, call)}>`,
     '',
     ...comment([`${call.wire} as bifrost has it, where withOptions(${tsString(first.name)}) ` +
-      `hands back the call typed to take ${first.name} too when the host takes it, and ` +
-      'undefined when it doesn\'t. Asking makes no call.'], ''),
+      `hands back the call typed to take ${first.name} too when the host takes it, as every ` +
+      'host does once the baseline has it, and undefined when it doesn\'t. Asking makes no call.'],
+    ''),
     `export type ${type}<P extends ${keys} = never> = ${type}Call<P> & {`,
     `  withOptions<const A extends readonly (${keys})[]>(`,
     '    ...options: A',

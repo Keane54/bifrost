@@ -45,28 +45,29 @@ export const slackLimits = Object.freeze({
   slackHistoryDefault: 30,
 })
 
-// slack.history's options that came after it and the framework baseline, with the slack revision
-// that brought each.
-export interface SlackHistoryLater {
+// slack.history's options that came after it, with the slack revision that brought each.
+export type SlackHistoryLater = {
   readonly cursor: 2
   readonly since: 3
 }
 
 // Every option slack.history takes, the later ones included.
-export interface SlackHistoryOptions {
+export type SlackHistoryOptions = {
   readonly limit?: number
   readonly cursor?: string
   readonly since?: number
 }
 
-// slack.history taking the later options in P and none of the others.
+// slack.history taking the later options in P, and leaving out cursor and since, which the
+// framework baseline doesn't have, when P doesn't name it.
 export type SlackHistoryCall<P extends keyof SlackHistoryLater> = (
   channel: string,
-  options?: Gated<SlackHistoryOptions, SlackHistoryLater, P>,
+  options?: Gated<SlackHistoryOptions, 'cursor' | 'since', P>,
 ) => Promise<SlackPage>
 
 // slack.history as bifrost has it, where withOptions('cursor') hands back the call typed to take
-// cursor too when the host takes it, and undefined when it doesn't. Asking makes no call.
+// cursor too when the host takes it, as every host does once the baseline has it, and undefined
+// when it doesn't. Asking makes no call.
 export type SlackHistory<P extends keyof SlackHistoryLater = never> = SlackHistoryCall<P> & {
   withOptions<const A extends readonly (keyof SlackHistoryLater)[]>(
     ...options: A
@@ -76,8 +77,8 @@ export type SlackHistory<P extends keyof SlackHistoryLater = never> = SlackHisto
 // slack.json's calls, each made through call under its wire name with only the args Bifrost takes,
 // so a left-out one is dropped rather than sent. A call that came after the framework baseline is
 // only there when support says the host has it, and is left out otherwise, so a module can test for
-// it. A call with options that came after it and the baseline only takes them through withOptions,
-// which asks support whether the host does.
+// it. A call with options that came after it has withOptions, which asks support whether the host
+// takes them.
 export function slackCalls(
   call: <T>(name: string, args?: Record<string, Json | undefined>) => Promise<T>,
   support: {

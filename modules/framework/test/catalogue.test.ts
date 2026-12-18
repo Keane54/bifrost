@@ -4,11 +4,10 @@
 // has is a function on bifrost, and calling one sends the catalogue's wire name with exactly the
 // args it lists, by position or in the call's { } group as it says. With no inventory bifrost has
 // the baseline's calls and no others, and only a call with later options has withOptions. Then it
-// holds the
-// catalogue, its JSON copy and the harness to modules/protocol/wire.lock.json and to each other,
-// so a revision, a call, an arg or when one came can't differ between what the SDK, the tools and
-// the harness read, and the catalogue's release table to releases.json. Node runs this file as it
-// is: node --test 'test/*.test.ts'
+// holds the catalogue, its JSON copy and the harness to modules/protocol/wire.lock.json and to
+// each other, so a revision, a call, an arg or when one came can't differ between what the SDK,
+// the tools and the harness read, and the catalogue's release table to releases.json. Node runs
+// this file as it is: node --test 'test/*.test.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -65,14 +64,14 @@ test('withNoInventoryBifrostHasTheBaselinesCalls', () => {
   assert.deepEqual([...functions(baselineCalls).keys()].sort(), expected.sort())
 })
 
-// Only a call with an option that came after both it and the baseline has withOptions, and every
-// such call has it. No real call has one yet, so today none has it.
+// Only a call with an option that came after it has withOptions, and every such call has it,
+// whatever the baseline, so a guard a module wrote keeps compiling once the baseline has the
+// option. No real call has one yet, so today none has it.
 test('onlyACallWithLaterOptionsHasWithOptions', () => {
   const sdk = functions(bifrostCalls)
   let gated = 0
   for (const [path, call] of calls) {
-    const revision = baseline[call.capability]?.revision ?? 0
-    const later = call.args.some(arg => arg.since > Math.max(call.since, revision))
+    const later = call.args.some(arg => arg.since > call.since)
     assert.equal('withOptions' in (sdk.get(path) ?? {}), later, path)
     if (later) gated += 1
   }

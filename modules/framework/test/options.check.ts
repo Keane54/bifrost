@@ -4,8 +4,10 @@
 // TypeScript compares the generated call's intersection, so a compiler that compares it another way
 // fails here rather than in a module. No real call has a later option yet, so they use the protocol
 // fixture's next step (fixtures/generated/slack.ts), whose slack.history takes cursor from slack 2
-// and since from slack 3 while the baseline has slack at 1. Every line marked to expect an error
-// has to fail the check, or tsc reports the marker as unused, and the rest pass.
+// and since from slack 3 while the baseline has slack at 1. baselines.check.ts and
+// baselines.test.ts hold an author's guards to the clients made at slack baselines 2 and 3. Every
+// line marked to expect an error has to fail the check, or tsc reports the marker as unused, and
+// the rest pass.
 import { useEffect, useState } from 'react'
 
 import type { Json } from './fixtures/calls.ts'
@@ -56,7 +58,7 @@ export async function direct(): Promise<void> {
   if (page) await page(channel, { cursor: 5 })
   // @ts-expect-error A name withOptions doesn't know.
   history.withOptions('cursr')
-  // @ts-expect-error An option every host takes, which needs no asking.
+  // @ts-expect-error An option that came with the call, which needs no asking.
   history.withOptions('limit')
   // @ts-expect-error A call with no later options has no withOptions.
   slack.thread.withOptions('cursor')
@@ -200,7 +202,7 @@ export function usePaged(inChannel: string) {
 // Gated keeps whether each member of a { } group is needed, so a later option in a group that has
 // a needed member, such as a request, leaves that member needed.
 type TidyRequest = { readonly prompt: string; readonly topic?: string }
-type Tidy = Gated<TidyRequest, { readonly topic: 2 }, never>
+type Tidy = Gated<TidyRequest, 'topic', never>
 // @ts-expect-error prompt is still needed.
 export const noPrompt: Tidy = {}
 export const prompted: Tidy = { prompt: 'Tidy' }

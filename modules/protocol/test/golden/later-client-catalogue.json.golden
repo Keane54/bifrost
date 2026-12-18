@@ -41,7 +41,7 @@
       ]
     },
     "board": {
-      "revision": 1,
+      "revision": 2,
       "permissions": {
         "board-read": {
           "since": 1
@@ -256,6 +256,12 @@
           "since": 1,
           "optional": true,
           "options": true
+        },
+        {
+          "name": "limit",
+          "since": 2,
+          "optional": true,
+          "options": true
         }
       ]
     },
@@ -323,10 +329,11 @@
         }
       },
       "board": {
-        "revision": 1,
+        "revision": 2,
         "calls": {
           "board.cards": [
-            "filter"
+            "filter",
+            "limit"
           ],
           "board.size": []
         }

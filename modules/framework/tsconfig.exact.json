@@ -3,6 +3,6 @@
   "compilerOptions": {
     "exactOptionalPropertyTypes": true
   },
-  "include": ["test/options.check.ts"],
+  "include": ["test/options.check.ts", "test/baselines.check.ts"],
   "exclude": []
 }

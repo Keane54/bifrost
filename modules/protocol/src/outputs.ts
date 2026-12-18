@@ -58,15 +58,14 @@ export function outputs(specs: Specs, lock: Lock, releases: Releases, docs?: str
     files.set(`${model}/${capability.pascal}.generated.swift`, swiftCapability(capability))
     const above = aboveBaseline(capability, lock, baseline)
     const later = laterArgs(capability, lock, baseline)
-    // withOptions only gates a call's { } group, so a later arg by position would be typed as if
-    // every host took it.
+    // withOptions only names and gates a call's { } group, so a later arg by position would be
+    // typed as if every host took it.
     for (const call of capability.calls) {
       const loose = (later.get(call.wire) ?? [])
         .find(arg => !(call.client.options ?? []).includes(arg.name))
       if (loose === undefined) continue
-      throw new OutputError(`capabilities/${name}.json: ${call.wire}'s arg ${loose.name} came ` +
-        'after the call, so it has to go in the call\'s { } group, where withOptions can leave ' +
-        'it out until the host takes it')
+      throw new OutputError(`capabilities/${name}.json: ${call.wire}\nMove "${loose.name}" into ` +
+        'the options object. Later arguments must support withOptions().')
     }
     files.set(`${client}/${name}.ts`, tsClient(capability, above, later))
     files.set(`${testing}/${name}.ts`, tsTesting(capability))

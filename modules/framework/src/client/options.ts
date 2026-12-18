@@ -1,22 +1,26 @@
-// withOptions, which a generated call gets when some of its options came after it and after the
-// framework baseline, so not every Bifrost a module runs on takes them. The call's own type leaves
-// those options out, and call.withOptions('cursor') hands back the same call typed to take cursor
-// when the host's inventory lists it for that call, or undefined when it doesn't, so a module tests
-// for an option the way it tests for a call. Each generated call closes over its own wire name and
-// the host's support, so there's no registry, and asking makes no call. Like everything else in
-// the client it's advice: Heimdall checks every call again.
+// withOptions, which a generated call gets when some of its options came after it, so a Bifrost
+// that has the call may not take them. The call's own type leaves out the ones the framework
+// baseline doesn't have yet, and call.withOptions('cursor') hands back the same call typed to take
+// cursor when the host's inventory lists it for that call, or undefined when it doesn't, so a
+// module tests for an option the way it tests for a call. It names every option that came after
+// the call, whatever the baseline, so a guard a module wrote keeps compiling, and keeps working,
+// once the baseline has the option, when every host takes it and the call takes it directly too.
+// Each generated call closes over its own wire name and the host's support, so there's no
+// registry, and asking makes no call. Like everything else in the client it's advice: Heimdall
+// checks every call again.
 
-// A call's options O, with each later option in L that isn't one of P typed never, so nothing can
-// be passed for it, inline or through a variable, while leaving it out is always fine. never is
-// what lets the call withOptions hands back fit wherever the call's own type is asked for: an
-// options type that takes nothing for cursor goes into one that takes a string for it, so a call
-// that takes cursor can stand in for one that doesn't, and a named type in its place would refuse
-// that. Each option keeps whether it's needed, so a call's { } group with a needed member still
-// needs it. The generated call's type is an intersection of the call and its withOptions, rather
-// than an interface, as TypeScript compares two instances of one interface, or one plain alias, by
-// P alone, which would refuse 'cursor' where never is asked for.
-export type Gated<O, L, P extends keyof L> = {
-  readonly [K in keyof O]: K extends keyof L ? (K extends P ? O[K] : never) : O[K]
+// A call's options O, with each option in G, the later ones the baseline doesn't have yet, that
+// isn't one of P typed never, so nothing can be passed for it, inline or through a variable, while
+// leaving it out is always fine. never is what lets the call withOptions hands back fit wherever
+// the call's own type is asked for: an options type that takes nothing for cursor goes into one
+// that takes a string for it, so a call that takes cursor can stand in for one that doesn't, and a
+// named type in its place would refuse that. Each option keeps whether it's needed, so a call's
+// { } group with a needed member still needs it. The generated call's type is an intersection of
+// the call and its withOptions, rather than an interface, as TypeScript compares two instances of
+// one interface, or one plain alias, by P alone, which would refuse 'cursor' where never is asked
+// for.
+export type Gated<O, G extends PropertyKey, P extends PropertyKey> = {
+  readonly [K in keyof O]: K extends G ? (K extends P ? O[K] : never) : O[K]
 }
 
 // The later options every branch of A certainly asks for, each as one literal, so a name typed

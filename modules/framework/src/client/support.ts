@@ -22,7 +22,8 @@ export interface Support {
   // Whether the host has the call.
   has(wire: string): boolean
   // Whether the host takes the arg on the call, which withOptions asks for an option that came
-  // after its call and the baseline.
+  // after its call. An arg the baseline has for the call counts whatever the inventory says, as
+  // the call's type already takes it directly.
   hasArg(wire: string, arg: string): boolean
   // The host's revision of the capability, or undefined when it doesn't have it.
   revision(capability: string): number | undefined
@@ -50,8 +51,9 @@ function listed(environment: unknown): { readonly [name: string]: unknown } | un
 }
 
 // What the host has, from __bifrostEnvironment as given, or the capabilities assumed when it holds
-// no inventory this SDK reads. A part of an inventory that isn't the shape it should be counts as
-// missing rather than stopping the module.
+// no inventory this SDK reads, which is the baseline. A part of an inventory that isn't the shape
+// it should be counts as missing rather than stopping the module, but an arg the baseline has is
+// always taken, so a module's guard for one gets the call whatever the inventory says.
 export function readSupport(
   environment: unknown,
   assumed: InventoryCapabilities = baseline,
@@ -66,9 +68,16 @@ export function readSupport(
       if (isArgs(args)) calls.set(wire, args)
     }
   }
+  // The arg keys the baseline has for each call, which every host takes.
+  const guaranteed = new Map<string, readonly string[]>()
+  for (const capability of Object.values(assumed)) {
+    for (const [wire, args] of Object.entries(capability.calls)) guaranteed.set(wire, args)
+  }
+  const takes = (from: ReadonlyMap<string, readonly string[]>, wire: string, arg: string) =>
+    from.get(wire)?.includes(arg) === true
   return Object.freeze({
     has: (wire: string) => calls.has(wire),
-    hasArg: (wire: string, arg: string) => calls.get(wire)?.includes(arg) === true,
+    hasArg: (wire: string, arg: string) => takes(calls, wire, arg) || takes(guaranteed, wire, arg),
     revision: (capability: string) => revisions.get(capability),
   })
 }
