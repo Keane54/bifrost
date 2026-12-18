@@ -1,12 +1,12 @@
-// Tests the module folders build.ts makes, so run node build.ts before these, as pnpm test does
-// itself. Each manifest it writes has to name the module.js beside it by its SHA-256, as Bifrost
-// refuses a module whose code doesn't match, and has the version and the panel icons Bifrost's
-// strict manifest reads.
+// Tests the module folders build.ts makes, which build-first.ts runs before these. Each manifest
+// it writes has to name the module.js beside it by its SHA-256, as Bifrost refuses a module whose
+// code doesn't match, and has the version and the panel icons Bifrost's strict manifest reads.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
+
+import { test } from 'vitest'
 
 import { icons } from '../../framework/src/blocks/schema.ts'
 

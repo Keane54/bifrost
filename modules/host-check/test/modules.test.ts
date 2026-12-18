@@ -5,12 +5,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
 import vm from 'node:vm'
 
 import { bundle } from '@bifrost-modules/module-framework/build'
 import type { Shown, ShownNode } from '@bifrost-modules/module-framework/testing'
 import { runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
+import { test } from 'vitest'
 
 import { slackDemo, testModule } from '../build.ts'
 

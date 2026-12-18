@@ -13,13 +13,20 @@ dist/
 .release-version
 .release-notes.md
 
-# What the module workspace builds: each published package's lib/ from pnpm build, and the two
-# demo modules' folders from the host check's build.ts. The lines above already cover the
-# workspace's node_modules/ and the test module's dist/.
+# What the module workspace builds: each published package's lib/ from pnpm build, the two demo
+# modules' folders from the host check's build.ts, and the report pnpm test:coverage writes. The
+# lines above already cover the workspace's node_modules/ and the test module's dist/.
 modules/framework/lib/
 modules/create-module/lib/
 modules/host-check/dist-demo/
 modules/host-check/dist-slack/
+modules/coverage/
+# The folders the workspace's tests make for a moment and remove: host-check's bundle check builds
+# into the first two, and the type-check test's throwaway Vitest project is the third. A run that's
+# killed can leave one behind.
+modules/host-check/bundle-inputs-*/
+modules/host-check/bundle-control-*/
+modules/vitest-typecheck-*/
 *.tsbuildinfo
 
 # The design, the plans and the phase records stay on the machine that writes them.

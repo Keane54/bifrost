@@ -8,11 +8,16 @@
   },
   "scripts": {
     "build": "pnpm --filter '@bifrost-modules/*' run build",
-    "typecheck": "pnpm -r run typecheck",
+    "typecheck": "pnpm -r run typecheck && tsc -p tsconfig.json",
     "lint": "biome check",
-    "test": "pnpm build && pnpm typecheck && pnpm test:packages && pnpm test:workspace",
+    "test": "pnpm build && pnpm typecheck && pnpm test:packages && pnpm test:workspace && vitest run",
     "test:packages": "pnpm -r --workspace-concurrency 1 run test",
     "test:workspace": "node --test 'test/*.test.ts'",
+    "test:watch": "vitest watch",
+    "test:changed": "node scripts/vitest-partial.ts run --changed",
+    "test:coverage": "node scripts/vitest-partial.ts run --coverage",
+    "test:types": "node scripts/vitest-partial.ts run --project '*:types'",
+    "test:ui": "vitest --ui",
     "pack-all": "node scripts/pack.ts",
     "seed-offline": "node scripts/seed-offline.ts"
   },
@@ -20,6 +25,10 @@
     "@biomejs/biome": "2.6.11",
     "@types/node": "24.19.5",
     "@types/react": "19.3.4",
-    "typescript": "7.1.1-rc"
+    "@vitest/coverage-v8": "5.1.2",
+    "@vitest/ui": "5.1.2",
+    "typescript": "7.1.1-rc",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
   }
 }

@@ -84,10 +84,31 @@ Before each commit, run the same check as CI:
 The check also builds and tests the module workspace in `modules/`, so it needs Node 24.2 or later
 and pnpm, and its `modules-install` step needs the network, as it installs the workspace from its
 lockfile and fills pnpm's cache for the scaffold's offline test. To run only the workspace's
-checks, use `pnpm --dir modules test`, and `pnpm --dir modules lint` to check its lint and layout
-with Biome, as a new module's `pnpm lint` does, writing nothing. For one
-package's tests, run `node --test 'test/*.test.ts'` in its folder, with the glob in quotes so Node
-expands it, as Node 24 reads a bare folder after `--test` as a file to run.
+checks, use `pnpm --dir modules test`, which builds, type-checks and runs every suite once. It's
+the only command that checks everything, and the one CI runs. `pnpm --dir modules lint` checks the
+workspace's lint and layout with Biome, as a new module's `pnpm lint` does, writing nothing.
+
+The workspace's tests are moving from Node's own test runner to Vitest a package at a time. So far
+Vitest runs host-check's. For the others, run `node --test 'test/*.test.ts'` in the package's
+folder, with the glob in quotes so Node expands it, as Node 24 reads a bare folder after `--test`
+as a file to run. For the tests on Vitest, from `modules/` once `pnpm build` has built the
+framework:
+
+    pnpm exec vitest run host-check/test/checks.test.ts -t aSignalIsLogged   # one test
+    pnpm exec vitest run host-check/test/checks.test.ts                       # one file
+    pnpm exec vitest run --project host-check                                 # one package
+    pnpm exec vitest run --reporter=json --outputFile=.build/vitest.json      # results as JSON
+    pnpm test:changed           # the tests your uncommitted changes reach, or pass a branch
+    pnpm test:types             # the type tests, which tsc checks
+    pnpm test:coverage          # V8 coverage, in modules/coverage as text, HTML and JSON
+
+`test:changed`, `test:types` and `test:coverage` print what they cover, what they skip and the
+command for the full suite, before and after the run, so a pass there isn't the full check. Judge
+any run by its exit status alone: when a type project's tsc can't run, Vitest exits with 1 but
+still counts its type tests as passed, and its JSON can say `"success": true`. Coverage has no
+thresholds yet, as V8 can't see code that runs bundled in a vm or in a child process, and they wait
+until that code is accounted for. `pnpm test:watch` and `pnpm test:ui` are there when you want
+them.
 
 Run any other test through the test sandbox, which keeps tests away from your real Claude Code
 files, the network and the Keychain:
