@@ -10,7 +10,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { buildModule, checkManifest, sha256 } from '../src/build/index.ts'
+import type { Built } from '../src/build/index.ts'
 import { manifestRefusals } from '../src/build/manifest.ts'
+import { buildModuleWithInputs } from '../src/build/module-build.ts'
 import { sampleRefusals, sampleRules } from '../src/build/sample-data.ts'
 import type { SampleRefusal } from '../src/build/sample-data.ts'
 import { runModule } from '../src/testing/index.ts'
@@ -48,15 +50,16 @@ test('theBuildWritesTheHashOfItsOwnCode', async t => {
   assert.equal((await buildModule({ root })).codeSha256, built.codeSha256)
 })
 
-// The build lists every file esbuild read, with how many bytes of module.js came from each, so a
-// test can tell whose code a module carries. A file that only brings types adds nothing.
+// The real build lists every file esbuild read, with how many bytes of module.js came from each,
+// so a test can tell whose code a module carries. A file that only brings types adds nothing. It's
+// internal, through buildModuleWithInputs, which buildModule wraps.
 test('theBuildSaysHowMuchOfModuleJsEachFileGave', async t => {
   const root = tempModule(t, {
     'src/module.tsx': `import './logs.ts'\nimport './types.ts'\n${moduleCode}`,
     'src/logs.ts': "console.log('started')\n",
     'src/types.ts': 'export type Panel = { id: string }\n',
   })
-  const built = await buildModule({ root })
+  const built = await buildModuleWithInputs({ root })
   assert.deepEqual(Object.keys(built.inputs).sort(), [
     'src/logs.ts',
     'src/module.tsx',
@@ -67,6 +70,16 @@ test('theBuildSaysHowMuchOfModuleJsEachFileGave', async t => {
   assert.equal(built.inputs['src/types.ts'], 0)
   const total = Object.values(built.inputs).reduce((sum, bytes) => sum + bytes, 0)
   assert.ok(total > 0 && total <= built.bytes, `${total} of ${built.bytes}`)
+})
+
+// The public build gives the folder, the hash and the size, and nothing of what the build
+// recorded along the way, which stays internal. The record pins Built's keys for the typecheck,
+// as a key Built gained would be missing from it.
+const publicKeys: Record<keyof Built, true> = { out: true, codeSha256: true, bytes: true }
+
+test('thePublicBuildGivesOnlyTheFolderTheHashAndTheSize', async t => {
+  const built = await buildModule({ root: tempModule(t) })
+  assert.deepEqual(Object.keys(built).sort(), Object.keys(publicKeys).sort())
 })
 
 test('theBuildEmptiesDistFirst', async t => {

@@ -18,6 +18,8 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { after, before, test } from 'node:test'
 
+import { toolsIn } from './test-tools.ts'
+
 const workspace = join(import.meta.dirname, '..')
 const closed = 'http://127.0.0.1:9'
 
@@ -221,22 +223,6 @@ test('bothPackagesArePublicAndUnlicensed', () => {
   assert.deepEqual((packed.create as Packed).manifest.files, ['lib', 'template', 'README.md'])
 })
 
-// The workspace tests with Vitest, which brings Vite, the coverage tools and their native parts,
-// all dev dependencies of the workspace alone. None of them may reach what a module installs or
-// runs: neither package depends on one, nothing the framework depends on brings one in, and no
-// code either package ships imports one. Vite and Rolldown are on the list too, so a move of the
-// published build tooling to either has to revisit this test.
-const testTool = /^(?:vitest|vite|@vitest\/.+|rolldown|@rolldown\/.+|lightningcss(?:-.+)?)$/
-
-// The package an import names, so @vitest/expect/dist is @vitest/expect and vite/client is vite.
-const packageOf = (specifier: string) =>
-  specifier
-    .split('/')
-    .slice(0, specifier.startsWith('@') ? 2 : 1)
-    .join('/')
-
-const toolsIn = (names: string[]) => names.filter(name => testTool.test(packageOf(name)))
-
 interface Tree {
   [name: string]: { dependencies?: Tree }
 }
@@ -245,6 +231,9 @@ interface Tree {
 const namesIn = (tree: Tree = {}): string[] =>
   Object.entries(tree).flatMap(([name, { dependencies }]) => [name, ...namesIn(dependencies)])
 
+// None of the workspace's test and build tools (test-tools.ts) may reach what a module installs or
+// runs: neither package depends on one, nothing the framework depends on brings one in, and no
+// code either package ships imports one.
 test('noTestToolReachesWhatNpmGets', () => {
   for (const [name, { manifest, lib }] of Object.entries(packed) as [string, Packed][]) {
     for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {

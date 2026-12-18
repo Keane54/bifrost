@@ -21,6 +21,10 @@ modules/create-module/lib/
 modules/host-check/dist-demo/
 modules/host-check/dist-slack/
 modules/coverage/
+# The folders host-check's bundle check makes for a moment and removes, which a run that's killed
+# can leave behind.
+modules/host-check/bundle-inputs-*/
+modules/host-check/bundle-control-*/
 *.tsbuildinfo
 
 # The design, the plans and the phase records stay on the machine that writes them.
