@@ -1,0 +1,111 @@
+{
+  "capability": "jobs",
+  "doc": ["Short jobs a module hands an AI model through Bifrost, which can't use the web, files",
+          "or tools. A job waits for the user's Refresh unless the module also has",
+          "llm-jobs-auto, then for its turn, and counts against the module's daily cap and",
+          "Bifrost's daily cap for all modules once it starts."],
+  "permissions": {
+    "llm-jobs": { "tier": "standard", "approved": "2026-12-01", "swift": "jobs",
+      "title": "Send text to an AI model for short jobs. It can't use the web, files or tools." },
+    "llm-jobs-auto": { "tier": "standard", "approved": "2026-12-01", "swift": "jobsAuto",
+      "title": "Run module jobs without waiting for you to press Refresh" }
+  },
+  "limits": {
+    "jobPrompt": { "value": 8000, "client": true },
+    "jobInput": { "value": 24000, "client": true },
+    "dailyCap": { "value": 50, "reviewOnly": true },
+    "dailyCapRange": { "range": [1, 500] },
+    "dailyCapInAll": { "value": 200, "reviewOnly": true },
+    "dailyCapInAllRange": { "range": [1, 1000] },
+    "jobsPerModule": { "value": 1 },
+    "jobsInAll": { "value": 2, "doc": ["The places for running jobs at once in all, not",
+      "heimdall.json's jobsInAll, which is the day's count."] },
+    "jobWait": { "seconds": 600, "time": "allowed" },
+    "jobRun": { "seconds": 120, "time": "allowed" },
+    "jobOutputBytes": { "value": 1048576, "unit": "bytes" }
+  },
+  "caps": [
+    ["A module job", ["A prompt of 1 to {jobPrompt} units that isn't blank, an input of up to",
+      "{jobInput}"]],
+    ["Module jobs", ["{dailyCap} a day unless set ({dailyCapRange}), {jobsPerModule} at a time",
+      "for each module and {jobsInAll} in all, {jobWait} to wait and {jobRun} to run,",
+      "{jobOutputBytes} of output"]],
+    ["Module jobs for all modules", "{dailyCapInAll} a day unless set ({dailyCapInAllRange})"]
+  ],
+  "refusals": {
+    "job-cap-reached": { "approved": "2026-12-01",
+      "message": "This module has used all its module jobs for today." },
+    "bifrost-job-cap-reached": { "approved": "2026-12-16",
+      "message": "Daily module job cap reached." },
+    "job-cancelled": { "approved": "2026-12-01",
+      "message": "This module job was cancelled before it finished." },
+    "job-timed-out": { "approved": "2026-12-01",
+      "message": "This module job took longer than 2 minutes, so Bifrost stopped it." },
+    "job-failed": { "approved": "2026-12-01",
+      "message": "This module job didn't give an answer." },
+    "job-not-json": { "approved": "2026-12-01", "swift": "jobNotJSON",
+      "message": "This module job's answer wasn't one JSON value." }
+  },
+  "types": {
+    "JobText": {
+      "doc": ["A text job's answer, with Bifrost's secrets masked."],
+      "fields": { "text": "string" }
+    },
+    "JobJSON": {
+      "doc": ["A JSON job's answer: one JSON value, which can be null, with Bifrost's secrets",
+              "masked."],
+      "fields": { "json": "json" }
+    }
+  },
+  "calls": {
+    "llm.job": {
+      "client": "job({ prompt, input, json })", "permission": "llm-jobs",
+      "args": {
+        "prompt": { "clean": "jobPrompt", "lines": true, "notBlank": true },
+        "input": { "clean": "jobInput", "lines": true, "default": "" },
+        "json": { "type": "bool", "default": false }
+      },
+      "answer": { "oneOf": ["JobText", "JobJSON"] },
+      "doc": ["Runs a job on prompt, with any input in a block of its own, and answers its text,",
+              "or one JSON value with json. Hidden characters are taken out of both before",
+              "they're measured, and a prompt with nothing left to show is bad-input."],
+      "table": { "answer": "`{text}`, or `{json}` for a JSON job" },
+      "sample": { "custom": true }
+    }
+  },
+  "samples": {
+    "answers": { "llm.job": { "text": "Three notes need a reply.", "json": { "count": 3 } } },
+    "textOnly": { "llm.job": { "text": "Done." } }
+  },
+  "examples": [
+    { "name": "aTextJobGivesItsText", "call": "llm.job",
+      "args": { "prompt": "Sum up my notes." }, "sample": "answers",
+      "answer": { "text": "Three notes need a reply." } },
+    { "name": "aJSONJobGivesItsValue", "call": "llm.job",
+      "args": { "prompt": "Count my notes.", "input": "a\nb\nc", "json": true },
+      "sample": "answers", "answer": { "json": { "count": 3 } } },
+    { "name": "aJSONJobWithOnlyATextSampleHasNoSampleData", "call": "llm.job",
+      "args": { "prompt": "Count my notes.", "json": true }, "sample": "textOnly",
+      "refused": "no-sample-data" },
+    { "name": "aPromptOfOnlyAZeroWidthJoinerIsBadInput", "call": "llm.job",
+      "args": { "prompt": "\u200D" }, "sample": "answers", "refused": "bad-input" },
+    { "name": "aPromptThatsCleanedAndThenFitsIsTaken", "call": "llm.job",
+      "args": { "prompt": { "$repeat": "aaaaaaaa\u200B", "times": 1000 } },
+      "sample": "answers", "answer": { "text": "Three notes need a reply." } },
+    { "name": "aPromptOfEightThousandAndOneUnitsIsBadInput", "call": "llm.job",
+      "args": { "prompt": { "$repeat": "a", "times": 8001 } }, "sample": "answers",
+      "refused": "bad-input" },
+    { "name": "anInputOfTwentyFourThousandAndOneUnitsIsBadInput", "call": "llm.job",
+      "args": { "prompt": "Sum it up.", "input": { "$repeat": "b", "times": 24001 } },
+      "sample": "answers", "refused": "bad-input" },
+    { "name": "aNullInputIsBadInput", "call": "llm.job",
+      "args": { "prompt": "Sum it up.", "input": null }, "sample": "answers",
+      "refused": "bad-input" },
+    { "name": "aJSONFlagThatIsntABoolIsBadInput", "call": "llm.job",
+      "args": { "prompt": "Sum it up.", "json": "yes" }, "sample": "answers",
+      "refused": "bad-input" },
+    { "name": "withoutTheGrantItsNotAllowed", "call": "llm.job",
+      "args": { "prompt": "Sum up my notes." }, "sample": "answers", "grants": [],
+      "refused": "not-allowed" }
+  ]
+}

@@ -1,0 +1,441 @@
+{
+  "generatedBy": "node modules/protocol/generate.ts",
+  "catalogueVersion": 1,
+  "capabilities": {
+    "storage": {
+      "revision": 1,
+      "permissions": {},
+      "calls": [
+        "bifrost.storage.get",
+        "bifrost.storage.set"
+      ]
+    },
+    "notify": {
+      "revision": 1,
+      "permissions": {
+        "notify": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.notify"
+      ]
+    },
+    "bifrost-data": {
+      "revision": 1,
+      "permissions": {
+        "read-sessions": {
+          "since": 1
+        },
+        "read-usage": {
+          "since": 1
+        },
+        "read-service-status": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.sessions",
+        "bifrost.usage",
+        "bifrost.serviceStatus"
+      ]
+    },
+    "jobs": {
+      "revision": 2,
+      "permissions": {
+        "llm-jobs": {
+          "since": 1
+        },
+        "llm-jobs-auto": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.job"
+      ]
+    },
+    "discuss": {
+      "revision": 1,
+      "permissions": {
+        "discuss": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.discuss"
+      ]
+    },
+    "slack": {
+      "revision": 3,
+      "permissions": {
+        "slack-read": {
+          "since": 1
+        }
+      },
+      "calls": [
+        "bifrost.slack.channels",
+        "bifrost.slack.history",
+        "bifrost.slack.historyPage",
+        "bifrost.slack.historySince",
+        "bifrost.slack.search",
+        "bifrost.slack.thread",
+        "bifrost.slack.user"
+      ]
+    },
+    "links": {
+      "revision": 1,
+      "permissions": {
+        "open-links": {
+          "since": 1
+        }
+      },
+      "calls": []
+    }
+  },
+  "calls": {
+    "bifrost.storage.get": {
+      "wire": "storage.get",
+      "capability": "storage",
+      "since": 1,
+      "permission": null,
+      "args": [
+        {
+          "name": "key",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.storage.set": {
+      "wire": "storage.set",
+      "capability": "storage",
+      "since": 1,
+      "permission": null,
+      "args": [
+        {
+          "name": "key",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "value",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.notify": {
+      "wire": "notify",
+      "capability": "notify",
+      "since": 1,
+      "permission": "notify",
+      "args": [
+        {
+          "name": "title",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "body",
+          "since": 1,
+          "optional": true,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.sessions": {
+      "wire": "sessions.list",
+      "capability": "bifrost-data",
+      "since": 1,
+      "permission": "read-sessions",
+      "args": []
+    },
+    "bifrost.usage": {
+      "wire": "usage.get",
+      "capability": "bifrost-data",
+      "since": 1,
+      "permission": "read-usage",
+      "args": []
+    },
+    "bifrost.serviceStatus": {
+      "wire": "serviceStatus.get",
+      "capability": "bifrost-data",
+      "since": 1,
+      "permission": "read-service-status",
+      "args": []
+    },
+    "bifrost.job": {
+      "wire": "llm.job",
+      "capability": "jobs",
+      "since": 1,
+      "permission": "llm-jobs",
+      "args": [
+        {
+          "name": "prompt",
+          "since": 1,
+          "optional": false,
+          "options": true
+        },
+        {
+          "name": "input",
+          "since": 1,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "json",
+          "since": 1,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.discuss": {
+      "wire": "discuss.request",
+      "capability": "discuss",
+      "since": 1,
+      "permission": "discuss",
+      "args": [
+        {
+          "name": "title",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "cards",
+          "since": 1,
+          "optional": true,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.slack.channels": {
+      "wire": "slack.channels",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": []
+    },
+    "bifrost.slack.history": {
+      "wire": "slack.history",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "channel",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "limit",
+          "since": 1,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.slack.historyPage": {
+      "wire": "slack.historyPage",
+      "capability": "slack",
+      "since": 2,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "channel",
+          "since": 2,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "limit",
+          "since": 2,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "cursor",
+          "since": 2,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.slack.historySince": {
+      "wire": "slack.historySince",
+      "capability": "slack",
+      "since": 3,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "channel",
+          "since": 3,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "limit",
+          "since": 3,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "cursor",
+          "since": 3,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "since",
+          "since": 3,
+          "optional": true,
+          "options": true
+        }
+      ]
+    },
+    "bifrost.slack.search": {
+      "wire": "slack.search",
+      "capability": "slack",
+      "since": 2,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "query",
+          "since": 2,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.slack.thread": {
+      "wire": "slack.thread",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "channel",
+          "since": 1,
+          "optional": false,
+          "options": false
+        },
+        {
+          "name": "ts",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    },
+    "bifrost.slack.user": {
+      "wire": "slack.user",
+      "capability": "slack",
+      "since": 1,
+      "permission": "slack-read",
+      "args": [
+        {
+          "name": "id",
+          "since": 1,
+          "optional": false,
+          "options": false
+        }
+      ]
+    }
+  },
+  "inventory": {
+    "schema": 1,
+    "capabilities": {
+      "storage": {
+        "revision": 1,
+        "calls": {
+          "storage.get": [
+            "key"
+          ],
+          "storage.set": [
+            "key",
+            "value"
+          ]
+        }
+      },
+      "notify": {
+        "revision": 1,
+        "calls": {
+          "notify": [
+            "body",
+            "title"
+          ]
+        }
+      },
+      "bifrost-data": {
+        "revision": 1,
+        "calls": {
+          "sessions.list": [],
+          "usage.get": [],
+          "serviceStatus.get": []
+        }
+      },
+      "jobs": {
+        "revision": 2,
+        "calls": {
+          "llm.job": [
+            "input",
+            "json",
+            "prompt"
+          ]
+        }
+      },
+      "discuss": {
+        "revision": 1,
+        "calls": {
+          "discuss.request": [
+            "cards",
+            "title"
+          ]
+        }
+      },
+      "slack": {
+        "revision": 3,
+        "calls": {
+          "slack.channels": [],
+          "slack.history": [
+            "channel",
+            "limit"
+          ],
+          "slack.historyPage": [
+            "channel",
+            "cursor",
+            "limit"
+          ],
+          "slack.historySince": [
+            "channel",
+            "cursor",
+            "limit",
+            "since"
+          ],
+          "slack.search": [
+            "query"
+          ],
+          "slack.thread": [
+            "channel",
+            "ts"
+          ],
+          "slack.user": [
+            "id"
+          ]
+        }
+      },
+      "links": {
+        "revision": 1,
+        "calls": {}
+      }
+    }
+  },
+  "baselines": {},
+  "releases": []
+}
