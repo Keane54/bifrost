@@ -266,3 +266,33 @@ test('theJsonFormCarriesTheRuntimeDiagnosticsDetails', t => {
   })
   assert.match(error.declaration.file, /\/lib\.es2026\.math\.d\.ts$/)
 })
+
+// The readable form gives a warning's place without a column it hasn't got, the APIs it's about,
+// and for an unavailable use, where the declaration it reached is and what brought that in.
+test('theReadableFormShowsTheRuntimeDiagnosticsDetails', t => {
+  const root = project(t, {
+    slack: 3,
+    leaky: ['leaky-lib'],
+    files: {
+      'src/leak.ts': "export type * from 'leaky-lib'\n",
+      'src/runtime.ts': 'export const sum = Math.sumPrecise([1])\n',
+    },
+  })
+  const done = run(root)
+  assert.equal(done.status, 1)
+  const [warning = '', , unavailable = ''] = done.stdout.split('\n\n')
+  const lines = warning.split('\n')
+  assert.deepEqual(lines.slice(0, 2), [
+    '../store/leaky-lib/node_modules/leaky-lib/index.d.ts:3  BF-CAP-005',
+    'leaky-lib adds types for APIs Bifrost modules may lack.',
+  ])
+  assert.match(lines[2] ?? '', /^  APIs: .*Math\.sumPrecise/)
+  assert.doesNotMatch(done.stdout, /null/)
+  const [place, message, declared, brought] = unavailable.split('\n')
+  assert.deepEqual([place, message, brought], [
+    'src/runtime.ts:1:25  BF-CAP-006',
+    'Math.sumPrecise requires macOS 26.2. This module supports 26.0.',
+    '  leaky-lib brings it in.',
+  ])
+  assert.match(declared ?? '', /^  Declared at .*\/lib\.es2026\.math\.d\.ts:\d+\.$/)
+})
