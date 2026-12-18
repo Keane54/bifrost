@@ -94,6 +94,8 @@ the module.
 
 The package needs Node 24.2 or later. React and esbuild are peer dependencies at exact versions,
 as the renderer's written against one React, so a module needs the same ones, and the scaffold
-pins them for you. The framework's published with each Bifrost release at the same version number,
-and `pnpm update @bifrost-modules/module-framework --latest` moves a module onto the newest. If
-that release pins a different React or esbuild, update those to match.
+pins them for you. TypeScript is a peer too, so the framework's build tools use the module's own
+compiler rather than installing a second one. The framework's published with each Bifrost release
+at the same version number, and `pnpm update @bifrost-modules/module-framework --latest` moves a
+module onto the newest. If that release pins a different React, esbuild or TypeScript, update
+those to match.

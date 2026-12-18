@@ -1,6 +1,7 @@
 // A module made from the packed create package, in a folder outside the repo, installs with no
-// network, type-checks, passes its own test and builds. It catches a module that leans on
-// something only this workspace has, or on a file npm leaves out of a package.
+// network, type-checks, passes its own test and builds, with the framework sharing the module's own
+// TypeScript and no compiler in the bundle. It catches a module that leans on something only this
+// workspace has, or on a file npm leaves out of a package.
 //
 // pnpm resolves a project with no lockfile from its metadata cache, even with --offline, and a
 // --frozen-lockfile install never fills that cache. So on a fresh machine, such as a CI runner,
@@ -23,16 +24,18 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import { versions } from '../src/versions.ts'
+import { FRAMEWORK, versions } from '../src/versions.ts'
 
 const workspace = join(import.meta.dirname, '..', '..')
 const closed = 'http://127.0.0.1:9'
@@ -142,6 +145,14 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   assert.equal(existsSync(join(folder, 'pnpm-lock.yaml')), false)
 
   await run('pnpm', ['install', '--offline'], folder, env)
+  // The framework's command finds TypeScript from where pnpm installed the framework, as Node does
+  // for its import, and gets the module's own copy at the pinned version, so there's one compiler
+  // in the module rather than a second one only the framework can see.
+  const installed = realpathSync(join(folder, 'node_modules', FRAMEWORK, 'package.json'))
+  const compiler = createRequire(installed).resolve('typescript/package.json')
+  const own = join(folder, 'node_modules', 'typescript', 'package.json')
+  assert.equal(realpathSync(compiler), realpathSync(own))
+  assert.equal(JSON.parse(readFileSync(compiler, 'utf8')).version, versions.typescript)
   await run('pnpm', ['typecheck'], folder, env)
 
   // A module sees the globals the host gives it, through the framework's types, and not fetch.
@@ -169,6 +180,11 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   const built = JSON.parse(readFileSync(join(dist, 'bifrost-module.json'), 'utf8'))
   const hash = createHash('sha256').update(readFileSync(join(dist, 'module.js'))).digest('hex')
   assert.equal(built.codeSha256, hash)
+  // The compiler stays in the build tools: nothing of it reaches the bundle the host runs.
+  const code = readFileSync(join(dist, 'module.js'), 'utf8')
+  for (const marker of ['typescript', 'useCaseSensitiveFileNames']) {
+    assert.equal(code.toLowerCase().includes(marker.toLowerCase()), false, marker)
+  }
 })
 
 // The guard the test above leans on. With an empty cache, which is a machine the seed hasn't run

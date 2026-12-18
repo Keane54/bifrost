@@ -13,5 +13,5 @@
     "../src/cli.ts",
     "../src/renderer/reconciler.d.ts"
   ],
-  "exclude": ["types.check.tsx", "options.check.ts", "baselines.check.ts"]
+  "exclude": ["types.check.tsx", "options.check.ts", "baselines.check.ts", "module-compiler"]
 }

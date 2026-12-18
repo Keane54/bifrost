@@ -783,9 +783,10 @@ That moves the module onto the newest framework, and then it's worth running `pn
 `pnpm test` and trying the module in Bifrost Dev. The framework's published with every Bifrost
 release, at Bifrost's version number, whether or not the framework itself changed, so the number
 tells you which Bifrost it came with, and a newer one doesn't mean you have to update. React and
-esbuild are peer dependencies at exact versions, as the renderer's written against one React, so if
-the new framework pins different ones, pnpm says so and you update yours to match, with
-`pnpm add react@<version>` and `pnpm add -D esbuild@<version>`.
+esbuild are peer dependencies at exact versions, as the renderer's written against one React, and
+so is TypeScript, so the framework's build tools share your module's compiler. If the new framework
+pins different ones, pnpm says so and you update yours to match, with `pnpm add react@<version>`,
+`pnpm add -D esbuild@<version>` and `pnpm add -D typescript@<version>`.
 
 The manifest's `framework` number is something else: the version of the contract between a module
 and Bifrost, which only changes when a module built for one Bifrost can't run on another. Every
