@@ -16,7 +16,8 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
-import { build } from 'esbuild'
+import { build, formatMessagesSync } from 'esbuild'
+import type { BuildFailure, Message } from 'esbuild'
 
 import { moduleLimits } from '../blocks/schema.ts'
 import { checkManifest, ManifestError } from './manifest.ts'
@@ -45,8 +46,9 @@ export interface BundleOptions {
 }
 
 // The module's code as one script the host runs as it is: an IIFE for ES2022 with React's
-// production build inside and nothing it would need to load later. esbuild prints its own
-// warnings and errors, with where each one is, and a failed bundle throws.
+// production build inside and nothing it would need to load later. esbuild's warnings and errors
+// are printed as esbuild prints them, with where each one is, less the one about ES2026 (see
+// report), and a failed bundle throws.
 export async function bundle(options: BundleOptions): Promise<string> {
   return (await bundleWithInputs(options)).code
 }
@@ -56,22 +58,49 @@ export async function bundle(options: BundleOptions): Promise<string> {
 async function bundleWithInputs(
   options: BundleOptions,
 ): Promise<{ code: string; inputs: string[] }> {
-  const result = await build({
-    absWorkingDir: resolve(options.root),
-    entryPoints: [options.entry ?? 'src/module.tsx'],
-    write: false,
-    bundle: true,
-    format: 'iife',
-    target: 'es2022',
-    jsx: 'automatic',
-    minify: true,
-    define: { 'process.env.NODE_ENV': '"production"' },
-    logLevel: 'warning',
-    metafile: true,
-  })
+  let result
+  try {
+    result = await build({
+      absWorkingDir: resolve(options.root),
+      entryPoints: [options.entry ?? 'src/module.tsx'],
+      write: false,
+      bundle: true,
+      format: 'iife',
+      target: 'es2022',
+      jsx: 'automatic',
+      minify: true,
+      define: { 'process.env.NODE_ENV': '"production"' },
+      logLevel: 'silent',
+      metafile: true,
+    })
+  } catch (error) {
+    if (isBuildFailure(error)) report(error.warnings, error.errors)
+    throw error
+  }
+  report(result.warnings, [])
   const [output] = result.outputFiles
   if (output === undefined) throw new BuildError('esbuild gave no output for the module.')
   return { code: output.text, inputs: Object.keys(result.metafile.inputs) }
+}
+
+// esbuild 0.28.2 doesn't know ES2026 as a target, and warns whenever a tsconfig it reads says it,
+// which the framework's module config does for every module. It means nothing here, as the bundle
+// has a target of its own, so only that exact warning is left out, and everything else esbuild
+// has to say reaches the author, other tsconfig warnings included.
+const es2026Target = /^Unrecognized target environment "es2026"$/i
+
+function report(warnings: readonly Message[], errors: readonly Message[]): void {
+  const shown = warnings.filter(each =>
+    each.id !== 'tsconfig.json' || !es2026Target.test(each.text))
+  const color = process.stderr.isTTY === true
+  for (const [kind, messages] of [['warning', shown], ['error', errors]] as const) {
+    if (messages.length === 0) continue
+    process.stderr.write(formatMessagesSync([...messages], { kind, color }).join(''))
+  }
+}
+
+function isBuildFailure(error: unknown): error is BuildFailure {
+  return error instanceof Error && 'errors' in error && 'warnings' in error
 }
 
 export interface BuildModuleOptions extends BundleOptions {
