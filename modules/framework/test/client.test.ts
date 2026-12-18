@@ -331,12 +331,27 @@ test('useStorageGoesBackOnlyForTheNewestSet', async () => {
   assert.equal(counter()[0], 5)
 })
 
+// Each step waits for the component's own effects, which React runs in the order they're declared,
+// so once they've run for a render, useRefresh's have too: its listener is on after the first
+// render, the latest render's listener is the one it calls after a new label, and it's off once
+// the component has gone.
 test('useRefreshRunsOnTheSignal', async () => {
   const heard: string[] = []
+  const committed: string[] = []
+  let removed = false
   let setLabel = (_label: string) => {}
   let setShown = (_shown: boolean) => {}
   function Listener({ label }: { label: string }) {
     useRefresh(() => heard.push(label))
+    React.useEffect(() => {
+      committed.push(label)
+    }, [label])
+    React.useEffect(
+      () => () => {
+        removed = true
+      },
+      [],
+    )
     return null
   }
   function Shelf() {
@@ -348,7 +363,7 @@ test('useRefreshRunsOnTheSignal', async () => {
   }
   record()
   createRoot().render(h(Shelf))
-  await settle()
+  await waitFor(() => committed.includes('first'), 'the listener going on')
 
   host.__bifrostOnSignal!('refresh', null)
   host.__bifrostOnSignal!('update', null)
@@ -356,13 +371,13 @@ test('useRefreshRunsOnTheSignal', async () => {
 
   // The listener from the latest render is the one that runs.
   setLabel('second')
-  await settle()
+  await waitFor(() => committed.includes('second'), 'the new listener')
   host.__bifrostOnSignal!('refresh', null)
   assert.deepEqual(heard, ['first', 'second'])
 
   // Once the component has gone it hears nothing.
   setShown(false)
-  await settle()
+  await waitFor(() => removed, 'the listener going')
   host.__bifrostOnSignal!('refresh', null)
   assert.deepEqual(heard, ['first', 'second'])
 })
