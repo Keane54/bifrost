@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "pnpm --filter '@bifrost-modules/*' run build",
-    "typecheck": "pnpm -r run typecheck",
+    "typecheck": "pnpm -r run typecheck && tsc -p tsconfig.json",
     "test": "pnpm build && pnpm typecheck && pnpm test:packages && pnpm test:workspace && vitest run",
     "test:packages": "pnpm -r --workspace-concurrency 1 run test",
     "test:workspace": "node --test 'test/*.test.ts'",
