@@ -199,12 +199,12 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   await run('pnpm', ['typecheck'], folder, env)
 
   // The module compiler, as the packed framework ships it, checks the module with the same
-  // config and finds no error, an unused directive included, in a check and in a preview. It's
-  // given an SDK name nothing resolves to, as the real framework has no client file to replace
-  // yet, so this proves the config and the program, not the capability check. For the same
-  // reason it can't tell the framework is the SDK, so the framework's own globals, which a real
-  // binding allows, come back as extra, and nothing else does: not React's real types, and not
-  // the scaffold's code.
+  // config, in a check and in a preview: no unused directive, and each API macOS 26.0 lacks
+  // still BF-CAP-006 under the directive that hides TypeScript's error. It's given an SDK name
+  // nothing resolves to, as the real framework has no client file to replace yet, so this proves
+  // the config and the program, not the capability check. For the same reason it can't tell the
+  // framework is the SDK, so the framework's own globals, which a real binding allows, come back
+  // as extra, and nothing else does: not React's real types, and not the scaffold's code.
   const probe = join(root, 'compiler-check.ts')
   writeFileSync(
     probe,
@@ -231,7 +231,14 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   const compiled = JSON.parse(await run(process.execPath, [probe, folder], root, env))
   for (const result of [compiled.checked, compiled.previewed]) {
     const [globals, ...more] = result.diagnostics
-    assert.deepEqual(more, [])
+    const hidden = (each: { code: string; api?: string; suppressedBy?: string }) =>
+      `${each.code} ${each.api} ${each.suppressedBy}`
+    assert.deepEqual(more.map(hidden), [
+      'BF-CAP-006 Math.sumPrecise ts-expect-error',
+      'BF-CAP-006 Map.prototype.getOrInsert ts-expect-error',
+      'BF-CAP-006 Iterator.concat ts-expect-error',
+      'BF-CAP-006 SharedArrayBuffer ts-expect-error',
+    ])
     assert.deepEqual({ ...globals, file: undefined, line: undefined }, {
       code: 'BF-CAP-005',
       category: 'warning',

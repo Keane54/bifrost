@@ -7,7 +7,16 @@
 // the project.
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { createRequire } from 'node:module'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve as resolvePath,
+  sep,
+} from 'node:path'
 
 import {
   getCombinedNodeFlags,
@@ -25,6 +34,7 @@ import {
   isObjectBindingPattern,
   isParenthesizedExpression,
   isPropertyAccessExpression,
+  isShorthandPropertyAssignment,
   isStringLiteral,
   isTypeAliasDeclaration,
   isTypeNode,
@@ -56,8 +66,15 @@ import type {
 
 import type { SdkBinding } from './catalogue.ts'
 import { ModuleCompilerError } from './requirements.ts'
-import { directDependencies, header, headOf, jsName, libFolderAt } from './widening.ts'
-import type { Cause, Extra, Leak, Reference } from './widening.ts'
+import {
+  callable,
+  directDependencies,
+  header,
+  headOf,
+  jsName,
+  libFolderAt,
+} from './widening.ts'
+import type { Cause, Extra, Globals, Leak, OwnSettings, Reference } from './widening.ts'
 
 // The module's files, as full paths, with the folder's real path, as the compiler reports real
 // paths.
@@ -193,8 +210,8 @@ interface Source {
 // search for their uses.
 interface Scan {
   extras: Extra[]
-  // The name of every global, which tells a constructor's statics from its instances' members.
-  readonly globals: ReadonlySet<string>
+  // The globals' names, which tell a constructor's statics from its instances' members.
+  readonly globals: Globals
   // Whether a declaration, by its file's canonical path, is one the module config allows: an
   // allowed lib file, the SDK, or the module's own.
   readonly allowed: (path: string) => boolean
@@ -576,7 +593,7 @@ export class CompilerSession {
     const loaded = this.#require()
     const scan = this.#scan(program)
     const diagnostics = this.#collect(program, scan)
-    const hidden = this.#hidden(snapshot, program, declarations, diagnostics)
+    const hidden = this.#hidden(snapshot, program, declarations, diagnostics, scan)
     // A program with no declarations beyond the config has nothing a use could leak through.
     const leaks = scan === undefined || scan.extras.length === 0 ? [] : this.#leaks(program, scan)
     return {
@@ -646,7 +663,11 @@ export class CompilerSession {
       { document: first.name, position: 0 },
       SymbolFlags.Value | SymbolFlags.Type,
     )
-    const globals = new Set(scope.map(symbol => symbol.name))
+    const globals: Globals = {
+      all: new Set(scope.map(symbol => symbol.name)),
+      values: new Set(scope.flatMap(symbol =>
+        (symbol.flags & SymbolFlags.Value) !== 0 ? [symbol.name] : [])),
+    }
     const outside = new Map<string, NodeHandle[]>()
     const apis = new Map<string, string>()
     const add = (api: string, handles: readonly NodeHandle[]) => {
@@ -662,6 +683,9 @@ export class CompilerSession {
         if ((symbol.flags & SymbolFlags.Value) !== 0) add(symbol.name, extraHandles)
         continue
       }
+      // Members of an interface that's only a type, such as ArrayBufferTypes, have nothing to
+      // call.
+      if (!callable(symbol.name, globals)) continue
       for (const [, member] of symbol.getMembers()) {
         const handles = member.declarations
         if (handles.length === 0 || handles.some(handle => allowed(handle.path))) continue
@@ -695,6 +719,14 @@ export class CompilerSession {
     }
     const tsconfig = loaded.tsconfig
     const types = (loaded.options.types ?? []) as readonly string[]
+    // A module's own lib or types on top of the module config is an override; without the
+    // module config under it at all, it's the extends that's missing.
+    let legacy: OwnSettings | null | undefined
+    const setting = (which: 'lib' | 'types'): Cause => {
+      legacy ??= this.#withoutModuleConfig(packages)
+      return legacy === null ? { kind: 'setting', setting: which }
+        : { kind: 'setting', setting: 'extends', own: legacy }
+    }
     // What brought a package in: a types reference in the module or a package it names, then the
     // module's own types setting, then a types reference anywhere else, as a package's own
     // dependencies often point back at it, as undici-types does at Node's types.
@@ -704,12 +736,11 @@ export class CompilerSession {
       const [by] = references
         .filter(each => each.kind === 'types' && names(each.name))
         .sort((a, b) => rank(a.file) - rank(b.file))
-      const setting = types.some(names)
-      if (by !== undefined && (rank(by.file) < 2 || !setting)) {
+      const named = types.some(names)
+      if (by !== undefined && (rank(by.file) < 2 || !named)) {
         return { cause: causeIn(by.file), file: by.file, line: by.line }
       }
-      return setting ? { cause: { kind: 'setting', setting: 'types' }, file: tsconfig, line: null }
-        : undefined
+      return named ? { cause: setting('types'), file: tsconfig, line: null } : undefined
     })
     // Where a reference in a file came from: the file itself, unless a types reference brought in
     // the package it's in, as Node's types bring in their lib references.
@@ -723,12 +754,8 @@ export class CompilerSession {
     for (const lib of extra) {
       const by = references.flatMap(each =>
         each.kind === 'lib' && closure(each.name).has(lib) ? [rootOf(each.file, each.line)] : [])
-      const setting: Source = {
-        cause: { kind: 'setting', setting: 'lib' },
-        file: tsconfig,
-        line: null,
-      }
-      libSources.set(lib, by.length > 0 ? by : [setting])
+      const fromSettings: Source = { cause: setting('lib'), file: tsconfig, line: null }
+      libSources.set(lib, by.length > 0 ? by : [fromSettings])
     }
     // A package's declare globals all go under the first one found, so it's one finding.
     const declared = new Map<string, Source>()
@@ -762,16 +789,60 @@ export class CompilerSession {
     return scan
   }
 
+  // Nothing when the tsconfig the check uses, or one it extends at any depth, is the SDK's own
+  // tsconfig.module.json, and otherwise the target, lib and types that chain sets itself, as a
+  // module made before the module config has them. TypeScript folds extends in without saying
+  // which files it read, so the chain is followed here, a relative path from the file that names
+  // it and a package path as Node resolves it, and a setting the nearest file makes wins.
+  #withoutModuleConfig(packages: PackageLookup): OwnSettings | null {
+    const { tsconfig, binding } = this.#require()
+    const own: Record<string, unknown> = {}
+    const seen = new Set<string>()
+    const pending = [tsconfig]
+    for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
+      const real = realPath(file)
+      if (seen.has(real)) continue
+      seen.add(real)
+      const at = packages.of(real)
+      const name = at === undefined ? undefined : packages.name(at)
+      if (basename(real) === 'tsconfig.module.json' && name === binding.specifier) return null
+      let config: unknown
+      try {
+        config = this.#api.readConfigFile(file).config
+      } catch {
+        continue
+      }
+      if (typeof config !== 'object' || config === null) continue
+      const options = 'compilerOptions' in config ? config.compilerOptions : undefined
+      for (const key of ['target', 'lib', 'types']) {
+        if (key in own || typeof options !== 'object' || options === null) continue
+        if (key in options) own[key] = (options as Record<string, unknown>)[key]
+      }
+      const value = 'extends' in config ? config.extends : undefined
+      const named = typeof value === 'string' ? [value] : Array.isArray(value) ? value : []
+      for (const each of named) {
+        const next = typeof each === 'string' ? extended(file, each) : undefined
+        if (next !== undefined) pending.push(next)
+      }
+    }
+    return own
+  }
+
   // The uses in the module's own files of a global, or a member of one, that only extra
   // declarations have, each at its name, with the declaration it reached and what brought that in.
   // Every name in an expression is resolved in one request, and so is the string in a literal
-  // element access such as Math['sumPrecise']. Types, imports and exports aren't uses, as they're
-  // gone once the module's built, and a name the module binds itself, such as its own fetch, is
-  // its own declaration, so it's allowed. A name worked out while the module runs, such as
-  // globalThis[name], can't be seen.
+  // element access such as Math['sumPrecise']. A name a destructuring binds, such as sumPrecise in
+  // const { sumPrecise } = Math, reads that property of what's destructured, and a shorthand
+  // property such as { structuredClone } reads the value of the name it repeats, so those are
+  // resolved as what they read. Types, imports and exports aren't uses, as they're gone once the
+  // module's built, a name the module binds itself, such as its own fetch, is its own declaration,
+  // so it's allowed, and process.env.NODE_ENV is left to the bundle, which defines it. A name
+  // worked out while the module runs, such as globalThis[name], can't be seen.
   #leaks(program: Program, scan: Scan): FoundDiagnostic[] {
     const { files } = this.#require()
     const places: { file: SourceFile; node: Node }[] = []
+    const bindings: { file: SourceFile; node: Node; pattern: Node; property: string }[] = []
+    const shorthands: { file: SourceFile; node: Node; property: Node }[] = []
     for (const name of program.getSourceFileNames()) {
       const inside = relative(files.root, name)
       if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
@@ -782,7 +853,19 @@ export class CompilerSession {
         if (isTypeNode(node) || isImportDeclaration(node) || isExportDeclaration(node) ||
           isImportEqualsDeclaration(node) || isInterfaceDeclaration(node) ||
           isTypeAliasDeclaration(node)) return
-        if (isIdentifier(node)) places.push({ file, node })
+        if (isIdentifier(node)) {
+          const { parent } = node
+          const destructured = parent !== undefined && isBindingElement(parent) &&
+            parent.propertyName === undefined && isObjectBindingPattern(parent.parent)
+          if (destructured && sameNode(parent.name, node)) {
+            bindings.push({ file, node, pattern: parent.parent, property: node.text })
+          } else if (parent !== undefined && isShorthandPropertyAssignment(parent) &&
+            sameNode(parent.name, node)) {
+            shorthands.push({ file, node, property: parent })
+          } else if (!isNodeEnv(node)) {
+            places.push({ file, node })
+          }
+        }
         if (isElementAccessExpression(node)) {
           const argument = node.argumentExpression
           if (isStringLiteral(argument) || isNoSubstitutionTemplateLiteral(argument)) {
@@ -793,13 +876,27 @@ export class CompilerSession {
       }
       file.forEachChild(visit)
     }
-    if (places.length === 0) return []
     const { checker } = program.getProject()
-    const symbols = checker.getSymbolAtLocation(places.map(({ node }) => node))
+    const resolved: { file: SourceFile; node: Node; symbol: CompilerSymbol | undefined }[] = []
+    if (places.length > 0) {
+      const symbols = checker.getSymbolAtLocation(places.map(({ node }) => node))
+      places.forEach((place, index) => resolved.push({ ...place, symbol: symbols[index] }))
+    }
+    if (bindings.length > 0) {
+      const types = checker.getTypeAtLocation(bindings.map(({ pattern }) => pattern))
+      bindings.forEach(({ file, node, property }, index) => {
+        const type = types[index]
+        const symbol = type === undefined ? undefined : checker.getPropertyOfType(type, property)
+        resolved.push({ file, node, symbol })
+      })
+    }
+    for (const { file, node, property } of shorthands) {
+      resolved.push({ file, node, symbol: checker.getShorthandAssignmentValueSymbol(property) })
+    }
     const found: FoundDiagnostic[] = []
-    symbols.forEach((symbol, index) => {
-      const place = places[index]
-      if (symbol === undefined || place === undefined) return
+    resolved.forEach(place => {
+      const { symbol } = place
+      if (symbol === undefined) return
       const handles = symbol.declarations
       if (handles.length === 0 || handles.some(handle => scan.allowed(handle.path))) return
       const api = apiFor(symbol, scan)
@@ -819,7 +916,7 @@ export class CompilerSession {
         leak: { api, cause: source.cause, declaration },
       })
     })
-    return found
+    return found.sort((a, b) => (comesAfter(a, b) ? 1 : comesAfter(b, a) ? -1 : 0))
   }
 
   // The SDK calls a // @ts-ignore or // @ts-expect-error hides: TypeScript drops the error the
@@ -834,6 +931,7 @@ export class CompilerSession {
     program: Program<SyntheticProjectId>,
     declarations: string,
     found: readonly FoundDiagnostic[],
+    scan?: Scan,
   ): FoundDiagnostic[] {
     const loaded = this.#require()
     const files = directivesIn(program, loaded)
@@ -851,10 +949,15 @@ export class CompilerSession {
         throw new Error("Module compiler internal error: a derived program wasn't rebuilt.")
       }
       this.#confirmSdk(project.program, declarations)
+      // A use of an API the runtime lacks fails on macOS 26.0 whatever the directive says, so
+      // the advice errors only the second check finds come back with the API they're about.
       const seen = new Set(found.map(callOf))
+      const advised = new Set(found.map(apiCallOf))
       const hidden: FoundDiagnostic[] = []
-      for (const each of this.#collect(project.program)) {
-        if (each.member === undefined || each.twin === true || seen.has(callOf(each))) continue
+      for (const each of this.#collect(project.program, scan)) {
+        const unseen = each.api !== undefined ? !advised.has(apiCallOf(each))
+          : each.member !== undefined && each.twin !== true && !seen.has(callOf(each))
+        if (!unseen) continue
         const directives = files.get(each.file ?? '')?.directives ?? []
         const above = directives.filter(({ line }) => line < (each.line ?? 0)).at(-1)
         const suppressedBy = (above ?? directives[0])?.kind
@@ -959,18 +1062,54 @@ function apiOf(
   program: Program,
   checker: Checker,
   diagnostic: Diagnostic,
-  globals: ReadonlySet<string>,
+  globals: Globals,
 ): string | undefined {
   if (diagnostic.fileName === undefined) return undefined
   const file = program.getSourceFile(diagnostic.fileName)
   if (file === undefined) return undefined
   const name = spanned(file, diagnostic.pos, diagnostic.end)
-  if (name === undefined || !isIdentifier(name)) return undefined
+  if (name === undefined || !isIdentifier(name) || isNodeEnv(name)) return undefined
   if (diagnostic.code !== propertyAdvice) return name.text
   const access = name.parent
   if (access === undefined || !isPropertyAccessExpression(access)) return undefined
   const container = checker.getTypeAtLocation(access.expression).getSymbol()
   return container === undefined ? undefined : jsName(container.name, name.text, globals)
+}
+
+// The file a tsconfig's extends names: a relative or absolute path from the file it's in, with
+// .json added when the file isn't there as written, or a package path, as Node resolves it.
+function extended(from: string, name: string): string | undefined {
+  if (name.startsWith('.') || isAbsolute(name)) {
+    const path = resolvePath(dirname(from), name)
+    return [path, `${path}.json`].find(each => existsSync(each))
+  }
+  const require = createRequire(from)
+  for (const each of [name, `${name}.json`]) {
+    try {
+      return require.resolve(each)
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+// Whether two nodes are the same stretch of the same file, as the tree can hand back a new
+// object for a node it gave before.
+function sameNode(a: Node | undefined, b: Node): boolean {
+  return a !== undefined && a.pos === b.pos && a.end === b.end && a.kind === b.kind
+}
+
+// Whether a name is the process in process.env.NODE_ENV, which bundle() defines for esbuild to
+// replace, so that exact chain runs in Bifrost whatever process is.
+function isNodeEnv(name: Node): boolean {
+  if (!isIdentifier(name) || name.text !== 'process') return false
+  const env = name.parent
+  if (env === undefined || !isPropertyAccessExpression(env) || env.name.text !== 'env') return false
+  if (!sameNode(env.expression, name)) return false
+  const nodeEnv = env.parent
+  return nodeEnv !== undefined && isPropertyAccessExpression(nodeEnv) &&
+    nodeEnv.name.text === 'NODE_ENV' && sameNode(nodeEnv.expression, env)
 }
 
 // A function of one argument that works out each answer once.
@@ -1092,6 +1231,12 @@ function callOf(found: FoundDiagnostic): string {
   const { member } = found
   return member === undefined ? ''
     : `${found.file ?? ''}\0${member.key}\0${member.line}\0${member.column}`
+}
+
+// A use one of TypeScript's advice errors is about, by its file, API and place.
+function apiCallOf(found: FoundDiagnostic): string {
+  return found.api === undefined ? ''
+    : `${found.file ?? ''}\0${found.api}\0${found.line}\0${found.column}`
 }
 
 // The hidden calls in among the others, each before the first diagnostic that comes after it in

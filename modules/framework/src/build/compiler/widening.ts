@@ -7,12 +7,22 @@
 import { closeSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 
-// What brought extra declarations into the program: a package, a file of the module's own, or one
-// of the module's own settings.
+// What brought extra declarations into the program: a package, a file of the module's own, or the
+// module's own settings, which are its own lib or types on top of the module config, or a
+// tsconfig that doesn't extend the module config at all, as every module made before it, with
+// the target, lib and types that tsconfig sets itself.
 export type Cause =
   | { readonly kind: 'package'; readonly name: string }
   | { readonly kind: 'file'; readonly file: string }
   | { readonly kind: 'setting'; readonly setting: 'lib' | 'types' }
+  | { readonly kind: 'setting'; readonly setting: 'extends'; readonly own: OwnSettings }
+
+// A tsconfig's own target, lib and types, as written, for those it sets.
+export interface OwnSettings {
+  readonly target?: unknown
+  readonly lib?: unknown
+  readonly types?: unknown
+}
 
 // Declarations for APIs the module runtime may not have, grouped by what brought them in. The file
 // and line are the /// <reference> that did, the declaration itself when nothing referenced it,
@@ -33,15 +43,35 @@ export interface Leak {
   readonly declaration: { readonly file: string; readonly line: number } | undefined
 }
 
+// The names of the globals, and of the ones among them with a value, which tell a member's
+// JavaScript name.
+export interface Globals {
+  readonly all: ReadonlySet<string>
+  readonly values: ReadonlySet<string>
+}
+
 // The name JavaScript gives a member of one of the global interfaces TypeScript declares. A
 // constructor's interface, such as IteratorConstructor, holds its statics; an interface that has
-// one of those, such as Map, holds what its instances have on their prototype; and the rest, such
-// as Math, are objects of their own.
-export function jsName(container: string, member: string, globals: ReadonlySet<string>): string {
+// one of those, such as Map, holds what its instances have on their prototype; an interface that's
+// only the type of a lower-case global, as Console is console's, holds that object's members; and
+// the rest, such as Math, are objects of their own.
+export function jsName(container: string, member: string, globals: Globals): string {
   const base = container.endsWith('Constructor') ? container.slice(0, -'Constructor'.length) : ''
-  if (base !== '' && globals.has(base)) return `${base}.${member}`
-  if (globals.has(`${container}Constructor`)) return `${container}.prototype.${member}`
+  if (base !== '' && globals.values.has(base)) return `${base}.${member}`
+  if (globals.all.has(`${container}Constructor`)) return `${container}.prototype.${member}`
+  const object = `${container.charAt(0).toLowerCase()}${container.slice(1)}`
+  if (!globals.values.has(container) && globals.values.has(object)) return `${object}.${member}`
   return `${container}.${member}`
+}
+
+// Whether a member of a global with this name is something a module could reach at run time:
+// the global has a value, or it's the constructor interface or the type of a global that does.
+// ArrayBufferTypes or ImportMeta, which are only types, have nothing to call.
+export function callable(container: string, globals: Globals): boolean {
+  if (globals.values.has(container)) return true
+  const base = container.endsWith('Constructor') ? container.slice(0, -'Constructor'.length) : ''
+  if (base !== '' && globals.values.has(base)) return true
+  return globals.values.has(`${container.charAt(0).toLowerCase()}${container.slice(1)}`)
 }
 
 // The packages a module's package.json names as its own dependencies of any kind.

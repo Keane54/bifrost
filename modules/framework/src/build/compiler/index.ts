@@ -41,7 +41,7 @@ import { clientDeclarations } from './declarations.ts'
 import type { ClientDeclarations } from './declarations.ts'
 import { minimumsFor, ModuleCompilerError, requirementsOf } from './requirements.ts'
 import { checkTypeScript } from './toolchain.ts'
-import type { Cause, Extra, Leak } from './widening.ts'
+import type { Cause, Extra, Leak, OwnSettings } from './widening.ts'
 
 export type { Catalogue, CatalogueCapability, CatalogueOperation, SdkBinding } from './catalogue.ts'
 export { ModuleCompilerError } from './requirements.ts'
@@ -132,25 +132,32 @@ export interface UncheckedDiagnostic {
   readonly tsconfig: string
 }
 
-// Declarations for APIs a module may not have, which a dependency, or the module's own lib or
-// types setting, brought into its program. A warning, as a package's types alone don't prove an
-// API is missing: the module may never use them, or bring its own implementation.
+// Declarations for APIs a module may not have, which a dependency, a file of the module's own,
+// or the module's own lib or types setting brought into its program. A warning, as a package's
+// types alone don't prove an API is missing: the module may never use them. A module whose
+// tsconfig doesn't extend the module config at all, as one made before it, is told to extend it,
+// with the extends to add and the settings of its own that would still override it.
 export interface ExtraDeclarationsDiagnostic {
   readonly code: 'BF-CAP-005'
   readonly category: 'warning'
   // From the module's folder: the file whose /// <reference lib> or <reference types> brought
   // them in, with its line, the file declaring them when nothing referenced them, or the
-  // tsconfig, with no line, for the module's own setting.
+  // tsconfig, with no line, for the module's own settings.
   readonly file: string
   readonly line: number | null
   readonly column: null
   readonly message: string
   // The package that brought them in, or the module's own file, from its folder.
   readonly dependency?: string
-  // The module's own setting that brought them in.
-  readonly setting?: 'lib' | 'types'
-  // The APIs they declare, as JavaScript names them, such as Math.sumPrecise or fetch.
-  readonly names: readonly string[]
+  // The module's own setting that brought them in, or extends when it's the module config that's
+  // missing.
+  readonly setting?: 'lib' | 'types' | 'extends'
+  // For extends, the config to extend and the module's own settings that would override it.
+  readonly extends?: string
+  readonly remove?: readonly ('target' | 'lib' | 'types')[]
+  // The APIs they declare, as JavaScript names them, such as Math.sumPrecise or fetch, for all
+  // but extends, whose list would be every name in TypeScript's default lib.
+  readonly names?: readonly string[]
 }
 
 // A use of an API the module runtime lacks, from module-runtime.ts's table: one the minimum macOS
@@ -172,8 +179,11 @@ export interface UnavailableDiagnostic {
     readonly line: number
     // The package that brought it in, or the module's own file or setting.
     readonly dependency?: string
-    readonly setting?: 'lib' | 'types'
+    readonly setting?: 'lib' | 'types' | 'extends'
   }
+  // When a // @ts-ignore or // @ts-expect-error above the use hides TypeScript's error, which
+  // directive it is. The API is still missing on the macOS it names.
+  readonly suppressedBy?: 'ts-ignore' | 'ts-expect-error'
 }
 
 export type ModuleDiagnostic =
@@ -207,21 +217,30 @@ type Adapter = typeof import('./adapter.ts')
 // this is the same file from src/build/compiler and from the built lib/build/compiler.
 const moduleConfig = fileURLToPath(new URL('../../../tsconfig.module.json', import.meta.url))
 
-// The module config's lib list, read when a check needs it, so a framework installed without it
-// gets a reason rather than a check against the wrong runtime.
-function moduleLibs(): readonly string[] {
-  let lib: unknown
+// The module config's settings, read when a check needs them, so a framework installed without
+// them gets a reason rather than a check against the wrong runtime.
+interface ModuleSettings {
+  readonly target: string
+  readonly lib: readonly string[]
+  readonly types: readonly string[]
+}
+
+function moduleSettings(): ModuleSettings {
+  let options: Record<string, unknown> | undefined
   try {
-    lib = JSON.parse(readFileSync(moduleConfig, 'utf8')).compilerOptions?.lib
+    options = JSON.parse(readFileSync(moduleConfig, 'utf8')).compilerOptions
   } catch {
-    lib = undefined
+    options = undefined
   }
-  if (!Array.isArray(lib) || !lib.every(each => typeof each === 'string')) {
+  const strings = (value: unknown): value is string[] =>
+    Array.isArray(value) && value.every(each => typeof each === 'string')
+  const { target, lib, types } = options ?? {}
+  if (typeof target !== 'string' || !strings(lib) || !strings(types)) {
     throw new ModuleCompilerError(
       `The framework's module config at ${moduleConfig} has no lib list. Reinstall the framework.`,
     )
   }
-  return lib
+  return { target, lib, types }
 }
 
 const laterBuiltIns = new Map(floorLimited.map(({ name, macOS }) => [name, macOS]))
@@ -316,7 +335,7 @@ export class ModuleCompiler {
       session = open.open(inputs.files.root)
       this.#session = session
       this.#files = inputs.files
-      session.load(inputs.files, this.#sdk, moduleLibs())
+      session.load(inputs.files, this.#sdk, moduleSettings().lib)
     }
     const found = run(session, !reuse)
     const tsconfig = fromRoot(inputs.files.root, session.tsconfig)
@@ -330,7 +349,7 @@ export class ModuleCompiler {
       tsconfig,
     }))
     const root = inputs.files.root
-    const extras = found.extras.map(extra => extraDeclarations(root, extra))
+    const extras = found.extras.map(extra => extraDeclarations(root, extra, this.#sdk))
     const diagnostics = [
       ...unchecked,
       ...extras,
@@ -416,8 +435,16 @@ export class ModuleCompiler {
         }
       }
     }
-    // Anything else a directive hides stays hidden, as the directive means it to.
-    if (found.suppressedBy !== undefined) return undefined
+    // A directive doesn't make an API the runtime lacks appear, so that use is still BF-CAP-006,
+    // saying which directive hides it. Anything else a directive hides stays hidden, as the
+    // directive means it to.
+    if (found.suppressedBy !== undefined) {
+      if (found.api === undefined || file === null || found.line === undefined ||
+        found.column === undefined) return undefined
+      const place = { file, line: found.line, column: found.column }
+      const hidden = unavailable(place, found.api, inputs.files.root)
+      return hidden === undefined ? undefined : { ...hidden, suppressedBy: found.suppressedBy }
+    }
     if (found.leak !== undefined) {
       if (file === null || found.line === undefined || found.column === undefined) return undefined
       const place = { file, line: found.line, column: found.column }
@@ -446,26 +473,63 @@ function fromRoot(root: string, file: string): string {
 
 // What a cause is called in a diagnostic: the package's name, the module's own file from its
 // folder, or the setting.
-function named(root: string, cause: Cause): { dependency: string } | { setting: 'lib' | 'types' } {
+function named(
+  root: string,
+  cause: Cause,
+): { dependency: string } | { setting: 'lib' | 'types' | 'extends' } {
   if (cause.kind === 'setting') return { setting: cause.setting }
   return { dependency: cause.kind === 'package' ? cause.name : fromRoot(root, cause.file) }
 }
 
-function extraDeclarations(root: string, extra: Extra): ExtraDeclarationsDiagnostic {
-  const by = named(root, extra.cause)
-  const message = 'setting' in by
-    ? `Remove the ${by.setting} override to use the SDK's module settings.`
-    : `${by.dependency} adds types for APIs Bifrost modules may lack.`
-  return {
+function extraDeclarations(
+  root: string,
+  extra: Extra,
+  sdk: SdkBinding,
+): ExtraDeclarationsDiagnostic {
+  const { cause } = extra
+  const shared = {
     code: 'BF-CAP-005',
     category: 'warning',
     file: fromRoot(root, extra.file),
     line: extra.line,
     column: null,
-    message,
-    ...by,
-    names: extra.names,
+  } as const
+  if (cause.kind === 'setting' && cause.setting === 'extends') {
+    return {
+      ...shared,
+      message: "Use the SDK's module configuration in tsconfig.json.",
+      setting: 'extends',
+      extends: `${sdk.specifier}/tsconfig.module.json`,
+      remove: overriding(cause.own, moduleSettings()),
+    }
   }
+  const by = named(root, cause)
+  const message = 'setting' in by
+    ? `Remove the ${by.setting} override to use the SDK's module settings.`
+    : cause.kind === 'file'
+      ? `${by.dependency} adds types for APIs Bifrost may not support.`
+      : `${by.dependency} adds types for APIs Bifrost modules may lack.`
+  return { ...shared, message, ...by, names: extra.names }
+}
+
+// The settings a tsconfig sets itself that would still override the module config once it
+// extended it, in the order a tsconfig usually has them: a target or types that isn't the
+// config's, and any lib list that isn't the config's, as TypeScript replaces the whole list.
+function overriding(
+  own: OwnSettings,
+  config: ModuleSettings,
+): ('target' | 'lib' | 'types')[] {
+  const sameList = (value: unknown, list: readonly string[]) => Array.isArray(value) &&
+    value.length === list.length &&
+    value.every(each => typeof each === 'string' &&
+      list.some(other => other.toLowerCase() === each.toLowerCase()))
+  const differs = {
+    target: own.target !== undefined &&
+      String(own.target).toLowerCase() !== config.target.toLowerCase(),
+    lib: own.lib !== undefined && !sameList(own.lib, config.lib),
+    types: own.types !== undefined && !sameList(own.types, config.types),
+  }
+  return (['target', 'lib', 'types'] as const).filter(key => differs[key])
 }
 
 // BF-CAP-006 for a use of an API the table names, and nothing for any other.

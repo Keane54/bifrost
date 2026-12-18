@@ -106,6 +106,22 @@ const declaresGlobals = (name: string, globals: string) => ({
 })
 const globalFetch = 'declare global {\n  function fetch(url: string): Promise<unknown>\n}\n'
 
+// The tsconfig a module was scaffolded with before the module config, with its own target, lib
+// and types and no extends.
+const scaffoldedBefore = (compilerOptions: object) => JSON.stringify({
+  compilerOptions: {
+    strict: true,
+    module: 'preserve',
+    moduleResolution: 'bundler',
+    jsx: 'react-jsx',
+    verbatimModuleSyntax: true,
+    noEmit: true,
+    paths: { '~/*': ['./src/*'] },
+    ...compilerOptions,
+  },
+  include: ['src'],
+})
+
 test('aModuleIsCheckedWithTheModuleConfigByTheCompilerAndTscAlike', async t => {
   const root = withRuntime(t, { slack: 2 })
   const service = compiler(t)
@@ -184,7 +200,7 @@ test('anAuthorsOwnLibOrTypesIsAWarningAndTheUsesItLetsThroughAreErrors', async t
     names: [],
   })
   for (const name of ['Math.sumPrecise', 'Iterator.concat', 'SharedArrayBuffer']) {
-    assert.ok(libWarning?.names.includes(name), name)
+    assert.ok(libWarning?.names?.includes(name), name)
   }
   assert.deepEqual(
     unavailable(widened).map(each => [each.api, each.line, each.declaration?.setting]),
@@ -254,7 +270,7 @@ test('aDependencysLibReferenceIsAWarningAndTheUsesItLetsThroughAreErrors', async
     'WeakMap.prototype.getOrInsert',
     'WeakMap.prototype.getOrInsertComputed',
   ]) {
-    assert.ok(warning?.names.includes(name), name)
+    assert.ok(warning?.names?.includes(name), name)
   }
   assert.deepEqual(inRuntime(result), [
     refused.sumPrecise,
@@ -291,7 +307,7 @@ test('aDependencysNodeTypesAreAWarningAndTheUsesTheyLetThroughAreErrors', async 
     names: [],
   })
   for (const name of ['SharedArrayBuffer', 'DisposableStack', 'process', 'fetch', 'Buffer']) {
-    assert.ok(warning?.names.includes(name), name)
+    assert.ok(warning?.names?.includes(name), name)
   }
   assert.deepEqual(inRuntime(result), [
     refused.sumPrecise,
@@ -455,4 +471,201 @@ test('aDependencyGlobalTheTableDoesntNameIsOnlyAWarning', async t => {
   const result = await compiler(t).check({ root })
   assert.deepEqual(warnings(result).map(each => each.names), [['appConfig']])
   assert.deepEqual(inRuntime(result), [])
+})
+
+// Destructuring reads the property as surely as a property access does, nested or not, and so
+// does a shorthand property, which reads the value of the name it repeats. A module's own object
+// with a property of the same name is its own business.
+test('aDestructuredOrShorthandUseIsAUse', async t => {
+  const root = project(t, {
+    slack: 3,
+    leaky: ['leaky-lib', 'leaky-node'],
+    files: {
+      ...imports('leaky-lib'),
+      ...imports('leaky-node'),
+      'src/runtime.ts': [
+        'const { sumPrecise } = Math',
+        'export const sum = sumPrecise([1])',
+        'const { fetch } = globalThis',
+        "export const request = fetch('x')",
+        'export const holder = { structuredClone }',
+        'export function nested() {',
+        '  const { math: { sumPrecise } } = { math: Math }',
+        '  return sumPrecise([1])',
+        '}',
+        'const own = { fetch: (url: string) => url, structuredClone: 1 }',
+        'export function mine() {',
+        '  const { fetch, structuredClone } = own',
+        "  return [fetch('x'), { structuredClone }]",
+        '}',
+        '',
+      ].join('\n'),
+    },
+  })
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(inRuntime(result), [
+    later('Math.sumPrecise', '26.2', 1, 9),
+    never('fetch', 3, 9),
+    never('structuredClone', 5, 25),
+    later('Math.sumPrecise', '26.2', 7, 19),
+  ])
+})
+
+// A module made before the module config has a tsconfig that doesn't extend it, so removing a
+// setting can't help: it's told to use the module config, with the extends to add and only the
+// settings of its own that would still override it, not a list of every default lib name. A
+// tsconfig that does extend it and overrides lib keeps the other text (above), and a file of the
+// module's own that references a lib gets its own.
+test('aTsconfigThatDoesntExtendTheModuleConfigIsToldToUseIt', async t => {
+  const legacy = {
+    code: 'BF-CAP-005',
+    category: 'warning',
+    file: 'tsconfig.json',
+    line: null,
+    column: null,
+    message: "Use the SDK's module configuration in tsconfig.json.",
+    setting: 'extends',
+    extends: '@bifrost-modules/module-framework/tsconfig.module.json',
+  }
+  const before = withRuntime(t, {
+    files: { 'tsconfig.json': scaffoldedBefore({ target: 'es2022', lib: ['es2022'], types: [] }) },
+  })
+  const scaffolded = await compiler(t).check({ root: before })
+  assert.deepEqual(warnings(scaffolded), [{ ...legacy, remove: ['target', 'lib'] }])
+  const shared = unavailable(scaffolded).find(each => each.api === 'SharedArrayBuffer')
+  assert.equal(shared?.declaration?.setting, 'extends')
+
+  const noLib = withRuntime(t, {
+    files: { 'tsconfig.json': scaffoldedBefore({ target: 'es2022', types: [] }) },
+  })
+  assert.deepEqual(warnings(await compiler(t).check({ root: noLib })), [
+    { ...legacy, remove: ['target'] },
+  ])
+
+  const ownFile = project(t, {
+    slack: 3,
+    files: { 'src/sum.ts': '/// <reference lib="es2026.math" />\nexport const sum = 1\n' },
+  })
+  assert.deepEqual(warnings(await compiler(t).check({ root: ownFile })), [{
+    code: 'BF-CAP-005',
+    category: 'warning',
+    file: 'src/sum.ts',
+    line: 1,
+    column: null,
+    message: 'src/sum.ts adds types for APIs Bifrost may not support.',
+    dependency: 'src/sum.ts',
+    names: ['Math.sumPrecise'],
+  }])
+})
+
+// Bifrost doesn't look for packages that patch globals: a global only a dependency declares is
+// an error at its use, whether the package has code or not, and whether the module imports it
+// for its types or for the code that installs the global. A module that wants its own
+// implementation imports it by name, or defines it in its own code (above).
+test('aGlobalOnlyADependencyDeclaresIsAnErrorHoweverTheDependencyIsImported', async t => {
+  const globals = 'declare global {\n  function structuredClone<T>(value: T): T\n}\n'
+  const use = 'export const copy = structuredClone({ a: 1 })\n'
+  const polyfill = {
+    'node_modules/clone-polyfill/package.json': JSON.stringify({
+      name: 'clone-polyfill',
+      version: '1.0.0',
+      type: 'module',
+      exports: { '.': { types: './index.d.ts', default: './index.js' } },
+    }),
+    'node_modules/clone-polyfill/index.d.ts':
+      `export declare function clone<T>(value: T): T\n${globals}`,
+    'node_modules/clone-polyfill/index.js':
+      'export function clone(value) {\n  return JSON.parse(JSON.stringify(value))\n}\n' +
+      'globalThis.structuredClone ??= clone\n',
+  }
+  const cases = {
+    declarationOnly: { ...declaresGlobals('declared', globals), ...imports('declared') },
+    typeOnlyImport: { ...polyfill, ...imports('clone-polyfill') },
+    sideEffectImport: { ...polyfill, 'src/polyfill.ts': "import 'clone-polyfill'\n" },
+  }
+  for (const [name, files] of Object.entries(cases)) {
+    const root = project(t, { slack: 3, files: { ...files, 'src/runtime.ts': use } })
+    const result = await compiler(t).check({ root })
+    assert.deepEqual(inRuntime(result), [never('structuredClone', 1, 21)], name)
+  }
+
+  const imported = project(t, {
+    slack: 3,
+    files: {
+      ...polyfill,
+      'src/runtime.ts': "import { clone } from 'clone-polyfill'\n\nexport const copy = " +
+        'clone({ a: 1 })\n',
+    },
+  })
+  assert.deepEqual(inRuntime(await compiler(t).check({ root: imported })), [])
+})
+
+// bundle() defines process.env.NODE_ENV, so that exact chain runs in Bifrost: it isn't a use of
+// process with Node's types in, and TypeScript's own error stands without them.
+test('processEnvNodeEnvIsLeftToTheBundle', async t => {
+  const chain = "export const dev = process.env.NODE_ENV !== 'production'\n"
+  const leaky = project(t, {
+    slack: 3,
+    leaky: ['leaky-node'],
+    files: { ...imports('leaky-node'), 'src/runtime.ts': chain },
+  })
+  assert.deepEqual(inRuntime(await compiler(t).check({ root: leaky })), [])
+  const plain = project(t, { slack: 3, files: { 'src/runtime.ts': chain } })
+  const codes = (await compiler(t).check({ root: plain })).diagnostics
+    .filter(each => each.file === 'src/runtime.ts').map(each => each.code)
+  assert.deepEqual(codes, ['TS2591'])
+})
+
+// A directive hides TypeScript's error, but the API is still missing on macOS 26.0, so the use is
+// still BF-CAP-006, saying which directive hides it, as BF-CAP-001 does for a call.
+test('aDirectiveDoesntHideAnUnavailableApi', async t => {
+  const root = project(t, {
+    slack: 3,
+    files: {
+      'src/runtime.ts': [
+        '// @ts-ignore',
+        'export const ignored = Math.sumPrecise([1])',
+        '// @ts-expect-error',
+        'export const expected = Math.sumPrecise([1])',
+        '',
+      ].join('\n'),
+    },
+  })
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(unavailable(result).map(each => [each.line, each.api, each.suppressedBy]), [
+    [2, 'Math.sumPrecise', 'ts-ignore'],
+    [4, 'Math.sumPrecise', 'ts-expect-error'],
+  ])
+})
+
+// BF-CAP-005 lists what a module could call: globals with a value and their members, not the
+// members of an interface that's only a type, such as ArrayBufferTypes or ImportMeta.
+test('aWarningListsOnlyWhatHasAValue', async t => {
+  for (const name of ['leaky-lib', 'leaky-node'] as const) {
+    const root = project(t, { slack: 3, leaky: [name], files: imports(name) })
+    const [warning] = warnings(await compiler(t).check({ root }))
+    assert.ok(warning !== undefined, name)
+    const names = warning.names ?? []
+    const typeOnly = names.filter(each => /^(ArrayBufferTypes|ImportMeta)\./.test(each))
+    assert.deepEqual(typeOnly, [], name)
+  }
+})
+
+// The host's console has log, info, warn, error and debug and nothing else, so another method
+// that Node's types declare is BF-CAP-006 under console's own name.
+test('aConsoleMethodTheHostLacksIsUnavailable', async t => {
+  const root = project(t, {
+    slack: 3,
+    leaky: ['leaky-node'],
+    files: {
+      ...imports('leaky-node'),
+      // The SDK's console, as the real framework's globals declare it.
+      'src/console.ts': 'declare global {\n  interface Console {\n    log(...values: unknown[]): ' +
+        'void\n  }\n  var console: Console\n}\n\nexport {}\n',
+      'src/runtime.ts': "console.log('fine')\nconsole.table([])\n",
+    },
+  })
+  assert.deepEqual(inRuntime(await compiler(t).check({ root })), [
+    never('console.table', 2, 9),
+  ])
 })

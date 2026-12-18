@@ -25,12 +25,14 @@ export const floorLimited: readonly LaterBuiltIn[] = Object.freeze([
   { name: 'Iterator.concat', macOS: '26.4' },
 ])
 
-// What a module never has, on any macOS. Shared memory is off in every JSContext, and
-// Atomics.waitAsync is only installed for JavaScriptCore's default VM, not an API context. The
-// host turns WebAssembly off. Explicit resource management, ShadowRealm and Temporal are behind
-// flags that are off in every 26.x release. The rest are Node's and the web's globals: a fresh
-// JSContext has none of them, and the host adds only setTimeout, clearTimeout, queueMicrotask,
-// console and its own __bifrost names.
+// What a module can't use on any release of macOS 26. Shared memory is off in every JSContext,
+// and Atomics.waitAsync is only installed for JavaScriptCore's default VM, not an API context.
+// The host turns WebAssembly off. Explicit resource management, ShadowRealm and Temporal are
+// behind flags that are off in every 26.x release, which a later macOS could turn on. Node's and
+// the web's globals aren't there: a fresh JSContext has none of them, and the host adds only
+// setTimeout, clearTimeout, queueMicrotask, console and its own __bifrost names. That console,
+// which replaces JavaScriptCore's own, has log, info, warn, error and debug and nothing else, so
+// the other methods a console usually has are missing too.
 export const hostExcluded: readonly string[] = Object.freeze([
   'SharedArrayBuffer',
   'Atomics.waitAsync',
@@ -79,4 +81,21 @@ export const hostExcluded: readonly string[] = Object.freeze([
   'FormData',
   'EventTarget',
   'Event',
+  'console.assert',
+  'console.clear',
+  'console.count',
+  'console.countReset',
+  'console.dir',
+  'console.dirxml',
+  'console.group',
+  'console.groupCollapsed',
+  'console.groupEnd',
+  'console.table',
+  'console.time',
+  'console.timeEnd',
+  'console.timeLog',
+  'console.timeStamp',
+  'console.trace',
+  'console.profile',
+  'console.profileEnd',
 ])

@@ -55,6 +55,16 @@ you, such as `TextEncoder` and `structuredClone`, as the host adds nothing beyon
 globals and JavaScriptCore on its own has neither. The scaffold's `tsconfig.json` leaves the DOM
 and Node out so that using one is a type error rather than a crash in Bifrost.
 
+The module settings come from the framework: your `tsconfig.json` extends
+`@bifrost-modules/module-framework/tsconfig.module.json`, which has the built-ins JavaScriptCore has
+on the oldest macOS Bifrost runs on, so leave `target`, `lib` and `types` out of your own. A module
+made before that gets a warning saying to use it. A dependency's types can still bring in more,
+such as a `/// <reference lib>`, Node's types or a `declare global`, and the build warns about the
+dependency when one does. Using something the module can't have through those declarations, such
+as `fetch` or `Math.sumPrecise`, is an error, whether the dependency has code or not, as Bifrost
+doesn't look for packages that patch globals. If you want your own implementation of something,
+define it in your own code, or import it by name from the package that has it and call that.
+
 The host also sets `__bifrostEnvironment` to `{ locale, timeZone }`. Local time in the host is
 already the user's, so `Date` gives local times as you'd expect, but the host has no locale of its
 own, so pass `__bifrostEnvironment.locale` to `Intl` when you format a date or a number. The
