@@ -165,12 +165,12 @@ export function moduleProject(
     writeFileSync(join(folder, path), text)
   }
   writeManifest(folder, options.requires)
+  // The module runtime's settings come from the framework's module config, as a scaffolded
+  // module's do, so the compiler's check against that config has nothing to say about the lab.
   const tsconfig = {
+    extends: join(modules, 'framework', 'tsconfig.module.json'),
     compilerOptions: {
       strict: true,
-      target: 'es2022',
-      lib: ['es2022'],
-      types: [],
       module: 'preserve',
       moduleResolution: 'bundler',
       jsx: 'react-jsx',
