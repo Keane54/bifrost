@@ -816,8 +816,8 @@ framework (`framework`), the scaffold (`create-module`), the host check's test m
 TypeScript with the same rules a new module gets, and `scripts/check.sh` runs that as `biome ci`.
 It leaves out the generated files, which the generator's own check guards, and
 `framework/test/types.check.tsx`, whose odd-looking code is what the type tests are made of.
-Biome's formatter is on for everything except `modules/protocol`, which waits until the lanes
-working in it have joined, and `biome ci` checks it. The
+Biome formats all of it and keeps its imports sorted, except in the framework's two index files,
+whose exports set the order the SDK's modules load in, and `biome ci` checks both. The
 framework and the scaffold go to npm from Bifrost's Release workflow, as
 [`release.md`](release.md) explains.
 
