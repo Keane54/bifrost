@@ -34,24 +34,106 @@ const filter = /--filter '([^']+)'/.exec(script)?.[1] ?? ''
 const listed = [...(/for suite in ([^;]+); do/.exec(script)?.[1] ?? '').matchAll(/"([^"]+)"/g)]
   .map(match => match[1] ?? '')
 
-// Each Swift Testing suite in HeimdallTests, by the name swift test prints and its type's name,
-// and whether it only runs once a test names a built host, as every real-host suite does.
-function heimdallSuites(): { name: string; type: string; realHost: boolean }[] {
-  const folder = join(repo, 'Packages', 'Bifrost', 'Tests', 'HeimdallTests')
-  const files = readdirSync(folder, { recursive: true, encoding: 'utf8' })
-    .filter(path => path.endsWith('.swift'))
-  return files.flatMap(path => {
-    const text = readFileSync(join(folder, path), 'utf8')
-    return [...text.matchAll(/@Suite\(\s*"([^"]+)"([^]*?)\)\s*\nstruct (\w+)/g)].map(match => ({
-      name: match[1] ?? '',
-      type: match[3] ?? '',
-      realHost: (match[2] ?? '').includes('RealModuleHost.path != nil'),
-    }))
+// A Swift Testing suite as one file declares it: the name swift test prints, which is its display
+// name, the type it's on, the line its @Suite is on, and whether it needs the real host.
+interface SwiftSuite {
+  file: string
+  line: number
+  name: string | undefined
+  type: string
+  realHost: boolean
+}
+
+// What marks a suite as needing the real host: its gate, on the suite or on any of its tests, or
+// a call for the host.
+const realHostUse = /RealModuleHost\.(?:path|require)\b/
+
+// Where the parenthesis at open closes, skipping string literals, raw ones included, so a
+// parenthesis in a suite's skip reason doesn't count.
+function closing(text: string, open: number): number {
+  let depth = 0
+  for (let at = open; at < text.length; at += 1) {
+    const char = text[at]
+    if (char === '"' || (char === '#' && /^#+"/.test(text.slice(at)))) {
+      const hashes = /^#*/.exec(text.slice(at))?.[0] ?? ''
+      const quote = at + hashes.length
+      if (hashes === '') {
+        const literal = /^"(?:[^"\\\n]|\\.)*"/.exec(text.slice(quote))?.[0]
+        if (literal === undefined) return -1
+        at = quote + literal.length - 1
+      } else {
+        const close = text.indexOf(`"${hashes}`, quote + 1)
+        if (close < 0) return -1
+        at = close + hashes.length
+      }
+    } else if (char === '(') {
+      depth += 1
+    } else if (char === ')') {
+      depth -= 1
+      if (depth === 0) return at
+    }
+  }
+  return -1
+}
+
+// The type after an @Suite: any space, attributes such as @MainActor and modifiers, then the
+// keyword and the type's name.
+const modifiers = 'final|public|package|internal|fileprivate|private|nonisolated'
+const typeAfter = new RegExp(`^(?:\\s+|@\\w+(?:\\([^()]*\\))?|(?:${modifiers})\\b)*` +
+  '(?:struct|class|enum|actor|extension)\\s+(\\w+)')
+
+// Every @Suite in one Swift file. A suite runs from its @Suite to the next one or the end of the
+// file, so anything that marks it as real-host counts wherever it is in there: on the suite, on a
+// test or in a test's body, whether the type is a struct, a class or anything else, and with any
+// attributes or modifiers between. Throws when what follows an @Suite isn't a type it can read, or
+// when the file uses the real host before its first suite, so a form this doesn't know fails here
+// rather than letting a real-host suite slip out of the script's list.
+function suitesIn(file: string, text: string): SwiftSuite[] {
+  const lineOf = (at: number) => text.slice(0, at).split('\n').length
+  const starts = [...text.matchAll(/@Suite\b/g)].map(match => match.index ?? 0)
+    .filter(at => !text.slice(text.lastIndexOf('\n', at) + 1, at).includes('//'))
+  const firstUse = realHostUse.exec(text)?.index
+  if (firstUse !== undefined && (starts[0] === undefined || firstUse < starts[0])) {
+    throw new Error(`${file}:${lineOf(firstUse)} uses the real host outside any suite`)
+  }
+  return starts.map((start, place) => {
+    let at = start + '@Suite'.length
+    let args = ''
+    if (text[at] === '(') {
+      const end = closing(text, at)
+      if (end < 0) throw new Error(`${file}:${lineOf(start)}: can't read this @Suite's arguments`)
+      args = text.slice(at + 1, end)
+      at = end + 1
+    }
+    const declaration = typeAfter.exec(text.slice(at))
+    if (declaration?.[1] === undefined) {
+      throw new Error(`${file}:${lineOf(start)}: can't read the type this @Suite is on`)
+    }
+    const span = text.slice(start, starts[place + 1] ?? text.length)
+    return {
+      file,
+      line: lineOf(start),
+      name: /^\s*"((?:[^"\\]|\\.)*)"/.exec(args)?.[1],
+      type: declaration[1],
+      realHost: realHostUse.test(span),
+    }
   })
+}
+
+// Every suite in HeimdallTests' Swift files.
+function heimdallSuites(): SwiftSuite[] {
+  const folder = join(repo, 'Packages', 'Bifrost', 'Tests', 'HeimdallTests')
+  return readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .filter(path => path.endsWith('.swift'))
+    .flatMap(path => suitesIn(path, readFileSync(join(folder, path), 'utf8')))
 }
 
 test('theScriptRunsEveryRealHostSuite', () => {
   const realHost = heimdallSuites().filter(suite => suite.realHost)
+  // The script greps for the name swift test prints in quotes, which only a display name gets.
+  for (const suite of realHost) {
+    assert.ok(suite.name !== undefined, `${suite.file}:${suite.line} needs a display name`)
+  }
   assert.deepEqual(realHost.map(suite => suite.name).sort(), [...listed].sort())
   assert.deepEqual(listed, [
     'Old clients in the real host',
@@ -61,6 +143,34 @@ test('theScriptRunsEveryRealHostSuite', () => {
   // swift test matches the filter against each test's id, which starts with the target and type.
   const picks = new RegExp(filter)
   for (const suite of realHost) assert.match(`HeimdallTests.${suite.type}/test()`, picks)
+})
+
+// The reading finds a real-host suite however it's written, and fails on a form it can't read
+// rather than passing it by.
+test('aRealHostSuiteIsFoundHoweverItsWritten', () => {
+  const gate = '.enabled(if: RealModuleHost.path != nil, "Needs a host (old-clients.sh)")'
+  const found = (text: string) => suitesIn('Example.swift', text)
+    .map(({ name, type, realHost }) => ({ name, type, realHost }))
+  // A class with another attribute and modifiers between, gated on the suite.
+  assert.deepEqual(found(`@Suite("One", ${gate})\n@MainActor\nfinal class One {}`),
+    [{ name: 'One', type: 'One', realHost: true }])
+  // A struct gated on one of its tests, with the attribute on the same line.
+  assert.deepEqual(found(`@MainActor @Suite("Two") struct Two {\n  @Test(${gate}) func a() {}\n}`),
+    [{ name: 'Two', type: 'Two', realHost: true }])
+  // One with no gate that asks for the host in a test, beside a sandboxed one before it.
+  const both = '@Suite("Sandboxed")\nstruct A {}\n@Suite("Host") enum B {\n' +
+    '  @Test func b() throws { _ = try RealModuleHost.require() }\n}'
+  assert.deepEqual(found(both), [
+    { name: 'Sandboxed', type: 'A', realHost: false },
+    { name: 'Host', type: 'B', realHost: true },
+  ])
+  // A suite with no display name, and an @Suite in a comment, which isn't one.
+  assert.deepEqual(found('// @Suite("Not one")\n@Suite struct Three {}'),
+    [{ name: undefined, type: 'Three', realHost: false }])
+  assert.throws(() => found('@Suite("Odd") let odd = 1'),
+    { message: 'Example.swift:1: can\'t read the type this @Suite is on' })
+  assert.throws(() => found(`let host = RealModuleHost.path\n@Suite("Four") struct Four {}`),
+    { message: 'Example.swift:1 uses the real host outside any suite' })
 })
 
 // A folder laid out as the script expects the repo, with the script, the release scripts' lib.sh
@@ -109,8 +219,11 @@ test('theStepPassesOnlyWhenEverySuitePassed', () => {
   const known = listed.map(name => `${passed(name).slice(0, -1)} with 21 known issues.`)
   assert.equal(runScript(known.join('\n')).status, 0)
 
-  // A suite that didn't run, whether the filter missed it or it was skipped, and one that ran and
-  // failed each get their own line.
+  // A suite that didn't run, whether the filter missed it or it was skipped, gets its own line. So
+  // does one that ran and failed, and one that started and never finished, as when the process
+  // crashed partway, each with swift's exit status after it.
+  const exited = (code: number) =>
+    `error: A test failed in the real host (swift test exited ${code}).\n`
   for (const name of listed) {
     const others = listed.filter(other => other !== name).map(passed)
     const skipped = `Suite "${name}" skipped: "Needs a built host"`
@@ -119,17 +232,22 @@ test('theStepPassesOnlyWhenEverySuitePassed', () => {
       assert.equal(run.status, 1, name)
       assert.equal(run.stderr, `error: Suite ${name} didn't run.\n`, name)
     }
+    const started = `Suite "${name}" started.`
     const failedSuite = `Suite "${name}" failed after 0.4 seconds with 2 issues.`
-    const run = runScript([...others, failedSuite].join('\n'), 1)
-    assert.equal(run.status, 1, name)
-    assert.equal(run.stderr, `error: Suite ${name} failed.\n`, name)
+    const ended = [[[...others, started, failedSuite], 1], [[...others, started], 134]] as const
+    for (const [lines, code] of ended) {
+      const run = runScript(lines.join('\n'), code)
+      assert.equal(run.status, 1, name)
+      assert.equal(run.stderr, `error: Suite ${name} failed.\n${exited(code)}`, name)
+    }
   }
   // A build that never got to the tests leaves every suite unrun, and each one says so.
   const unbuilt = runScript('error: compile command failed', 1)
   assert.equal(unbuilt.status, 1)
-  assert.equal(unbuilt.stderr, listed.map(name => `error: Suite ${name} didn't run.\n`).join(''))
+  assert.equal(unbuilt.stderr,
+    `${listed.map(name => `error: Suite ${name} didn't run.\n`).join('')}${exited(1)}`)
   // A test outside the listed suites, such as the old clients' fixture checks, fails it too.
   const outside = runScript(listed.map(passed).join('\n'), 1)
   assert.equal(outside.status, 1)
-  assert.equal(outside.stderr, 'error: A test failed in the real host (swift test exited 1).\n')
+  assert.equal(outside.stderr, exited(1))
 })

@@ -53,19 +53,21 @@ BIFROST_TEST_MODULE_HOST=$host swift test --package-path Packages/Bifrost \
     --filter 'HeimdallTests\.(OldClient|ModuleRuntimeRealHostTests|SameBundleRealHostTests)' \
     >"$out" 2>&1 || code=$?
 cat "$out"
-# Each suite gets its own line, a failed one told apart from one that never ran. fail runs in a
-# subshell here, so it prints its line and the loop goes on to the next suite.
+# Each suite gets its own line, a failed one told apart from one that never ran. A suite that
+# started and never finished, as when the test process crashed or was killed partway, failed too.
+# fail runs in a subshell here, so it prints its line and the loop goes on to the next suite, and
+# swift's own exit status still gets its line after them.
 problems=0
 for suite in "Old clients in the real host" "Module runtime in the real host" \
     "Same bundle in the real host"; do
     grep -qF "Suite \"$suite\" passed" "$out" && continue
     problems=1
-    if grep -qF "Suite \"$suite\" failed" "$out"; then
+    if grep -qF -e "Suite \"$suite\" failed" -e "Suite \"$suite\" started" "$out"; then
         (fail "Suite $suite failed.")
     else
         (fail "Suite $suite didn't run.")
     fi
 done
-[ "$problems" -eq 0 ] || exit 1
 [ "$code" -eq 0 ] || fail "A test failed in the real host (swift test exited $code)."
+[ "$problems" -eq 0 ] || exit 1
 echo "The old clients, the module runtime and the same bundle passed in the real host."

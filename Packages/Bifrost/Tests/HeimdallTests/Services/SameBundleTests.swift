@@ -40,7 +40,9 @@ enum SameBundle {
         return hash
     }
 
-    // This build's inventory with Slack taken out, as a Bifrost from before Slack would send it.
+    // This build's own inventory, HostInventory.current, with Slack taken out and nothing else
+    // changed, so it keeps jobs 2 and links. No older Bifrost sent it, as none before Slack sent
+    // an inventory at all.
     static let withoutSlack = HostInventory(
         capabilities: HostInventory.current.capabilities.filter { $0.key != "slack" })
 
