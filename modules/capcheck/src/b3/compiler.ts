@@ -25,11 +25,8 @@ import type {
   ProposedChanges,
 } from '../../../framework/src/build/compiler/index.ts'
 import { ModuleCompiler } from '../../../framework/src/build/compiler/index.ts'
-import {
-  ModuleCompilerError,
-  minimumsFor,
-  requirementsOf,
-} from '../../../framework/src/build/compiler/requirements.ts'
+import { minimumsFor } from '../../../framework/src/build/compiler/requirements.ts'
+import { checkRequires, ManifestError } from '../../../framework/src/build/manifest.ts'
 import type { OptionError } from './classify.ts'
 import { optionErrors } from './classify.ts'
 import type { Candidate, Model } from './emit.ts'
@@ -80,8 +77,7 @@ export class OptionCompiler {
 
   async simulate(module: ModuleInput, changes: ProposedChanges): Promise<B3Diagnostics> {
     const { requires, manifest } = this.#saved(module)
-    const { catalogue } = compilerCatalogue(this.#model)
-    const change = requirementsOf(changes, 'Proposed change', catalogue)
+    const change = Object.keys(changes.requires).length === 0 ? {} : checkRequires(changes.requires)
     return this.#run(module, { ...requires, ...change }, manifest, compiler =>
       compiler.simulate(module, changes),
     )
@@ -147,7 +143,8 @@ export class OptionCompiler {
     )
   }
 
-  // The manifest's requires as the real compiler reads them, which it checks again itself.
+  // The manifest's requires as the build's check takes them, which the real compiler checks again
+  // itself.
   #saved(module: ModuleInput): { requires: Record<string, number>; manifest: string } {
     const root = realpathSync(resolve(module.root))
     const path = resolve(root, module.manifest ?? 'bifrost-module.json')
@@ -159,11 +156,12 @@ export class OptionCompiler {
     } catch {
       return { requires: {}, manifest }
     }
+    const saved = (json as { requires?: unknown } | null)?.requires
+    if (saved === undefined) return { requires: {}, manifest }
     try {
-      const { catalogue } = compilerCatalogue(this.#model)
-      return { requires: requirementsOf(json, manifest, catalogue), manifest }
+      return { requires: checkRequires(saved), manifest }
     } catch (error) {
-      if (error instanceof ModuleCompilerError) return { requires: {}, manifest }
+      if (error instanceof ManifestError) return { requires: {}, manifest }
       throw error
     }
   }

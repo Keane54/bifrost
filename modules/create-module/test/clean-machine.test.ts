@@ -196,15 +196,33 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
       '',
     ].join('\n'),
   )
+  // An unguarded Slack call too, which the published types make direct, as every Slack call is in
+  // the framework baseline, for the module compiler's check below.
+  const capability = join(folder, 'src', 'capability-check.ts')
+  writeFileSync(
+    capability,
+    [
+      "import { bifrost } from '@bifrost-modules/module-framework'",
+      'export const channels = () => bifrost.slack.channels()',
+      '',
+    ].join('\n'),
+  )
   await run('pnpm', ['typecheck'], folder, env)
 
-  // The module compiler, as the packed framework ships it, checks the module with the same
-  // config, in a check and in a preview: no unused directive, and each API macOS 26.0 lacks
-  // still BF-CAP-006 under the directive that hides TypeScript's error. It's given an SDK name
-  // nothing resolves to, as the real framework has no client file to replace yet, so this proves
-  // the config and the program, not the capability check. For the same reason it can't tell the
-  // framework is the SDK, so the framework's own globals, which a real binding allows, come back
-  // as extra, and nothing else does: not React's real types, and not the scaffold's code.
+  // The module compiler, as the packed framework ships it, checks the module with the same config
+  // and the real SDK binding: the framework's generated catalogue, and its client's
+  // module-client.d.ts, which the compiler replaces in memory. So the framework's own globals are
+  // its SDK's rather than extra declarations, and each API macOS 26.0 lacks is still BF-CAP-006
+  // under the directive that hides TypeScript's error, with no unused directive. At the release
+  // table's baseline the Slack call is direct. Against the same catalogue with Slack left out of
+  // the baseline, as v1.7.0's host had no Slack, it's BF-CAP-001, and both requiring Slack 1 in a
+  // preview and asking for slack-read in the manifest clear it, each named as the minimum's
+  // source.
+  const saved = JSON.parse(readFileSync(join(folder, 'bifrost-module.json'), 'utf8'))
+  const reason = 'Reads the channels you choose.'
+  const permissions = [...saved.permissions, { id: 'slack-read', reason }]
+  const permitted = join(folder, 'permitted.json')
+  writeFileSync(permitted, JSON.stringify({ ...saved, permissions }))
   const probe = join(root, 'compiler-check.ts')
   writeFileSync(
     probe,
@@ -214,47 +232,78 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
       'const [folder = ""] = process.argv.slice(2)',
       "const at = join(folder, 'node_modules', '@bifrost-modules', 'module-framework', 'lib')",
       "const url = pathToFileURL(join(at, 'build', 'compiler', 'index.js')).href",
-      'const { ModuleCompiler } = await import(url)',
-      'const catalogue = { capabilities: [], operations: [] }',
-      "const sdk = { specifier: 'no-sdk-here', clientDeclaration: 'client.d.ts', imports: [] }",
-      'const compiler = new ModuleCompiler({ catalogue, sdk })',
-      'try {',
-      '  const checked = await compiler.check({ root: folder })',
-      '  const previewed = await compiler.simulate({ root: folder }, { requires: {} })',
-      '  console.log(JSON.stringify({ checked, previewed }))',
-      '} finally {',
-      '  compiler.close()',
+      'const { ModuleCompiler, frameworkCatalogue, frameworkSdk } = await import(url)',
+      'const capabilities = frameworkCatalogue.capabilities.map(each =>',
+      "  each.name === 'slack' ? { ...each, baseline: 0 } : each,",
+      ')',
+      'const older = { ...frameworkCatalogue, capabilities }',
+      'const catalogues = { current: frameworkCatalogue, older }',
+      'const results = {}',
+      'for (const [name, catalogue] of Object.entries(catalogues)) {',
+      '  const compiler = new ModuleCompiler({ catalogue, sdk: frameworkSdk })',
+      '  try {',
+      '    const checked = await compiler.check({ root: folder })',
+      '    const previewed = await compiler.simulate({ root: folder }, { requires: { slack: 1 } })',
+      "    const permitted = await compiler.check({ root: folder, manifest: 'permitted.json' })",
+      '    results[name] = { checked, previewed, permitted }',
+      '  } finally {',
+      '    compiler.close()',
+      '  }',
       '}',
+      'console.log(JSON.stringify(results))',
       '',
     ].join('\n'),
   )
   const compiled = JSON.parse(await run(process.execPath, [probe, folder], root, env))
-  for (const result of [compiled.checked, compiled.previewed]) {
-    const [globals, ...more] = result.diagnostics
-    const hidden = (each: { code: string; api?: string; suppressedBy?: string }) =>
-      `${each.code} ${each.api} ${each.suppressedBy}`
-    assert.deepEqual(more.map(hidden), [
-      'BF-CAP-006 Math.sumPrecise ts-expect-error',
-      'BF-CAP-006 Map.prototype.getOrInsert ts-expect-error',
-      'BF-CAP-006 Iterator.concat ts-expect-error',
-      'BF-CAP-006 SharedArrayBuffer ts-expect-error',
-    ])
-    assert.deepEqual(
-      { ...globals, file: undefined, line: undefined },
-      {
-        code: 'BF-CAP-005',
-        category: 'warning',
-        file: undefined,
-        line: undefined,
-        column: null,
-        message: `${FRAMEWORK} adds types for APIs Bifrost may not support.`,
-        dependency: FRAMEWORK,
-        names: ['clearTimeout', 'console', 'queueMicrotask', 'setTimeout'],
-      },
-    )
-    assert.match(globals.file, /\/module-framework\/lib\/globals\.d\.ts$/)
+  const found = (each: {
+    code: string
+    api?: string
+    operation?: string
+    suppressedBy?: string
+  }) =>
+    each.code === 'BF-CAP-001'
+      ? `${each.code} ${each.operation}`
+      : `${each.code} ${each.api} ${each.suppressedBy}`
+  const unavailable = [
+    'BF-CAP-006 Math.sumPrecise ts-expect-error',
+    'BF-CAP-006 Map.prototype.getOrInsert ts-expect-error',
+    'BF-CAP-006 Iterator.concat ts-expect-error',
+    'BF-CAP-006 SharedArrayBuffer ts-expect-error',
+  ]
+  const { current, older } = compiled
+  for (const result of [current.checked, current.previewed, current.permitted]) {
+    assert.deepEqual(result.diagnostics.map(found), unavailable)
+    assert.equal(result.minimums.slack, 1)
   }
-  rmSync(check)
+  assert.deepEqual(older.checked.diagnostics.map(found), [
+    'BF-CAP-001 slack.channels',
+    ...unavailable,
+  ])
+  const [unguarded] = older.checked.diagnostics
+  assert.deepEqual(
+    { ...unguarded, line: undefined, column: undefined },
+    {
+      code: 'BF-CAP-001',
+      file: 'src/capability-check.ts',
+      line: undefined,
+      column: undefined,
+      operation: 'slack.channels',
+      capability: 'slack',
+      minimum: 0,
+      introduced: 1,
+      source: 'baseline',
+      manifest: 'bifrost-module.json',
+      fixes: ['guard', 'raise-minimum'],
+    },
+  )
+  for (const [result, source, manifest] of [
+    [older.previewed, 'requires', 'bifrost-module.json'],
+    [older.permitted, 'permission', 'permitted.json'],
+  ]) {
+    assert.deepEqual(result.diagnostics.map(found), unavailable, manifest)
+    assert.deepEqual([result.minimums.slack, result.sources.slack], [1, source], manifest)
+  }
+  for (const file of [check, capability, permitted]) rmSync(file)
 
   // The module lints clean with the Biome it pins, and that Biome holds a non-null assertion and
   // an explicit any as errors, which fail the lint, rather than the warnings they'd be by default.

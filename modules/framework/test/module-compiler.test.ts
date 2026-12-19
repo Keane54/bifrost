@@ -1,8 +1,10 @@
 // The module compiler against the synthetic catalogue and the fixture project (see
 // module-compiler-fixture.ts): BF-CAP-001 for an unguarded call past the module's minimum and
-// nothing else, previews that match a fresh check of the changed manifest both ways round, a
-// baseline no preview can change, the compiler's processes released whatever happens, nothing
-// written anywhere, and no file but the adapter talking to TypeScript.
+// nothing else, each source of a minimum deciding it on its own and ties going to the most
+// fundamental, BF-CAP-002 for a requirement the SDK can't meet, a manifest the build would refuse
+// failing as it does there, previews that match a fresh check of the changed manifest both ways
+// round, a baseline no preview can change, the compiler's processes released whatever happens,
+// nothing written anywhere, and no file but the adapter talking to TypeScript.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
@@ -28,7 +30,7 @@ import { API, Snapshot } from 'typescript/sync'
 
 import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import { clientDeclarations } from '../src/build/compiler/declarations.ts'
-import type { Diagnostics, ModuleDiagnostic } from '../src/build/compiler/index.ts'
+import type { Catalogue, Diagnostics, ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import { ModuleCompiler, ModuleCompilerError } from '../src/build/compiler/index.ts'
 import { minimumsFor } from '../src/build/compiler/requirements.ts'
 import {
@@ -36,9 +38,12 @@ import {
   isCompatible,
   requiredTypeScript,
 } from '../src/build/compiler/toolchain.ts'
+import { ManifestError } from '../src/build/manifest.ts'
+import { readManifest } from '../src/build/module-build.ts'
 import type { ProjectChanges } from './module-compiler-fixture.ts'
 import {
   catalogue,
+  catalogueWith,
   edit,
   project,
   sdk,
@@ -49,7 +54,9 @@ import {
 const modules = join(import.meta.dirname, '..', '..')
 
 // The fixture's two findings: search, which came in with Slack 3, called unguarded at a Slack 2
-// minimum, and an ordinary type error that has nothing to do with it.
+// minimum, and an ordinary type error that has nothing to do with it. The fixture's baseline is
+// Slack 1, so a minimum of 1 is the baseline's, even with requires saying 1 too, and a higher one
+// comes from requires.
 const search = (minimum: number): ModuleDiagnostic => ({
   code: 'BF-CAP-001',
   file: 'src/module.tsx',
@@ -59,6 +66,7 @@ const search = (minimum: number): ModuleDiagnostic => ({
   capability: 'slack',
   minimum,
   introduced: 3,
+  source: minimum === 1 ? 'baseline' : 'requires',
   manifest: 'bifrost-module.json',
   fixes: ['guard', 'raise-minimum'],
 })
@@ -78,20 +86,27 @@ const filesOf = (root: string) => ({
   entry: join(root, 'src', 'module.tsx'),
 })
 
-function compiler(t: TestContext): ModuleCompiler {
-  const made = new ModuleCompiler({ catalogue, sdk })
+function compiler(t: TestContext, against: Catalogue = catalogue): ModuleCompiler {
+  const made = new ModuleCompiler({ catalogue: against, sdk })
   t.after(() => made.close())
   return made
 }
 
-// A disposable copy of a project with the change applied to its manifest on disk.
-function applied(t: TestContext, root: string, slack: number): string {
+// A disposable copy of a project with the change applied to its manifest on disk: a Slack
+// revision, or a whole requires, as a preview's change would leave it.
+function applied(t: TestContext, root: string, change: number | Record<string, number>): string {
   const copy = mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-applied-'))
   t.after(() => rmSync(copy, { recursive: true, force: true }))
   cpSync(join(root, '..'), copy, { recursive: true })
   const module = join(copy, 'module')
   // The copy's links still point at the original store, which is the same SDK and React.
-  edit(module, { slack })
+  if (typeof change === 'number') {
+    edit(module, { slack: change })
+  } else {
+    const path = join(module, 'bifrost-module.json')
+    const manifest = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(path, JSON.stringify({ ...manifest, requires: change }))
+  }
   return module
 }
 
@@ -117,7 +132,11 @@ function compilerProcesses(expected: number): number {
 test('anUnguardedCallPastTheMinimumIsBfCap001', async t => {
   const root = project(t)
   const result = await compiler(t).check({ root })
-  assert.deepEqual(result, { minimums: { slack: 2 }, diagnostics: [search(2), unrelated] })
+  assert.deepEqual(result, {
+    minimums: { slack: 2 },
+    sources: { slack: 'requires' },
+    diagnostics: [search(2), unrelated],
+  })
 })
 
 // Acceptance test 1: the check, a preview of requiring Slack 3, and the check again, with the
@@ -130,7 +149,11 @@ test('aPreviewOfTheNewerMinimumClearsItAndTheOriginalComesBack', async t => {
   const preview = await service.simulate({ root }, { requires: { slack: 3 } })
   const again = await service.check({ root })
   assert.deepEqual(first.diagnostics, [search(2), unrelated])
-  assert.deepEqual(preview, { minimums: { slack: 3 }, diagnostics: [unrelated] })
+  assert.deepEqual(preview, {
+    minimums: { slack: 3 },
+    sources: { slack: 'requires' },
+    diagnostics: [unrelated],
+  })
   assert.deepEqual(again, first)
   assert.deepEqual(tree(root), before)
 })
@@ -146,61 +169,259 @@ test('aPreviewMatchesAFreshCheckOfTheSavedChangeAndAFailedOneLeavesNothing', asy
   assert.deepEqual(preview, fresh)
 
   await assert.rejects(
-    service.simulate({ root }, { requires: { slack: 9 } }),
-    new ModuleCompilerError(
-      'Proposed change: requires.slack must be an integer from 1 to 3, not 9.',
-    ),
+    service.simulate({ root }, { requires: { slack: 0 } }),
+    new ManifestError('badRequiresRevision', 'requires.slack'),
   )
   await assert.rejects(
-    service.simulate({ root }, { requires: { teams: 1 } }),
-    new ModuleCompilerError("Proposed change: requires.teams isn't a capability. Known: slack."),
+    service.simulate({ root }, { requires: { Teams: 1 } }),
+    new ManifestError('badRequiresName', 'requires.Teams'),
   )
   assert.deepEqual(await service.check({ root }), original)
   assert.deepEqual(await service.simulate({ root }, { requires: { slack: 3 } }), preview)
 })
 
-// An input the compiler refuses names what's wrong with it: the manifest for its own requires, the
-// proposed change for a preview's, and the value as written, so "3" isn't taken for 3.
-test('aRefusedInputNamesItsSubjectAndValue', async t => {
-  const refusals: [Record<string, string>, string][] = [
-    [
-      { 'bifrost-module.json': '{ "requires": { "slack": "3" } }' },
-      'bifrost-module.json: requires.slack must be an integer from 1 to 3, not "3".',
-    ],
-    [
-      { 'bifrost-module.json': '{ "requires": { "slack": 2.5 } }' },
-      'bifrost-module.json: requires.slack must be an integer from 1 to 3, not 2.5.',
-    ],
-    [
-      { 'bifrost-module.json': '{ "requires": { "teams": 1 } }' },
-      "bifrost-module.json: requires.teams isn't a capability. Known: slack.",
-    ],
-    [
-      { 'bifrost-module.json': '{ "requires": [] }' },
-      'bifrost-module.json: requires must be an object of revisions, such as { "slack": 3 }.',
-    ],
-    [
-      { 'bifrost-module.json': '{ "requires": ' },
-      "bifrost-module.json isn't valid JSON: Unexpected end of JSON input",
-    ],
+// A manifest the build would refuse fails the check with the build's own error, and a proposed
+// change with a bad shape fails the preview the same way, as the manifest it would leave fails the
+// build: requires as written, so "3" isn't taken for 3, an empty one, and a name that isn't one.
+// Only a file that isn't JSON at all gets the compiler's own reason.
+test('aManifestTheBuildWouldRefuseFailsTheCheckAndThePreviewAsTheBuildDoes', async t => {
+  const fixture = join(import.meta.dirname, 'module-compiler', 'project', 'bifrost-module.json')
+  const manifest = JSON.parse(readFileSync(fixture, 'utf8'))
+  const refusals: [unknown, ManifestError][] = [
+    ['3', new ManifestError('badRequiresRevision', 'requires.slack')],
+    [2.5, new ManifestError('badRequiresRevision', 'requires.slack')],
+    [0, new ManifestError('badRequiresRevision', 'requires.slack')],
+    [10000, new ManifestError('badRequiresRevision', 'requires.slack')],
   ]
-  for (const [files, message] of refusals) {
+  for (const [slack, refusal] of refusals) {
+    const requires = { slack }
+    const files = { 'bifrost-module.json': JSON.stringify({ ...manifest, requires }) }
     const root = project(t, { files })
-    await assert.rejects(compiler(t).check({ root }), new ModuleCompilerError(message))
+    assert.throws(() => readManifest(root), refusal)
+    await assert.rejects(compiler(t).check({ root }), refusal)
+    const good = project(t)
+    const asWritten = requires as unknown as Record<string, number>
+    await assert.rejects(compiler(t).simulate({ root: good }, { requires: asWritten }), refusal)
   }
-  const root = project(t)
-  const asWritten = { slack: '3' } as unknown as Record<string, number>
+  const shapes: [unknown, ManifestError][] = [
+    [[], new ManifestError('badRequires')],
+    [{}, new ManifestError('badRequires')],
+    [{ Teams: 1 }, new ManifestError('badRequiresName', 'requires.Teams')],
+  ]
+  for (const [requires, refusal] of shapes) {
+    const files = { 'bifrost-module.json': JSON.stringify({ ...manifest, requires }) }
+    const root = project(t, { files })
+    assert.throws(() => readManifest(root), refusal)
+    await assert.rejects(compiler(t).check({ root }), refusal)
+  }
+  const proposed = [] as unknown as Record<string, number>
   await assert.rejects(
-    compiler(t).simulate({ root }, { requires: asWritten }),
-    new ModuleCompilerError(
-      'Proposed change: requires.slack must be an integer from 1 to 3, not "3".',
-    ),
+    compiler(t).simulate({ root: project(t) }, { requires: proposed }),
+    new ManifestError('badRequires'),
   )
+  // The rest of the manifest is checked as the build checks it too.
+  const older = project(t, { files: { 'bifrost-module.json': '{ "requires": { "slack": 2 } }' } })
+  await assert.rejects(compiler(t).check({ root: older }), new ManifestError('olderFramework'))
+  const broken = project(t, { files: { 'bifrost-module.json': '{ "requires": ' } })
+  await assert.rejects(
+    compiler(t).check({ root: broken }),
+    new ModuleCompilerError("bifrost-module.json isn't valid JSON: Unexpected end of JSON input"),
+  )
+  const root = project(t)
   rmSync(join(root, 'src', 'module.tsx'))
   await assert.rejects(
     compiler(t).check({ root }),
     new ModuleCompilerError(`There's no src/module.tsx in ${root}.`),
   )
+})
+
+// A requires entry the SDK can't meet is BF-CAP-002 on the manifest, in a check and in a preview
+// alike: a revision above the newest the catalogue has, which still counts as written, so every
+// call is direct, and a capability it doesn't know, which counts for nothing. A preview that asks
+// for either matches a fresh check of the manifest with it saved.
+test('aRequirementTheSdkCantMeetIsBfCap002InACheckAndAPreviewAlike', async t => {
+  const newer: ModuleDiagnostic = {
+    code: 'BF-CAP-002',
+    category: 'error',
+    file: 'bifrost-module.json',
+    line: null,
+    column: null,
+    message: '`requires.slack` exceeds SDK support (4 requested, 3 supported).',
+    capability: 'slack',
+    requested: 4,
+    supported: 3,
+  }
+  const unknown: ModuleDiagnostic = {
+    code: 'BF-CAP-002',
+    category: 'error',
+    file: 'bifrost-module.json',
+    line: null,
+    column: null,
+    message: "requires.teams isn't a capability. Known: slack.",
+    capability: 'teams',
+    requested: 1,
+    supported: null,
+  }
+  const root = project(t)
+  const service = compiler(t)
+  await service.check({ root })
+  const raised = await service.simulate({ root }, { requires: { slack: 4 } })
+  assert.deepEqual(raised, {
+    minimums: { slack: 4 },
+    sources: { slack: 'requires' },
+    diagnostics: [newer, unrelated],
+  })
+  assert.deepEqual(raised, await compiler(t).check({ root: applied(t, root, 4) }))
+  const teams = await service.simulate({ root }, { requires: { teams: 1 } })
+  assert.deepEqual(teams, {
+    minimums: { slack: 2 },
+    sources: { slack: 'requires' },
+    diagnostics: [unknown, search(2), unrelated],
+  })
+  const saved = applied(t, root, { slack: 2, teams: 1 })
+  assert.deepEqual(teams, await compiler(t).check({ root: saved }))
+})
+
+// Each source of a minimum decides it on its own, and a tie goes to the most fundamental of them,
+// the baseline, then a permission, then requires (user decision, 2026-12-19), as that's the one
+// that would still guarantee the revision without the others. The catalogue's slack-read is
+// brought in at Slack 2 where a case says so, which the real catalogue can't show, as its Slack
+// baseline and slack-read are both at 1. The module calls thread, from Slack 2, and search, from
+// Slack 3, so the calls left unguarded say what the minimum is. Every case is the same from a
+// check of the saved manifest, from a preview of a project without requires that proposes the
+// case's, which raises requires to tie with a permission or past it in two of them, and from a
+// preview of the saved manifest with nothing to change.
+const minimumCases: {
+  readonly name: string
+  readonly catalogue: { readonly baseline?: number; readonly slackRead?: number }
+  readonly permissions: readonly string[]
+  readonly requires: number | null
+  readonly minimum: number
+  readonly source: 'baseline' | 'permission' | 'requires'
+}[] = [
+  {
+    name: 'the baseline alone',
+    catalogue: { baseline: 2 },
+    permissions: [],
+    requires: null,
+    minimum: 2,
+    source: 'baseline',
+  },
+  {
+    name: 'a permission the manifest leaves out',
+    catalogue: { slackRead: 2 },
+    permissions: [],
+    requires: null,
+    minimum: 1,
+    source: 'baseline',
+  },
+  {
+    name: 'a permission above the baseline',
+    catalogue: { slackRead: 2 },
+    permissions: ['slack-read'],
+    requires: null,
+    minimum: 2,
+    source: 'permission',
+  },
+  {
+    name: 'requires above both',
+    catalogue: { slackRead: 2 },
+    permissions: ['slack-read'],
+    requires: 3,
+    minimum: 3,
+    source: 'requires',
+  },
+  {
+    name: 'requires below a permission',
+    catalogue: { slackRead: 2 },
+    permissions: ['slack-read'],
+    requires: 1,
+    minimum: 2,
+    source: 'permission',
+  },
+  {
+    name: 'requires below the baseline',
+    catalogue: { baseline: 2 },
+    permissions: [],
+    requires: 1,
+    minimum: 2,
+    source: 'baseline',
+  },
+  {
+    name: 'the baseline tied with a permission',
+    catalogue: { baseline: 2, slackRead: 2 },
+    permissions: ['slack-read'],
+    requires: null,
+    minimum: 2,
+    source: 'baseline',
+  },
+  {
+    name: 'a permission tied with requires',
+    catalogue: { slackRead: 2 },
+    permissions: ['slack-read'],
+    requires: 2,
+    minimum: 2,
+    source: 'permission',
+  },
+  {
+    name: 'the baseline tied with requires',
+    catalogue: { baseline: 2 },
+    permissions: [],
+    requires: 2,
+    minimum: 2,
+    source: 'baseline',
+  },
+  {
+    name: 'all three tied',
+    catalogue: { baseline: 2, slackRead: 2 },
+    permissions: ['slack-read'],
+    requires: 2,
+    minimum: 2,
+    source: 'baseline',
+  },
+]
+
+test('eachSourceDecidesTheMinimumOnItsOwnAndATieGoesToTheMostFundamental', async t => {
+  const calls = [
+    "import { bifrost } from '@bifrost-modules/module-framework'",
+    "export const thread = bifrost.slack.thread('C1', '1')",
+    "export const search = bifrost.slack.search('query')",
+    '',
+  ].join('\n')
+  const files = { 'src/module.tsx': calls }
+  for (const each of minimumCases) {
+    const against = catalogueWith(each.catalogue)
+    const { permissions, minimum, source } = each
+    const root = project(t, { files, permissions, slack: each.requires })
+    const checked = await compiler(t, against).check({ root })
+    const unguarded = [
+      ['slack.thread', 2],
+      ['slack.search', 3],
+    ].filter(([, introduced]) => Number(introduced) > minimum)
+    assert.deepEqual(
+      {
+        minimums: checked.minimums,
+        sources: checked.sources,
+        found: checked.diagnostics.map(found =>
+          found.code === 'BF-CAP-001'
+            ? [found.operation, found.minimum, found.source]
+            : [found.code, found.line],
+        ),
+      },
+      {
+        minimums: { slack: minimum },
+        sources: { slack: source },
+        found: unguarded.map(([operation]) => [operation, minimum, source]),
+      },
+      each.name,
+    )
+    const without = project(t, { files, permissions, slack: null })
+    const requires: Record<string, number> = each.requires === null ? {} : { slack: each.requires }
+    const proposed = await compiler(t, against).simulate({ root: without }, { requires })
+    assert.deepEqual(proposed, checked, `${each.name}, proposed`)
+    const unchanged = await compiler(t, against).simulate({ root }, { requires: {} })
+    assert.deepEqual(unchanged, checked, `${each.name}, unchanged`)
+  }
 })
 
 // The compiler hands back a derived snapshot's old program unless the program is rebuilt, which
@@ -289,7 +510,12 @@ test('previewsInARowEachGiveTheirOwnAnswer', async t => {
   for (const slack of [3, 2, 3, 1, 3, 2]) {
     const preview = await service.simulate({ root }, { requires: { slack } })
     const expected: ModuleDiagnostic[] = slack === 3 ? [unrelated] : [search(slack), unrelated]
-    assert.deepEqual(preview, { minimums: { slack }, diagnostics: expected }, `Slack ${slack}`)
+    const sources = { slack: slack === 1 ? 'baseline' : 'requires' }
+    assert.deepEqual(
+      preview,
+      { minimums: { slack }, sources, diagnostics: expected },
+      `Slack ${slack}`,
+    )
   }
   // Every preview derived from the one baseline, so there's still just one compiler.
   assert.equal(compilerProcesses(1), 1)
@@ -1385,7 +1611,7 @@ test('theCompilerIsReleasedOnCloseAndOnFailure', async t => {
 
   // A refused preview releases the baseline it would have derived from.
   await service.check({ root })
-  await assert.rejects(service.simulate({ root }, { requires: { slack: 0 } }), ModuleCompilerError)
+  await assert.rejects(service.simulate({ root }, { requires: { slack: 0 } }), ManifestError)
   assert.equal(compilerProcesses(0), 0)
 
   // So does a module whose SDK has no client declarations to check against.
@@ -1485,6 +1711,7 @@ test('aFileTypeScriptDoesntCheckIsReportedAsUnchecked', async t => {
     capability: 'slack',
     minimum: 2,
     introduced: 3,
+    source: 'requires',
     manifest: 'bifrost-module.json',
     fixes: ['guard', 'raise-minimum'],
   })

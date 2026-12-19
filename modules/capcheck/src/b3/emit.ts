@@ -187,12 +187,13 @@ const titles: Record<string, string> = {
 
 export const sdkSpecifier = '@bifrost-modules/module-framework'
 
-// What the module compiler checks a module against for the given minimums. The compiler declares
-// a capability's calls as bifrost.<capability>.<call>, so only the objects named after their
+// What the module compiler checks a module against for the given minimums. The lab's SDK declares
+// only bifrost's objects in its module-client.ts, so only the calls on an object named after their
 // capability go in, which are storage and slack, and a capability whose name isn't an identifier,
-// bifrost-data, is left out, as the compiler would declare it as a property it can't name. Every
-// call straight on bifrost is in the baseline, so none of them needs the compiler's check. The
-// revision candidate's atRevision goes in as a member of the capability's object.
+// bifrost-data, is left out, as none of its calls is on an object. Every call straight on bifrost
+// is in the baseline, so none of them needs the compiler's check. The revision candidate's
+// atRevision goes in as a member of the capability's object. The lab asks for no permissions, so
+// its minimums come from the baseline and requires alone, as the compiler's do here.
 export function compilerCatalogue(
   model: Model,
   minimums: Readonly<Record<string, number>> = {},
@@ -217,6 +218,7 @@ export function compilerCatalogue(
     operations.push({
       name: call.wire,
       capability: call.capability,
+      group: call.capability,
       member: call.member,
       introduced: call.since,
       type,
@@ -232,6 +234,7 @@ export function compilerCatalogue(
       operations.push({
         name: `${name}.atRevision`,
         capability: name,
+        group: name,
         member: 'atRevision',
         introduced: baseline,
         type: `${pascal(name)}AtRevision<${covered}>`,
@@ -239,7 +242,7 @@ export function compilerCatalogue(
     }
   }
   return {
-    catalogue: { capabilities, operations },
+    catalogue: { capabilities, operations, permissions: [], releases: [] },
     sdk: {
       specifier: sdkSpecifier,
       clientDeclaration: 'client/module-client.d.ts',

@@ -7,8 +7,8 @@
 //
 // Usage: node src/demo.ts [--json] [--manifest <file>] [--entry <file>]
 //   [--preview <capability>@<revision>] <module folder>
-// Exit 0: nothing found. 1: diagnostics. 2: a usage the command doesn't take, or a module the
-// compiler can't check, with the reason on stderr.
+// Exit 0: nothing found. 1: diagnostics. 2: a usage the command doesn't take, a manifest the
+// build would refuse, or a module the compiler can't check, with the reason on stderr.
 import { parseArgs } from 'node:util'
 import type {
   Diagnostics,
@@ -16,7 +16,11 @@ import type {
   ModuleDiagnostic,
   UnavailableDiagnostic,
 } from '../../framework/src/build/compiler/index.ts'
-import { ModuleCompiler, ModuleCompilerError } from '../../framework/src/build/compiler/index.ts'
+import {
+  ManifestError,
+  ModuleCompiler,
+  ModuleCompilerError,
+} from '../../framework/src/build/compiler/index.ts'
 import { catalogue, sdk } from '../../framework/test/module-compiler-fixture.ts'
 
 const usage =
@@ -28,10 +32,24 @@ export function asJSON({ diagnostics }: Diagnostics): object[] {
   return diagnostics.map(each => {
     const { code, file, line, column } = each
     if (each.code === 'BF-CAP-001') {
-      const { operation, minimum, introduced, manifest, fixes, suppressedBy } = each
-      const capability = { operation, minimum, introduced, manifest, fixes }
+      const { operation, minimum, introduced, source, manifest, fixes, suppressedBy } = each
+      const capability = { operation, minimum, introduced, source, manifest, fixes }
       const hidden = suppressedBy === undefined ? {} : { suppressedBy }
       return { schemaVersion: 1, code, file, line, column, ...capability, ...hidden }
+    }
+    if (each.code === 'BF-CAP-002') {
+      const { message, capability, requested, supported } = each
+      return {
+        schemaVersion: 1,
+        code,
+        file,
+        line,
+        column,
+        message,
+        capability,
+        requested,
+        supported,
+      }
     }
     if (each.code === 'BF-CAP-003') {
       return { schemaVersion: 1, code, file, line, column, setting: each.setting }
@@ -69,6 +87,7 @@ export function asText({ diagnostics }: Diagnostics): string {
 function text(each: ModuleDiagnostic): string {
   const place = [each.file, each.line, each.column].filter(part => part !== null).join(':')
   const where = each.file === null ? each.code : `${place}  ${each.code}`
+  if (each.code === 'BF-CAP-002') return `${where}\n${each.message}`
   if (each.code === 'BF-CAP-005') return [where, each.message, ...extraDetails(each)].join('\n')
   if (each.code === 'BF-CAP-006') return [where, each.message, ...useDetails(each)].join('\n')
   if (each.code === 'BF-CAP-003') {
@@ -193,7 +212,7 @@ async function main(args: string[]): Promise<number> {
     else if (result.diagnostics.length > 0) console.log(asText(result))
     return result.diagnostics.length > 0 ? 1 : 0
   } catch (error) {
-    if (!(error instanceof ModuleCompilerError)) throw error
+    if (!(error instanceof ModuleCompilerError || error instanceof ManifestError)) throw error
     console.error(error.message)
     return 2
   } finally {

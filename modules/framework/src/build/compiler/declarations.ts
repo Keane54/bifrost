@@ -11,41 +11,71 @@ export interface ClientDeclarations {
   readonly members: ReadonlyMap<string, CatalogueOperation>
 }
 
-// The interface a capability's calls go in, such as SlackClient for slack.
-export function clientInterface(capability: string): string {
-  const words = capability.split(/[^A-Za-z0-9]+/).filter(word => word !== '')
+// The interface an object's calls go in, such as SlackClient for bifrost.slack.
+export function clientInterface(group: string): string {
+  const words = group.split(/[^A-Za-z0-9]+/).filter(word => word !== '')
   return `${words.map(word => word[0]?.toUpperCase() + word.slice(1)).join('')}Client`
 }
 
-// The declarations for the given minimums, one per capability, which have to cover every
-// capability in the catalogue.
+// A member's name as a declaration can hold it, quoted when it isn't an identifier.
+function key(name: string): string {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? name : `'${name}'`
+}
+
+// What an interface extends: nothing when the SDK has no client type of its own, and otherwise
+// that type without the members the interface declares, so the SDK's other members stay as it has
+// them.
+function extending(type: string | undefined, declared: readonly string[]): string {
+  if (type === undefined) return ''
+  const names = declared.map(name => `'${name}'`).join(' | ')
+  return declared.length === 0 ? ` extends ${type}` : ` extends Omit<${type}, ${names}>`
+}
+
+// The declarations for the given minimums: ModuleClient with the calls on bifrost itself and one
+// member for each object, and an interface for each object with its calls.
 export function clientDeclarations(
   catalogue: Catalogue,
   sdk: SdkBinding,
   minimums: Readonly<Record<string, number>>,
 ): ClientDeclarations {
   const members = new Map<string, CatalogueOperation>()
+  const capabilities = new Map(catalogue.capabilities.map(each => [each.name, each]))
+  const calls = (operations: readonly CatalogueOperation[], owner: string) =>
+    operations.flatMap(operation => {
+      const capability = capabilities.get(operation.capability)
+      const minimum = minimums[operation.capability] ?? capability?.baseline ?? 0
+      const optional = operation.introduced > minimum
+      const title = capability?.title ?? operation.capability
+      const since = `${operation.name}, in ${title} ${operation.introduced} and later.`
+      members.set(`${owner}.${operation.member}`, operation)
+      return [
+        `  /** ${optional ? `${since} Check it's there before calling it.` : since} */`,
+        `  readonly ${key(operation.member)}${optional ? '?' : ''}: ${operation.type}`,
+      ]
+    })
+  const onBifrost = catalogue.operations.filter(({ group }) => group === null)
+  const groups = [
+    ...new Set(catalogue.operations.flatMap(({ group }) => (group === null ? [] : [group]))),
+  ]
+  const declared = [...onBifrost.map(({ member }) => member), ...groups]
   const lines = [
     "// Made in memory by the module compiler from this module's minimums. It's never written.",
     ...sdk.imports.map(({ from, names }) => `import type { ${names.join(', ')} } from '${from}'`),
     '',
-    'export interface ModuleClient {',
-    ...catalogue.capabilities.map(({ name }) => `  readonly ${name}: ${clientInterface(name)}`),
+    `export interface ModuleClient${extending(sdk.client, declared)} {`,
+    ...calls(onBifrost, 'ModuleClient'),
+    ...groups.map(group => `  readonly ${key(group)}: ${clientInterface(group)}`),
     '}',
   ]
-  for (const capability of catalogue.capabilities) {
-    const minimum = minimums[capability.name] ?? capability.baseline
-    const name = clientInterface(capability.name)
-    lines.push('', `export interface ${name} {`)
-    for (const operation of catalogue.operations) {
-      if (operation.capability !== capability.name) continue
-      const optional = operation.introduced > minimum
-      const since = `${operation.name}, in ${capability.title} ${operation.introduced} and later.`
-      lines.push(`  /** ${optional ? `${since} Check it's there before calling it.` : since} */`)
-      lines.push(`  readonly ${operation.member}${optional ? '?' : ''}: ${operation.type}`)
-      members.set(`${name}.${operation.member}`, operation)
-    }
-    lines.push('}')
+  for (const group of groups) {
+    const name = clientInterface(group)
+    const own = catalogue.operations.filter(each => each.group === group)
+    const type = sdk.client === undefined ? undefined : `${sdk.client}['${group}']`
+    const heading = `export interface ${name}${extending(
+      type,
+      own.map(({ member }) => member),
+    )} {`
+    lines.push('', heading, ...calls(own, name), '}')
   }
   return { text: `${lines.join('\n')}\n`, members }
 }

@@ -1,7 +1,9 @@
-// The minimum revision of each capability a module can count on: its manifest's requires, or a
-// proposed change to it, checked against the catalogue, and never lower than the baseline every
-// host has. check and simulate both come through here, so a proposed change gets exactly the
-// checks the saved manifest does.
+// What a module can count on, worked out from its manifest, and the requires entries the catalogue
+// can't meet. check and simulate both come through here, the saved manifest for a check and the
+// one with the proposed change for a preview, so a preview gets exactly what a check of that
+// manifest would.
+import type { Manifest, Requires } from '../manifest.ts'
+import { checkManifest } from '../manifest.ts'
 import type { Catalogue } from './catalogue.ts'
 
 // Inputs the compiler can't check a module with, with the reason in plain words.
@@ -12,52 +14,99 @@ export class ModuleCompilerError extends Error {
   }
 }
 
-// The manifest's requires as it stands: capability names and the revision each one needs, with
-// none at all for a manifest that doesn't say. The subject starts each error, so it names the
-// manifest for a saved one and the proposed change for a preview.
-export function requirementsOf(
-  manifest: unknown,
-  subject: string,
+// Where a capability's minimum comes from: the framework baseline, which every host a module can
+// run on has; a permission the manifest asks for, as a host refuses one it doesn't know, so it has
+// the revision that brought it; or the manifest's own requires. When two or more give the same
+// highest revision, the minimum comes from the first of them in that order (user decision,
+// 2026-12-19), the one that would still guarantee it if the others went, so a requires entry is
+// only the source when nothing else guarantees as much, and a tied one is redundant.
+export type MinimumSource = 'baseline' | 'permission' | 'requires'
+
+export interface Minimum {
+  readonly revision: number
+  readonly source: MinimumSource
+}
+
+// What the floor reads from a manifest.
+export type FloorManifest = Pick<Manifest, 'requires' | 'permissions'>
+
+// The effective floor: for each capability in the catalogue, the highest of the baseline, the
+// revision that brought each permission the manifest asks for, and the manifest's requires. A
+// requires entry above what the SDK supports still counts as it's written, as every host that
+// runs the module has it, and comes back as BF-CAP-002 beside it rather than quietly lowered.
+export function floorOf(manifest: FloorManifest, catalogue: Catalogue): Record<string, Minimum> {
+  const asked = new Set<string>((manifest.permissions ?? []).map(({ id }) => id))
+  const requires = manifest.requires ?? {}
+  return Object.fromEntries(
+    catalogue.capabilities.map(({ name, baseline }) => {
+      const candidates: Minimum[] = [
+        { revision: baseline, source: 'baseline' },
+        ...catalogue.permissions
+          .filter(each => each.capability === name && asked.has(each.id))
+          .map((each): Minimum => ({ revision: each.introduced, source: 'permission' })),
+        ...(Object.hasOwn(requires, name)
+          ? [{ revision: requires[name] ?? 0, source: 'requires' } as const]
+          : []),
+      ]
+      // Only a higher revision takes over, so a tie keeps the source that came first.
+      const highest = candidates.reduce((kept, each) =>
+        each.revision > kept.revision ? each : kept,
+      )
+      return [name, highest]
+    }),
+  )
+}
+
+// Each capability's minimum revision on its own, as the declarations take it.
+export function revisionsOf(floor: Readonly<Record<string, Minimum>>): Record<string, number> {
+  return Object.fromEntries(Object.entries(floor).map(([name, { revision }]) => [name, revision]))
+}
+
+// The minimums for a requires alone, with no permissions, for a caller that only has that.
+export function minimumsFor(
+  requires: Readonly<Requires>,
   catalogue: Catalogue,
 ): Record<string, number> {
-  const requires =
-    typeof manifest === 'object' && manifest !== null && 'requires' in manifest
-      ? manifest.requires
-      : undefined
-  if (requires === undefined) return {}
-  if (typeof requires !== 'object' || requires === null || Array.isArray(requires)) {
-    const example = catalogue.capabilities[0]
-    const like = example === undefined ? '' : `, such as { "${example.name}": ${example.latest} }`
-    throw new ModuleCompilerError(`${subject}: requires must be an object of revisions${like}.`)
-  }
-  const checked: Record<string, number> = {}
-  for (const [name, revision] of Object.entries(requires)) {
+  return revisionsOf(floorOf({ requires: { ...requires } }, catalogue))
+}
+
+// A requires entry this SDK can't meet, which BF-CAP-002 reports: a capability it doesn't know,
+// with supported null, or a revision above the newest it supports.
+export interface Unmeetable {
+  readonly capability: string
+  readonly requested: number
+  readonly supported: number | null
+  readonly message: string
+}
+
+export function unmeetable(requires: Readonly<Requires>, catalogue: Catalogue): Unmeetable[] {
+  return Object.entries(requires).flatMap(([name, requested]): Unmeetable[] => {
     const capability = catalogue.capabilities.find(each => each.name === name)
     if (capability === undefined) {
       const names = catalogue.capabilities.map(each => each.name)
       const known = names.length === 0 ? '' : ` Known: ${names.join(', ')}.`
-      throw new ModuleCompilerError(`${subject}: requires.${name} isn't a capability.${known}`)
+      const message = `requires.${name} isn't a capability.${known}`
+      return [{ capability: name, requested, supported: null, message }]
     }
-    const { latest } = capability
-    if (!Number.isInteger(revision) || revision < 1 || revision > latest) {
-      const given = typeof revision === 'number' ? String(revision) : JSON.stringify(revision)
-      const range = `an integer from 1 to ${latest}`
-      throw new ModuleCompilerError(`${subject}: requires.${name} must be ${range}, not ${given}.`)
-    }
-    checked[name] = revision
-  }
-  return checked
+    const supported = capability.latest
+    if (requested <= supported) return []
+    const message =
+      `\`requires.${name}\` exceeds SDK support ` +
+      `(${requested} requested, ${supported} supported).`
+    return [{ capability: name, requested, supported, message }]
+  })
 }
 
-// What the module can count on for every capability in the catalogue.
-export function minimumsFor(
-  requires: Readonly<Record<string, number>>,
-  catalogue: Catalogue,
-): Record<string, number> {
-  return Object.fromEntries(
-    catalogue.capabilities.map(({ name, baseline }) => [
-      name,
-      Math.max(baseline, requires[name] ?? baseline),
-    ]),
-  )
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// The manifest with a proposed change to requires: the revisions it gives over the ones the
+// manifest has. It goes through the build's own manifest check, so a change with a bad shape fails
+// the preview exactly as it would fail the build, and when nothing's left to require the key goes,
+// as an empty requires is one Bifrost refuses.
+export function proposedManifest(saved: Manifest, edit: unknown): Manifest {
+  const { requires: was, ...rest } = saved
+  const requires = edit === undefined ? was : isObject(edit) ? { ...was, ...edit } : edit
+  const empty = isObject(requires) && Object.keys(requires).length === 0
+  return checkManifest(requires === undefined || empty ? rest : { ...rest, requires })
 }

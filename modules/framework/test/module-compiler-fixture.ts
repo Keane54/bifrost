@@ -1,6 +1,8 @@
 // What the module compiler's tests check against, none of it real. module-compiler/sdk stands in
 // for the framework's client under its real import name, with a Slack client whose search arrives
-// in a synthetic revision 3 (slack.search doesn't exist in Bifrost), module-compiler/react is just
+// in a synthetic revision 3 (slack.search doesn't exist in Bifrost), and catalogueWith moves its
+// baseline or brings in a slack-read permission at a revision of its own, so each source of a
+// minimum can be shown deciding it on its own. module-compiler/react is just
 // enough of React's types for JSX, and module-compiler/project is a module shaped like the
 // scaffold's that requires Slack 2 and calls search unguarded next to an ordinary type error.
 // Each test gets its own copy of the project in a temporary folder, with the other two linked
@@ -43,6 +45,7 @@ export const catalogue: Catalogue = Object.freeze({
     {
       name: 'slack.channels',
       capability: 'slack',
+      group: 'slack',
       member: 'channels',
       introduced: 1,
       type: '() => Promise<SlackChannel[]>',
@@ -50,6 +53,7 @@ export const catalogue: Catalogue = Object.freeze({
     {
       name: 'slack.history',
       capability: 'slack',
+      group: 'slack',
       member: 'history',
       introduced: 1,
       type: '(channel: string) => Promise<SlackPage>',
@@ -57,6 +61,7 @@ export const catalogue: Catalogue = Object.freeze({
     {
       name: 'slack.thread',
       capability: 'slack',
+      group: 'slack',
       member: 'thread',
       introduced: 2,
       type: '(channel: string, ts: string) => Promise<SlackPage>',
@@ -64,12 +69,31 @@ export const catalogue: Catalogue = Object.freeze({
     {
       name: 'slack.search',
       capability: 'slack',
+      group: 'slack',
       member: 'search',
       introduced: 3,
       type: '(query: string) => Promise<SlackPage>',
     },
   ],
+  permissions: [],
+  releases: [],
 })
+
+// The catalogue with Slack's baseline at the revision given, and with slack-read brought in at
+// the revision given, when one is, so asking for it guarantees that revision of Slack.
+export function catalogueWith(changes: { baseline?: number; slackRead?: number }): Catalogue {
+  const { baseline, slackRead } = changes
+  return Object.freeze({
+    ...catalogue,
+    capabilities: catalogue.capabilities.map(each =>
+      baseline === undefined ? each : { ...each, baseline },
+    ),
+    permissions:
+      slackRead === undefined
+        ? []
+        : [{ id: 'slack-read', capability: 'slack', introduced: slackRead }],
+  })
+}
 
 export const sdk: SdkBinding = Object.freeze({
   specifier: '@bifrost-modules/module-framework',
@@ -82,6 +106,8 @@ export interface ProjectChanges {
   readonly files?: Readonly<Record<string, string>>
   // The slack revision the manifest requires, or null for none.
   readonly slack?: number | null
+  // The permissions the manifest asks for, each with a reason, or none at all for an empty list.
+  readonly permissions?: readonly string[]
   // Settings to add to the tsconfig's compilerOptions.
   readonly compilerOptions?: Readonly<Record<string, unknown>>
   // The leaky packages to install, which only project() can do.
@@ -150,10 +176,14 @@ export function edit(root: string, changes: ProjectChanges): void {
     mkdirSync(join(root, path, '..'), { recursive: true })
     writeFileSync(join(root, path), text)
   }
-  if (changes.slack !== undefined) {
+  if (changes.slack !== undefined || changes.permissions !== undefined) {
     const manifest = JSON.parse(readFileSync(join(root, 'bifrost-module.json'), 'utf8'))
     if (changes.slack === null) delete manifest.requires
-    else manifest.requires = { slack: changes.slack }
+    else if (changes.slack !== undefined) manifest.requires = { slack: changes.slack }
+    if (changes.permissions?.length === 0) delete manifest.permissions
+    else if (changes.permissions !== undefined) {
+      manifest.permissions = changes.permissions.map(id => ({ id, reason: 'For the tests.' }))
+    }
     writeFileSync(join(root, 'bifrost-module.json'), `${JSON.stringify(manifest, null, 2)}\n`)
   }
   if (changes.compilerOptions !== undefined) {

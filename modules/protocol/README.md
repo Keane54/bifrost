@@ -470,6 +470,13 @@ harness's `hostInventory` to `wire.lock.json`, each call and arg at the revision
 brought it, and Heimdall's `HostInventoryTests` holds `HostInventory.current` to the catalogue's
 inventory, the lock and the router's generated calls.
 
+The module compiler reads the catalogue through the framework's `build/compiler/sdk.ts`, which
+puts each path's call on `bifrost` or the object the path names and takes the framework baseline,
+each permission with the revision that brought it, and the release rows as they are, so a call
+the specs add needs nothing changed there. It checks a module against `ModuleClient`, the type
+`client/module-client.ts` gives `bifrost`, whose built declarations it replaces in memory with
+ones made for the module's minimums.
+
 ## The baseline and the client
 
 The framework baseline is what every Bifrost a module can run on has, by each capability's

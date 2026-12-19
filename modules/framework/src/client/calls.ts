@@ -10,6 +10,7 @@ import { jobsCalls } from './generated/jobs.ts'
 import { notifyCalls } from './generated/notify.ts'
 import { slackCalls } from './generated/slack.ts'
 import { storageCalls } from './generated/storage.ts'
+import type { ModuleClient } from './module-client.ts'
 import type { Support } from './support.ts'
 import { hostFrom, support } from './support.ts'
 
@@ -173,5 +174,9 @@ export function bifrostFor(read: Support) {
   })
 }
 
+// bifrost's type as bifrostFor makes it, which module-client.ts hands authors as ModuleClient, and
+// which the module compiler's declarations take every member they don't declare from.
+export type BifrostClient = ReturnType<typeof bifrostFor>
+
 // Every call a module can make, on the Bifrost it runs on.
-export const bifrost = bifrostFor(support)
+export const bifrost: ModuleClient = bifrostFor(support)

@@ -1,10 +1,14 @@
 // The module compiler: the one type check every author-facing tool goes through, so a build, a fix
 // preview and anything later all see a module the same way. check looks at the module as it is,
-// with the client's calls typed by what its manifest's requires guarantees, and simulate looks at
-// it with a proposed change to requires, in memory, through exactly the same steps. An unguarded
-// call to something the module can't count on comes back as BF-CAP-001, and every other
-// diagnostic as TypeScript gave it. Neither writes anything: not the manifest, the project, a
-// cache or a build.
+// with the client's calls typed by what its manifest guarantees, and simulate looks at it with a
+// proposed change to requires, in memory, through exactly the same steps. Both run the build's own
+// manifest check first, so a manifest the build would refuse fails them with the build's error.
+// What a manifest guarantees is its effective floor (requirements.ts): for each capability, the
+// highest of the framework baseline, the revision that brought each permission it asks for and its
+// requires. An unguarded call to something above the floor comes back as BF-CAP-001, saying which
+// of the three its minimum came from, a requires entry this SDK can't meet as BF-CAP-002, and every
+// other diagnostic as TypeScript gave it. Neither writes anything: not the manifest, the project,
+// a cache or a build.
 //
 // What comes back is plain data, usable after the compiler's gone. An instance keeps at most one
 // project's baseline between calls, so a preview after a check, or a run of previews, can derive
@@ -33,18 +37,37 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import type { Manifest } from '../manifest.ts'
+import { checkManifest } from '../manifest.ts'
 import { floorLimited, hostExcluded, minimumMacOS } from '../module-runtime.ts'
 
 import type { CompilerSession, Found, FoundDiagnostic, ProjectFiles } from './adapter.ts'
 import type { Catalogue, SdkBinding } from './catalogue.ts'
 import type { ClientDeclarations } from './declarations.ts'
 import { clientDeclarations } from './declarations.ts'
-import { ModuleCompilerError, minimumsFor, requirementsOf } from './requirements.ts'
+import type { Minimum, MinimumSource } from './requirements.ts'
+import {
+  floorOf,
+  ModuleCompilerError,
+  proposedManifest,
+  revisionsOf,
+  unmeetable,
+} from './requirements.ts'
 import { checkTypeScript } from './toolchain.ts'
 import type { Cause, Extra, Leak, OwnSettings } from './widening.ts'
 
-export type { Catalogue, CatalogueCapability, CatalogueOperation, SdkBinding } from './catalogue.ts'
+export { ManifestError } from '../manifest.ts'
+export type {
+  Catalogue,
+  CatalogueCapability,
+  CatalogueOperation,
+  CataloguePermission,
+  CatalogueRelease,
+  SdkBinding,
+} from './catalogue.ts'
+export type { MinimumSource } from './requirements.ts'
 export { ModuleCompilerError } from './requirements.ts'
+export { catalogueFrom, frameworkCatalogue, frameworkSdk } from './sdk.ts'
 export { requiredTypeScript } from './toolchain.ts'
 
 // The module to check, by its folder and, where they aren't the defaults, its files in it.
@@ -58,7 +81,9 @@ export interface ModuleInput {
   readonly tsconfig?: string
 }
 
-// A change to the manifest to try out: the revisions to require, over the ones it has.
+// A change to the manifest to try out: the revisions to require, over the ones it has, such as
+// { slack: 3 }. An entry replaces the manifest's own for that capability, and a change that leaves
+// nothing to require leaves requires out, never empty.
 export interface ProposedChanges {
   readonly requires: Readonly<Record<string, number>>
 }
@@ -78,7 +103,9 @@ export interface CapabilityDiagnostic {
   // The revision the module counts on, and the one that brought the operation in.
   readonly minimum: number
   readonly introduced: number
-  // The manifest the minimum comes from.
+  // Where the minimum came from, as MinimumSource says, with a tie going to the most fundamental.
+  readonly source: MinimumSource
+  // The manifest checked, whose permissions and requires the minimum was worked out from.
   readonly manifest: string
   // Guard the call and choose a fallback, or require the newer revision.
   readonly fixes: readonly ['guard', 'raise-minimum']
@@ -98,6 +125,24 @@ export interface TypeScriptDiagnostic {
   readonly line: number | null
   readonly column: number | null
   readonly message: string
+}
+
+// A requires entry this SDK can't meet, as the module couldn't have typed calls for it: a
+// capability the catalogue doesn't know, with supported null, or a revision above the newest it
+// supports. An error, as a host that meets it has calls this SDK can't describe.
+export interface RequirementDiagnostic {
+  readonly code: 'BF-CAP-002'
+  readonly category: 'error'
+  // The manifest, from the module's folder. It isn't about a line.
+  readonly file: string
+  readonly line: null
+  readonly column: null
+  readonly message: string
+  // The capability as the manifest names it, the revision it asks for and the newest this SDK
+  // supports.
+  readonly capability: string
+  readonly requested: number
+  readonly supported: number | null
 }
 
 // Project settings that stop the capability check working, which is an error, as a result
@@ -188,6 +233,7 @@ export interface UnavailableDiagnostic {
 
 export type ModuleDiagnostic =
   | CapabilityDiagnostic
+  | RequirementDiagnostic
   | ConfigurationDiagnostic
   | UncheckedDiagnostic
   | ExtraDeclarationsDiagnostic
@@ -195,8 +241,9 @@ export type ModuleDiagnostic =
   | TypeScriptDiagnostic
 
 export interface Diagnostics {
-  // The revision of each capability the check counted on.
+  // The revision of each capability the check counted on, and where each one came from.
   readonly minimums: Readonly<Record<string, number>>
+  readonly sources: Readonly<Record<string, MinimumSource>>
   readonly diagnostics: readonly ModuleDiagnostic[]
 }
 
@@ -207,8 +254,9 @@ export interface ModuleCompilerOptions {
 
 interface Inputs {
   readonly files: ProjectFiles
-  readonly manifest: string
-  readonly requires: Readonly<Record<string, number>>
+  // The manifest's name from the module's folder, and the manifest as the build's check took it.
+  readonly name: string
+  readonly manifest: Manifest
 }
 
 type Adapter = typeof import('./adapter.ts')
@@ -272,8 +320,8 @@ export class ModuleCompiler {
     const { CompilerSession } = await adapter()
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
-      return this.#analyse(CompilerSession, inputs, inputs.requires, session => {
-        session.baseline(this.#declarations(inputs.requires).text)
+      return this.#analyse(CompilerSession, inputs, inputs.manifest, session => {
+        session.baseline(this.#declarations(inputs.manifest).text)
         return session.diagnostics()
       })
     })
@@ -283,11 +331,10 @@ export class ModuleCompiler {
     const { CompilerSession } = await adapter()
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
-      const change = requirementsOf(changes, 'Proposed change', this.#catalogue)
-      const requires = { ...inputs.requires, ...change }
-      return this.#analyse(CompilerSession, inputs, requires, (session, fresh) => {
-        if (fresh) session.baseline(this.#declarations(inputs.requires).text)
-        return session.derive(this.#declarations(requires).text)
+      const proposed = proposedManifest(inputs.manifest, changes.requires)
+      return this.#analyse(CompilerSession, inputs, proposed, (session, fresh) => {
+        if (fresh) session.baseline(this.#declarations(inputs.manifest).text)
+        return session.derive(this.#declarations(proposed).text)
       })
     })
   }
@@ -315,17 +362,30 @@ export class ModuleCompiler {
     }
   }
 
-  // The shared path: the declarations for the requirements, a session for the project, the type
+  // The shared path: the floor of the manifest checked, saved or proposed, the requires entries
+  // the catalogue can't meet, the declarations for the floor, a session for the project, the type
   // check, and the mapping of what it found. The session is reused only for the same files and
   // only while the project on disk is unchanged.
   #analyse(
     open: Adapter['CompilerSession'],
     inputs: Inputs,
-    requires: Readonly<Record<string, number>>,
+    manifest: Manifest,
     run: (session: CompilerSession, fresh: boolean) => Found,
   ): Diagnostics {
-    const minimums = minimumsFor(requires, this.#catalogue)
-    const declarations = this.#declarations(requires)
+    const floor = floorOf(manifest, this.#catalogue)
+    const minimums = revisionsOf(floor)
+    const sources = sourcesOf(floor)
+    const declarations = this.#declarations(manifest)
+    const unmet = unmeetable(manifest.requires ?? {}, this.#catalogue).map(
+      (each): RequirementDiagnostic => ({
+        code: 'BF-CAP-002',
+        category: 'error',
+        file: inputs.name,
+        line: null,
+        column: null,
+        ...each,
+      }),
+    )
     const kept = this.#session
     const sameFiles = JSON.stringify(this.#files) === JSON.stringify(inputs.files)
     const reuse = kept !== undefined && sameFiles && kept.isCurrent(inputs.files, this.#sdk)
@@ -358,11 +418,11 @@ export class ModuleCompiler {
       ...unchecked,
       ...extras,
       ...found.diagnostics.flatMap(each => {
-        const mapped = this.#diagnostic(each, inputs, minimums, declarations)
+        const mapped = this.#diagnostic(each, inputs, floor, declarations)
         return mapped === undefined ? [] : [mapped]
       }),
     ]
-    if (session.nullChecks) return { minimums, diagnostics }
+    if (session.nullChecks) return { minimums, sources, diagnostics: [...unmet, ...diagnostics] }
     const setting: ConfigurationDiagnostic = {
       code: 'BF-CAP-003',
       file: tsconfig,
@@ -370,11 +430,12 @@ export class ModuleCompiler {
       column: null,
       setting: 'strictNullChecks',
     }
-    return { minimums, diagnostics: [setting, ...diagnostics] }
+    return { minimums, sources, diagnostics: [...unmet, setting, ...diagnostics] }
   }
 
-  #declarations(requires: Readonly<Record<string, number>>): ClientDeclarations {
-    return clientDeclarations(this.#catalogue, this.#sdk, minimumsFor(requires, this.#catalogue))
+  #declarations(manifest: Manifest): ClientDeclarations {
+    const minimums = revisionsOf(floorOf(manifest, this.#catalogue))
+    return clientDeclarations(this.#catalogue, this.#sdk, minimums)
   }
 
   #inputs(module: ModuleInput): Inputs {
@@ -395,15 +456,14 @@ export class ModuleCompiler {
       const reason = error instanceof Error ? error.message : String(error)
       throw new ModuleCompilerError(`${manifest} isn't valid JSON: ${reason}`)
     }
-    const name = relative(root, manifestPath).split(sep).join('/')
     return {
       files: {
         root,
         tsconfig: file(module.tsconfig ?? 'tsconfig.json'),
         entry: file(module.entry ?? 'src/module.tsx'),
       },
-      manifest: name,
-      requires: requirementsOf(json, name, this.#catalogue),
+      name: relative(root, manifestPath).split(sep).join('/'),
+      manifest: checkManifest(json),
     }
   }
 
@@ -414,15 +474,15 @@ export class ModuleCompiler {
   #diagnostic(
     found: FoundDiagnostic,
     inputs: Inputs,
-    minimums: Readonly<Record<string, number>>,
+    floor: Readonly<Record<string, Minimum>>,
     declarations: ClientDeclarations,
   ): ModuleDiagnostic | undefined {
     const file = found.file === undefined ? null : fromRoot(inputs.files.root, found.file)
     const key = found.member?.key
     const operation = key === undefined ? undefined : declarations.members.get(key)
-    const minimum = operation === undefined ? undefined : minimums[operation.capability]
+    const minimum = operation === undefined ? undefined : floor[operation.capability]
     if (found.member !== undefined && operation !== undefined && minimum !== undefined) {
-      if (file !== null && operation.introduced > minimum) {
+      if (file !== null && operation.introduced > minimum.revision) {
         if (found.twin === true) return undefined
         return {
           code: 'BF-CAP-001',
@@ -431,9 +491,10 @@ export class ModuleCompiler {
           column: found.member.column,
           operation: operation.name,
           capability: operation.capability,
-          minimum,
+          minimum: minimum.revision,
           introduced: operation.introduced,
-          manifest: inputs.manifest,
+          source: minimum.source,
+          manifest: inputs.name,
           fixes: ['guard', 'raise-minimum'],
           ...(found.suppressedBy === undefined ? {} : { suppressedBy: found.suppressedBy }),
         }
@@ -482,6 +543,10 @@ export class ModuleCompiler {
 
 function fromRoot(root: string, file: string): string {
   return relative(root, file).split(sep).join('/')
+}
+
+function sourcesOf(floor: Readonly<Record<string, Minimum>>): Record<string, MinimumSource> {
+  return Object.fromEntries(Object.entries(floor).map(([name, { source }]) => [name, source]))
 }
 
 // What a cause is called in a diagnostic: the package's name, the module's own file from its

@@ -1,23 +1,35 @@
 // What the module compiler needs to know about capabilities, and about the SDK it checks a module
-// against. Both come in from outside, so the synthetic catalogue the tests use now can give way to
-// the protocol's generated one without the compiler changing.
+// against. Both come in from outside, so the tests' synthetic catalogue and the framework's own,
+// which sdk.ts reads from the protocol's generated one, sit behind the same interface.
 
 export interface CatalogueCapability {
   // The capability's name in a manifest's requires, such as slack.
   readonly name: string
   // How a diagnostic names it, such as Slack.
   readonly title: string
-  // The revision every host a module can run on has, which a module gets without asking.
+  // The framework baseline's revision of it: what every host a module can run on has, which a
+  // module gets without asking, or 0 when a host can lack it altogether.
   readonly baseline: number
-  // The newest revision, the highest a module can require.
+  // The newest revision, the highest this SDK supports.
   readonly latest: number
+}
+
+// A permission a manifest can ask for. A host refuses a permission it doesn't know and never takes
+// one away, so asking for it guarantees its capability at the revision that brought it.
+export interface CataloguePermission {
+  readonly id: string
+  readonly capability: string
+  readonly introduced: number
 }
 
 export interface CatalogueOperation {
   // The wire name, such as slack.search.
   readonly name: string
   readonly capability: string
-  // The call's name on the capability's part of the client, such as search.
+  // The object on bifrost the call is on, such as slack for bifrost.slack.search, or null for a
+  // call on bifrost itself, such as bifrost.notify.
+  readonly group: string | null
+  // The call's name there, such as search.
   readonly member: string
   // The revision that brought the call in.
   readonly introduced: number
@@ -25,9 +37,20 @@ export interface CatalogueOperation {
   readonly type: string
 }
 
+// A Bifrost release that bundles the module host, with the revision of the core and of each
+// capability it ships, for a caller that names the release a minimum needs.
+export interface CatalogueRelease {
+  readonly bifrost: string
+  readonly core: number
+  readonly capabilities: { readonly [name: string]: number }
+}
+
 export interface Catalogue {
   readonly capabilities: readonly CatalogueCapability[]
   readonly operations: readonly CatalogueOperation[]
+  readonly permissions: readonly CataloguePermission[]
+  // Each release with the module host, oldest first. The compiler itself never reads them.
+  readonly releases: readonly CatalogueRelease[]
 }
 
 // Where the SDK keeps the client's declarations, which the compiler replaces in memory with ones
@@ -39,4 +62,8 @@ export interface SdkBinding {
   readonly clientDeclaration: string
   // The types the operations' function types use, as import type lines in the replacement.
   readonly imports: readonly { readonly from: string; readonly names: readonly string[] }[]
+  // The SDK's own type for the whole client, one of the imported names, when bifrost has members
+  // the catalogue doesn't list, such as bifrost.host. The replacement keeps those as that type has
+  // them, on bifrost and on each of its objects, and declares only the catalogue's calls itself.
+  readonly client?: string
 }

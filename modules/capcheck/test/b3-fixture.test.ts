@@ -95,7 +95,8 @@ test('theFixtureLeavesTheRealSpecsLockAndClientAlone', () => {
     readdirSync(client).filter(name => name.startsWith('b3-')),
     [],
   )
-  assert.ok(!readdirSync(client).includes('module-client.ts'))
+  // Its module-client.ts is its own, which the real compiler replaces, not the lab's.
+  assert.ok(!readFileSync(join(client, 'module-client.ts'), 'utf8').includes('B3 prototype'))
   assert.ok(!readFileSync(join(client, 'calls.ts'), 'utf8').includes('b3-client'))
   const catalogue = JSON.parse(
     readFileSync(join(client, 'generated', 'catalogue.json'), 'utf8'),

@@ -40,8 +40,43 @@ test('theJsonFormHoldsEachDiagnosticAndNothingElse', t => {
       operation: 'slack.search',
       minimum: 2,
       introduced: 3,
+      source: 'requires',
       manifest: 'bifrost-module.json',
       fixes: ['guard', 'raise-minimum'],
+    },
+    unrelated,
+  ])
+})
+
+// A requires entry the SDK can't meet is BF-CAP-002 on the manifest, with nothing but its message
+// in the readable form and its fields in the JSON one.
+test('aRequirementTheSdkCantMeetIsShownOnTheManifest', t => {
+  const root = project(t, { slack: 4 })
+  const text = run(root)
+  assert.equal(text.status, 1)
+  assert.equal(
+    text.stdout,
+    [
+      'bifrost-module.json  BF-CAP-002',
+      '`requires.slack` exceeds SDK support (4 requested, 3 supported).',
+      '',
+      'src/module.tsx:9:14  TS2322',
+      "Type 'string' is not assignable to type 'number'.",
+      '',
+    ].join('\n'),
+  )
+  const json = run('--json', root)
+  assert.deepEqual(JSON.parse(json.stdout), [
+    {
+      schemaVersion: 1,
+      code: 'BF-CAP-002',
+      file: 'bifrost-module.json',
+      line: null,
+      column: null,
+      message: '`requires.slack` exceeds SDK support (4 requested, 3 supported).',
+      capability: 'slack',
+      requested: 4,
+      supported: 3,
     },
     unrelated,
   ])
@@ -236,12 +271,13 @@ test('whatCantBeCheckedExitsTwoWithAnEmptyStdout', t => {
     assert.deepEqual([done.status, done.stdout], [2, ''], args.join(' '))
     assert.match(done.stderr, /^Usage: /)
   }
-  const root = project(t, { slack: 9 })
+  // A manifest the build would refuse gets the build's own words.
+  const root = project(t, { slack: 0 })
   const done = run('--json', root)
   assert.deepEqual(done, {
     status: 2,
     stdout: '',
-    stderr: 'bifrost-module.json: requires.slack must be an integer from 1 to 3, not 9.\n',
+    stderr: 'requires.slack must be an integer from 1 to 9999.\n',
   })
 })
 
