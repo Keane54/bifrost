@@ -247,7 +247,7 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
         file: undefined,
         line: undefined,
         column: null,
-        message: `${FRAMEWORK} adds types for APIs Bifrost modules may lack.`,
+        message: `${FRAMEWORK} adds types for APIs Bifrost may not support.`,
         dependency: FRAMEWORK,
         names: ['clearTimeout', 'console', 'queueMicrotask', 'setTimeout'],
       },

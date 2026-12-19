@@ -269,7 +269,7 @@ test('theJsonFormCarriesTheRuntimeDiagnosticsDetails', t => {
       file: '../store/leaky-lib/node_modules/leaky-lib/index.d.ts',
       line: 3,
       column: null,
-      message: 'leaky-lib adds types for APIs Bifrost modules may lack.',
+      message: 'leaky-lib adds types for APIs Bifrost may not support.',
       dependency: 'leaky-lib',
       names: true,
     },
@@ -308,7 +308,7 @@ test('theReadableFormShowsTheRuntimeDiagnosticsDetails', t => {
   const lines = warning.split('\n')
   assert.deepEqual(lines.slice(0, 2), [
     '../store/leaky-lib/node_modules/leaky-lib/index.d.ts:3  BF-CAP-005',
-    'leaky-lib adds types for APIs Bifrost modules may lack.',
+    'leaky-lib adds types for APIs Bifrost may not support.',
   ])
   assert.match(lines[2] ?? '', /^ {2}APIs: .*Math\.sumPrecise/)
   assert.doesNotMatch(done.stdout, /null/)

@@ -517,12 +517,12 @@ function extraDeclarations(
     }
   }
   const by = named(root, cause)
+  // A package and a file of the module's own get the same words (user decision, 2026-12-18), as
+  // the fields already say which it is.
   const message =
     'setting' in by
       ? `Remove the ${by.setting} override to use the SDK's module settings.`
-      : cause.kind === 'file'
-        ? `${by.dependency} adds types for APIs Bifrost may not support.`
-        : `${by.dependency} adds types for APIs Bifrost modules may lack.`
+      : `${by.dependency} adds types for APIs Bifrost may not support.`
   return { ...shared, message, ...by, names: extra.names }
 }
 

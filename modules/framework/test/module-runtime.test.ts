@@ -274,7 +274,7 @@ test('aDependencysLibReferenceIsAWarningAndTheUsesItLetsThroughAreErrors', async
       file: '../store/leaky-lib/node_modules/leaky-lib/index.d.ts',
       line: 3,
       column: null,
-      message: 'leaky-lib adds types for APIs Bifrost modules may lack.',
+      message: 'leaky-lib adds types for APIs Bifrost may not support.',
       dependency: 'leaky-lib',
       names: [],
     },
@@ -323,7 +323,7 @@ test('aDependencysNodeTypesAreAWarningAndTheUsesTheyLetThroughAreErrors', async 
       file: '../store/leaky-node/node_modules/leaky-node/index.d.ts',
       line: 3,
       column: null,
-      message: 'leaky-node adds types for APIs Bifrost modules may lack.',
+      message: 'leaky-node adds types for APIs Bifrost may not support.',
       dependency: 'leaky-node',
       names: [],
     },
@@ -366,7 +366,7 @@ test('aBindingInTheEntryDoesntHideAGlobalAnotherFileUses', async t => {
     warnings(result).map(each => [each.message, each.file, each.line, each.names]),
     [
       [
-        'globalish adds types for APIs Bifrost modules may lack.',
+        'globalish adds types for APIs Bifrost may not support.',
         'node_modules/globalish/index.d.ts',
         3,
         ['fetch'],
