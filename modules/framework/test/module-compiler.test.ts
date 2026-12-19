@@ -283,7 +283,7 @@ test('aRequirementTheSdkCantMeetIsBfCap002InACheckAndAPreviewAlike', async t => 
 })
 
 // Each source of a minimum decides it on its own, and a tie goes to the most fundamental of them,
-// the baseline, then a permission, then requires (user decision, 2026-12-19), as that's the one
+// the baseline, then a permission, then requires, as that's the one
 // that would still guarantee the revision without the others. The catalogue's slack-read is
 // brought in at Slack 2 where a case says so, which the real catalogue can't show, as its Slack
 // baseline and slack-read are both at 1. The module calls thread, from Slack 2, and search, from

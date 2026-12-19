@@ -17,8 +17,8 @@ export class ModuleCompilerError extends Error {
 // Where a capability's minimum comes from: the framework baseline, which every host a module can
 // run on has; a permission the manifest asks for, as a host refuses one it doesn't know, so it has
 // the revision that brought it; or the manifest's own requires. When two or more give the same
-// highest revision, the minimum comes from the first of them in that order (user decision,
-// 2026-12-19), the one that would still guarantee it if the others went, so a requires entry is
+// highest revision, the minimum comes from the first of them in that order, the one that would
+// still guarantee it if the others went, so a requires entry is
 // only the source when nothing else guarantees as much, and a tied one is redundant.
 export type MinimumSource = 'baseline' | 'permission' | 'requires'
 
