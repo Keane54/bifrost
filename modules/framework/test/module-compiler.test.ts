@@ -243,7 +243,7 @@ test('aRequirementTheSdkCantMeetIsBfCap002InACheckAndAPreviewAlike', async t => 
     file: 'bifrost-module.json',
     line: null,
     column: null,
-    message: '`requires.slack` exceeds SDK support (4 requested, 3 supported).',
+    message: 'requires.slack exceeds SDK support (4 requested, 3 supported).',
     capability: 'slack',
     requested: 4,
     supported: 3,

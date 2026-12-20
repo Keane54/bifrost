@@ -269,7 +269,7 @@ test('aRequirementTheRealSdkCantMeetIsBfCap002', async t => {
       ...shared,
       line: null,
       column: null,
-      message: '`requires.slack` exceeds SDK support (2 requested, 1 supported).',
+      message: 'requires.slack exceeds SDK support (2 requested, 1 supported).',
       capability: 'slack',
       requested: 2,
       supported: 1,

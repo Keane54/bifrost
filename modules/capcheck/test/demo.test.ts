@@ -59,7 +59,7 @@ test('aRequirementTheSdkCantMeetIsShownOnTheManifest', t => {
     text.stdout,
     [
       'bifrost-module.json  BF-CAP-002',
-      '`requires.slack` exceeds SDK support (4 requested, 3 supported).',
+      'requires.slack exceeds SDK support (4 requested, 3 supported).',
       '',
       'src/module.tsx:9:14  TS2322',
       "Type 'string' is not assignable to type 'number'.",
@@ -74,7 +74,7 @@ test('aRequirementTheSdkCantMeetIsShownOnTheManifest', t => {
       file: 'bifrost-module.json',
       line: null,
       column: null,
-      message: '`requires.slack` exceeds SDK support (4 requested, 3 supported).',
+      message: 'requires.slack exceeds SDK support (4 requested, 3 supported).',
       capability: 'slack',
       requested: 4,
       supported: 3,

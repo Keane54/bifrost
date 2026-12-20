@@ -90,9 +90,8 @@ export function unmeetable(requires: Readonly<Requires>, catalogue: Catalogue): 
     }
     const supported = capability.latest
     if (requested <= supported) return []
-    const message =
-      `\`requires.${name}\` exceeds SDK support ` +
-      `(${requested} requested, ${supported} supported).`
+    const counts = `${requested} requested, ${supported} supported`
+    const message = `requires.${name} exceeds SDK support (${counts}).`
     return [{ capability: name, requested, supported, message }]
   })
 }
