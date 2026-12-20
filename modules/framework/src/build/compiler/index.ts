@@ -118,9 +118,9 @@ export interface CapabilityDiagnostic {
   // directive it is. The call still fails on an older host, so it's the same problem, and a fix
   // that guards the call should take out a @ts-expect-error, which would then be unused.
   readonly suppressedBy?: 'ts-ignore' | 'ts-expect-error'
-  // When a non-null assertion (!) on the call is why TypeScript gave no error of its own. A fix
-  // that guards the call takes the ! out too.
-  readonly asserted?: 'non-null'
+  // When a non-null assertion (!) or a cast on the call is why TypeScript gave no error of its
+  // own. A fix that guards the call takes the assertion out too.
+  readonly asserted?: 'non-null' | 'cast'
 }
 
 // Any other diagnostic, as TypeScript gave it.
@@ -519,10 +519,13 @@ export class ModuleCompiler {
           manifest: inputs.name,
           fixes: ['guard', 'raise-minimum'],
           ...(found.suppressedBy === undefined ? {} : { suppressedBy: found.suppressedBy }),
-          ...(found.asserted === true ? { asserted: 'non-null' as const } : {}),
+          ...(found.asserted === undefined ? {} : { asserted: found.asserted }),
         }
       }
     }
+    // An assertion the compiler found on its own, with no error of TypeScript's behind it, only
+    // counts as the call it asserts, so one on any other optional member says nothing.
+    if (found.asserted !== undefined) return undefined
     // A directive doesn't make an API the runtime lacks appear, so that use is still BF-CAP-006,
     // saying which directive hides it. Anything else a directive hides stays hidden, as the
     // directive means it to.

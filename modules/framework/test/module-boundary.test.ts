@@ -133,3 +133,30 @@ test.each(cases)(
     assert.deepEqual(outside(diagnostics), found)
   },
 )
+
+// The line for trusting a declaration stays at the module's folder: a shared .d.ts beside the
+// module that declares Node's process for another app is still extra declarations, BF-CAP-005,
+// and the module's use of process is still BF-CAP-006, even though code there is the module's own
+// for every check that looks for problems.
+test('aWorkspaceDeclarationOfANodeGlobalIsStillExtra', async () => {
+  const globals = 'declare var process: { env: Record<string, string | undefined> }\n'
+  const root = workspace(
+    { 'search.ts': search(''), 'globals.d.ts': globals },
+    { include: ['src', '../shared/globals.d.ts'] },
+  )
+  writeFileSync(join(root, 'src', 'env.ts'), 'export const home = process.env.HOME\n')
+  const compiler = new ModuleCompiler({ catalogue, sdk })
+  onTestFinished(() => compiler.close())
+  const { diagnostics } = await compiler.check({ root })
+  const runtime = diagnostics.flatMap(each =>
+    each.code === 'BF-CAP-005'
+      ? [[each.code, each.file, each.names]]
+      : each.code === 'BF-CAP-006'
+        ? [[each.code, each.file, each.api]]
+        : [],
+  )
+  assert.deepEqual(runtime, [
+    ['BF-CAP-005', '../shared/globals.d.ts', ['process']],
+    ['BF-CAP-006', 'src/env.ts', 'process'],
+  ])
+})

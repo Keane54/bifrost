@@ -82,3 +82,15 @@ test('aFailingCloseLeavesTheReasonTheCheckFailed', async () => {
   close.mockRestore()
   compiler.close()
 })
+
+// A type of the module's own that happens to share a runtime global's name is the module's to
+// explain, so using it as a value keeps TypeScript's "only refers to a type".
+test('aModulesOwnTypeNamedLikeARuntimeGlobalKeepsTypeScriptsError', async () => {
+  const found = await check(
+    'interface Event {\n  readonly kind: string\n}\nexport const used = Event\n',
+  )
+  assert.deepEqual(
+    found.map(each => each.code),
+    ['TS2693'],
+  )
+})

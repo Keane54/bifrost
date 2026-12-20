@@ -23,6 +23,7 @@ import {
   getLeadingCommentRanges,
   getTokenAtPosition,
   getTrailingCommentRanges,
+  isAsExpression,
   isBindingElement,
   isElementAccessExpression,
   isExportDeclaration,
@@ -38,6 +39,7 @@ import {
   isShorthandPropertyAssignment,
   isStringLiteral,
   isTypeAliasDeclaration,
+  isTypeAssertion,
   isTypeNode,
   isVariableDeclaration,
   NodeFlags,
@@ -54,6 +56,7 @@ import type {
   Program,
   Snapshot,
   SyntheticProjectId,
+  Type,
 } from 'typescript/sync'
 import {
   API,
@@ -98,8 +101,9 @@ export interface FoundDiagnostic {
   // Set on a call a // @ts-ignore or // @ts-expect-error hid from TypeScript, to the directive
   // that hid it.
   readonly suppressedBy?: Directive
-  // Set on a call a non-null assertion (!) told TypeScript was there, so it gave no error.
-  readonly asserted?: true
+  // Set on a call a non-null assertion (!) or a cast told TypeScript was there, so it gave no
+  // error, to which of the two it was.
+  readonly asserted?: 'non-null' | 'cast'
   // For one of TypeScript's errors that advise a wider lib or Node's types, or that say a name only
   // refers to a type, the API it's about as JavaScript names it, such as Math.sumPrecise or
   // process.
@@ -653,7 +657,14 @@ export class CompilerSession {
     // the disk, and Node's types alone have hundreds of declarations to ask about.
     const packages = new PackageLookup()
     const packageOf = remembered((file: string) => packages.of(realPath(file)))
-    const own = (file: string) => isModuleCode(root, file)
+    // A declaration only counts as the module's own when it's in the module's folder. Workspace
+    // code beside it is checked as the module's own for problems, but a shared .d.ts there that
+    // declares Node's or the web's globals for another app is still something the module didn't
+    // make, so it can't make one of those globals allowed.
+    const own = (file: string) => {
+      const inside = relative(root, file)
+      return !inside.startsWith('..') && !inside.split(sep).includes('node_modules')
+    }
     const sdk = loaded.sdk === undefined ? undefined : packageOf(loaded.sdk.entry)
     const allowed = remembered((path: string) => {
       const lib = libs.get(path)
@@ -1008,13 +1019,15 @@ export class CompilerSession {
     }
   }
 
-  // The non-null assertions in the module's own code on an SDK call its minimums don't guarantee,
-  // such as bifrost.slack.search!(query): the call is optional in the replaced client, so
-  // TypeScript would refuse it, but the ! tells TypeScript it's there, so it says nothing, though
-  // the call still fails on an older host. Each comes back as the call it asserts, at the call's
-  // name, which the module compiler makes BF-CAP-001, so the check doesn't rest on a linter
-  // refusing the !. A const alias or a destructured const is followed as memberOf follows one. A
-  // file with no ! in it is never walked.
+  // The non-null assertions and casts in the module's own code on an SDK call its minimums don't
+  // guarantee, such as bifrost.slack.search!(query) or (bifrost.slack.search as Search)(query):
+  // the call is optional in the replaced client, so TypeScript would refuse it, but the ! or the
+  // cast tells TypeScript it's there, so it says nothing, though the call still fails on an older
+  // host. Each comes back as the call it asserts, at the call's name, which the module compiler
+  // makes BF-CAP-001, so the check doesn't rest on a linter refusing the !. A call a guard has
+  // narrowed asserts nothing away, and nor does a cast to a type that takes undefined, so neither
+  // counts. A const alias or a destructured const is followed as memberOf follows one. A file with
+  // no ! or cast in it is never walked.
   #asserted(program: Program): FoundDiagnostic[] {
     const loaded = this.#require()
     const client = loaded.sdk?.client
@@ -1026,11 +1039,19 @@ export class CompilerSession {
       if (!isModuleCode(loaded.files.root, name) || isDeclaration(name)) continue
       if (!/\.[cm]?[jt]sx?$/.test(name) || loaded.referenced.has(name)) continue
       const file = program.getSourceFile(name)
-      if (file === undefined || !file.text.includes('!')) continue
+      if (file === undefined || !/!|\bas\b|</.test(file.text)) continue
       const visit = (node: Node): void => {
-        if (isNonNullExpression(node)) {
+        const cast = isAsExpression(node) || isTypeAssertion(node)
+        if (isNonNullExpression(node) || cast) {
           const member = assertedMember(checker, file, node.expression, clientKey)
-          if (member !== undefined) {
+          // Only where the call can still be undefined, as a guard around it narrows that away,
+          // and for a cast, only one to a type that doesn't take undefined, so casting to the
+          // call's own type or adding undefined, unknown or any asserts nothing away.
+          const hides =
+            member !== undefined &&
+            canBeUndefined(checker, checker.getTypeAtLocation(node.expression)) &&
+            (!cast || !canBeUndefined(checker, checker.getTypeFromTypeNode(node.type)))
+          if (member !== undefined && hides) {
             found.push({
               code: possiblyUndefinedCall,
               category: 'error',
@@ -1039,7 +1060,7 @@ export class CompilerSession {
               column: member.column,
               message: '',
               member,
-              asserted: true,
+              asserted: cast ? 'cast' : 'non-null',
             })
           }
         }
@@ -1092,7 +1113,7 @@ export class CompilerSession {
         scan !== undefined &&
         (wideningAdvice.has(diagnostic.code) || diagnostic.code === typeOnly)
       ) {
-        const api = apiOf(program, checker, diagnostic, scan.globals)
+        const api = apiOf(program, checker, diagnostic, scan.globals, root ?? '')
         return api === undefined ? found : { ...found, ...api }
       }
       const member = members.get(spanOf(diagnostic))
@@ -1106,9 +1127,10 @@ export class CompilerSession {
 
 // The call a possibly-undefined error is about, when its callee leads back to a member declared in
 // the replaced client file: a property access such as bifrost.slack.search, an element access with
-// the name written out, such as bifrost.slack['search'], either in parentheses, or a const that
-// holds one, directly or destructured. Anything else, such as a let, a parameter or a
-// conditional, keeps TypeScript's own error, as the callee's source can't be pinned down.
+// the name written out, such as bifrost.slack['search'], either in parentheses or under a cast
+// that keeps its undefined, or a const that holds one, directly or destructured. Anything else,
+// such as a let, a parameter or a conditional, keeps TypeScript's own error, as the callee's
+// source can't be pinned down.
 function memberOf(
   program: Program,
   checker: Checker,
@@ -1119,7 +1141,12 @@ function memberOf(
   const file = program.getSourceFile(diagnostic.fileName)
   if (file === undefined) return
   let callee = spanned(file, diagnostic.pos, diagnostic.end)
-  while (callee !== undefined && isParenthesizedExpression(callee)) callee = callee.expression
+  while (
+    callee !== undefined &&
+    (isParenthesizedExpression(callee) || isAsExpression(callee) || isTypeAssertion(callee))
+  ) {
+    callee = callee.expression
+  }
   if (callee === undefined) return
   let name: Node
   let symbol: CompilerSymbol | undefined
@@ -1142,9 +1169,15 @@ function memberOf(
   return { key, ...position(file, name.getStart(file)) }
 }
 
-// The client member a non-null assertion is on, when it's one the replaced client declares
-// optional, which is one the module's minimums don't guarantee: a property access, an element
-// access with the name written out, either in parentheses, or a const that holds one.
+// Whether undefined can be a value of the type, as it can for an optional call TypeScript hasn't
+// narrowed, and for unknown and any.
+function canBeUndefined(checker: Checker, type: Type): boolean {
+  return checker.isTypeAssignableTo(checker.getUndefinedType(), type)
+}
+
+// The client member a non-null assertion or a cast is on, when it's one the replaced client
+// declares optional, which is one the module's minimums don't guarantee: a property access, an
+// element access with the name written out, either in parentheses, or a const that holds one.
 function assertedMember(
   checker: Checker,
   file: SourceFile,
@@ -1180,17 +1213,27 @@ function assertedMember(
 // object is, such as Math.sumPrecise for Math, or Map.prototype.getOrInsert for a Map. A name it
 // couldn't find that's the object of a property, such as Atomics in Atomics.waitAsync, also gives
 // that property's full name, as the runtime's table can name the property rather than the object.
+// For "only refers to a type", the name has to be declared only outside the module's own code.
 function apiOf(
   program: Program,
   checker: Checker,
   diagnostic: Diagnostic,
   globals: Globals,
+  root: string,
 ): Pick<FoundDiagnostic, 'api' | 'apiProperty'> | undefined {
   if (diagnostic.fileName === undefined) return undefined
   const file = program.getSourceFile(diagnostic.fileName)
   if (file === undefined) return undefined
   const name = spanned(file, diagnostic.pos, diagnostic.end)
   if (name === undefined || !isIdentifier(name) || isNodeEnv(name)) return undefined
+  // "Only refers to a type" is about the runtime's global only when nothing in the module's own
+  // code declares the name, as React's empty interfaces don't count but the module's own Event
+  // type does, and that one is TypeScript's error to explain.
+  if (diagnostic.code === typeOnly) {
+    // The name has no value to resolve, so it's looked up as the type it is, where it's used.
+    const declared = checker.resolveName(name.text, SymbolFlags.Type, name)?.declarations ?? []
+    if (declared.some(handle => isModuleCode(root, handle.path))) return undefined
+  }
   const access = name.parent
   if (diagnostic.code !== propertyAdvice) {
     const property =
@@ -1536,9 +1579,7 @@ function stampsOf(
 ): string {
   const hash = createHash('sha256')
   for (const name of program.getSourceFileNames()) {
-    const inside = relative(root, name)
-    const own = !inside.startsWith('..') && !inside.split(sep).includes('node_modules')
-    if (own) {
+    if (isModuleCode(root, name)) {
       const text = textOf(name)?.replace(/^\uFEFF/, '')
       const stamp = text === undefined ? 'gone' : createHash('sha256').update(text).digest('hex')
       hash.update(`${name}\0${stamp}\n`)
