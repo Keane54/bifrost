@@ -1,8 +1,8 @@
-// Tests planning the specs against the lock a base commit has, which the change being checked
-// can't rewrite, and the base a plain local run picks for itself. Each case makes a git repo of its
-// own with the good fixture, and its lock, as its protocol package, generated and committed as the
-// base, and goes from there the way branches do. Node runs this file as it is:
-// node --test 'test/*.test.ts'
+// Tests planning the specs against the lock a base commit has, which the change being checked can't
+// rewrite, and the base a plain local run picks for itself. Each case makes a git repo of its own
+// with the good fixture, and its lock, as its protocol package, generated and committed as the
+// base, and goes from there the way branches do. Vitest runs this file as it is:
+// pnpm exec vitest run protocol/test/base.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'

@@ -1,7 +1,8 @@
-// Tests the emitters against committed golden copies of what they write for the good fixture,
-// whose four specs use every form between them, and the generator's check mode against a repo
-// folder of its own. A golden copy changes only on purpose: run the file with UPDATE_GOLDEN=1 to
-// rewrite them, then read the diff. Node runs this file as it is: node --test 'test/*.test.ts'
+// Tests the emitters against committed golden copies of what they write for the good fixture, whose
+// four specs use every form between them, and the generator's check mode against a repo folder of
+// its own. A golden copy changes only on purpose: run the file with UPDATE_GOLDEN=1 to rewrite
+// them, then read the diff. Vitest runs this file as it is:
+// pnpm exec vitest run protocol/test/emit.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {

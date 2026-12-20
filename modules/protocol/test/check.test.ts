@@ -2,8 +2,8 @@
 // design's slack.json with the examples it needs, a notes spec for the forms those two don't use,
 // and a board spec whose samples are all the file's values. Each bad case changes one thing in a
 // copy of it, written to a folder of its own, and names every problem that change gives, so a case
-// can't pass on the back of another problem or hide one it causes. Node runs this file as it is:
-// node --test 'test/*.test.ts'
+// can't pass on the back of another problem or hide one it causes. Vitest runs this file as it is:
+// pnpm exec vitest run protocol/test/check.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

@@ -68,8 +68,9 @@ const projects = [
       // stops a hang.
       testTimeout: 60_000,
       hookTimeout: 60_000,
-      // The packages test's pack.ts clears and rebuilds the framework's lib/ and runs pnpm build,
-      // which host-check's tests read, so this project runs in a group after theirs.
+      // The packages test's pack.ts clears the framework's lib/ and builds it again, and
+      // host-check's tests and the framework's SDK tests read it, so this project runs in a group
+      // after theirs.
       sequence: { groupOrder: 1 },
     },
   },

@@ -1,8 +1,8 @@
 // Tests the docs tables the generator writes into docs/behaviour/modules.md: that the real specs
 // give the tables the doc had by hand, that something that came after its capability's first
-// revision says so, as the lock's history has it, that the doc's own text outside the markers
-// comes back as it was, and that the docs keys never move the wire lock. Node runs this file as
-// it is: node --test 'test/*.test.ts'
+// revision says so, as the lock's history has it, that the doc's own text outside the markers comes
+// back as it was, and that the docs keys never move the wire lock. Vitest runs this file as it is:
+// pnpm exec vitest run protocol/test/docs.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import {
   cpSync,

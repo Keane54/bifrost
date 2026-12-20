@@ -1,9 +1,9 @@
 // Tests the release table, releases.json: a row recorded from a tag's lock, the rules --check holds
 // the table to against the lock and the base, and the Release workflow's check that every release
-// with the module host has its row, with the generator's command line and the CI and Release
-// steps that run it. Each case makes a git repo of its own with the good fixture as its protocol
-// package and tags of its own, as base.test.ts does, so no tag is ever made in the real repo. Node
-// runs this file as it is: node --test 'test/*.test.ts'
+// with the module host has its row, with the generator's command line and the CI and Release steps
+// that run it. Each case makes a git repo of its own with the good fixture as its protocol package
+// and tags of its own, as base.test.ts does, so no tag is ever made in the real repo. Vitest runs
+// this file as it is: pnpm exec vitest run protocol/test/releases.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

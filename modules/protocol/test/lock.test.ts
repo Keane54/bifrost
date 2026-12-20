@@ -1,11 +1,11 @@
 // Tests the wire lock and the plan the generator makes from it: the revision each change gets and
-// when each item came, what's refused whatever else changes, for the specs and for core.json,
-// what wording leaves alone and what policy change a person reviews, that the lock's history has
-// to match its entry, and that a breach stops the generator writing anything, with --check or
-// without. Each case changes a copy of the good fixture's loaded specs
-// and plans it against the fixture's own lock, so it tests the rules rather than the checker,
-// while base.test.ts plans against a base commit's lock. Node runs this file as it is:
-// node --test 'test/*.test.ts'
+// when each item came, what's refused whatever else changes, for the specs and for core.json, what
+// wording leaves alone and what policy change a person reviews, that the lock's history has to
+// match its entry, and that a breach stops the generator writing anything, with --check or without.
+// Each case changes a copy of the good fixture's loaded specs and plans it against the fixture's
+// own lock, so it tests the rules rather than the checker, while base.test.ts plans against a base
+// commit's lock. Vitest runs this file as it is: pnpm exec vitest run protocol/test/lock.test.ts,
+// from modules/.
 import assert from 'node:assert/strict'
 import {
   chmodSync,
