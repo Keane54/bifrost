@@ -160,9 +160,9 @@ async function main(command: Command): Promise<number> {
   return exitCodes.done
 }
 
-// What Eir did, as the change's diff on stdout and the diagnostics that go with it on stderr, or
-// as JSON, with the planId and every field Eir gives. A refusal exits 1, and anything else 0, a
-// fix with nothing to change included, as running it again is safe.
+// What Eir did, as the formatter reads it: the change's diff on stdout and the diagnostics that
+// go with it on stderr, or JSON, with the planId and every field Eir gives. A refusal exits 1, and
+// anything else 0, a fix with nothing to change included, as running it again is safe.
 async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Promise<number> {
   const eir = await import('./eir/index.ts')
   const request = {
@@ -174,7 +174,7 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
     ? await eir.apply({ root }, request, { plan: command.plan })
     : await eir.plan({ root }, request)
   const code = result.outcome === 'refused' ? exitCodes.refused : exitCodes.done
-  const { format } = await formatter()
+  const { format, capabilities } = await formatter()
   const { diagnostics, changes, ...fields } = result
   const changed = Array.isArray(changes) ? (changes as Change[]) : []
   if (command.json) {
@@ -183,8 +183,9 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
     console.log(format.formatJSON({ diagnostics }, report))
     return code
   }
-  for (const change of changed) console.log(format.formatDiff(change))
-  await show(diagnostics)
+  const { out, err } = format.formatFix({ ...result, changes: changed }, { capabilities })
+  if (out !== '') console.log(out)
+  if (err !== '') console.error(err)
   return code
 }
 

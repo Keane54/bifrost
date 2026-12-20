@@ -250,6 +250,40 @@ function unavailableDetails({ declaration, suppressedBy }: Unavailable): string[
   return details
 }
 
+// What bifrost-module fix did, as Eir gives it, for the format to read.
+export interface FixReport {
+  readonly outcome: string
+  readonly refusal?: unknown
+  readonly changes?: readonly {
+    readonly file: string
+    readonly before: string
+    readonly after: string
+  }[]
+  readonly diagnostics: readonly ModuleDiagnostic[]
+}
+
+// The refusals the diagnostics that come with them explain: the preview's BF-CAP-002 for a
+// revision this SDK can't meet, and the diagnostic a change didn't clear.
+const explained = new Set(['unsupported', 'unresolved'])
+
+// What a fix reads as for an author: each change as a diff, for stdout, and for stderr the
+// diagnostics that go with it, the preview's for a plan and the fresh check's after an apply. A
+// refusal has its diagnostics only when they're why it was refused. A stale plan or a file that
+// changed while fix ran has nothing to do with what the check finds, so its diagnostics would read
+// as the cause, and such a refusal reads as nothing until its own words are approved.
+export function formatFix(
+  report: FixReport,
+  options: FormatOptions = {},
+): { readonly out: string; readonly err: string } {
+  const out = (report.changes ?? [])
+    .map(formatDiff)
+    .filter(diff => diff !== '')
+    .join('\n')
+  const explains = report.outcome !== 'refused' || explained.has(String(report.refusal))
+  const err = explains ? formatText({ diagnostics: report.diagnostics }, options) : ''
+  return { out, err }
+}
+
 // A change to a file as a unified diff, with three lines of context around each run of changed
 // lines and the file's name from the module's folder on the --- and +++ lines, or an empty string
 // when nothing changed. Lines are matched by their longest common run, so a line that moved reads

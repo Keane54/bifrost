@@ -13,6 +13,7 @@ import { unmeetable } from '../src/build/compiler/requirements.ts'
 import type { Finding, Report } from '../src/format.ts'
 import {
   formatDiff,
+  formatFix,
   formatJSON,
   formatText,
   machineReport,
@@ -520,4 +521,63 @@ test.each([
 
 test('noChangeHasNoDiff', () => {
   assert.equal(formatDiff({ file: 'a.json', before: 'same\n', after: 'same\n' }), '')
+})
+
+// What fix prints: each change as a diff on stdout, and on stderr the diagnostics that go with it,
+// but for a refusal only when they're why it was refused. A stale plan or a file that changed while
+// fix ran isn't about what the check finds, so the preview's diagnostics would read as the cause.
+const unmetSlack: ModuleDiagnostic = {
+  code: 'BF-CAP-002',
+  category: 'error',
+  file: 'bifrost-module.json',
+  line: null,
+  column: null,
+  message: 'requires.slack exceeds SDK support (4 requested, 3 supported).',
+  capability: 'slack',
+  requested: 4,
+  supported: 3,
+}
+const changed = { file: 'bifrost-module.json', before: '{ "a": 1 }\n', after: '{ "a": 2 }\n' }
+const diffOut = formatDiff(changed)
+const typeErrorLine =
+  "src/module.tsx:9:14 - TS2322: Type 'string' is not assignable to type 'number'."
+const unmetLine =
+  'bifrost-module.json - BF-CAP-002: requires.slack exceeds SDK support (4 requested, 3 supported).'
+
+test.each([
+  { what: 'a plan', report: { outcome: 'planned', changes: [changed] }, out: diffOut, err: true },
+  { what: 'an apply', report: { outcome: 'applied', changes: [changed] }, out: diffOut, err: true },
+  { what: 'nothing to change', report: { outcome: 'unchanged' }, out: '', err: true },
+  {
+    what: 'a stale plan',
+    report: { outcome: 'refused', refusal: 'stale-plan' },
+    out: '',
+    err: false,
+  },
+  {
+    what: 'a file that changed',
+    report: { outcome: 'refused', refusal: 'changed' },
+    out: '',
+    err: false,
+  },
+  {
+    what: 'a file outside the module',
+    report: { outcome: 'refused', refusal: 'outside-module' },
+    out: '',
+    err: false,
+  },
+  {
+    what: 'an unmet change',
+    report: { outcome: 'refused', refusal: 'unresolved' },
+    out: '',
+    err: true,
+  },
+])('fix prints for $what', ({ report, out, err }) => {
+  const printed = formatFix({ ...report, diagnostics: [typeError] }, { capabilities })
+  assert.deepEqual(printed, { out, err: err ? typeErrorLine : '' })
+})
+
+test('fixPrintsTheBfCap002ThatRefusedAnUnsupportedChange', () => {
+  const report = { outcome: 'refused', refusal: 'unsupported', diagnostics: [unmetSlack] }
+  assert.deepEqual(formatFix(report, { capabilities }), { out: '', err: unmetLine })
 })
