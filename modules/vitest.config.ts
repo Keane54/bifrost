@@ -59,10 +59,25 @@ const projects = [
       server: { deps: { external: [/\/bifrost-protocol-emit-[^/]+\//] } },
     },
   },
+  {
+    test: {
+      name: 'workspace',
+      root: '.',
+      include: ['test/*.test.ts'],
+      // The slowest test, the old clients' workflow step, takes about 6 s on a quiet machine, and
+      // the packages test's set-up builds and packs both packages in about 3 s, so a minute only
+      // stops a hang.
+      testTimeout: 60_000,
+      hookTimeout: 60_000,
+      // The packages test's pack.ts clears and rebuilds the framework's lib/ and runs pnpm build,
+      // which host-check's tests read, so this project runs in a group after theirs.
+      sequence: { groupOrder: 1 },
+    },
+  },
 ]
 
 // The packages on Vitest, by project name less :types, which scripts/vitest-partial.ts reads to
-// say what a partial run skips. The workspace's own tests in test/ will be the workspace project.
+// say what a partial run skips. The workspace's own tests in test/ are the workspace project.
 export const vitestPackages = [
   ...new Set(projects.map(project => project.test.name.replace(/:types$/, ''))),
 ]

@@ -9,9 +9,10 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import type { TestContext } from 'node:test'
-import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
 import { scaffold } from '../create-module/src/scaffold.ts'
 import { oldestNode } from '../create-module/src/versions.ts'
@@ -35,7 +36,7 @@ const minimum = `${oldestNode.major}.${oldestNode.minor}`
 
 function tempFolder(t: TestContext): string {
   const folder = mkdtempSync(join(tmpdir(), 'bifrost-minimum-node-'))
-  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
   return folder
 }
 

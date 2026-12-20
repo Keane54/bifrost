@@ -89,9 +89,10 @@ the only command that checks everything, and the one CI runs. `pnpm --dir module
 workspace's lint and layout with Biome, as a new module's `pnpm lint` does, writing nothing.
 
 The workspace's tests are moving from Node's own test runner to Vitest a package at a time. So far
-Vitest runs host-check's, capcheck's and protocol's. For the others, run
-`node --test 'test/*.test.ts'` in the package's folder, with the glob in quotes so Node expands
-it. For the tests on Vitest, from `modules/` once `pnpm build` has built the framework:
+Vitest runs host-check's, capcheck's, protocol's and the workspace's own in `test/`. For
+framework and create-module, run `node --test 'test/*.test.ts'` in the package's folder, with
+the glob in quotes so Node expands it. For the tests on Vitest, from `modules/` once `pnpm build`
+has built the framework:
 
     pnpm exec vitest run host-check/test/checks.test.ts -t aSignalIsLogged   # one test
     pnpm exec vitest run host-check/test/checks.test.ts                       # one file

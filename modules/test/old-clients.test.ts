@@ -20,13 +20,14 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, test } from 'node:test'
+
+import { afterAll, test } from 'vitest'
 
 const repo = join(import.meta.dirname, '..', '..')
 const scriptPath = 'scripts/module-host-check/old-clients.sh'
 const script = readFileSync(join(repo, scriptPath), 'utf8')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-old-clients-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
 // The filter the script hands swift test, and the suites it lists, by the names swift test
 // prints.

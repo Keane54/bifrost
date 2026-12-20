@@ -9,8 +9,8 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
 
+import { test } from 'vitest'
 import { createVitest } from 'vitest/node'
 
 const workspace = join(import.meta.dirname, '..')

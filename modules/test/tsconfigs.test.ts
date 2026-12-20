@@ -9,7 +9,8 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { test } from 'node:test'
+
+import { test } from 'vitest'
 
 import { LibFolder } from '../framework/src/build/compiler/widening.ts'
 import { libFolder } from '../framework/test/module-libs.ts'

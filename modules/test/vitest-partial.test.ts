@@ -5,29 +5,38 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { test } from 'node:test'
+
+import { test } from 'vitest'
 
 import { scope } from '../scripts/vitest-partial.ts'
 
 const workspace = join(import.meta.dirname, '..')
-const onNodeTest = "framework, create-module and the workspace's test/, which run on node:test"
+const onNodeTest = 'framework and create-module, which run on node:test'
 const fullSuite = 'Run pnpm test for the full suite.'
+
+// The test's own environment less Vitest's variables, such as VITEST and VITEST_WORKER_ID, so the
+// Vitest it starts runs as it would from a shell rather than as one of this run's workers.
+const outsideVitest = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !key.startsWith('VITEST')),
+)
 
 test('eachPartialRunNamesItsScopeWhatItSkipsAndTheFullSuite', () => {
   assert.deepEqual(scope(['run', '--project', '*:types']), [
-    'Host-check, capcheck and protocol type tests only.',
-    `Skipped: the other tests of host-check, capcheck and protocol, and ${onNodeTest}.`,
+    "Host-check, capcheck, protocol and the workspace's test/ type tests only.",
+    "Skipped: the other tests of host-check, capcheck, protocol and the workspace's test/, and " +
+      `${onNodeTest}.`,
     fullSuite,
   ])
   assert.deepEqual(scope(['run', '--changed']), [
-    'Host-check, capcheck and protocol tests affected by your changes only.',
-    `Skipped: the other tests of host-check, capcheck and protocol, and ${onNodeTest}.`,
+    "Host-check, capcheck, protocol and the workspace's test/ tests affected by your changes only.",
+    "Skipped: the other tests of host-check, capcheck, protocol and the workspace's test/, and " +
+      `${onNodeTest}.`,
     fullSuite,
   ])
   assert.deepEqual(scope(['run', '--changed', 'main']), scope(['run', '--changed']))
   assert.deepEqual(scope(['run', '--coverage']), [
-    'Host-check, capcheck and protocol tests only, with coverage of host-check/src, capcheck/src ' +
-      'and protocol/src.',
+    "Host-check, capcheck, protocol and the workspace's test/ tests only, with coverage of " +
+      'host-check/src, capcheck/src, protocol/src and scripts.',
     "Code that only runs bundled in a vm or in a child process reads 0%, as V8 can't see it there.",
     `Skipped: ${onNodeTest}.`,
     fullSuite,
@@ -40,7 +49,7 @@ test('theLinesComeBeforeAndAfterTheRunAndItsExitStatusComesThrough', () => {
   const done = spawnSync(
     process.execPath,
     [join(workspace, 'scripts', 'vitest-partial.ts'), 'run', '--project', 'no-such-project'],
-    { cwd: workspace, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } },
+    { cwd: workspace, encoding: 'utf8', env: { ...outsideVitest, NO_COLOR: '1' } },
   )
   const lines = scope(['run']).join('\n')
   assert.equal(done.status, 1, done.stderr)

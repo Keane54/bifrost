@@ -8,13 +8,20 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+
+import { afterAll, beforeAll, test } from 'vitest'
 
 const workspace = join(import.meta.dirname, '..')
 const vitest = fileURLToPath(new URL('vitest.mjs', import.meta.resolve('vitest/package.json')))
 const partial = join(workspace, 'scripts', 'vitest-partial.ts')
 let fixture = ''
+
+// The test's own environment less Vitest's variables, such as VITEST and VITEST_WORKER_ID, so the
+// Vitest it starts runs as it would from a shell rather than as one of this run's workers.
+const outsideVitest = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !key.startsWith('VITEST')),
+)
 
 // A config whose one project is a type project over the given files with the given tsconfig.
 const config = (tsconfig: string, include: string[]) =>
@@ -49,7 +56,7 @@ const tsconfig = (include: string[]) =>
 
 // Inside the workspace, so Vitest, its types and tsc resolve as they do for the real projects,
 // and not in a dot folder, which Vitest's search skips.
-before(() => {
+beforeAll(() => {
   fixture = mkdtempSync(join(workspace, 'vitest-typecheck-'))
   const files = {
     'holds.json': tsconfig(['holds.test-d.ts']),
@@ -67,7 +74,7 @@ before(() => {
   for (const [name, text] of Object.entries(files)) writeFileSync(join(fixture, name), text)
 })
 
-after(() => {
+afterAll(() => {
   if (fixture !== '') rmSync(fixture, { recursive: true, force: true })
 })
 
@@ -86,7 +93,7 @@ function run(name: string, through: 'vitest' | 'partial') {
   const done = spawnSync(
     process.execPath,
     [through === 'vitest' ? vitest : partial, ...args, ...reporters],
-    { cwd: workspace, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } },
+    { cwd: workspace, encoding: 'utf8', env: { ...outsideVitest, NO_COLOR: '1' } },
   )
   const summary = JSON.parse(readFileSync(json, 'utf8')) as Summary
   return { status: done.status, output: done.stdout + done.stderr, summary }

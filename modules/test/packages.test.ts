@@ -16,7 +16,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { after, before, test } from 'node:test'
+
+import { afterAll, beforeAll, test } from 'vitest'
 
 import { toolsIn } from './test-tools.ts'
 
@@ -25,7 +26,7 @@ const closed = 'http://127.0.0.1:9'
 
 // pack.ts only builds and packs, which needs no network, so pnpm's proxy points at a closed port
 // with no retries in case anything reaches for it. The settings pnpm hands a script it runs are
-// left out, so a run through pnpm test packs the same as one through node --test.
+// left out, so a run through pnpm test packs the same as one through vitest on its own.
 const env: NodeJS.ProcessEnv = {
   ...Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^(npm_|pnpm_config_|no_proxy$)/i.test(key)),
@@ -64,7 +65,7 @@ function read(tarball: string, name: string): Packed {
 // A file an older build left in each package's lib/, which pack.ts has to clear before it packs.
 const leftOver = join('lib', 'left-over', 'old.js')
 
-before(() => {
+beforeAll(() => {
   for (const name of ['framework', 'create-module']) {
     mkdirSync(join(workspace, name, 'lib', 'left-over'), { recursive: true })
     writeFileSync(join(workspace, name, leftOver), 'export const old = true\n')
@@ -86,7 +87,7 @@ before(() => {
   packed.create = read(create, 'create-module')
 })
 
-after(() => {
+afterAll(() => {
   if (out !== '') rmSync(out, { recursive: true, force: true })
 })
 

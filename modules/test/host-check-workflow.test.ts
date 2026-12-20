@@ -21,8 +21,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
-import type { TestContext } from 'node:test'
-import { test } from 'node:test'
+
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
 import { oldestNode } from '../create-module/src/versions.ts'
 import {
@@ -456,7 +457,7 @@ function runCleanup(
   options: { securityExits: number; keychain: boolean; keyFiles: string[] },
 ) {
   const root = mkdtempSync(join(tmpdir(), 'bifrost-cleanup-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   const bin = join(root, 'bin')
   const temp = join(root, 'temp')
   mkdirSync(bin)
