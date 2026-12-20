@@ -564,10 +564,18 @@ the last save of both lists, along with Bifrost's other stores.
 
 ## Reloading as you build
 
-While Developer mode is on, Bifrost watches each dev module's folder with FSEvents for a change to
+While Developer mode is on, Bifrost watches each dev module's folder for a change to
 `bifrost-module.json`, `module.js` or `bifrost-publication.json`, and to `sample-data.json` while
-the module uses sample data. 300 ms after the last change it reloads the module exactly as Reload
-does, approvals included, and the Event log says "\<id\>: Reloaded after its files changed." A burst
+the module uses sample data. kqueue watches the folder, each of those files and the folder's
+parent, so a build's renames, a write in place and the folder being removed and made again all show
+straight away. FSEvents watches the same folders as well, though only as a hint, as on a busy Mac it
+has run minutes late or lost events altogether, and while at least one dev module is loaded one
+timer looks at every dev module's folder once a second, so a change neither of them reports is
+still found within a second. Every look compares the files' details (inode, size and times) with
+the last look's, so a change is reported once however many of these tell of it, and nothing polls
+while Developer mode is off or no dev module is loaded. 300 ms after the last change it reloads the
+module exactly as Reload does, approvals included, and the Event log says "\<id\>: Reloaded after
+its files changed." A burst
 of writes from one build reloads once, and a change that lands while a reload runs brings one more
 reload after it, so the module always ends up on the newest files. A build that changes nothing the
 module uses, the same code and manifest and, while it uses sample data, the same sample data, only
