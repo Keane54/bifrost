@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { test, vi } from 'vitest'
+import { describe, test, vi } from 'vitest'
 
 import { checkRequires, ManifestError } from '../src/build/manifest.ts'
 import { limits } from '../src/client/calls.ts'
@@ -1494,45 +1494,57 @@ test('aModuleWhoseRequiresIsntMetNeverStarts', async () => {
 // case's unmet list and on the Event log line of each one that's refused, word for word. The
 // Swift builds its manifest directly, so {} and the odd name are cases for the unmet list but not
 // for a whole run, which turns them down as Bifrost's Load does.
-test('theRequiresCheckFollowsTheSharedCases', async () => {
-  const path = join(repo, 'modules/protocol/test/fixtures/requires-cases.json')
-  const table = JSON.parse(readFileSync(path, 'utf8')) as {
-    inventory: CatalogueInventory
-    module: { id: string; version: string }
-    cases: {
-      name: string
-      requires: Record<string, number>
-      unmet: Parameters<typeof incompatibleLine>[2]
-      logLine: string[] | null
-    }[]
-  }
-  const host = playedHost(table.inventory)
-  assert.ok(host !== null)
-  assert.ok(table.cases.length >= 8)
-  assert.ok(table.cases.filter(each => each.logLine !== null).length >= 4)
-  const turnedDown: string[] = []
-  for (const each of table.cases) {
-    assert.deepEqual(unmetOf(host, each.requires), each.unmet, each.name)
+const requiresTable = JSON.parse(
+  readFileSync(join(repo, 'modules/protocol/test/fixtures/requires-cases.json'), 'utf8'),
+) as {
+  inventory: CatalogueInventory
+  module: { id: string; version: string }
+  cases: {
+    name: string
+    requires: Record<string, number>
+    unmet: Parameters<typeof incompatibleLine>[2]
+    logLine: string[] | null
+  }[]
+}
+
+describe('theRequiresCheckFollowsTheSharedCases', () => {
+  const host = playedHost(requiresTable.inventory)
+
+  test('theTableHasEnoughCasesAndOnlyTwoLoadTurnsDown', () => {
+    assert.ok(host !== null)
+    assert.ok(requiresTable.cases.length >= 8)
+    assert.ok(requiresTable.cases.filter(each => each.logLine !== null).length >= 4)
+    const turnedDown = requiresTable.cases.filter(each => loadRefusalOf(each.requires) !== null)
+    assert.deepEqual(
+      turnedDown.map(each => each.name),
+      ['nothing required', 'an odd name, made printable'],
+    )
+  })
+
+  test.each(requiresTable.cases)('$name', async each => {
+    assert.ok(host !== null)
+    assert.deepEqual(unmetOf(host, each.requires), each.unmet)
     // A long line is kept as pieces that join to it, as a JSON string can't wrap.
     const line = each.logLine === null ? null : each.logLine.join('')
     if (line !== null) {
-      const { id, version } = table.module
-      assert.equal(incompatibleLine(id, version, each.unmet), line, each.name)
+      const { id, version } = requiresTable.module
+      assert.equal(incompatibleLine(id, version, each.unmet), line)
     }
-    const requiring = { ...table.module, panels: [{ id: 'main' }], requires: each.requires }
+    const requiring = { ...requiresTable.module, panels: [{ id: 'main' }], requires: each.requires }
     const play = () =>
-      runModule("console.log('started')", { manifest: requiring, inventory: table.inventory })
+      runModule("console.log('started')", {
+        manifest: requiring,
+        inventory: requiresTable.inventory,
+      })
     const refusal = loadRefusalOf(each.requires)
     if (refusal !== null) {
-      assert.throws(play, { name: 'ManifestError', message: refusal.message }, each.name)
-      turnedDown.push(each.name)
-      continue
+      assert.throws(play, { name: 'ManifestError', message: refusal.message })
+      return
     }
     const run = play()
     await run.settle()
-    assert.deepEqual(run.logs, [line ?? 'started'], each.name)
-  }
-  assert.deepEqual(turnedDown, ['nothing required', 'an odd name, made printable'])
+    assert.deepEqual(run.logs, [line ?? 'started'])
+  })
 })
 
 // What Bifrost's Load turns a requires down with, or null when it takes it.
@@ -1552,32 +1564,29 @@ function loadRefusalOf(requires: unknown): ManifestError | null {
 // unknown-call, and any other is only there when that Bifrost lists it, so its fallback makes no
 // call. Hand-written members such as bifrost.job are walked by their path like the rest, so one
 // that stayed while its call was absent would fail here. A module that requires the operation's
-// capability at the revision that brought it starts only where that Bifrost has it.
-async function playMatrix(
+// capability at the revision that brought it starts only where that Bifrost has it. Each point is a
+// test of its own, named by the operation and the Bifrost, and what it expects comes from comparing
+// the revision that brought the operation with that Bifrost's, never from the harness under test.
+interface MatrixPoint {
+  readonly path: string
+  readonly wire: string
+  readonly capability: string
+  readonly since: number
+  readonly when: 'before' | 'first' | 'current'
+  readonly at: number
+  // The Bifrost as a test's name has it, such as 'with slack 2' or 'without slack'.
+  readonly bifrost: string
+  readonly outcome: 'answered' | 'unknown-call' | 'absent'
+}
+
+function matrixPoints(
   source: Pick<Catalogue, 'capabilities' | 'calls'>,
   assumed: { readonly [capability: string]: { readonly calls: object } },
-  code: string,
   paths: readonly string[],
-) {
-  const current = revisionsOf(source)
-  const played = new Map<string, ModuleRun>()
-  const play = async (revisions: Record<string, number>) => {
-    const key = JSON.stringify(revisions)
-    const known = played.get(key)
-    if (known !== undefined) return known
-    const run = runModule(code, {
-      manifest: { ...manifest, permissions: everyPermission },
-      inventory: inventoryFrom(source, revisions),
-      answer: () => null,
-    })
-    await run.settle()
-    played.set(key, run)
-    return run
-  }
-  assert.deepEqual(JSON.parse((await play(current)).logs[0] ?? '[]'), paths)
-  for (const path of paths) {
+): MatrixPoint[] {
+  return paths.flatMap(path => {
     const call = source.calls[path]
-    assert.ok(call !== undefined, path)
+    if (call === undefined) throw new Error(`${path} isn't in the catalogue.`)
     const latest = source.capabilities[call.capability]?.revision ?? 0
     const inBaseline = Object.hasOwn(assumed[call.capability]?.calls ?? {}, call.wire)
     const points = [
@@ -1585,44 +1594,89 @@ async function playMatrix(
       ['first', call.since],
       ['current', latest],
     ] as const
-    for (const [when, at] of points) {
-      const what = `${path} ${when}, on ${call.capability} ${at === 0 ? 'absent' : at}`
-      const revisions = moved(current, call.capability, at)
+    return points.map(([when, at]) => ({
+      path,
+      wire: call.wire,
+      capability: call.capability,
+      since: call.since,
+      when,
+      at,
+      bifrost: at === 0 ? `without ${call.capability}` : `with ${call.capability} ${at}`,
+      outcome: at >= call.since ? 'answered' : inBaseline ? 'unknown-call' : 'absent',
+    }))
+  })
+}
+
+// The matrix's tests for one catalogue: the module lists every operation on the current Bifrost,
+// then each point runs on its own Bifrost. A run is shared by every point that plays the same one.
+function playMatrix(
+  source: Pick<Catalogue, 'capabilities' | 'calls'>,
+  assumed: { readonly [capability: string]: { readonly calls: object } },
+  operations: string,
+  paths: readonly string[],
+) {
+  const current = revisionsOf(source)
+  const played = new Map<string, Promise<ModuleRun>>()
+  let code: Promise<string> | undefined
+  const play = (revisions: Record<string, number>) => {
+    const key = JSON.stringify(revisions)
+    const known = played.get(key)
+    if (known !== undefined) return known
+    const running = (async () => {
+      code ??= bundle(operations)
+      const run = runModule(await code, {
+        manifest: { ...manifest, permissions: everyPermission },
+        inventory: inventoryFrom(source, revisions),
+        answer: () => null,
+      })
+      await run.settle()
+      return run
+    })()
+    played.set(key, running)
+    return running
+  }
+
+  test('theModuleListsEveryOperationOnTheCurrentBifrost', async () => {
+    assert.deepEqual(JSON.parse((await play(current)).logs[0] ?? '[]'), paths)
+  })
+
+  test.each(matrixPoints(source, assumed, paths))(
+    '$path $when, on a Bifrost $bifrost',
+    async ({ path, wire, capability, since, at, outcome }) => {
+      const revisions = moved(current, capability, at)
       const run = await play(revisions)
-      const has = at >= call.since
-      const outcome = has ? 'answered' : inBaseline ? 'unknown-call' : 'absent'
-      assert.ok(run.logs.includes(`${path} ${outcome}`), `${what}: ${run.logs.join(', ')}`)
+      assert.ok(run.logs.includes(`${path} ${outcome}`), run.logs.join(', '))
       assert.equal(
-        run.calls.some(made => made.name === call.wire),
+        run.calls.some(made => made.name === wire),
         outcome !== 'absent',
-        what,
       )
 
-      const requires = { [call.capability]: call.since }
+      const requires = { [capability]: since }
       const needing = { ...manifest, id: 'matrix', version: '1.0.0', requires }
       const inventory = inventoryFrom(source, revisions)
       const start = runModule("console.log('started')", { manifest: needing, inventory })
       const available = at === 0 ? 'unavailable' : `available: ${at}`
-      const needed = `${call.capability}@${call.since}`
-      const line = `matrix 1.0.0 incompatible. Requires ${needed} (${available}).`
-      assert.deepEqual(start.logs, [has ? 'started' : line], what)
-    }
-  }
+      const line = `matrix 1.0.0 incompatible. Requires ${capability}@${since} (${available}).`
+      assert.deepEqual(start.logs, [at >= since ? 'started' : line])
+    },
+  )
 }
 
-test('everyOperationOnTheBifrostBeforeItTheFirstWithItAndTheCurrentOne', async () => {
+describe('everyOperationOnTheBifrostBeforeItTheFirstWithItAndTheCurrentOne', () => {
   const paths = Object.keys(catalogue.calls)
-  assert.ok(paths.length >= 12)
-  await playMatrix(catalogue, baseline, await bundle(realOperations), paths)
+  test('theRealSurfaceHasEveryOperation', () => assert.ok(paths.length >= 12))
+  playMatrix(catalogue, baseline, realOperations, paths)
 })
 
 // The same over the fixture's notes, whose notes.list came after the baseline the fixture's client
 // is made against, so on notes 1 it isn't there and makes no call.
-test('theFixturesLaterCallOnTheBifrostBeforeItTheFirstWithItAndTheCurrentOne', async () => {
+describe('theFixturesLaterCallOnTheBifrostBeforeItTheFirstWithItAndTheCurrentOne', () => {
   const calls = Object.entries(fixtureCatalogue.calls)
   const paths = calls.filter(([, call]) => call.capability === 'notes').map(([path]) => path)
-  assert.ok(calls.some(([, call]) => call.capability === 'notes' && call.since > 1))
-  await playMatrix(fixtureCatalogue, fixtureBaseline, await bundle(fixtureOperations), paths)
+  test('theFixtureHasACallPastItsBaseline', () => {
+    assert.ok(calls.some(([, call]) => call.capability === 'notes' && call.since > 1))
+  })
+  playMatrix(fixtureCatalogue, fixtureBaseline, fixtureOperations, paths)
 })
 
 // One bundle on three Bifrosts: one with notes.list, where it's there and its answer is shown; one
