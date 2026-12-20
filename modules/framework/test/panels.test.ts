@@ -1,13 +1,13 @@
-// Tests the panels and focus signals as a module's components see them: the last panels list that
-// a component mounting later still gets, usePanels, useFocus and Panels. Each test sends the list
-// it needs first, and the ones that need no list yet are in panels-initial.test.ts, as the client
-// keeps the last list for the whole run. Node runs this file as it is: node --test 'test/*.test.ts'
+// Tests the panels and focus signals as a module's components see them: the last panels list that a
+// component mounting later still gets, usePanels, useFocus and Panels. Each test sends the list it
+// needs first, and the ones that need no list yet are in panels-initial.test.ts, as the client
+// keeps the last list for the whole run. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/panels.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import type { TestContext } from 'node:test'
-import { test } from 'node:test'
-
 import type { ReactNode } from 'react'
 import React from 'react'
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
 import { Text } from '../src/blocks/blocks.ts'
 import { onSignal, useFocus, usePanels } from '../src/client/index.ts'
@@ -34,7 +34,7 @@ function mount(t: TestContext, element: ReactNode): Op[][] {
   const batches = record()
   const root = createRoot()
   root.render(element)
-  t.after(() => root.render(null))
+  t.onTestFinished(() => root.render(null))
   return batches
 }
 
@@ -89,7 +89,7 @@ test('aPanelsValueThatIsntAListOfIdsIsIgnored', async t => {
   signal('panels', ['main'])
   const seen = watchPanels(t)
   const heard: unknown[] = []
-  t.after(onSignal('panels', value => heard.push(value)))
+  t.onTestFinished(onSignal('panels', value => heard.push(value)))
 
   for (const value of ['main', [1], null]) signal('panels', value)
   await settle()

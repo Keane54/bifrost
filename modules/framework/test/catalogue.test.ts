@@ -1,17 +1,18 @@
 // Tests the generated catalogue against the bifrost a module is handed, which client/calls.ts puts
-// together by hand, for a host whose inventory is the catalogue's own, so every call this build
-// has is there: every call on bifrost is in the catalogue under its path, every path the catalogue
-// has is a function on bifrost, and calling one sends the catalogue's wire name with exactly the
-// args it lists, by position or in the call's { } group as it says. With no inventory bifrost has
-// the baseline's calls and no others, and only a call with later options has withOptions. Then it
-// holds the catalogue, its JSON copy and the harness to modules/protocol/wire.lock.json and to
-// each other, so a revision, a call, an arg or when one came can't differ between what the SDK,
-// the tools and the harness read, and the catalogue's release table to releases.json. Node runs
-// this file as it is: node --test 'test/*.test.ts'
+// together by hand, for a host whose inventory is the catalogue's own, so every call this build has
+// is there: every call on bifrost is in the catalogue under its path, every path the catalogue has
+// is a function on bifrost, and calling one sends the catalogue's wire name with exactly the args
+// it lists, by position or in the call's { } group as it says. With no inventory bifrost has the
+// baseline's calls and no others, and only a call with later options has withOptions. Then it holds
+// the catalogue, its JSON copy and the harness to modules/protocol/wire.lock.json and to each
+// other, so a revision, a call, an arg or when one came can't differ between what the SDK, the
+// tools and the harness read, and the catalogue's release table to releases.json. Vitest runs this
+// file as it is: pnpm exec vitest run framework/test/catalogue.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
+
+import { test } from 'vitest'
 
 import { bifrost, bifrostFor } from '../src/client/calls.ts'
 import { baseline } from '../src/client/generated/baseline.ts'

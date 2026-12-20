@@ -2,7 +2,8 @@
 // Heimdall's own Swift, read as text, so none of them can drift from what Bifrost checks and no
 // value is typed in here a second time.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+
+import { test } from 'vitest'
 
 import * as components from '../src/blocks/blocks.ts'
 import type { BlockRule, BlockType } from '../src/blocks/schema.ts'

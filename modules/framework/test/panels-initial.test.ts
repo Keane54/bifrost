@@ -1,11 +1,10 @@
 // Tests what a module sees before Bifrost has sent any panels list. The client keeps the last list
-// for the rest of the run, so these live in a file of their own: node runs each test file in a
-// process of its own, and so nothing here can follow a test that sent one. Node runs this file as
-// it is: node --test 'test/*.test.ts'
+// for the rest of the run, so these live in a file of their own: Vitest runs each test file in a
+// process of its own, and so nothing here can follow a test that sent one. Vitest runs this file as
+// it is: pnpm exec vitest run framework/test/panels-initial.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-
 import React from 'react'
+import { test } from 'vitest'
 
 import { Text } from '../src/blocks/blocks.ts'
 import { usePanels } from '../src/client/index.ts'
@@ -60,7 +59,7 @@ test('panelsRendersEveryPanelUntilTheFirstSignal', t => {
   }
   const root = createRoot()
   root.render(h(React.Fragment, null, h(Watcher), h(Panels, { panels: entries })))
-  t.after(() => root.render(null))
+  t.onTestFinished(() => root.render(null))
 
   assert.deepEqual(seen, [null])
   const ops = batches.flat()

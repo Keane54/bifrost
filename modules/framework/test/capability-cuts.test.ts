@@ -1,11 +1,12 @@
 // Pins each number a capability spec shares with a value Heimdall keeps by hand rather than from
 // the generator, so raising either one alone fails: a list answer's most and the cut Heimdall makes
 // to it, and the most targets a permission can have and the caps on a record and a manifest.
-// Everything else a spec says is generated on both sides. Node runs this file as it is:
-// node --test 'test/*.test.ts'
+// Everything else a spec says is generated on both sides. Vitest runs this file as it is: pnpm exec
+// vitest run framework/test/capability-cuts.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { test } from 'node:test'
+
+import { test } from 'vitest'
 
 import { loadSpecs } from '../../protocol/src/check.ts'
 import { openLinksTarget } from '../src/testing/generated/links.ts'

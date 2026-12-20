@@ -1,13 +1,12 @@
 // Tests the module's React renderer against a stand-in for the host: __bifrostSend records each
 // batch as the host would get it, and events go in through __bifrostOnEvent the way the host calls
-// it. Each test draws into a root of its own, so none shares another's node or handler numbers.
-// The elements come from createElement rather than JSX, so Node runs this file as it is:
-// node --test 'test/*.test.ts'
+// it. Each test draws into a root of its own, so none shares another's node or handler numbers. The
+// elements come from createElement rather than JSX, so the file is plain TypeScript, which Vitest
+// runs as it is: pnpm exec vitest run framework/test/renderer.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-
 import React from 'react'
 import { jsx } from 'react/jsx-runtime'
+import { test } from 'vitest'
 import type { Op } from '../src/renderer/renderer.ts'
 import { createRoot, render } from '../src/renderer/renderer.ts'
 import { Tree } from '../src/renderer/tree.ts'

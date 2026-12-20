@@ -2,16 +2,18 @@
 // fixtures/history-author.ts, written against the client whose baseline has slack at 1, is
 // type-checked unchanged against the slack client the generator makes at slack baselines 1, 2 and
 // 3, with exactOptionalPropertyTypes off and on, and has to compile clean every time. Each check
-// runs in a folder of its own, with that client in place of the one the source was written
-// against and the client's own imports beside it, so it's tsc's verdict on exactly that pair. Then
-// the same guards run against each client: a name the baseline has always gets the call, whatever
-// the inventory says. Node runs this file as it is: node --test 'test/*.test.ts'
+// runs in a folder of its own, with that client in place of the one the source was written against
+// and the client's own imports beside it, so it's tsc's verdict on exactly that pair. Then the same
+// guards run against each client: a name the baseline has always gets the call, whatever the
+// inventory says. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/baselines.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, test } from 'node:test'
+
+import { afterAll, test } from 'vitest'
 
 import { call } from '../src/client/calls.ts'
 import { readSupport } from '../src/client/support.ts'
@@ -26,7 +28,7 @@ const fixtures = join(import.meta.dirname, 'fixtures')
 const options = join(import.meta.dirname, '..', 'src', 'client', 'options.ts')
 const tsc = join(import.meta.dirname, '..', '..', 'node_modules', '.bin', 'tsc')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-baselines-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
 const author = readFileSync(join(fixtures, 'history-author.ts'), 'utf8')
 

@@ -14,7 +14,8 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TestContext } from 'node:test'
+
+import type { TestContext } from 'vitest'
 
 export interface FakeAsset {
   name: string
@@ -85,7 +86,7 @@ writeFileSync(statePath, JSON.stringify(state))
 
 export function fakeGh(t: TestContext, options: FakeGhOptions = {}): FakeGh {
   const folder = mkdtempSync(join(tmpdir(), 'fake-gh-'))
-  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
   const state = {
     release: options.release ?? null,
     digests: options.digests ?? 'right',

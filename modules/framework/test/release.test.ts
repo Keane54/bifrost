@@ -1,10 +1,12 @@
 // Tests attachRelease against a fake gh that logs its arguments and keeps one release, so nothing
-// reaches the network or a real repo. Node runs this file as it is: node --test 'test/*.test.ts'
+// reaches the network or a real repo. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/release.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import type { TestContext } from 'node:test'
-import { test } from 'node:test'
+
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
 import { attachRelease } from '../src/release/index.ts'
 import type { FakeGhOptions } from './fake-gh.ts'

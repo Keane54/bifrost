@@ -5,9 +5,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
 import type { ReactElement } from 'react'
 import React from 'react'
+import { test } from 'vitest'
 
 import { cardLines, cleanProps, optionLines } from '../src/renderer/clean.ts'
 import type { Op } from '../src/renderer/renderer.ts'
