@@ -1,0 +1,92 @@
+// A fresh look at the module, which every plan starts from: the compiler's check of it as it is
+// now, with a fingerprint of everything the check read, and the files a remedy changes, each read
+// once after the check and held to what the check read, so a plan can't rest on a file that moved
+// on in between.
+import { relative, resolve, sep } from 'node:path'
+
+import type {
+  Catalogue,
+  Diagnostics,
+  Fingerprint,
+  ModuleCompiler,
+  ModuleInput,
+} from '../build/compiler/index.ts'
+import type { Manifest } from '../build/manifest.ts'
+import { parseManifest } from '../build/manifest.ts'
+import type { Read } from './files.ts'
+import { readFile } from './files.ts'
+
+// A file that isn't what the check read any more, as an author saved it in between, which a plan
+// can't be made from.
+export class Changed extends Error {
+  readonly file: string
+
+  constructor(file: string) {
+    super(`Eir: ${file} changed while the module was checked.`)
+    this.name = 'Changed'
+    this.file = file
+  }
+}
+
+export class Look {
+  readonly module: ModuleInput
+  readonly compiler: ModuleCompiler
+  // The catalogue the compiler judged the module against.
+  readonly catalogue: Catalogue
+  readonly checked: Diagnostics & { readonly fingerprint: Fingerprint }
+  readonly #files = new Map<string, Read>()
+
+  private constructor(
+    module: ModuleInput,
+    compiler: ModuleCompiler,
+    catalogue: Catalogue,
+    checked: Diagnostics & { readonly fingerprint: Fingerprint },
+  ) {
+    this.module = module
+    this.compiler = compiler
+    this.catalogue = catalogue
+    this.checked = checked
+  }
+
+  static async take(
+    compiler: ModuleCompiler,
+    catalogue: Catalogue,
+    module: ModuleInput,
+  ): Promise<Look> {
+    const checked = await compiler.check(module, { fingerprint: true })
+    const { fingerprint } = checked
+    if (fingerprint === undefined)
+      throw new Error('Eir internal error: the check has no fingerprint.')
+    return new Look(module, compiler, catalogue, { ...checked, fingerprint })
+  }
+
+  // The manifest's name from the module's folder.
+  get manifestFile(): string {
+    return this.module.manifest ?? 'bifrost-module.json'
+  }
+
+  // The module's own tsconfig's name from its folder.
+  get tsconfigFile(): string {
+    return this.module.tsconfig ?? 'tsconfig.json'
+  }
+
+  // A file by its name from the module's folder, read once, which has to be the content the check
+  // read when the check read it.
+  read(file: string): Read {
+    const path = resolve(this.module.root, file)
+    const name = relative(resolve(this.module.root), path).split(sep).join('/')
+    const kept = this.#files.get(name)
+    if (kept !== undefined) return kept
+    const read = readFile(path)
+    const input = this.checked.fingerprint.inputs.find(each => each.name === name)
+    if (input !== undefined && input.sha256 !== read.sha256) throw new Changed(name)
+    this.#files.set(name, read)
+    return read
+  }
+
+  // The manifest as the build reads it, from the bytes the check read.
+  manifest(): { readonly read: Read; readonly manifest: Manifest } {
+    const read = this.read(this.manifestFile)
+    return { read, manifest: parseManifest(read.bytes) }
+  }
+}
