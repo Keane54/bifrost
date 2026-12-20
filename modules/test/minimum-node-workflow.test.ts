@@ -1,0 +1,181 @@
+// The minimum Node workflow, read from minimum-node.yml. Everything else in CI runs on the newest
+// patch of the major in .node-version, so this is the one job that runs on the oldest Node the
+// packages accept, and it runs what a module author's machine does with it: create-module's whole
+// suite, whatever that suite runs, the clean-machine test's offline install included, and a quick
+// check of the framework's command. The version it runs can't drift from what the packages
+// declare: every package.json's engines, the scaffold's, create-module's oldestNode and the job's
+// node-version say the same, on the major CI's other jobs run.
+import assert from 'node:assert/strict'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import type { TestContext } from 'node:test'
+import { test } from 'node:test'
+
+import { scaffold } from '../create-module/src/scaffold.ts'
+import { oldestNode } from '../create-module/src/versions.ts'
+import {
+  job,
+  jobKeys,
+  namesSecrets,
+  readJobs,
+  runStep,
+  step,
+  steps,
+  under,
+  workflowHead,
+} from './workflow.ts'
+
+const workspace = join(import.meta.dirname, '..')
+const repo = join(workspace, '..')
+const workflows = join(repo, '.github', 'workflows')
+const workflow = readFileSync(join(workflows, 'minimum-node.yml'), 'utf8')
+const minimum = `${oldestNode.major}.${oldestNode.minor}`
+
+function tempFolder(t: TestContext): string {
+  const folder = mkdtempSync(join(tmpdir(), 'bifrost-minimum-node-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  return folder
+}
+
+const engines = (path: string) => JSON.parse(readFileSync(path, 'utf8')).engines?.node
+
+test('theJobRunsTheOldestNodeThePackagesAccept', async t => {
+  const packages = readFileSync(join(workspace, 'pnpm-workspace.yaml'), 'utf8')
+    .split('\n')
+    .flatMap(line => /^ {2}- (\S+)$/.exec(line)?.[1] ?? [])
+  const manifests = [
+    join(repo, 'package.json'),
+    join(workspace, 'package.json'),
+    ...packages.map(name => join(workspace, name, 'package.json')),
+  ]
+  for (const path of manifests) assert.equal(engines(path), `>=${minimum}`, path)
+  const { folder } = await scaffold({ folder: join(tempFolder(t), 'made'), framework: '1.0.0' })
+  assert.equal(engines(join(folder, 'package.json')), `>=${minimum}`)
+  // The floor is on the major the rest of CI runs.
+  assert.equal(readFileSync(join(repo, '.node-version'), 'utf8').trim(), `${oldestNode.major}`)
+
+  // Exactly that release, with no check-latest, as a newer patch would prove nothing about it.
+  const body = job(workflow, 'create-module')
+  assert.deepEqual(step(body, 'Setup Node.js').with, [
+    `node-version: "${minimum}.0"`,
+    'package-manager-cache: false',
+  ])
+})
+
+test('theJobRunsCreateModulesWholeSuiteAndTheFrameworksCommand', () => {
+  assert.deepEqual([...readJobs(workflow).keys()], ['create-module'])
+  const body = job(workflow, 'create-module')
+  const keys = jobKeys(body)
+  assert.equal(keys.get('runs-on'), 'ubuntu-latest')
+  assert.equal(keys.has('permissions'), false)
+  assert.equal(keys.has('environment'), false)
+  assert.deepEqual(under(workflow.split('\n'), 'permissions', 0), ['contents: read'])
+  assert.equal(namesSecrets(workflow), false)
+  assert.doesNotMatch(workflow, /id-token/)
+  assert.equal(namesSecrets(workflowHead(workflow)), false)
+
+  // Pinned as ci.yml pins the same actions.
+  const ci = readFileSync(join(workflows, 'ci.yml'), 'utf8')
+  for (const each of steps(body).flatMap(one => (one.uses ? [one.uses] : []))) {
+    assert.match(each, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+(?:\.\d+)*$/, each)
+    assert.ok(ci.includes(`uses: ${each}\n`), `ci.yml doesn't use ${each}`)
+  }
+
+  assert.deepEqual(
+    steps(body).map(one => one.name),
+    [
+      'Checkout code',
+      'Install pnpm',
+      'Setup Node.js',
+      'Install the module workspace',
+      "Fill pnpm's cache for the offline test",
+      'Build the packages',
+      "Run create-module's tests",
+      "Check the framework's command",
+    ],
+  )
+  assert.deepEqual(step(body, 'Checkout code').with, ['persist-credentials: false'])
+  assert.equal(
+    step(body, 'Install the module workspace').run,
+    'pnpm --dir modules install --frozen-lockfile --ignore-scripts',
+  )
+  assert.equal(
+    step(body, "Fill pnpm's cache for the offline test").run,
+    'pnpm --dir modules seed-offline',
+  )
+  assert.equal(step(body, 'Build the packages').run, 'pnpm --dir modules build')
+  // The package's own test script, so the job runs whatever create-module's suite becomes.
+  assert.equal(
+    step(body, "Run create-module's tests").run,
+    'pnpm --dir modules --filter @bifrost-modules/create-module test',
+  )
+  const create = JSON.parse(readFileSync(join(workspace, 'create-module', 'package.json'), 'utf8'))
+  assert.equal(typeof create.scripts?.test, 'string')
+})
+
+// A change to anything a module's tools run on, or that says which Node they need, starts a run.
+test('theJobRunsOnEveryChangeToWhatTheModuleToolsRunOn', () => {
+  const on = under(workflow.split('\n'), 'on', 0)
+  assert.deepEqual(
+    on.filter(line => !line.startsWith(' ')),
+    ['pull_request:', 'push:'],
+  )
+  const paths = [
+    '.node-version',
+    '"**/package.json"',
+    'modules/pnpm-lock.yaml',
+    'modules/pnpm-workspace.yaml',
+    'modules/**/tsconfig*.json',
+    'modules/create-module/**',
+    'modules/framework/src/**',
+    'modules/scripts/seed-offline.ts',
+    '.github/workflows/minimum-node.yml',
+  ]
+  for (const event of ['pull_request', 'push']) {
+    const trigger = under(on, event, 0)
+    assert.deepEqual(
+      trigger.filter(line => !line.startsWith(' ')),
+      ['branches: [main]', 'paths:'],
+      event,
+    )
+    assert.deepEqual(
+      under(trigger, 'paths', 0),
+      paths.map(path => `- ${path}`),
+      event,
+    )
+  }
+})
+
+// Runs the command check as GitHub runs a step, with the PATH's node first, or a stand-in for it.
+function runCheck(t: TestContext, node?: string) {
+  const temp = tempFolder(t)
+  const bin = join(temp, 'bin')
+  mkdirSync(bin)
+  if (node !== undefined) {
+    writeFileSync(join(bin, 'node'), node)
+    chmodSync(join(bin, 'node'), 0o755)
+  }
+  const path = [bin, dirname(process.execPath), process.env.PATH].join(delimiter)
+  const script = step(job(workflow, 'create-module'), "Check the framework's command").run ?? ''
+  return runStep(script, {
+    cwd: repo,
+    env: { PATH: path, GITHUB_WORKSPACE: repo, RUNNER_TEMP: join(temp, 'runner') },
+  })
+}
+
+// The check passes with the built command, which gives its usage and builds a small module, and
+// fails with a clear line when the command says anything else. It needs the framework's lib/,
+// which pnpm test builds first.
+test('theCommandCheckPassesOnlyWhenTheCommandWorks', t => {
+  const done = runCheck(t)
+  assert.equal(done.status, 0, done.stderr)
+  assert.match(
+    done.stdout,
+    /^Built dist: module\.js is \d+ bytes, with codeSha256 [0-9a-f]{64}\.\n$/,
+  )
+
+  const broken = runCheck(t, '#!/bin/sh\necho "Something else"\n')
+  assert.equal(broken.status, 1)
+  assert.match(broken.stdout, /^::error::bifrost-module said "Something else"/)
+})

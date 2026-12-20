@@ -14,6 +14,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -22,6 +23,8 @@ import { tmpdir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { test } from 'node:test'
+
+import { oldestNode } from '../create-module/src/versions.ts'
 import {
   checkedUnpacks,
   job,
@@ -190,12 +193,14 @@ test('theXcodePinIsTheSameEverywhere', () => {
   }
 })
 
-// Every job that sets up Node gets the newest patch of the one major .node-version names, so CI,
-// the release and a module's own release all run the same Node, and none of them sits on an older
-// patch a runner image happens to have cached. A job with a checkout reads the file once it's
-// checked out. npm-publish checks nothing out, and the scaffold's workflow runs in a module's own
-// repo, which has no .node-version, so those two name the same major. A change to the file starts
-// a contract run, as the contract job builds with that Node.
+// Every job that sets up Node, in every workflow and the scaffold's, gets the newest patch of the
+// one major .node-version names, so CI, the release and a module's own release all run the same
+// Node, and none of them sits on an older patch a runner image happens to have cached. A job with
+// a checkout reads the file once it's checked out. npm-publish checks nothing out, and the
+// scaffold's workflow runs in a module's own repo, which has no .node-version, so those two name
+// the same major. The one exception is the minimum Node job, which runs the oldest release the
+// packages accept on purpose (minimum-node-workflow.test.ts). A change to the file starts a
+// contract run, as the contract job builds with that Node.
 test('everyJobSetsUpTheNodeInNodeVersion', () => {
   const pinned = readFileSync(join(repo, '.node-version'), 'utf8')
   // A patch pinned in the file would hold back only the jobs that read it, while npm-publish and
@@ -211,9 +216,10 @@ test('everyJobSetsUpTheNodeInNodeVersion', () => {
   const scaffold = join(repo, 'modules', 'create-module', 'template', 'github', 'workflows')
   const found: string[] = []
   for (const path of [
-    join(workflows, 'ci.yml'),
-    join(workflows, 'module-host-check.yml'),
-    join(workflows, 'release.yml'),
+    ...readdirSync(workflows)
+      .filter(name => name.endsWith('.yml'))
+      .sort()
+      .map(name => join(workflows, name)),
     join(scaffold, 'release.yml'),
   ]) {
     const file = path.startsWith(scaffold) ? 'scaffold' : basename(path)
@@ -224,6 +230,13 @@ test('everyJobSetsUpTheNodeInNodeVersion', () => {
         if (!one.uses?.startsWith('actions/setup-node@')) continue
         const where = `${file} ${name}`
         found.push(where)
+        if (file === 'minimum-node.yml') {
+          const oldest = `${oldestNode.major}.${oldestNode.minor}.0`
+          assert.equal(oldestNode.major, Number(major), where)
+          assert.deepEqual(one.with.slice(0, 1), [`node-version: "${oldest}"`], where)
+          assert.ok(!one.with.some(line => /^check-latest/.test(line)), where)
+          continue
+        }
         const readsTheFile = file !== 'scaffold' && checkout >= 0 && checkout < index
         const version = readsTheFile
           ? 'node-version-file: .node-version'
@@ -236,6 +249,7 @@ test('everyJobSetsUpTheNodeInNodeVersion', () => {
   assert.deepEqual(found, [
     'ci.yml checks',
     'ci.yml release-config',
+    'minimum-node.yml create-module',
     'module-host-check.yml build',
     'module-host-check.yml contract',
     'release.yml check',
