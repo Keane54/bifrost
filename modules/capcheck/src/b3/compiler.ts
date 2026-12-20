@@ -77,7 +77,8 @@ export class OptionCompiler {
 
   async simulate(module: ModuleInput, changes: ProposedChanges): Promise<B3Diagnostics> {
     const { requires, manifest } = this.#saved(module)
-    const change = Object.keys(changes.requires).length === 0 ? {} : checkRequires(changes.requires)
+    const asked = changes.requires ?? {}
+    const change = Object.keys(asked).length === 0 ? {} : checkRequires(asked)
     return this.#run(module, { ...requires, ...change }, manifest, compiler =>
       compiler.simulate(module, changes),
     )
