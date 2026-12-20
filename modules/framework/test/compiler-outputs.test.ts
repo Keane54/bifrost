@@ -176,7 +176,7 @@ test('aLayoutSaysWhereEachMemberAndValueIs', async () => {
 test.each([
   {
     member: 'target',
-    left: jsonc.replace('    "target": "ES2022",', ''),
+    left: jsonc.replace('"target": "ES2022", ', ''),
   },
   { member: 'lib', left: jsonc.replace('    "lib": ["dom", "es2022"],\n', '') },
   { member: 'strict', left: jsonc.replace('    "strict": true,\n', '') },
@@ -202,6 +202,24 @@ test.each([
     left: '{ "b": 2 }',
   },
   { how: 'the only member', text: '{\n  "a": 1\n}\n', name: 'a', left: '{\n}\n' },
+  {
+    how: 'the last member with CRLF line breaks',
+    text: '{\r\n  "a": 1,\r\n  "b": 2\r\n}\r\n',
+    name: 'b',
+    left: '{\r\n  "a": 1\r\n}\r\n',
+  },
+  {
+    how: 'a member with CRLF line breaks',
+    text: '{\r\n  "a": 1,\r\n  "b": 2\r\n}\r\n',
+    name: 'a',
+    left: '{\r\n  "b": 2\r\n}\r\n',
+  },
+  {
+    how: 'the last member with a comment after it',
+    text: '{\n  "a": 1,\n  "b": 2 // two\n}\n',
+    name: 'b',
+    left: '{\n  "a": 1\n  // two\n}\n',
+  },
   {
     how: 'a member after a character outside the Basic Multilingual Plane',
     text: '{ "name": "\u{1F600}", "requires": { "slack": 2 } }',

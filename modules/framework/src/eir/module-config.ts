@@ -9,7 +9,7 @@
 import type { Diagnostics, ModuleDiagnostic } from '../build/compiler/index.ts'
 import { applyEdits } from './files.ts'
 import type { Remedy, Request } from './index.ts'
-import { appendElement, insertMember, memberOf, removeMember, replaceValue } from './json-edits.ts'
+import { appendElement, insertMember, memberOf, removeMembers, replaceValue } from './json-edits.ts'
 
 type Extends = Extract<ModuleDiagnostic, { code: 'BF-CAP-005' }>
 
@@ -44,10 +44,8 @@ export const moduleConfig: Remedy<Request & { readonly remedy: 'extend-module-co
     }
     const options = memberOf(layout, 'compilerOptions')?.value.object
     const removes = remove.filter(setting => options && memberOf(options, setting))
-    for (const setting of removes) {
-      const member = options && memberOf(options, setting)
-      if (member !== undefined) edits.push(...removeMember(member))
-    }
+    // Taken out together, as two next to each other share the comma between them.
+    if (options !== undefined) edits.push(...removeMembers(read.text, options, removes))
     const after = applyEdits(read.text, edits)
     return {
       kind: 'change',

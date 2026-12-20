@@ -18,9 +18,12 @@ export interface JsonObjectLayout extends JsonRange {
 export interface JsonMemberLayout extends JsonRange {
   readonly name: string
   readonly value: JsonValueLayout
-  // What taking the member out removes: the member, the comma that separates it from the member
-  // after it or, for the last, before it, and its line when nothing else is on it, so the members
-  // around it, and every comment, stay as they were.
+  // Where the comma after it is, when one follows it, past any space and comments.
+  readonly comma?: number
+  // What taking the member out on its own removes: the member, the comma that separates it from
+  // the member after it or, for the last, before it, and its line when nothing else is on it, so
+  // the members around it, and every comment, stay as they were. Taking out several is a matter of
+  // their removals together and, when the last ones all go, the comma after the last that stays.
   readonly removal: readonly JsonRange[]
 }
 

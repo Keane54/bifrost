@@ -1922,15 +1922,17 @@ function objectLayout(file: SourceFile, object: Node): JsonObjectLayout {
   return {
     start: object.getStart(file),
     end: object.end,
-    members: members.map(
-      (member, index): JsonMemberLayout => ({
+    members: members.map((member, index): JsonMemberLayout => {
+      const comma = commaAfter(text, member.end)
+      return {
         name: member.key,
         start: member.start,
         end: member.end,
         value: valueLayout(file, member.initializer),
+        ...(comma === undefined ? {} : { comma }),
         removal: removal(text, members, index),
-      }),
-    ),
+      }
+    }),
   }
 }
 
@@ -1946,10 +1948,11 @@ function valueLayout(file: SourceFile, value: Node): JsonValueLayout {
   return range
 }
 
-// What taking out the member at index removes. With a comma after it, the member and that comma:
-// on a line of its own, the whole line when nothing but space follows the comma, and otherwise the
-// space after the comma too. The last one takes the comma before it instead, and on a line of its
-// own its line break, so a comment between the two stays where it was.
+// What taking out the member at index removes, so the members around it and every comment stay:
+// the member and the comma after it, or for the last one the comma before it. A member on a line
+// of its own with nothing after it there goes with its whole line, line break and all, whichever
+// line break the text uses, and one with a comment after it leaves the comment where it was, at
+// the member's indentation.
 function removal(
   text: string,
   members: readonly { readonly start: number; readonly end: number }[],
@@ -1960,28 +1963,24 @@ function removal(
   const lineStart = text.lastIndexOf('\n', member.start - 1) + 1
   const ownLine = /^[ \t]*$/.test(text.slice(lineStart, member.start))
   const comma = commaAfter(text, member.end)
-  if (comma !== undefined) {
-    const lineEnd = text.indexOf('\n', comma + 1)
-    const rest = text.slice(comma + 1, lineEnd === -1 ? text.length : lineEnd)
-    if (ownLine) {
-      const wholeLine = lineEnd !== -1 && /^[ \t\r]*$/.test(rest)
-      return [{ start: lineStart, end: wholeLine ? lineEnd + 1 : comma + 1 }]
-    }
-    const space = /^[ \t]*/.exec(rest)?.[0].length ?? 0
-    return [{ start: member.start, end: comma + 1 + space }]
-  }
+  // Where the member, with its comma if it has one, stops, and what's after that on its line.
+  const stop = comma === undefined ? member.end : comma + 1
+  const lineEnd = text.indexOf('\n', stop)
+  const rest = text.slice(stop, lineEnd === -1 ? text.length : lineEnd)
+  const space = /^[ \t]*/.exec(rest)?.[0].length ?? 0
+  const alone = ownLine && lineEnd !== -1 && /^[ \t\r]*$/.test(rest)
+  const own = alone
+    ? { start: lineStart, end: lineEnd + 1 }
+    : { start: member.start, end: stop + space }
+  if (comma !== undefined) return [own]
   const previous = members[index - 1]
   const before = previous === undefined ? undefined : commaAfter(text, previous.end)
-  if (!ownLine || lineStart === 0) {
-    return [{ start: before ?? member.start, end: member.end }]
+  if (before === undefined) return [own]
+  // On the same line as the comma before it, the two go together, with the space between them.
+  if (!text.slice(before, member.start).includes('\n')) {
+    return [{ start: before, end: member.end }]
   }
-  const start = lineStart - 1
-  if (before === undefined) return [{ start, end: member.end }]
-  if (before + 1 >= start) return [{ start: before, end: member.end }]
-  return [
-    { start: before, end: before + 1 },
-    { start, end: member.end },
-  ]
+  return [{ start: before, end: before + 1 }, own]
 }
 
 // Where the comma after a value is, past any space and comments, or nothing when the next thing
