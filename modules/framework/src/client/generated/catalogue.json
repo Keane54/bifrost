@@ -24,7 +24,7 @@
       ]
     },
     "bifrost-data": {
-      "title": "Bifrost data",
+      "title": "Bifrost Data",
       "revision": 1,
       "permissions": {
         "read-sessions": {
@@ -44,7 +44,7 @@
       ]
     },
     "jobs": {
-      "title": "Module jobs",
+      "title": "Jobs",
       "revision": 2,
       "permissions": {
         "llm-jobs": {

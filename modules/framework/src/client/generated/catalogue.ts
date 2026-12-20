@@ -79,7 +79,7 @@ export const catalogue = {
       calls: ['bifrost.notify'],
     },
     'bifrost-data': {
-      title: 'Bifrost data',
+      title: 'Bifrost Data',
       revision: 1,
       permissions: {
         'read-sessions': { since: 1 },
@@ -89,7 +89,7 @@ export const catalogue = {
       calls: ['bifrost.sessions', 'bifrost.usage', 'bifrost.serviceStatus'],
     },
     jobs: {
-      title: 'Module jobs',
+      title: 'Jobs',
       revision: 2,
       permissions: { 'llm-jobs': { since: 1 }, 'llm-jobs-auto': { since: 1 } },
       calls: ['bifrost.job'],

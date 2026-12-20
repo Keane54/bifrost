@@ -1,6 +1,6 @@
 {
   "capability": "bifrost-data",
-  "title": "Bifrost data",
+  "title": "Bifrost Data",
   "doc": ["Bifrost's own data a module can read, each part behind a permission of its own: your",
           "session list, your plan usage and the service status Bifrost checks. Times are whole",
           "milliseconds since 1970, and a field with nothing in it is null rather than left out."],
