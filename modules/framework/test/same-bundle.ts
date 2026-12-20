@@ -26,6 +26,7 @@ import type { Baseline } from '../../protocol/src/model.ts'
 import { generatedFolders, outputs } from '../../protocol/src/outputs.ts'
 import { loadReleases } from '../../protocol/src/releases.ts'
 import { checkSampleData, readManifest, sha256 } from '../src/build/index.ts'
+import { isBuildFailure, report } from '../src/build/module-build.ts'
 
 export const repo = realpathSync(join(import.meta.dirname, '..', '..', '..'))
 const protocol = join(repo, 'modules', 'protocol')
@@ -103,7 +104,8 @@ export type Entry = { root: string; entry: string } | { code: string }
 
 // The module bundled with its client made against the baseline given, or against the release
 // table's when it's left out. The esbuild options are the framework build's own (bundleWithInputs
-// in src/build/index.ts). The bundle has to have taken the baseline and the Slack calls from the
+// in src/build/module-build.ts), and so is what it prints, everything esbuild says less its
+// ES2026 target warning. The bundle has to have taken the baseline and the Slack calls from the
 // generator's files, or it isn't the client these tests are about.
 export async function bundleAgainst(baseline: Baseline | undefined, entry: Entry): Promise<string> {
   const served = new Set<string>()
@@ -127,9 +129,13 @@ export async function bundleAgainst(baseline: Baseline | undefined, entry: Entry
     jsx: 'automatic',
     minify: true,
     define: { 'process.env.NODE_ENV': '"production"' },
-    logLevel: 'warning',
+    logLevel: 'silent',
     plugins: [generatedFrom(clientFiles(baseline), served)],
+  }).catch((error: unknown) => {
+    if (isBuildFailure(error)) report(error.warnings, error.errors)
+    throw error
   })
+  report(result.warnings, [])
   const [output] = result.outputFiles
   if (output === undefined) throw new Error('esbuild gave no output for the module')
   for (const name of ['baseline.ts', 'slack.ts']) {

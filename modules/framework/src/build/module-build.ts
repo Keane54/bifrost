@@ -77,10 +77,11 @@ export async function bundleWithInputs(
 // esbuild 0.28.2 doesn't know ES2026 as a target, and warns whenever a tsconfig it reads says it,
 // which the framework's module config does for every module. It means nothing here, as the bundle
 // has a target of its own, so only that exact warning is left out, and everything else esbuild
-// has to say reaches the author, other tsconfig warnings included.
+// has to say reaches the author, other tsconfig warnings included. The same-bundle fixture's build
+// in the tests prints through it too, as the workspace's own tsconfigs say ES2026 as well.
 const es2026Target = /^Unrecognized target environment "es2026"$/i
 
-function report(warnings: readonly Message[], errors: readonly Message[]): void {
+export function report(warnings: readonly Message[], errors: readonly Message[]): void {
   const shown = warnings.filter(
     each => each.id !== 'tsconfig.json' || !es2026Target.test(each.text),
   )
@@ -94,7 +95,7 @@ function report(warnings: readonly Message[], errors: readonly Message[]): void 
   }
 }
 
-function isBuildFailure(error: unknown): error is BuildFailure {
+export function isBuildFailure(error: unknown): error is BuildFailure {
   return error instanceof Error && 'errors' in error && 'warnings' in error
 }
 
