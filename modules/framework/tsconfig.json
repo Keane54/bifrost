@@ -7,5 +7,5 @@
     "noEmit": true
   },
   "include": ["src"],
-  "exclude": ["src/testing", "src/build", "src/release", "src/cli.ts"]
+  "exclude": ["src/testing", "src/build", "src/release", "src/cli.ts", "src/format.ts"]
 }

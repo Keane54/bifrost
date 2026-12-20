@@ -26,7 +26,7 @@ import type { FileSystemCallbacks } from 'typescript/fs'
 import { serverFS } from 'typescript/fs'
 import { API, Snapshot } from 'typescript/sync'
 import type { TestContext } from 'vitest'
-import { test } from 'vitest'
+import { describe, test } from 'vitest'
 
 import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import { clientDeclarations } from '../src/build/compiler/declarations.ts'
@@ -38,8 +38,7 @@ import {
   isCompatible,
   requiredTypeScript,
 } from '../src/build/compiler/toolchain.ts'
-import { ManifestError } from '../src/build/manifest.ts'
-import { readManifest } from '../src/build/module-build.ts'
+import { ManifestError, readManifest } from '../src/build/manifest.ts'
 import type { ProjectChanges } from './module-compiler-fixture.ts'
 import {
   catalogue,
@@ -183,7 +182,8 @@ test('aPreviewMatchesAFreshCheckOfTheSavedChangeAndAFailedOneLeavesNothing', asy
 // A manifest the build would refuse fails the check with the build's own error, and a proposed
 // change with a bad shape fails the preview the same way, as the manifest it would leave fails the
 // build: requires as written, so "3" isn't taken for 3, an empty one, and a name that isn't one.
-// Only a file that isn't JSON at all gets the compiler's own reason.
+// A file that isn't JSON at all is the build's notJSON too, and only a missing file gets the
+// compiler's own reason.
 test('aManifestTheBuildWouldRefuseFailsTheCheckAndThePreviewAsTheBuildDoes', async t => {
   const fixture = join(import.meta.dirname, 'module-compiler', 'project', 'bifrost-module.json')
   const manifest = JSON.parse(readFileSync(fixture, 'utf8'))
@@ -223,10 +223,7 @@ test('aManifestTheBuildWouldRefuseFailsTheCheckAndThePreviewAsTheBuildDoes', asy
   const older = project(t, { files: { 'bifrost-module.json': '{ "requires": { "slack": 2 } }' } })
   await assert.rejects(compiler(t).check({ root: older }), new ManifestError('olderFramework'))
   const broken = project(t, { files: { 'bifrost-module.json': '{ "requires": ' } })
-  await assert.rejects(
-    compiler(t).check({ root: broken }),
-    new ModuleCompilerError("bifrost-module.json isn't valid JSON: Unexpected end of JSON input"),
-  )
+  await assert.rejects(compiler(t).check({ root: broken }), new ManifestError('notJSON'))
   const root = project(t)
   rmSync(join(root, 'src', 'module.tsx'))
   await assert.rejects(
@@ -246,7 +243,7 @@ test('aRequirementTheSdkCantMeetIsBfCap002InACheckAndAPreviewAlike', async t => 
     file: 'bifrost-module.json',
     line: null,
     column: null,
-    message: '`requires.slack` exceeds SDK support (4 requested, 3 supported).',
+    message: 'requires.slack exceeds SDK support (4 requested, 3 supported).',
     capability: 'slack',
     requested: 4,
     supported: 3,
@@ -280,6 +277,38 @@ test('aRequirementTheSdkCantMeetIsBfCap002InACheckAndAPreviewAlike', async t => 
   })
   const saved = applied(t, root, { slack: 2, teams: 1 })
   assert.deepEqual(teams, await compiler(t).check({ root: saved }))
+})
+
+// BF-CAP-002 comes in the order of the capabilities' names, by code point, whatever order the
+// manifest's requires has them in, so a preview that adds entries reads exactly as a fresh check of
+// the manifest saved with them, however its keys were written. The preview merges its four after
+// the fixture's own slack.
+const fourUnmet = { teams: 1, slack: 4, github: 2, calendar: 1 }
+
+test('bfCap002ComesInCapabilityNameOrder', async t => {
+  const preview = await compiler(t).simulate({ root: project(t) }, { requires: fourUnmet })
+  const unmet = preview.diagnostics.flatMap(each =>
+    each.code === 'BF-CAP-002' ? [each.capability] : [],
+  )
+  assert.deepEqual(unmet, ['calendar', 'github', 'slack', 'teams'])
+})
+
+const savedOrders = [
+  {
+    written: 'in the order the preview merges them',
+    requires: { slack: 4, teams: 1, github: 2, calendar: 1 },
+  },
+  { written: 'in name order', requires: { calendar: 1, github: 2, slack: 4, teams: 1 } },
+  { written: 'in neither order', requires: { teams: 1, calendar: 1, slack: 4, github: 2 } },
+]
+
+describe.each(savedOrders)('with requires saved $written', ({ requires }) => {
+  test('aPreviewOfThemMatchesAFreshCheck', async t => {
+    const root = project(t)
+    const preview = await compiler(t).simulate({ root }, { requires: fourUnmet })
+    const saved = await compiler(t).check({ root: applied(t, root, requires) })
+    assert.deepEqual(saved, preview)
+  })
 })
 
 // Each source of a minimum decides it on its own, and a tie goes to the most fundamental of them,
@@ -1799,7 +1828,9 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
 // The production files that could reach for the compiler: every package's own code and scripts,
 // leaving out tests and the private lab package, which only proves the API. Only the module
 // compiler's adapter may import TypeScript, and only the build tools may use the module compiler,
-// so neither ever reaches the runtime SDK or a module's bundle.
+// so neither ever reaches the runtime SDK or a module's bundle. The diagnostics' formatter renders
+// what the compiler finds, so it takes the compiler's types, and only its types, on one line of
+// import type.
 test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
   const production = ['framework/src', 'create-module/src', 'protocol', 'host-check', 'scripts']
   const files = production.flatMap(folder =>
@@ -1820,5 +1851,13 @@ test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
       .map(file => relative(modules, file).split(sep).join('/'))
       .sort()
   assert.deepEqual(importers(typescript), ['framework/src/build/compiler/adapter.ts'])
-  for (const file of importers(compiler)) assert.match(file, /^framework\/src\/build\//)
+  const formatter = 'framework/src/format.ts'
+  for (const file of importers(compiler)) {
+    if (file !== formatter) assert.match(file, /^framework\/src\/build\//)
+  }
+  const reaching = readFileSync(join(modules, formatter), 'utf8')
+    .split('\n')
+    .filter(line => compiler.test(line))
+  assert.ok(reaching.length > 0, `${formatter} no longer takes the compiler's types`)
+  for (const line of reaching) assert.match(line, /^import type \{[^}]*\} from '/, line)
 })

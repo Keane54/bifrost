@@ -8,13 +8,16 @@
 // thread's parent and replies keyed "C…/ts", and each user's name keyed by their id, with names
 // and text cleaned and cut as Bifrost's are.
 import { Buffer } from 'node:buffer'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 import { limits } from '../client/calls.ts'
 import { storageKey } from '../testing/call-args.ts'
 import { checkBifrostDataSample } from '../testing/generated/bifrost-data.ts'
 import { sampleCallKeys, sampleTopKeys } from '../testing/generated/index.ts'
 import { checkSlackSample } from '../testing/generated/slack.ts'
-import { byCodePoint, printableKey } from './manifest.ts'
+import { readModuleFile } from './files.ts'
+import { byCodePoint, parseModuleJSON, printableKey } from './manifest.ts'
 
 export const sampleRules = Object.freeze({
   // The most the file can be (InstallLimits.sampleDataBytes).
@@ -63,6 +66,21 @@ function refuseUnknownKey(fields: Fields, known: readonly string[], path: string
     .filter(key => !known.includes(key))
     .sort(byCodePoint)[0]
   if (first !== undefined) throw new SampleDataError('unknownKey', shown(path, first))
+}
+
+// The module's sample data, as the build reads it from the module's folder: the file's bytes as
+// they are, once Bifrost would take them, or null when the module has none. That's fine for
+// sample-data.json, but a file named here has to be there.
+export function readSampleData(root: string, name?: string): Buffer | null {
+  const file = name ?? 'sample-data.json'
+  if (name === undefined && !existsSync(resolve(root, file))) return null
+  const bytes = readModuleFile(root, file)
+  // One over the cap, or nested deeper than Bifrost reads, isn't valid JSON to it.
+  const parsed =
+    bytes.length > sampleRules.maxBytes ? null : parseModuleJSON(bytes, sampleRules.nesting)
+  if (parsed === null) throw new SampleDataError('notJSON')
+  checkSampleData(parsed.value)
+  return bytes
 }
 
 // Throws a SampleDataError with Bifrost's text when it wouldn't take the file, which is the value

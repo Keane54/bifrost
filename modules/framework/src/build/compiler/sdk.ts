@@ -16,8 +16,8 @@ export const frameworkSdk: SdkBinding = Object.freeze({
 
 // The catalogue the generator made, as the compiler reads it, against the framework baseline of
 // the framework given, which is the only one a manifest can name today. A capability that baseline
-// leaves out is one a host can lack, at 0. The catalogue has no titles, so a capability goes by
-// its name.
+// leaves out is one a host can lack, at 0. Each capability's title is its spec's, which the
+// generator falls back to its name for.
 export function catalogueFrom(source: Generated, framework = '1'): Catalogue {
   const baseline = source.baselines[framework] ?? {}
   const operations = Object.entries(source.calls).map(([path, call]): CatalogueOperation => {
@@ -41,9 +41,9 @@ export function catalogueFrom(source: Generated, framework = '1'): Catalogue {
   })
   const capabilities = Object.entries(source.capabilities)
   return {
-    capabilities: capabilities.map(([name, { revision }]) => ({
+    capabilities: capabilities.map(([name, { title, revision }]) => ({
       name,
-      title: name,
+      title,
       baseline: baseline[name] ?? 0,
       latest: revision,
     })),

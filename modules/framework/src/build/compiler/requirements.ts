@@ -3,7 +3,7 @@
 // one with the proposed change for a preview, so a preview gets exactly what a check of that
 // manifest would.
 import type { Manifest, Requires } from '../manifest.ts'
-import { checkManifest } from '../manifest.ts'
+import { byCodePoint, checkManifest } from '../manifest.ts'
 import type { Catalogue } from './catalogue.ts'
 
 // Inputs the compiler can't check a module with, with the reason in plain words.
@@ -71,7 +71,9 @@ export function minimumsFor(
 }
 
 // A requires entry this SDK can't meet, which BF-CAP-002 reports: a capability it doesn't know,
-// with supported null, or a revision above the newest it supports.
+// with supported null, or a revision above the newest it supports. They come in the order of the
+// capabilities' names, by code point as Swift sorts them, so a preview that adds an entry reads
+// the same as a check of the manifest saved with it, whatever order its keys were written in.
 export interface Unmeetable {
   readonly capability: string
   readonly requested: number
@@ -80,7 +82,8 @@ export interface Unmeetable {
 }
 
 export function unmeetable(requires: Readonly<Requires>, catalogue: Catalogue): Unmeetable[] {
-  return Object.entries(requires).flatMap(([name, requested]): Unmeetable[] => {
+  const entries = Object.entries(requires).sort(([one], [other]) => byCodePoint(one, other))
+  return entries.flatMap(([name, requested]): Unmeetable[] => {
     const capability = catalogue.capabilities.find(each => each.name === name)
     if (capability === undefined) {
       const names = catalogue.capabilities.map(each => each.name)
@@ -90,9 +93,8 @@ export function unmeetable(requires: Readonly<Requires>, catalogue: Catalogue): 
     }
     const supported = capability.latest
     if (requested <= supported) return []
-    const message =
-      `\`requires.${name}\` exceeds SDK support ` +
-      `(${requested} requested, ${supported} supported).`
+    const counts = `${requested} requested, ${supported} supported`
+    const message = `requires.${name} exceeds SDK support (${counts}).`
     return [{ capability: name, requested, supported, message }]
   })
 }

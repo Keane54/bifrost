@@ -3,34 +3,16 @@
 // how much of module.js each bundled file gave, can serve the workspace's own tests without
 // becoming part of the published API. index.ts wraps it and re-exports the public parts.
 import { Buffer } from 'node:buffer'
-import { createHash } from 'node:crypto'
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { lstatSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import type { BuildFailure, Message } from 'esbuild'
 import { build, formatMessagesSync } from 'esbuild'
 
 import { moduleLimits } from '../blocks/schema.ts'
-import type { Manifest } from './manifest.ts'
-import { checkManifest, ManifestError } from './manifest.ts'
-import { checkSampleData, SampleDataError, sampleRules } from './sample-data.ts'
-
-// A module the build won't make, with the reason in plain words.
-export class BuildError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'BuildError'
-  }
-}
+import { BuildError, sha256 } from './files.ts'
+import { readManifest } from './manifest.ts'
+import { readSampleData } from './sample-data.ts'
 
 export interface BundleOptions {
   // The module's folder, which the entry and its imports resolve from.
@@ -140,7 +122,7 @@ export async function buildModuleWithInputs(options: BuildModuleOptions): Promis
   const out = outFolder(root, options.out ?? 'dist', [entry, manifestName, sampleName])
 
   const manifest = readManifest(root, manifestName)
-  const sample = readSample(root, sampleName, options.sampleData !== undefined)
+  const sample = readSampleData(root, options.sampleData)
   const bundled = await bundleWithInputs({ root, entry })
   const code = Buffer.from(bundled.code, 'utf8')
   if (code.length > moduleLimits.codeBytes) {
@@ -156,10 +138,6 @@ export async function buildModuleWithInputs(options: BuildModuleOptions): Promis
   writeFileSync(join(out, 'bifrost-module.json'), `${JSON.stringify(built, null, 2)}\n`)
   if (sample !== null) writeFileSync(join(out, 'sample-data.json'), sample)
   return { out, codeSha256, bytes: code.length, inputs: bundled.inputs }
-}
-
-export function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex')
 }
 
 // The build empties its out folder first, so it has to be a folder of its own at the top of the
@@ -244,87 +222,4 @@ function lookAt(path: string, follow = false) {
   } catch {
     return null
   }
-}
-
-// The file's text, which has to be UTF-8, or null when it isn't.
-function decode(bytes: Uint8Array): string | null {
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    return null
-  }
-}
-
-// True when the brackets and braces outside strings never go deeper than depth, counted on the
-// text as Bifrost counts the raw bytes (JSONNesting.isWithin), before anything parses it.
-function isWithinNesting(text: string, depth: number): boolean {
-  let level = 0
-  let inString = false
-  let afterBackslash = false
-  for (const character of text) {
-    if (inString) {
-      if (afterBackslash) afterBackslash = false
-      else if (character === '\\') afterBackslash = true
-      else if (character === '"') inString = false
-    } else if (character === '"') {
-      inString = true
-    } else if (character === '[' || character === '{') {
-      level += 1
-      if (level > depth) return false
-    } else if (character === ']' || character === '}') {
-      if (level === 0) return false
-      level -= 1
-    }
-  }
-  return true
-}
-
-// The file's JSON, or null when Bifrost would call it not JSON: not UTF-8, not JSON, a lone
-// surrogate in it, or, when depth is given, nested deeper than that.
-function parseJSON(bytes: Uint8Array, depth?: number): { value: unknown } | null {
-  const text = decode(bytes)
-  if (text === null) return null
-  if (depth !== undefined && !isWithinNesting(text, depth)) return null
-  try {
-    const value: unknown = JSON.parse(text)
-    // A lone surrogate escape such as \ud800 parses here, but Bifrost's decoder refuses it.
-    return isWellFormedJSON(value) ? { value } : null
-  } catch {
-    return null
-  }
-}
-
-// False when a key or a string anywhere in the value holds a lone surrogate. With the u flag a
-// surrogate pair is one character, so only a lone one matches.
-function isWellFormedJSON(value: unknown): boolean {
-  const lone = /[\uD800-\uDFFF]/u
-  if (typeof value === 'string') return !lone.test(value)
-  if (typeof value !== 'object' || value === null) return true
-  return Object.entries(value).every(([key, each]) => !lone.test(key) && isWellFormedJSON(each))
-}
-
-function readFile(root: string, name: string): Buffer {
-  const path = resolve(root, name)
-  if (!existsSync(path)) throw new BuildError(`There's no ${name} in ${root}.`)
-  return readFileSync(path)
-}
-
-// The module's manifest, checked as Bifrost's Load checks it. Bifrost reads any file name as
-// bifrost-module.json, so its texts name that one.
-export function readManifest(root: string, name = 'bifrost-module.json'): Manifest {
-  const parsed = parseJSON(readFile(root, name))
-  if (parsed === null) throw new ManifestError('notJSON')
-  return checkManifest(parsed.value)
-}
-
-// The sample data's bytes as they are, once Bifrost would take them, or null when the module has
-// none, which is fine unless the file was named.
-function readSample(root: string, name: string, named: boolean): Buffer | null {
-  if (!named && !existsSync(resolve(root, name))) return null
-  const bytes = readFile(root, name)
-  // One over the cap, or nested deeper than Bifrost reads, isn't valid JSON to it.
-  const parsed = bytes.length > sampleRules.maxBytes ? null : parseJSON(bytes, sampleRules.nesting)
-  if (parsed === null) throw new SampleDataError('notJSON')
-  checkSampleData(parsed.value)
-  return bytes
 }

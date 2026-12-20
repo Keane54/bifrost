@@ -3,6 +3,7 @@
   "catalogueVersion": 1,
   "capabilities": {
     "storage": {
+      "title": "storage",
       "revision": 1,
       "permissions": {},
       "calls": [
@@ -11,6 +12,7 @@
       ]
     },
     "notes": {
+      "title": "notes",
       "revision": 2,
       "permissions": {
         "notes-read": {
@@ -27,6 +29,7 @@
       ]
     },
     "slack": {
+      "title": "Slack",
       "revision": 1,
       "permissions": {
         "slack-read": {
@@ -41,6 +44,7 @@
       ]
     },
     "board": {
+      "title": "board",
       "revision": 1,
       "permissions": {
         "board-read": {

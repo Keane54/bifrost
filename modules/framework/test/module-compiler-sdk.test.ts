@@ -152,9 +152,9 @@ test('theGeneratedCatalogueIsTheCompilersWithNothingCopied', () => {
   const baseline = generated.baselines['1']
   assert.deepEqual(
     frameworkCatalogue.capabilities,
-    Object.entries(generated.capabilities).map(([name, { revision }]) => ({
+    Object.entries(generated.capabilities).map(([name, { title, revision }]) => ({
       name,
-      title: name,
+      title,
       baseline: baseline[name as keyof typeof baseline],
       latest: revision,
     })),
@@ -179,6 +179,9 @@ test('theGeneratedCatalogueIsTheCompilersWithNothingCopied', () => {
     ),
   )
   assert.ok(frameworkCatalogue.permissions.some(each => each.id === 'slack-read'))
+  // Each capability goes by its spec's title, so a diagnostic says Slack rather than slack.
+  const slack = frameworkCatalogue.capabilities.find(each => each.name === 'slack')
+  assert.equal(slack?.title, 'Slack')
   assert.equal(frameworkCatalogue.releases, generated.releases)
   // A framework the table has no baseline for leaves every capability one a host can lack.
   const unknown = catalogueFrom(generated, '2').capabilities.map(each => each.baseline)
@@ -266,21 +269,21 @@ test('aRequirementTheRealSdkCantMeetIsBfCap002', async t => {
       ...shared,
       line: null,
       column: null,
-      message: '`requires.slack` exceeds SDK support (2 requested, 1 supported).',
-      capability: 'slack',
-      requested: 2,
-      supported: 1,
-    },
-    {
-      ...shared,
-      line: null,
-      column: null,
       message:
         "requires.github isn't a capability. " +
         'Known: storage, notify, bifrost-data, jobs, discuss, slack, links.',
       capability: 'github',
       requested: 1,
       supported: null,
+    },
+    {
+      ...shared,
+      line: null,
+      column: null,
+      message: 'requires.slack exceeds SDK support (2 requested, 1 supported).',
+      capability: 'slack',
+      requested: 2,
+      supported: 1,
     },
   ])
   const saved = sdkProject(t, { code: slackOnly.join('\n'), requires })

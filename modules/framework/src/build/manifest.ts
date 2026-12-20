@@ -7,6 +7,10 @@
 // matter for a file nobody wrote by hand. The blank, reserved-name and stacked-mark checks read
 // Unicode's own tables, which Node and macOS can each have at a different version, so a character
 // newer than one of them can come out differently here, and Bifrost's Load has the last word.
+//
+// The file itself is read here too, by readManifest and parseManifest, the one reader the build,
+// the module compiler and anything else that reads a manifest go through, so they all take and
+// refuse the same bytes, and none of them has to load the bundler to do it.
 
 import type { IconName } from '../blocks/schema.ts'
 import { icons } from '../blocks/schema.ts'
@@ -14,6 +18,7 @@ import { hasStackedMarks } from '../testing/call-args.ts'
 import { callLimits, permissionIds } from '../testing/generated/index.ts'
 import { openLinksTarget } from '../testing/generated/links.ts'
 import { isHidden } from '../text.ts'
+import { readModuleFile } from './files.ts'
 import { parseVersion } from './version.ts'
 
 // What a module can ask for, in the order Bifrost lists them (ModulePermission), from the specs.
@@ -182,6 +187,78 @@ const field = (fields: Fields, key: string): unknown =>
 
 const within = (length: number, range: { min: number; max: number }) =>
   length >= range.min && length <= range.max
+
+// The module's manifest, read from its folder and checked as Bifrost's Load checks it. Bifrost
+// reads any file name as bifrost-module.json, so its texts name that one.
+export function readManifest(root: string, name = 'bifrost-module.json'): Manifest {
+  return parseManifest(readModuleFile(root, name))
+}
+
+// A manifest's bytes, taken as Bifrost would take them: strict UTF-8 that's JSON with no lone
+// surrogate in it, and then checkManifest.
+export function parseManifest(bytes: Uint8Array): Manifest {
+  const parsed = parseModuleJSON(bytes)
+  if (parsed === null) throw new ManifestError('notJSON')
+  return checkManifest(parsed.value)
+}
+
+// A module file's JSON, or null when Bifrost would call it not JSON: not UTF-8, not JSON, a lone
+// surrogate in it, or, when depth is given, nested deeper than that. A byte order mark at the
+// start is skipped, as the decoder skips one.
+export function parseModuleJSON(bytes: Uint8Array, depth?: number): { value: unknown } | null {
+  const text = decode(bytes)
+  if (text === null) return null
+  if (depth !== undefined && !isWithinNesting(text, depth)) return null
+  try {
+    const value: unknown = JSON.parse(text)
+    // A lone surrogate escape such as \ud800 parses here, but Bifrost's decoder refuses it.
+    return isWellFormedJSON(value) ? { value } : null
+  } catch {
+    return null
+  }
+}
+
+// The file's text, which has to be UTF-8, or null when it isn't.
+function decode(bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+// True when the brackets and braces outside strings never go deeper than depth, counted on the
+// text as Bifrost counts the raw bytes (JSONNesting.isWithin), before anything parses it.
+function isWithinNesting(text: string, depth: number): boolean {
+  let level = 0
+  let inString = false
+  let afterBackslash = false
+  for (const character of text) {
+    if (inString) {
+      if (afterBackslash) afterBackslash = false
+      else if (character === '\\') afterBackslash = true
+      else if (character === '"') inString = false
+    } else if (character === '"') {
+      inString = true
+    } else if (character === '[' || character === '{') {
+      level += 1
+      if (level > depth) return false
+    } else if (character === ']' || character === '}') {
+      if (level === 0) return false
+      level -= 1
+    }
+  }
+  return true
+}
+
+// False when a key or a string anywhere in the value holds a lone surrogate. With the u flag a
+// surrogate pair is one character, so only a lone one matches.
+function isWellFormedJSON(value: unknown): boolean {
+  const lone = /[\uD800-\uDFFF]/u
+  if (typeof value === 'string') return !lone.test(value)
+  if (typeof value !== 'object' || value === null) return true
+  return Object.entries(value).every(([key, each]) => !lone.test(key) && isWellFormedJSON(each))
+}
 
 // Gives back the manifest as it was when Bifrost would take it, and throws a ManifestError with
 // Bifrost's text when it wouldn't. The framework goes first, so a module built for another

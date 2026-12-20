@@ -299,6 +299,7 @@ const coreNeeds = ['capabilities', 'refusalOrder', 'refusals', 'hostRefusals', '
 const coreKeys = [...coreNeeds, 'caps']
 const specKeys = [
   'capability',
+  'title',
   'sdk',
   'doc',
   'permissions',
@@ -381,6 +382,7 @@ export function loadSpecs(root: string): Specs {
 function fillSpec(raw: Obj): Spec {
   return {
     capability: raw.capability,
+    ...(raw.title === undefined ? {} : { title: raw.title }),
     ...(raw.sdk === undefined ? {} : { sdk: raw.sdk }),
     doc: raw.doc,
     permissions: raw.permissions ?? {},
@@ -802,6 +804,7 @@ function checkSpec(
   if (has(spec, 'capability') && spec.capability !== name) {
     check.fail(['capability'], `needs to be "${name}", the spec's file name`)
   }
+  if (has(spec, 'title')) check.string(['title'], spec.title)
   // Each call's path on bifrost, its spec's sdk and its client name, is the catalogue's name for
   // it, so no two calls, and no call and another spec's sdk, can share one.
   let group: string | undefined = sdkRoot

@@ -4,9 +4,9 @@
 // The SDK's catalogue for tooling: each call bifrost hands a module, by its path, with its
 // wire name, its capability, the revision of that capability that brought it, each of its
 // args with the revision that brought that, and the permission it needs, then each
-// capability's revision and permissions, one with no calls included, the host inventory
-// a build made from these specs hands every module, and the release table. catalogue.json
-// beside it holds the same for tools that don't read TypeScript.
+// capability's title, revision and permissions, one with no calls included, the host
+// inventory a build made from these specs hands every module, and the release table.
+// catalogue.json beside it holds the same for tools that don't read TypeScript.
 export interface CatalogueArg {
   readonly name: string
   readonly since: number
@@ -24,6 +24,8 @@ export interface CatalogueCall {
 }
 
 export interface CatalogueCapability {
+  // What a diagnostic calls it, such as Slack, or its name when its spec gives no title.
+  readonly title: string
   readonly revision: number
   readonly permissions: { readonly [id: string]: { readonly since: number } }
   readonly calls: readonly string[]
@@ -65,12 +67,19 @@ export const catalogue = {
   catalogueVersion: 1,
   capabilities: {
     storage: {
+      title: 'Storage',
       revision: 1,
       permissions: {},
       calls: ['bifrost.storage.get', 'bifrost.storage.set'],
     },
-    notify: { revision: 1, permissions: { notify: { since: 1 } }, calls: ['bifrost.notify'] },
+    notify: {
+      title: 'Notifications',
+      revision: 1,
+      permissions: { notify: { since: 1 } },
+      calls: ['bifrost.notify'],
+    },
     'bifrost-data': {
+      title: 'Bifrost Data',
       revision: 1,
       permissions: {
         'read-sessions': { since: 1 },
@@ -80,12 +89,19 @@ export const catalogue = {
       calls: ['bifrost.sessions', 'bifrost.usage', 'bifrost.serviceStatus'],
     },
     jobs: {
+      title: 'Jobs',
       revision: 2,
       permissions: { 'llm-jobs': { since: 1 }, 'llm-jobs-auto': { since: 1 } },
       calls: ['bifrost.job'],
     },
-    discuss: { revision: 1, permissions: { discuss: { since: 1 } }, calls: ['bifrost.discuss'] },
+    discuss: {
+      title: 'Discuss',
+      revision: 1,
+      permissions: { discuss: { since: 1 } },
+      calls: ['bifrost.discuss'],
+    },
     slack: {
+      title: 'Slack',
       revision: 1,
       permissions: { 'slack-read': { since: 1 } },
       calls: [
@@ -95,7 +111,7 @@ export const catalogue = {
         'bifrost.slack.user',
       ],
     },
-    links: { revision: 1, permissions: { 'open-links': { since: 1 } }, calls: [] },
+    links: { title: 'Links', revision: 1, permissions: { 'open-links': { since: 1 } }, calls: [] },
   },
   calls: {
     'bifrost.storage.get': {

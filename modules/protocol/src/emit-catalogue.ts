@@ -2,7 +2,7 @@
 // framework's generated client: each call bifrost hands a module, by its path, such as
 // bifrost.slack.history, with its wire name, its capability, the revision that brought it, each of
 // its args with the revision that brought that, and the permission it needs, then each
-// capability's revision and permissions with the revision that brought each, so one with no
+// capability's title, revision and permissions with the revision that brought each, so one with no
 // calls, such as links, still lists what it lets a module ask for, then the host inventory a
 // build made from these specs hands every module, and last the release table: the framework
 // baseline every supported host has and each release with the module host, oldest first, as
@@ -45,6 +45,7 @@ export function catalogue(specs: Specs, lock: Lock, releases: Releases): { [key:
       }
     }
     capabilities[name] = {
+      title: model.spec.title ?? name,
       revision,
       permissions: Object.fromEntries(
         Object.keys(model.spec.permissions).map(id => [id, { since: introduced.permissions[id] }]),
@@ -112,9 +113,9 @@ export function tsCatalogue(specs: Specs, lock: Lock, releases: Releases): strin
     "// The SDK's catalogue for tooling: each call bifrost hands a module, by its path, with its",
     '// wire name, its capability, the revision of that capability that brought it, each of its',
     '// args with the revision that brought that, and the permission it needs, then each',
-    "// capability's revision and permissions, one with no calls included, the host inventory",
-    '// a build made from these specs hands every module, and the release table. catalogue.json',
-    "// beside it holds the same for tools that don't read TypeScript.",
+    "// capability's title, revision and permissions, one with no calls included, the host",
+    '// inventory a build made from these specs hands every module, and the release table.',
+    "// catalogue.json beside it holds the same for tools that don't read TypeScript.",
     'export interface CatalogueArg {',
     '  readonly name: string',
     '  readonly since: number',
@@ -132,6 +133,8 @@ export function tsCatalogue(specs: Specs, lock: Lock, releases: Releases): strin
     '}',
     '',
     'export interface CatalogueCapability {',
+    '  // What a diagnostic calls it, such as Slack, or its name when its spec gives no title.',
+    '  readonly title: string',
     '  readonly revision: number',
     '  readonly permissions: { readonly [id: string]: { readonly since: number } }',
     '  readonly calls: readonly string[]',

@@ -669,6 +669,24 @@ const badCases: BadCase[] = [
     message: 'holds an em dash, which no text here uses',
   },
   {
+    name: "an em dash in a capability's title",
+    change: files => {
+      slack(files).title = `Slack ${emDash} public channels`
+    },
+    file: 'capabilities/slack.json',
+    path: 'title',
+    message: 'holds an em dash, which no text here uses',
+  },
+  {
+    name: 'an empty capability title',
+    change: files => {
+      slack(files).title = ''
+    },
+    file: 'capabilities/slack.json',
+    path: 'title',
+    message: "needs to be a string that isn't empty",
+  },
+  {
     name: "an em dash in a permission's title",
     change: files => {
       slack(files).permissions['slack-read'].title = `Read messages ${emDash} public ones`

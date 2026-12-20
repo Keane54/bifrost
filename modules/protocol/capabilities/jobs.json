@@ -1,5 +1,6 @@
 {
   "capability": "jobs",
+  "title": "Jobs",
   "doc": ["Short jobs a module hands an AI model through Bifrost, which can't use the web, files",
           "or tools. A job waits for the user's Refresh unless the module also has",
           "llm-jobs-auto, then for its turn, and counts against the module's daily cap and",
