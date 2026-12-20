@@ -90,11 +90,18 @@ export function logEnvironment(environment = host.__bifrostEnvironment): void {
   console.log('environment ' + JSON.stringify(line))
 }
 
+// The engine's own import(), made when the check runs. The build refuses an import() left in
+// module.js, as the host has no module loader to run it, and that's just what this check proves,
+// so the import is made from text the build never sees.
+const engineImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<unknown>
+
 // Tries to import IMPORT_PROBE and logs "import allowed" or "import rejected: " and the reason once
 // the try has settled. An engine can refuse by throwing straight away or by rejecting the promise,
-// and both count as rejected. The specifier is passed in so the bundler leaves the import alone.
+// and both count as rejected.
 export async function logImportCheck(
-  load: (specifier: string) => Promise<unknown> = specifier => import(specifier),
+  load: (specifier: string) => Promise<unknown> = engineImport,
 ): Promise<void> {
   try {
     await load(IMPORT_PROBE)

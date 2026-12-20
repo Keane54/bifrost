@@ -97,10 +97,19 @@ export const inputCodes = Object.freeze({
   builtin: 'BF-INP-007',
 })
 
-// The bundler's own helpers, by id: Rolldown's runtime, which the bundle may read without an
-// owner. Library mode leaves out Vite's browser preload helper, so it's not here, and nothing else
+// The bundler's own helpers, by id, which the bundle may read without an owner: Rolldown's
+// runtime, and the helpers of the Oxc runtime Rolldown carries that lower TypeScript's legacy
+// decorators, which a module's tsconfig can ask for with experimentalDecorators. Their ids name
+// the Oxc runtime's version, so a Vite that brings another refuses them until the list follows.
+// Library mode leaves out Vite's browser preload helper, so it's not here, and nothing else
 // without an owner passes.
-export const bundlerHelpers: readonly string[] = Object.freeze(['\0rolldown/runtime.js'])
+const oxcHelper = (name: string) => `\0@oxc-project+runtime@0.163.0/helpers/esm/${name}.js`
+export const bundlerHelpers: readonly string[] = Object.freeze([
+  '\0rolldown/runtime.js',
+  oxcHelper('decorate'),
+  oxcHelper('decorateMetadata'),
+  oxcHelper('decorateParam'),
+])
 
 // The id Vite gives every Node built-in it stands in for in a browser build.
 const builtinStandIn = '__vite-browser-external'

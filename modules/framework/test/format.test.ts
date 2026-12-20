@@ -12,6 +12,7 @@ import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import { unmeetable } from '../src/build/compiler/requirements.ts'
 import type { Finding, Report } from '../src/format.ts'
 import {
+  buildFailed,
   formatDiff,
   formatFix,
   formatJSON,
@@ -86,6 +87,11 @@ const places: { what: string; finding: Finding; reads: string }[] = [
     reads: 'bifrost-module.json - Why.',
   },
   { what: 'neither a place nor a code', finding: { message: 'Why.' }, reads: 'Why.' },
+  {
+    what: 'no approved words yet',
+    finding: { code: 'BF-SYN-002', file: 'src/a.ts', line: 3, column: 7, message: '' },
+    reads: 'src/a.ts:3:7 - BF-SYN-002',
+  },
 ]
 
 test.each(places)('a finding with $what', ({ finding, reads }) => {
@@ -359,6 +365,11 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
     text: "module.js's size",
     rendered: () => moduleSize(155679),
     reads: ['module.js is 155679 bytes.'],
+  },
+  {
+    text: 'the line a refused bundle leaves the build with',
+    rendered: () => buildFailed('dist'),
+    reads: ['Build failed. dist unchanged.'],
   },
 ]
 

@@ -206,3 +206,27 @@ test('theParserIsOxcsAsViteCarriesIt', async () => {
   assert.deepEqual(errors, [])
   assert.equal((program as { type: string }).type, 'Program')
 })
+
+// A build is a production build whatever NODE_ENV says, and a Vitest worker says test: the
+// production export condition, the production JSX runtime and import.meta.env all as the command
+// gets them, so a bundle made in a test is the bundle the command makes.
+test('aBuildInATestWorkerIsAProductionBuild', async t => {
+  assert.equal(process.env.NODE_ENV, 'test')
+  const root = folder(t, {
+    'package.json': JSON.stringify({ name: 'm', dependencies: { dep: '1' } }),
+    'src/module.ts': [
+      "import { mode } from 'dep'",
+      'console.log(mode, import.meta.env.DEV, import.meta.env.PROD, import.meta.env.MODE)',
+      '',
+    ].join('\n'),
+    'node_modules/dep/package.json': JSON.stringify({
+      name: 'dep',
+      type: 'module',
+      exports: { development: './dev.js', production: './prod.js', default: './dev.js' },
+    }),
+    'node_modules/dep/dev.js': "export const mode = 'development'\n",
+    'node_modules/dep/prod.js': "export const mode = 'production'\n",
+  })
+  const bundled = await bundle(root)
+  assert.equal(bundled.code, 'console.log(`production`,!1,!0,`production`);')
+})

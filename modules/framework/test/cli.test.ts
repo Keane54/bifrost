@@ -85,6 +85,27 @@ test('aCleanBuildPrintsItsOneLineAndExits0', () => {
   assert.deepEqual(built, { status: 0, stdout: builtLine(root), stderr: '' })
 })
 
+// What the bundler says that doesn't stop the build goes to stderr with the one line on stdout,
+// and into the JSON beside the type check's diagnostics, with Rolldown's own code and fields.
+test('aBundlerWarningIsShownAndTheBuildGoesAhead', () => {
+  const root = tempModule(t, { 'src/module.tsx': "__bifrostSend([eval('1')])\n" })
+  const built = command(root, 'build')
+  assert.equal(built.status, 0, built.stderr)
+  assert.equal(built.stdout, builtLine(root))
+  assert.match(
+    built.stderr,
+    /^src\/module\.tsx:1:16 - EVAL: Use of direct `eval` function is strongly discouraged/,
+  )
+  const machine = command(root, 'build', '--json')
+  const report = JSON.parse(machine.stdout)
+  assert.equal(report.outcome, 'built')
+  const [warning] = report.diagnostics
+  assert.deepEqual(
+    { code: warning.code, level: warning.level, file: warning.file, line: warning.line },
+    { code: 'EVAL', level: 'warn', file: 'src/module.tsx', line: 1 },
+  )
+})
+
 test('aBuildTheCheckStopsExits1WithWhatItFound', () => {
   const root = tempModule(t, { 'src/module.tsx': typeError, 'dist/old.js': 'the last build' })
   assert.deepEqual(command(root, 'build'), {
@@ -141,20 +162,21 @@ test.each([
   assert.equal(done.stderr, `${usage}\n`)
 })
 
-// The tools' own failures exit 3, with their reason, whether a package won't load, an error that
-// carries a list of errors as an AggregateError does, which isn't esbuild's, or TypeScript
-// missing, which the compiler marks as the toolchain's rather than the module's. In JSON each is
-// the one document, failed, with the reason as its finding.
+// The tools' own failures exit 3, with their reason, whether a package won't load, as the bundler
+// failing to load is, an error that carries a list of errors as an AggregateError does, which
+// isn't a refused bundle's, or TypeScript missing, which the compiler marks as the toolchain's
+// rather than the module's. In JSON each is the one document, failed, with the reason as its
+// finding.
 const tools = [
   {
-    failure: 'esbuild failing to load',
-    hook: failing('esbuild', "new Error('esbuild was loaded')"),
-    reason: 'esbuild was loaded',
+    failure: 'Vite failing to load',
+    hook: failing('vite', "new Error('vite was loaded')"),
+    reason: 'vite was loaded',
   },
   {
     failure: 'an error with a list of errors',
-    hook: failing('esbuild', "new AggregateError([new Error('one')], 'esbuild was loaded')"),
-    reason: 'esbuild was loaded',
+    hook: failing('vite', "new AggregateError([new Error('one')], 'vite was loaded')"),
+    reason: 'vite was loaded',
   },
   {
     failure: 'TypeScript missing',

@@ -57,6 +57,9 @@ export interface MachineReport {
 // The line a build that a type error stopped starts with, naming the folder it left as it was.
 export const typeCheckFailed = (folder: string): string => `Type check failed. ${folder} unchanged.`
 
+// The line a build whose bundle was refused starts with, naming the folder it left as it was.
+export const buildFailed = (folder: string): string => `Build failed. ${folder} unchanged.`
+
 // The size of a built module.js.
 export const moduleSize = (bytes: number): string => `module.js is ${bytes} bytes.`
 
@@ -148,7 +151,8 @@ function lines(each: Entry, options: FormatOptions): string[] {
       ? render(each.source.diagnostic, options)
       : { message: each.source.finding.message, under: each.source.finding.remedies ?? [] }
   const [first = '', ...rest] = message.split('\n')
-  const what = each.code === null ? first : `${each.code}: ${first}`
+  // A finding whose words aren't approved yet has an empty message, and reads as its code alone.
+  const what = each.code === null ? first : first === '' ? each.code : `${each.code}: ${first}`
   const place = placeOf(each)
   return [
     place === '' ? what : `${place} - ${what}`,

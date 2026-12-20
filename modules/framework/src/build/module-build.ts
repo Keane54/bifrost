@@ -1,22 +1,36 @@
-// How a module is built: everything behind the build entry's bundle and buildModule. It's internal,
-// as the package's exports map doesn't reach it, so what the build records along the way, such as
-// how much of module.js each bundled file gave, can serve the workspace's own tests without
-// becoming part of the published API. index.ts wraps it and re-exports the public parts.
+// How a module is built: everything behind the build entry's bundle and buildModule, in one path.
+// It's internal, as the package's exports map doesn't reach it, so what the build records along
+// the way, such as which package owns each file it bundled, and the fixture-only options, serve
+// the workspace's own tests without becoming part of the published API. index.ts wraps it and
+// re-exports the public parts.
+//
+// The order: the out folder, the manifest and the sample data are read and checked, the module
+// compiler's check runs, then the bundle step, which is Vite (vite.ts), the input rule on what it
+// read (inputs.ts) and the syntax guard on the code it made (syntax.ts), then the 4 MiB limit and
+// codeSha256 on module.js's real bytes, and only then does publish.ts put the build in the out
+// folder. Each refusal of the bundle step's is a finding with a stable code, Bifrost's own BF code
+// or Rolldown's as it came, all rendered by format.ts.
 import { Buffer } from 'node:buffer'
 import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
-import type { BuildFailure, Message } from 'esbuild'
-import { build, formatMessagesSync } from 'esbuild'
-
 import { moduleLimits } from '../blocks/schema.ts'
+import type { Finding } from '../format.ts'
+import { buildFailed } from '../format.ts'
 import type { Validation } from './check.ts'
 import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
 import { BuildError, sha256 } from './files.ts'
+import type { Declarations, Judged, Owner } from './inputs.ts'
+import { checkInputs } from './inputs.ts'
 import { readManifest } from './manifest.ts'
 import { publish } from './publish.ts'
 import { readSampleData } from './sample-data.ts'
+import { cantRun, checkSyntax, forms, syntaxCodes, syntaxFinding, whereIs } from './syntax.ts'
+import type { BundlerLog, FixtureOverlay, SemanticChange } from './vite.ts'
+import { bundleWithVite, parser } from './vite.ts'
+
+export { bundleTarget } from './vite.ts'
 
 export interface BundleOptions {
   // The module's folder, which the entry and its imports resolve from.
@@ -25,68 +39,126 @@ export interface BundleOptions {
   entry?: string
 }
 
-// The edition a bundle is for: ES2025, the newest esbuild 0.28.2 takes, as it refuses es2026. The
-// test modules' own bundles use it too, so they can't drift from the build.
-export const bundleTarget = 'es2025'
+// What only the workspace's own fixtures pass, never the command: what a module with no
+// package.json declares, and the aliases and plugins it's built with, as the SameBundle fixture
+// declares the framework it reaches by a relative path and loads its generated client.
+export interface FixtureOptions {
+  declared?: Declarations
+  fixture?: FixtureOverlay
+}
 
-// The bundle, and every file esbuild read to make it, as esbuild's metafile names them (paths
-// from the module's folder, with / between folders), with how many bytes of the bundle each one
-// gave it.
-export async function bundleWithInputs(
-  options: BundleOptions,
-): Promise<{ code: string; inputs: Record<string, number> }> {
-  const result = await build({
-    absWorkingDir: resolve(options.root),
-    entryPoints: [options.entry ?? 'src/module.tsx'],
-    write: false,
-    bundle: true,
-    format: 'iife',
-    target: bundleTarget,
-    jsx: 'automatic',
-    minify: true,
-    define: { 'process.env.NODE_ENV': '"production"' },
-    logLevel: 'silent',
-    metafile: true,
-  }).catch((error: unknown) => {
-    if (isBuildFailure(error)) report(error.warnings, error.errors)
-    throw error
+// The code a limit of the build's own refuses with.
+export const limitCodes = Object.freeze({
+  // module.js is over the 4 MiB Bifrost takes.
+  codeBytes: 'BF-LIM-001',
+})
+
+// A bundle the input rule and the guard let through: module.js, which package owns each file the
+// bundle read, by its path from the module's folder (null for the module's own), and the
+// bundler's warnings, which didn't stop it.
+export interface CheckedBundle {
+  readonly code: string
+  readonly inputs: Readonly<Record<string, OwnedBy | null>>
+  readonly findings: readonly Finding[]
+}
+
+export interface OwnedBy {
+  readonly package: string
+  readonly version: string | null
+}
+
+// The bundle step: Vite's bundle, then the input rule on what it read and the guard on what it
+// made, with what Vite said that changes how the code runs refused as well. A refusal throws a
+// BuildError with every finding, the bundler's warnings among them, under the heading given.
+export async function bundleChecked(
+  options: BundleOptions & FixtureOptions & { readonly out?: string; readonly heading?: string },
+): Promise<CheckedBundle> {
+  const root = realpathSync.native(resolve(options.root))
+  const entry = options.entry ?? 'src/module.tsx'
+  const { declared, fixture, out } = options
+  const rule = {
+    root,
+    ...(out === undefined ? {} : { out }),
+    ...(declared === undefined ? {} : { declared }),
+  }
+  const bundled = await bundleWithVite<Judged>({
+    root,
+    entry,
+    ...(fixture === undefined ? {} : { fixture }),
+    inspect: (record, resolveName) => checkInputs(record, rule, resolveName),
   })
-  report(result.warnings, [])
-  const [output] = result.outputFiles
-  if (output === undefined) throw new BuildError('esbuild gave no output for the module.')
-  const inputs: Record<string, number> = {}
-  for (const path of Object.keys(result.metafile.inputs)) inputs[path] = 0
-  for (const { inputs: parts } of Object.values(result.metafile.outputs)) {
-    for (const [path, { bytesInOutput }] of Object.entries(parts)) {
-      inputs[path] = (inputs[path] ?? 0) + bytesInOutput
-    }
+  const shown = (path: string) => fromModule(root, path)
+  const refuse = (findings: readonly Finding[]): never => {
+    throw new BuildError(options.heading ?? '', findings)
   }
-  return { code: output.text, inputs }
-}
-
-// esbuild 0.28.2 doesn't know ES2026 as a target, and warns whenever a tsconfig it reads says it,
-// which the framework's module config does for every module. It means nothing here, as the bundle
-// has a target of its own, so only that exact warning is left out, and everything else esbuild
-// has to say reaches the author, other tsconfig warnings included. The same-bundle fixture's build
-// in the tests prints through it too, as the workspace's own tsconfigs say ES2026 as well.
-const es2026Target = /^Unrecognized target environment "es2026"$/i
-
-export function report(warnings: readonly Message[], errors: readonly Message[]): void {
-  const shown = warnings.filter(
-    each => each.id !== 'tsconfig.json' || !es2026Target.test(each.text),
+  if (bundled.code === null || bundled.inspected === null) {
+    return refuse(bundled.logs.map(log => logFinding(log, shown)))
+  }
+  const { code, map, inspected, changes, logs } = bundled
+  const owners = inspected.owners
+  const parse = await parser()
+  const guarded = checkSyntax(code, parse).map(refusal => {
+    const place = whereIs(code, map, refusal.offset)
+    const owner = owners.get(place.file) ?? null
+    const file = isAbsolute(place.file) ? shown(place.file) : place.file
+    return syntaxFinding(refusal, { ...place, file }, owner?.module === false ? owner : null)
+  })
+  const refusals = [
+    ...inspected.findings,
+    ...changes.map(change => changeFinding(change, shown, owners)),
+    ...guarded,
+  ]
+  const warnings = logs.map(log => logFinding(log, shown))
+  if (refusals.length > 0) refuse([...refusals, ...warnings])
+  const inputs = Object.fromEntries(
+    [...owners].map(([path, owner]) => [shown(path), owned(owner)] as const),
   )
-  const color = process.stderr.isTTY === true
-  for (const [kind, messages] of [
-    ['warning', shown],
-    ['error', errors],
-  ] as const) {
-    if (messages.length === 0) continue
-    process.stderr.write(formatMessagesSync([...messages], { kind, color }).join(''))
+  return { code, inputs, findings: warnings }
+}
+
+const owned = (owner: Owner): OwnedBy | null =>
+  owner.module ? null : { package: owner.name, version: owner.version }
+
+// A path from the module's folder with / between folders, as the compiler gives paths.
+function fromModule(root: string, path: string): string {
+  return relative(root, path).split(sep).join('/')
+}
+
+// One of the bundler's logs as a finding: Rolldown's code and fields as they came, its place from
+// the module's folder, with the column counted from 1 as the formatter counts it.
+function logFinding(log: BundlerLog, shown: (path: string) => string): Finding {
+  const { message, code, loc, id, ...rest } = log
+  const file = loc?.file ?? id
+  return {
+    ...rest,
+    ...(code === undefined ? {} : { code }),
+    ...(file === undefined || !isAbsolute(file) ? {} : { file: shown(file) }),
+    ...(loc === undefined ? {} : { line: loc.line, column: loc.column + 1 }),
+    ...(id === undefined ? {} : { id }),
+    message,
   }
 }
 
-export function isBuildFailure(error: unknown): error is BuildFailure {
-  return error instanceof Error && 'errors' in error && 'warnings' in error
+// A change the bundler made that a classic script would run differently: the guard's own refusal
+// for a form it names, where Rolldown says it is, with the package whose file it is, or for
+// another of Rolldown's unsupported features, Rolldown's own warning, refused as it came.
+function changeFinding(
+  change: SemanticChange,
+  shown: (path: string) => string,
+  owners: ReadonlyMap<string, Owner>,
+): Finding {
+  const { file, line, column, code } = logFinding(change.log, shown)
+  if (change.form === null) return { ...logFinding(change.log, shown), level: 'error' }
+  const form = forms[change.form]
+  const owner = owners.get(change.log.loc?.file ?? change.log.id ?? '')
+  return {
+    code: syntaxCodes.form,
+    ...(file === undefined ? {} : { file, line, column }),
+    message: cantRun(form),
+    form,
+    changedBy: code,
+    ...(owner === undefined || owner.module ? {} : { package: owner.name, version: owner.version }),
+  }
 }
 
 export interface BuildModuleOptions extends BundleOptions {
@@ -115,21 +187,22 @@ export interface Built {
   // What the type check found that didn't stop the build, such as warnings, or the unchecked
   // files a build that allows them lets through.
   diagnostics: readonly ModuleDiagnostic[]
+  // What the bundler said that didn't stop the build, such as Rolldown's warnings.
+  findings: readonly Finding[]
 }
 
-// What buildModuleWithInputs gives the workspace's tests on top: every file esbuild read to make
-// module.js, as a path from the module's folder with / between folders, and how many bytes of
-// module.js came from it, 0 for one that added nothing.
+// What buildModuleWithInputs gives the workspace's tests on top: every file the bundle read, by
+// its path from the module's folder, with the package that owns it, or null for the module's own.
 export interface BuiltWithInputs extends Built {
-  inputs: Readonly<Record<string, number>>
+  inputs: Readonly<Record<string, OwnedBy | null>>
 }
 
-// The one real build, which buildModule wraps. It checks the manifest and the sample data, type
-// checks the module through the module compiler, bundles the code, checks the out folder holds none
-// of the files the code was bundled from, and only then publishes module.js, bifrost-module.json
-// with codeSha256, and sample-data.json when there's one (publish.ts), so a build that's refused
-// leaves the last one as it was, and the out folder ends up holding only what it published.
-export async function buildModuleWithInputs(options: BuildModuleOptions): Promise<BuiltWithInputs> {
+// The one real build, which buildModule wraps (see the top of this file for its order), so a build
+// that's refused leaves the last one as it was, and the out folder ends up holding only what it
+// published.
+export async function buildModuleWithInputs(
+  options: BuildModuleOptions & FixtureOptions,
+): Promise<BuiltWithInputs> {
   const root = resolve(options.root)
   const entry = options.entry ?? 'src/module.tsx'
   const manifestName = options.manifest ?? 'bifrost-module.json'
@@ -142,17 +215,26 @@ export async function buildModuleWithInputs(options: BuildModuleOptions): Promis
   const folder = relative(root, out).split(sep).join('/')
   const allowUnchecked = options.allowUnchecked === true
   const { diagnostics, validation } = await checkModule(module, { folder, allowUnchecked })
-  const bundled = await bundleWithInputs({ root, entry })
+  const { declared, fixture } = options
+  const heading = buildFailed(folder)
+  const bundled = await bundleChecked({ root, entry, out, heading, declared, fixture })
   const code = Buffer.from(bundled.code, 'utf8')
   if (code.length > moduleLimits.codeBytes) {
-    throw new BuildError(`module.js is ${code.length} bytes, and Bifrost takes up to 4 MiB.`)
+    const message = `module.js is ${code.length} bytes. Bifrost allows up to 4 MiB.`
+    const limit = {
+      code: limitCodes.codeBytes,
+      message,
+      bytes: code.length,
+      limit: moduleLimits.codeBytes,
+    }
+    throw new BuildError(heading, [limit, ...bundled.findings])
   }
-  refuseAnOutTheCodeUses(root, out, options.out ?? 'dist', Object.keys(bundled.inputs))
   const codeSha256 = sha256(code)
 
   const built = Buffer.from(`${JSON.stringify({ ...manifest, codeSha256 }, null, 2)}\n`)
   await publish(out, { code, manifest: built, sample }, { folder })
-  return { out, codeSha256, bytes: code.length, validation, diagnostics, inputs: bundled.inputs }
+  const { findings, inputs } = bundled
+  return { out, codeSha256, bytes: code.length, validation, diagnostics, findings, inputs }
 }
 
 // The build leaves only what it published in its out folder, so it has to be a folder of its own
@@ -197,37 +279,6 @@ function outFolder(root: string, out: string, files: readonly string[]): string 
     if (there !== null && there.dev === same.dev && there.ino === same.ino) throw notOwn()
   }
   return path
-}
-
-// The bundle comes before anything in the out folder goes, so an out folder that holds a file the
-// code imports, such as a lib folder of the module's own, is refused rather than emptied. Both
-// sides go through the disk's real path, which on a Mac also settles the case of each name.
-function refuseAnOutTheCodeUses(
-  root: string,
-  out: string,
-  shown: string,
-  inputs: readonly string[],
-): void {
-  const realOut = realPath(out)
-  if (realOut === null) return
-  for (const input of inputs) {
-    const real = realPath(resolve(root, input))
-    if (real !== null && real.startsWith(realOut + sep)) {
-      throw new BuildError(
-        `The out folder can't be ${shown}, as the module's code uses ${input} from it and the ` +
-          'build empties it first, so use a folder of its own at the top of the module, such as ' +
-          'dist.',
-      )
-    }
-  }
-}
-
-function realPath(path: string): string | null {
-  try {
-    return realpathSync.native(path)
-  } catch {
-    return null
-  }
 }
 
 // What's at the path, or null when there's nothing, with a link as a link unless follow says to

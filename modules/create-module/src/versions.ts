@@ -10,6 +10,7 @@ export const FRAMEWORK = '@bifrost-modules/module-framework'
 export const versions = Object.freeze({
   react: '19.3.1',
   esbuild: '0.28.2',
+  vite: '8.4.4',
   typescript: '7.1.2',
   '@types/react': '19.3.4',
   '@biomejs/biome': '2.6.11',

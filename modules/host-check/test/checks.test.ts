@@ -2,6 +2,9 @@
 // module finds no way out (no network or process globals, no WebAssembly and no dynamic import),
 // gets the locale and time zone, has its calls capped and gets Bifrost's signals.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { onTestFinished, test, vi } from 'vitest'
 
@@ -167,12 +170,16 @@ test('aSignalIsLogged', () => {
 })
 
 // Node can load a data: URL, so here the check has to say so. A check that always said rejected
-// would prove nothing in the host.
-test('theImportCheckAllowsAWorkingLoader', async () => {
-  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-  await logImportCheck()
-
-  assert.deepEqual(log.mock.calls, [['import allowed']])
+// would prove nothing in the host. The check's own import is the engine's, made from text, which
+// a Vitest worker gives no loader of its own, so it runs in Node as the host runs a module, on its
+// own.
+test('theImportCheckAllowsAWorkingLoader', () => {
+  const checks = pathToFileURL(join(import.meta.dirname, '..', 'src', 'checks.ts')).href
+  const script = `await (await import(${JSON.stringify(checks)})).logImportCheck()`
+  const done = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
+    encoding: 'utf8',
+  })
+  assert.deepEqual([done.status, done.stdout, done.stderr], [0, 'import allowed\n', ''])
 })
 
 test('theImportCheckCountsAThrowAsRejected', async () => {

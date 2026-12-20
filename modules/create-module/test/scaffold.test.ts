@@ -466,6 +466,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   assert.deepEqual(versions, {
     react: framework.peerDependencies.react,
     esbuild: framework.peerDependencies.esbuild,
+    vite: framework.peerDependencies.vite,
     typescript: root.devDependencies.typescript,
     '@types/react': root.devDependencies['@types/react'],
     '@biomejs/biome': root.devDependencies['@biomejs/biome'],
@@ -502,6 +503,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
     '@types/react': versions['@types/react'],
     esbuild: versions.esbuild,
     typescript: versions.typescript,
+    vite: versions.vite,
   })
   const pinned = [made.dependencies.react, ...Object.values(made.devDependencies)]
   // An exact version, which can be a prerelease such as a compiler's release candidate, but never a

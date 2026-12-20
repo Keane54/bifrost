@@ -49,7 +49,8 @@ built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or N
   inventory of an older Bifrost for a run to play.
 - `@bifrost-modules/module-framework/build` has `bundle` and `buildModule`, and the checks behind
   the command: `checkManifest`, `readManifest`, `readSampleData`, `parseVersion` and `checkTag`.
-  `buildModule` throws a `CheckError` with the type check's diagnostics when the check stops it.
+  `buildModule` throws a `CheckError` with the type check's diagnostics when the check stops it,
+  and a `BuildError` with a finding for each problem when it refuses the bundle.
 - `@bifrost-modules/module-framework/release` has `attachRelease`, which the command's `release`
   runs.
 
@@ -58,9 +59,12 @@ built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or N
 Run it in a module's folder, usually through the module's own scripts:
 
 - `bifrost-module build` checks `bifrost-module.json` and `sample-data.json` the way Bifrost will,
-  type checks the module through its `tsconfig.json`, bundles `src/module.tsx` into one script and
-  writes `dist`, the folder Bifrost Dev loads. A type error, a capability call the manifest doesn't
-  guarantee or a file the check can't look at stops it, and `dist` stays as it was. The build
+  type checks the module through its `tsconfig.json`, bundles `src/module.tsx` into one script with
+  Vite and writes `dist`, the folder Bifrost Dev loads. A type error, a capability call the
+  manifest doesn't guarantee or a file the check can't look at stops it, and so does a bundle that
+  takes a file from outside the module's declared dependencies, imports one of Node's modules or
+  holds code macOS 26.0's JavaScriptCore can't run, such as a decorator or a `using` declaration,
+  each with its code and where it is, and `dist` stays as it was. The build
   rewrites only the files that changed and writes `bifrost-publication.json` last, the record of
   each file's SHA-256 that tells Bifrost the build is whole, and a second build into the same
   folder waits for the first.
@@ -118,10 +122,10 @@ the module.
 
 ## Versions
 
-The package needs Node 26.13 or later. React and esbuild are peer dependencies at exact versions,
-as the renderer's written against one React, so a module needs the same ones, and the scaffold
-pins them for you. TypeScript is a peer too, so the framework's build tools use the module's own
-compiler rather than installing a second one. The framework's published with each Bifrost release
-at the same version number, and `pnpm update @bifrost-modules/module-framework --latest` moves a
-module onto the newest. If that release pins a different React, esbuild or TypeScript, update
-those to match.
+The package needs Node 26.13 or later. React, Vite and esbuild are peer dependencies at exact
+versions, as the renderer's written against one React and the build bundles with Vite, so a module
+needs the same ones, and the scaffold pins them for you. TypeScript is a peer too, so the
+framework's build tools use the module's own compiler rather than installing a second one. The
+framework's published with each Bifrost release at the same version number, and
+`pnpm update @bifrost-modules/module-framework --latest` moves a module onto the newest. If that
+release pins a different React, Vite, esbuild or TypeScript, update those to match.

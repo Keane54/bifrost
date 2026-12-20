@@ -41,7 +41,9 @@ node modules/framework/test/same-bundle.ts
 ```
 
 It writes built/module.js, built/bifrost-module.json (with module.js's SHA-256 as `codeSha256`)
-and built/sample-data.json, with the framework build's own esbuild options and its checks of the
-manifest and the sample data. The same test holds the bundle to the framework's own `bundle()` when
-it's made against the release table's baseline, so the generated files are the only difference.
-Commit what it writes.
+and built/sample-data.json, through the framework's own build path, Vite with the input rule and
+the syntax guard, and with its checks of the manifest and the sample data. The fixture has no
+package.json and reaches the framework by a relative path, so it says what it would declare and
+where its declared framework is, through options only the workspace's fixtures pass. The same test
+holds the bundle to the framework's own build when it's made against the release table's baseline,
+so the generated files are the only difference. Commit what it writes.

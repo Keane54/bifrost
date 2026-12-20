@@ -127,11 +127,14 @@ interface Capability {
   readonly title: string
 }
 
-// What the check found, to stderr, as an author reads it.
-async function show(diagnostics: readonly ModuleDiagnostic[]): Promise<void> {
-  if (diagnostics.length === 0) return
+// What the check and the bundler found, to stderr, as an author reads it.
+async function show(
+  diagnostics: readonly ModuleDiagnostic[],
+  findings: readonly Finding[] = [],
+): Promise<void> {
+  if (diagnostics.length === 0 && findings.length === 0) return
   const { format, capabilities } = await formatter()
-  console.error(format.formatText({ diagnostics }, { capabilities }))
+  console.error(format.formatText({ diagnostics, findings }, { capabilities }))
 }
 
 async function main(command: Command): Promise<number> {
@@ -141,21 +144,21 @@ async function main(command: Command): Promise<number> {
     const { buildModule } = await import('./build/index.ts')
     const built = await buildModule({ root, allowUnchecked: command.allowUnchecked })
     const folder = relative(root, built.out)
-    const { bytes, codeSha256, validation, diagnostics } = built
+    const { bytes, codeSha256, validation, diagnostics, findings } = built
     if (command.json) {
       const { format } = await formatter()
       const fields = { outcome: 'built', out: folder, bytes, codeSha256, validation }
-      console.log(format.formatJSON({ diagnostics }, fields))
+      console.log(format.formatJSON({ diagnostics, findings }, fields))
       return exitCodes.done
     }
-    await show(diagnostics)
+    await show(diagnostics, findings)
     console.log(`Built ${folder}: module.js is ${bytes} bytes, with codeSha256 ${codeSha256}.`)
     return exitCodes.done
   }
   const { attachRelease } = await import('./release/index.ts')
   const { allowUnchecked, tag } = command
   const released = await attachRelease(tag, { root, allowUnchecked })
-  await show(released.diagnostics)
+  await show(released.diagnostics, released.findings)
   const files = 'bifrost-module.json and module.js'
   console.log(`Released ${tag} with ${files}, and GitHub's checksums match them.`)
   return exitCodes.done
@@ -193,23 +196,29 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
 type Change = import('./eir/index.ts').Change
 
 // What a failed command says and exits with. A refusal prints its text, and for a build the type
-// check stopped, what it found. esbuild has already printed what stopped a bundle, with where
-// each error is, so a failed bundle adds nothing to it. In JSON the same go on stdout, a refusal
-// and each of esbuild's errors as a finding.
+// check stopped or a bundle the build refused, what it found. In JSON the same go on stdout, a
+// refusal as a finding, or the findings of a refused bundle each as one.
 async function failed(error: unknown, command: Command): Promise<number> {
   const name = error instanceof Error ? error.name : ''
-  // esbuild's own failure, which carries its errors and its warnings, as isBuildFailure in
-  // module-build.ts has it, so another error with an errors list, such as an AggregateError,
-  // isn't taken for one.
+  // esbuild's own failure, which carries its errors and its warnings, so another error with an
+  // errors list, such as an AggregateError, isn't taken for one. The build bundles with Vite now,
+  // which never throws one, and this goes when esbuild leaves the workspace.
   const bundled = error instanceof Error && 'errors' in error && 'warnings' in error
   const toolchain = error instanceof Error && 'toolchain' in error && error.toolchain === true
   const refused = (refusals.has(name) && !toolchain) || bundled
   const code = refused ? exitCodes.refused : exitCodes.internal
   const checked = name === 'CheckError'
   const diagnostics = checked ? (error as { diagnostics: ModuleDiagnostic[] }).diagnostics : []
+  const found = findingsOf(error)
   if (command.json) {
     const { format } = await formatter()
-    const findings = bundled ? bundlerFindings(error) : checked ? [] : [finding(error)]
+    const findings = bundled
+      ? bundlerFindings(error)
+      : checked
+        ? []
+        : found.length > 0
+          ? found
+          : [finding(error)]
     const outcome = refused ? 'refused' : 'failed'
     console.log(format.formatJSON({ diagnostics, findings }, { outcome }))
     return code
@@ -217,7 +226,7 @@ async function failed(error: unknown, command: Command): Promise<number> {
   // A refusal whose words aren't approved yet has none, and says nothing here, as --json has it.
   const message = error instanceof Error ? error.message : String(error)
   if (!bundled && message !== '') console.error(message)
-  await show(diagnostics)
+  await show(diagnostics, found)
   return code
 }
 
@@ -240,6 +249,12 @@ function finding(error: unknown): Finding {
     message: error.message,
     ...(refusal === null ? {} : { refusal }),
   }
+}
+
+// The findings a refused bundle carries, each a finding with a code, or none for any other error.
+function findingsOf(error: unknown): readonly Finding[] {
+  if (!(error instanceof Error) || error.name !== 'BuildError' || !('findings' in error)) return []
+  return Array.isArray(error.findings) ? (error.findings as Finding[]) : []
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
