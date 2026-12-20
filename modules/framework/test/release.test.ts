@@ -65,7 +65,11 @@ test('aStaleFileInDistNeverGoesUp', async t => {
     'dist/sample-data.json': '{"version": 1}',
   })
   await attachRelease('v1.2.0', { root, gh: fake.gh })
-  assert.deepEqual(readdirSync(join(root, 'dist')).sort(), ['bifrost-module.json', 'module.js'])
+  assert.deepEqual(readdirSync(join(root, 'dist')).sort(), [
+    'bifrost-module.json',
+    'bifrost-publication.json',
+    'module.js',
+  ])
   const named = fake.calls().flat()
   assert.ok(!named.some(arg => arg.includes('stale') || arg.includes('sample-data')), `${named}`)
   // Even a module with sample data releases only the two files Bifrost installs from.

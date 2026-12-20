@@ -172,6 +172,10 @@ into one script and writes `dist`: `module.js`, the manifest with `codeSha256` (
 `module.js`) added, and a copy of `sample-data.json`. `dist` is the folder Bifrost loads. The type
 check reads your `tsconfig.json`, and anything it finds wrong stops the build with `dist` left as
 it was, so a module that doesn't type check never reaches Bifrost (see "What the build checks").
+The build only rewrites the files that changed, and it writes `bifrost-publication.json` last, a
+record of the SHA-256 of each of the three files, so Bifrost can tell a build that's finished from
+one that's still being written and never loads half of one. Two builds into the same `dist` take
+turns, as the second waits for the first to finish.
 `pnpm test` builds and then runs every `test/*.test.ts` with Node, and `pnpm typecheck` runs `tsc`.
 `pnpm lint` runs Biome over the module's TypeScript with the rules in `biome.json`, which are
 Biome's recommended ones with a non-null assertion (`value!`) or an explicit `any` as an error
@@ -704,9 +708,11 @@ module's row.
 
 Bifrost then watches `dist`, and 300 ms after a build writes new files it reloads the module by
 itself, so you can keep it open while you work. A reload works as Reload in Settings does, so a
-manifest that now asks for more asks first. The Event log has your `console` lines, why the module
-was paused if it was, and "Reloaded after its files changed." after each build, each line with the
-module's id in front.
+manifest that now asks for more asks first. It only ever takes a finished build, so while one is
+still being written the module carries on as it was, and a build that changes nothing the module
+uses, such as new sample data while it runs on real data, restarts nothing. The Event log has your
+`console` lines, why the module was paused if it was, and "Reloaded after its files changed." after
+each build, each line with the module's id in front.
 
 Use sample data, on the module's row in Settings > Modules, answers its calls from
 `sample-data.json` in `dist` and never reaches the real data, and the badge then reads "Sample

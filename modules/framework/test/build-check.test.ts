@@ -97,7 +97,11 @@ test('allowingUncheckedFilesLetsOnlyThemThroughAndMarksTheBuildPartial', async (
   })
   assert.equal(built.validation, 'partial')
   assert.deepEqual(codes(built.diagnostics), ['BF-CAP-004'])
-  assert.deepEqual(listing(built.out), ['bifrost-module.json', 'module.js'])
+  assert.deepEqual(listing(built.out), [
+    'bifrost-module.json',
+    'bifrost-publication.json',
+    'module.js',
+  ])
 
   const both = tempModule(t, {
     ...lastBuild,

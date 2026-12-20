@@ -1,0 +1,505 @@
+// Tests the publication a build ends with (src/build/publish.ts): the record that goes in last, the
+// order the files go in, the marker that keeps a part-written folder from reading as a whole build
+// or a legacy one, recovery, and the writer lock, in process and with the real writer stopped or
+// paused in a process of its own (publish-stop.ts). Bifrost's own reader is held to the same
+// folders in its PublicationStopTests and PublicationWriterTests; readsAs here is the contract as
+// the writer sees it. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/publish.test.ts, from modules/.
+import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+
+import type { TestContext } from 'vitest'
+import { onTestFinished, test } from 'vitest'
+
+import { sha256 } from '../src/build/files.ts'
+import type { PublicationFiles, PublishStep } from '../src/build/publish.ts'
+import {
+  PublishError,
+  publicationNames,
+  publicationRecord,
+  publish,
+  publishCodes,
+} from '../src/build/publish.ts'
+
+const helper = join(import.meta.dirname, 'publish-stop.ts')
+const names = publicationNames
+
+// One build: its code, manifest and sample data, as bytes.
+function build(code: string, version: string, sample: string | null): PublicationFiles {
+  const codeBytes = Buffer.from(code)
+  const manifest = { id: 'demo', version, codeSha256: sha256(codeBytes) }
+  return {
+    code: codeBytes,
+    manifest: Buffer.from(`${JSON.stringify(manifest)}\n`),
+    sample: sample === null ? null : Buffer.from(sample),
+  }
+}
+
+const buildA = build('draw(1)', '1.0.0', '{"version":1}\n')
+const buildB = build('draw(2)', '1.0.1', '{"version":1,"storage":{"n":2}}\n')
+
+function folder(t: Pick<TestContext, 'onTestFinished'>): string {
+  const root = mkdtempSync(join(tmpdir(), 'bifrost-publish-'))
+  t.onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  return join(root, 'dist')
+}
+
+const listing = (out: string) => readdirSync(out).sort()
+
+// What a folder holds once a build with sample data is in, and one without, as listing sorts them.
+const withSample = [names.manifest, names.record, names.code, names.sample]
+const withoutSample = [names.manifest, names.record, names.code]
+
+// What the folder reads as under the publication contract: complete when its record parses and
+// every file matches it, incomplete when the marker's there or the record doesn't match, legacy
+// with neither, and malformed or unsupported for a record it can't use.
+type State = 'complete' | 'incomplete' | 'legacy' | 'malformed' | 'unsupported'
+
+function readsAs(out: string): State {
+  const recordPath = join(out, names.record)
+  const marker = existsSync(join(out, names.marker))
+  if (!existsSync(recordPath)) return marker ? 'incomplete' : 'legacy'
+  let record: { format?: unknown; files?: Record<string, string | null> }
+  try {
+    record = JSON.parse(readFileSync(recordPath, 'utf8'))
+  } catch {
+    return marker ? 'incomplete' : 'malformed'
+  }
+  if (record.format !== 1) return marker ? 'incomplete' : 'unsupported'
+  const matches = [names.code, names.manifest, names.sample].every(name => {
+    const path = join(out, name)
+    const hash = existsSync(path) && lstatSync(path).isFile() ? sha256(readFileSync(path)) : null
+    return record.files?.[name] === hash
+  })
+  return matches ? 'complete' : 'incomplete'
+}
+
+// The build the folder holds, when it holds one of these whole.
+function holding(out: string, ...builds: PublicationFiles[]): PublicationFiles | undefined {
+  const bytes = (name: string) => {
+    const path = join(out, name)
+    return existsSync(path) ? readFileSync(path) : null
+  }
+  return builds.find(
+    each =>
+      bytes(names.code)?.equals(each.code) &&
+      bytes(names.manifest)?.equals(each.manifest) &&
+      (each.sample === null
+        ? bytes(names.sample) === null
+        : bytes(names.sample)?.equals(each.sample)),
+  )
+}
+
+// Writes the build into the folder as an older SDK did, with no record.
+function legacy(out: string, files: PublicationFiles) {
+  mkdirSync(out, { recursive: true })
+  writeFileSync(join(out, names.code), files.code)
+  writeFileSync(join(out, names.manifest), files.manifest)
+  if (files.sample !== null) writeFileSync(join(out, names.sample), files.sample)
+}
+
+// Each step a publication passes, with what the folder read as just after it.
+async function steps(out: string, files: PublicationFiles) {
+  const seen: [PublishStep, State][] = []
+  await publish(out, files, { afterStep: step => void seen.push([step, readsAs(out)]) })
+  return seen
+}
+
+// An interruption a test throws from a step, which the publication passes on as it is.
+class Stopped extends Error {}
+
+async function stoppedAt(out: string, files: PublicationFiles, at: PublishStep) {
+  const stop = (step: PublishStep) => {
+    if (step === at) throw new Stopped(step)
+  }
+  await assert.rejects(publish(out, files, { afterStep: stop }), Stopped)
+}
+
+const everyStep: PublishStep[] = [
+  'locked',
+  'recovered',
+  'marked',
+  'staged',
+  'module.js',
+  'sample-data.json',
+  'bifrost-module.json',
+  'committed',
+  'cleaned',
+]
+
+test('aFirstPublicationReadsAsUnfinishedFromTheMarkerUntilTheRecord', async t => {
+  const out = folder(t)
+  assert.deepEqual(await steps(out, buildA), [
+    ['locked', 'legacy'],
+    ['recovered', 'legacy'],
+    ['marked', 'incomplete'],
+    ['staged', 'incomplete'],
+    ['module.js', 'incomplete'],
+    ['sample-data.json', 'incomplete'],
+    ['bifrost-module.json', 'incomplete'],
+    ['committed', 'complete'],
+    ['cleaned', 'complete'],
+  ])
+  // Before the marker the folder holds nothing of the build, so it can't read as a module.
+  assert.deepEqual(listing(out), withSample)
+  assert.equal(readFileSync(join(out, names.record), 'utf8'), publicationRecord(buildA))
+  assert.deepEqual(JSON.parse(readFileSync(join(out, names.record), 'utf8')), {
+    format: 1,
+    files: {
+      'module.js': sha256(buildA.code),
+      'bifrost-module.json': sha256(buildA.manifest),
+      'sample-data.json': sha256(buildA.sample ?? Buffer.alloc(0)),
+    },
+  })
+})
+
+test('aFirstPublicationIntoALegacyFolderNeverReadsAsALegacyModuleHalfWay', async t => {
+  const out = folder(t)
+  legacy(out, buildA)
+  assert.equal(readsAs(out), 'legacy')
+  const seen = await steps(out, buildB)
+  assert.deepEqual(seen, [
+    ['locked', 'legacy'],
+    ['recovered', 'legacy'],
+    ['marked', 'incomplete'],
+    ['staged', 'incomplete'],
+    ['module.js', 'incomplete'],
+    ['sample-data.json', 'incomplete'],
+    ['bifrost-module.json', 'incomplete'],
+    ['committed', 'complete'],
+    ['cleaned', 'complete'],
+  ])
+  assert.equal(holding(out, buildB), buildB)
+})
+
+// At every stop the folder either reads as unfinished or holds one whole build, the build that was
+// there until module.js goes and the new one from the record on, and the next publication recovers
+// it: .staging and the marker go, and the build goes in whole.
+test.each([
+  { at: 'locked', reads: 'buildA' },
+  { at: 'recovered', reads: 'buildA' },
+  { at: 'marked', reads: 'buildA' },
+  { at: 'staged', reads: 'buildA' },
+  { at: 'module.js', reads: 'incomplete' },
+  { at: 'sample-data.json', reads: 'incomplete' },
+  { at: 'bifrost-module.json', reads: 'incomplete' },
+  { at: 'committed', reads: 'buildB' },
+  { at: 'cleaned', reads: 'buildB' },
+] as const)(
+  'a publication stopped after $at reads as $reads and recovers',
+  async ({ at, reads }) => {
+    const t = { onTestFinished }
+    const out = folder(t)
+    await publish(out, buildA)
+    await stoppedAt(out, buildB, at)
+    if (reads === 'incomplete') {
+      assert.equal(readsAs(out), 'incomplete')
+    } else {
+      assert.equal(readsAs(out), 'complete')
+      assert.equal(holding(out, buildA, buildB), reads === 'buildA' ? buildA : buildB)
+    }
+    // A stop lets the lock go, as the interruption passes through the publication.
+    assert.ok(!existsSync(join(out, names.lock)))
+    await publish(out, buildB)
+    assert.equal(readsAs(out), 'complete')
+    assert.equal(holding(out, buildB), buildB)
+    assert.deepEqual(listing(out), withSample)
+  },
+)
+
+test('theFilesGoInTheOrderModuleJsSampleDataManifestAndTheRecordLast', async t => {
+  const out = folder(t)
+  await publish(out, buildA)
+  const order: PublishStep[] = []
+  await publish(out, buildB, { afterStep: step => void order.push(step) })
+  assert.deepEqual(order, everyStep)
+})
+
+test('theSameBuildWritesNothing', async t => {
+  const out = folder(t)
+  await publish(out, buildA)
+  const before = [names.code, names.manifest, names.sample, names.record].map(name =>
+    lstatSync(join(out, name)),
+  )
+  const order: PublishStep[] = []
+  const published = await publish(out, buildA, { afterStep: step => void order.push(step) })
+  assert.deepEqual(published.changed, [])
+  assert.deepEqual(order, ['locked', 'recovered', 'cleaned'])
+  const after = [names.code, names.manifest, names.sample, names.record].map(name =>
+    lstatSync(join(out, name)),
+  )
+  for (const [index, stat] of after.entries()) {
+    assert.equal(stat.ino, before[index]?.ino)
+    assert.equal(stat.mtimeMs, before[index]?.mtimeMs)
+  }
+})
+
+// module.js stays the same while the manifest and the sample data change, so it's left alone, and
+// a sample file the new build hasn't got is unlinked in its turn.
+test('unchangedFilesAreLeftAloneAndAGoneSampleIsUnlinked', async t => {
+  const out = folder(t)
+  await publish(out, buildA)
+  const code = lstatSync(join(out, names.code))
+  const sameCode = build('draw(1)', '1.0.1', null)
+  const order: PublishStep[] = []
+  const published = await publish(out, sameCode, { afterStep: step => void order.push(step) })
+  assert.deepEqual(published.changed, [names.sample, names.manifest])
+  assert.deepEqual(order, [
+    'locked',
+    'recovered',
+    'marked',
+    'staged',
+    'sample-data.json',
+    'bifrost-module.json',
+    'committed',
+    'cleaned',
+  ])
+  assert.equal(lstatSync(join(out, names.code)).ino, code.ino)
+  assert.deepEqual(listing(out), withoutSample)
+  assert.equal(readsAs(out), 'complete')
+})
+
+// A folder of an older SDK's build with the same bytes only gains its record.
+test('aLegacyFolderWithTheSameBuildOnlyGainsItsRecord', async t => {
+  const out = folder(t)
+  legacy(out, buildA)
+  const code = lstatSync(join(out, names.code))
+  const published = await publish(out, buildA)
+  assert.deepEqual(published.changed, [])
+  assert.equal(lstatSync(join(out, names.code)).ino, code.ino)
+  assert.equal(readsAs(out), 'complete')
+})
+
+test('theFolderIsNeverRemovedAndAnythingElseGoesAfterTheRecord', async t => {
+  const out = folder(t)
+  await publish(out, buildA)
+  const dist = lstatSync(out).ino
+  writeFileSync(join(out, 'old.js'), 'stale')
+  mkdirSync(join(out, 'nested'))
+  const seen: [PublishStep, boolean][] = []
+  await publish(out, buildB, {
+    afterStep: step => void seen.push([step, existsSync(join(out, 'old.js'))]),
+  })
+  assert.deepEqual(
+    seen.filter(([, there]) => !there).map(([step]) => step),
+    ['cleaned'],
+  )
+  assert.equal(lstatSync(out).ino, dist)
+  assert.deepEqual(listing(out), withSample)
+})
+
+test('aStaleMarkerWithAMatchingRecordGoesWithoutAWrite', async t => {
+  const out = folder(t)
+  await publish(out, buildA)
+  writeFileSync(join(out, names.marker), '')
+  mkdirSync(join(out, names.staging))
+  assert.equal(readsAs(out), 'complete')
+  assert.deepEqual((await publish(out, buildA)).changed, [])
+  assert.deepEqual(listing(out), withSample)
+})
+
+test('aWriteThatFailsSaysCouldntUpdateAndLeavesTheFolderUnfinished', async t => {
+  const out = folder(t)
+  await publish(out, buildA)
+  // A folder where module.js goes can't be renamed over.
+  rmSync(join(out, names.code))
+  mkdirSync(join(out, names.code, 'inside'), { recursive: true })
+  const error = await publish(out, buildB, { folder: 'dist' }).then(
+    () => assert.fail('the publication went ahead'),
+    (thrown: unknown) => thrown,
+  )
+  assert.ok(error instanceof PublishError)
+  assert.equal(error.code, publishCodes.writeFailed)
+  assert.match(error.message, /^Couldn't update dist: /)
+  assert.equal(error.details.folder, 'dist')
+  assert.equal(typeof error.details.reason, 'string')
+  assert.equal(readsAs(out), 'incomplete')
+  assert.ok(!existsSync(join(out, names.lock)))
+})
+
+// MARK: The writer lock
+
+test('aSecondWriterWaitsForTheFirst', async t => {
+  const out = folder(t)
+  let resume = () => {}
+  const paused = new Promise<void>(resolve => {
+    resume = resolve
+  })
+  let reached = () => {}
+  const staged = new Promise<void>(resolve => {
+    reached = resolve
+  })
+  const first = publish(out, buildA, {
+    afterStep: async step => {
+      if (step !== 'staged') return
+      reached()
+      await paused
+    },
+  })
+  await staged
+  const order: PublishStep[] = []
+  const second = publish(out, buildB, { afterStep: step => void order.push(step) })
+  await new Promise(resolve => setTimeout(resolve, 300))
+  // The second hasn't touched the folder while the first holds it.
+  assert.deepEqual(order, [])
+  assert.equal(readsAs(out), 'incomplete')
+  resume()
+  await first
+  await second
+  assert.equal(order[0], 'locked')
+  assert.equal(holding(out, buildA, buildB), buildB)
+  assert.equal(readsAs(out), 'complete')
+  assert.ok(!existsSync(join(out, names.lock)))
+})
+
+test('aSecondWriterRefusesOnceItsWaitRunsOut', async t => {
+  const out = folder(t)
+  let resume = () => {}
+  const paused = new Promise<void>(resolve => {
+    resume = resolve
+  })
+  const first = publish(out, buildA, {
+    afterStep: async step => {
+      if (step === 'locked') await paused
+    },
+  })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  const error = await publish(out, buildB, { lockWait: 200, folder: 'dist' }).then(
+    () => assert.fail('the second writer went ahead'),
+    (thrown: unknown) => thrown,
+  )
+  assert.ok(error instanceof PublishError)
+  assert.equal(error.code, publishCodes.locked)
+  // The words wait for approval, so the refusal has none yet, and its details say who holds it.
+  assert.equal(error.message, '')
+  assert.deepEqual(error.details, {
+    folder: 'dist',
+    lock: names.lock,
+    pid: process.pid,
+    startedAt: new Date(performance.timeOrigin).toISOString(),
+  })
+  resume()
+  await first
+  assert.equal(holding(out, buildA), buildA)
+})
+
+// The pid of a process that has ended.
+function deadPid(): number {
+  const done = spawnSync(process.execPath, ['-e', ''])
+  assert.equal(done.status, 0)
+  return done.pid
+}
+
+test('aDeadWritersLockIsTakenOver', async t => {
+  const out = folder(t)
+  mkdirSync(out)
+  const pid = deadPid()
+  const lock = { pid, startedAt: new Date(Date.now() - 60_000).toISOString() }
+  writeFileSync(join(out, names.lock), `${JSON.stringify(lock)}\n`)
+  const started = Date.now()
+  await publish(out, buildA, { lockWait: 5000 })
+  assert.ok(Date.now() - started < 4000, 'it took the lock over rather than waiting it out')
+  assert.equal(readsAs(out), 'complete')
+  assert.ok(!existsSync(join(out, names.lock)))
+})
+
+// A live process that isn't the writer, as its start time isn't the lock's, has only been given
+// the dead writer's pid.
+test('aLockWhosePidWasGivenToAnotherProcessIsTakenOver', async t => {
+  const out = folder(t)
+  mkdirSync(out)
+  const lock = { pid: process.pid, startedAt: '2001-01-01T00:00:00.000Z' }
+  writeFileSync(join(out, names.lock), `${JSON.stringify(lock)}\n`)
+  await publish(out, buildA, { lockWait: 1000 })
+  assert.equal(readsAs(out), 'complete')
+})
+
+test('aLockThisWriterCantReadIsTakenOver', async t => {
+  const out = folder(t)
+  mkdirSync(out)
+  writeFileSync(join(out, names.lock), '{"pid":')
+  await publish(out, buildA, { lockWait: 1000 })
+  assert.equal(readsAs(out), 'complete')
+})
+
+// The real writer in a process of its own, paused or stopped by publish-stop.ts.
+function writer(out: string, files: PublicationFiles, ...flags: string[]) {
+  const inputs = mkdtempSync(join(tmpdir(), 'bifrost-publish-inputs-'))
+  writeFileSync(join(inputs, 'code'), files.code)
+  writeFileSync(join(inputs, 'manifest'), files.manifest)
+  if (files.sample !== null) writeFileSync(join(inputs, 'sample'), files.sample)
+  const sample = files.sample === null ? '-' : join(inputs, 'sample')
+  const args = [helper, out, join(inputs, 'code'), join(inputs, 'manifest'), sample, ...flags]
+  const child = spawn(process.execPath, args, { stdio: 'pipe' })
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  const ended = new Promise<{ code: number | null; signal: string | null }>(resolve => {
+    child.on('exit', (code, signal) => resolve({ code, signal }))
+  })
+  ended.finally(() => rmSync(inputs, { recursive: true, force: true }))
+  return { child, next: async () => (await lines.next()).value as string | undefined, ended }
+}
+
+function go(child: ChildProcessWithoutNullStreams) {
+  child.stdin.write('go\n')
+}
+
+test('aLiveWriterInAnotherProcessHoldsTheFolderUntilItsDone', async t => {
+  const out = folder(t)
+  const other = writer(out, buildA, '--pause')
+  t.onTestFinished(() => void other.child.kill('SIGKILL'))
+  assert.equal(await other.next(), 'locked')
+  go(other.child)
+  assert.equal(await other.next(), 'recovered')
+  go(other.child)
+  assert.equal(await other.next(), 'marked')
+  const error = await publish(out, buildB, { lockWait: 300 }).then(
+    () => assert.fail('the second writer went ahead'),
+    (thrown: unknown) => thrown,
+  )
+  assert.ok(error instanceof PublishError)
+  assert.equal(error.code, publishCodes.locked)
+  assert.equal(error.details.pid, other.child.pid)
+  for (let line = 'marked'; !line.startsWith('published'); ) {
+    go(other.child)
+    line = (await other.next()) ?? 'published'
+  }
+  assert.deepEqual(await other.ended, { code: 0, signal: null })
+  assert.equal(holding(out, buildA), buildA)
+  await publish(out, buildB)
+  assert.equal(holding(out, buildB), buildB)
+})
+
+test.each(['module.js', 'sample-data.json', 'bifrost-module.json'] as const)(
+  'a writer killed after %s is recovered by the next one',
+  async at => {
+    const t = { onTestFinished }
+    const out = folder(t)
+    await publish(out, buildA)
+    const killed = writer(out, buildB, '--stop', at)
+    assert.equal(await killed.next(), `stopped ${at}`)
+    assert.deepEqual(await killed.ended, { code: null, signal: 'SIGKILL' })
+    assert.equal(readsAs(out), 'incomplete')
+    assert.ok(existsSync(join(out, names.lock)), "the dead writer's lock stays")
+    const started = Date.now()
+    await publish(out, buildB, { lockWait: 5000 })
+    assert.ok(Date.now() - started < 4000, 'the lock was taken over')
+    assert.equal(readsAs(out), 'complete')
+    assert.equal(holding(out, buildB), buildB)
+    assert.deepEqual(listing(out), withSample)
+  },
+)

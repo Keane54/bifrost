@@ -2,6 +2,7 @@
 // temporary folders, whose code needs nothing installed. Vitest runs this file as it is:
 // pnpm exec vitest run framework/test/build.test.ts, from modules/.
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
@@ -32,7 +33,12 @@ test('theBuildWritesTheHashOfItsOwnCode', async t => {
   const built = await buildModule({ root })
   const dist = join(root, 'dist')
   assert.equal(built.out, dist)
-  assert.deepEqual(listing(dist), ['bifrost-module.json', 'module.js', 'sample-data.json'])
+  assert.deepEqual(listing(dist), [
+    'bifrost-module.json',
+    'bifrost-publication.json',
+    'module.js',
+    'sample-data.json',
+  ])
 
   const code = readFileSync(join(dist, 'module.js'))
   assert.equal(built.codeSha256, sha256(code))
@@ -41,6 +47,16 @@ test('theBuildWritesTheHashOfItsOwnCode', async t => {
   assert.deepEqual(written, { ...manifest(), codeSha256: built.codeSha256 })
   assert.equal(checkManifest(written), written)
   assert.equal(readFileSync(join(dist, 'sample-data.json'), 'utf8'), sample)
+  // The record goes in last, with the hash of each file Bifrost holds the folder to.
+  const record = JSON.parse(readFileSync(join(dist, 'bifrost-publication.json'), 'utf8'))
+  assert.deepEqual(record, {
+    format: 1,
+    files: {
+      'module.js': built.codeSha256,
+      'bifrost-module.json': sha256(readFileSync(join(dist, 'bifrost-module.json'))),
+      'sample-data.json': sha256(Buffer.from(sample)),
+    },
+  })
 
   // One script the host runs as it is, which draws the module's panel.
   assert.ok(code.toString().startsWith('(()=>{'), 'module.js is an IIFE')
@@ -93,14 +109,20 @@ test('thePublicBuildGivesTheFolderTheHashTheSizeAndWhatTheCheckLetThrough', asyn
   assert.deepEqual(built.diagnostics, [])
 })
 
-test('theBuildEmptiesDistFirst', async t => {
+// Anything else in dist goes once the build's record is in (publish.ts), so dist ends up holding
+// only what the build published, as it always has.
+test('theBuildLeavesOnlyWhatItPublishedInDist', async t => {
   const root = tempModule(t, {
     'dist/old.js': 'stale',
     'dist/nested/deep.txt': 'stale',
     'dist/sample-data.json': '{"version": 1}',
   })
   await buildModule({ root })
-  assert.deepEqual(listing(join(root, 'dist')), ['bifrost-module.json', 'module.js'])
+  assert.deepEqual(listing(join(root, 'dist')), [
+    'bifrost-module.json',
+    'bifrost-publication.json',
+    'module.js',
+  ])
 })
 
 test('theBuildRefusesAnOutFolderOutsideTheModule', async t => {
@@ -136,7 +158,11 @@ test('theBuildRefusesAnOutFolderOutsideTheModule', async t => {
 
   // A folder of its own at the top of the module is fine, however it's written.
   for (const out of ['build', './out/', join(root, 'release')]) await buildModule({ root, out })
-  assert.deepEqual(listing(join(root, 'build')), ['bifrost-module.json', 'module.js'])
+  assert.deepEqual(listing(join(root, 'build')), [
+    'bifrost-module.json',
+    'bifrost-publication.json',
+    'module.js',
+  ])
   assert.ok(existsSync(join(root, 'out', 'module.js')))
   assert.ok(existsSync(join(root, 'release', 'module.js')))
 })
@@ -179,7 +205,11 @@ test('theBuildChecksTheDiskForAnOutFolder', async t => {
 
   // A plain folder that's there already, with something in it, is emptied as it always was.
   await buildModule({ root, out: 'notes' })
-  assert.deepEqual(listing(join(root, 'notes')), ['bifrost-module.json', 'module.js'])
+  assert.deepEqual(listing(join(root, 'notes')), [
+    'bifrost-module.json',
+    'bifrost-publication.json',
+    'module.js',
+  ])
 })
 
 // The build bundles before it empties the out folder, so a folder the code imports from is
@@ -204,9 +234,17 @@ test('theBuildRefusesAnOutFolderTheCodeImportsFrom', async t => {
   assert.deepEqual(listing(join(root, 'lib')), ['panel.ts'])
   // A folder the code doesn't use is still fine, and so is dist.
   await buildModule({ root, out: 'notes' })
-  assert.deepEqual(listing(join(root, 'notes')), ['bifrost-module.json', 'module.js'])
+  assert.deepEqual(listing(join(root, 'notes')), [
+    'bifrost-module.json',
+    'bifrost-publication.json',
+    'module.js',
+  ])
   await buildModule({ root })
-  assert.deepEqual(listing(join(root, 'dist')), ['bifrost-module.json', 'module.js'])
+  assert.deepEqual(listing(join(root, 'dist')), [
+    'bifrost-module.json',
+    'bifrost-publication.json',
+    'module.js',
+  ])
 })
 
 test('aBundleOverFourMiBIsRefused', async t => {
