@@ -1223,12 +1223,13 @@ test('theFixtureClientIsTheGeneratorsOwn', () => {
     const copy = readFileSync(join(import.meta.dirname, 'fixtures', 'generated', name), 'utf8')
     assert.equal(copy, golden(`client-${name}.golden`), name)
   }
-  // slack.ts and board.ts are from the fixture's next step, whose slack.history and board.cards
-  // have later options and whose baseline is the same, and the -at2 and -at3 files are that step
-  // made against framework baselines with slack at 2 and at 3.
+  // slack.ts, board.ts and notes-later.ts are from the fixture's next step, whose slack.history,
+  // board.cards and notes.list have later options and whose baseline is the same, and the -at2 and
+  // -at3 files are that step made against framework baselines with slack at 2 and at 3.
   const copies = [
     ['slack.ts', 'later-client-slack.ts.golden'],
     ['board.ts', 'later-client-board.ts.golden'],
+    ['notes-later.ts', 'later-client-notes.ts.golden'],
     ['slack-at2.ts', 'later-at2-client-slack.ts.golden'],
     ['baseline-at2.ts', 'later-at2-client-baseline.ts.golden'],
     ['slack-at3.ts', 'later-at3-client-slack.ts.golden'],
