@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import { scaffold } from '../create-module/src/scaffold.ts'
 import { oldestNode } from '../create-module/src/versions.ts'
@@ -148,6 +149,8 @@ test('theJobRunsOnEveryChangeToWhatTheModuleToolsRunOn', () => {
 })
 
 // Runs the command check as GitHub runs a step, with the PATH's node first, or a stand-in for it.
+// The checkout the step sees is a stand-in too, whose modules/framework/lib/cli.js only imports
+// the framework's src/cli.ts, as pnpm test's packages test rebuilds the real lib/ at the same time.
 function runCheck(t: TestContext, node?: string) {
   const temp = tempFolder(t)
   const bin = join(temp, 'bin')
@@ -156,17 +159,22 @@ function runCheck(t: TestContext, node?: string) {
     writeFileSync(join(bin, 'node'), node)
     chmodSync(join(bin, 'node'), 0o755)
   }
+  const checkout = join(temp, 'checkout')
+  const lib = join(checkout, 'modules', 'framework', 'lib')
+  mkdirSync(lib, { recursive: true })
+  writeFileSync(join(checkout, 'package.json'), '{ "type": "module" }\n')
+  const cli = pathToFileURL(join(workspace, 'framework', 'src', 'cli.ts')).href
+  writeFileSync(join(lib, 'cli.js'), `import ${JSON.stringify(cli)}\n`)
   const path = [bin, dirname(process.execPath), process.env.PATH].join(delimiter)
   const script = step(job(workflow, 'create-module'), "Check the framework's command").run ?? ''
   return runStep(script, {
-    cwd: repo,
-    env: { PATH: path, GITHUB_WORKSPACE: repo, RUNNER_TEMP: join(temp, 'runner') },
+    cwd: temp,
+    env: { PATH: path, GITHUB_WORKSPACE: checkout, RUNNER_TEMP: join(temp, 'runner') },
   })
 }
 
-// The check passes with the built command, which gives its usage and builds a small module, and
-// fails with a clear line when the command says anything else. It needs the framework's lib/,
-// which pnpm test builds first.
+// The check passes with the real command, which gives its usage and builds a small module, and
+// fails with a clear line when the command says anything else.
 test('theCommandCheckPassesOnlyWhenTheCommandWorks', t => {
   const done = runCheck(t)
   assert.equal(done.status, 0, done.stderr)
