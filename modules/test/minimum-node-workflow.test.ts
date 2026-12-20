@@ -6,13 +6,22 @@
 // declare: every package.json's engines, the scaffold's, create-module's oldestNode and the job's
 // node-version say the same, on the major CI's other jobs run.
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type { TestContext } from 'vitest'
 import { test } from 'vitest'
+import { createVitest } from 'vitest/node'
 
 import { scaffold } from '../create-module/src/scaffold.ts'
 import { oldestNode } from '../create-module/src/versions.ts'
@@ -65,7 +74,7 @@ test('theJobRunsTheOldestNodeThePackagesAccept', async t => {
   ])
 })
 
-test('theJobRunsCreateModulesWholeSuiteAndTheFrameworksCommand', () => {
+test('theJobRunsCreateModulesWholeSuiteAndTheFrameworksCommand', async () => {
   assert.deepEqual([...readJobs(workflow).keys()], ['create-module'])
   const body = job(workflow, 'create-module')
   const keys = jobKeys(body)
@@ -107,13 +116,29 @@ test('theJobRunsCreateModulesWholeSuiteAndTheFrameworksCommand', () => {
     'pnpm --dir modules seed-offline',
   )
   assert.equal(step(body, 'Build the packages').run, 'pnpm --dir modules build')
-  // The package's own test script, so the job runs whatever create-module's suite becomes.
+  // Vitest's create-module project, so the job runs whatever create-module's suite becomes, and
+  // the project finds every test file the package has, as Vitest's own search says.
   assert.equal(
     step(body, "Run create-module's tests").run,
-    'pnpm --dir modules --filter @bifrost-modules/create-module test',
+    'pnpm --dir modules exec vitest run --project create-module',
   )
-  const create = JSON.parse(readFileSync(join(workspace, 'create-module', 'package.json'), 'utf8'))
-  assert.equal(typeof create.scripts?.test, 'string')
+  const createModule = join(workspace, 'create-module')
+  const files = readdirSync(join(createModule, 'test'))
+    .filter(name => name.endsWith('.test.ts'))
+    .map(name => join('test', name))
+  const vitest = await createVitest('test', {
+    root: workspace,
+    config: join(workspace, 'vitest.config.ts'),
+    watch: false,
+  })
+  try {
+    const found = (await vitest.globTestSpecifications())
+      .filter(each => each.project.name === 'create-module')
+      .map(each => relative(createModule, each.moduleId))
+    assert.deepEqual(found.sort(), files.sort())
+  } finally {
+    await vitest.close()
+  }
 })
 
 // A change to anything a module's tools run on, or that says which Node they need, starts a run.
@@ -132,6 +157,8 @@ test('theJobRunsOnEveryChangeToWhatTheModuleToolsRunOn', () => {
     'modules/create-module/**',
     'modules/framework/src/**',
     'modules/scripts/seed-offline.ts',
+    'modules/vitest.config.ts',
+    'modules/vitest.setup.ts',
     '.github/workflows/minimum-node.yml',
   ]
   for (const event of ['pull_request', 'push']) {

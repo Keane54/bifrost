@@ -74,6 +74,21 @@ const projects = [
       sequence: { groupOrder: 1 },
     },
   },
+  {
+    test: {
+      name: 'create-module',
+      root: 'create-module',
+      include: ['test/*.test.ts'],
+      // The scaffold and workflow tests take under a second on a quiet machine, and many times
+      // that under load, so 30 s only stops a hang. The clean-machine tests set their own.
+      testTimeout: 30_000,
+      // The clean-machine test packs both packages, which clears and rebuilds lib/ as the
+      // workspace's packages test does, and installs a module offline, so the files run one at a
+      // time, in a group after the workspace's.
+      fileParallelism: false,
+      sequence: { groupOrder: 2 },
+    },
+  },
 ]
 
 // The packages on Vitest, by project name less :types, which scripts/vitest-partial.ts reads to

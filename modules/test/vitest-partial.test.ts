@@ -11,7 +11,7 @@ import { test } from 'vitest'
 import { scope } from '../scripts/vitest-partial.ts'
 
 const workspace = join(import.meta.dirname, '..')
-const onNodeTest = 'framework and create-module, which run on node:test'
+const onNodeTest = 'framework, which run on node:test'
 const fullSuite = 'Run pnpm test for the full suite.'
 
 // The test's own environment less Vitest's variables, such as VITEST and VITEST_WORKER_ID, so the
@@ -22,21 +22,22 @@ const outsideVitest = Object.fromEntries(
 
 test('eachPartialRunNamesItsScopeWhatItSkipsAndTheFullSuite', () => {
   assert.deepEqual(scope(['run', '--project', '*:types']), [
-    "Host-check, capcheck, protocol and the workspace's test/ type tests only.",
-    "Skipped: the other tests of host-check, capcheck, protocol and the workspace's test/, and " +
-      `${onNodeTest}.`,
+    "Host-check, capcheck, protocol, the workspace's test/ and create-module type tests only.",
+    "Skipped: the other tests of host-check, capcheck, protocol, the workspace's test/ and " +
+      `create-module, and ${onNodeTest}.`,
     fullSuite,
   ])
   assert.deepEqual(scope(['run', '--changed']), [
-    "Host-check, capcheck, protocol and the workspace's test/ tests affected by your changes only.",
-    "Skipped: the other tests of host-check, capcheck, protocol and the workspace's test/, and " +
-      `${onNodeTest}.`,
+    "Host-check, capcheck, protocol, the workspace's test/ and create-module tests affected by " +
+      'your changes only.',
+    "Skipped: the other tests of host-check, capcheck, protocol, the workspace's test/ and " +
+      `create-module, and ${onNodeTest}.`,
     fullSuite,
   ])
   assert.deepEqual(scope(['run', '--changed', 'main']), scope(['run', '--changed']))
   assert.deepEqual(scope(['run', '--coverage']), [
-    "Host-check, capcheck, protocol and the workspace's test/ tests only, with coverage of " +
-      'host-check/src, capcheck/src, protocol/src and scripts.',
+    "Host-check, capcheck, protocol, the workspace's test/ and create-module tests only, with " +
+      'coverage of host-check/src, capcheck/src, protocol/src, scripts and create-module/src.',
     "Code that only runs bundled in a vm or in a child process reads 0%, as V8 can't see it there.",
     `Skipped: ${onNodeTest}.`,
     fullSuite,

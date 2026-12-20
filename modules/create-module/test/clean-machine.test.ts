@@ -31,9 +31,10 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { TestContext } from 'node:test'
-import { test } from 'node:test'
 import { promisify } from 'node:util'
+
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
 import { FRAMEWORK, versions } from '../src/versions.ts'
 
@@ -41,16 +42,18 @@ const workspace = join(import.meta.dirname, '..', '..')
 const closed = 'http://127.0.0.1:9'
 
 // The test's own environment, less anything that would change how pnpm or the module's test
-// runs: the settings pnpm hands its scripts, a proxy bypass, and the test runner's marker, which
-// would turn the module's own node --test into a child of this one. Then the closed proxy, and
-// a user config of nothing for pnpm (its .npmrc and its own config folder) and for npm.
+// runs: the settings pnpm hands its scripts, a proxy bypass, node:test's marker, which would turn
+// the module's own node --test into a child of this one, and Vitest's own variables. Then the
+// closed proxy, and a user config of nothing for pnpm (its .npmrc and its own config folder) and
+// for npm.
 function environment(root: string): NodeJS.ProcessEnv {
   const config = join(root, 'config')
   mkdirSync(config, { recursive: true })
   writeFileSync(join(config, 'npmrc'), '')
   const env: NodeJS.ProcessEnv = Object.fromEntries(
     Object.entries(process.env).filter(
-      ([key]) => !/^(npm_|pnpm_config_|no_proxy$|node_test_context$|xdg_config_home$)/i.test(key),
+      ([key]) =>
+        !/^(npm_|pnpm_config_|no_proxy$|node_test_context$|vitest|xdg_config_home$)/i.test(key),
     ),
   )
   return Object.assign(env, {
@@ -65,7 +68,7 @@ function environment(root: string): NodeJS.ProcessEnv {
 
 function tempRoot(t: TestContext): string {
   const root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   return root
 }
 

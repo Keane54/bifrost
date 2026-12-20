@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import { test } from 'node:test'
+
+import { test } from 'vitest'
 
 import { checkTag } from '../../framework/src/build/version.ts'
 import { runStep } from '../../test/workflow.ts'
@@ -216,7 +217,7 @@ test('onlyTheReleaseJobCanWriteAndItRunsNoTests', () => {
 test('aTagThatIsntTheVersionStopsTheRunBeforeTheInstall', t => {
   const script = runBlock(readFileSync(workflowPath, 'utf8'), 'Check the tag is the version')
   const folder = mkdtempSync(join(tmpdir(), 'module-tag-check-'))
-  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
   // The step runs as GitHub runs it, from a file under bash -e (runStep), with this test's Node
   // first on the PATH.
   const path = [dirname(process.execPath), process.env.PATH].join(delimiter)

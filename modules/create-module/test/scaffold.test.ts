@@ -17,8 +17,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TestContext } from 'node:test'
-import { test } from 'node:test'
+
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
 import {
   checkManifest,
@@ -46,7 +47,7 @@ const readJSON = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 
 function tempFolder(t: TestContext): string {
   const folder = mkdtempSync(join(tmpdir(), 'create-module-'))
-  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
   return folder
 }
 
