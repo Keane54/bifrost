@@ -24,3 +24,9 @@ AppKit way, never as a copy of the TypeScript code.
   `scripts/pack.ts`, which clears and rebuilds `lib/`, goes in the `workspace:packages` or
   `create-module` project, which run one file at a time after every other project;
   test/vitest-config.test.ts lists those tests.
+- Type tests are `*.test-d.ts` or `*.test-d.tsx` files that tsc checks in a `<package>:types`
+  project rather than Node runs. Put every check, `@ts-expect-error` lines included, inside a named
+  `test`, as an error outside one fails only the file. A type project's tsconfig extends the one its
+  code is checked with and adds only `skipLibCheck`, the framework's files are checked again with
+  `exactOptionalPropertyTypes` on in `framework:types-exact`, and a new type project goes on the
+  list in test/vitest-config.test.ts.

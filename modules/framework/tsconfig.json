@@ -6,6 +6,6 @@
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["src", "test/types.check.tsx", "test/options.check.ts", "test/baselines.check.ts"],
+  "include": ["src"],
   "exclude": ["src/testing", "src/build", "src/release", "src/cli.ts"]
 }

@@ -1,8 +1,0 @@
-{
-  "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "exactOptionalPropertyTypes": true
-  },
-  "include": ["test/options.check.ts", "test/baselines.check.ts"],
-  "exclude": []
-}

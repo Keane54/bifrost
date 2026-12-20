@@ -7,9 +7,9 @@ import { join } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
 // Each package gets a project for its tests, named after its folder, and one for its type tests,
-// named <folder>:types, which tsc checks rather than Node runs. The type tests need a project of
-// their own, as Vitest doesn't pass --typecheck on to projects, and it means a plain vitest run
-// checks them too.
+// named <folder>:types, which tsc checks rather than Node runs, and the framework a second,
+// framework:types-exact. The type tests need a project of their own, as Vitest doesn't pass
+// --typecheck on to projects, and it means a plain vitest run checks them too.
 const projects = [
   {
     test: {
@@ -109,6 +109,33 @@ const projects = [
       // The slowest test replays every capability example in about 3 s on a quiet machine, several
       // times that under load, so 30 s only stops a hang.
       testTimeout: 30_000,
+    },
+  },
+  {
+    test: {
+      name: 'framework:types',
+      root: 'framework',
+      // The SDK's type tests, in the module-facing program, as host-check's are.
+      typecheck: {
+        enabled: true,
+        only: true,
+        tsconfig: 'test/tsconfig.types.json',
+        include: ['test/**/*.test-d.ts?(x)'],
+      },
+    },
+  },
+  {
+    test: {
+      name: 'framework:types-exact',
+      root: 'framework',
+      // The same files with exactOptionalPropertyTypes on, as a module's own tsconfig can have it
+      // either way, and some of the SDK's guarantees only hold one way unless they're built to.
+      typecheck: {
+        enabled: true,
+        only: true,
+        tsconfig: 'test/tsconfig.types-exact.json',
+        include: ['test/**/*.test-d.ts?(x)'],
+      },
     },
   },
 ]

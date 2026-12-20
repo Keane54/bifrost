@@ -195,8 +195,7 @@ function typeCheck(baseline?: Baseline): { status: number | null; output: string
     symlinkSync(join(modules, 'node_modules'), join(root, 'node_modules'))
     symlinkSync(join(framework, 'node_modules'), join(copy, 'node_modules'))
     // The framework's own settings as they are, with the module config they extend, and the
-    // fixture's module in place of types.check.tsx, which holds the published types to a client
-    // where every call is direct.
+    // fixture's module beside the client's src.
     for (const name of ['tsconfig.json', 'tsconfig.module.json']) {
       cpSync(join(framework, name), join(copy, name))
     }

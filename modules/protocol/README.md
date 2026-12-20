@@ -524,9 +524,10 @@ takes cursor from slack 2 and since from slack 3, and board.cards limit from boa
 baseline with slack and board at 1. Golden copies of that step's slack and board clients and
 catalogue are named `later-*.golden`, and its slack client and baseline made against baselines
 with slack at 2 and at 3 are `later-at2-*` and `later-at3-*`. The framework's
-`test/fixtures/generated` holds copies of them for its client tests and type tests, which
-`pnpm typecheck` runs with `exactOptionalPropertyTypes` off and on, and `baselines.test.ts`
-type-checks one author's unchanged code against the slack clients at all three baselines.
+`test/fixtures/generated` holds copies of them for its client tests and type tests, which the
+`framework:types` and `framework:types-exact` projects check with `exactOptionalPropertyTypes` off
+and on, and `baselines.test.ts` type-checks one author's unchanged code against the slack clients
+at all three baselines.
 
 On the host side, `not-available-yet` is only ever sent by a build with no call services, which no
 build with a host is, so a module sees it from a hook and not from Bifrost. The docs' row for it

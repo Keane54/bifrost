@@ -875,8 +875,9 @@ framework (`framework`), the scaffold (`create-module`), the host check's test m
 (`protocol`). `pnpm --dir modules test` builds, type-checks and tests all of it, and
 `scripts/check.sh` runs that too. `pnpm --dir modules lint` runs Biome over the workspace's
 TypeScript with the same rules a new module gets, and `scripts/check.sh` runs that as `biome ci`.
-It leaves out the generated files, which the generator's own check guards, and
-`framework/test/types.check.tsx`, whose odd-looking code is what the type tests are made of.
+It leaves out the generated files, which the generator's own check guards. The SDK's type tests,
+the framework's `test/*.test-d.ts` and `.test-d.tsx`, are checked by tsc in the module's own
+program, once as they are and once with `exactOptionalPropertyTypes` on, as part of `pnpm test`.
 Biome formats all of it and keeps its imports sorted, except in the framework's two index files,
 whose exports set the order the SDK's modules load in, and `biome ci` checks both. The
 framework and the scaffold go to npm from Bifrost's Release workflow, as

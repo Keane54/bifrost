@@ -27,10 +27,13 @@ const moduleConfig = join(workspace, 'framework', 'tsconfig.module.json')
 const notPrograms = ['create-module/template', 'framework/test/module-compiler']
 
 // What every program may set for itself on top of the shared files: where its output goes, if it
-// has any, and one setting each for the two programs that exist to check with it.
+// has any, skipLibCheck for the type tests' programs, as Vitest's declarations name a few web
+// globals a module's program hasn't got, and exactOptionalPropertyTypes for the one that exists to
+// check with it.
 const ownSettings = ['noEmit', 'rootDir', 'outDir', 'declaration']
 const deliberate: Record<string, string[]> = {
-  'framework/tsconfig.exact.json': ['exactOptionalPropertyTypes'],
+  'framework/test/tsconfig.types.json': ['skipLibCheck'],
+  'framework/test/tsconfig.types-exact.json': ['skipLibCheck', 'exactOptionalPropertyTypes'],
   'host-check/test/tsconfig.types.json': ['skipLibCheck'],
 }
 
@@ -118,8 +121,9 @@ test('everyProgramHasItsRuntimesSettings', () => {
       'tsconfig.json',
     ],
     module: [
+      'framework/test/tsconfig.types-exact.json',
+      'framework/test/tsconfig.types.json',
       'framework/tsconfig.build.json',
-      'framework/tsconfig.exact.json',
       'framework/tsconfig.json',
       'host-check/test/tsconfig.types.json',
       'host-check/tsconfig.json',

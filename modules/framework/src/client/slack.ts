@@ -122,7 +122,9 @@ export function useSlack(
         if (now.channel !== channel) return { ...idle, channel, loading: true }
         return now.loading ? now : { ...now, loading: true }
       })
-      orAbsent(bifrost.slack.history)(channel, { limit }).then(
+      // A limit goes in only when there is one, which sends the same and keeps this file's types
+      // sound with exactOptionalPropertyTypes on, as the framework's exact type tests check it.
+      orAbsent(bifrost.slack.history)(channel, limit === undefined ? {} : { limit }).then(
         page => {
           if (!live || mine !== latest) return
           setState({ channel, page, loading: false, error: null })

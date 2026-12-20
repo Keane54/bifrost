@@ -14,7 +14,7 @@
     "test:watch": "vitest watch",
     "test:changed": "vitest run --changed",
     "test:coverage": "vitest run --coverage",
-    "test:types": "vitest run --project '*:types'",
+    "test:types": "vitest run --project '*:types*'",
     "test:ui": "vitest --ui",
     "pack-all": "node scripts/pack.ts",
     "seed-offline": "node scripts/seed-offline.ts"

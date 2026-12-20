@@ -12,7 +12,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 import { test } from 'vitest'
-import type { TestSpecification, Vitest } from 'vitest/node'
+import type { TestProject, TestSpecification, Vitest } from 'vitest/node'
 import { createVitest } from 'vitest/node'
 
 const workspace = join(import.meta.dirname, '..')
@@ -27,8 +27,10 @@ function programFiles(tsconfig: string): Set<string> {
 }
 
 // The type projects there have to be, kept here by hand so the config can't drop one unnoticed.
-// T2B and T2C add theirs as they come.
-const expected = ['host-check:types']
+// A type project is any whose tests tsc checks rather than Node runs, whatever its name.
+const expected = ['framework:types', 'framework:types-exact', 'host-check:types']
+const isTypeProject = (project: TestProject) =>
+  project.config.typecheck.enabled && project.config.typecheck.only
 
 test('everyTypeProjectFindsAndChecksItsOwnTypeTests', async () => {
   const vitest = await createVitest('test', {
@@ -38,7 +40,7 @@ test('everyTypeProjectFindsAndChecksItsOwnTypeTests', async () => {
   })
   try {
     const found = await vitest.globTestSpecifications()
-    const projects = vitest.projects.filter(project => project.name.endsWith(':types'))
+    const projects = vitest.projects.filter(isTypeProject)
     assert.deepEqual(projects.map(project => project.name).sort(), expected)
     for (const project of projects) {
       const { include, tsconfig = 'tsconfig.json' } = project.config.typecheck
@@ -100,7 +102,7 @@ function typecheckConfigs(): string[] {
 test('everyTestFileIsInAProgramPnpmTypecheckChecks', async () => {
   const checked = new Set(typecheckConfigs().flatMap(config => [...programFiles(config)]))
   await withSearch((_, found) => {
-    const files = found.filter(each => !each.project.name.endsWith(':types'))
+    const files = found.filter(each => !isTypeProject(each.project))
     assert.ok(files.length > 0)
     const unchecked = files.filter(each => !checked.has(realpathSync(each.moduleId))).map(fileOf)
     assert.deepEqual(unchecked, [])
