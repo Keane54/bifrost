@@ -754,6 +754,8 @@ struct ModuleHubTests {
         #expect(rig.pids.count == 2)
     }
 
+    // A folder with no publication record, as an SDK before the record writes, is read as it
+    // always has been: a start after a rebuild the hub hasn't reloaded says the code has changed.
     @Test func aRebuildWithoutReloadShowsCodeChanged() async throws {
         let rig = try HubRig(afterCode: HubRig.recordPid)
         defer { rig.remove() }
@@ -764,6 +766,32 @@ struct ModuleHubTests {
         #expect(await waitUntil { rig.hub.notice(of: "ideas") == .codeChanged })
         #expect(rig.hub.notice(of: "ideas")?.action == .reload)
         #expect(!rig.fake.started)
+    }
+
+    // With a publication record, a rebuild the hub hasn't reloaded leaves the build it loaded to
+    // run, as the hub keeps it (user decision, 2026-12-20), and after a relaunch, with nothing
+    // kept, a complete newer build says the code has changed, as a legacy folder's always does.
+    @Test func aRebuildWithoutReloadRunsTheKeptBuild() async throws {
+        let rig = try HubRig(afterCode: HubRig.recordPid)
+        defer { rig.remove() }
+        let folder = URL(filePath: rig.folder.appending("ideas"), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let writer = RecordPublish(folder: folder, watcher: FakeFolderWatcher())
+        try writer.publish(publishedA)
+        #expect(try await rig.loadAllowing(folder) == nil)
+        try writer.publish(PublishedChange.everything.build)
+        rig.hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.pids.count == 1 })
+        #expect(rig.received(FakeModuleHost.codeLine(publishedA.code)))
+        #expect(rig.hub.notice(of: "ideas") == nil)
+
+        await rig.hub.waitForWrites()
+        rig.hub.stopAll()
+        let next = rig.anotherHub()
+        defer { next.stopAll() }
+        next.panelOpened(mainPanel)
+        #expect(await waitUntil { next.notice(of: "ideas") == .codeChanged })
+        #expect(rig.pids.count == 1)
     }
 
     // MARK: The whole hub
@@ -1532,7 +1560,7 @@ struct ModuleHubTests {
         defer { gate.openAll() }
         hub.folderRead = { folder, limits, inventory in
             await gate.pass()
-            return await DevFolder.load(folder, limits: limits, inventory: inventory)
+            return await DevFolder.read(folder, limits: limits, inventory: inventory)
         }
         let reload = Task { await hub.reload("ideas") }
         let load = Task { await hub.load(folder: plans) }
@@ -1595,7 +1623,7 @@ struct ModuleHubTests {
         defer { gate.openAll() }
         hub.folderRead = { folder, limits, inventory in
             await gate.pass()
-            return await DevFolder.load(folder, limits: limits, inventory: inventory)
+            return await DevFolder.read(folder, limits: limits, inventory: inventory)
         }
         let reload = Task { await hub.reload("ideas") }
         let load = Task { await hub.load(folder: plans) }

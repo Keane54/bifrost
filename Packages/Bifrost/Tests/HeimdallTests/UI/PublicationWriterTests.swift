@@ -1,0 +1,218 @@
+import BifrostFoundation
+import BifrostLayout
+import BifrostTestSupport
+import Foundation
+import Synchronization
+import Testing
+
+@testable import Heimdall
+
+// The real SDK writer and the real hub together, beside PublicationStopTests' model of the writer.
+// modules/framework/test/publish-stop.ts runs the framework's own publish in Node: with --stop it
+// kills itself just after a step, as a crash would, leaving its lock, marker and staged files, and
+// with --pause it says each step and waits to be told to go on. publish.ts needs nothing but Node,
+// so this runs before the module workspace is installed. The fake watcher can't see what the
+// writer did, so after each stop or step every name the hub watches is reported as changed, and
+// the reader decides from what the folder holds.
+
+private let mainPanel = PanelID.module(id: "ideas", panel: "main")
+
+// The stops the real writer takes, by its own step names.
+struct WriterRow: Sendable, CustomTestStringConvertible {
+    let change: PublishedChange
+    let sampleMode: Bool
+    // A step of a publication, or nil for one that pauses after every step.
+    let stop: PublishStep?
+
+    var testDescription: String {
+        "\(change.rawValue), \(sampleMode ? "sample mode" : "live"), \(stop?.name ?? "every step")"
+    }
+
+    var target: PublicationOutcome {
+        let reloads =
+            switch change {
+            case .everything, .notCode: 1
+            case .sampleOnly: sampleMode ? 1 : 0
+            case .nothing: 0
+            }
+        return PublicationOutcome(reloads: reloads, mixed: 0, refused: 0)
+    }
+}
+
+// Each change publishes only the files it changes, so a stop at a step it hasn't got is left out.
+let writerRows: [WriterRow] = [PublishedChange.everything, .notCode, .sampleOnly].flatMap {
+    change in
+    let changed = RecordPublish.files.filter {
+        publishedA.bytes(of: $0) != change.build.bytes(of: $0)
+    }
+    let stops: [PublishStep?] =
+        [PublishStep.marked, .staged, .code, .sample, .manifest, .committed].filter {
+            $0.file.map(changed.contains) ?? true
+        } + [nil]
+    return [false, true].flatMap { sampleMode in
+        stops.map { WriterRow(change: change, sampleMode: sampleMode, stop: $0) }
+    }
+}
+
+// The lines a process writes, as they come.
+private final class Lines: Sendable {
+    private let state = Mutex<(partial: Data, lines: [String])>((Data(), []))
+
+    func take(_ data: Data) {
+        state.withLock { state in
+            state.partial.append(data)
+            while let end = state.partial.firstIndex(of: 0x0A) {
+                let line = state.partial[state.partial.startIndex..<end]
+                state.lines.append(String(decoding: line, as: UTF8.self))
+                state.partial.removeSubrange(state.partial.startIndex...end)
+            }
+        }
+    }
+
+    var values: [String] { state.withLock { $0.lines } }
+}
+
+// publish-stop.ts publishing one build into a folder, in a process of its own.
+@MainActor
+final class RealWriter {
+    private let process = Process()
+    private let input = Pipe()
+    private let output = Pipe()
+    private let lines = Lines()
+
+    // The repo's root, from this file's place in it.
+    static let root = URL(filePath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    static let script = root.appending(path: "modules/framework/test/publish-stop.ts")
+
+    // Node from the PATH, as the module workspace's tests and check.sh run it.
+    static var node: String? {
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        return path.split(separator: ":").map { "\($0)/node" }.first {
+            FileManager.default.isExecutableFile(atPath: $0)
+        }
+    }
+
+    init(node: String, into folder: URL, build: PublishedBuild, scratch: URL, flags: [String])
+        throws
+    {
+        let inputs = scratch.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: inputs, withIntermediateDirectories: true)
+        var paths: [String] = []
+        for name in [ModuleFolder.codeName, ModuleFolder.manifestName, SampleData.fileName] {
+            let file = inputs.appending(path: name)
+            try build.bytes(of: name)?.write(to: file)
+            paths.append(file.path(percentEncoded: false))
+        }
+        process.executableURL = URL(filePath: node)
+        process.arguments =
+            [Self.script.path(percentEncoded: false), folder.path(percentEncoded: false)] + paths
+            + flags
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let lines = lines
+        output.fileHandleForReading.readabilityHandler = { handle in
+            lines.take(handle.availableData)
+        }
+        try process.run()
+    }
+
+    // Waits for the line after the ones seen so far, or nil once the writer has ended without
+    // one.
+    func line(after seen: Int) async -> String? {
+        _ = await waitUntil {
+            lines.values.count > seen || !process.isRunning
+        }
+        // A line written just before the end can still be on its way.
+        if lines.values.count <= seen { try? await Task.sleep(for: .milliseconds(100)) }
+        let values = lines.values
+        return values.count > seen ? values[seen] : nil
+    }
+
+    func go() {
+        input.fileHandleForWriting.write(Data("go\n".utf8))
+    }
+
+    // How the writer ended: its status, and whether a signal ended it.
+    func ended() async -> (status: Int32, signalled: Bool) {
+        _ = await waitUntil { !process.isRunning }
+        output.fileHandleForReading.readabilityHandler = nil
+        return (process.terminationStatus, process.terminationReason == .uncaughtSignal)
+    }
+
+    var said: [String] { lines.values }
+}
+
+@MainActor
+@Suite("Module hub, the real writer", .testTimeLimit, .tags(.realProcess))
+struct PublicationWriterTests {
+    init() throws { try TestSandbox.require() }
+
+    @Test(arguments: writerRows)
+    func theRealWriterStoppedAndRecovered(_ row: WriterRow) async throws {
+        guard let node = RealWriter.node else {
+            Issue.record("Node isn't on the PATH, and the real writer runs in it.")
+            return
+        }
+        let watcher = FakeFolderWatcher()
+        let rig = try HubRig(afterCode: publishedUsageEachRun, watcher: watcher)
+        defer { rig.remove() }
+        let folder = URL(filePath: rig.folder.appending("dist"), directoryHint: .isDirectory)
+        let scratch = URL(filePath: rig.folder.appending("inputs"), directoryHint: .isDirectory)
+        let write = { (build: PublishedBuild, flags: [String]) in
+            try RealWriter(node: node, into: folder, build: build, scratch: scratch, flags: flags)
+        }
+        let report = {
+            for name in HubRig.publishedNames { watcher.change(name, in: folder) }
+        }
+
+        let first = try write(publishedA, [])
+        #expect(await first.ended() == (0, false))
+        #expect(first.said == ["published module.js sample-data.json bifrost-module.json"])
+        #expect(try await rig.loadAllowing(folder) == nil)
+        if row.sampleMode { rig.hub.setSampleData(true, for: "ideas") }
+        rig.hub.panelOpened(mainPanel)
+        let newBuild = row.change.build
+        let watch = PublicationWatch(
+            rig: rig, builds: [publishedA, newBuild], sampleMode: row.sampleMode)
+        await watch.settle()
+
+        if let stop = row.stop {
+            let killed = try write(newBuild, ["--stop", stop.name])
+            #expect(await killed.ended() == (9, true))
+            #expect(killed.said == ["stopped \(stop.name)"])
+            report()
+            await watch.settle()
+            #expect(await watch.restart(), "a start at the stop runs")
+            let recovery = try write(newBuild, [])
+            #expect(await recovery.ended() == (0, false))
+        } else {
+            let paused = try write(newBuild, ["--pause"])
+            var seen = 0
+            while let line = await paused.line(after: seen), !line.hasPrefix("published") {
+                seen += 1
+                report()
+                await watch.settle()
+                paused.go()
+            }
+            #expect(await paused.ended() == (0, false))
+        }
+        report()
+        await watch.settle()
+
+        let writer = RecordPublish(folder: folder, watcher: watcher)
+        #expect(writer.holds(newBuild))
+        #expect(watch.outcome == row.target, "\(watch.outcome)")
+        #expect(watch.lastCode == FakeModuleHost.codeLine(newBuild.code))
+    }
+}
+
+extension HubRig {
+    // The names the hub watches in a dev module's folder.
+    static let publishedNames = [
+        ModuleFolder.codeName, SampleData.fileName, ModuleFolder.manifestName,
+        PublicationRecord.fileName,
+    ]
+}

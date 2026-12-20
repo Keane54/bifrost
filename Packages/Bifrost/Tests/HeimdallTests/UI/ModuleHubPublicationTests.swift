@@ -1,0 +1,307 @@
+import BifrostFoundation
+import BifrostLayout
+import BifrostTestSupport
+import Foundation
+import Testing
+
+@testable import Heimdall
+
+// The publication contract's other cases, beside PublicationStopTests' rows: a relaunch with
+// nothing kept, an approval that waits while another build completes, a first publication into an
+// empty folder and into a legacy one, records Bifrost can't use, and a module an older SDK built.
+
+private let mainPanel = PanelID.module(id: "ideas", panel: "main")
+private let usageB = #"{"fiveHour":null,"sevenDay":null,"source":"account","updatedAt":6}"#
+private let buildB = PublishedBuild(code: "draw(2)", version: "1.0.1", usage: usageB)
+
+// A record Bifrost can't use, as the folder would hold it, and what the folder reads as then.
+struct UnusableRecord: Sendable, CustomTestStringConvertible {
+    let name: String
+    let bytes: Data
+    let state: PublicationState
+
+    var testDescription: String { name }
+}
+
+let unusableRecords: [UnusableRecord] = [
+    UnusableRecord(name: "truncated", bytes: buildB.record.prefix(40), state: .malformed),
+    UnusableRecord(name: "not JSON", bytes: Data("format 1\n".utf8), state: .malformed),
+    UnusableRecord(name: "no files", bytes: Data(#"{"format":1}"#.utf8), state: .malformed),
+    UnusableRecord(
+        name: "a key it doesn't know",
+        bytes: Data(#"{"format":1,"files":{},"extra":true}"#.utf8), state: .malformed),
+    UnusableRecord(
+        name: "a newer format", bytes: Data(#"{"format":2,"files":{"module.js":"x"}}"#.utf8),
+        state: .unsupported(2)),
+    UnusableRecord(
+        name: "too big", bytes: Data(repeating: 0x20, count: PublicationRecord.maxBytes + 1),
+        state: .malformed),
+]
+
+// The stops of a first publication, from the marker to the record.
+let firstPublicationStops: [PublishStep] = [.marked, .staged, .code, .sample, .manifest, .committed]
+
+@MainActor
+@Suite("Module hub, publication cases", .testTimeLimit, .tags(.realProcess))
+struct ModuleHubPublicationTests {
+    init() throws { try TestSandbox.require() }
+
+    // Bifrost relaunched during a stopped publication has nothing kept, so a start takes only a
+    // whole build: a folder part way is refused, with no host started, a complete publication of
+    // another build says the code has changed, and the one it loaded still runs.
+    @Test func aRelaunchAfterAStoppedPublicationTakesOnlyAWholeBuild() async throws {
+        let (rig, watcher, folder) = try await publishedRig(sampleMode: false)
+        defer { rig.remove() }
+        let watch = PublicationWatch(rig: rig, builds: [publishedA, buildB], sampleMode: false)
+        await watch.settle()
+        let writer = RecordPublish(folder: folder, watcher: watcher)
+        for (step, run) in writer.steps(buildB) where step <= .code { try run() }
+        await rig.hub.waitForWrites()
+        rig.hub.stopAll()
+        let runs = rig.runs
+
+        let next = rig.anotherHub()
+        defer { next.stopAll() }
+        next.panelOpened(mainPanel)
+        #expect(await waitUntil { next.notice(of: "ideas") != nil })
+        #expect(next.notice(of: "ideas") == .couldntStart)
+        #expect(next.problem(of: "ideas") == .publication(.incomplete))
+        #expect(rig.runs == runs)
+        next.panelClosed(mainPanel)
+
+        try writer.publish(buildB)
+        next.panelOpened(mainPanel)
+        #expect(await waitUntil { next.notice(of: "ideas") != nil })
+        #expect(next.notice(of: "ideas") == .codeChanged)
+        #expect(rig.runs == runs)
+        #expect(await next.reload("ideas") == nil)
+        #expect(await waitUntil { rig.runs == runs + 1 })
+        #expect(publishedCodes(rig).last == FakeModuleHost.codeLine(buildB.code))
+    }
+
+    // A stop before module.js is renamed leaves the record and the files of the build that was
+    // loaded, which is a complete publication, so a relaunched Bifrost runs it.
+    @Test func aRelaunchRunsTheLoadedBuildWhileItsRecordStillMatches() async throws {
+        let (rig, watcher, folder) = try await publishedRig(sampleMode: true)
+        defer { rig.remove() }
+        let watch = PublicationWatch(rig: rig, builds: [publishedA, buildB], sampleMode: true)
+        await watch.settle()
+        let writer = RecordPublish(folder: folder, watcher: watcher)
+        for (step, run) in writer.steps(buildB) where step <= .staged { try run() }
+        await rig.hub.waitForWrites()
+        rig.hub.stopAll()
+        let runs = rig.runs
+
+        let next = rig.anotherHub()
+        defer { next.stopAll() }
+        next.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.runs == runs + 1 })
+        #expect(next.notice(of: "ideas") == nil && next.problem(of: "ideas") == nil)
+        #expect(publishedCodes(rig).last == FakeModuleHost.codeLine(publishedA.code))
+    }
+
+    // A build that asks for more waits for the user's Allow while another completes. Meanwhile a
+    // start runs the build the module has, and once the user allows, the module starts on exactly
+    // the build they were shown, though the folder holds a newer one by then, and the next reload
+    // takes that.
+    @Test func anApprovalPendingWhileAnotherBuildCompletes() async throws {
+        let (rig, watcher, folder) = try await publishedRig(sampleMode: false)
+        defer { rig.remove() }
+        let core = try rig.core
+        let more = PublishedBuild(
+            code: "draw(2)", version: "1.0.1", usage: usageB, asks: [.readUsage, .notify])
+        let newer = PublishedBuild(
+            code: "draw(3)", version: "1.0.2", usage: usageB, asks: [.readUsage, .notify])
+        let watch = PublicationWatch(
+            rig: rig, builds: [publishedA, more, newer], sampleMode: false)
+        await watch.settle()
+        let writer = RecordPublish(folder: folder, watcher: watcher)
+        try writer.publish(more)
+        rig.clock.advance(by: .milliseconds(300))
+        #expect(await waitUntil { core.desk.current != nil })
+
+        #expect(await watch.restart())
+        #expect(watch.lastCode == FakeModuleHost.codeLine(publishedA.code))
+
+        try writer.publish(newer)
+        let item = try #require(core.desk.current)
+        core.desk.answer(true, item: item.id)
+        #expect(await waitUntil { watch.reloads == 1 })
+        #expect(await waitUntil { rig.runs == 3 })
+        #expect(watch.lastCode == FakeModuleHost.codeLine(more.code))
+        #expect(rig.hub.entry("ideas")?.manifest.version.description == "1.0.1")
+        #expect(rig.hub.notice(of: "ideas") == nil)
+
+        await watch.settle()
+        #expect(watch.reloads == 2)
+        #expect(watch.lastCode == FakeModuleHost.codeLine(newer.code))
+        #expect(core.desk.current == nil)
+        #expect(watch.outcome == PublicationOutcome(reloads: 2, mixed: 0, refused: 0))
+    }
+
+    // A Load of a folder that a first publication is still writing is refused at every stop from
+    // the marker on, even once all three files are in, and loads once the record is.
+    @Test(arguments: firstPublicationStops)
+    func aFirstPublicationIntoAnEmptyFolderNeverLoadsHalfWay(_ stop: PublishStep) async throws {
+        let watcher = FakeFolderWatcher()
+        let rig = try HubRig(afterCode: publishedUsageEachRun, watcher: watcher)
+        defer { rig.remove() }
+        let folder = URL(filePath: rig.folder.appending("ideas"), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let writer = RecordPublish(folder: folder, watcher: watcher)
+        for (step, run) in writer.steps(publishedA) where step <= stop { try run() }
+        let loaded = try await rig.loadAllowing(folder)
+        #expect(loaded == (stop < .committed ? .publication(.incomplete) : nil))
+        #expect(rig.hub.modules.isEmpty == (stop < .committed))
+    }
+
+    // A module an older SDK built, running, then its first publication with a record: at every stop
+    // nothing reloads and the row shows nothing, a start runs the legacy build, and the record's
+    // rename reloads the new build once.
+    @Test(arguments: firstPublicationStops)
+    func aFirstPublicationIntoALegacyFolder(_ stop: PublishStep) async throws {
+        let watcher = FakeFolderWatcher()
+        let rig = try HubRig(afterCode: publishedUsageEachRun, watcher: watcher)
+        defer { rig.remove() }
+        let folder = URL(filePath: rig.folder.appending("ideas"), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        for name in RecordPublish.files {
+            try publishedA.bytes(of: name)?.write(to: folder.appending(path: name))
+        }
+        #expect(try await rig.loadAllowing(folder) == nil)
+        rig.hub.panelOpened(mainPanel)
+        let watch = PublicationWatch(rig: rig, builds: [publishedA, buildB], sampleMode: false)
+        await watch.settle()
+
+        let writer = RecordPublish(folder: folder, watcher: watcher)
+        for (step, run) in writer.steps(buildB) where step <= stop { try run() }
+        await watch.settle()
+        if stop < .committed {
+            #expect(watch.reloads == 0)
+            #expect(await watch.restart(), "a start part way runs the legacy build")
+            #expect(watch.lastCode == FakeModuleHost.codeLine(publishedA.code))
+        }
+        try writer.publish(buildB)
+        await watch.settle()
+        #expect(watch.outcome == PublicationOutcome(reloads: 1, mixed: 0, refused: 0))
+        #expect(watch.lastCode == FakeModuleHost.codeLine(buildB.code))
+    }
+
+    // A record Bifrost can't use beside a newer build's files is neither a whole build nor a legacy
+    // module: the module keeps running the build it has, the row shows nothing, a start runs that
+    // build, and a Reload or a Load says the folder can't be read.
+    @Test(arguments: unusableRecords)
+    func aRecordBifrostCantUseKeepsTheLastBuild(_ record: UnusableRecord) async throws {
+        let (rig, watcher, folder) = try await publishedRig(sampleMode: true)
+        defer { rig.remove() }
+        let watch = PublicationWatch(rig: rig, builds: [publishedA, buildB], sampleMode: true)
+        await watch.settle()
+        for name in RecordPublish.files {
+            try buildB.bytes(of: name)?.write(to: folder.appending(path: name))
+            watcher.change(name, in: folder)
+        }
+        try record.bytes.write(to: folder.appending(path: PublicationRecord.fileName))
+        watcher.change(PublicationRecord.fileName, in: folder)
+        await watch.settle()
+        #expect(watch.outcome == PublicationOutcome(reloads: 0, mixed: 0, refused: 0))
+        #expect(await watch.restart())
+        #expect(watch.lastCode == FakeModuleHost.codeLine(publishedA.code))
+        #expect(rig.hub.entry("ideas")?.manifest.version.description == "1.0.0")
+
+        #expect(await rig.hub.reload("ideas") == .publication(record.state))
+        #expect(rig.hub.problem(of: "ideas") == .publication(record.state))
+        #expect(rig.hub.notice(of: "ideas") == nil)
+
+        let other = try HubRig(watcher: FakeFolderWatcher())
+        defer { other.remove() }
+        #expect(try await other.loadAllowing(folder) == .publication(record.state))
+    }
+
+    // A publication that stays part way is told to the log once, when the folder starts reading
+    // that way, and once more when it's whole again, never in the Event log, and the hub says
+    // what the folder last read as for developer tooling.
+    @Test func aPublicationThatStaysUnfinishedIsLoggedOnceAndNeverInTheEventLog() async throws {
+        let (rig, watcher, folder) = try await publishedRig(sampleMode: false)
+        defer { rig.remove() }
+        let told = Recorder<String>()
+        rig.hub.publicationLog = { told.record("\($0) \($1.word)") }
+        let watch = PublicationWatch(rig: rig, builds: [publishedA, buildB], sampleMode: false)
+        await watch.settle()
+        #expect(rig.hub.publication(of: "ideas") == .complete)
+        let events = rig.log.values
+        let writer = RecordPublish(folder: folder, watcher: watcher)
+        for (step, run) in writer.steps(buildB) where step <= .code { try run() }
+        for _ in 0..<3 {
+            await watch.settle()
+            for name in HubRig.publishedNames { watcher.change(name, in: folder) }
+        }
+        await watch.settle()
+        #expect(rig.hub.publication(of: "ideas") == .incomplete)
+        #expect(told.values == ["ideas incomplete"])
+        #expect(rig.log.values == events)
+        #expect(rig.hub.problem(of: "ideas") == nil)
+
+        try writer.publish(buildB)
+        await watch.settle()
+        #expect(rig.hub.publication(of: "ideas") == .complete)
+        #expect(told.values == ["ideas incomplete", "ideas complete"])
+        #expect(rig.log.values == events + ["ideas: Reloaded after its files changed."])
+    }
+
+    // The kept build goes when Developer mode goes off, so a start once it's back on reads the
+    // folder as a relaunch does, and with a Remove, so a Load of the same id asks again and never
+    // brings back the build the user allowed for the module that was removed.
+    @Test func theKeptBuildGoesWithDeveloperModeAndRemove() async throws {
+        let (rig, watcher, folder) = try await publishedRig(sampleMode: false)
+        defer { rig.remove() }
+        let (hub, core) = (rig.hub, try rig.core)
+        let watch = PublicationWatch(rig: rig, builds: [publishedA, buildB], sampleMode: false)
+        await watch.settle()
+        let writer = RecordPublish(folder: folder, watcher: watcher)
+        for (step, run) in writer.steps(buildB) where step <= .code { try run() }
+        await watch.settle()
+        #expect(await watch.restart())
+        #expect(hub.kept["ideas"] != nil)
+
+        rig.calls.developerMode = false
+        hub.setDeveloperMode(false)
+        for panel in rig.calls.closed { hub.panelClosed(panel) }
+        #expect(hub.kept.isEmpty)
+        rig.calls.developerMode = true
+        hub.setDeveloperMode(true)
+        hub.panelOpened(mainPanel)
+        #expect(await waitUntil { hub.notice(of: "ideas") != nil })
+        #expect(hub.notice(of: "ideas") == .couldntStart)
+        #expect(hub.problem(of: "ideas") == .publication(.incomplete))
+
+        hub.remove("ideas")
+        #expect(hub.kept.isEmpty)
+        await hub.waitForWrites()
+        #expect(core.record("ideas").grants.allowed.isEmpty)
+        #expect(try await rig.loadAllowing(folder) == .publication(.incomplete))
+        try writer.publish(buildB)
+        #expect(try await rig.loadAllowing(folder) == nil)
+        #expect(core.record("ideas").grants.allowed == [.readUsage])
+        #expect(hub.kept["ideas"]?.files.codeSha256 == ModuleCode.sha256(of: Data("draw(2)".utf8)))
+    }
+
+    // A module built by an SDK that writes no record loads, reloads after a change and shows a
+    // rebuild it hasn't reloaded as a changed code, as it always has.
+    @Test func aModuleBuiltWithoutARecordLoadsAsItAlwaysHas() async throws {
+        let watcher = FakeFolderWatcher()
+        let rig = try HubRig(afterCode: HubRig.recordPid, watcher: watcher)
+        defer { rig.remove() }
+        let folder = try rig.moduleFolder("ideas", code: "draw()")
+        #expect(await rig.hub.load(folder: folder) == nil)
+        rig.hub.panelOpened(mainPanel)
+        #expect(await waitUntil { rig.pids.count == 1 })
+
+        try rig.writeCode("draw(2)", in: folder)
+        watcher.change("module.js", in: folder)
+        rig.clock.advance(by: .milliseconds(300))
+        #expect(await waitUntil { rig.pids.count == 2 })
+        let reloaded = "ideas: Reloaded after its files changed."
+        #expect(rig.log.values.filter { $0 == reloaded }.count == 1)
+        #expect(rig.received(FakeModuleHost.codeLine("draw(2)")))
+    }
+}

@@ -67,11 +67,12 @@ extension ModuleHub {
     }
 
     // Reads the module's files off the main actor, then runs it, unless something stopped the
-    // start meanwhile. A module in sample mode reads its sample-data.json too, afresh for every
-    // run, once its code has read cleanly. First its manifest's requires is held to the
-    // inventory, as Bifrost may have gone back to a version that can't meet what a module
-    // installed or loaded on a later one needs, and then nothing is read or spawned: the module
-    // keeps its record, its panels say why, and it runs again on a Bifrost that has what it needs.
+    // start meanwhile. A dev module's folder is read once, with its sample data for sample mode,
+    // and while it holds no whole build of the module the start runs the build kept from its last
+    // Load or Reload (DevFolder.start). First its manifest's requires is held to the inventory, as
+    // Bifrost may have gone back to a version that can't meet what a module installed or loaded
+    // on a later one needs, and then nothing is read or spawned: the module keeps its record, its
+    // panels say why, and it runs again on a Bifrost that has what it needs.
     func start(_ session: ModuleSession) {
         guard sessions[session.id] === session, session.run == nil,
             let hostPath = config.hostPath, let module = entry(session.id), canStart(module)
@@ -85,21 +86,25 @@ extension ModuleHub {
         session.ticket += 1
         let ticket = session.ticket
         let (limits, callLimits, codeRead) = (config.limits, self.callLimits, self.codeRead)
+        let kept = module.isDev ? self.kept[module.id] : nil
         session.run = Task { [weak self] in
-            let code = await codeRead(module, limits)
-            var sample: Result<SampleData, LoadRefusal>?
-            if module.sampleData, case .success = code {
-                sample = await DevFolder.sampleData(in: module.folder, limits: callLimits)
+            let read: StartRead
+            if module.isDev {
+                read = await DevFolder.start(
+                    module, kept: kept, limits: limits, callLimits: callLimits)
+            } else {
+                switch await codeRead(module, limits) {
+                case .success(let code): read = .run(code, sample: nil, keep: nil)
+                case .failure(let refusal): read = .refused(refusal)
+                }
             }
             await self?.launch(
-                session, ticket: ticket, module: module, code: code, sample: sample,
-                hostPath: hostPath)
+                session, ticket: ticket, module: module, read: read, hostPath: hostPath)
         }
     }
 
     private func launch(
-        _ session: ModuleSession, ticket: Int, module: ModuleEntry,
-        code: Result<ModuleCode, LoadRefusal>, sample: Result<SampleData, LoadRefusal>?,
+        _ session: ModuleSession, ticket: Int, module: ModuleEntry, read: StartRead,
         hostPath: String
     ) async {
         guard session.ticket == ticket else { return }
@@ -107,13 +112,29 @@ extension ModuleHub {
             session.run = nil
             return
         }
-        let read: ModuleCode
+        let code: ModuleCode
         var data: SampleData?
         do throws(LoadRefusal) {
-            read = try code.get()
-            // A run in sample mode never starts without its file's answers, so it can't fall back
-            // to the core's services.
-            if module.sampleData { data = try (sample ?? .failure(.sampleData(.missing))).get() }
+            switch read {
+            case .changed:
+                // As the runtime's own check of the code says, with nothing on the row.
+                setProblem(session.id, nil)
+                session.notice = .codeChanged
+                session.run = nil
+                return
+            case .refused(let refusal):
+                throw refusal
+            case .run(let given, let sample, let keep):
+                // A run in sample mode never starts without its file's answers, so it can't fall
+                // back to the core's services.
+                if module.sampleData {
+                    data = try (sample ?? .failure(.sampleData(.missing))).get()
+                }
+                if let keep, let listed = entry(session.id), keep.isBuild(of: listed) {
+                    kept[session.id] = keep
+                }
+                code = given
+            }
         } catch {
             setProblem(session.id, error)
             session.notice = .of(error)
@@ -122,7 +143,7 @@ extension ModuleHub {
         }
         setProblem(session.id, nil)
         let runtime = makeRuntime(
-            session, ticket: ticket, module: module, code: read, sample: data, hostPath: hostPath)
+            session, ticket: ticket, module: module, code: code, sample: data, hostPath: hostPath)
         let end = await runtime.run()
         reportKill(end, of: module.id, usage: runtime.hostUsage)
         guard session.ticket == ticket else { return }

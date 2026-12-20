@@ -105,14 +105,15 @@ package final class ModuleHub {
     @ObservationIgnored var folderCheck: @Sendable ([String]) async -> Set<String> = {
         await DevFolder.gone($0)
     }
-    // Reads a module's folder for a Load or a Reload, holding its requires to the inventory. A
-    // test can hold it, to turn Developer mode off while the read runs.
+    // Reads a module's folder once for a Load or a Reload (DevFolder.read), holding its requires
+    // to the inventory. A test can hold it, to turn Developer mode off while the read runs.
     @ObservationIgnored var folderRead:
-        @Sendable (URL, ModuleLimits, HostInventory) async -> Result<DevModule, LoadRefusal> = {
-            await DevFolder.load($0, limits: $1, inventory: $2)
+        @Sendable (URL, ModuleLimits, HostInventory) async -> Result<DevSnapshot, LoadRefusal> = {
+            await DevFolder.read($0, limits: $1, inventory: $2)
         }
-    // Reads a module's code for a start, once its requires has passed. A test can count it, to show
-    // that a start this build can't run never reads module.js.
+    // Reads an installed module's code for a start, once its requires has passed. A test can count
+    // it, to show that a start this build can't run never reads module.js. A dev module's start
+    // reads its folder through DevFolder.start.
     @ObservationIgnored var codeRead:
         @Sendable (ModuleEntry, ModuleLimits) async -> Result<ModuleCode, LoadRefusal> = {
             await ModuleFolder.code(of: $0, limits: $1)
@@ -126,10 +127,23 @@ package final class ModuleHub {
     @ObservationIgnored private(set) var reloadTimers: [String: Debouncer] = [:]
     @ObservationIgnored private(set) var reloadingAfterChange: Set<String> = []
     @ObservationIgnored private var changedAgain: Set<String> = []
+    // The build each dev module last loaded or reloaded, as the read that loaded it checked it,
+    // which a start runs while the module's folder holds no whole build of it (DevFolder.start).
+    // A start only runs it while it's the build of the module's entry, which is what the user
+    // allowed, and it goes with the module's Remove and with Developer mode.
+    @ObservationIgnored var kept: [String: DevBuild] = [:]
+    // What each dev module's folder last read as, for developer tooling, and where a change of it
+    // is told, which a test can record.
+    @ObservationIgnored private var publications: [String: PublicationState] = [:]
+    @ObservationIgnored var publicationLog: @Sendable (String, PublicationState) -> Void = {
+        PublicationLog.record($0, $1)
+    }
 
-    // The files of a dev module's folder that the watcher looks at.
+    // The files of a dev module's folder that the watcher looks at, the publication record among
+    // them, as its rename is the last step of every build the SDK publishes.
     static let watchedNames: Set<String> = [
         ModuleFolder.manifestName, ModuleFolder.codeName, SampleData.fileName,
+        PublicationRecord.fileName,
     ]
 
     // open and close open or close a panel in the layout, and the canvas then makes or releases
@@ -260,11 +274,14 @@ package final class ModuleHub {
     package func load(folder: URL) async -> LoadRefusal? {
         guard let store = await openedStore() else { return .unreadable }
         await openedInstalled()
-        let module: DevModule
+        let build: DevBuild
         switch await folderRead(folder, config.limits, config.inventory) {
         case .failure(let refusal): return logged(refusal)
-        case .success(let read): module = read
+        case .success(let snapshot):
+            guard let read = snapshot.build else { return .publication(snapshot.state) }
+            build = read
         }
+        let module = build.module
         // The lists can change while the folder is read and while the user answers, so the id is
         // checked before the approval and again after it, and nothing's granted until then. An
         // installed id is refused like a dev one, before anything's forgotten, as Heimdall keeps
@@ -286,6 +303,8 @@ package final class ModuleHub {
         }
         save(store.modules + [module], in: store)
         setProblem(id, nil)
+        kept[id] = build
+        notePublication(id, build.verified ? .complete : .legacy)
         refreshList()
         if let session = sessions[id] { startIfIdle(session) }
         return nil
@@ -293,58 +312,101 @@ package final class ModuleHub {
 
     // Reads the module's folder again, records the new code's hash, and starts the module afresh
     // if a panel of it is open. A version that asks for permissions the user hasn't answered
-    // waits for their Allow. A refusal keeps the module as it was, and a module that isn't
-    // running shows it in its panels. A folder that now holds another module takes its place in
-    // the list, the old module's panels close and Bifrost forgets the old id, as Remove would.
+    // waits for their Allow, and the module starts on exactly the build that was read and shown
+    // to them. A refusal keeps the module as it was, and a module that isn't running shows it in
+    // its panels. A folder that now holds another module takes its place in the list, the old
+    // module's panels close and Bifrost forgets the old id, as Remove would.
     //
     // A module that isn't in the list has no folder to read, so it's refused as one whose folder
     // has gone. The list can change while the folder is read and while the user answers, so the
     // entry has to be the same id from the same folder afterwards. If it was removed meanwhile
     // that's the same refusal, and if another folder with the id was loaded meanwhile, it's a
     // duplicate and the new entry stays. A folder that now holds an installed module's id is a
-    // duplicate too. A build with no host has no list, so nothing there can be reloaded. The
-    // Reload on an installed module's notice is restart.
+    // duplicate too, and so is one part way through a publication or with a publication record
+    // Bifrost can't use, as there's no whole build to take. A build with no host has no list, so
+    // nothing there can be reloaded. The Reload on an installed module's notice is restart.
     package func reload(_ id: String) async -> LoadRefusal? {
-        guard let store = await openedStore() else { return .folderGone }
+        switch await reread(id, watched: false) {
+        case .reloaded, .unchanged, .waiting: nil
+        case .refused(let refusal): refusal
+        }
+    }
+
+    // How a read of a dev module's folder for a Reload ended.
+    enum ReloadOutcome: Equatable {
+        // The module took the folder's build, and an open panel started afresh on it.
+        case reloaded
+        // The folder holds the build the module runs, so nothing restarted.
+        case unchanged
+        // The folder holds no whole build yet, which only the watch's reload waits for.
+        case waiting
+        case refused(LoadRefusal)
+    }
+
+    // The Reload, for a press of Reload or for the watch (watched). The watch waits quietly while
+    // the folder holds no whole build, with nothing on the row and the module running on, as the
+    // build that's still running puts it right, and the log says so (notePublication). The watch
+    // also leaves a module alone when the folder holds the build it already runs, so a build that
+    // changes nothing it uses restarts nothing, while a press of Reload always starts it afresh,
+    // as that's what it's pressed for.
+    func reread(_ id: String, watched: Bool) async -> ReloadOutcome {
+        guard let store = await openedStore() else { return .refused(.folderGone) }
         await openedInstalled()
         guard let old = store.modules.first(where: { $0.manifest.id == id }) else {
-            return .folderGone
+            return .refused(.folderGone)
         }
         let result = await folderRead(
             URL(filePath: old.folder, directoryHint: .isDirectory), config.limits,
             config.inventory)
-        if case .failure(let refusal) = place(of: old, in: store) { return refusal }
-        var module: DevModule
+        if case .failure(let refusal) = place(of: old, in: store) { return .refused(refusal) }
+        let build: DevBuild
         switch result {
         case .failure(let refusal):
             refused(id, logged(refusal))
-            return refusal
-        case .success(let read):
-            module = read
+            return .refused(refusal)
+        case .success(let snapshot):
+            notePublication(id, snapshot.state)
+            guard let read = snapshot.build else {
+                if watched { return .waiting }
+                refused(id, .publication(snapshot.state))
+                return .refused(.publication(snapshot.state))
+            }
+            build = read
         }
+        var module = build.module
         let newID = module.manifest.id
-        if let refusal = takenElsewhere(newID, replacing: id, in: store) { return refusal }
+        if watched, newID == id, runs(build, as: old) {
+            recordUnchanged(old, build, in: store)
+            return .unchanged
+        }
+        if let refusal = takenElsewhere(newID, replacing: id, in: store) {
+            return .refused(refusal)
+        }
         if let core {
             // A folder that now holds another id is a new module, so like a Load it starts from
             // nothing and its approval reads as a Load's.
             if newID != id { await core.forget(newID) }
             let outcome = await core.ask(module.entry, kind: newID == id ? .reload : .load)
-            if case .failure(let refusal) = place(of: old, in: store) { return refusal }
-            if let refusal = takenElsewhere(newID, replacing: id, in: store) { return refusal }
+            if case .failure(let refusal) = place(of: old, in: store) { return .refused(refusal) }
+            if let refusal = takenElsewhere(newID, replacing: id, in: store) {
+                return .refused(refusal)
+            }
             switch outcome {
             case .allowed:
                 core.allow(module.entry)
             case .denied:
                 setProblem(id, .moreNotAllowed)
-                return .moreNotAllowed
+                return .refused(.moreNotAllowed)
             case .cancelled:
                 // Bifrost called off the ask, shown or not, as Developer mode going off does,
                 // which isn't the user denying anything, so the module keeps its old version and
                 // its row says nothing about it.
-                return .cancelled
+                return .refused(.cancelled)
             }
         }
-        guard case .success(let index) = place(of: old, in: store) else { return .folderGone }
+        guard case .success(let index) = place(of: old, in: store) else {
+            return .refused(.folderGone)
+        }
         // The switch belongs to the folder's row, so the new read keeps it as it is now, even
         // when the folder holds another id, which then stays off real data as well.
         module.sampleData = store.modules[index].sampleData
@@ -352,15 +414,65 @@ package final class ModuleHub {
         modules[index] = module
         save(modules, in: store)
         setProblem(id, nil)
+        kept[newID] = build
         refreshList()
         if newID != id {
+            kept[id] = nil
+            publications[id] = nil
+            publications[newID] = build.verified ? .complete : .legacy
             if let session = sessions[id] { closeAll(session) }
             forgetLater(id)
             if let session = sessions[newID] { startIfIdle(session) }
         } else if let session = sessions[id] {
             startAgain(session, as: module.entry)
         }
-        return nil
+        return .reloaded
+    }
+
+    // True when the folder's build is the one the module already runs: the same code and manifest
+    // and, in sample mode, the same sample data, so a change it doesn't use, such as new sample
+    // data while it runs on real data, restarts nothing.
+    private func runs(_ build: DevBuild, as old: DevModule) -> Bool {
+        build.files.codeSha256 == old.sha256 && build.files.manifest == old.manifest
+            && (!old.sampleData || build.sampleSha256 == old.sampleSha256)
+    }
+
+    // Records the hashes of a folder that holds the build the module runs and keeps its bytes,
+    // and restarts nothing. A panel whose last start was refused starts now, though, as the folder
+    // holds a whole build again.
+    private func recordUnchanged(_ old: DevModule, _ build: DevBuild, in store: DevModuleStore) {
+        let id = old.manifest.id
+        if old.sampleSha256 != build.sampleSha256,
+            let index = store.modules.firstIndex(where: { $0.manifest.id == id })
+        {
+            var modules = store.modules
+            modules[index].sampleSha256 = build.sampleSha256
+            save(modules, in: store)
+        }
+        kept[id] = build
+        setProblem(id, nil)
+        guard let session = sessions[id], session.run == nil, session.runtime == nil,
+            let module = entry(id)
+        else { return }
+        startAgain(session, as: module)
+    }
+
+    // What the dev module's folder last read as at a Load or a Reload, for developer tooling, or
+    // nil before either has read it.
+    package func publication(of id: String) -> PublicationState? {
+        publications[id]
+    }
+
+    // Notes what the module's folder read as, and tells the log whenever that changes to anything
+    // but a whole build, or back to one, so a publication that stays part way, or a record Bifrost
+    // can't use, can be found without a line in the Event log for each build.
+    private func notePublication(_ id: String, _ state: PublicationState) {
+        let was = publications.updateValue(state, forKey: id)
+        guard state != was else { return }
+        let whole = { (state: PublicationState?) in
+            state == nil || state == .complete || state == .legacy
+        }
+        if !whole(state) || !whole(was) { publicationLog(id, state) }
     }
 
     // The Reload on an installed module's notice: the run ends and the module starts afresh from
@@ -405,6 +517,8 @@ package final class ModuleHub {
         guard let store, store.modules.contains(where: { $0.manifest.id == id }) else { return }
         save(store.modules.filter { $0.manifest.id != id }, in: store)
         setProblem(id, nil)
+        kept[id] = nil
+        publications[id] = nil
         refreshList()
         if let session = sessions[id] { closeAll(session) }
         forgetLater(id)
@@ -454,6 +568,8 @@ package final class ModuleHub {
         } else if was == true {
             for session in all where entry(session.id) == nil { closeAll(session) }
             core?.desk.clear(modules: Set(store?.modules.map(\.manifest.id) ?? []))
+            // Nothing dev runs now, and a start once it's back on reads each folder afresh.
+            kept.removeAll()
         }
     }
 
@@ -809,11 +925,12 @@ package final class ModuleHub {
         }
     }
 
-    // Reloads the module as a Reload would and says so in the Event log. A change while that
+    // Reloads the module as a Reload would and says so in the Event log, unless the folder holds
+    // the build the module runs, which restarts nothing and says nothing. A change while that
     // reload still reads the folder or waits for an Allow doesn't start a second one beside it:
     // the reload goes round once more when it ends, so it always finishes on the newest files. A
-    // refusal shows on the row and in the panels of a module that isn't running, and a change
-    // the watcher missed still gets the "code changed" notice at the next start.
+    // publication part way waits for the change that finishes it, and any other refusal shows on
+    // the row and in the panels of a module that isn't running.
     private func reloadAfterChange(_ id: String) async {
         guard isWatched(id) else { return }
         guard !reloadingAfterChange.contains(id) else {
@@ -823,7 +940,9 @@ package final class ModuleHub {
         reloadingAfterChange.insert(id)
         repeat {
             changedAgain.remove(id)
-            if await reload(id) == nil { log("\(id): Reloaded after its files changed.") }
+            if await reread(id, watched: true) == .reloaded {
+                log("\(id): Reloaded after its files changed.")
+            }
         } while changedAgain.contains(id) && isWatched(id)
         reloadingAfterChange.remove(id)
         changedAgain.remove(id)

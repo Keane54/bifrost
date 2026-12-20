@@ -494,6 +494,22 @@ counts Developer mode as off.
 records the SHA-256 of the code it read, and every later start checks the file against it. The
 manifest doesn't need `codeSha256` for a Load, but when it gives one, `module.js` has to match it.
 
+A folder the module SDK built also holds `bifrost-publication.json`, the publication record, which
+gives the SHA-256 of `module.js`, `bifrost-module.json` and `sample-data.json` (or says there's no
+sample data). The SDK writes it last, and while it's writing a build it keeps a marker,
+`.bifrost-publishing`, in the folder, so Bifrost reads every folder in one of four ways, each read
+going through one open folder (`DevFolder.read`):
+
+- A record that matches all three files is a whole build, and Bifrost checks, shows for approval
+  and runs exactly the bytes it read.
+- No record and no marker is a module an older SDK built, or one made by hand, read as Bifrost
+  always has.
+- The marker, or a record that doesn't match the files, is a build that's still being written.
+- A record that's cut short, isn't JSON, hasn't the record's shape, or has a `format` other than 1
+  is one Bifrost can't use, and it never falls back to reading the folder as an older SDK's.
+
+A Load of a folder that isn't a whole build is refused with "Bifrost couldn't read that folder."
+
 A folder Bifrost won't load leaves the list as it was, and Settings shows the reason under the
 button: one of the refusals in "The manifest", or one of these.
 
@@ -513,7 +529,18 @@ in the support folder (`docs/behaviour/stores.md`).
 ## Reload and Remove
 
 Reload reads a dev module's folder again and records the new code's hash, and if a panel of the
-module is open, the module starts afresh with what's there now. When the new manifest asks for
+module is open, the module starts afresh with what's there now. A folder that isn't a whole build
+(see "Loading a module from a folder") is refused with "Bifrost couldn't read that folder." and the
+module carries on as it was.
+
+Bifrost keeps the bytes of the build each dev module last loaded or reloaded, bound to that
+module's manifest and the approval you gave it, and a start runs them while the folder holds a
+build that's still being written, one Bifrost can't use, or a newer build it hasn't reloaded yet,
+so opening a panel part way through a build runs the last one that worked. A folder an older SDK
+built is read at every start as it always was, so a rebuild there that hasn't been reloaded shows
+"This module's code has changed since it was loaded." The kept build goes with Remove and when
+Developer mode goes off, and after a relaunch, with nothing kept, a start takes only a whole build
+of the module's own code or an older SDK's folder. When the new manifest asks for
 permissions you haven't answered yet, the approval shows first with the new ones marked, and
 "Don't allow" there keeps the module as it was and says "This version asked for permissions you
 denied, so the module wasn't reloaded." A manifest that now suggests a higher daily cap or another
@@ -537,13 +564,20 @@ the last save of both lists, along with Bifrost's other stores.
 ## Reloading as you build
 
 While Developer mode is on, Bifrost watches each dev module's folder with FSEvents for a change to
-`bifrost-module.json` or `module.js`, and to `sample-data.json` while the module uses sample data.
-300 ms after the last change it reloads the module exactly as Reload does, approvals included, and
-the Event log says "\<id\>: Reloaded after its files changed." A burst of writes from one build
-reloads once, and a change that lands while a reload runs brings one more reload after it, so the
-module always ends up on the newest files. Only those names directly in the folder count, so other
-files and subfolders change nothing. The watch follows the list, so a Load, a Remove or Developer
-mode going off changes what's watched, and an installed module is never watched.
+`bifrost-module.json`, `module.js` or `bifrost-publication.json`, and to `sample-data.json` while
+the module uses sample data. 300 ms after the last change it reloads the module exactly as Reload
+does, approvals included, and the Event log says "\<id\>: Reloaded after its files changed." A burst
+of writes from one build reloads once, and a change that lands while a reload runs brings one more
+reload after it, so the module always ends up on the newest files. A build that changes nothing the
+module uses, the same code and manifest and, while it uses sample data, the same sample data, only
+has its hashes recorded, and nothing restarts. A folder that's part way through a build, or has a
+record Bifrost can't use, isn't reloaded and shows nothing on the row, as the record's rename at the
+end of the build brings the reload. Bifrost's own log (Console, or `log stream` with the category
+`modules`) says each time a dev module's folder starts reading that way and when it's whole again,
+so a build that never finishes can be found while the Event log stays quiet. Only those names
+directly in the folder count, so other files and subfolders change nothing. The watch follows the
+list, so a Load, a Remove or Developer mode going off changes what's watched, and an installed
+module is never watched.
 
 ## Use sample data
 
@@ -553,9 +587,11 @@ author can see the module with data of their choosing. The switch is saved with 
 `dev-modules.json` and survives a Reload, and switching it either way asks nothing and starts an
 open module afresh. While it's on:
 
-- The calls that read your data answer from `sample-data.json` in the module's folder, which is read
-  again at every start: `sessions.list`, `usage.get`, `serviceStatus.get` and `llm.job`, which gets
-  the file's text or JSON answer. A call the file has no answer for gets `no-sample-data`.
+- The calls that read your data answer from `sample-data.json` in the module's folder:
+  `sessions.list`, `usage.get`, `serviceStatus.get` and `llm.job`, which gets the file's text or
+  JSON answer. A call the file has no answer for gets `no-sample-data`. A whole build's sample data
+  is the one its record names, read with the code, so a run never mixes two builds, and an older
+  SDK's folder has its file read again at every start.
 - Storage starts from the file's `storage` and lives in memory for that run, with the real caps, so
   nothing reaches the disk.
 - `notify` and `discuss.request` only write to the Event log, "Sample data: a notification,
