@@ -5,10 +5,12 @@
 // report one error, at the use. The compiler reports BF-CAP-006 for an API the minimum macOS lacks,
 // with the macOS that brings it, as TypeScript knows those from es2026's own libs and advises a
 // wider lib for them. For an API a module never has, the compiler reports BF-CAP-006 where
-// TypeScript's error at the API's own name is its advice to widen the lib or add Node's types,
-// and leaves TypeScript's error as it is anywhere else: one that isn't advice, such as fetch's
-// "Cannot find name", or one about the global the API is on, as Atomics.waitAsync's is about
-// Atomics, which the module config hides.
+// TypeScript's error at the API's own name is its advice to widen the lib or add Node's types, or
+// its "only refers to a type", which Blob, FormData, EventTarget and Event get as React's types
+// declare empty interfaces of those names, and where its advice is about the global an API is a
+// property of, as Atomics.waitAsync's is about Atomics, which the module config hides, at that
+// global. It leaves TypeScript's error as it is anywhere else, as for one that isn't advice, such
+// as fetch's "Cannot find name".
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
@@ -32,9 +34,10 @@ const framework = join(import.meta.dirname, '..')
 const template = join(framework, '..', 'create-module', 'template', 'tsconfig.json')
 const tsc = join(framework, 'node_modules', '.bin', 'tsc')
 
-// TypeScript's errors that advise a wider lib or Node's types: a property or a name that needs
-// another lib, one that needs the DOM, and Node's types with and without the types field.
-const advice = new Set(['TS2550', 'TS2583', 'TS2584', 'TS2580', 'TS2591'])
+// TypeScript's errors the compiler maps: those that advise a wider lib or Node's types, for a
+// property or a name that needs another lib, one that needs the DOM, and Node's types with and
+// without the types field, and "only refers to a type, but is being used as a value here".
+const advice = new Set(['TS2550', 'TS2583', 'TS2584', 'TS2580', 'TS2591', 'TS2693'])
 
 const cases = [
   ...floorLimited.map(({ name, macOS }) => ({ name, macOS: macOS as string | undefined })),
@@ -46,6 +49,9 @@ const use = 'export const used = '
 // Where the last part of the API's name starts on the use's line, which is where TypeScript puts
 // an error about the API itself.
 const columnOf = (name: string) => use.length + name.lastIndexOf('.') + 2
+// Where the global an API of two parts is a property of starts, which is where TypeScript puts an
+// error about that global, as for Atomics in Atomics.waitAsync.
+const objectColumnOf = (name: string) => (name.split('.').length === 2 ? use.length + 1 : 0)
 
 interface Found {
   readonly code: string
@@ -122,7 +128,9 @@ describe('everyApiTheRuntimeLacksFailsTheModuleTypeCheck', () => {
     const [error] = typescript
     assert.ok(error !== undefined)
     assert.equal(error.line, 1)
-    const aboutTheApi = advice.has(error.code) && error.column === columnOf(name)
+    const aboutTheApi =
+      advice.has(error.code) &&
+      (error.column === columnOf(name) || error.column === objectColumnOf(name))
     const unavailable =
       macOS === undefined
         ? `Bifrost modules can't use ${name}.`
