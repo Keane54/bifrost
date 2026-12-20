@@ -1,8 +1,9 @@
 // The module compiler: the one type check every author-facing tool goes through, so a build, a fix
 // preview and anything later all see a module the same way. check looks at the module as it is,
 // with the client's calls typed by what its manifest guarantees, and simulate looks at it with a
-// proposed change to requires, in memory, through exactly the same steps. Both run the build's own
-// manifest check first, so a manifest the build would refuse fails them with the build's error.
+// proposed change to requires, in memory, through exactly the same steps. Both read the manifest
+// with the build's own reader first, so a manifest the build would refuse, down to how its bytes
+// are saved, fails them with the build's error.
 // What a manifest guarantees is its effective floor (requirements.ts): for each capability, the
 // highest of the framework baseline, the revision that brought each permission it asks for and its
 // requires. An unguarded call to something above the floor comes back as BF-CAP-001, saying which
@@ -38,7 +39,7 @@ import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Manifest } from '../manifest.ts'
-import { checkManifest } from '../manifest.ts'
+import { parseManifest } from '../manifest.ts'
 import { floorLimited, hostExcluded, minimumMacOS } from '../module-runtime.ts'
 
 import type { CompilerSession, Found, FoundDiagnostic, ProjectFiles } from './adapter.ts'
@@ -449,13 +450,8 @@ export class ModuleCompiler {
       return realpathSync(path)
     }
     const manifestPath = file(manifest)
-    let json: unknown
-    try {
-      json = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error)
-      throw new ModuleCompilerError(`${manifest} isn't valid JSON: ${reason}`)
-    }
+    // The build's own reader, so the compiler takes and refuses exactly the bytes a build would.
+    const checked = parseManifest(readFileSync(manifestPath))
     return {
       files: {
         root,
@@ -463,7 +459,7 @@ export class ModuleCompiler {
         entry: file(module.entry ?? 'src/module.tsx'),
       },
       name: relative(root, manifestPath).split(sep).join('/'),
-      manifest: checkManifest(json),
+      manifest: checked,
     }
   }
 

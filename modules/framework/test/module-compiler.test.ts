@@ -38,8 +38,7 @@ import {
   isCompatible,
   requiredTypeScript,
 } from '../src/build/compiler/toolchain.ts'
-import { ManifestError } from '../src/build/manifest.ts'
-import { readManifest } from '../src/build/module-build.ts'
+import { ManifestError, readManifest } from '../src/build/manifest.ts'
 import type { ProjectChanges } from './module-compiler-fixture.ts'
 import {
   catalogue,
@@ -183,7 +182,8 @@ test('aPreviewMatchesAFreshCheckOfTheSavedChangeAndAFailedOneLeavesNothing', asy
 // A manifest the build would refuse fails the check with the build's own error, and a proposed
 // change with a bad shape fails the preview the same way, as the manifest it would leave fails the
 // build: requires as written, so "3" isn't taken for 3, an empty one, and a name that isn't one.
-// Only a file that isn't JSON at all gets the compiler's own reason.
+// A file that isn't JSON at all is the build's notJSON too, and only a missing file gets the
+// compiler's own reason.
 test('aManifestTheBuildWouldRefuseFailsTheCheckAndThePreviewAsTheBuildDoes', async t => {
   const fixture = join(import.meta.dirname, 'module-compiler', 'project', 'bifrost-module.json')
   const manifest = JSON.parse(readFileSync(fixture, 'utf8'))
@@ -223,10 +223,7 @@ test('aManifestTheBuildWouldRefuseFailsTheCheckAndThePreviewAsTheBuildDoes', asy
   const older = project(t, { files: { 'bifrost-module.json': '{ "requires": { "slack": 2 } }' } })
   await assert.rejects(compiler(t).check({ root: older }), new ManifestError('olderFramework'))
   const broken = project(t, { files: { 'bifrost-module.json': '{ "requires": ' } })
-  await assert.rejects(
-    compiler(t).check({ root: broken }),
-    new ModuleCompilerError("bifrost-module.json isn't valid JSON: Unexpected end of JSON input"),
-  )
+  await assert.rejects(compiler(t).check({ root: broken }), new ManifestError('notJSON'))
   const root = project(t)
   rmSync(join(root, 'src', 'module.tsx'))
   await assert.rejects(

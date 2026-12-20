@@ -6,11 +6,17 @@
 import type { BuildModuleOptions, Built, BundleOptions } from './module-build.ts'
 import { buildModuleWithInputs, bundleWithInputs } from './module-build.ts'
 
+export { BuildError, sha256 } from './files.ts'
 export type { Manifest, ManifestRefusal, PermissionId, Requires } from './manifest.ts'
-export { checkManifest, checkRequires, ManifestError, permissionIds } from './manifest.ts'
+export {
+  checkManifest,
+  checkRequires,
+  ManifestError,
+  permissionIds,
+  readManifest,
+} from './manifest.ts'
 export type { BuildModuleOptions, Built, BundleOptions } from './module-build.ts'
-export { BuildError, readManifest, sha256 } from './module-build.ts'
-export { checkSampleData, SampleDataError } from './sample-data.ts'
+export { checkSampleData, readSampleData, SampleDataError } from './sample-data.ts'
 export type { Version } from './version.ts'
 export { checkTag, parseVersion } from './version.ts'
 
