@@ -1,0 +1,182 @@
+// Moving a tsconfig made before the SDK's module config onto it, through Eir, on the compiler
+// fixture's project with older settings in place of its own: the scaffold's tsconfig from before
+// the module config, one with comments and an extends chain, and one whose extends is already a
+// list. The module config goes into extends, last, the settings the tsconfig sets itself that
+// would override it come out, comments and every other setting stay, a config it extends is named
+// and never edited, and one outside the module's folder isn't touched at all. Vitest runs this file
+// as it is: pnpm exec vitest run framework/test/eir/module-config.test.ts, from modules/.
+import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+import { onTestFinished, test } from 'vitest'
+
+import type { Result } from '../../src/eir/index.ts'
+import { apply, plan } from '../../src/eir/index.ts'
+import { catalogue, project, sdk, tree } from '../module-compiler-fixture.ts'
+
+const t = { onTestFinished }
+const options = { catalogue, sdk }
+const migrate = { remedy: 'extend-module-config' } as const
+const config = '"@bifrost-modules/module-framework/tsconfig.module.json"'
+
+// The scaffold's tsconfig before the module config, with its own target, lib and types.
+const scaffold = [
+  "// Checks the module's code as Bifrost runs it, with no DOM and no Node, so fetch, document or",
+  '// process is a type error.',
+  '{',
+  '  "compilerOptions": {',
+  '    "strict": true,',
+  '    "target": "es2022",',
+  '    "lib": ["es2022"],',
+  '    "types": [],',
+  '    "module": "preserve",',
+  '    "moduleResolution": "bundler",',
+  '    "jsx": "react-jsx",',
+  '    "verbatimModuleSyntax": true,',
+  '    "noEmit": true,',
+  '    "paths": { "~/*": ["./src/*"] }',
+  '  },',
+  '  "include": ["src"]',
+  '}',
+  '',
+].join('\n')
+
+// A tsconfig that extends one of the module's own beside it, which sets lib, with comments on
+// both sides of what changes.
+const chained = [
+  '{',
+  "  // Shared with the module's tests.",
+  '  "extends": "./tsconfig.base.json",',
+  '  "compilerOptions": {',
+  '    "target": "es2022", /* the old default */',
+  '    "strict": true,',
+  '    "module": "preserve",',
+  '    "moduleResolution": "bundler",',
+  '    "jsx": "react-jsx",',
+  '    "paths": { "~/*": ["./src/*"] }',
+  '  },',
+  '  "include": ["src"]',
+  '}',
+  '',
+].join('\n')
+const base = '{\n  "compilerOptions": {\n    "lib": ["es2022", "dom"]\n  }\n}\n'
+
+function planned(result: Result): Extract<Result, { outcome: 'planned' }> {
+  assert.equal(result.outcome, 'planned', JSON.stringify(result))
+  return result as Extract<Result, { outcome: 'planned' }>
+}
+
+test.each<{
+  how: string
+  files: Record<string, string>
+  after: string
+  removes: string[]
+  inherited: string[]
+}>([
+  {
+    how: "the scaffold's tsconfig from before the module config",
+    files: { 'tsconfig.json': scaffold },
+    after: scaffold
+      .replace('{\n  "compilerOptions"', `{\n  "extends": ${config},\n  "compilerOptions"`)
+      .replace('    "target": "es2022",\n', '')
+      .replace('    "lib": ["es2022"],\n', ''),
+    removes: ['target', 'lib'],
+    inherited: [],
+  },
+  {
+    how: 'a tsconfig with comments and an extends chain',
+    files: { 'tsconfig.json': chained, 'tsconfig.base.json': base },
+    after: chained
+      .replace(
+        '"extends": "./tsconfig.base.json"',
+        `"extends": ["./tsconfig.base.json", ${config}]`,
+      )
+      .replace('    "target": "es2022",', ''),
+    removes: ['target'],
+    inherited: ['lib'],
+  },
+  {
+    how: 'a tsconfig that extends a list',
+    files: {
+      'tsconfig.json': chained.replace('"./tsconfig.base.json"', '["./tsconfig.base.json"]'),
+      'tsconfig.base.json': base,
+    },
+    after: chained
+      .replace(
+        '"extends": "./tsconfig.base.json"',
+        `"extends": ["./tsconfig.base.json", ${config}]`,
+      )
+      .replace('    "target": "es2022",', ''),
+    removes: ['target'],
+    inherited: ['lib'],
+  },
+])('$how moves onto the module config', async ({ files, after, removes, inherited }) => {
+  const root = project(t, { files })
+  const before = readFileSync(join(root, 'tsconfig.json'), 'utf8')
+  const folder = tree(dirname(root))
+  const result = planned(await plan({ root }, migrate, options))
+  assert.deepEqual(result.changes, [{ file: 'tsconfig.json', before, after }])
+  assert.deepEqual(
+    { extends: result.extends, removes: result.removes, inherited: result.inherited },
+    { extends: config.slice(1, -1), removes, inherited },
+  )
+  // The preview reads the new text in place of the file, and no longer asks for the module config.
+  assert.equal(
+    result.diagnostics.some(each => each.code === 'BF-CAP-005'),
+    false,
+  )
+  assert.deepEqual(tree(dirname(root)), folder)
+  // Applied, the file is what the plan said, the config it extends is as it was, and the check
+  // afterwards finds what the preview did.
+  const applied = await apply({ root }, migrate, { ...options, plan: result.planId })
+  assert.equal(applied.outcome, 'applied', JSON.stringify(applied))
+  assert.equal(applied.previewed, true)
+  assert.equal(readFileSync(join(root, 'tsconfig.json'), 'utf8'), after)
+  if ('tsconfig.base.json' in files) {
+    assert.equal(readFileSync(join(root, 'tsconfig.base.json'), 'utf8'), base)
+  }
+  assert.equal((await apply({ root }, migrate, options)).outcome, 'unchanged')
+})
+
+// The fixture's own tsconfig already extends the module config, so there's nothing to do.
+test('aTsconfigThatExtendsTheModuleConfigChangesNothing', async () => {
+  const root = project(t)
+  const result = await plan({ root }, migrate, options)
+  assert.equal(result.outcome, 'unchanged')
+  assert.equal(result.reason, 'extends-module-config')
+})
+
+// A tsconfig the module shares from beside its folder belongs to more than the module, so it's
+// refused rather than edited.
+test('aTsconfigOutsideTheModuleIsNeverEdited', async () => {
+  const root = project(t)
+  const shared = join(dirname(root), 'shared')
+  writeFileSync(join(root, 'tsconfig.json'), scaffold)
+  mkdirSync(shared)
+  const outside = scaffold
+    .replace('"./src/*"', '"../module/src/*"')
+    .replace('"include": ["src"]', '"include": ["../module/src"]')
+  writeFileSync(join(shared, 'tsconfig.json'), outside)
+  const folder = tree(dirname(root))
+  for (const result of [
+    await plan({ root, tsconfig: '../shared/tsconfig.json' }, migrate, options),
+    await apply({ root, tsconfig: '../shared/tsconfig.json' }, migrate, options),
+  ]) {
+    assert.equal(result.outcome, 'refused', JSON.stringify(result))
+    assert.equal(result.refusal, 'outside-module')
+    assert.equal(result.file, '../shared/tsconfig.json')
+  }
+  assert.deepEqual(tree(dirname(root)), folder)
+})
+
+// A plan from before the tsconfig was edited is refused, and the edit stays.
+test('anApplyAfterAnEditToTheTsconfigRefusesTheStalePlan', async () => {
+  const root = project(t, { files: { 'tsconfig.json': scaffold } })
+  const { planId } = planned(await plan({ root }, migrate, options))
+  const edited = scaffold.replace('"noEmit": true', '"noEmit": false')
+  writeFileSync(join(root, 'tsconfig.json'), edited)
+  const result = await apply({ root }, migrate, { ...options, plan: planId })
+  assert.equal(result.refusal, 'stale-plan')
+  assert.equal(readFileSync(join(root, 'tsconfig.json'), 'utf8'), edited)
+})

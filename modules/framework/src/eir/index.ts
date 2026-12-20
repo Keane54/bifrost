@@ -29,23 +29,23 @@ import { compareAndSwap, encode, sha256 } from './files.ts'
 import type { Hint } from './hints.ts'
 import { hintsFor } from './hints.ts'
 import { Changed, Look } from './look.ts'
+import { moduleConfig } from './module-config.ts'
 import { canonical, planIdOf, toolchainOf } from './plan-id.ts'
 import { raiseMinimum } from './raise-minimum.ts'
 
 export type { Hint } from './hints.ts'
 
 // What an author asks Eir for: the module's minimum of a capability raised to a revision, as
-// bifrost-module fix --require slack@3 asks.
-export type Request = {
-  readonly remedy: 'raise-minimum'
-  readonly capability: string
-  readonly revision: number
-}
+// bifrost-module fix --require slack@3 asks, or its tsconfig moved onto the SDK's module config.
+export type Request =
+  | { readonly remedy: 'raise-minimum'; readonly capability: string; readonly revision: number }
+  | { readonly remedy: 'extend-module-config' }
 
 // Why Eir didn't make a change it was asked for: the plan it was given isn't the one the module
 // gives now; a file changed after Eir read it, so the write would have lost an edit; the preview
-// shows this SDK can't meet the change; or the change would be to a file outside the module.
-export type Refusal = 'stale-plan' | 'changed' | 'unsupported' | 'outside-module'
+// shows this SDK can't meet the change, or still has what the change was for; or the change would
+// be to a file outside the module.
+export type Refusal = 'stale-plan' | 'changed' | 'unsupported' | 'unresolved' | 'outside-module'
 
 // A file a plan changes, with its text before and after.
 export interface Change {
@@ -214,11 +214,21 @@ async function run(
 }
 
 function propose(look: Look, request: Request): Promise<Proposal> {
-  return raiseMinimum.propose(look, request)
+  switch (request.remedy) {
+    case 'raise-minimum':
+      return raiseMinimum.propose(look, request)
+    case 'extend-module-config':
+      return moduleConfig.propose(look, request)
+  }
 }
 
 function refusalOf(request: Request, preview: Diagnostics): Refusal | undefined {
-  return raiseMinimum.refusal(preview, request)
+  switch (request.remedy) {
+    case 'raise-minimum':
+      return raiseMinimum.refusal(preview, request)
+    case 'extend-module-config':
+      return moduleConfig.refusal(preview, request)
+  }
 }
 
 function refused(
