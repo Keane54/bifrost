@@ -9,6 +9,7 @@
     "../src/build",
     "../src/release",
     "../src/cli.ts",
+    "../src/format.ts",
     "../src/renderer/reconciler.d.ts"
   ],
   "exclude": ["**/*.test-d.ts", "**/*.test-d.tsx", "module-compiler"]

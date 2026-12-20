@@ -1,0 +1,242 @@
+// The one way a diagnostic reads, which the bifrost-module command, the build and later the dev
+// command all use: the module compiler's diagnostics, and any other kind a command reports, such
+// as a manifest the build refuses, as the text an author reads or as the versioned JSON an agent
+// or CI reads. It only renders. What stops a build is each command's call, and nothing here reads
+// a file or prints a line.
+//
+// A diagnostic reads `<file>:<line>:<column> - <code>: <message>`, with any part it hasn't got left
+// out, so `<file>:<line> - <code>: <message>`, `<file> - <code>: <message>` or `<code>: <message>`,
+// with what the author can do about it indented underneath. A message never says where it is, as
+// the place in front of it does, and the lines after the first of a multi-line message, as
+// TypeScript's can be, go underneath it at their own indentation. Diagnostics come in the order of
+// where they are, so the same findings always read the same, whatever order they were found in.
+// The JSON is { schemaVersion: 1, diagnostics }, with each diagnostic in that order and every field
+// it has kept as it is, so an agent can act on the fields without reading the text.
+import type { CatalogueCapability, ModuleDiagnostic } from './build/compiler/index.ts'
+import { byCodePoint } from './build/manifest.ts'
+
+// Any other kind of finding a command reports, as plain data: a manifest or sample data the build
+// refuses, an error from the bundler or a refusal of the build's own. Every field it has goes into
+// the JSON as it is, so it can carry whatever an agent would act on, such as a refusal's name.
+export interface Finding {
+  // A stable code, when it has one.
+  readonly code?: string
+  // From the module's folder, with / between folders, and line and column from 1, each left out
+  // or null when the finding hasn't got it.
+  readonly file?: string | null
+  readonly line?: number | null
+  readonly column?: number | null
+  readonly message: string
+  // What the author can do about it, a line each.
+  readonly remedies?: readonly string[]
+  readonly [field: string]: unknown
+}
+
+// What a command has to report: the compiler's diagnostics as a check gave them, and any findings
+// of other kinds.
+export interface Report {
+  readonly diagnostics?: readonly ModuleDiagnostic[]
+  readonly findings?: readonly Finding[]
+}
+
+export interface FormatOptions {
+  // How each capability is named, from the catalogue the check used, such as Slack for slack. One
+  // the list doesn't have goes by its name.
+  readonly capabilities?: readonly Pick<CatalogueCapability, 'name' | 'title'>[]
+}
+
+// The JSON form, which goes up a version only when a reader of this one would misread it.
+export interface MachineReport {
+  readonly schemaVersion: 1
+  readonly diagnostics: readonly (ModuleDiagnostic | Finding)[]
+}
+
+// The line a build that a type error stopped starts with, naming the folder it left as it was.
+export const typeCheckFailed = (folder: string): string => `Type check failed. ${folder} unchanged.`
+
+// The size of a built module.js.
+export const moduleSize = (bytes: number): string => `module.js is ${bytes} bytes.`
+
+// The report as an author reads it, a diagnostic at a time, or an empty string when it's empty.
+export function formatText(report: Report, options: FormatOptions = {}): string {
+  return ordered(report)
+    .flatMap(entry => lines(entry, options))
+    .join('\n')
+}
+
+// The report as JSON, which is all a command in machine mode puts on stdout.
+export function formatJSON(report: Report): string {
+  return JSON.stringify(machineReport(report), null, 2)
+}
+
+export function machineReport(report: Report): MachineReport {
+  return { schemaVersion: 1, diagnostics: ordered(report).map(({ record }) => record) }
+}
+
+// A diagnostic or a finding, as the report said which it is, with its place and code.
+interface Entry {
+  readonly source: { readonly diagnostic: ModuleDiagnostic } | { readonly finding: Finding }
+  readonly record: ModuleDiagnostic | Finding
+  readonly file: string | null
+  readonly line: number | null
+  readonly column: number | null
+  readonly code: string | null
+}
+
+function entry(source: Entry['source']): Entry {
+  const record = 'diagnostic' in source ? source.diagnostic : source.finding
+  return {
+    source,
+    record,
+    file: record.file ?? null,
+    line: record.line ?? null,
+    column: record.column ?? null,
+    code: record.code ?? null,
+  }
+}
+
+function ordered(report: Report): Entry[] {
+  return [
+    ...(report.diagnostics ?? []).map(diagnostic => entry({ diagnostic })),
+    ...(report.findings ?? []).map(finding => entry({ finding })),
+  ].sort(byPlace)
+}
+
+// By file, line, column and code, with what a diagnostic hasn't got ahead of what it has, so one
+// about the whole module or a whole file comes before one at a line in it, and then by everything
+// else it holds, so two at the same place still always come in the same order.
+function byPlace(one: Entry, other: Entry): number {
+  return (
+    compare(one.file, other.file, byCodePoint) ||
+    compare(one.line, other.line, (a, b) => a - b) ||
+    compare(one.column, other.column, (a, b) => a - b) ||
+    compare(one.code, other.code, byCodePoint) ||
+    byCodePoint(canonical(one.record), canonical(other.record))
+  )
+}
+
+function compare<T>(one: T | null, other: T | null, by: (a: T, b: T) => number): number {
+  if (one === null || other === null) return (one === null ? 0 : 1) - (other === null ? 0 : 1)
+  return by(one, other)
+}
+
+// JSON with every object's keys sorted, so a record's fields compare the same in any order.
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (value !== null && typeof value === 'object') {
+    const fields = Object.entries(value).filter(([, each]) => each !== undefined)
+    const sorted = fields.sort(([a], [b]) => byCodePoint(a, b))
+    return `{${sorted.map(([key, each]) => `${JSON.stringify(key)}:${canonical(each)}`).join(',')}}`
+  }
+  return JSON.stringify(value) ?? 'null'
+}
+
+// The place, the code and the message's first line on one line, then the rest of the message and
+// what goes under it, each indented.
+function lines(each: Entry, options: FormatOptions): string[] {
+  const { message, under } =
+    'diagnostic' in each.source
+      ? render(each.source.diagnostic, options)
+      : { message: each.source.finding.message, under: each.source.finding.remedies ?? [] }
+  const [first = '', ...rest] = message.split('\n')
+  const what = each.code === null ? first : `${each.code}: ${first}`
+  const place = placeOf(each)
+  return [
+    place === '' ? what : `${place} - ${what}`,
+    ...rest.map(line => (line.startsWith(indent) ? line : `${indent}${line}`)),
+    ...under.map(line => `${indent}${line}`),
+  ]
+}
+
+const indent = '  '
+
+// The file, then its line and then its column, as far as the diagnostic has them.
+function placeOf({ file, line, column }: Entry): string {
+  if (file === null) return ''
+  if (line === null) return file
+  return column === null ? `${file}:${line}` : `${file}:${line}:${column}`
+}
+
+// The message one of the compiler's diagnostics reads as, and the remedies and details that go
+// under it.
+function render(
+  record: ModuleDiagnostic,
+  options: FormatOptions,
+): { message: string; under: readonly string[] } {
+  switch (record.code) {
+    case 'BF-CAP-001': {
+      const title = titleOf(record.capability, options)
+      const message =
+        `${record.operation} requires ${title} ${record.introduced}. ` +
+        `This module guarantees ${title} ${record.minimum}.`
+      return { message, under: [] }
+    }
+    case 'BF-CAP-002':
+      return { message: record.message, under: [] }
+    case 'BF-CAP-003':
+      return {
+        message: `Capability checks require ${record.setting}.`,
+        under: [`Set "${record.setting}": true in ${record.file}.`],
+      }
+    case 'BF-CAP-004':
+      return { message: 'Capability checks skipped for this file.', under: uncheckedRemedy(record) }
+    case 'BF-CAP-005':
+      return { message: record.message, under: extraDetails(record) }
+    case 'BF-CAP-006':
+      return { message: record.message, under: unavailableDetails(record) }
+    default:
+      return { message: record.message, under: [] }
+  }
+}
+
+function titleOf(capability: string, options: FormatOptions): string {
+  return options.capabilities?.find(({ name }) => name === capability)?.title ?? capability
+}
+
+type Unchecked = Extract<ModuleDiagnostic, { code: 'BF-CAP-004' }>
+type Extra = Extract<ModuleDiagnostic, { code: 'BF-CAP-005' }>
+type Unavailable = Extract<ModuleDiagnostic, { code: 'BF-CAP-006' }>
+
+// How to have the file checked, for the reason the check skipped it.
+function uncheckedRemedy({ reason, project, tsconfig }: Unchecked): string[] {
+  if (reason === 'ts-nocheck') return ['Remove // @ts-nocheck.']
+  if (reason === 'checkJs') return ['Enable checkJs or add // @ts-check.']
+  if (project === undefined) return []
+  return [`This file belongs to ${project}. Configure ${tsconfig} to check it directly.`]
+}
+
+// The most APIs a BF-CAP-005 lists by name before it says how many more there are.
+const namesShown = 10
+
+// What BF-CAP-005 gives beyond its message: the APIs the declarations add, or for a tsconfig that
+// doesn't extend the module config, the extends to set and its own settings to take out.
+function extraDetails({ names = [], extends: config, remove = [] }: Extra): string[] {
+  const details: string[] = []
+  if (names.length > 0) {
+    const more = names.length > namesShown ? ` and ${names.length - namesShown} more` : ''
+    details.push(`APIs: ${names.slice(0, namesShown).join(', ')}${more}.`)
+  }
+  if (config !== undefined) details.push(`Set "extends": "${config}".`)
+  if (remove.length > 0) details.push(`Remove these overrides: ${remove.join(', ')}.`)
+  return details
+}
+
+// What BF-CAP-006 gives beyond its message: where the declaration the use reached is and what
+// brought it in, and the directive that hides TypeScript's error, when there's one.
+function unavailableDetails({ declaration, suppressedBy }: Unavailable): string[] {
+  const details: string[] = []
+  if (declaration !== undefined) {
+    details.push(`Declared at ${declaration.file}:${declaration.line}.`)
+    if (declaration.dependency !== undefined) {
+      details.push(`Types added by ${declaration.dependency}.`)
+    } else if (declaration.setting === 'extends') {
+      details.push("tsconfig.json doesn't extend the SDK's module configuration.")
+    } else if (declaration.setting !== undefined) {
+      details.push(`Types added by "${declaration.setting}" in tsconfig.json.`)
+    }
+  }
+  if (suppressedBy !== undefined) {
+    details.push(`// @${suppressedBy} suppresses TypeScript errors. Runtime checks still apply.`)
+  }
+  return details
+}

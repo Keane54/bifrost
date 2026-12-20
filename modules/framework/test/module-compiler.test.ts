@@ -1796,7 +1796,9 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
 // The production files that could reach for the compiler: every package's own code and scripts,
 // leaving out tests and the private lab package, which only proves the API. Only the module
 // compiler's adapter may import TypeScript, and only the build tools may use the module compiler,
-// so neither ever reaches the runtime SDK or a module's bundle.
+// so neither ever reaches the runtime SDK or a module's bundle. The diagnostics' formatter renders
+// what the compiler finds, so it takes the compiler's types, and only its types, on one line of
+// import type.
 test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
   const production = ['framework/src', 'create-module/src', 'protocol', 'host-check', 'scripts']
   const files = production.flatMap(folder =>
@@ -1817,5 +1819,13 @@ test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
       .map(file => relative(modules, file).split(sep).join('/'))
       .sort()
   assert.deepEqual(importers(typescript), ['framework/src/build/compiler/adapter.ts'])
-  for (const file of importers(compiler)) assert.match(file, /^framework\/src\/build\//)
+  const formatter = 'framework/src/format.ts'
+  for (const file of importers(compiler)) {
+    if (file !== formatter) assert.match(file, /^framework\/src\/build\//)
+  }
+  const reaching = readFileSync(join(modules, formatter), 'utf8')
+    .split('\n')
+    .filter(line => compiler.test(line))
+  assert.ok(reaching.length > 0, `${formatter} no longer takes the compiler's types`)
+  for (const line of reaching) assert.match(line, /^import type \{[^}]*\} from '/, line)
 })

@@ -1,0 +1,352 @@
+// Tests the diagnostics' formatter: the layout with each part of a place left out cleanly, what
+// goes under a message, every approved text word for word, one order whatever order the findings
+// came in, and the JSON with every field kept, and then what it makes of a real check. Vitest runs
+// this file as it is: pnpm exec vitest run framework/test/format.test.ts, from modules/.
+import assert from 'node:assert/strict'
+
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
+
+import type { ModuleDiagnostic } from '../src/build/compiler/index.ts'
+import { ModuleCompiler } from '../src/build/compiler/index.ts'
+import { unmeetable } from '../src/build/compiler/requirements.ts'
+import type { Finding, Report } from '../src/format.ts'
+import {
+  formatJSON,
+  formatText,
+  machineReport,
+  moduleSize,
+  typeCheckFailed,
+} from '../src/format.ts'
+import { catalogue, project, sdk } from './module-compiler-fixture.ts'
+
+const capabilities = [{ name: 'slack', title: 'Slack' }]
+
+const search: ModuleDiagnostic = {
+  code: 'BF-CAP-001',
+  file: 'src/dashboard.tsx',
+  line: 42,
+  column: 23,
+  operation: 'slack.search',
+  capability: 'slack',
+  minimum: 2,
+  introduced: 3,
+  source: 'requires',
+  manifest: 'bifrost-module.json',
+  fixes: ['guard', 'raise-minimum'],
+}
+
+const typeError: ModuleDiagnostic = {
+  code: 'TS2322',
+  category: 'error',
+  file: 'src/module.tsx',
+  line: 9,
+  column: 14,
+  message: "Type 'string' is not assignable to type 'number'.",
+}
+
+const text = (report: Report) => formatText(report, { capabilities })
+
+// A place reads as far as the finding has it, and a part after one that's missing never shows, as
+// a column without a line, or a line without a file, says nothing on its own.
+test('aPlaceLeavesOutWhatItHasntGot', () => {
+  const at = (place: Partial<Finding>): Finding => ({ code: 'BF-X', message: 'Why.', ...place })
+  const cases: [Finding, string][] = [
+    [at({ file: 'src/a.ts', line: 3, column: 7 }), 'src/a.ts:3:7 - BF-X: Why.'],
+    [at({ file: 'src/a.ts', line: 3 }), 'src/a.ts:3 - BF-X: Why.'],
+    [at({ file: 'src/a.ts', line: 3, column: null }), 'src/a.ts:3 - BF-X: Why.'],
+    [at({ file: 'src/a.ts' }), 'src/a.ts - BF-X: Why.'],
+    [at({ file: 'src/a.ts', line: null, column: 7 }), 'src/a.ts - BF-X: Why.'],
+    [at({}), 'BF-X: Why.'],
+    [at({ file: null, line: 3, column: 7 }), 'BF-X: Why.'],
+    [{ file: 'bifrost-module.json', message: 'Why.' }, 'bifrost-module.json - Why.'],
+    [{ message: 'Why.' }, 'Why.'],
+  ]
+  for (const [finding, line] of cases) {
+    assert.equal(formatText({ findings: [finding] }), line, JSON.stringify(finding))
+  }
+  assert.equal(formatText({}), '')
+})
+
+// Remedies go under the message, two spaces in, and so do the lines after the first of a message
+// that has several, as TypeScript's chained messages do, each keeping its own indentation, or
+// taking two spaces when it has none, so it can't read as a diagnostic of its own.
+test('remediesAndAMessagesOtherLinesGoUnderIt', () => {
+  const chained: ModuleDiagnostic = {
+    ...typeError,
+    message: [
+      "Type '{ a: string; }' is not assignable to type 'Shape'.",
+      "  Types of property 'a' are incompatible.",
+      "    Type 'string' is not assignable to type 'number'.",
+    ].join('\n'),
+  }
+  assert.equal(
+    text({ diagnostics: [chained] }),
+    [
+      "src/module.tsx:9:14 - TS2322: Type '{ a: string; }' is not assignable to type 'Shape'.",
+      "  Types of property 'a' are incompatible.",
+      "    Type 'string' is not assignable to type 'number'.",
+    ].join('\n'),
+  )
+  const finding: Finding = {
+    file: 'src/a.ts',
+    message: 'First line.\nSecond line.',
+    remedies: ['Do this.', 'Or that.'],
+  }
+  assert.equal(
+    text({ findings: [finding] }),
+    ['src/a.ts - First line.', '  Second line.', '  Do this.', '  Or that.'].join('\n'),
+  )
+})
+
+// Each text the user approved, word for word, made from the diagnostic's own fields.
+test('eachApprovedTextReadsWordForWord', () => {
+  assert.equal(
+    text({ diagnostics: [search] }),
+    'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires Slack 3. ' +
+      'This module guarantees Slack 2.',
+  )
+  // A capability the catalogue given doesn't name goes by its name.
+  assert.equal(
+    formatText({ diagnostics: [search] }),
+    'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires slack 3. ' +
+      'This module guarantees slack 2.',
+  )
+
+  // BF-CAP-002 is the compiler's own message, so these come from requirements.ts.
+  const slack = { name: 'slack', title: 'Slack', baseline: 1, latest: 3 }
+  const unmet = unmeetable(
+    { slack: 4, teams: 1 },
+    { capabilities: [slack], operations: [], permissions: [], releases: [] },
+  ).map(
+    (each): ModuleDiagnostic => ({
+      code: 'BF-CAP-002',
+      category: 'error',
+      file: 'bifrost-module.json',
+      line: null,
+      column: null,
+      ...each,
+    }),
+  )
+  assert.equal(
+    text({ diagnostics: unmet }),
+    [
+      'bifrost-module.json - BF-CAP-002: requires.slack exceeds SDK support ' +
+        '(4 requested, 3 supported).',
+      "bifrost-module.json - BF-CAP-002: requires.teams isn't a capability. Known: slack.",
+    ].join('\n'),
+  )
+
+  const nullChecks: ModuleDiagnostic = {
+    code: 'BF-CAP-003',
+    file: 'tsconfig.json',
+    line: null,
+    column: null,
+    setting: 'strictNullChecks',
+  }
+  assert.equal(
+    text({ diagnostics: [nullChecks] }),
+    [
+      'tsconfig.json - BF-CAP-003: Capability checks require strictNullChecks.',
+      '  Set "strictNullChecks": true in tsconfig.json.',
+    ].join('\n'),
+  )
+
+  const skipped = (
+    file: string,
+    reason: 'ts-nocheck' | 'checkJs' | 'references',
+    project?: string,
+  ): ModuleDiagnostic => ({
+    code: 'BF-CAP-004',
+    file,
+    line: null,
+    column: null,
+    reason,
+    ...(project === undefined ? {} : { project }),
+    tsconfig: 'tsconfig.json',
+  })
+  assert.equal(
+    text({
+      diagnostics: [
+        skipped('src/a.ts', 'ts-nocheck'),
+        skipped('src/b.js', 'checkJs'),
+        skipped('src/c.ts', 'references', 'lib/tsconfig.json'),
+      ],
+    }),
+    [
+      'src/a.ts - BF-CAP-004: Capability checks skipped for this file.',
+      '  Remove // @ts-nocheck.',
+      'src/b.js - BF-CAP-004: Capability checks skipped for this file.',
+      '  Enable checkJs or add // @ts-check.',
+      'src/c.ts - BF-CAP-004: Capability checks skipped for this file.',
+      '  This file belongs to lib/tsconfig.json. Configure tsconfig.json to check it directly.',
+    ].join('\n'),
+  )
+
+  const names = Array.from({ length: 12 }, (_, index) => `api${index + 1}`)
+  const extra: ModuleDiagnostic[] = [
+    {
+      code: 'BF-CAP-005',
+      category: 'warning',
+      file: 'node_modules/leaky-lib/index.d.ts',
+      line: null,
+      column: null,
+      message: 'leaky-lib adds types for APIs Bifrost may not support.',
+      dependency: 'leaky-lib',
+      names,
+    },
+    {
+      code: 'BF-CAP-005',
+      category: 'warning',
+      file: 'src/dom.ts',
+      line: 1,
+      column: null,
+      message: 'src/dom.ts adds types for APIs Bifrost may not support.',
+      dependency: 'src/dom.ts',
+      names: ['fetch', 'Request'],
+    },
+    {
+      code: 'BF-CAP-005',
+      category: 'warning',
+      file: 'tsconfig.json',
+      line: null,
+      column: null,
+      message: "Use the SDK's module configuration in tsconfig.json.",
+      setting: 'extends',
+      extends: '@bifrost-modules/module-framework/tsconfig.module.json',
+      remove: ['target', 'lib'],
+    },
+  ]
+  assert.equal(
+    text({ diagnostics: extra }),
+    [
+      'node_modules/leaky-lib/index.d.ts - BF-CAP-005: leaky-lib adds types for APIs Bifrost ' +
+        'may not support.',
+      `  APIs: ${names.slice(0, 10).join(', ')} and 2 more.`,
+      'src/dom.ts:1 - BF-CAP-005: src/dom.ts adds types for APIs Bifrost may not support.',
+      '  APIs: fetch, Request.',
+      "tsconfig.json - BF-CAP-005: Use the SDK's module configuration in tsconfig.json.",
+      '  Set "extends": "@bifrost-modules/module-framework/tsconfig.module.json".',
+      '  Remove these overrides: target, lib.',
+    ].join('\n'),
+  )
+
+  const use = (extraFields: object): ModuleDiagnostic => ({
+    code: 'BF-CAP-006',
+    category: 'error',
+    file: 'src/module.tsx',
+    line: 4,
+    column: 1,
+    message: 'Math.sumPrecise requires macOS 26.2. This module supports 26.0.',
+    api: 'Math.sumPrecise',
+    macOS: '26.2',
+    ...extraFields,
+  })
+  const declared = (cause: object) => ({
+    declaration: { file: 'node_modules/leaky-lib/index.d.ts', line: 3, ...cause },
+  })
+  assert.equal(
+    text({
+      diagnostics: [
+        use({ ...declared({ dependency: 'leaky-lib' }), suppressedBy: 'ts-ignore' }),
+        use({ ...declared({ setting: 'extends' }), line: 5 }),
+        use({ ...declared({ setting: 'lib' }), line: 6 }),
+      ],
+    }),
+    [
+      'src/module.tsx:4:1 - BF-CAP-006: Math.sumPrecise requires macOS 26.2. This module ' +
+        'supports 26.0.',
+      '  Declared at node_modules/leaky-lib/index.d.ts:3.',
+      '  Types added by leaky-lib.',
+      '  // @ts-ignore suppresses TypeScript errors. Runtime checks still apply.',
+      'src/module.tsx:5:1 - BF-CAP-006: Math.sumPrecise requires macOS 26.2. This module ' +
+        'supports 26.0.',
+      '  Declared at node_modules/leaky-lib/index.d.ts:3.',
+      "  tsconfig.json doesn't extend the SDK's module configuration.",
+      'src/module.tsx:6:1 - BF-CAP-006: Math.sumPrecise requires macOS 26.2. This module ' +
+        'supports 26.0.',
+      '  Declared at node_modules/leaky-lib/index.d.ts:3.',
+      '  Types added by "lib" in tsconfig.json.',
+    ].join('\n'),
+  )
+
+  assert.equal(typeCheckFailed('dist'), 'Type check failed. dist unchanged.')
+  assert.equal(moduleSize(155679), 'module.js is 155679 bytes.')
+})
+
+// The findings come out in the order of their place, with what has no place first, a whole file
+// before a line in it, then by code, and then by everything else they hold, whatever order they
+// came in, in the text and the JSON alike.
+test('theOrderIsTheSameWhateverOrderTheFindingsCameIn', () => {
+  const findings: Finding[] = [
+    { message: 'The out folder has to be inside the module.' },
+    { file: 'bifrost-module.json', message: "bifrost-module.json isn't valid JSON." },
+    { code: 'BF-X', file: 'src/a.ts', line: 2, message: 'B.', extra: 2 },
+    { code: 'BF-X', file: 'src/a.ts', line: 2, message: 'B.', extra: 1 },
+    { code: 'BF-X', file: 'src/a.ts', line: 10, column: 1, message: 'C.' },
+    { code: 'BF-X', file: 'src/a.ts', line: 2, column: 5, message: 'D.' },
+  ]
+  const diagnostics = [typeError, search]
+  const want = [
+    'The out folder has to be inside the module.',
+    "bifrost-module.json - bifrost-module.json isn't valid JSON.",
+    'src/a.ts:2 - BF-X: B.',
+    'src/a.ts:2 - BF-X: B.',
+    'src/a.ts:2:5 - BF-X: D.',
+    'src/a.ts:10:1 - BF-X: C.',
+    'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires Slack 3. ' +
+      'This module guarantees Slack 2.',
+    "src/module.tsx:9:14 - TS2322: Type 'string' is not assignable to type 'number'.",
+  ].join('\n')
+  const first = machineReport({ diagnostics, findings })
+  for (let turn = 0; turn < 6; turn++) {
+    const shuffled = (list: readonly Finding[]) =>
+      list.map((_, index) => list[(index + turn) % list.length] as Finding).reverse()
+    const report = { diagnostics: [...diagnostics].reverse(), findings: shuffled(findings) }
+    assert.equal(text(report), want, `turn ${turn}`)
+    assert.deepEqual(machineReport(report), first, `turn ${turn}`)
+  }
+  // The two at the same place differ only in a field the text doesn't show, which still orders
+  // them.
+  const same = first.diagnostics.filter(each => 'message' in each && each.message === 'B.')
+  assert.deepEqual(
+    same.map(each => (each as Finding).extra),
+    [1, 2],
+  )
+})
+
+// The JSON is the version and the diagnostics in the text's order, each with every field it had
+// and nothing made from prose, and it's all the text there is, so it parses as it is.
+test('theJsonKeepsEveryFieldAndNothingElse', () => {
+  const refusal: Finding = {
+    file: 'bifrost-module.json',
+    message: "bifrost-module.json isn't valid JSON.",
+    refusal: 'notJSON',
+  }
+  const suppressed: ModuleDiagnostic = { ...search, suppressedBy: 'ts-expect-error' }
+  const report = { diagnostics: [typeError, suppressed], findings: [refusal] }
+  const json = formatJSON(report)
+  assert.deepEqual(JSON.parse(json), {
+    schemaVersion: 1,
+    diagnostics: [refusal, suppressed, typeError],
+  })
+  assert.deepEqual(JSON.parse(json), machineReport(report))
+  assert.deepEqual(JSON.parse(formatJSON({})), { schemaVersion: 1, diagnostics: [] })
+  assert.match(json, /^\{\n {2}"schemaVersion": 1,\n/)
+})
+
+// What the formatter makes of a real check of the compiler's fixture, with the catalogue's
+// titles: the unguarded search and the ordinary type error, in the order of their lines.
+test('aRealCheckReadsAsTheLayoutSays', async (t: TestContext) => {
+  const compiler = new ModuleCompiler({ catalogue, sdk })
+  t.onTestFinished(() => compiler.close())
+  const { diagnostics } = await compiler.check({ root: project(t) })
+  assert.equal(
+    formatText({ diagnostics }, { capabilities: catalogue.capabilities }),
+    [
+      'src/module.tsx:6:24 - BF-CAP-001: slack.search requires Slack 3. ' +
+        'This module guarantees Slack 2.',
+      "src/module.tsx:9:14 - TS2322: Type 'string' is not assignable to type 'number'.",
+    ].join('\n'),
+  )
+})
