@@ -65,7 +65,7 @@ extension HubRig {
         reads.openAll()
         hub.folderRead = { folder, limits, inventory in
             await reads.pass()
-            return await DevFolder.load(folder, limits: limits, inventory: inventory)
+            return await DevFolder.read(folder, limits: limits, inventory: inventory)
         }
         return reads
     }
@@ -84,7 +84,10 @@ struct ModuleHubWatchTests {
         let folder = try rig.moduleFolder("ideas", code: "draw()")
         #expect(await hub.load(folder: folder) == nil)
         #expect(watcher.folders == [ModuleFolder.path(of: folder)])
-        #expect(watcher.names == ["bifrost-module.json", "module.js", "sample-data.json"])
+        #expect(
+            watcher.names == [
+                "bifrost-module.json", "module.js", "sample-data.json", "bifrost-publication.json",
+            ])
         hub.panelOpened(mainPanel)
         #expect(await waitUntil { rig.pids.count == 1 })
 
@@ -149,7 +152,7 @@ struct ModuleHubWatchTests {
         let gate = TestGate()
         defer { gate.openAll() }
         hub.folderRead = { folder, limits, inventory in
-            let read = await DevFolder.load(folder, limits: limits, inventory: inventory)
+            let read = await DevFolder.read(folder, limits: limits, inventory: inventory)
             await gate.pass()
             return read
         }

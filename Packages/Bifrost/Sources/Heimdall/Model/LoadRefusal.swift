@@ -28,6 +28,10 @@ package enum LoadRefusal: Error, Sendable, Equatable {
     // runs: an install or a Load is refused before anything's asked or written, and a start
     // before any host spawns.
     case needsNewerBifrost(Incompatibility)
+    // A Load, a Reload or a start found a dev module's folder part way through a publication, or
+    // with a publication record this Bifrost can't use, so there's no whole build to take from it.
+    // The watch after a change never shows it, as a build that's still running puts it right.
+    case publication(PublicationState)
 
     // The texts the user approved with the mockups on 2026-11-30, 2026-12-01 and 2026-12-07, and
     // needsNewerBifrost's with the host inventory decisions on 2026-12-17.
@@ -53,6 +57,9 @@ package enum LoadRefusal: Error, Sendable, Equatable {
                 + "them. Remove it and install it again."
         case .sampleData(let refusal): refusal.text
         case .needsNewerBifrost(let incompatibility): incompatibility.text
+        // Until the user approves words of its own, it says what an unreadable folder does,
+        // which it is as far as a whole build goes.
+        case .publication: LoadRefusal.unreadable.text
         case .cancelled: ""
         }
     }

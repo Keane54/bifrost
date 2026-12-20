@@ -108,6 +108,7 @@ const refusals = new Set([
   'SampleDataError',
   'ModuleCompilerError',
   'ReleaseError',
+  'PublishError',
 ])
 
 // The formatter, and each capability's title from the SDK's catalogue, so BF-CAP-001 says Slack.
@@ -213,25 +214,36 @@ async function failed(error: unknown, command: Command): Promise<number> {
     console.log(format.formatJSON({ diagnostics, findings }, { outcome }))
     return code
   }
-  if (!bundled) console.error(error instanceof Error ? error.message : String(error))
+  // A refusal whose words aren't approved yet has none, and says nothing here, as --json has it.
+  const message = error instanceof Error ? error.message : String(error)
+  if (!bundled && message !== '') console.error(message)
   await show(diagnostics)
   return code
 }
 
-// A refusal as a finding, with the file it's about and the refusal's name where it has them.
+// A refusal as a finding, with the file it's about, the refusal's name, and a publication's code
+// and details, where it has them.
 function finding(error: unknown): Finding {
   if (!(error instanceof Error)) return { message: String(error) }
   const refusal = 'refusal' in error && typeof error.refusal === 'string' ? error.refusal : null
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : null
+  const details = 'details' in error && isRecord(error.details) ? error.details : {}
   const files: Record<string, string> = {
     ManifestError: 'bifrost-module.json',
     SampleDataError: 'sample-data.json',
   }
   const file = files[error.name]
   return {
+    ...details,
+    ...(code === null || error.name !== 'PublishError' ? {} : { code }),
     ...(file === undefined ? {} : { file }),
     message: error.message,
     ...(refusal === null ? {} : { refusal }),
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 interface BundlerMessage {

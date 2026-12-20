@@ -60,7 +60,10 @@ Run it in a module's folder, usually through the module's own scripts:
 - `bifrost-module build` checks `bifrost-module.json` and `sample-data.json` the way Bifrost will,
   type checks the module through its `tsconfig.json`, bundles `src/module.tsx` into one script and
   writes `dist`, the folder Bifrost Dev loads. A type error, a capability call the manifest doesn't
-  guarantee or a file the check can't look at stops it, and `dist` stays as it was.
+  guarantee or a file the check can't look at stops it, and `dist` stays as it was. The build
+  rewrites only the files that changed and writes `bifrost-publication.json` last, the record of
+  each file's SHA-256 that tells Bifrost the build is whole, and a second build into the same
+  folder waits for the first.
   `--allow-unchecked` lets a module with files the check can't look at, such as JavaScript without
   checkJs, build all the same, only partially validated, and `--json` puts the outcome on stdout as
   JSON and nothing else.

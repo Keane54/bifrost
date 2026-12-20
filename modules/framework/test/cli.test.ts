@@ -95,6 +95,26 @@ test('aBuildTheCheckStopsExits1WithWhatItFound', () => {
   assert.deepEqual(readdirSync(join(root, 'dist')), ['old.js'])
 })
 
+// A publication whose write fails is a refusal, with the approved line on stderr and, in JSON, its
+// code and what failed as fields of its finding.
+test('aPublicationThatCantWriteExits1WithCouldntUpdate', () => {
+  // A folder where module.js goes can't be renamed over.
+  const root = tempModule(t, { 'dist/module.js/inside.txt': 'in the way' })
+  const done = command(root, 'build')
+  assert.equal(done.status, 1)
+  assert.equal(done.stdout, '')
+  assert.match(done.stderr, /^Couldn't update dist: \S/)
+  const machine = command(root, 'build', '--json')
+  assert.equal(machine.status, 1)
+  const report = JSON.parse(machine.stdout)
+  assert.equal(report.outcome, 'refused')
+  const [finding] = report.diagnostics
+  assert.equal(finding.code, 'BF-PUB-002')
+  assert.equal(finding.folder, 'dist')
+  assert.equal(typeof finding.reason, 'string')
+  assert.match(finding.message, /^Couldn't update dist: /)
+})
+
 test.each([
   { wrong: 'an unknown flag', args: ['build', '--verbose'] },
   { wrong: 'a release with no tag', args: ['release', '--allow-unchecked'] },

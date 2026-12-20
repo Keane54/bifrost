@@ -356,7 +356,12 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   assert.doesNotMatch(building.output, /\[WARNING\]|tsconfig/i)
   const dist = join(folder, 'dist')
   const files = readdirSync(dist).sort()
-  assert.deepEqual(files, ['bifrost-module.json', 'module.js', 'sample-data.json'])
+  assert.deepEqual(files, [
+    'bifrost-module.json',
+    'bifrost-publication.json',
+    'module.js',
+    'sample-data.json',
+  ])
   const built = JSON.parse(readFileSync(join(dist, 'bifrost-module.json'), 'utf8'))
   const hash = createHash('sha256')
     .update(readFileSync(join(dist, 'module.js')))

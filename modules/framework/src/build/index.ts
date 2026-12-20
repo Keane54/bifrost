@@ -33,9 +33,10 @@ export async function bundle(options: BundleOptions): Promise<string> {
 }
 
 // Checks the manifest and the sample data, type checks the module, bundles the code, checks the
-// out folder holds none of the files the code was bundled from, and only then empties it and
-// writes exactly module.js, bifrost-module.json with codeSha256, and sample-data.json when there's
-// one, so a build that's refused leaves the last one as it was. A type error, a capability call
+// out folder holds none of the files the code was bundled from, and only then publishes exactly
+// module.js, bifrost-module.json with codeSha256, and sample-data.json when there's one, with the
+// record Bifrost checks them against, so a build that's refused leaves the last one as it was and
+// Bifrost never takes a build that's only part way in. A type error, a capability call
 // the manifest doesn't guarantee or a file the check can't look at throws a CheckError with the
 // diagnostics, unless allowUnchecked lets the last of those through.
 export async function buildModule(options: BuildModuleOptions): Promise<Built> {

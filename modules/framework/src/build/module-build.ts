@@ -3,7 +3,7 @@
 // how much of module.js each bundled file gave, can serve the workspace's own tests without
 // becoming part of the published API. index.ts wraps it and re-exports the public parts.
 import { Buffer } from 'node:buffer'
-import { lstatSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import type { BuildFailure, Message } from 'esbuild'
@@ -15,6 +15,7 @@ import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
 import { BuildError, sha256 } from './files.ts'
 import { readManifest } from './manifest.ts'
+import { publish } from './publish.ts'
 import { readSampleData } from './sample-data.ts'
 
 export interface BundleOptions {
@@ -125,9 +126,9 @@ export interface BuiltWithInputs extends Built {
 
 // The one real build, which buildModule wraps. It checks the manifest and the sample data, type
 // checks the module through the module compiler, bundles the code, checks the out folder holds none
-// of the files the code was bundled from, and only then empties it and writes exactly module.js,
-// bifrost-module.json with codeSha256, and sample-data.json when there's one, so a build that's
-// refused leaves the last one as it was.
+// of the files the code was bundled from, and only then publishes module.js, bifrost-module.json
+// with codeSha256, and sample-data.json when there's one (publish.ts), so a build that's refused
+// leaves the last one as it was, and the out folder ends up holding only what it published.
 export async function buildModuleWithInputs(options: BuildModuleOptions): Promise<BuiltWithInputs> {
   const root = resolve(options.root)
   const entry = options.entry ?? 'src/module.tsx'
@@ -149,18 +150,15 @@ export async function buildModuleWithInputs(options: BuildModuleOptions): Promis
   refuseAnOutTheCodeUses(root, out, options.out ?? 'dist', Object.keys(bundled.inputs))
   const codeSha256 = sha256(code)
 
-  rmSync(out, { recursive: true, force: true })
-  mkdirSync(out)
-  writeFileSync(join(out, 'module.js'), code)
-  const built = { ...manifest, codeSha256 }
-  writeFileSync(join(out, 'bifrost-module.json'), `${JSON.stringify(built, null, 2)}\n`)
-  if (sample !== null) writeFileSync(join(out, 'sample-data.json'), sample)
+  const built = Buffer.from(`${JSON.stringify({ ...manifest, codeSha256 }, null, 2)}\n`)
+  await publish(out, { code, manifest: built, sample }, { folder })
   return { out, codeSha256, bytes: code.length, validation, diagnostics, inputs: bundled.inputs }
 }
 
-// The build empties its out folder first, so it has to be a folder of its own at the top of the
-// module: not the module itself or anywhere outside it, not a folder the module's own files are
-// in, and not one that holds something else, such as src, test, node_modules or a dot folder.
+// The build leaves only what it published in its out folder, so it has to be a folder of its own
+// at the top of the module: not the module itself or anywhere outside it, not a folder the
+// module's own files are in, and not one that holds something else, such as src, test,
+// node_modules or a dot folder.
 // Names are compared ignoring case, as a Mac's disk does, but a disk can fold more than that
 // (\u017Fsrc is src on APFS), so a folder that's there is also checked on the disk: it has to be
 // a plain folder, not a file or a link, and not the same one as any of the folders above.
@@ -201,9 +199,9 @@ function outFolder(root: string, out: string, files: readonly string[]): string 
   return path
 }
 
-// The bundle comes before the out folder's emptied, so an out folder that holds a file the code
-// imports, such as a lib folder of the module's own, is refused rather than emptied. Both sides
-// go through the disk's real path, which on a Mac also settles the case of each name.
+// The bundle comes before anything in the out folder goes, so an out folder that holds a file the
+// code imports, such as a lib folder of the module's own, is refused rather than emptied. Both
+// sides go through the disk's real path, which on a Mac also settles the case of each name.
 function refuseAnOutTheCodeUses(
   root: string,
   out: string,
