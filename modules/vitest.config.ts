@@ -63,14 +63,27 @@ const projects = [
       name: 'workspace',
       root: '.',
       include: ['test/*.test.ts'],
-      // The slowest test, the old clients' workflow step, takes about 6 s on a quiet machine, and
-      // the packages test's set-up builds and packs both packages in about 3 s, so a minute only
+      // The packages test has a project of its own, below.
+      exclude: ['test/packages.test.ts'],
+      // The slowest test, the old clients' workflow step, takes about 6 s on a quiet machine, so a
+      // minute only stops a hang.
+      testTimeout: 60_000,
+    },
+  },
+  {
+    test: {
+      // pack.ts clears the framework's lib/ and builds it again, and host-check's tests and the
+      // framework's SDK tests read it, so a test that runs pack.ts is in this project or
+      // create-module's, which run one file at a time, each in a group of its own after every other
+      // project. test/vitest-config.test.ts holds the packing tests to that.
+      name: 'workspace:packages',
+      root: '.',
+      include: ['test/packages.test.ts'],
+      // The set-up builds and packs both packages in about 3 s on a quiet machine, so a minute only
       // stops a hang.
       testTimeout: 60_000,
       hookTimeout: 60_000,
-      // The packages test's pack.ts clears the framework's lib/ and builds it again, and
-      // host-check's tests and the framework's SDK tests read it, so this project runs in a group
-      // after theirs.
+      fileParallelism: false,
       sequence: { groupOrder: 1 },
     },
   },
@@ -82,9 +95,8 @@ const projects = [
       // The scaffold and workflow tests take under a second on a quiet machine, and many times
       // that under load, so 30 s only stops a hang. The clean-machine tests set their own.
       testTimeout: 30_000,
-      // The clean-machine test packs both packages, which clears and rebuilds lib/ as the
-      // workspace's packages test does, and installs a module offline, so the files run one at a
-      // time, in a group after the workspace's.
+      // The clean-machine test packs both packages, as the packages test does, and installs a
+      // module offline, so the files run one at a time, in a group after the packages test's.
       fileParallelism: false,
       sequence: { groupOrder: 2 },
     },
@@ -101,10 +113,10 @@ const projects = [
   },
 ]
 
-// The source coverage covers: each package's src, by project name less :types, and the
-// workspace's scripts for its own tests.
+// The source coverage covers: each package's src, by project name less anything after a colon,
+// and the workspace's scripts for its own tests.
 const coveredSource = [
-  ...new Set(projects.map(project => project.test.name.replace(/:types$/, ''))),
+  ...new Set(projects.map(project => project.test.name.replace(/:.*$/, ''))),
 ].map(name => (name === 'workspace' ? 'scripts' : `${name}/src`))
 
 export default defineConfig({

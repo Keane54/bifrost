@@ -17,8 +17,10 @@ AppKit way, never as a copy of the TypeScript code.
   passed.
 - The workspace's tests keep `node:assert/strict`, as they did under node:test, and new tests can
   use `expect`. Vite's loader runs the test files and is more forgiving than Node's, so a test that
-  proves what real Node does (a child process, the CLI, a package's exports, the compiler, or code
-  a generator writes) runs Node itself with `spawnSync(process.execPath, ...)`, asks
+  proves what real Node does (a child process, the CLI, a package's exports, the compiler, or code a
+  generator writes) runs Node itself with `spawnSync(process.execPath, ...)`, asks
   `import.meta.resolve`, or has its project hand the files to Node with `server.deps.external`. A
-  child that runs Vitest leaves the `VITEST` variables out of its environment, and a test that
-  rebuilds `lib/` runs in a later `sequence.groupOrder` than the tests that read it.
+  child that runs Vitest leaves the `VITEST` variables out of its environment, and a test that runs
+  `scripts/pack.ts`, which clears and rebuilds `lib/`, goes in the `workspace:packages` or
+  `create-module` project, which run one file at a time after every other project;
+  test/vitest-config.test.ts lists those tests.
