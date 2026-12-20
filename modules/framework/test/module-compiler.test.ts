@@ -279,6 +279,29 @@ test('aRequirementTheSdkCantMeetIsBfCap002InACheckAndAPreviewAlike', async t => 
   assert.deepEqual(teams, await compiler(t).check({ root: saved }))
 })
 
+// BF-CAP-002 comes in the order of the capabilities' names, by code point, whatever order the
+// manifest's requires has them in, so a preview that adds entries reads exactly as a fresh check of
+// the manifest saved with them, however its keys were written.
+test('bfCap002ComesInNameOrderWhateverTheManifestsKeyOrder', async t => {
+  const root = project(t)
+  const preview = await compiler(t).simulate(
+    { root },
+    { requires: { teams: 1, slack: 4, github: 2, calendar: 1 } },
+  )
+  const unmet = (result: Diagnostics) =>
+    result.diagnostics.flatMap(each => (each.code === 'BF-CAP-002' ? [each.capability] : []))
+  assert.deepEqual(unmet(preview), ['calendar', 'github', 'slack', 'teams'])
+  const orders = [
+    { slack: 4, teams: 1, github: 2, calendar: 1 },
+    { calendar: 1, github: 2, slack: 4, teams: 1 },
+    { teams: 1, calendar: 1, slack: 4, github: 2 },
+  ]
+  for (const requires of orders) {
+    const saved = await compiler(t).check({ root: applied(t, root, requires) })
+    assert.deepEqual(saved, preview, Object.keys(requires).join(', '))
+  }
+})
+
 // Each source of a minimum decides it on its own, and a tie goes to the most fundamental of them,
 // the baseline, then a permission, then requires, as that's the one
 // that would still guarantee the revision without the others. The catalogue's slack-read is

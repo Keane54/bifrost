@@ -269,21 +269,21 @@ test('aRequirementTheRealSdkCantMeetIsBfCap002', async t => {
       ...shared,
       line: null,
       column: null,
-      message: 'requires.slack exceeds SDK support (2 requested, 1 supported).',
-      capability: 'slack',
-      requested: 2,
-      supported: 1,
-    },
-    {
-      ...shared,
-      line: null,
-      column: null,
       message:
         "requires.github isn't a capability. " +
         'Known: storage, notify, bifrost-data, jobs, discuss, slack, links.',
       capability: 'github',
       requested: 1,
       supported: null,
+    },
+    {
+      ...shared,
+      line: null,
+      column: null,
+      message: 'requires.slack exceeds SDK support (2 requested, 1 supported).',
+      capability: 'slack',
+      requested: 2,
+      supported: 1,
     },
   ])
   const saved = sdkProject(t, { code: slackOnly.join('\n'), requires })
