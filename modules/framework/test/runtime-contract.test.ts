@@ -2,8 +2,8 @@
 // (see runtime-contract.ts), has to be what the table, the module config and the probes make now,
 // so a table entry or a probe the Swift test hasn't got fails here first. The probes have to match
 // the table too: every API the minimum macOS lacks has its behaviour and nothing else has one,
-// nothing the contract says a module has is in the table, and the host's rows are the globals the
-// framework declares for a module plus the host's own.
+// every API a module never has says why, nothing the contract says a module has is in the table,
+// and the host's rows are the globals the framework declares for a module plus the host's own.
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,9 +11,14 @@ import { Script } from 'node:vm'
 
 import { test } from 'vitest'
 
-import { floorLimited, hostExcluded } from '../src/build/module-runtime.ts'
+import {
+  behindEngineFlags,
+  floorLimited,
+  hostExcluded,
+  withheldByHost,
+} from '../src/build/module-runtime.ts'
 import type { Row } from './runtime-contract.ts'
-import { contractFiles, contractRows, fixtureFolder } from './runtime-contract.ts'
+import { contractFiles, contractRows, declaredIn, fixtureFolder } from './runtime-contract.ts'
 import { hostGlobals, later } from './runtime-probes.ts'
 
 const regenerate =
@@ -27,9 +32,11 @@ const contract = () => {
   return made
 }
 
+// Finder's .DS_Store is left out, as git ignores it and Finder can drop one in any folder.
 test('theFixtureIsWhatTheTableTheConfigAndTheProbesMake', () => {
   const { files } = contract()
-  assert.deepEqual(readdirSync(fixtureFolder).sort(), [...files.keys()].sort(), regenerate)
+  const listed = readdirSync(fixtureFolder).filter(name => name !== '.DS_Store')
+  assert.deepEqual(listed.sort(), [...files.keys()].sort(), regenerate)
   for (const [name, text] of files) {
     assert.equal(readFileSync(join(fixtureFolder, name), 'utf8'), text, `${name}: ${regenerate}`)
   }
@@ -37,6 +44,23 @@ test('theFixtureIsWhatTheTableTheConfigAndTheProbesMake', () => {
 
 test('everyApiTheMinimumMacOSLacksHasItsBehaviourAndNothingElseHasOne', () => {
   assert.deepEqual(Object.keys(later).sort(), floorLimited.map(({ name }) => name).sort())
+})
+
+// The table's two reasons split what a module never has, with nothing in both or in neither, and
+// each excluded row in the fixture carries its own.
+test('everyApiAModuleNeverHasSaysWhy', () => {
+  assert.deepEqual(
+    withheldByHost.filter(name => behindEngineFlags.includes(name)),
+    [],
+  )
+  assert.deepEqual([...hostExcluded].sort(), [...withheldByHost, ...behindEngineFlags].sort())
+  const reasons = contract().rows.flatMap(row =>
+    row.kind === 'hostExcluded' ? [[row.name, row.reason]] : [],
+  )
+  assert.deepEqual(reasons, [
+    ...withheldByHost.map(name => [name, 'host']),
+    ...behindEngineFlags.map(name => [name, 'flag']),
+  ])
 })
 
 test('everyRowHasItsOwnName', () => {
@@ -61,31 +85,26 @@ test('nothingTheContractSaysAModuleHasIsInTheTable', () => {
   )
 })
 
-// The host's rows are each global the framework declares for a module's code, each of console's
-// methods among them, and the host's own three that the framework's code uses.
+// The host's rows are each global the framework declares for a module's code, however it's
+// declared, and each method of one, console's among them, which TypeScript's checker finds in
+// globals.ts, and the host's own three that the framework's code uses. A global with methods of
+// its own, as console has, is covered by their rows.
 test('theHostRowsAreTheGlobalsTheFrameworkDeclaresAndTheHostsOwn', () => {
-  const globals = readFileSync(join(import.meta.dirname, '..', 'src', 'globals.ts'), 'utf8')
-  const declared = [...globals.matchAll(/^ {2}(?:function|var) (\w+)/gm)].map(match => match[1])
-  const consoleBlock = /^ {2}interface Console \{\n([\s\S]*?)^ {2}\}/m.exec(globals)?.[1] ?? ''
-  const methods = [...consoleBlock.matchAll(/^ {4}(\w+)\(/gm)].map(match => `console.${match[1]}`)
-  assert.deepEqual(methods, [
-    'console.log',
-    'console.info',
-    'console.warn',
-    'console.error',
-    'console.debug',
-  ])
-  const expected = [
-    ...declared.filter(name => name !== 'console'),
+  const file = join(import.meta.dirname, '..', 'src', 'globals.ts')
+  const { globals, members } = declaredIn([file])
+  const ours = ({ files }: { files: readonly string[] }) =>
+    files.some(each => each.toLowerCase() === file.toLowerCase())
+  const methods = members.filter(ours).map(({ name }) => name)
+  const declared = [
+    ...globals
+      .filter(ours)
+      .map(({ name }) => name)
+      .filter(name => !methods.some(method => method.startsWith(`${name}.`))),
     ...methods,
-    '__bifrostSend',
-    '__bifrostCall',
-    '__bifrostEnvironment',
   ]
-  assert.deepEqual(
-    hostGlobals.map(({ name }) => name),
-    expected,
-  )
+  assert.ok(declared.includes('setTimeout') && declared.includes('console.log'), `${declared}`)
+  const own = ['__bifrostSend', '__bifrostCall', '__bifrostEnvironment']
+  assert.deepEqual(hostGlobals.map(({ name }) => name).sort(), [...declared, ...own].sort())
 })
 
 // Node parses the probe as a script, which catches a mistake in the generator before a Swift run

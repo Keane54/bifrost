@@ -6,7 +6,9 @@
 // host's globals in runtime-probes.ts, which have to be there and behave; the APIs the minimum
 // macOS lacks, from module-runtime.ts, which have to be there exactly when the Mac running the
 // test is at or past the macOS that brings them, and behave when they are; and everything the
-// table says a module never has, which mustn't be there. runtime-contract.test.ts holds the
+// table says a module never has, which mustn't be there, each with why: the host keeps it away on
+// every macOS, or JavaScriptCore keeps it behind a flag that a macOS after 26 could turn on, which
+// the Swift test reports there rather than fails. runtime-contract.test.ts holds the
 // committed files to what this makes now, so a table entry the Swift test hasn't got fails there.
 // Once the table, the config or a probe has changed, node test/runtime-contract.ts writes them
 // again.
@@ -19,7 +21,12 @@ import type { Symbol as CompilerSymbol } from 'typescript/sync'
 import { API, SymbolFlags } from 'typescript/sync'
 
 import { callable, jsName } from '../src/build/compiler/widening.ts'
-import { floorLimited, hostExcluded, minimumMacOS } from '../src/build/module-runtime.ts'
+import {
+  behindEngineFlags,
+  floorLimited,
+  minimumMacOS,
+  withheldByHost,
+} from '../src/build/module-runtime.ts'
 import { moduleLibs } from './module-libs.ts'
 import { builtIns, consoleLine, hostGlobals, later, syntax } from './runtime-probes.ts'
 
@@ -49,6 +56,8 @@ export interface Row {
   readonly check?: string
   // The first macOS with the API, for an API the minimum macOS lacks.
   readonly macOS?: string
+  // Why a module never has the API: the host keeps it away, or a JavaScriptCore flag is off.
+  readonly reason?: 'host' | 'flag'
 }
 
 // The iterator protocol's methods, which TypeScript declares on the Iterator interface that every
@@ -73,21 +82,32 @@ const readOnly: FileSystemCallbacks = {
 
 const isValue = (symbol: CompilerSymbol) => (symbol.flags & SymbolFlags.Value) !== 0
 
-// Every global value the module config declares, and every method of one, by its JavaScript name:
-// the statics a constructor's interface holds, what its instances have on their prototype, the
-// members of an object such as Math, and the functions and classes of a namespace such as Intl.
-// The program has one empty file in memory and the config's lib list, so nothing else adds to it,
-// and the globals come from a place in a lib file, as the compiler's own search for extra
-// declarations reads them.
-export function declaredByConfig(): { globals: string[]; members: string[] } {
-  const entry = join(import.meta.dirname, 'runtime-contract-scope.ts')
+// A global or a method TypeScript declares, by its JavaScript name, with the files that declare it
+// as the checker gives them, which are canonical paths, lower-case on a Mac.
+export interface Declared {
+  readonly name: string
+  readonly files: readonly string[]
+}
+
+// Every global value a program with the module config's libs and the files given declares, and
+// every method of one, by its JavaScript name: the statics a constructor's interface holds, what
+// its instances have on their prototype, the members of an object such as Math, and the functions
+// and classes of a namespace such as Intl. globalThis is a namespace too, of every global, so it
+// adds nothing of its own. The globals come from a place in a lib file, as the compiler's own
+// search for extra declarations reads them. With no files, the program has one empty file in
+// memory, so it's the config's libs alone.
+export function declaredIn(files: readonly string[] = []): {
+  globals: Declared[]
+  members: Declared[]
+} {
+  const empty = join(import.meta.dirname, 'runtime-contract-scope.ts')
   const api = new API({ cwd: import.meta.dirname, fs: readOnly })
   try {
     const snapshot = api.createSnapshot({
-      fileSystem: createFileSystemLayer([[entry, 'export {}\n']]),
+      fileSystem: createFileSystemLayer(files.length === 0 ? [[empty, 'export {}\n']] : []),
       createPrograms: [
         {
-          rootFiles: [entry],
+          rootFiles: files.length === 0 ? [empty] : [...files],
           compilerOptions: {
             lib: moduleLibs().map(name => `lib.${name}.d.ts`),
             types: [],
@@ -112,23 +132,33 @@ export function declaredByConfig(): { globals: string[]; members: string[] } {
       all: new Set(scope.map(symbol => symbol.name)),
       values: new Set(scope.filter(isValue).map(symbol => symbol.name)),
     }
-    const members = new Set<string>()
+    const pathsOf = (symbol: CompilerSymbol) => symbol.declarations.map(handle => handle.path)
+    const members = new Map<string, Set<string>>()
+    const add = (name: string, symbol: CompilerSymbol) => {
+      if (protocol.has(name)) return
+      members.set(name, new Set([...(members.get(name) ?? []), ...pathsOf(symbol)]))
+    }
     for (const symbol of scope) {
       if (!callable(symbol.name, names)) continue
       // A member TypeScript names __@iterator@12 or the like has a symbol for its key.
       for (const [, member] of symbol.getMembers()) {
         if (member.name.startsWith('__') || (member.flags & SymbolFlags.Method) === 0) continue
-        members.add(jsName(symbol.name, member.name, names))
+        add(jsName(symbol.name, member.name, names), member)
       }
-      if (isValue(symbol) && (symbol.flags & SymbolFlags.ValueModule) !== 0) {
+      const namespace = isValue(symbol) && (symbol.flags & SymbolFlags.ValueModule) !== 0
+      if (namespace && symbol.name !== 'globalThis') {
         for (const [, each] of symbol.getExports()) {
-          if (isValue(each)) members.add(`${symbol.name}.${each.name}`)
+          if (isValue(each)) add(`${symbol.name}.${each.name}`, each)
         }
       }
     }
+    const byName = (a: Declared, b: Declared) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
     return {
-      globals: [...names.values].sort(),
-      members: [...members].filter(name => !protocol.has(name)).sort(),
+      globals: scope
+        .filter(isValue)
+        .map(symbol => ({ name: symbol.name, files: pathsOf(symbol) }))
+        .sort(byName),
+      members: [...members].map(([name, paths]) => ({ name, files: [...paths] })).sort(byName),
     }
   } finally {
     api.close()
@@ -137,7 +167,7 @@ export function declaredByConfig(): { globals: string[]; members: string[] } {
 
 // Every row of the contract, in the order the probe checks them.
 export function contractRows(): Row[] {
-  const { globals, members } = declaredByConfig()
+  const { globals, members } = declaredIn()
   const behaviour = (name: string) => {
     const check = later[name]
     if (check === undefined) {
@@ -146,8 +176,8 @@ export function contractRows(): Row[] {
     return check
   }
   return [
-    ...globals.map(name => ({ kind: 'global' as const, name, apis: [name] })),
-    ...members.map(name => ({ kind: 'member' as const, name, apis: [name] })),
+    ...globals.map(({ name }) => ({ kind: 'global' as const, name, apis: [name] })),
+    ...members.map(({ name }) => ({ kind: 'member' as const, name, apis: [name] })),
     ...[...builtIns, ...syntax].map(probe => ({ kind: 'probe' as const, ...probe })),
     ...hostGlobals.map(probe => ({ kind: 'host' as const, ...probe })),
     ...floorLimited.map(({ name, macOS }) => ({
@@ -157,7 +187,18 @@ export function contractRows(): Row[] {
       check: behaviour(name),
       macOS,
     })),
-    ...hostExcluded.map(name => ({ kind: 'hostExcluded' as const, name, apis: [name] })),
+    ...withheldByHost.map(name => ({
+      kind: 'hostExcluded' as const,
+      name,
+      apis: [name],
+      reason: 'host' as const,
+    })),
+    ...behindEngineFlags.map(name => ({
+      kind: 'hostExcluded' as const,
+      name,
+      apis: [name],
+      reason: 'flag' as const,
+    })),
   ]
 }
 
@@ -175,8 +216,8 @@ function contractJson(rows: readonly Row[]): string {
   const about =
     'Generated by node modules/framework/test/runtime-contract.ts for RuntimeContractTests, ' +
     'with probe.js. Do not edit it by hand.'
-  const row = ({ kind, name, macOS }: Row) =>
-    `    ${JSON.stringify(macOS === undefined ? { kind, name } : { kind, name, macOS })}`
+  const row = ({ kind, name, macOS, reason }: Row) =>
+    `    ${JSON.stringify({ kind, name, macOS, reason })}`
   return [
     '{',
     `  "about": ${JSON.stringify(about)},`,
@@ -193,9 +234,11 @@ function contractJson(rows: readonly Row[]): string {
 // The probe runs as a sloppy classic script, as a module's bundle does, which the eval and Annex B
 // rows need. It looks each API up from globalThis without reading the last part, so an accessor
 // isn't run, and keeps its own names inside one function, so the globals it reports are the
-// runtime's. A check that gives a promise has ten seconds to settle before the report goes out
-// without it. The report is JSON with anything outside printable ASCII escaped, in parts that fit
-// the host's 4 KB log lines whatever they hold, numbered so the test can put them back together.
+// runtime's. A lookup that throws reports present as null, which fails its row whatever the kind,
+// so a getter that throws can't pass as missing. A check that gives a promise has ten seconds to
+// settle before the report goes out without it. The report is JSON with anything outside printable
+// ASCII escaped, in parts that fit the host's 4 KB log lines whatever they hold, numbered so the
+// test can put them back together.
 const runner = String.raw`  var rows = []
   var waiting = []
   var sent = false
@@ -233,7 +276,8 @@ const runner = String.raw`  var rows = []
     try {
       found.present = apis.every(has)
     } catch (error) {
-      found.detail = 'Looking it up threw ' + error
+      found.present = null
+      found.detail = String(error)
       return
     }
     if (!found.present || check === undefined) return
