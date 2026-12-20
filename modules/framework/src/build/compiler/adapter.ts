@@ -684,7 +684,7 @@ export class CompilerSession {
       // Members of an interface that's only a type, such as ArrayBufferTypes, have nothing to
       // call.
       if (!callable(symbol.name, globals)) continue
-      for (const [, member] of symbol.getMembers()) {
+      for (const member of membersOf(checker, symbol)) {
         const handles = member.declarations
         if (handles.length === 0 || handles.some(handle => allowed(handle.path))) continue
         add(jsName(symbol.name, member.name, globals), handles)
@@ -1164,6 +1164,19 @@ function apiFor(symbol: CompilerSymbol, scan: Scan): string | undefined {
     if (container !== undefined) return jsName(container, symbol.name, scan.globals)
   }
   return undefined
+}
+
+// A global's own members, and for an interface what it inherits as well, as an extra declaration
+// can add members through extends rather than declare them: from version 26 Node's types make the
+// global Console extend node:console's Console, so console.table isn't one of its own members.
+function membersOf(checker: Checker, symbol: CompilerSymbol): CompilerSymbol[] {
+  const own = [...symbol.getMembers().values()]
+  if ((symbol.flags & SymbolFlags.Interface) === 0) return own
+  const names = new Set(own.map(member => member.name))
+  const inherited = checker
+    .getPropertiesOfType(checker.getDeclaredTypeOfSymbol(symbol))
+    .filter(property => !names.has(property.name))
+  return [...own, ...inherited]
 }
 
 // The line, from 1, of the declaration a handle points at, which means reading its file's tree.
