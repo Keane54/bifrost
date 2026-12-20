@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import type { Built } from '../src/build/index.ts'
 import { buildModule, bundle, checkManifest, sha256 } from '../src/build/index.ts'
 import { manifestRefusals } from '../src/build/manifest.ts'
-import { buildModuleWithInputs } from '../src/build/module-build.ts'
+import { buildModuleWithInputs, bundleTarget } from '../src/build/module-build.ts'
 import type { SampleRefusal } from '../src/build/sample-data.ts'
 import { sampleRefusals, sampleRules } from '../src/build/sample-data.ts'
 import { runModule } from '../src/testing/index.ts'
@@ -486,17 +486,28 @@ test('theBuildReadsTheModuleConfigTheModuleExtends', async t => {
   assert.match(older, /this\.value=1/)
 })
 
-// The bundle is for ES2025, the newest edition esbuild 0.28.2 takes. Against es2022 that changes
-// one thing, a regexp with the v flag, which ES2024 and later keep as a literal where es2022 turns
-// it into new RegExp. The test modules' own bundle (test/bundle.ts) has the same target.
+// The bundle is for ES2025, the newest edition esbuild 0.28.2 takes. Its output shows the edition
+// is at least ES2024, as a regexp with the v flag stays a literal where es2022 turns it into new
+// RegExp, and short of esnext, as a using declaration is lowered, which matters as the host has no
+// explicit resource management. esbuild knows nothing ES2025 changes, so its output at es2024 is
+// the same, and only the target itself, which the test modules' own bundle shares, can say 2025.
 test('theBundleIsForES2025', async t => {
-  const source = 'const letters = /[\\p{L}--[a-z]]/v\n__bifrostSend([letters.flags])\n'
-  const literal = /\/\[\\p\{L\}--\[a-z\]\]\/v/
+  assert.equal(bundleTarget, 'es2025')
+  const source = [
+    'const letters = /[\\p{L}--[a-z]]/v',
+    'function held(value: Disposable) {',
+    '  using kept = value',
+    '  return kept === value',
+    '}',
+    '__bifrostSend([letters.flags, held({ [Symbol.dispose]() {} })])',
+    '',
+  ].join('\n')
   for (const code of [
     await bundle({ root: tempModule(t, { 'src/module.tsx': source }) }),
     await bundleTestModule(source),
   ]) {
-    assert.match(code, literal)
+    assert.match(code, /\/\[\\p\{L\}--\[a-z\]\]\/v/)
     assert.doesNotMatch(code, /new RegExp/)
+    assert.doesNotMatch(code, /\busing\s+[\w$]+\s*=/)
   }
 })

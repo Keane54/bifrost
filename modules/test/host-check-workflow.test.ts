@@ -198,7 +198,15 @@ test('theXcodePinIsTheSameEverywhere', () => {
 // a contract run, as the contract job builds with that Node.
 test('everyJobSetsUpTheNodeInNodeVersion', () => {
   const pinned = readFileSync(join(repo, '.node-version'), 'utf8')
-  assert.match(pinned, /^\d+\n$/)
+  // A patch pinned in the file would hold back only the jobs that read it, while npm-publish and
+  // the scaffold, which name the major, went on taking its newest patch, so the jobs would no
+  // longer run the same Node.
+  assert.match(
+    pinned,
+    /^\d+\n$/,
+    '.node-version holds a major alone, as npm-publish and the scaffold name only the major and ' +
+      'a patch here would leave them on a different Node from every other job.',
+  )
   const major = pinned.trim()
   const scaffold = join(repo, 'modules', 'create-module', 'template', 'github', 'workflows')
   const found: string[] = []
