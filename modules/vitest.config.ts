@@ -96,8 +96,6 @@ const projects = [
       include: ['test/*.test.ts'],
       // These still run under node:test, in the framework's own test script, until they move.
       exclude: [
-        'test/client.test.ts',
-        'test/testing.test.ts',
         'test/build.test.ts',
         'test/module-compiler.test.ts',
         'test/module-runtime.test.ts',

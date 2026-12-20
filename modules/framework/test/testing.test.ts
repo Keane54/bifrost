@@ -1,14 +1,15 @@
 // Tests the harness an author tests a module with: runModule against a real bundle, the batch
 // checker fed raw ops so the renderer's clean can't hide a mistake, the sample answers, and the
 // host's caps on calls. Every number and text the harness shares with Bifrost comes from the
-// capability specs or is read from the Swift here, rather than typed in twice. Node runs this file
-// as it is: node --test 'test/*.test.ts'
+// capability specs or is read from the Swift here, rather than typed in twice. Vitest runs this
+// file as it is: pnpm exec vitest run framework/test/testing.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+
+import { test, vi } from 'vitest'
 
 import { checkRequires, ManifestError } from '../src/build/manifest.ts'
 import { limits } from '../src/client/calls.ts'
@@ -641,8 +642,8 @@ test('aButtonsCardsTakeWhatARequestTakes', () => {
 
 // As in sample mode, a notification and a Discuss request only go to the log, and a second
 // request before the wait is over is turned down.
-test('notifyAndDiscussAnswerAsInSampleMode', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: 0 })
+test('notifyAndDiscussAnswerAsInSampleMode', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
   const logs: string[] = []
   const context = { log: (text: string) => logs.push(text) }
   const answer = sampleAnswers({ version: 1 })
@@ -650,12 +651,12 @@ test('notifyAndDiscussAnswerAsInSampleMode', async t => {
   assert.equal(await answer('notify', { title: 'Saved', body: 'All done' }, context), null)
   const cards = [{ label: 'Notes', text: 'The plan so far' }]
   assert.equal(await answer('discuss.request', { title: 'Plan it', cards }, context), null)
-  t.mock.timers.setTime(discussWait - 1)
+  vi.setSystemTime(discussWait - 1)
   await assert.rejects(
     async () => answer('discuss.request', { title: 'Again' }, context),
     refusal('discuss-too-soon'),
   )
-  t.mock.timers.setTime(discussWait)
+  vi.setSystemTime(discussWait)
   assert.equal(await answer('discuss.request', { title: 'Later' }, context), null)
   assert.deepEqual(logs, [
     'Sample data: a notification, Saved',

@@ -1,14 +1,13 @@
 // Tests the client library a module author writes against: the typed calls over a stand-in for the
 // host's __bifrostCall, the signal dispatcher on __bifrostOnSignal, and the hooks, each run inside
-// a small component that the renderer draws, and the client built from the host inventory. Node
-// runs this file as it is: node --test 'test/*.test.ts'
+// a small component that the renderer draws, and the client built from the host inventory. Vitest
+// runs this file as it is: pnpm exec vitest run framework/test/client.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import type { TestContext } from 'node:test'
-import { test } from 'node:test'
-
 import React from 'react'
+import type { TestContext } from 'vitest'
+import { test, vi } from 'vitest'
 
 import { call, member } from '../src/client/calls.ts'
 import { orAbsent } from '../src/client/hooks.ts'
@@ -186,7 +185,7 @@ test('aRefusalRejectsWithItsCode', async () => {
 })
 
 test('signalsReachEveryListenerAndUnsubscribeWorks', t => {
-  const errors = t.mock.method(console, 'error', () => {})
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
   const heard: string[] = []
   const hear = (who: string) => (value: unknown) => heard.push(`${who} ${JSON.stringify(value)}`)
   const first = onSignal('refresh', hear('first'))
@@ -195,7 +194,7 @@ test('signalsReachEveryListenerAndUnsubscribeWorks', t => {
   })
   const second = onSignal('refresh', hear('second'))
   const update = onSignal('update', hear('update'))
-  t.after(() =>
+  t.onTestFinished(() =>
     [second, update, broken].forEach(unsubscribe => {
       unsubscribe()
     }),
@@ -205,7 +204,7 @@ test('signalsReachEveryListenerAndUnsubscribeWorks', t => {
   // A listener that throws is reported and doesn't stop the ones after it.
   signal('refresh', null)
   assert.deepEqual(heard, ['first null', 'second null'])
-  assert.equal(errors.mock.callCount(), 1)
+  assert.equal(errors.mock.calls.length, 1)
 
   // Unsubscribing twice is harmless, and a signal nobody listens for is dropped.
   first()
@@ -226,7 +225,7 @@ test('panelsAndFocusReachTheirListeners', t => {
   const heard: string[] = []
   const panels = onSignal('panels', value => heard.push(`panels ${JSON.stringify(value)}`))
   const focus = onSignal('focus', value => heard.push(`focus ${JSON.stringify(value)}`))
-  t.after(() =>
+  t.onTestFinished(() =>
     [panels, focus].forEach(unsubscribe => {
       unsubscribe()
     }),
@@ -244,7 +243,7 @@ test('onSignalPutsTheDispatcherBackAfterAReplace', t => {
   const first = onSignal('refresh', () => heard.push('first'))
   host.__bifrostOnSignal = () => heard.push('replaced')
   const second = onSignal('refresh', () => heard.push('second'))
-  t.after(() =>
+  t.onTestFinished(() =>
     [first, second].forEach(unsubscribe => {
       unsubscribe()
     }),
@@ -484,7 +483,7 @@ function mount<T>(t: TestContext, hook: () => T): () => T {
   record()
   const root = createRoot()
   root.render(h(Probe))
-  t.after(() => root.render(null))
+  t.onTestFinished(() => root.render(null))
   return () => {
     assert.ok(latest, 'the probe rendered')
     return latest.value
@@ -579,7 +578,7 @@ test('useSlackStartsANewChannelFromNothing', async t => {
   }
   record()
   const root = createRoot()
-  t.after(() => root.render(null))
+  t.onTestFinished(() => root.render(null))
   const slack = () => {
     assert.ok(latest, 'the probe rendered')
     return latest
@@ -612,7 +611,7 @@ async function drain() {
 // Bifrost's update can be lost when the module's queue to the host is full, so a pending page is
 // asked for again every 10 s, six times at most, and a refresh starts the count again.
 test('useSlackAsksAgainWhileThePageIsPending', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   let pending = true
   const calls = stand(() => pageOf('Waiting', pending))
   const slack = mount(t, () => useSlack(channel))
@@ -622,24 +621,24 @@ test('useSlackAsksAgainWhileThePageIsPending', async t => {
   }
   await asked(1, 'the first ask')
   for (let retry = 1; retry <= 6; retry++) {
-    t.mock.timers.tick(9_999)
+    vi.advanceTimersByTime(9_999)
     await asked(retry, `before retry ${retry}`)
-    t.mock.timers.tick(1)
+    vi.advanceTimersByTime(1)
     await asked(retry + 1, `retry ${retry}`)
   }
-  t.mock.timers.tick(60_000)
+  vi.advanceTimersByTime(60_000)
   await asked(7, 'after the sixth retry')
 
   signal('refresh', null)
   await asked(8, 'the refresh')
-  t.mock.timers.tick(10_000)
+  vi.advanceTimersByTime(10_000)
   await asked(9, 'a retry after the refresh')
   // A page that isn't pending stops it.
   pending = false
-  t.mock.timers.tick(10_000)
+  vi.advanceTimersByTime(10_000)
   await asked(10, 'the next retry')
   assert.equal(slack().page?.pending, false)
-  t.mock.timers.tick(60_000)
+  vi.advanceTimersByTime(60_000)
   await asked(10, 'once the page has come')
 })
 
@@ -695,7 +694,7 @@ test('useSlackClearsItsPageOnAnAccessRefusal', async t => {
 // again while the page is pending, as Bifrost's update may still be lost. call-failed says the
 // read has ended, so it stops it, as does an access refusal.
 test('aPassingRefusalDoesntStopAskingAgain', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const { calls, state } = standOrRefuse(() => pageOf('Waiting', true))
   const slack = mount(t, () => useSlack(channel))
   const asked = async (count: number, what: string) => {
@@ -704,29 +703,29 @@ test('aPassingRefusalDoesntStopAskingAgain', async t => {
   }
   await asked(1, 'the first ask')
   state.code = 'too-fast'
-  t.mock.timers.tick(10_000)
+  vi.advanceTimersByTime(10_000)
   await asked(2, 'the first retry')
   assert.deepEqual([textOf(slack().page), slack().error?.code], ['Waiting', 'too-fast'])
   state.code = 'too-many-calls'
-  t.mock.timers.tick(10_000)
+  vi.advanceTimersByTime(10_000)
   await asked(3, 'a retry after too-fast')
-  t.mock.timers.tick(10_000)
+  vi.advanceTimersByTime(10_000)
   await asked(4, 'a retry after too-many-calls')
   state.code = 'call-failed'
-  t.mock.timers.tick(10_000)
+  vi.advanceTimersByTime(10_000)
   await asked(5, 'the retry Slack fails')
   assert.deepEqual([textOf(slack().page), slack().error?.code], ['Waiting', 'call-failed'])
-  t.mock.timers.tick(60_000)
+  vi.advanceTimersByTime(60_000)
   await asked(5, 'a minute after call-failed')
 
   state.code = null
   signal('refresh', null)
   await asked(6, 'the Refresh')
   state.code = 'channel-not-chosen'
-  t.mock.timers.tick(10_000)
+  vi.advanceTimersByTime(10_000)
   await asked(7, 'the retry the access refusal answers')
   assert.equal(slack().page, null)
-  t.mock.timers.tick(60_000)
+  vi.advanceTimersByTime(60_000)
   await asked(7, 'after the access refusal')
 })
 
@@ -735,7 +734,7 @@ test('aPassingRefusalDoesntStopAskingAgain', async t => {
 // with the error, and ask nothing more however many updates come, until Refresh, reload or
 // another channel. A hook whose page is pending is still woken by its update (I1).
 test('aFailedReadWaitsForRefresh', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const { calls, state } = standOrRefuse(() => pageOf('Waiting', true))
   let latest: ReturnType<typeof useSlack> | undefined
   // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
@@ -745,7 +744,7 @@ test('aFailedReadWaitsForRefresh', async t => {
   }
   record()
   const root = createRoot()
-  t.after(() => root.render(null))
+  t.onTestFinished(() => root.render(null))
   root.render(h(Moving, { id: channel }))
   const moving = () => {
     assert.ok(latest, 'Moving rendered')
@@ -771,7 +770,7 @@ test('aFailedReadWaitsForRefresh', async t => {
   for (let minute = 0; minute < 10; minute++) {
     signal('update', both)
     signal('update', { slack: [otherChannel] })
-    t.mock.timers.tick(60_000)
+    vi.advanceTimersByTime(60_000)
   }
   await asked(9, 'ten minutes of updates')
 
@@ -787,7 +786,7 @@ test('aFailedReadWaitsForRefresh', async t => {
   root.render(h(Moving, { id: otherChannel }))
   await asked(17, 'another channel')
   signal('update', both)
-  t.mock.timers.tick(60_000)
+  vi.advanceTimersByTime(60_000)
   await asked(17, 'more updates')
 })
 
@@ -846,7 +845,7 @@ test('slackConnectingOrGoingWakesAStoppedHook', async t => {
 // Unmounting, or moving to another channel, stops the retry that was waiting, so the old channel
 // is never asked for again.
 test('theRetryStopsOnUnmountAndOnANewChannel', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const calls = stand((_, args) => pageOf('Waiting', args.channel === channel))
   // biome-ignore lint/correctness/noComponentHookFactories: made by the test, not inside a render
   function Probe({ id }: { id: string }) {
@@ -855,7 +854,7 @@ test('theRetryStopsOnUnmountAndOnANewChannel', async t => {
   }
   record()
   const root = createRoot()
-  t.after(() => root.render(null))
+  t.onTestFinished(() => root.render(null))
   const asked = async (expected: string[], what: string) => {
     await drain()
     assert.deepEqual(
@@ -868,13 +867,13 @@ test('theRetryStopsOnUnmountAndOnANewChannel', async t => {
   await asked([channel], 'the first ask')
   root.render(h(Probe, { id: otherChannel }))
   await asked([channel, otherChannel], 'the new channel')
-  t.mock.timers.tick(60_000)
+  vi.advanceTimersByTime(60_000)
   await asked([channel, otherChannel], 'a minute after the new channel')
 
   root.render(h(Probe, { id: channel }))
   await asked([channel, otherChannel, channel], 'back to the first channel')
   root.render(null)
-  t.mock.timers.tick(60_000)
+  vi.advanceTimersByTime(60_000)
   await asked([channel, otherChannel, channel], 'a minute after unmounting')
 })
 
@@ -956,7 +955,7 @@ test('useSlackChannelsWaitsForRefreshAfterAFailedRead', async t => {
 // as useSlack does for a pending page. too-many-calls does the same, a refresh starts the count
 // again, and the asking stops once the channels come or Slack fails the read.
 test('useSlackChannelsAsksAgainAfterTooFast', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const channels = [{ id: channel, name: 'team-chat' }]
   const { calls, state } = standOrRefuse(() => channels)
   state.code = 'too-fast'
@@ -967,31 +966,31 @@ test('useSlackChannelsAsksAgainAfterTooFast', async t => {
   }
   await asked(1, 'the first ask')
   for (let retry = 1; retry <= 6; retry++) {
-    t.mock.timers.tick(9_999)
+    vi.advanceTimersByTime(9_999)
     await asked(retry, `before retry ${retry}`)
-    t.mock.timers.tick(1)
+    vi.advanceTimersByTime(1)
     await asked(retry + 1, `retry ${retry}`)
   }
-  t.mock.timers.tick(60_000)
+  vi.advanceTimersByTime(60_000)
   await asked(7, 'after the sixth retry')
   assert.equal(list().error?.code, 'too-fast')
 
   signal('refresh', null)
   await asked(8, 'the refresh')
   state.code = 'too-many-calls'
-  t.mock.timers.tick(10_000)
+  vi.advanceTimersByTime(10_000)
   await asked(9, 'a retry after the refresh')
   state.code = null
-  t.mock.timers.tick(10_000)
+  vi.advanceTimersByTime(10_000)
   await asked(10, 'a retry after too-many-calls')
   assert.deepEqual([list().channels, list().error], [channels, null])
-  t.mock.timers.tick(60_000)
+  vi.advanceTimersByTime(60_000)
   await asked(10, 'once the channels have come')
 
   state.code = 'call-failed'
   signal('refresh', null)
   await asked(11, 'the refresh Slack fails')
-  t.mock.timers.tick(60_000)
+  vi.advanceTimersByTime(60_000)
   await asked(11, 'a minute after call-failed')
   assert.deepEqual([list().channels, list().error?.code], [channels, 'call-failed'])
 })

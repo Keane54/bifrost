@@ -39,7 +39,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build-node.json",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.exact.json && tsc -p test/tsconfig.json",
-    "test": "node --test test/client.test.ts test/testing.test.ts test/build.test.ts test/module-compiler.test.ts test/module-runtime.test.ts test/module-compiler-sdk.test.ts"
+    "test": "node --test test/build.test.ts test/module-compiler.test.ts test/module-runtime.test.ts test/module-compiler-sdk.test.ts"
   },
   "dependencies": {
     "react-reconciler": "0.34.0"
