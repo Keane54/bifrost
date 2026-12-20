@@ -144,6 +144,7 @@ test('theScriptRunsEveryRealHostSuite', () => {
     'Old clients in the real host',
     'Module runtime in the real host',
     'Same bundle in the real host',
+    'Runtime contract in the real host',
   ])
   // swift test matches the filter against each test's id, which starts with the target and type.
   const picks = new RegExp(filter)
@@ -228,10 +229,7 @@ const passed = (name: string) => `Suite "${name}" passed after 0.5 seconds.`
 test('theStepPassesOnlyWhenEverySuitePassed', () => {
   const all = runScript(listed.map(passed).join('\n'))
   assert.equal(all.status, 0, all.stderr)
-  assert.equal(
-    all.stdout.trim().split('\n').at(-1),
-    'The old clients, the module runtime and the same bundle passed in the real host.',
-  )
+  assert.equal(all.stdout.trim().split('\n').at(-1), 'Every real-host suite passed.')
   assert.equal(all.args[all.args.indexOf('--filter') + 1], filter)
   // A suite with known issues, as the old clients' cut routes give, still passed.
   const known = listed.map(name => `${passed(name).slice(0, -1)} with 21 known issues.`)
