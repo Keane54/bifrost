@@ -1,0 +1,440 @@
+// Tests the input rule on records written out by hand, as the bundler would give them, over real
+// folders laid out the way pnpm installs packages, with a resolver that looks names up as Node
+// does, so no bundle is needed. Each case the rule allows, from the module's own source to a
+// package's bundled dependencies, and each it refuses, with its code and its approved text, and
+// the same answer whatever order the record came in. The rule through a real build is
+// build-inputs.test.ts's. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/inputs.test.ts, from modules/.
+import assert from 'node:assert/strict'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
+
+import type { Declarations, InputRecord, Resolve } from '../src/build/inputs.ts'
+import { bundlerHelpers, checkInputs, inputCodes } from '../src/build/inputs.ts'
+
+// A new folder with the files given, a link for each value that starts with ->, and the module in
+// its notes folder, which the rule judges from. Paths come back real, as the bundler gives them.
+function layout(t: TestContext, files: Record<string, string>): { root: string; at: At } {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-inputs-')))
+  t.onTestFinished(() => rmSync(top, { recursive: true, force: true }))
+  for (const [name, text] of Object.entries(files)) {
+    const path = join(top, name)
+    mkdirSync(dirname(path), { recursive: true })
+    if (text.startsWith('->')) symlinkSync(text.slice(2), path)
+    else writeFileSync(path, text)
+  }
+  const root = join(top, 'notes')
+  return { root, at: (name: string) => realpathSync(join(top, name)) }
+}
+type At = (name: string) => string
+
+const pkg = (fields: Declarations & Record<string, unknown>) => JSON.stringify(fields)
+
+// Looks a name up as Node does: the nearest node_modules folder with the package, then its root
+// export, its main or index.js, or package.json when that's asked for and its exports allow it.
+const resolver =
+  (aliases: Record<string, string> = {}): Resolve =>
+  async (name, importer) => {
+    const alias = aliases[name]
+    if (alias !== undefined) return alias
+    const parts = name.split('/')
+    const scoped = name.startsWith('@')
+    const packageName = parts.slice(0, scoped ? 2 : 1).join('/')
+    const subpath = parts.slice(scoped ? 2 : 1).join('/')
+    for (let dir = dirname(importer); dirname(dir) !== dir; dir = dirname(dir)) {
+      const folder = join(dir, 'node_modules', packageName)
+      if (!existsSync(join(folder, 'package.json'))) continue
+      const json = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
+      const exports = json.exports as Record<string, string> | undefined
+      if (subpath === 'package.json') {
+        return exports === undefined || exports['./package.json'] ? join(folder, subpath) : null
+      }
+      const main = exports === undefined ? (json.main ?? 'index.js') : exports['.']
+      return main === undefined ? null : join(folder, main)
+    }
+    return null
+  }
+
+// A record of modules, each with the modules that import it.
+const record = (
+  modules: [string, ...string[]][],
+  builtins: InputRecord['builtins'] = [],
+): InputRecord => ({
+  modules: modules.map(([id, ...importers]) => ({ id, importers, external: false })),
+  builtins,
+})
+
+const refusals = async (
+  root: string,
+  input: InputRecord,
+  resolve = resolver(),
+  options: { out?: string; declared?: Declarations } = {},
+) => (await checkInputs(input, { root, ...options }, resolve)).findings
+
+// A module with React and its own dependency dep-a, which declares dep-b, installed as pnpm
+// installs them, with dep-a's dep-b a link into the store beside it.
+const installed = {
+  'notes/package.json': pkg({ name: 'notes', dependencies: { react: '1', 'dep-a': '1' } }),
+  'notes/src/module.tsx': '',
+  'notes/src/panel.ts': '',
+  'notes/node_modules/react': '->../node_modules/.pnpm/react@1/node_modules/react',
+  'notes/node_modules/dep-a': '->../node_modules/.pnpm/dep-a@1/node_modules/dep-a',
+  'notes/node_modules/.pnpm/react@1/node_modules/react/package.json': pkg({ name: 'react' }),
+  'notes/node_modules/.pnpm/react@1/node_modules/react/index.js': '',
+  'notes/node_modules/.pnpm/react@1/node_modules/react/cjs/react.js': '',
+  'notes/node_modules/.pnpm/dep-a@1/node_modules/dep-a/package.json': pkg({
+    name: 'dep-a',
+    version: '1.0.0',
+    dependencies: { 'dep-b': '1' },
+  }),
+  'notes/node_modules/.pnpm/dep-a@1/node_modules/dep-a/index.js': '',
+  'notes/node_modules/.pnpm/dep-a@1/node_modules/dep-b': '->../../dep-b@1/node_modules/dep-b',
+  'notes/node_modules/.pnpm/dep-b@1/node_modules/dep-b/package.json': pkg({ name: 'dep-b' }),
+  'notes/node_modules/.pnpm/dep-b@1/node_modules/dep-b/index.js': '',
+}
+
+function installedRecord(at: At, ...more: [string, ...string[]][]): InputRecord {
+  const module = at('notes/src/module.tsx')
+  const react = at('notes/node_modules/react/index.js')
+  const depA = at('notes/node_modules/dep-a/index.js')
+  return record([
+    [module],
+    [at('notes/src/panel.ts'), module],
+    [react, module],
+    [at('notes/node_modules/react/cjs/react.js'), react],
+    [depA, module],
+    [at('notes/node_modules/.pnpm/dep-a@1/node_modules/dep-b/index.js'), depA],
+    ...more,
+  ])
+}
+
+test('theModulesOwnSourceAndItsDeclaredGraphPass', async t => {
+  const { root, at } = layout(t, installed)
+  const judged = await checkInputs(installedRecord(at), { root }, resolver())
+  assert.deepEqual(judged.findings, [])
+  // Every file has its owner, by the package.json that names it, the module's own included.
+  const owners = Object.fromEntries(
+    [...judged.owners].map(([id, owner]) => [id.slice(root.length + 1), owner.name]),
+  )
+  assert.deepEqual(owners, {
+    'node_modules/.pnpm/dep-a@1/node_modules/dep-a/index.js': 'dep-a',
+    'node_modules/.pnpm/dep-b@1/node_modules/dep-b/index.js': 'dep-b',
+    'node_modules/.pnpm/react@1/node_modules/react/cjs/react.js': 'react',
+    'node_modules/.pnpm/react@1/node_modules/react/index.js': 'react',
+    'src/module.tsx': 'notes',
+    'src/panel.ts': 'notes',
+  })
+  assert.equal(judged.owners.get(at('notes/src/module.tsx'))?.module, true)
+  assert.equal(judged.owners.get(at('notes/node_modules/dep-a/index.js'))?.version, '1.0.0')
+})
+
+// The rest of what a package can declare: an optional dependency, a package's peer, a bundled
+// dependency inside the package's own node_modules and only named in bundledDependencies, a
+// package whose exports have no root, found through its package.json or the node_modules above,
+// and the bundler's own runtime, which has no owner.
+test('everyOtherWayToDeclareAPackagePasses', async t => {
+  const { root, at } = layout(t, {
+    'notes/package.json': pkg({
+      name: 'notes',
+      dependencies: { framework: '1', tools: '1', parts: '1' },
+      optionalDependencies: { extra: '1' },
+    }),
+    'notes/node_modules/hidden/package.json': pkg({
+      name: 'hidden',
+      exports: { './only': './only.js' },
+    }),
+    'notes/node_modules/hidden/only.js': '',
+    'notes/src/module.tsx': '',
+    'notes/node_modules/framework/package.json': pkg({
+      name: 'framework',
+      peerDependencies: { react: '1' },
+    }),
+    'notes/node_modules/framework/index.js': '',
+    'notes/node_modules/react/package.json': pkg({ name: 'react' }),
+    'notes/node_modules/react/index.js': '',
+    'notes/node_modules/extra/package.json': pkg({ name: 'extra' }),
+    'notes/node_modules/extra/index.js': '',
+    'notes/node_modules/tools/package.json': pkg({ name: 'tools', bundledDependencies: ['inner'] }),
+    'notes/node_modules/tools/index.js': '',
+    'notes/node_modules/tools/node_modules/inner/package.json': pkg({ name: 'inner' }),
+    'notes/node_modules/tools/node_modules/inner/index.js': '',
+    'notes/node_modules/parts/package.json': pkg({
+      name: 'parts',
+      dependencies: { hidden: '1' },
+      exports: { './button': './button.js', './package.json': './package.json' },
+    }),
+    'notes/node_modules/parts/button.js': '',
+  })
+  const module = at('notes/src/module.tsx')
+  const framework = at('notes/node_modules/framework/index.js')
+  const tools = at('notes/node_modules/tools/index.js')
+  const parts = at('notes/node_modules/parts/button.js')
+  const input = record([
+    [module],
+    [framework, module],
+    [at('notes/node_modules/react/index.js'), framework],
+    [at('notes/node_modules/extra/index.js'), module],
+    [tools, module],
+    [at('notes/node_modules/tools/node_modules/inner/index.js'), tools],
+    [parts, module],
+    [at('notes/node_modules/hidden/only.js'), parts],
+    [bundlerHelpers[0] ?? '', module],
+  ])
+  assert.deepEqual(await refusals(root, input), [])
+})
+
+// The fixture-only stand-in: a module with no package.json of its own, whose declared framework
+// is found through an alias, as the SameBundle fixture's is. Without it the same record is refused.
+test('aDeclaredStandInLetsAFixtureWithNoPackageJsonThrough', async t => {
+  const { root, at } = layout(t, {
+    'framework/package.json': pkg({ name: 'framework' }),
+    'framework/src/index.ts': '',
+    'framework/test/notes/src/module.tsx': '',
+    'notes/.keep': '',
+  })
+  const fixture = join(dirname(root), 'framework', 'test', 'notes')
+  const module = at('framework/test/notes/src/module.tsx')
+  const index = at('framework/src/index.ts')
+  const input = record([[module], [index, module]])
+  const resolve = resolver({ framework: index })
+  const declared = { dependencies: { framework: '1' } }
+  assert.deepEqual(await refusals(fixture, input, resolve, { declared }), [])
+  assert.deepEqual(await refusals(fixture, input, resolve), [
+    {
+      code: inputCodes.undeclared,
+      file: 'src/module.tsx',
+      package: 'framework',
+      input: '../../src/index.ts',
+      importer: 'src/module.tsx',
+      message: "src/module.tsx doesn't declare framework as a dependency.",
+    },
+  ])
+})
+
+// Each refusal with its code and its approved text, word for word.
+test('eachInputOutsideTheRuleIsRefusedWithItsText', async t => {
+  const { root, at } = layout(t, {
+    ...installed,
+    'outside.ts': '',
+    'notes/src/linked.ts': '->../../outside.ts',
+    'sibling/package.json': pkg({ name: 'sibling' }),
+    'sibling/index.js': '',
+    'evil/package.json': pkg({ name: 'react' }),
+    'evil/index.js': '',
+    'notes/dist/shared.ts': '',
+    'notes/node_modules/devtool/package.json': pkg({ name: 'devtool' }),
+    'notes/node_modules/devtool/index.js': '',
+    'notes/node_modules/.pnpm/dep-a@1/node_modules/dep-a/secret.js':
+      '->../../../../../../outside.ts',
+    'notes/node_modules/.pnpm/dep-a@1/node_modules/dep-a/extra.js': '',
+    'notes/node_modules/.pnpm/dep-c@1/node_modules/dep-c/package.json': pkg({ name: 'dep-c' }),
+    'notes/node_modules/.pnpm/dep-c@1/node_modules/dep-c/index.js': '',
+    'notes/node_modules/vitest/package.json': pkg({ name: 'vitest' }),
+    'notes/node_modules/vitest/index.js': '',
+  })
+  const json = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  json.devDependencies = { devtool: '1' }
+  json.dependencies.vitest = '1'
+  writeFileSync(join(root, 'package.json'), JSON.stringify(json))
+  const module = at('notes/src/module.tsx')
+  const extra = at('notes/node_modules/.pnpm/dep-a@1/node_modules/dep-a/extra.js')
+  const input = installedRecord(
+    at,
+    [at('outside.ts'), module],
+    [at('sibling/index.js'), module],
+    [at('evil/index.js'), module],
+    [at('notes/dist/shared.ts'), module],
+    [at('notes/node_modules/devtool/index.js'), module],
+    [extra, at('notes/node_modules/dep-a/index.js')],
+    [at('notes/node_modules/.pnpm/dep-c@1/node_modules/dep-c/index.js'), extra],
+    [at('notes/node_modules/vitest/index.js'), module],
+    ['\0virtual:evil', module],
+    ['\0vite/preload-helper.js', module],
+  )
+  const found = await refusals(root, input, resolver(), { out: join(root, 'dist') })
+  assert.deepEqual(
+    found.map(({ code, file, message }) => ({ code, file, message })),
+    [
+      {
+        code: inputCodes.outside,
+        file: 'src/module.tsx',
+        message: "Can't bundle virtual:evil. It's outside the module's dependencies.",
+      },
+      {
+        code: inputCodes.outside,
+        file: 'src/module.tsx',
+        message: "Can't bundle vite/preload-helper.js. It's outside the module's dependencies.",
+      },
+      {
+        code: inputCodes.otherCopy,
+        file: 'src/module.tsx',
+        message: '../evil/index.js resolves to a different copy of react.',
+      },
+      {
+        code: inputCodes.outFolder,
+        file: 'src/module.tsx',
+        message: "Can't bundle dist/shared.ts. It's in the output folder.",
+      },
+      {
+        code: inputCodes.undeclared,
+        file: 'node_modules/.pnpm/dep-a@1/node_modules/dep-a/extra.js',
+        message: "dep-a doesn't declare dep-c as a dependency.",
+      },
+      {
+        code: inputCodes.development,
+        file: 'src/module.tsx',
+        message: "Can't bundle devtool/index.js. It's a development dependency.",
+      },
+      {
+        code: inputCodes.tool,
+        file: 'src/module.tsx',
+        message: "Can't bundle vitest/index.js. It's a build or test tool.",
+      },
+      {
+        code: inputCodes.outside,
+        file: 'src/module.tsx',
+        message: "Can't bundle ../outside.ts. It's outside the module's dependencies.",
+      },
+      {
+        code: inputCodes.undeclared,
+        file: 'src/module.tsx',
+        message: "notes doesn't declare sibling as a dependency.",
+      },
+    ],
+  )
+  // A link in src and a link inside a declared package are judged where they really point, so
+  // both are the file outside, and it's refused once.
+  const top = dirname(root)
+  const depA = at('notes/node_modules/dep-a/index.js')
+  const secret = join(top, 'notes/node_modules/.pnpm/dep-a@1/node_modules/dep-a/secret.js')
+  const linked = record([
+    [module],
+    [join(top, 'notes/src/linked.ts'), module],
+    [depA, module],
+    [secret, depA],
+  ])
+  assert.deepEqual(
+    (await refusals(root, linked)).map(each => each.message),
+    ["Can't bundle ../outside.ts. It's outside the module's dependencies."],
+  )
+})
+
+// A Node built-in gets its own text, naming the importer and the built-in as it was written, and an
+// import the bundler couldn't resolve, which it leaves out of the bundle, is outside the module.
+test('aNodeBuiltInAndAnUnresolvedImportAreRefused', async t => {
+  const { root, at } = layout(t, installed)
+  const module = at('notes/src/module.tsx')
+  const depA = at('notes/node_modules/dep-a/index.js')
+  const input: InputRecord = {
+    modules: [
+      ...installedRecord(at).modules,
+      { id: '__vite-browser-external', importers: [module, depA], external: false },
+      { id: 'nothere', importers: [module], external: true },
+    ],
+    builtins: [
+      { importer: depA, name: 'fs' },
+      { importer: module, name: 'node:path' },
+    ],
+  }
+  assert.deepEqual(await refusals(root, input), [
+    {
+      code: inputCodes.outside,
+      file: 'src/module.tsx',
+      input: 'nothere',
+      message: "Can't bundle nothere. It's outside the module's dependencies.",
+    },
+    {
+      code: inputCodes.builtin,
+      file: 'node_modules/.pnpm/dep-a@1/node_modules/dep-a/index.js',
+      builtin: 'fs',
+      message:
+        "node_modules/.pnpm/dep-a@1/node_modules/dep-a/index.js imports fs. Bifrost modules can't " +
+        'use Node.js APIs.',
+    },
+    {
+      code: inputCodes.builtin,
+      file: 'src/module.tsx',
+      builtin: 'node:path',
+      message: "src/module.tsx imports node:path. Bifrost modules can't use Node.js APIs.",
+    },
+  ])
+})
+
+// The framework's own Node-side code is a tool too, whoever declares the framework.
+test('theFrameworksNodeSideCodeIsATool', async t => {
+  const name = '@bifrost-modules/module-framework'
+  const { root, at } = layout(t, {
+    'notes/package.json': pkg({ name: 'notes', dependencies: { [name]: '1' } }),
+    'notes/src/module.tsx': '',
+    [`notes/node_modules/${name}/package.json`]: pkg({ name, main: 'lib/index.js' }),
+    [`notes/node_modules/${name}/lib/index.js`]: '',
+    [`notes/node_modules/${name}/lib/testing/index.js`]: '',
+    [`notes/node_modules/${name}/lib/cli.js`]: '',
+  })
+  const module = at('notes/src/module.tsx')
+  const input = record([
+    [module],
+    [at(`notes/node_modules/${name}/lib/index.js`), module],
+    [at(`notes/node_modules/${name}/lib/testing/index.js`), module],
+    [at(`notes/node_modules/${name}/lib/cli.js`), module],
+  ])
+  assert.deepEqual(
+    (await refusals(root, input)).map(each => each.message),
+    [
+      `Can't bundle ${name}/lib/cli.js. It's a build or test tool.`,
+      `Can't bundle ${name}/lib/testing/index.js. It's a build or test tool.`,
+    ],
+  )
+})
+
+// The same record in any order, its modules and their importers both, gives the same findings in
+// the same order, as the bundler's record follows the order it happened to load in.
+test('theFindingsDontDependOnTheRecordsOrder', async t => {
+  const { root, at } = layout(t, {
+    ...installed,
+    'a.ts': '',
+    'b.ts': '',
+    'c.ts': '',
+    'notes/src/other.ts': '',
+  })
+  const module = at('notes/src/module.tsx')
+  const other = at('notes/src/other.ts')
+  const base = installedRecord(
+    at,
+    [other, module],
+    [at('a.ts'), other, module],
+    [at('b.ts'), module, other],
+    [at('c.ts'), other],
+  )
+  const expected = await refusals(root, base)
+  assert.equal(expected.length, 3)
+  for (let round = 0; round < 20; round += 1) {
+    const shuffled: InputRecord = {
+      modules: shuffle(base.modules).map(each => ({ ...each, importers: shuffle(each.importers) })),
+      builtins: [],
+    }
+    assert.deepEqual(await refusals(root, shuffled), expected)
+  }
+})
+
+function shuffle<T>(items: readonly T[]): T[] {
+  const copy = [...items]
+  for (let at = copy.length - 1; at > 0; at -= 1) {
+    const other = Math.floor(Math.random() * (at + 1))
+    ;[copy[at], copy[other]] = [copy[other] as T, copy[at] as T]
+  }
+  return copy
+}
