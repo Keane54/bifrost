@@ -183,7 +183,10 @@ export function runModule(code: string, options: RunOptions): ModuleRun {
   // process running.
   let hooks: Hooks | undefined
   const startTimer = (id: number, delay: number) => {
-    setTimeout(() => deliver(() => hooks?.fire(id)), delay).unref()
+    // The harness runs in Node, so the global setTimeout is Node's, whose timer has unref,
+    // whichever of the module's and Node's declarations of it a program happens to list first.
+    const nodeTimeout = setTimeout as (callback: () => void, delay: number) => NodeJS.Timeout
+    nodeTimeout(() => deliver(() => hooks?.fire(id)), delay).unref()
   }
   const sendBatch = (json: string): boolean => {
     let ops: unknown
