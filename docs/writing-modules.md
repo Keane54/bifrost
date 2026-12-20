@@ -76,9 +76,8 @@ declare const __bifrostEnvironment: { readonly locale: string; readonly timeZone
 
 ### Compatibility reference
 
-Bifrost runs on macOS 26.0 and later, so these are the APIs a module can't count on, as the
-module compiler's own table has them. The module settings leave every one of them out, so using
-one is a type error.
+Bifrost runs on macOS 26.0 and later, so these are the APIs a module can't count on. The module
+settings leave every one of them out, so using one is a type error.
 
 These come with a later release of macOS 26, so they're left out until the oldest macOS Bifrost
 runs on has them:
