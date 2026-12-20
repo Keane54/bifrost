@@ -71,6 +71,9 @@ private final class Shared<Value: Sendable>: Sendable {
     }
 }
 
+// Watchers whose queue a failing test left stuck, kept so nothing ever stops them and waits.
+private let stuckWatchers = Mutex<[FolderWatcher]>([])
+
 // A dist folder in a temporary folder of its own.
 private struct Dist {
     let root: TemporaryFolder
@@ -562,6 +565,101 @@ struct FolderWatcherTests {
         #expect(await waitUntil(within: limit) { watcher.counts.streams == 2 })
         #expect(await waitUntil(within: limit) { !reports.all.isEmpty })
         #expect(reports.all.first == Report(folder: dist.path, name: code))
+    }
+
+    // A folder made again is armed before its snapshot, so a file made in it straight after the
+    // snapshot fires the new folder's watch and the next look finds it. Were the snapshot taken
+    // first, the file would come before the folder's watch and kqueue would never tell of it.
+    @Test func aFolderMadeAgainIsArmedBeforeItsSnapshot() async throws {
+        let dist = try Dist()
+        defer { dist.remove() }
+        let (folder, path) = (dist.path, dist.appending(code))
+        try writeInPlace("one()", to: path)
+        let ready = Shared(false)
+        let watcher = makeWatcher(.kqueue) {
+            // Once, in the first look that sees the folder back.
+            guard fileExists(folder), ready.swap(false) else { return }
+            try? writeInPlace("two()", to: path)
+        }
+        defer { watcher.stop() }
+        let reports = Reports()
+        watcher.watch([folder], names: watched) { reports.record($0, $1) }
+
+        try FileManager.default.removeItem(atPath: folder)
+        #expect(await waitUntil(within: limit) { reports.count(code) == 1 })
+        watcher.drain()
+        ready.value = true
+        try makeFolder(folder)
+        #expect(await waitUntil(within: limit) { reports.count(code) == 2 })
+        #expect(!ready.value, "the look that saw the folder back made the file")
+    }
+
+    // A watched folder that's a link, pointed at another folder: the look that sees the change
+    // gets a stream over the new real path, so FSEvents never goes on watching the old one.
+    @Test func aFolderWhoseRealPathChangesGetsANewStream() async throws {
+        let root = try TemporaryFolder()
+        defer { root.remove() }
+        for name in ["one", "two"] { try makeFolder(root.appending(name)) }
+        let link = root.appending("dist")
+        #expect(symlink(root.appending("one"), link) == 0)
+        let watcher = makeWatcher(.fsEvents)
+        defer { watcher.stop() }
+        watcher.watch([link], names: watched) { _, _ in }
+        #expect(watcher.counts.roots == [root.realPath + "/one"])
+
+        #expect(unlink(link) == 0)
+        #expect(symlink(root.appending("two"), link) == 0)
+        watcher.hint()
+        watcher.drain()
+        #expect(watcher.counts.roots == [root.realPath + "/two"])
+        #expect(watcher.counts.streams >= 2)
+    }
+
+    // A FIFO where a watched folder or its parent should be. Opening one for events would wait for
+    // a writer for ever on the poll's queue, and then every look, watch and stop would wait behind
+    // it, so the watch has to pass over it. The poll's ticks run on that queue, so ticks going on
+    // show it isn't stuck, which the test checks before anything that would wait on the queue.
+    @Test func aFIFOInAWatchedPlaceHoldsNothingUp() async throws {
+        let (a, b) = (try Dist(), try TemporaryFolder())
+        defer {
+            a.remove()
+            b.remove()
+        }
+        try writeInPlace("one()", to: a.appending(code))
+        let inner = b.appending("module")
+        try makeFolder(inner)
+        try makeFolder(inner + "/dist")
+        let poll = FolderPoll(interval: .milliseconds(100))
+        let watcher = makeWatcher([.kqueue, .poll], poll: poll)
+        let reports = Reports()
+        watcher.watch([a.path, inner + "/dist"], names: watched) { reports.record($0, $1) }
+
+        // The first folder becomes a FIFO, and so does the second one's parent.
+        try FileManager.default.removeItem(atPath: a.path)
+        #expect(mkfifo(a.path, 0o600) == 0)
+        try FileManager.default.removeItem(atPath: inner)
+        #expect(mkfifo(inner, 0o600) == 0)
+        watcher.hint()
+        let ticks = poll.ticks
+        guard await waitUntil(within: .seconds(10), { poll.ticks >= ticks + 5 }) else {
+            // The queue is stuck, so stopping the watcher, here or as it goes, would hang the run.
+            stuckWatchers.withLock { $0.append(watcher) }
+            return
+        }
+        watcher.drain()
+        #expect(await waitUntil(within: limit) { reports.count(code) == 1 })
+
+        // A folder in the FIFO's place again is watched as before.
+        try FileManager.default.removeItem(atPath: a.path)
+        try makeFolder(a.path)
+        try writeInPlace("two()", to: a.appending(code))
+        // Making the file and writing it are two steps a look can fall between.
+        #expect(await waitUntil(within: limit) { reports.count(code) >= 2 })
+        watcher.watch([a.path, inner + "/dist", inner + "/other"], names: watched) {
+            reports.record($0, $1)
+        }
+        watcher.stop()
+        #expect(!poll.isRunning)
     }
 
     // MARK: Polling

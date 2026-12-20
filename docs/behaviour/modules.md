@@ -568,25 +568,29 @@ While Developer mode is on, Bifrost watches each dev module's folder for a chang
 `bifrost-module.json`, `module.js` or `bifrost-publication.json`, and to `sample-data.json` while
 the module uses sample data. kqueue watches the folder, each of those files and the folder's
 parent, so a build's renames, a write in place and the folder being removed and made again all show
-straight away. FSEvents watches the same folders as well, though only as a hint, as on a busy Mac it
-has run minutes late or lost events altogether, and while at least one dev module is loaded one
-timer looks at every dev module's folder once a second, so a change neither of them reports is
-still found within a second. Every look compares the files' details (inode, size and times) with
-the last look's, so a change is reported once however many of these tell of it, and nothing polls
-while Developer mode is off or no dev module is loaded. 300 ms after the last change it reloads the
-module exactly as Reload does, approvals included, and the Event log says "\<id\>: Reloaded after
-its files changed." A burst
-of writes from one build reloads once, and a change that lands while a reload runs brings one more
-reload after it, so the module always ends up on the newest files. A build that changes nothing the
-module uses, the same code and manifest and, while it uses sample data, the same sample data, only
-has its hashes recorded, and nothing restarts. A folder that's part way through a build, or has a
-record Bifrost can't use, isn't reloaded and shows nothing on the row, as the record's rename at the
-end of the build brings the reload. Bifrost's own log (Console, or `log stream` with the category
-`modules`) says each time a dev module's folder starts reading that way and when it's whole again,
-so a build that never finishes can be found while the Event log stays quiet. Only those names
-directly in the folder count, so other files and subfolders change nothing. The watch follows the
-list, so a Load, a Remove or Developer mode going off changes what's watched, and an installed
-module is never watched.
+straight away. FSEvents watches the same folders too, but only as a hint, as on a busy Mac it has
+run minutes late or lost events altogether. While at least one dev module is loaded, one timer
+looks at every dev module's folder once a second, so a change neither of them reports is still
+found within about a second, and nothing polls while Developer mode is off or no dev module is
+loaded. Every look compares the files' details (inode, size and times) with the last look's, so a
+change is reported once however many of these tell of it. Each watched folder holds six
+descriptors for kqueue (its parent, itself and its four files) and one for each folder above it,
+which FSEvents keeps open to notice the path itself changing. That's well within launchd's soft
+limit of 256 open files, which Bifrost doesn't raise, for a handful of dev modules.
+
+300 ms after the last change Bifrost reloads the module exactly as Reload does, approvals included,
+and the Event log says "\<id\>: Reloaded after its files changed." A burst of writes from one build
+reloads once, and a change that lands while a reload runs brings one more reload after it, so the
+module always ends up on the newest files. A build that changes nothing the module uses, the same
+code and manifest and, while it uses sample data, the same sample data, only has its hashes
+recorded, and nothing restarts. A folder that's part way through a build, or has a record Bifrost
+can't use, isn't reloaded and shows nothing on the row, as the record's rename at the end of the
+build brings the reload. Bifrost's own log (Console, or `log stream` with the category `modules`)
+says each time a dev module's folder starts reading that way and when it's whole again, so a build
+that never finishes can be found while the Event log stays quiet. Only those names directly in the
+folder count, so other files and subfolders change nothing. The watch follows the list, so a Load,
+a Remove or Developer mode going off changes what's watched, and an installed module is never
+watched.
 
 ## Use sample data
 

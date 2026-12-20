@@ -39,7 +39,7 @@ package final class FolderWatcher: FolderWatching {
     }
 
     // sources says what starts a look, so a test can hold an event back from some of them, and
-    // duringLook runs in each look after its snapshot.
+    // duringLook runs in each look at a folder straight after the folder's snapshot.
     init(
         latency: Duration = .milliseconds(200), poll: FolderPoll, sources: FolderReconciler.Sources,
         duringLook: (@Sendable () -> Void)? = nil

@@ -62,7 +62,9 @@ struct FileSignature: Equatable, Sendable {
 // One kqueue watch (EVFILT_VNODE, through a file system object source) on whatever was at a path
 // when it was armed. It keeps that item's identity, so a look can tell when the path names a new
 // item and the watch needs arming again. O_EVTONLY opens the item for events only, and the source
-// closes the descriptor when it's cancelled.
+// closes the descriptor when it's cancelled. O_NONBLOCK keeps the open from waiting, as opening a
+// FIFO otherwise waits for a writer, which would stop every look on the queue for good, and the
+// watch is only kept on the type it's for.
 //
 // A folder's watch fires when an entry in it is made, removed or renamed, which covers new files,
 // publications and safe saves, and when the folder itself goes. A file's fires on a write in
@@ -71,15 +73,19 @@ private struct VnodeWatch {
     let identity: FileIdentity
     private let source: any DispatchSourceFileSystemObject
 
-    // nil when nothing can be opened at the path. A file's watch never follows a link.
+    // nil when nothing can be opened at the path, or what's there isn't a regular file for a
+    // file's watch or a folder for a folder's. A file's watch never follows a link.
     init?(
         _ path: String, file: Bool, queue: DispatchQueue,
         handler: @escaping @Sendable () -> Void
     ) {
-        let descriptor = open(path, O_EVTONLY | O_CLOEXEC | (file ? O_NOFOLLOW : 0))
+        let descriptor = open(
+            path, O_EVTONLY | O_CLOEXEC | O_NONBLOCK | (file ? O_NOFOLLOW : 0))
         guard descriptor >= 0 else { return nil }
         var info = stat()
-        guard fstat(descriptor, &info) == 0 else {
+        guard fstat(descriptor, &info) == 0,
+            info.st_mode & S_IFMT == (file ? S_IFREG : S_IFDIR)
+        else {
             close(descriptor)
             return nil
         }
@@ -169,6 +175,8 @@ final class FolderReconciler: Sendable {
         // renamed.
         var parents: [String: VnodeWatch] = [:]
         var stream: FSEventStreamRef?
+        // The real paths the stream watches.
+        var streamRoots: [String] = []
         // For the tests: how many looks have started, how many FSEvents streams, how many reports
         // have gone to the main actor, and the number of the last look that found a change.
         var looks = 0
@@ -193,7 +201,7 @@ final class FolderReconciler: Sendable {
     private let state = Mutex(State())
 
     // report gets each look's changes, in name order within each folder. duringLook is for the
-    // tests, which run it in each look after its snapshot.
+    // tests, which run it in each look at a folder straight after the folder's snapshot.
     init(
         latency: Duration, poll: FolderPoll, sources: Sources,
         duringLook: (@Sendable () -> Void)? = nil,
@@ -232,11 +240,11 @@ final class FolderReconciler: Sendable {
                 state.names = watching ? names : []
                 for path in folders.subtracting(old).sorted() {
                     state.folders[path] = Folder(real: Self.realPath(of: path))
-                    _ = look(at: path, names: names, in: &state)
+                    _ = look(at: path, names: names, in: &state, then: nil)
                 }
                 if !added.isEmpty {
                     for path in old.intersection(folders).sorted() {
-                        _ = look(at: path, names: added, in: &state)
+                        _ = look(at: path, names: added, in: &state, then: nil)
                     }
                 }
                 let parents = Set(folders.map(Self.parent(of:)))
@@ -247,6 +255,8 @@ final class FolderReconciler: Sendable {
                 if old != folders {
                     stopStream(&state)
                     startStream(&state)
+                } else {
+                    followRoots(&state)
                 }
             }
         }
@@ -319,14 +329,17 @@ final class FolderReconciler: Sendable {
             let paths = everything ? Set(state.folders.keys) : hinted
             var changes: [FolderChange] = []
             for path in paths.sorted() {
-                changes += look(at: path, names: state.names, in: &state)
+                changes += look(at: path, names: state.names, in: &state, then: duringLook)
             }
             // A stream that wouldn't start gets another go at each look, which the poll makes
-            // at least once a second.
-            if state.stream == nil { startStream(&state) }
+            // at least once a second, and one whose roots a look has changed is made again.
+            if state.stream == nil {
+                startStream(&state)
+            } else {
+                followRoots(&state)
+            }
             return changes
         }
-        duringLook?()
         guard !changes.isEmpty else { return }
         state.withLock { state in
             state.sent += 1
@@ -337,10 +350,11 @@ final class FolderReconciler: Sendable {
 
     // Looks at one folder's names: arms its parent's watch, re-arms the folder's own watch and
     // each file's on a new inode, then takes the snapshot, and gives the names whose signature
-    // changed since the last one.
-    private func look(at path: String, names: Set<String>, in state: inout State)
-        -> [FolderChange]
-    {
+    // changed since the last one. then runs straight after the snapshot (duringLook).
+    private func look(
+        at path: String, names: Set<String>, in state: inout State,
+        then: (@Sendable () -> Void)?
+    ) -> [FolderChange] {
         guard var folder = state.folders[path] else { return [] }
         let kqueue = sources.contains(.kqueue)
         if kqueue { armParent(of: path, in: &state) }
@@ -381,6 +395,7 @@ final class FolderReconciler: Sendable {
             entry.signature = signature
             folder.files[name] = entry
         }
+        then?()
         state.folders[path] = folder
         return changes
     }
@@ -413,7 +428,7 @@ final class FolderReconciler: Sendable {
         guard sources.contains(.fsEvents), state.stream == nil, !state.folders.isEmpty else {
             return
         }
-        let roots = Set(state.folders.values.map(\.real)).sorted()
+        let roots = Self.roots(of: state)
         // The stream holds the reconciler through the context's retain and release, so the
         // reconciler outlives any callback the stream is still making.
         var context = FSEventStreamContext(
@@ -434,12 +449,29 @@ final class FolderReconciler: Sendable {
             return
         }
         state.stream = stream
+        state.streamRoots = roots
         state.streams += 1
+    }
+
+    // Every watched folder's real path, once each.
+    private static func roots(of state: State) -> [String] {
+        Set(state.folders.values.map(\.real)).sorted()
+    }
+
+    // Makes a new stream when a folder's real path has changed since the stream began, as a link
+    // pointed somewhere else does, so the stream never watches a path that's no longer the folder.
+    // A new stream after RootChanged starts before the look that finds the new path, so this
+    // covers that too.
+    private func followRoots(_ state: inout State) {
+        guard state.stream != nil, Self.roots(of: state) != state.streamRoots else { return }
+        stopStream(&state)
+        startStream(&state)
     }
 
     private func stopStream(_ state: inout State) {
         guard let stream = state.stream else { return }
         state.stream = nil
+        state.streamRoots = []
         FSEventStreamStop(stream)
         FSEventStreamInvalidate(stream)
         FSEventStreamRelease(stream)
@@ -452,12 +484,14 @@ final class FolderReconciler: Sendable {
         var streams: Int
         var sent: Int
         var lastFinding: Int
+        var roots: [String]
     }
 
     var counts: Counts {
         state.withLock {
             Counts(
-                looks: $0.looks, streams: $0.streams, sent: $0.sent, lastFinding: $0.lastFinding)
+                looks: $0.looks, streams: $0.streams, sent: $0.sent, lastFinding: $0.lastFinding,
+                roots: $0.streamRoots)
         }
     }
 
