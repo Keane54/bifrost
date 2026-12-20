@@ -321,6 +321,7 @@ test('theCatalogueListsEachCallByItsPathWithItsHistory', () => {
   ])
   assert.equal(json.calls['bifrost.storage.get'].permission, null)
   assert.deepEqual(json.capabilities.notes, {
+    title: 'notes',
     revision: 2,
     permissions: { 'notes-read': { since: 1 }, 'notes-tidy': { since: 1 } },
     calls: ['bifrost.notes.list', 'bifrost.notes.write', 'bifrost.notes.tidy'],
@@ -330,6 +331,34 @@ test('theCatalogueListsEachCallByItsPathWithItsHistory', () => {
   assert.match(ts, /\nexport const catalogue = \{\n/)
   assert.match(ts, /\n\} as const satisfies Catalogue\n/)
   assert.match(ts, /\n {4}'bifrost\.notes\.list': \{\n {6}wire: 'notes\.list',\n/)
+})
+
+// Each capability goes by the title its spec gives it, as Slack does in the fixture, and by its
+// name when its spec gives none, as notes does, in the JSON and the TypeScript alike, and only the
+// catalogue changes when a title does.
+test('eachCapabilityGoesByItsSpecsTitleOrItsName', () => {
+  const json = JSON.parse(files.get('modules/framework/src/client/generated/catalogue.json') ?? '')
+  const titles = Object.entries(json.capabilities).map(([name, each]) => [
+    name,
+    (each as { title: string }).title,
+  ])
+  assert.deepEqual(titles, [
+    ['storage', 'storage'],
+    ['notes', 'notes'],
+    ['slack', 'Slack'],
+    ['board', 'board'],
+  ])
+  const ts = files.get('modules/framework/src/client/generated/catalogue.ts') ?? ''
+  assert.match(ts, /\n {4}slack: \{\n {6}title: 'Slack',\n {6}revision: 1,\n/)
+  const untitled = loadSpecs(good)
+  for (const spec of untitled.specs) delete spec.title
+  const without = outputs(untitled, goodLock, goodReleases)
+  assert.deepEqual([...without.keys()], [...files.keys()])
+  const differ = [...files.keys()].filter(path => files.get(path) !== without.get(path))
+  assert.deepEqual(differ.sort(), [
+    'modules/framework/src/client/generated/catalogue.json',
+    'modules/framework/src/client/generated/catalogue.ts',
+  ])
 })
 
 // The inventory is what a build made from the specs hands every module: each capability at the
@@ -799,6 +828,7 @@ test('aSpecWithNoCallsGetsItsProtocolAndSamplesOnly', () => {
     made.get('modules/framework/src/client/generated/catalogue.json') ?? '',
   )
   assert.deepEqual(catalogue.capabilities.pins, {
+    title: 'pins',
     revision: 1,
     permissions: { 'open-pins': { since: 1 } },
     calls: [],

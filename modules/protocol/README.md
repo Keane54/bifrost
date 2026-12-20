@@ -78,7 +78,7 @@ The package's own tests run with the rest of the workspace in `pnpm --dir module
 | `Packages/Bifrost/Sources/Heimdall/Model/Capabilities/Capabilities.generated.swift` | What every spec adds to: `CallBucket`, every rate bucket a call can take from; `CallLimits` with every limit and its `standard` values; `CallRefusal`'s codes and messages in `refusalOrder`; `ModulePermission`'s ids, tiers and titles; the keys sample-data.json takes; `ModuleCall`, every call as its capability's, with the `serve` that hands it to that capability's service; `CapabilityServices`, which holds a service for every capability; and `HostInventory.current`, what this build implements, with each capability at the lock's revision and each call's arg keys, the value the catalogue holds as its inventory |
 | `Packages/Bifrost/Tests/HeimdallTests/Model/CapabilityExamples.generated.swift` | Every spec's examples, as data for `CapabilityExamplesTests` |
 | `modules/framework/src/client/generated/<name>.ts` | The answer types and enums under the names authors import, the caps a module can read, and the call functions `bifrost` is built from. A call that came after the framework baseline is only there when the host's inventory lists it, and an option that came after its call and the baseline only through `withOptions` (see "The baseline and the client") |
-| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's revision and permissions, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
+| `modules/framework/src/client/generated/catalogue.ts` and `catalogue.json` | The SDK's catalogue: each call by its path on `bifrost`, with its wire name, capability, the revision that brought it and each of its args, and its permission, each capability's title, revision and permissions, the host inventory, and the release table's baseline and rows (see "The SDK's catalogue") |
 | `modules/framework/src/client/generated/index.ts` | What every spec adds to on the module's side: `refusalCodes`, the host's codes then Heimdall's in `refusalOrder`, and `limits`, every spec's caps together, which `client/calls.ts` hands authors |
 | `modules/framework/src/client/generated/baseline.ts` | What the SDK knows before it reads a host's inventory: `CapabilityName`, every capability a module can ask `bifrost.host` about, the inventory schema it reads, and the framework baseline in the inventory's shape, which it assumes for a host that sends none |
 | `modules/framework/src/testing/generated/<name>.ts` | The harness's parse of each call, the permissions, the refusal texts and a check of each sample answer with a `shape`, plus the sample answers of a spec whose answers are the file's values, and the target of a permission the manifest names, which the build checks |
@@ -110,6 +110,7 @@ is the smallest that still has a bit of everything.
 | Key | What it holds |
 | --- | --- |
 | `capability` | The spec's name, the same as its file name |
+| `title` | What the capability is called where an author reads about it, such as `Slack`, which the CLI's diagnostics use. Only the catalogue reads it, and a spec without one goes by its name there |
 | `sdk` | Where `bifrost` hands a module the calls, `bifrost` and one more name, such as `bifrost.slack`, so `slack.history` is `bifrost.slack.history`. Without it they sit straight on `bifrost`, as `bifrost.sessions` does. Only the catalogue reads it, and no two calls can end up on one path |
 | `doc` | What the capability is, as a list of lines, since the repo's 100 column rule applies to JSON and a JSON string can't wrap. Every call and type takes a `doc` the same way |
 | `permissions` | Each permission's `tier` (`standard` or `permissive`), the `title` the user sees, the day the user `approved` it and, for a Permissive one, its `target`: the `channels` the user picks or the `hosts` the manifest names, at `most` so many, and the refusal for a call outside them |
@@ -455,9 +456,9 @@ one.
 its path, such as `bifrost.slack.history`, which is its spec's `sdk` and its client name, with its
 wire name, its capability, the revision that brought it, each of its args in the order the client
 takes them, with the revision that brought it, whether it can be left out and whether it goes in
-the `{ }` group, and the permission it needs. Then it lists each capability's revision and
-permissions, each with the revision that brought it, so one with no calls, such as links, still
-says what it lets a module ask for. Last comes the inventory, what a build made from these specs
+the `{ }` group, and the permission it needs. Then it lists each capability's title, its spec's
+or its name when the spec has none, and its revision and permissions, each with the revision that
+brought it, so one with no calls, such as links, still says what it lets a module ask for. Last comes the inventory, what a build made from these specs
 hands every module on its code line: each capability's revision with each call's wire name and the
 arg keys Bifrost takes for it, sorted, and then the release table's baseline and rows. The
 revisions come from the lock, so the catalogue is the history a module author's tools read: the

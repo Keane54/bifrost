@@ -1,5 +1,6 @@
 {
   "capability": "slack",
+  "title": "Slack",
   "sdk": "bifrost.slack",
   "doc": ["Reads the public Slack channels the user chose for the module, through Bifrost's",
           "own connection, so a module never holds a token."],

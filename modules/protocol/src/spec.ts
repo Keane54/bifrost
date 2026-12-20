@@ -232,6 +232,10 @@ export type Example = (ExampleBase & { answer: Json }) | (ExampleBase & { refuse
 // out against the base.
 export interface Spec {
   capability: string
+  // What the capability is called where an author reads about it, such as Slack, as diagnostics
+  // name it. Only the catalogue reads it, so it's no part of the wire, and a spec without one goes
+  // by its capability's name there.
+  title?: string
   // Where bifrost hands a module the capability's calls, such as bifrost.slack, so slack.history
   // is bifrost.slack.history. Without it they sit straight on bifrost, as bifrost.sessions does.
   // Only the catalogue reads it, so it's no part of the wire.

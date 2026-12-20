@@ -221,6 +221,26 @@ test('aDocChangeLeavesTheFingerprint', () => {
   assert.deepEqual(revisions(plan.lock), revisions(locked))
 })
 
+// A capability's title is how a diagnostic names it and nothing a module can notice, so giving
+// one, changing it or taking it away leaves the lock as it was, byte for byte, with every
+// fingerprint and revision in it.
+test('aTitleLeavesTheLockAsItWas', () => {
+  const titled = fresh()
+  assert.equal(titled.specs.find(spec => spec.capability === 'slack')?.title, 'Slack')
+  const cases: [string, (spec: Loose) => void][] = [
+    ['slack', spec => (spec.title = 'Slack messages')],
+    ['slack', spec => delete spec.title],
+    ['notes', spec => (spec.title = 'Notes')],
+  ]
+  for (const [name, change] of cases) {
+    const specs = changed(name, change, titled)
+    const plan = planLock(locked, specs)
+    assert.deepEqual(plan.breaches, [], name)
+    assert.equal(lockText(plan.lock), lockedText, name)
+    assert.ok(plan.entries.every(entry => entry.from === entry.to && entry.added.length === 0))
+  }
+})
+
 // Each narrowing is refused, and the plan lists it under its capability, and as a breach after
 // the spec file to edit.
 function refused(name: string, change: (spec: Loose) => void, wanted: string[]) {
