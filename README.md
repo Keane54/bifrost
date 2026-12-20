@@ -103,7 +103,9 @@ skips the build and the type check, so `pnpm test` is what says the workspace pa
 by its exit status alone: when a type project's tsc can't run, Vitest exits with 1 but still counts
 its type tests as passed, and its JSON can say `"success": true`. Coverage has no thresholds yet, as
 V8 can't see code that runs bundled in a vm or in a child process, and they wait until that code is
-accounted for. `pnpm test:watch` and `pnpm test:ui` are there when you want them.
+accounted for. A coverage run with `--project` reports nothing, as Vitest 5.1.2 reads the include
+list from the project's own folder, so narrow one with file paths instead. `pnpm test:watch` and
+`pnpm test:ui` are there when you want them.
 
 Run any other test through the test sandbox, which keeps tests away from your real Claude Code
 files, the network and the Keychain:

@@ -30,3 +30,9 @@ AppKit way, never as a copy of the TypeScript code.
   code is checked with and adds only `skipLibCheck`, the framework's files are checked again with
   `exactOptionalPropertyTypes` on in `framework:types-exact`, and a new type project goes on the
   list in test/vitest-config.test.ts.
+- A test that tries one thing across many cases is a `test.each` or `describe.each` whose names
+  say the case, such as `'$path $when, on a Bifrost $bifrost'`, rather than a loop in one test. Take
+  the cases from the source of truth, such as the catalogue, the lock or a shared case table, only
+  where that can't hide a defect, and work out what each case expects from something other than the
+  code under test, such as comparing two revisions; where the code under test reads the same source,
+  write the cases by hand.
