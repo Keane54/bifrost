@@ -1,10 +1,11 @@
 // Keeps the workspace's dev tools, such as Vitest and Vite, out of the code Bifrost runs. The
 // workspace's node_modules holds them, so esbuild would bundle one into a module whose code
-// imported it. Each module is built with the real build, through the framework's internal
-// buildModuleWithInputs, which also gives how much of module.js each file gave, and every file
-// that put code into module.js has to belong to host-check itself or a package it depends on to
-// run, and never to one of the tools, going by the package.json each file sits under rather than
-// by any text in the bundle.
+// imported it. Each module is bundled with the real build's own bundle step, through the
+// framework's internal bundleWithInputs, which also gives how much of module.js each file gave,
+// and every file that put code into module.js has to belong to host-check itself or a package it
+// depends on to run, and never to one of the tools, going by the package.json each file sits under
+// rather than by any text in the bundle. The build's type check would stop a module that imports
+// a tool before its bundle, so the bundle step is what's tested here.
 import assert from 'node:assert/strict'
 import {
   copyFileSync,
@@ -19,8 +20,7 @@ import {
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { onTestFinished, test } from 'vitest'
-import type { BuildModuleOptions } from '../../framework/src/build/module-build.ts'
-import { buildModuleWithInputs } from '../../framework/src/build/module-build.ts'
+import { bundleWithInputs } from '../../framework/src/build/module-build.ts'
 import { toolsIn } from '../../test/test-tools.ts'
 import { modules } from '../build.ts'
 
@@ -72,23 +72,20 @@ function ownerOf(file: string): string {
   }
 }
 
-// Builds a module into a folder of its own, so the dist folders stay as build.ts made them, and
-// fails naming each package that put code into its module.js and is either outside
-// runtimePackages or one of the tools, which a dependency listed by mistake can't make allowed.
-// Gives the packages that did, and the code.
+// Bundles a module, and fails naming each package that put code into its module.js and is either
+// outside runtimePackages or one of the tools, which a dependency listed by mistake can't make
+// allowed. Gives the packages that did, and the code.
 async function assertOnlyRuntimeCode(
   moduleRoot: string,
-  options: Omit<BuildModuleOptions, 'root' | 'out'> = {},
+  entry?: string,
 ): Promise<{ owners: string[]; code: string }> {
-  const out = mkdtempSync(join(moduleRoot, 'bundle-inputs-'))
-  onTestFinished(() => rmSync(out, { recursive: true, force: true }))
-  const built = await buildModuleWithInputs({ ...options, root: moduleRoot, out: basename(out) })
+  const built = await bundleWithInputs({ root: moduleRoot, entry })
   const contributed = Object.entries(built.inputs).filter(([, bytes]) => bytes > 0)
   const owners = [...new Set(contributed.map(([path]) => ownerOf(resolve(moduleRoot, path))))]
   const allowed = runtimePackages()
   const others = owners.filter(name => !allowed.has(name) || toolsIn([name]).length > 0).sort()
   assert.deepEqual(others, [], `module.js has code from ${others.join(', ')}`)
-  return { owners: owners.sort(), code: readFileSync(join(out, 'module.js'), 'utf8') }
+  return { owners: owners.sort(), code: built.code }
 }
 
 // A module of one panel whose source is given, made in a folder inside host-check, so it resolves
@@ -105,8 +102,8 @@ function controlModule(source: string): string {
 test('noTestToolReachesAModuleBundle', async () => {
   // host-check depends on none of the tools, however deep.
   assert.deepEqual(toolsIn([...runtimePackages()]), [])
-  for (const { out: _, ...options } of modules) {
-    const { owners } = await assertOnlyRuntimeCode(root, options)
+  for (const { entry } of modules) {
+    const { owners } = await assertOnlyRuntimeCode(root, entry)
     // The inputs and their packages are really read: the framework and React are in every one.
     assert.ok(owners.includes('@bifrost-modules/module-framework'), owners.join(', '))
     assert.ok(owners.includes('react'), owners.join(', '))

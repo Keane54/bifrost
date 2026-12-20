@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { test } from 'vitest'
 
@@ -74,14 +75,22 @@ test('theBuildSaysHowMuchOfModuleJsEachFileGave', async t => {
   assert.ok(total > 0 && total <= built.bytes, `${total} of ${built.bytes}`)
 })
 
-// The public build gives the folder, the hash and the size, and nothing of what the build
-// recorded along the way, which stays internal. The record pins Built's keys for the typecheck,
-// as a key Built gained would be missing from it.
-const publicKeys: Record<keyof Built, true> = { out: true, codeSha256: true, bytes: true }
+// The public build gives the folder, the hash, the size and what the type check let through, and
+// nothing of what the build recorded along the way, which stays internal. The record pins Built's
+// keys for the typecheck, as a key Built gained would be missing from it.
+const publicKeys: Record<keyof Built, true> = {
+  out: true,
+  codeSha256: true,
+  bytes: true,
+  validation: true,
+  diagnostics: true,
+}
 
-test('thePublicBuildGivesOnlyTheFolderTheHashAndTheSize', async t => {
+test('thePublicBuildGivesTheFolderTheHashTheSizeAndWhatTheCheckLetThrough', async t => {
   const built = await buildModule({ root: tempModule(t) })
   assert.deepEqual(Object.keys(built).sort(), Object.keys(publicKeys).sort())
+  assert.equal(built.validation, 'full')
+  assert.deepEqual(built.diagnostics, [])
 })
 
 test('theBuildEmptiesDistFirst', async t => {
@@ -152,7 +161,7 @@ test('theBuildChecksTheDiskForAnOutFolder', async t => {
   assert.equal(readFileSync(join(root, 'package.json'), 'utf8'), '{"name": "keep-me"}\n')
   assert.ok(existsSync(join(root, 'bifrost-module.json')))
   assert.ok(lstatSync(join(root, 'linked')).isSymbolicLink())
-  assert.deepEqual(listing(join(root, 'src')), ['module.tsx'])
+  assert.deepEqual(listing(join(root, 'src')), ['host.d.ts', 'module.tsx'])
   assert.deepEqual(listing(join(root, 'notes')), ['readme.txt'])
 
   // A name the disk reads as src is src, whatever its letters are: U+017F folds to s on a
@@ -160,7 +169,7 @@ test('theBuildChecksTheDiskForAnOutFolder', async t => {
   const folded = '\u017Frc'
   if (existsSync(join(root, folded))) {
     await assert.rejects(buildModule({ root, out: folded }), { message: notOwn(folded) })
-    assert.deepEqual(listing(join(root, 'src')), ['module.tsx'])
+    assert.deepEqual(listing(join(root, 'src')), ['host.d.ts', 'module.tsx'])
   }
   // The folder of the manifest, found through the disk as well as the name.
   const named = { manifest: 'config/bifrost-module.json' }
@@ -436,27 +445,39 @@ test('theCommandBuildsAndSaysHowToUseIt', async t => {
   assert.match(tag.stderr, /^The tag v9\.9\.9 doesn't match the manifest's version, 1\.2\.0, /)
 })
 
+// Bundles the module in a Node process of its own, which prints what esbuild has to say as a build
+// does, with no type check in front of it to refuse a tsconfig first.
+function bundledApart(root: string) {
+  const entry = pathToFileURL(join(import.meta.dirname, '..', 'src', 'build', 'index.ts')).href
+  const script = `await (await import(${JSON.stringify(entry)})).bundle({ root: '.' })`
+  const done = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  return { status: done.status, stderr: done.stderr }
+}
+
 // esbuild 0.28.2 doesn't know ES2026, and warns whenever it reads a tsconfig whose target is, as a
 // module's is through the framework's module config. That one warning is left out, and anything
 // else esbuild has to say, about a tsconfig or the module's code, still reaches the author.
-test('theBuildLeavesOutOnlyEsbuildsWarningAboutAnES2026Target', t => {
+test('theBundleLeavesOutOnlyEsbuildsWarningAboutAnES2026Target', t => {
   const config = (compilerOptions: object, more: object = {}) => ({
     'tsconfig.json': json({ compilerOptions, ...more }),
   })
-  const quiet = command(tempModule(t, config({ target: 'ES2026' })), 'build')
+  const quiet = bundledApart(tempModule(t, config({ target: 'ES2026' })))
   assert.deepEqual([quiet.status, quiet.stderr], [0, ''])
 
-  const later = command(tempModule(t, config({ target: 'ES2027' })), 'build')
+  const later = bundledApart(tempModule(t, config({ target: 'ES2027' })))
   assert.equal(later.status, 0, later.stderr)
   assert.match(later.stderr, /\[WARNING\] Unrecognized target environment "ES2027"/)
 
   const base = config({ target: 'ES2026' }, { extends: './missing.json' })
-  const missing = command(tempModule(t, base), 'build')
+  const missing = bundledApart(tempModule(t, base))
   assert.equal(missing.status, 0, missing.stderr)
   assert.match(missing.stderr, /\[WARNING\] Cannot find base config file "\.\/missing\.json"/)
   assert.doesNotMatch(missing.stderr, /ES2026/)
 
-  const broken = command(tempModule(t, { 'src/module.tsx': 'export const = 1\n' }), 'build')
+  const broken = bundledApart(tempModule(t, { 'src/module.tsx': 'export const = 1\n' }))
   assert.equal(broken.status, 1)
   assert.match(broken.stderr, /\[ERROR\][\s\S]*src\/module\.tsx:1:\d+/)
 })

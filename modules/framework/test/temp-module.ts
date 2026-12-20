@@ -1,5 +1,7 @@
 // Makes a small module in a new temporary folder for the build and release tests: a manifest and
-// a src/module.tsx with plain code that needs nothing installed, plus any other files a test
+// a src/module.tsx with plain code that needs nothing installed, a tsconfig that extends the
+// framework's module config, as every module's does, and the two host globals the plain code uses
+// declared in src/host.d.ts, so the build's type check passes it, plus any other files a test
 // gives. The folder goes when the test ends.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -25,6 +27,26 @@ const panel: [string, number, string, object] = ['create', 1, 'Panel', { id: 'ma
 __bifrostSend([panel, ['append', 0, 1]])
 `
 
+// The framework's own module config, by its full path, which the check knows as the SDK's.
+const moduleConfig = join(import.meta.dirname, '..', 'tsconfig.module.json')
+
+export const tsconfig = `${JSON.stringify(
+  {
+    extends: moduleConfig,
+    compilerOptions: { noEmit: true, allowImportingTsExtensions: true },
+    include: ['src'],
+  },
+  null,
+  2,
+)}\n`
+
+// What the host gives a script, as far as the plain code uses it.
+export const hostGlobals = [
+  'declare function __bifrostSend(batch: unknown[]): void',
+  'declare const console: { log(...values: unknown[]): void }',
+  '',
+].join('\n')
+
 export function tempModule(
   t: Pick<TestContext, 'onTestFinished'>,
   files: Record<string, string | Uint8Array> = {},
@@ -33,6 +55,8 @@ export function tempModule(
   t.onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   const all = {
     'bifrost-module.json': `${JSON.stringify(manifest(), null, 2)}\n`,
+    'tsconfig.json': tsconfig,
+    'src/host.d.ts': hostGlobals,
     'src/module.tsx': code,
     ...files,
   }

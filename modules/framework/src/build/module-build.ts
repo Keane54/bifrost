@@ -10,6 +10,9 @@ import type { BuildFailure, Message } from 'esbuild'
 import { build, formatMessagesSync } from 'esbuild'
 
 import { moduleLimits } from '../blocks/schema.ts'
+import type { Validation } from './check.ts'
+import { checkModule } from './check.ts'
+import type { ModuleDiagnostic } from './compiler/index.ts'
 import { BuildError, sha256 } from './files.ts'
 import { readManifest } from './manifest.ts'
 import { readSampleData } from './sample-data.ts'
@@ -92,6 +95,11 @@ export interface BuildModuleOptions extends BundleOptions {
   sampleData?: string
   // The folder the build writes, dist when it's left out.
   out?: string
+  // The tsconfig the type check reads, tsconfig.json when it's left out.
+  tsconfig?: string
+  // Lets a module with files the type check can't look at (BF-CAP-004) build all the same, as a
+  // module with JavaScript it doesn't want checked can, so it's only partially validated.
+  allowUnchecked?: boolean
 }
 
 export interface Built {
@@ -101,6 +109,11 @@ export interface Built {
   codeSha256: string
   // The size of module.js.
   bytes: number
+  // partial when the build allowed files the type check couldn't look at, which diagnostics names.
+  validation: Validation
+  // What the type check found that didn't stop the build, such as warnings, or the unchecked
+  // files a build that allows them lets through.
+  diagnostics: readonly ModuleDiagnostic[]
 }
 
 // What buildModuleWithInputs gives the workspace's tests on top: every file esbuild read to make
@@ -110,10 +123,11 @@ export interface BuiltWithInputs extends Built {
   inputs: Readonly<Record<string, number>>
 }
 
-// The one real build, which buildModule wraps. It checks the manifest and the sample data, bundles
-// the code, checks the out folder holds none of the files the code was bundled from, and only then
-// empties it and writes exactly module.js, bifrost-module.json with codeSha256, and
-// sample-data.json when there's one, so a build that's refused leaves the last one as it was.
+// The one real build, which buildModule wraps. It checks the manifest and the sample data, type
+// checks the module through the module compiler, bundles the code, checks the out folder holds none
+// of the files the code was bundled from, and only then empties it and writes exactly module.js,
+// bifrost-module.json with codeSha256, and sample-data.json when there's one, so a build that's
+// refused leaves the last one as it was.
 export async function buildModuleWithInputs(options: BuildModuleOptions): Promise<BuiltWithInputs> {
   const root = resolve(options.root)
   const entry = options.entry ?? 'src/module.tsx'
@@ -123,6 +137,10 @@ export async function buildModuleWithInputs(options: BuildModuleOptions): Promis
 
   const manifest = readManifest(root, manifestName)
   const sample = readSampleData(root, options.sampleData)
+  const module = { root, manifest: manifestName, entry, tsconfig: options.tsconfig }
+  const folder = relative(root, out).split(sep).join('/')
+  const allowUnchecked = options.allowUnchecked === true
+  const { diagnostics, validation } = await checkModule(module, { folder, allowUnchecked })
   const bundled = await bundleWithInputs({ root, entry })
   const code = Buffer.from(bundled.code, 'utf8')
   if (code.length > moduleLimits.codeBytes) {
@@ -137,7 +155,7 @@ export async function buildModuleWithInputs(options: BuildModuleOptions): Promis
   const built = { ...manifest, codeSha256 }
   writeFileSync(join(out, 'bifrost-module.json'), `${JSON.stringify(built, null, 2)}\n`)
   if (sample !== null) writeFileSync(join(out, 'sample-data.json'), sample)
-  return { out, codeSha256, bytes: code.length, inputs: bundled.inputs }
+  return { out, codeSha256, bytes: code.length, validation, diagnostics, inputs: bundled.inputs }
 }
 
 // The build empties its out folder first, so it has to be a folder of its own at the top of the

@@ -7,6 +7,8 @@
 
 import type { BuildModuleOptions, Built, BundleOptions } from './module-build.ts'
 
+export type { Validation } from './check.ts'
+export { CheckError } from './check.ts'
 export { BuildError, sha256 } from './files.ts'
 export type { Manifest, ManifestRefusal, PermissionId, Requires } from './manifest.ts'
 export {
@@ -30,12 +32,14 @@ export async function bundle(options: BundleOptions): Promise<string> {
   return (await bundleWithInputs(options)).code
 }
 
-// Checks the manifest and the sample data, bundles the code, checks the out folder holds none of
-// the files the code was bundled from, and only then empties it and writes exactly module.js,
-// bifrost-module.json with codeSha256, and sample-data.json when there's one, so a build that's
-// refused leaves the last one as it was.
+// Checks the manifest and the sample data, type checks the module, bundles the code, checks the
+// out folder holds none of the files the code was bundled from, and only then empties it and
+// writes exactly module.js, bifrost-module.json with codeSha256, and sample-data.json when there's
+// one, so a build that's refused leaves the last one as it was. A type error, a capability call
+// the manifest doesn't guarantee or a file the check can't look at throws a CheckError with the
+// diagnostics, unless allowUnchecked lets the last of those through.
 export async function buildModule(options: BuildModuleOptions): Promise<Built> {
   const { buildModuleWithInputs } = await import('./module-build.ts')
-  const { out, codeSha256, bytes } = await buildModuleWithInputs(options)
-  return { out, codeSha256, bytes }
+  const { out, codeSha256, bytes, validation, diagnostics } = await buildModuleWithInputs(options)
+  return { out, codeSha256, bytes, validation, diagnostics }
 }
