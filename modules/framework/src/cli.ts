@@ -7,11 +7,18 @@
 // formatter's versioned JSON and nothing else. What the check found goes to stderr as the
 // formatter renders it, so stdout keeps the one line it always had, or the JSON.
 //
-// The exit codes: 0 when it built or released, 1 when it refused, as for a build the type check
-// stopped or a manifest Bifrost wouldn't take, 2 for a usage it doesn't take, with the usage on
-// stderr, and 3 when something went wrong in the tools themselves rather than in the module, such
-// as TypeScript missing or a bug. With --json anywhere in the args, stdout holds one JSON document
-// whatever happens, a usage it doesn't take included.
+// fix --require <capability>@<revision> asks Eir to raise the module's minimum of a capability.
+// With --dry-run it previews the change and writes nothing; with --apply it makes it, and with
+// --plan <planId> as well only if the plan a dry run gave is still the one the module gives. The
+// change goes to stdout as a diff and the preview's, or the fresh check's, diagnostics to stderr,
+// and --json gives the same as the formatter's JSON, with the planId.
+//
+// The exit codes: 0 when it built, released, planned, applied or found nothing to change, 1 when
+// it refused, as for a build the type check stopped, a manifest Bifrost wouldn't take or a fix
+// whose plan is stale, 2 for a usage it doesn't take, with the usage on stderr, and 3 when
+// something went wrong in the tools themselves rather than in the module, such as TypeScript
+// missing or a bug. With --json anywhere in the args, stdout holds one JSON document whatever
+// happens, a usage it doesn't take included.
 // Each command loads its own code only when it runs, so only building loads the bundler.
 import { relative } from 'node:path'
 
@@ -23,17 +30,27 @@ type Format = typeof import('./format.ts')
 type Finding = import('./format.ts').Finding
 type ModuleDiagnostic = NonNullable<import('./format.ts').Report['diagnostics']>[number]
 
-interface Command {
-  readonly name: 'build' | 'release'
-  readonly tag: string
-  readonly json: boolean
-  readonly allowUnchecked: boolean
-}
+type Command =
+  | {
+      readonly name: 'build' | 'release'
+      readonly tag: string
+      readonly json: boolean
+      readonly allowUnchecked: boolean
+    }
+  | {
+      readonly name: 'fix'
+      readonly json: boolean
+      readonly capability: string
+      readonly revision: number
+      readonly apply: boolean
+      readonly plan: string | undefined
+    }
 
 // The command the args ask for, or undefined for a usage it doesn't take: build with --json and
-// --allow-unchecked, each once at most, or release with one tag and --allow-unchecked.
+// --allow-unchecked, each once at most, release with one tag and --allow-unchecked, or fix.
 function parse(args: readonly string[]): Command | undefined {
   const [name, ...rest] = args
+  if (name === 'fix') return parseFix(rest)
   const flags = rest.filter(arg => arg.startsWith('--'))
   const given = rest.filter(arg => !arg.startsWith('--'))
   const known = name === 'build' ? ['--json', '--allow-unchecked'] : ['--allow-unchecked']
@@ -46,6 +63,40 @@ function parse(args: readonly string[]): Command | undefined {
     return { name, tag, json, allowUnchecked }
   }
   return undefined
+}
+
+// fix with --require <capability>@<revision> and one of --dry-run or --apply, --plan <planId> only
+// with --apply, and --json, each once at most.
+function parseFix(args: readonly string[]): Command | undefined {
+  const values = new Map<string, string>()
+  const flags = new Set<string>()
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? ''
+    if (arg === '--require' || arg === '--plan') {
+      const value = args[index + 1]
+      if (value === undefined || values.has(arg)) return undefined
+      values.set(arg, value)
+      index += 1
+    } else if (['--dry-run', '--apply', '--json'].includes(arg) && !flags.has(arg)) {
+      flags.add(arg)
+    } else {
+      return undefined
+    }
+  }
+  const required = /^([^@]+)@([0-9]+)$/.exec(values.get('--require') ?? '')
+  const plan = values.get('--plan')
+  const apply = flags.has('--apply')
+  if (required === null || apply === flags.has('--dry-run')) return undefined
+  if (plan !== undefined && (!apply || !/^[0-9a-f]{64}$/.test(plan))) return undefined
+  const [, capability = '', revision = ''] = required
+  return {
+    name: 'fix',
+    json: flags.has('--json'),
+    capability,
+    revision: Number(revision),
+    apply,
+    plan,
+  }
 }
 
 // The refusals a module can earn, by the name of the error that carries one. Anything else is the
@@ -84,6 +135,7 @@ async function show(diagnostics: readonly ModuleDiagnostic[]): Promise<void> {
 
 async function main(command: Command): Promise<number> {
   const root = process.cwd()
+  if (command.name === 'fix') return fix(command, root)
   if (command.name === 'build') {
     const { buildModule } = await import('./build/index.ts')
     const built = await buildModule({ root, allowUnchecked: command.allowUnchecked })
@@ -107,6 +159,36 @@ async function main(command: Command): Promise<number> {
   console.log(`Released ${tag} with ${files}, and GitHub's checksums match them.`)
   return exitCodes.done
 }
+
+// What Eir did, as the change's diff on stdout and the diagnostics that go with it on stderr, or
+// as JSON, with the planId and every field Eir gives. A refusal exits 1, and anything else 0, a
+// fix with nothing to change included, as running it again is safe.
+async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Promise<number> {
+  const eir = await import('./eir/index.ts')
+  const request = {
+    remedy: 'raise-minimum',
+    capability: command.capability,
+    revision: command.revision,
+  } as const
+  const result = command.apply
+    ? await eir.apply({ root }, request, { plan: command.plan })
+    : await eir.plan({ root }, request)
+  const code = result.outcome === 'refused' ? exitCodes.refused : exitCodes.done
+  const { format } = await formatter()
+  const { diagnostics, changes, ...fields } = result
+  const changed = Array.isArray(changes) ? (changes as Change[]) : []
+  if (command.json) {
+    const shown = changed.map(change => ({ file: change.file, diff: format.formatDiff(change) }))
+    const report = { ...fields, ...(changes === undefined ? {} : { changes: shown }) }
+    console.log(format.formatJSON({ diagnostics }, report))
+    return code
+  }
+  for (const change of changed) console.log(format.formatDiff(change))
+  await show(diagnostics)
+  return code
+}
+
+type Change = import('./eir/index.ts').Change
 
 // What a failed command says and exits with. A refusal prints its text, and for a build the type
 // check stopped, what it found. esbuild has already printed what stopped a bundle, with where

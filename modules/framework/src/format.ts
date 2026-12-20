@@ -11,7 +11,8 @@
 // TypeScript's can be, go underneath it at their own indentation. Diagnostics come in the order of
 // where they are, so the same findings always read the same, whatever order they were found in.
 // The JSON is { schemaVersion: 1, diagnostics }, with each diagnostic in that order and every field
-// it has kept as it is, so an agent can act on the fields without reading the text.
+// it has kept as it is, so an agent can act on the fields without reading the text. A change Eir
+// would make, or has made, to a file reads as a unified diff.
 import type { CatalogueCapability, ModuleDiagnostic } from './build/compiler/index.ts'
 import { byCodePoint } from './build/manifest.ts'
 
@@ -247,4 +248,101 @@ function unavailableDetails({ declaration, suppressedBy }: Unavailable): string[
     details.push(`// @${suppressedBy} suppresses TypeScript errors. Runtime checks still apply.`)
   }
   return details
+}
+
+// A change to a file as a unified diff, with three lines of context around each run of changed
+// lines and the file's name from the module's folder on the --- and +++ lines, or an empty string
+// when nothing changed. Lines are matched by their longest common run, so a line that moved reads
+// as one taken out and one put in, as diff has it.
+export function formatDiff(change: {
+  readonly file: string
+  readonly before: string
+  readonly after: string
+}): string {
+  if (change.before === change.after) return ''
+  const before = linesOf(change.before)
+  const after = linesOf(change.after)
+  const steps = diffSteps(before, after)
+  const hunks: string[] = []
+  let index = 0
+  while (index < steps.length) {
+    const first = steps.findIndex((step, at) => at >= index && step.kind !== ' ')
+    if (first === -1) break
+    let last = first
+    for (let at = first; at < steps.length && at - last <= context * 2; at += 1) {
+      if (steps[at]?.kind !== ' ') last = at
+    }
+    const start = Math.max(0, first - context)
+    const end = Math.min(steps.length, last + context + 1)
+    const run = steps.slice(start, end)
+    const from = steps.slice(0, start).filter(step => step.kind !== '+').length
+    const to = steps.slice(0, start).filter(step => step.kind !== '-').length
+    const old = run.filter(step => step.kind !== '+').length
+    const new_ = run.filter(step => step.kind !== '-').length
+    hunks.push(
+      `@@ -${old === 0 ? from : from + 1},${old} +${new_ === 0 ? to : to + 1},${new_} @@`,
+      ...run.map(step => `${step.kind}${step.line}`),
+    )
+    index = end
+  }
+  return [`--- ${change.file}`, `+++ ${change.file}`, ...hunks].join('\n')
+}
+
+const context = 3
+
+// A text's lines, less the empty one after a final line break.
+function linesOf(text: string): string[] {
+  const lines = text.split('\n')
+  if (lines[lines.length - 1] === '') lines.pop()
+  return lines
+}
+
+interface Step {
+  readonly kind: ' ' | '-' | '+'
+  readonly line: string
+}
+
+// The lines of both texts in order, each kept, taken out or put in, from the table of their
+// longest common runs.
+function diffSteps(before: readonly string[], after: readonly string[]): Step[] {
+  // Past a few million cells the table costs more than it's worth, so a file that size reads as
+  // taken out and put in whole.
+  if ((before.length + 1) * (after.length + 1) > 4_000_000) {
+    return [
+      ...before.map(line => ({ kind: '-', line }) as const),
+      ...after.map(line => ({ kind: '+', line }) as const),
+    ]
+  }
+  const width = after.length + 1
+  const common = new Uint32Array((before.length + 1) * width)
+  for (let one = before.length - 1; one >= 0; one -= 1) {
+    for (let other = after.length - 1; other >= 0; other -= 1) {
+      common[one * width + other] =
+        before[one] === after[other]
+          ? (common[(one + 1) * width + other + 1] ?? 0) + 1
+          : Math.max(common[(one + 1) * width + other] ?? 0, common[one * width + other + 1] ?? 0)
+    }
+  }
+  const steps: Step[] = []
+  let one = 0
+  let other = 0
+  while (one < before.length || other < after.length) {
+    const line = before[one]
+    if (one < before.length && other < after.length && line === after[other]) {
+      steps.push({ kind: ' ', line: line ?? '' })
+      one += 1
+      other += 1
+    } else if (
+      other >= after.length ||
+      (one < before.length &&
+        (common[(one + 1) * width + other] ?? 0) >= (common[one * width + other + 1] ?? 0))
+    ) {
+      steps.push({ kind: '-', line: line ?? '' })
+      one += 1
+    } else {
+      steps.push({ kind: '+', line: after[other] ?? '' })
+      other += 1
+    }
+  }
+  return steps
 }
