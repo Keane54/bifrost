@@ -48,7 +48,8 @@ built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or N
   `sampleAnswers` answers the module's calls from its sample data, and `inventoryAt` makes the host
   inventory of an older Bifrost for a run to play.
 - `@bifrost-modules/module-framework/build` has `bundle` and `buildModule`, and the checks behind
-  the command: `checkManifest`, `parseVersion` and `checkTag`.
+  the command: `checkManifest`, `readManifest`, `readSampleData`, `parseVersion` and `checkTag`.
+  `buildModule` throws a `CheckError` with the type check's diagnostics when the check stops it.
 - `@bifrost-modules/module-framework/release` has `attachRelease`, which the command's `release`
   runs.
 
@@ -57,12 +58,21 @@ built-ins JavaScriptCore has on the oldest macOS Bifrost runs on and no DOM or N
 Run it in a module's folder, usually through the module's own scripts:
 
 - `bifrost-module build` checks `bifrost-module.json` and `sample-data.json` the way Bifrost will,
-  bundles `src/module.tsx` into one script and writes `dist`, the folder Bifrost Dev loads.
+  type checks the module through its `tsconfig.json`, bundles `src/module.tsx` into one script and
+  writes `dist`, the folder Bifrost Dev loads. A type error, a capability call the manifest doesn't
+  guarantee or a file the check can't look at stops it, and `dist` stays as it was.
+  `--allow-unchecked` lets a module with files the check can't look at, such as JavaScript without
+  checkJs, build all the same, only partially validated, and `--json` puts the outcome on stdout as
+  JSON and nothing else.
 - `bifrost-module release <tag>` checks the tag is the manifest's version, builds, and attaches
   `bifrost-module.json` and `module.js` to the tag's GitHub release with `gh`, then checks GitHub's
   checksums match. It won't add files to a release that already has them, as Bifrost won't use
   files that change on a tag it's seen. The scaffold's release workflow runs it when you push a
-  tag.
+  tag. It takes `--allow-unchecked` too.
+
+What the check found goes to stderr, so stdout keeps the one line that says what was built. The
+command exits 0 when it built or released, 1 when it refused, 2 for a usage it doesn't take and 3
+when the tools themselves went wrong rather than the module.
 
 ## Testing a module
 
