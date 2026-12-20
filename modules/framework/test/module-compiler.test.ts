@@ -1842,6 +1842,9 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
 // the build's own reader in manifest.ts, and takes nothing else outside its folder but Node's own
 // modules, so it never loads TypeScript, a bundler, module-build.ts or the build entry. Only the
 // bifrost-module command calls it: not the build, not the compiler and nothing a module bundles.
+//
+// The same goes for the bundler: only the Vite layer, build/vite.ts, imports Vite, Rolldown or
+// Vitest, so changing bundler means changing that one file.
 test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
   const production = ['framework/src', 'create-module/src', 'protocol', 'host-check', 'scripts']
   const files = production.flatMap(folder =>
@@ -1862,6 +1865,8 @@ test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
       .map(file => relative(modules, file).split(sep).join('/'))
       .sort()
   assert.deepEqual(importers(typescript), ['framework/src/build/compiler/adapter.ts'])
+  const bundler = new RegExp(`${by}['"](?:vite|vitest|rolldown)(?:/[^'"]*)?['"]`)
+  assert.deepEqual(importers(bundler), ['framework/src/build/vite.ts'])
   const formatter = 'framework/src/format.ts'
   const eir = 'framework/src/eir/'
   for (const file of importers(compiler)) {

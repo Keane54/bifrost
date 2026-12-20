@@ -19,7 +19,7 @@ import { join, relative } from 'node:path'
 
 import { afterAll, beforeAll, test } from 'vitest'
 
-import { toolsIn } from './test-tools.ts'
+import { frameworkPeerTools, toolsIn, viteLayer } from './test-tools.ts'
 
 const workspace = join(import.meta.dirname, '..')
 const closed = 'http://127.0.0.1:9'
@@ -39,8 +39,8 @@ const env: NodeJS.ProcessEnv = {
 interface Packed {
   files: string[]
   manifest: Record<string, unknown>
-  // The text of every file under lib/, which is all the code npm runs.
-  lib: string
+  // The text of every file under lib/, which is all the code npm runs, by its path from lib/.
+  lib: Record<string, string>
 }
 
 const packed: { framework?: Packed; create?: Packed } = {}
@@ -58,8 +58,12 @@ function read(tarball: string, name: string): Packed {
   mkdirSync(folder)
   execFileSync('tar', ['-xzf', tarball, '-C', folder])
   const lib = join(folder, 'package', 'lib')
-  const code = filesUnder(lib).map(path => readFileSync(join(lib, path), 'utf8'))
-  return { files, manifest: JSON.parse(json) as Record<string, unknown>, lib: code.join('\n') }
+  const code = filesUnder(lib).map(path => [path, readFileSync(join(lib, path), 'utf8')])
+  return {
+    files,
+    manifest: JSON.parse(json) as Record<string, unknown>,
+    lib: Object.fromEntries(code),
+  }
 }
 
 // A file an older build left in each package's lib/, which pack.ts has to clear before it packs.
@@ -268,17 +272,28 @@ const namesIn = (tree: Tree = {}): string[] =>
 
 // None of the workspace's test and build tools (test-tools.ts) may reach what a module installs or
 // runs: neither package depends on one, nothing the framework depends on brings one in, and no
-// code either package ships imports one.
+// code either package ships imports one. The exception is Vite, which the framework names as a
+// peer and imports from its Vite layer alone.
 test('noTestToolReachesWhatNpmGets', () => {
   for (const [name, { manifest, lib }] of Object.entries(packed) as [string, Packed][]) {
     for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
       const names = Object.keys((manifest[field] ?? {}) as Record<string, string>)
-      assert.deepEqual(toolsIn(names), [], `${name}: ${field}`)
+      const allowed = name === 'framework' && field === 'peerDependencies' ? frameworkPeerTools : []
+      assert.deepEqual(toolsIn(names), allowed, `${name}: ${field}`)
     }
     const imports = /\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g
-    const imported = [...lib.matchAll(imports)].map(match => match[1] ?? '')
-    assert.ok(imported.includes('node:fs'), name)
-    assert.deepEqual(toolsIn(imported), [], name)
+    const importedBy = Object.entries(lib).map(([path, code]) => ({
+      path,
+      tools: toolsIn([...code.matchAll(imports)].map(match => match[1] ?? '')),
+    }))
+    assert.ok(
+      Object.values(lib).some(code => /['"]node:fs['"]/.test(code)),
+      name,
+    )
+    const importing = importedBy.filter(each => each.tools.length > 0)
+    const layer = viteLayer.map(path => ({ path, tools: frameworkPeerTools }))
+    const expected = name === 'framework' ? layer : []
+    assert.deepEqual(importing, expected, name)
   }
   const list = ['list', '--prod', '--depth', 'Infinity', '--json']
   const listed = execFileSync('pnpm', ['--filter', '@bifrost-modules/module-framework', ...list], {

@@ -361,8 +361,8 @@ test('aNodeBuiltInAndAnUnresolvedImportAreRefused', async t => {
       file: 'node_modules/.pnpm/dep-a@1/node_modules/dep-a/index.js',
       builtin: 'fs',
       message:
-        "node_modules/.pnpm/dep-a@1/node_modules/dep-a/index.js imports fs. Bifrost modules can't " +
-        'use Node.js APIs.',
+        'node_modules/.pnpm/dep-a@1/node_modules/dep-a/index.js imports fs. ' +
+        "Bifrost modules can't use Node.js APIs.",
     },
     {
       code: inputCodes.builtin,

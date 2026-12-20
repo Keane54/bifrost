@@ -1,9 +1,14 @@
 // The workspace's test and build tools that must never reach what a module installs or runs:
-// Vitest, Vite, the coverage tools and their native parts, all dev dependencies of the workspace
-// alone. Vite and Rolldown are on the list too, so a move of the published build tooling to either
-// has to revisit it. test/packages.test.ts holds what npm gets to it, and host-check's bundle test
-// each module.js.
+// Vitest, Vite, the coverage tools and their native parts. test/packages.test.ts holds what npm
+// gets to it, and host-check's bundle test each module.js.
 export const testTool = /^(?:vitest|vite|@vitest\/.+|rolldown|@rolldown\/.+|lightningcss(?:-.+)?)$/
+
+// The one exception: the framework builds a module with Vite, so Vite is the framework's published
+// peer, which a module installs at its own pin, and only the framework's Vite layer, build/vite.js
+// and its types, imports it, the code only when a build runs. Rolldown comes with Vite and is never
+// named, and nothing else gets past.
+export const frameworkPeerTools: readonly string[] = ['vite']
+export const viteLayer: readonly string[] = ['build/vite.d.ts', 'build/vite.js']
 
 // The package an import names, so @vitest/expect/dist is @vitest/expect and vite/client is vite.
 export const packageOf = (specifier: string) =>
