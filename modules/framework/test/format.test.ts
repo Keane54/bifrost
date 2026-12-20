@@ -49,22 +49,48 @@ const text = (report: Report) => formatText(report, { capabilities })
 
 // A place reads as far as the finding has it, and a part after one that's missing never shows, as
 // a column without a line, or a line without a file, says nothing on its own.
-test('aPlaceLeavesOutWhatItHasntGot', () => {
-  const at = (place: Partial<Finding>): Finding => ({ code: 'BF-X', message: 'Why.', ...place })
-  const cases: [Finding, string][] = [
-    [at({ file: 'src/a.ts', line: 3, column: 7 }), 'src/a.ts:3:7 - BF-X: Why.'],
-    [at({ file: 'src/a.ts', line: 3 }), 'src/a.ts:3 - BF-X: Why.'],
-    [at({ file: 'src/a.ts', line: 3, column: null }), 'src/a.ts:3 - BF-X: Why.'],
-    [at({ file: 'src/a.ts' }), 'src/a.ts - BF-X: Why.'],
-    [at({ file: 'src/a.ts', line: null, column: 7 }), 'src/a.ts - BF-X: Why.'],
-    [at({}), 'BF-X: Why.'],
-    [at({ file: null, line: 3, column: 7 }), 'BF-X: Why.'],
-    [{ file: 'bifrost-module.json', message: 'Why.' }, 'bifrost-module.json - Why.'],
-    [{ message: 'Why.' }, 'Why.'],
-  ]
-  for (const [finding, line] of cases) {
-    assert.equal(formatText({ findings: [finding] }), line, JSON.stringify(finding))
-  }
+const at = (place: Partial<Finding>): Finding => ({ code: 'BF-X', message: 'Why.', ...place })
+const places: { what: string; finding: Finding; reads: string }[] = [
+  {
+    what: 'a file, a line and a column',
+    finding: at({ file: 'src/a.ts', line: 3, column: 7 }),
+    reads: 'src/a.ts:3:7 - BF-X: Why.',
+  },
+  {
+    what: 'a file and a line',
+    finding: at({ file: 'src/a.ts', line: 3 }),
+    reads: 'src/a.ts:3 - BF-X: Why.',
+  },
+  {
+    what: 'a file, a line and a null column',
+    finding: at({ file: 'src/a.ts', line: 3, column: null }),
+    reads: 'src/a.ts:3 - BF-X: Why.',
+  },
+  { what: 'only a file', finding: at({ file: 'src/a.ts' }), reads: 'src/a.ts - BF-X: Why.' },
+  {
+    what: 'a file and a column but no line',
+    finding: at({ file: 'src/a.ts', line: null, column: 7 }),
+    reads: 'src/a.ts - BF-X: Why.',
+  },
+  { what: 'no place', finding: at({}), reads: 'BF-X: Why.' },
+  {
+    what: 'a line and a column but no file',
+    finding: at({ file: null, line: 3, column: 7 }),
+    reads: 'BF-X: Why.',
+  },
+  {
+    what: 'a file and no code',
+    finding: { file: 'bifrost-module.json', message: 'Why.' },
+    reads: 'bifrost-module.json - Why.',
+  },
+  { what: 'neither a place nor a code', finding: { message: 'Why.' }, reads: 'Why.' },
+]
+
+test.each(places)('a finding with $what', ({ finding, reads }) => {
+  assert.equal(formatText({ findings: [finding] }), reads)
+})
+
+test('anEmptyReportReadsAsNothing', () => {
   assert.equal(formatText({}), '')
 })
 
@@ -99,26 +125,11 @@ test('remediesAndAMessagesOtherLinesGoUnderIt', () => {
   )
 })
 
-// Each text the user approved, word for word, made from the diagnostic's own fields.
-test('eachApprovedTextReadsWordForWord', () => {
-  assert.equal(
-    text({ diagnostics: [search] }),
-    'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires Slack 3. ' +
-      'This module guarantees Slack 2.',
-  )
-  // A capability the catalogue given doesn't name goes by its name.
-  assert.equal(
-    formatText({ diagnostics: [search] }),
-    'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires slack 3. ' +
-      'This module guarantees slack 2.',
-  )
-
-  // BF-CAP-002 is the compiler's own message, so these come from requirements.ts.
+// BF-CAP-002 is the compiler's own message, so its cases come from requirements.ts.
+const unmet = (requires: Record<string, number>): ModuleDiagnostic[] => {
   const slack = { name: 'slack', title: 'Slack', baseline: 1, latest: 3 }
-  const unmet = unmeetable(
-    { slack: 4, teams: 1 },
-    { capabilities: [slack], operations: [], permissions: [], releases: [] },
-  ).map(
+  const known = { capabilities: [slack], operations: [], permissions: [], releases: [] }
+  return unmeetable(requires, known).map(
     (each): ModuleDiagnostic => ({
       code: 'BF-CAP-002',
       category: 'error',
@@ -128,150 +139,229 @@ test('eachApprovedTextReadsWordForWord', () => {
       ...each,
     }),
   )
-  assert.equal(
-    text({ diagnostics: unmet }),
-    [
+}
+
+const skipped = (
+  file: string,
+  reason: 'ts-nocheck' | 'checkJs' | 'references',
+  project?: string,
+): ModuleDiagnostic => ({
+  code: 'BF-CAP-004',
+  file,
+  line: null,
+  column: null,
+  reason,
+  ...(project === undefined ? {} : { project }),
+  tsconfig: 'tsconfig.json',
+})
+
+const twelve = Array.from({ length: 12 }, (_, index) => `api${index + 1}`)
+
+const use = (fields: object): ModuleDiagnostic => ({
+  code: 'BF-CAP-006',
+  category: 'error',
+  file: 'src/module.tsx',
+  line: 4,
+  column: 1,
+  message: 'Math.sumPrecise requires macOS 26.2. This module supports 26.0.',
+  api: 'Math.sumPrecise',
+  macOS: '26.2',
+  ...fields,
+})
+const declared = (cause: object) => ({
+  declaration: { file: 'node_modules/leaky-lib/index.d.ts', line: 3, ...cause },
+})
+const sumPrecise =
+  'src/module.tsx:4:1 - BF-CAP-006: Math.sumPrecise requires macOS 26.2. This module supports 26.0.'
+
+// Each text the user approved, word for word, made from the diagnostic's own fields.
+const approved: { text: string; rendered: () => string; reads: string[] }[] = [
+  {
+    text: "BF-CAP-001, with the capability's title",
+    rendered: () => text({ diagnostics: [search] }),
+    reads: [
+      'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires Slack 3. ' +
+        'This module guarantees Slack 2.',
+    ],
+  },
+  {
+    text: "BF-CAP-001, by the capability's name when the catalogue given doesn't name it",
+    rendered: () => formatText({ diagnostics: [search] }),
+    reads: [
+      'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires slack 3. ' +
+        'This module guarantees slack 2.',
+    ],
+  },
+  {
+    text: "BF-CAP-002 for a revision past the SDK's",
+    rendered: () => text({ diagnostics: unmet({ slack: 4 }) }),
+    reads: [
       'bifrost-module.json - BF-CAP-002: requires.slack exceeds SDK support ' +
         '(4 requested, 3 supported).',
-      "bifrost-module.json - BF-CAP-002: requires.teams isn't a capability. Known: slack.",
-    ].join('\n'),
-  )
-
-  const nullChecks: ModuleDiagnostic = {
-    code: 'BF-CAP-003',
-    file: 'tsconfig.json',
-    line: null,
-    column: null,
-    setting: 'strictNullChecks',
-  }
-  assert.equal(
-    text({ diagnostics: [nullChecks] }),
-    [
+    ],
+  },
+  {
+    text: "BF-CAP-002 for a capability the SDK doesn't know",
+    rendered: () => text({ diagnostics: unmet({ teams: 1 }) }),
+    reads: ["bifrost-module.json - BF-CAP-002: requires.teams isn't a capability. Known: slack."],
+  },
+  {
+    text: 'BF-CAP-003',
+    rendered: () =>
+      text({
+        diagnostics: [
+          {
+            code: 'BF-CAP-003',
+            file: 'tsconfig.json',
+            line: null,
+            column: null,
+            setting: 'strictNullChecks',
+          },
+        ],
+      }),
+    reads: [
       'tsconfig.json - BF-CAP-003: Capability checks require strictNullChecks.',
       '  Set "strictNullChecks": true in tsconfig.json.',
-    ].join('\n'),
-  )
-
-  const skipped = (
-    file: string,
-    reason: 'ts-nocheck' | 'checkJs' | 'references',
-    project?: string,
-  ): ModuleDiagnostic => ({
-    code: 'BF-CAP-004',
-    file,
-    line: null,
-    column: null,
-    reason,
-    ...(project === undefined ? {} : { project }),
-    tsconfig: 'tsconfig.json',
-  })
-  assert.equal(
-    text({
-      diagnostics: [
-        skipped('src/a.ts', 'ts-nocheck'),
-        skipped('src/b.js', 'checkJs'),
-        skipped('src/c.ts', 'references', 'lib/tsconfig.json'),
-      ],
-    }),
-    [
+    ],
+  },
+  {
+    text: 'BF-CAP-004 for // @ts-nocheck',
+    rendered: () => text({ diagnostics: [skipped('src/a.ts', 'ts-nocheck')] }),
+    reads: [
       'src/a.ts - BF-CAP-004: Capability checks skipped for this file.',
       '  Remove // @ts-nocheck.',
+    ],
+  },
+  {
+    text: 'BF-CAP-004 for JavaScript while checkJs is off',
+    rendered: () => text({ diagnostics: [skipped('src/b.js', 'checkJs')] }),
+    reads: [
       'src/b.js - BF-CAP-004: Capability checks skipped for this file.',
       '  Enable checkJs or add // @ts-check.',
+    ],
+  },
+  {
+    text: 'BF-CAP-004 for a file a referenced project holds',
+    rendered: () => text({ diagnostics: [skipped('src/c.ts', 'references', 'lib/tsconfig.json')] }),
+    reads: [
       'src/c.ts - BF-CAP-004: Capability checks skipped for this file.',
       '  This file belongs to lib/tsconfig.json. Configure tsconfig.json to check it directly.',
-    ].join('\n'),
-  )
-
-  const names = Array.from({ length: 12 }, (_, index) => `api${index + 1}`)
-  const extra: ModuleDiagnostic[] = [
-    {
-      code: 'BF-CAP-005',
-      category: 'warning',
-      file: 'node_modules/leaky-lib/index.d.ts',
-      line: null,
-      column: null,
-      message: 'leaky-lib adds types for APIs Bifrost may not support.',
-      dependency: 'leaky-lib',
-      names,
-    },
-    {
-      code: 'BF-CAP-005',
-      category: 'warning',
-      file: 'src/dom.ts',
-      line: 1,
-      column: null,
-      message: 'src/dom.ts adds types for APIs Bifrost may not support.',
-      dependency: 'src/dom.ts',
-      names: ['fetch', 'Request'],
-    },
-    {
-      code: 'BF-CAP-005',
-      category: 'warning',
-      file: 'tsconfig.json',
-      line: null,
-      column: null,
-      message: "Use the SDK's module configuration in tsconfig.json.",
-      setting: 'extends',
-      extends: '@bifrost-modules/module-framework/tsconfig.module.json',
-      remove: ['target', 'lib'],
-    },
-  ]
-  assert.equal(
-    text({ diagnostics: extra }),
-    [
+    ],
+  },
+  {
+    text: 'BF-CAP-005 for a dependency with more APIs than it lists',
+    rendered: () =>
+      text({
+        diagnostics: [
+          {
+            code: 'BF-CAP-005',
+            category: 'warning',
+            file: 'node_modules/leaky-lib/index.d.ts',
+            line: null,
+            column: null,
+            message: 'leaky-lib adds types for APIs Bifrost may not support.',
+            dependency: 'leaky-lib',
+            names: twelve,
+          },
+        ],
+      }),
+    reads: [
       'node_modules/leaky-lib/index.d.ts - BF-CAP-005: leaky-lib adds types for APIs Bifrost ' +
         'may not support.',
-      `  APIs: ${names.slice(0, 10).join(', ')} and 2 more.`,
+      `  APIs: ${twelve.slice(0, 10).join(', ')} and 2 more.`,
+    ],
+  },
+  {
+    text: "BF-CAP-005 for a module's own file",
+    rendered: () =>
+      text({
+        diagnostics: [
+          {
+            code: 'BF-CAP-005',
+            category: 'warning',
+            file: 'src/dom.ts',
+            line: 1,
+            column: null,
+            message: 'src/dom.ts adds types for APIs Bifrost may not support.',
+            dependency: 'src/dom.ts',
+            names: ['fetch', 'Request'],
+          },
+        ],
+      }),
+    reads: [
       'src/dom.ts:1 - BF-CAP-005: src/dom.ts adds types for APIs Bifrost may not support.',
       '  APIs: fetch, Request.',
+    ],
+  },
+  {
+    text: "BF-CAP-005 for a tsconfig that doesn't extend the module config",
+    rendered: () =>
+      text({
+        diagnostics: [
+          {
+            code: 'BF-CAP-005',
+            category: 'warning',
+            file: 'tsconfig.json',
+            line: null,
+            column: null,
+            message: "Use the SDK's module configuration in tsconfig.json.",
+            setting: 'extends',
+            extends: '@bifrost-modules/module-framework/tsconfig.module.json',
+            remove: ['target', 'lib'],
+          },
+        ],
+      }),
+    reads: [
       "tsconfig.json - BF-CAP-005: Use the SDK's module configuration in tsconfig.json.",
       '  Set "extends": "@bifrost-modules/module-framework/tsconfig.module.json".',
       '  Remove these overrides: target, lib.',
-    ].join('\n'),
-  )
-
-  const use = (extraFields: object): ModuleDiagnostic => ({
-    code: 'BF-CAP-006',
-    category: 'error',
-    file: 'src/module.tsx',
-    line: 4,
-    column: 1,
-    message: 'Math.sumPrecise requires macOS 26.2. This module supports 26.0.',
-    api: 'Math.sumPrecise',
-    macOS: '26.2',
-    ...extraFields,
-  })
-  const declared = (cause: object) => ({
-    declaration: { file: 'node_modules/leaky-lib/index.d.ts', line: 3, ...cause },
-  })
-  assert.equal(
-    text({
-      diagnostics: [
-        use({ ...declared({ dependency: 'leaky-lib' }), suppressedBy: 'ts-ignore' }),
-        use({ ...declared({ setting: 'extends' }), line: 5 }),
-        use({ ...declared({ setting: 'lib' }), line: 6 }),
-      ],
-    }),
-    [
-      'src/module.tsx:4:1 - BF-CAP-006: Math.sumPrecise requires macOS 26.2. This module ' +
-        'supports 26.0.',
+    ],
+  },
+  {
+    text: "BF-CAP-006 for a dependency's declaration, hidden by a directive",
+    rendered: () =>
+      text({
+        diagnostics: [use({ ...declared({ dependency: 'leaky-lib' }), suppressedBy: 'ts-ignore' })],
+      }),
+    reads: [
+      sumPrecise,
       '  Declared at node_modules/leaky-lib/index.d.ts:3.',
       '  Types added by leaky-lib.',
       '  // @ts-ignore suppresses TypeScript errors. Runtime checks still apply.',
-      'src/module.tsx:5:1 - BF-CAP-006: Math.sumPrecise requires macOS 26.2. This module ' +
-        'supports 26.0.',
+    ],
+  },
+  {
+    text: "BF-CAP-006 for a tsconfig that doesn't extend the module config",
+    rendered: () => text({ diagnostics: [use(declared({ setting: 'extends' }))] }),
+    reads: [
+      sumPrecise,
       '  Declared at node_modules/leaky-lib/index.d.ts:3.',
       "  tsconfig.json doesn't extend the SDK's module configuration.",
-      'src/module.tsx:6:1 - BF-CAP-006: Math.sumPrecise requires macOS 26.2. This module ' +
-        'supports 26.0.',
+    ],
+  },
+  {
+    text: "BF-CAP-006 for the tsconfig's own lib",
+    rendered: () => text({ diagnostics: [use(declared({ setting: 'lib' }))] }),
+    reads: [
+      sumPrecise,
       '  Declared at node_modules/leaky-lib/index.d.ts:3.',
       '  Types added by "lib" in tsconfig.json.',
-    ].join('\n'),
-  )
+    ],
+  },
+  {
+    text: 'the line a type error leaves the build with',
+    rendered: () => typeCheckFailed('dist'),
+    reads: ['Type check failed. dist unchanged.'],
+  },
+  {
+    text: "module.js's size",
+    rendered: () => moduleSize(155679),
+    reads: ['module.js is 155679 bytes.'],
+  },
+]
 
-  assert.equal(typeCheckFailed('dist'), 'Type check failed. dist unchanged.')
-  assert.equal(moduleSize(155679), 'module.js is 155679 bytes.')
+test.each(approved)('$text reads word for word', ({ rendered, reads }) => {
+  assert.equal(rendered(), reads.join('\n'))
 })
 
 // The findings come out in the order of their place, with what has no place first, a whole file

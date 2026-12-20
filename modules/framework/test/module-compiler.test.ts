@@ -26,7 +26,7 @@ import type { FileSystemCallbacks } from 'typescript/fs'
 import { serverFS } from 'typescript/fs'
 import { API, Snapshot } from 'typescript/sync'
 import type { TestContext } from 'vitest'
-import { test } from 'vitest'
+import { describe, test } from 'vitest'
 
 import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import { clientDeclarations } from '../src/build/compiler/declarations.ts'
@@ -281,25 +281,34 @@ test('aRequirementTheSdkCantMeetIsBfCap002InACheckAndAPreviewAlike', async t => 
 
 // BF-CAP-002 comes in the order of the capabilities' names, by code point, whatever order the
 // manifest's requires has them in, so a preview that adds entries reads exactly as a fresh check of
-// the manifest saved with them, however its keys were written.
-test('bfCap002ComesInNameOrderWhateverTheManifestsKeyOrder', async t => {
-  const root = project(t)
-  const preview = await compiler(t).simulate(
-    { root },
-    { requires: { teams: 1, slack: 4, github: 2, calendar: 1 } },
+// the manifest saved with them, however its keys were written. The preview merges its four after
+// the fixture's own slack.
+const fourUnmet = { teams: 1, slack: 4, github: 2, calendar: 1 }
+
+test('bfCap002ComesInCapabilityNameOrder', async t => {
+  const preview = await compiler(t).simulate({ root: project(t) }, { requires: fourUnmet })
+  const unmet = preview.diagnostics.flatMap(each =>
+    each.code === 'BF-CAP-002' ? [each.capability] : [],
   )
-  const unmet = (result: Diagnostics) =>
-    result.diagnostics.flatMap(each => (each.code === 'BF-CAP-002' ? [each.capability] : []))
-  assert.deepEqual(unmet(preview), ['calendar', 'github', 'slack', 'teams'])
-  const orders = [
-    { slack: 4, teams: 1, github: 2, calendar: 1 },
-    { calendar: 1, github: 2, slack: 4, teams: 1 },
-    { teams: 1, calendar: 1, slack: 4, github: 2 },
-  ]
-  for (const requires of orders) {
+  assert.deepEqual(unmet, ['calendar', 'github', 'slack', 'teams'])
+})
+
+const savedOrders = [
+  {
+    written: 'in the order the preview merges them',
+    requires: { slack: 4, teams: 1, github: 2, calendar: 1 },
+  },
+  { written: 'in name order', requires: { calendar: 1, github: 2, slack: 4, teams: 1 } },
+  { written: 'in neither order', requires: { teams: 1, calendar: 1, slack: 4, github: 2 } },
+]
+
+describe.each(savedOrders)('with requires saved $written', ({ requires }) => {
+  test('aPreviewOfThemMatchesAFreshCheck', async t => {
+    const root = project(t)
+    const preview = await compiler(t).simulate({ root }, { requires: fourUnmet })
     const saved = await compiler(t).check({ root: applied(t, root, requires) })
-    assert.deepEqual(saved, preview, Object.keys(requires).join(', '))
-  }
+    assert.deepEqual(saved, preview)
+  })
 })
 
 // Each source of a minimum decides it on its own, and a tie goes to the most fundamental of them,

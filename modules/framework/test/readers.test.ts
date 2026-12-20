@@ -12,17 +12,17 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import type { TestContext } from 'vitest'
-import { test } from 'vitest'
+import { onTestFinished, test } from 'vitest'
 
 import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import { readManifest } from '../src/build/index.ts'
 import { catalogue, project, sdk } from './module-compiler-fixture.ts'
 import { tempModule } from './temp-module.ts'
 
-function compiler(t: TestContext): ModuleCompiler {
+// A compiler that's closed when the test ends.
+function compiler(): ModuleCompiler {
   const made = new ModuleCompiler({ catalogue, sdk })
-  t.onTestFinished(() => made.close())
+  onTestFinished(() => made.close())
   return made
 }
 
@@ -48,54 +48,72 @@ const named = (name: string) => written.replace('"Fixture module"', `"${name}"`)
 // written, with the manifest it gives, and the ones Bifrost reads as not JSON: a lone surrogate
 // escape in a value or a key, which JSON.parse takes but Swift's decoder doesn't, bytes that
 // aren't UTF-8, and UTF-16.
-const taken: [string, Uint8Array, unknown][] = [
-  [
-    'with a byte order mark',
-    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), utf8(written)]),
-    fields,
-  ],
-  [
-    'with its keys in another order',
-    utf8(JSON.stringify(Object.fromEntries(Object.entries(fields).reverse()))),
-    fields,
-  ],
-  [
-    'with a surrogate pair in its name',
-    utf8(named('Fixture \\ud83d\\ude00')),
-    { ...fields, name: 'Fixture \u{1F600}' },
-  ],
+const taken: { how: string; bytes: Uint8Array; manifest: unknown }[] = [
+  {
+    how: 'with a byte order mark',
+    bytes: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), utf8(written)]),
+    manifest: fields,
+  },
+  {
+    how: 'with its keys in another order',
+    bytes: utf8(JSON.stringify(Object.fromEntries(Object.entries(fields).reverse()))),
+    manifest: fields,
+  },
+  {
+    how: 'with a surrogate pair in its name',
+    bytes: utf8(named('Fixture \\ud83d\\ude00')),
+    manifest: { ...fields, name: 'Fixture \u{1F600}' },
+  },
 ]
-const notJSON: [string, Uint8Array][] = [
-  ['with a lone surrogate in its name', utf8(named('Fixture \\ud800'))],
-  ['with a lone surrogate as a key', utf8(written.replace('{', '{ "\\udc00": 1,'))],
-  [
-    "with a byte that isn't UTF-8",
-    Buffer.concat([utf8(written.slice(0, 20)), Buffer.from([0xff]), utf8(written.slice(20))]),
-  ],
-  ['saved as UTF-16', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(written, 'utf16le')])],
+const notJSON: { how: string; bytes: Uint8Array }[] = [
+  { how: 'with a lone surrogate in its name', bytes: utf8(named('Fixture \\ud800')) },
+  { how: 'with a lone surrogate as a key', bytes: utf8(written.replace('{', '{ "\\udc00": 1,')) },
+  {
+    how: "with a byte that isn't UTF-8",
+    bytes: Buffer.concat([
+      utf8(written.slice(0, 20)),
+      Buffer.from([0xff]),
+      utf8(written.slice(20)),
+    ]),
+  },
+  {
+    how: 'as UTF-16',
+    bytes: Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(written, 'utf16le')]),
+  },
 ]
 
-test('theCompilerReadsAManifestsBytesAsTheBuildDoes', async t => {
-  const asWritten = await compiler(t).check({ root: project(t) })
-  for (const [name, bytes, manifest] of taken) {
-    const root = project(t)
-    writeFileSync(join(root, 'bifrost-module.json'), bytes)
-    assert.deepEqual(await outcome(() => readManifest(root)), { value: manifest }, name)
-    const checked = await outcome(() => compiler(t).check({ root }))
-    assert.deepEqual(checked, { value: asWritten }, name)
-  }
-  const refused = {
-    name: 'ManifestError',
-    refusal: 'notJSON',
-    message: "bifrost-module.json isn't valid JSON.",
-  }
-  for (const [name, bytes] of notJSON) {
-    const root = project(t)
-    writeFileSync(join(root, 'bifrost-module.json'), bytes)
-    assert.deepEqual(await outcome(() => readManifest(root)), refused, name)
-    assert.deepEqual(await outcome(() => compiler(t).check({ root })), refused, name)
-  }
-})
+const refused = {
+  name: 'ManifestError',
+  refusal: 'notJSON',
+  message: "bifrost-module.json isn't valid JSON.",
+}
+
+// A copy of the compiler's fixture project with its manifest saved as bytes, which goes when the
+// test ends.
+function saved(bytes: Uint8Array): string {
+  const root = project({ onTestFinished })
+  writeFileSync(join(root, 'bifrost-module.json'), bytes)
+  return root
+}
+
+test.each(taken)(
+  'a manifest saved $how reads the same to the build and the compiler',
+  async ({ bytes, manifest }) => {
+    const root = saved(bytes)
+    assert.deepEqual(await outcome(() => readManifest(root)), { value: manifest })
+    const asWritten = await compiler().check({ root: project({ onTestFinished }) })
+    assert.deepEqual(await outcome(() => compiler().check({ root })), { value: asWritten })
+  },
+)
+
+test.each(notJSON)(
+  'a manifest saved $how is notJSON to the build and the compiler',
+  async ({ bytes }) => {
+    const root = saved(bytes)
+    assert.deepEqual(await outcome(() => readManifest(root)), refused)
+    assert.deepEqual(await outcome(() => compiler().check({ root })), refused)
+  },
+)
 
 // A module Node loads first, through --import, that refuses esbuild wherever it's imported from,
 // so a run that loads it fails saying so.
