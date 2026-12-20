@@ -8,8 +8,8 @@
 // checks, and for the tests that rebuild lib/, which have to run after every test that reads it.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
 
 import { test } from 'vitest'
 import type { TestProject, TestSpecification, Vitest } from 'vitest/node'
@@ -114,6 +114,36 @@ test('everyTestFileIsInAProgramPnpmTypecheckChecks', async () => {
     assert.ok(files.length > 0)
     const unchecked = files.filter(each => !checked.has(realpathSync(each.moduleId))).map(fileOf)
     assert.deepEqual(unchecked, [])
+  })
+})
+
+// Every test file in a test folder runs, in a subfolder too, such as the framework's test/eir, as a
+// project that only looked at the top of its folder would skip the rest and still pass. Folders of
+// fixtures are left out, as they only stand in for a module, and so is a test the type projects
+// check rather than run.
+test('everyTestFileInATestFolderIsFound', async () => {
+  const fixtures = ['test/fixtures/', 'test/module-compiler/']
+  const folders = ['.', 'capcheck', 'create-module', 'framework', 'host-check', 'protocol']
+  const written = folders.flatMap(folder => {
+    const tests = join(workspace, folder, 'test')
+    return readdirSync(tests, { recursive: true })
+      .map(path => String(path).split(sep).join('/'))
+      .filter(path => /\.test\.tsx?$/.test(path))
+      .filter(path => !fixtures.some(each => `test/${path}`.startsWith(each)))
+      .filter(path => !path.split('/').includes('node_modules'))
+      .map(path => relative(workspace, join(tests, path)))
+  })
+  const eir = join('framework', 'test', 'eir')
+  assert.ok(
+    written.some(file => file.startsWith(eir)),
+    `no tests in ${eir}`,
+  )
+  await withSearch((_, found) => {
+    const ran = new Set(found.filter(each => !isTypeProject(each.project)).map(fileOf))
+    assert.deepEqual(
+      written.filter(file => !ran.has(file)),
+      [],
+    )
   })
 })
 

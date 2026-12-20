@@ -68,6 +68,14 @@ const inJs = (line: string) =>
     .join('\n')
     .replace(/^/, '// @ts-check\n')
 
+// A file that keeps the call in an exported const as any, for another file to use or not.
+const heldModule = [
+  "import { bifrost } from '@bifrost-modules/module-framework'",
+  '',
+  'export const held = bifrost.slack.search as any',
+  '',
+].join('\n')
+
 // The same BF-CAP-001 TypeScript's own error gives, with no assertion behind it.
 function unasserted(line: number, column: number): ModuleDiagnostic {
   const { asserted: _, ...plain } = asserted(line, column) as ModuleDiagnostic & {
@@ -216,6 +224,67 @@ const cases: {
       'src/cast.js': inJs('  return /** @type {Function} */ (bifrost.slack.search)(query)'),
     },
     found: [asserted(6, 49, 'cast', 'src/cast.js')],
+  },
+  // Optional chaining after an assertion still checks for undefined when the module runs, so the
+  // assertion hides nothing an older host could trip on.
+  {
+    how: 'as a cast to any before an optional call',
+    body: ['  return (bifrost.slack.search as any)?.(query)'],
+    found: [],
+  },
+  {
+    how: 'as a cast to the call type before an optional call',
+    body: [`  return (bifrost.slack.search as ${search})?.(query)`],
+    found: [],
+  },
+  {
+    how: 'as a cast to any before an optional property read',
+    body: ['  return (bifrost.slack.search as any)?.length'],
+    found: [],
+  },
+  {
+    how: 'as a cast to any over one that keeps undefined, before an optional call',
+    body: [`  return ((bifrost.slack.search as (${search}) | undefined) as any)?.(query)`],
+    found: [],
+  },
+  {
+    how: 'as a ! before an optional call',
+    body: ['  return bifrost.slack.search!?.(query)'],
+    found: [],
+  },
+  {
+    how: 'as a cast to any held by a const and called through optional chaining',
+    body: ['  const held = bifrost.slack.search as any', '  return held?.(query)'],
+    found: [],
+  },
+  // A const of a cast to any only hides the undefined where the const is called or read from,
+  // like the cast itself, wherever that is.
+  {
+    how: 'as a cast to any held by a const that is only passed on',
+    body: ['  const held = bifrost.slack.search as any', '  return [held, query]'],
+    found: [],
+  },
+  {
+    how: 'as a cast to any held by an exported const that is never called',
+    body: ['  return query'],
+    files: { 'src/held.ts': heldModule },
+    found: [],
+  },
+  {
+    how: 'as a cast to any held by an exported const and called in another file',
+    body: [],
+    files: {
+      'src/held.ts': heldModule,
+      'src/module.tsx': [
+        "import { held } from '~/held'",
+        '',
+        'export function find(query: string) {',
+        '  return held(query)',
+        '}',
+        '',
+      ].join('\n'),
+    },
+    found: [asserted(3, 35, 'cast', 'src/held.ts')],
   },
 ]
 

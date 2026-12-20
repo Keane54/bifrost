@@ -17,7 +17,13 @@
 // derives when the project's settings and the files the baseline read are unchanged, starts
 // afresh otherwise, and even when it derives it reads the disk again, so a module or a package
 // that's changed since the check is the one it answers for. Anything that goes wrong releases it
-// all, as does close.
+// all, as does close. A preview of other tsconfig text always starts afresh, with the compiler
+// reading that text in place of the file, and keeps nothing afterwards.
+//
+// A caller that changes the module, such as Eir, gets three more things, none of them about who's
+// asking: proposedManifest, the manifest a preview of requires checks; a fingerprint of what a
+// check read, when it asks for one, to tell later whether anything has changed; and layout, where
+// each member is in a JSON or JSONC text, so it can change one setting and leave the rest alone.
 //
 // The project checked is the one that includes the entry, which for a solution-style tsconfig is
 // one of the projects it references. A capability check rests on TypeScript's own error for an
@@ -34,18 +40,27 @@
 // are BF-CAP-005, a warning, as a package's types alone don't prove an API is missing. A use of an
 // API the table names is BF-CAP-006, whether TypeScript refused it, where its own advice to widen
 // lib or add Node's types would mislead, or only took it because of those extra declarations.
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Manifest } from '../manifest.ts'
-import { parseManifest } from '../manifest.ts'
+import { byCodePoint, parseManifest } from '../manifest.ts'
 import { floorLimited, hostExcluded, minimumMacOS } from '../module-runtime.ts'
 
-import type { CompilerSession, Found, FoundDiagnostic, ProjectFiles } from './adapter.ts'
+import type {
+  CompilerSession,
+  Found,
+  FoundDiagnostic,
+  Input,
+  Overlay,
+  ProjectFiles,
+} from './adapter.ts'
 import type { Catalogue, SdkBinding } from './catalogue.ts'
 import type { ClientDeclarations } from './declarations.ts'
 import { clientDeclarations } from './declarations.ts'
+import type { JsonObjectLayout } from './json.ts'
 import type { Minimum, MinimumSource } from './requirements.ts'
 import {
   floorOf,
@@ -60,6 +75,7 @@ import { checkTypeScript } from './toolchain.ts'
 import type { Cause, Extra, Leak, OwnSettings } from './widening.ts'
 
 export { ManifestError } from '../manifest.ts'
+export type { Input } from './adapter.ts'
 export type {
   Catalogue,
   CatalogueCapability,
@@ -68,8 +84,9 @@ export type {
   CatalogueRelease,
   SdkBinding,
 } from './catalogue.ts'
+export type { JsonMemberLayout, JsonObjectLayout, JsonRange, JsonValueLayout } from './json.ts'
 export type { MinimumSource } from './requirements.ts'
-export { ModuleCompilerError } from './requirements.ts'
+export { ModuleCompilerError, proposedManifest } from './requirements.ts'
 export { catalogueFrom, frameworkCatalogue, frameworkSdk } from './sdk.ts'
 export { requiredTypeScript } from './toolchain.ts'
 
@@ -84,11 +101,32 @@ export interface ModuleInput {
   readonly tsconfig?: string
 }
 
-// A change to the manifest to try out: the revisions to require, over the ones it has, such as
-// { slack: 3 }. An entry replaces the manifest's own for that capability, and a change that leaves
-// nothing to require leaves requires out, never empty.
+// A change to try out. requires gives revisions to require over the ones the manifest has, such
+// as { slack: 3 }: an entry replaces the manifest's own for that capability, and a change that
+// leaves nothing to require leaves requires out, never empty, as proposedManifest makes it.
+// tsconfig gives other text for one of the module's tsconfigs, by its file from the module's
+// folder, which the compiler reads in place of the file on disk, so a change of settings is checked
+// exactly as it would be once it's saved.
 export interface ProposedChanges {
-  readonly requires: Readonly<Record<string, number>>
+  readonly requires?: Readonly<Record<string, number>>
+  readonly tsconfig?: { readonly file: string; readonly text: string }
+}
+
+export interface CheckOptions {
+  // Whether to give a fingerprint of what the check read, which reads each input it hasn't got in
+  // memory once more, so it's only made when it's asked for.
+  readonly fingerprint?: boolean
+}
+
+// What a check read, so a caller can tell later whether anything has changed since without
+// checking again: each input by a name that doesn't depend on where the module is, in code point
+// order, with the SHA-256 of its content, never its time, the manifest's bytes and every tsconfig
+// the settings came from among them, a digest of them all, and the TypeScript that checked them.
+// The same files give the same fingerprint in any folder and any process.
+export interface Fingerprint {
+  readonly digest: string
+  readonly inputs: readonly Input[]
+  readonly typescript: string
 }
 
 // An unguarded call to something that came in after the revision the module counts on.
@@ -259,6 +297,8 @@ export interface Diagnostics {
   // one without changing anything a host does.
   readonly redundant?: readonly string[]
   readonly diagnostics: readonly ModuleDiagnostic[]
+  // What the check read, when it was asked for.
+  readonly fingerprint?: Fingerprint
 }
 
 export interface ModuleCompilerOptions {
@@ -268,9 +308,11 @@ export interface ModuleCompilerOptions {
 
 interface Inputs {
   readonly files: ProjectFiles
-  // The manifest's name from the module's folder, and the manifest as the build's check took it.
+  // The manifest's name from the module's folder, the manifest as the build's check took it, and
+  // the SHA-256 of the bytes it was read from.
   readonly name: string
   readonly manifest: Manifest
+  readonly manifestSha256: string
 }
 
 type Adapter = typeof import('./adapter.ts')
@@ -313,10 +355,10 @@ const neverAvailable = new Set(hostExcluded)
 // compiler gets a reason rather than a failed import. It waits for one turn of the event loop
 // first: the compiler's work is synchronous, and a closed compiler's process is only reaped when
 // the loop turns, so a caller awaiting check after check would otherwise collect exited ones.
-async function adapter(): Promise<Adapter> {
+async function adapter(): Promise<Adapter & { readonly typescript: string }> {
   await new Promise(resolve => setImmediate(resolve))
-  checkTypeScript(dirname(fileURLToPath(import.meta.url)))
-  return import('./adapter.ts')
+  const typescript = checkTypeScript(dirname(fileURLToPath(import.meta.url)))
+  return { ...(await import('./adapter.ts')), typescript }
 }
 
 export class ModuleCompiler {
@@ -330,20 +372,29 @@ export class ModuleCompiler {
     this.#sdk = options.sdk
   }
 
-  async check(module: ModuleInput): Promise<Diagnostics> {
+  async check(module: ModuleInput, options: CheckOptions = {}): Promise<Diagnostics> {
     this.close()
-    const { CompilerSession } = await adapter()
+    const { CompilerSession, typescript } = await adapter()
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
-      return this.#analyse(CompilerSession, inputs, inputs.manifest, session => {
+      const checked = this.#analyse(CompilerSession, inputs, inputs.manifest, session => {
         session.baseline(this.#declarations(inputs.manifest).text)
         return session.diagnostics()
       })
+      if (options.fingerprint !== true) return checked
+      const session = this.#session
+      if (session === undefined) throw new Error('Module compiler internal error: no session.')
+      const read = [...session.inputs(), { name: inputs.name, sha256: inputs.manifestSha256 }]
+      return { ...checked, fingerprint: fingerprintOf(read, typescript) }
     })
   }
 
   async simulate(module: ModuleInput, changes: ProposedChanges): Promise<Diagnostics> {
     const { CompilerSession } = await adapter()
+    const { tsconfig } = changes
+    if (tsconfig !== undefined) {
+      return this.#reconfigured(CompilerSession, module, { ...changes, tsconfig })
+    }
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
       const proposed = proposedManifest(inputs.manifest, changes.requires)
@@ -352,6 +403,61 @@ export class ModuleCompiler {
         return session.derive(this.#declarations(proposed).text)
       })
     })
+  }
+
+  // Where each member is in a JSON or JSONC text, such as the module's manifest or tsconfig, as
+  // the compiler's own parser reads it, or nothing when it isn't an object, for a caller that
+  // changes one setting and leaves every other byte as it was. It uses the compiler a check left
+  // open, or one of its own for the moment.
+  async layout(text: string): Promise<JsonObjectLayout | undefined> {
+    const { CompilerSession } = await adapter()
+    const kept = this.#session
+    if (kept !== undefined) return this.#guarded(() => kept.layout(text))
+    const session = CompilerSession.open(process.cwd())
+    try {
+      return session.layout(text)
+    } finally {
+      session.close()
+    }
+  }
+
+  // A preview with other settings: a fresh compiler that reads the tsconfig given in place of the
+  // file on disk, with the manifest the change proposes, closed again afterwards, as nothing
+  // derived from settings that aren't saved can be kept.
+  #reconfigured(
+    open: Adapter['CompilerSession'],
+    module: ModuleInput,
+    changes: ProposedChanges & {
+      readonly tsconfig: { readonly file: string; readonly text: string }
+    },
+  ): Diagnostics {
+    this.close()
+    try {
+      return this.#guarded(() => {
+        const inputs = this.#inputs(module)
+        const path = resolve(inputs.files.root, changes.tsconfig.file)
+        if (!existsSync(path)) {
+          throw new ModuleCompilerError(
+            `There's no ${changes.tsconfig.file} in ${inputs.files.root}.`,
+          )
+        }
+        const overlay: Overlay = { file: realpathSync(path), text: changes.tsconfig.text }
+        const proposed = proposedManifest(inputs.manifest, changes.requires)
+        const declarations = this.#declarations(proposed).text
+        return this.#analyse(
+          open,
+          inputs,
+          proposed,
+          session => {
+            session.baseline(declarations)
+            return session.diagnostics()
+          },
+          overlay,
+        )
+      })
+    } finally {
+      this.close()
+    }
   }
 
   // Releases the compiler and the baseline it holds, which is safe to call at any time.
@@ -390,6 +496,7 @@ export class ModuleCompiler {
     inputs: Inputs,
     manifest: Manifest,
     run: (session: CompilerSession, fresh: boolean) => Found,
+    overlay?: Overlay,
   ): Diagnostics {
     const floor = floorOf(manifest, this.#catalogue)
     const minimums = revisionsOf(floor)
@@ -413,11 +520,15 @@ export class ModuleCompiler {
     )
     const kept = this.#session
     const sameFiles = JSON.stringify(this.#files) === JSON.stringify(inputs.files)
-    const reuse = kept !== undefined && sameFiles && kept.isCurrent(inputs.files, this.#sdk)
+    const reuse =
+      overlay === undefined &&
+      kept !== undefined &&
+      sameFiles &&
+      kept.isCurrent(inputs.files, this.#sdk)
     let session = kept
     if (!reuse || session === undefined) {
       this.close()
-      session = open.open(inputs.files.root)
+      session = open.open(inputs.files.root, overlay)
       this.#session = session
       this.#files = inputs.files
       session.load(inputs.files, this.#sdk, moduleSettings().lib)
@@ -477,7 +588,8 @@ export class ModuleCompiler {
     }
     const manifestPath = file(manifest)
     // The build's own reader, so the compiler takes and refuses exactly the bytes a build would.
-    const checked = parseManifest(readFileSync(manifestPath))
+    const bytes = readFileSync(manifestPath)
+    const checked = parseManifest(bytes)
     return {
       files: {
         root,
@@ -486,6 +598,7 @@ export class ModuleCompiler {
       },
       name: relative(root, manifestPath).split(sep).join('/'),
       manifest: checked,
+      manifestSha256: sha256(bytes),
     }
   }
 
@@ -570,6 +683,20 @@ export class ModuleCompiler {
 
 function fromRoot(root: string, file: string): string {
   return relative(root, file).split(sep).join('/')
+}
+
+function sha256(bytes: Uint8Array | string): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+// The inputs in code point order of their names, and of their hashes for two of one name, as a
+// program can hold two copies of a package, and the digest of the lot.
+function fingerprintOf(read: readonly Input[], typescript: string): Fingerprint {
+  const inputs = [...read].sort(
+    (one, other) => byCodePoint(one.name, other.name) || byCodePoint(one.sha256, other.sha256),
+  )
+  const lines = inputs.map(({ name, sha256: hash }) => `${name}\0${hash}\n`)
+  return { digest: sha256(['module inputs 1\n', ...lines].join('')), inputs, typescript }
 }
 
 function sourcesOf(floor: Readonly<Record<string, Minimum>>): Record<string, MinimumSource> {

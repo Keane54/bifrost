@@ -32,8 +32,9 @@ export function isCompatible(version: string): boolean {
   return found[3] > needed[3]
 }
 
-// Throws when the TypeScript that a file in the folder would import is missing or incompatible.
-export function checkTypeScript(folder: string): void {
+// Throws when the TypeScript that a file in the folder would import is missing or incompatible,
+// and gives its version when it's fine.
+export function checkTypeScript(folder: string): string {
   const fix = `Run pnpm add -D typescript@${requiredTypeScript}.`
   const needs = `The module compiler needs TypeScript ${requiredTypeScript}`
   let manifest: string
@@ -46,4 +47,5 @@ export function checkTypeScript(folder: string): void {
   if (!isCompatible(version)) {
     throw new ModuleCompilerError(`${needs}, not ${version}. ${fix}`, { toolchain: true })
   }
+  return version
 }

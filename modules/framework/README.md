@@ -69,11 +69,20 @@ Run it in a module's folder, usually through the module's own scripts:
   checksums match. It won't add files to a release that already has them, as Bifrost won't use
   files that change on a tag it's seen. The scaffold's release workflow runs it when you push a
   tag. It takes `--allow-unchecked` too.
+- `bifrost-module fix --require <capability>@<revision>` raises the module's minimum of a
+  capability, such as `slack@3`, in `bifrost-module.json`. With `--dry-run` it shows the change as a
+  diff and what the type check would find afterwards, and writes nothing. With `--apply` it makes
+  the change, but only if the manifest is still the one it read, and checks the module again. It
+  changes nothing when the module already counts on that revision, and refuses one this SDK can't
+  meet. `--dry-run --json` gives a `planId`, and `--apply --plan <planId>` applies that plan only
+  if nothing it rests on has changed since, which is how an agent or a script applies exactly what
+  it previewed.
 
-What the check found goes to stderr, so stdout keeps the one line that says what was built. The
-command exits 0 when it built or released, 1 when it refused, 2 for a usage it doesn't take and 3
-when the tools themselves went wrong rather than the module, such as TypeScript missing. With
-`--json`, stdout holds one JSON document whatever happens, a usage it doesn't take included.
+What the check found goes to stderr, so stdout keeps the one line that says what was built, or the
+diff. The command exits 0 when it built, released, planned or applied a fix, or found nothing to
+fix, 1 when it refused, 2 for a usage it doesn't take and 3 when the tools themselves went wrong
+rather than the module, such as TypeScript missing. With `--json`, stdout holds one JSON document
+whatever happens, a usage it doesn't take included.
 
 ## Testing a module
 

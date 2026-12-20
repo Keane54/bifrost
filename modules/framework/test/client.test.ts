@@ -1523,10 +1523,10 @@ test('aHookMakesNoCallForAnAbsentCallAndReportsNotAvailableYet', async () => {
   assert.deepEqual(calls, [['notes.list', { limit: 5 }]])
 })
 
-// The client goes into every module's bundle, so it never reaches for the build tools, the
-// harness, the release tools, the protocol package or TypeScript, and only tooling reads the
-// catalogue. Every import in client/, however it's written, stays among the module-facing
-// sources or is React.
+// The client goes into every module's bundle, so it never reaches for the build tools, the harness,
+// the release tools, Eir's remedies, the formatter, the protocol package or TypeScript, and only
+// tooling reads the catalogue. Every import in client/, however it's written, stays among the
+// module-facing sources or is React.
 test('theClientImportsNothingAModuleShouldntCarry', () => {
   const src = join(import.meta.dirname, '..', 'src')
   const client = join(src, 'client')
@@ -1536,7 +1536,7 @@ test('theClientImportsNothingAModuleShouldntCarry', () => {
     .map(path => join(client, path))
   assert.ok(files.length >= 17, `only ${files.length} files`)
   const imports = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)['"]([^'"]+)['"]/g
-  const tools = ['build', 'testing', 'release', 'cli.ts']
+  const tools = ['build', 'testing', 'release', 'eir', 'cli.ts', 'format.ts']
   const catalogue = join('client', 'generated', 'catalogue.ts')
   let seen = 0
   for (const file of files) {
@@ -1557,7 +1557,7 @@ test('theClientImportsNothingAModuleShouldntCarry', () => {
 })
 
 // And a module's bundle shows it: it carries the calls and the baseline, but nothing from the
-// catalogue, the protocol tooling or TypeScript.
+// catalogue, the protocol tooling, TypeScript or Eir.
 test('aBundleHoldsNoCompilerOrCatalogueCode', async () => {
   const code = await bundle(`
     import { bifrost, render, Text, useStorage } from '../src/index.ts'
@@ -1576,6 +1576,8 @@ test('aBundleHoldsNoCompilerOrCatalogueCode', async () => {
     'lockVersion',
     'typescript',
     'useCaseSensitiveFileNames',
+    'extend-module-config',
+    'stale-plan',
   ]
   for (const marker of tooling) assert.ok(!code.includes(marker), marker)
 })

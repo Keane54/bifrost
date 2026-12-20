@@ -12,6 +12,8 @@ import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import { unmeetable } from '../src/build/compiler/requirements.ts'
 import type { Finding, Report } from '../src/format.ts'
 import {
+  formatDiff,
+  formatFix,
   formatJSON,
   formatText,
   machineReport,
@@ -450,4 +452,132 @@ test('aRealCheckReadsAsTheLayoutSays', async (t: TestContext) => {
       "src/module.tsx:9:14 - TS2322: Type 'string' is not assignable to type 'number'.",
     ].join('\n'),
   )
+})
+
+// A change Eir would make reads as a unified diff, with three lines of context around each run of
+// changed lines, runs further apart than that in hunks of their own, and nothing for no change.
+const lines = (count: number) => Array.from({ length: count }, (_, index) => `line ${index + 1}`)
+const saved = (each: readonly string[]) => `${each.join('\n')}\n`
+
+test.each([
+  {
+    how: 'a value changed',
+    before: saved(lines(10)),
+    after: saved(lines(10).map(line => (line === 'line 5' ? 'line five' : line))),
+    diff: [
+      '@@ -2,7 +2,7 @@',
+      ' line 2',
+      ' line 3',
+      ' line 4',
+      '-line 5',
+      '+line five',
+      ' line 6',
+      ' line 7',
+      ' line 8',
+    ],
+  },
+  {
+    how: 'a line added at the end',
+    before: saved(lines(4)),
+    after: saved([...lines(4), 'line 5']),
+    diff: ['@@ -2,3 +2,4 @@', ' line 2', ' line 3', ' line 4', '+line 5'],
+  },
+  {
+    how: 'a line taken out at the start',
+    before: saved(lines(4)),
+    after: saved(lines(4).slice(1)),
+    diff: ['@@ -1,4 +1,3 @@', '-line 1', ' line 2', ' line 3', ' line 4'],
+  },
+  {
+    how: 'two changes far apart',
+    before: saved(lines(20)),
+    after: saved(
+      lines(20).map(line => (line === 'line 2' || line === 'line 18' ? `${line}!` : line)),
+    ),
+    diff: [
+      '@@ -1,5 +1,5 @@',
+      ' line 1',
+      '-line 2',
+      '+line 2!',
+      ' line 3',
+      ' line 4',
+      ' line 5',
+      '@@ -15,6 +15,6 @@',
+      ' line 15',
+      ' line 16',
+      ' line 17',
+      '-line 18',
+      '+line 18!',
+      ' line 19',
+      ' line 20',
+    ],
+  },
+])('a change with $how reads as a unified diff', ({ before, after, diff }) => {
+  assert.equal(
+    formatDiff({ file: 'bifrost-module.json', before, after }),
+    ['--- bifrost-module.json', '+++ bifrost-module.json', ...diff].join('\n'),
+  )
+})
+
+test('noChangeHasNoDiff', () => {
+  assert.equal(formatDiff({ file: 'a.json', before: 'same\n', after: 'same\n' }), '')
+})
+
+// What fix prints: each change as a diff on stdout, and on stderr the diagnostics that go with it,
+// but for a refusal only when they're why it was refused. A stale plan or a file that changed while
+// fix ran isn't about what the check finds, so the preview's diagnostics would read as the cause.
+const unmetSlack: ModuleDiagnostic = {
+  code: 'BF-CAP-002',
+  category: 'error',
+  file: 'bifrost-module.json',
+  line: null,
+  column: null,
+  message: 'requires.slack exceeds SDK support (4 requested, 3 supported).',
+  capability: 'slack',
+  requested: 4,
+  supported: 3,
+}
+const changed = { file: 'bifrost-module.json', before: '{ "a": 1 }\n', after: '{ "a": 2 }\n' }
+const diffOut = formatDiff(changed)
+const typeErrorLine =
+  "src/module.tsx:9:14 - TS2322: Type 'string' is not assignable to type 'number'."
+const unmetLine =
+  'bifrost-module.json - BF-CAP-002: requires.slack exceeds SDK support (4 requested, 3 supported).'
+
+test.each([
+  { what: 'a plan', report: { outcome: 'planned', changes: [changed] }, out: diffOut, err: true },
+  { what: 'an apply', report: { outcome: 'applied', changes: [changed] }, out: diffOut, err: true },
+  { what: 'nothing to change', report: { outcome: 'unchanged' }, out: '', err: true },
+  {
+    what: 'a stale plan',
+    report: { outcome: 'refused', refusal: 'stale-plan' },
+    out: '',
+    err: false,
+  },
+  {
+    what: 'a file that changed',
+    report: { outcome: 'refused', refusal: 'changed' },
+    out: '',
+    err: false,
+  },
+  {
+    what: 'a file outside the module',
+    report: { outcome: 'refused', refusal: 'outside-module' },
+    out: '',
+    err: false,
+  },
+  {
+    what: 'an unmet change',
+    report: { outcome: 'refused', refusal: 'unresolved' },
+    out: '',
+    err: true,
+  },
+])('fix prints for $what', ({ report, out, err }) => {
+  const printed = formatFix({ ...report, diagnostics: [typeError] }, { capabilities })
+  assert.deepEqual(printed, { out, err: err ? typeErrorLine : '' })
+})
+
+test('fixPrintsTheBfCap002ThatRefusedAnUnsupportedChange', () => {
+  const report = { outcome: 'refused', refusal: 'unsupported', diagnostics: [unmetSlack] }
+  assert.deepEqual(formatFix(report, { capabilities }), { out: '', err: unmetLine })
 })

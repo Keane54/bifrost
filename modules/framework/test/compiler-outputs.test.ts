@@ -1,0 +1,264 @@
+// What the module compiler gives any caller beyond its diagnostics, which Eir builds on without the
+// compiler knowing it's there: the manifest a preview checks, on the compiler's public face; a
+// fingerprint of what a check read, the same for the same files in any folder and after a touch;
+// where each member is in a JSON or JSONC text, and what taking one out removes; and a preview of
+// a change to the module's tsconfig, read in place of the file on disk. Each case is the compiler
+// fixture's project. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/compiler-outputs.test.ts, from modules/.
+import assert from 'node:assert/strict'
+import { readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+import { onTestFinished, test } from 'vitest'
+
+import type { Diagnostics, JsonObjectLayout } from '../src/build/compiler/index.ts'
+import { ModuleCompiler, proposedManifest } from '../src/build/compiler/index.ts'
+import { readManifest } from '../src/build/manifest.ts'
+import { catalogue, edit, project, sdk, tree } from './module-compiler-fixture.ts'
+
+const t = { onTestFinished }
+
+function compiler(): ModuleCompiler {
+  const made = new ModuleCompiler({ catalogue, sdk })
+  onTestFinished(() => made.close())
+  return made
+}
+
+// The manifest a preview checks is the one proposedManifest makes, so saving it gives a project
+// whose check matches the preview. An entry at or below the minimum is kept as it is, as a manifest
+// with one is valid, and the key goes when nothing's left to require.
+test('theManifestAPreviewChecksIsOnTheCompilersPublicFace', async () => {
+  const root = project(t, { slack: 2 })
+  const saved = readManifest(root)
+  const proposed = proposedManifest(saved, { slack: 3 })
+  assert.deepEqual(proposed.requires, { slack: 3 })
+  const preview = await compiler().simulate({ root }, { requires: { slack: 3 } })
+  const other = project(t, { slack: 2 })
+  writeFileSync(join(other, 'bifrost-module.json'), JSON.stringify(proposed))
+  assert.deepEqual(preview, await compiler().check({ root: other }))
+  assert.deepEqual(proposedManifest(saved, { slack: 1 }).requires, { slack: 1 })
+  const none = readManifest(project(t, { slack: null }))
+  assert.equal('requires' in proposedManifest(none, {}), false)
+})
+
+async function fingerprinted(root: string): Promise<NonNullable<Diagnostics['fingerprint']>> {
+  const { fingerprint } = await compiler().check({ root }, { fingerprint: true })
+  assert.ok(fingerprint !== undefined)
+  return fingerprint
+}
+
+// A check only reads what it reads for a fingerprint when it's asked to.
+test('aCheckHasAFingerprintOnlyWhenAskedForOne', async () => {
+  const root = project(t)
+  assert.equal('fingerprint' in (await compiler().check({ root })), false)
+  const { inputs, digest, typescript } = await fingerprinted(root)
+  assert.match(digest, /^[0-9a-f]{64}$/)
+  assert.equal(typescript, '7.1.2')
+  const names = inputs.map(each => each.name)
+  for (const name of [
+    'bifrost-module.json',
+    'tsconfig.json',
+    'src/module.tsx',
+    'src/label.ts',
+    '../store/sdk/tsconfig.module.json',
+    '../store/sdk/lib/module-client.d.ts',
+    'typescript/lib/lib.es5.d.ts',
+  ]) {
+    assert.ok(names.includes(name), `${name} isn't among ${names.join(', ')}`)
+  }
+  // Named the same wherever the module is: never a full path or the temporary folder.
+  for (const name of names) {
+    assert.ok(!name.startsWith('/') && !name.includes(tmpdir()), name)
+  }
+  assert.deepEqual(
+    names,
+    [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  )
+})
+
+test('theSameModuleInTwoFoldersAndAfterATouchHasOneFingerprint', async () => {
+  const one = project(t)
+  const other = project(t)
+  const first = await fingerprinted(one)
+  assert.deepEqual(await fingerprinted(other), first)
+  const later = new Date(Date.now() + 60_000)
+  for (const file of ['bifrost-module.json', 'tsconfig.json', 'src/module.tsx', 'src/label.ts']) {
+    utimesSync(join(one, file), later, later)
+  }
+  utimesSync(join(dirname(one), 'store', 'sdk', 'tsconfig.module.json'), later, later)
+  assert.deepEqual(await fingerprinted(one), first)
+})
+
+// Any input with other content gives another digest: the module's code, its manifest, its
+// tsconfig, and a config its tsconfig extends from outside its folder.
+test.each([
+  {
+    what: 'a module file',
+    change: (root: string) =>
+      edit(root, { files: { 'src/label.ts': "export const label = ''\n" } }),
+  },
+  { what: 'the manifest', change: (root: string) => edit(root, { slack: 3 }) },
+  {
+    what: 'the tsconfig',
+    change: (root: string) => edit(root, { compilerOptions: { noUnusedLocals: false } }),
+  },
+  {
+    what: 'the config it extends',
+    change: (root: string) => {
+      const config = join(dirname(root), 'store', 'sdk', 'tsconfig.module.json')
+      writeFileSync(config, `${readFileSync(config, 'utf8')}\n`)
+    },
+  },
+])('changing $what changes the fingerprint', async ({ change }) => {
+  const root = project(t)
+  const before = await fingerprinted(root)
+  change(root)
+  assert.notEqual((await fingerprinted(root)).digest, before.digest)
+})
+
+// A JSONC text with comments, a trailing comma and members of each kind, and what taking out each
+// top-level member leaves.
+const jsonc = [
+  '// The module settings',
+  '{',
+  '  /* where from */ "extends": "./base.json",',
+  '  "compilerOptions": {',
+  '    "target": "ES2022", // old',
+  '    "lib": ["dom", "es2022"],',
+  '    "strict": true,',
+  '  },',
+  '  "include": ["src"]',
+  '}',
+  '',
+].join('\n')
+
+async function layoutOf(text: string): Promise<JsonObjectLayout> {
+  const layout = await compiler().layout(text)
+  assert.ok(layout !== undefined)
+  return layout
+}
+
+const removed = (text: string, ranges: readonly { start: number; end: number }[]) =>
+  [...ranges]
+    .sort((a, b) => b.start - a.start)
+    .reduce((kept, { start, end }) => kept.slice(0, start) + kept.slice(end), text)
+
+test('aLayoutSaysWhereEachMemberAndValueIs', async () => {
+  const layout = await layoutOf(jsonc)
+  const at = ({ start, end }: { start: number; end: number }) => jsonc.slice(start, end)
+  assert.equal(at(layout), jsonc.slice(jsonc.indexOf('{'), jsonc.lastIndexOf('}') + 1))
+  assert.deepEqual(
+    layout.members.map(member => [member.name, at(member), at(member.value)]),
+    [
+      ['extends', '"extends": "./base.json"', '"./base.json"'],
+      [
+        'compilerOptions',
+        jsonc.slice(jsonc.indexOf('"compilerOptions"'), jsonc.indexOf('  },') + 3),
+        jsonc.slice(jsonc.indexOf('{\n    "target"'), jsonc.indexOf('  },') + 3),
+      ],
+      ['include', '"include": ["src"]', '["src"]'],
+    ],
+  )
+  const options = layout.members[1]?.value.object
+  assert.ok(options !== undefined)
+  assert.deepEqual(
+    options.members.map(member => [member.name, at(member.value)]),
+    [
+      ['target', '"ES2022"'],
+      ['lib', '["dom", "es2022"]'],
+      ['strict', 'true'],
+    ],
+  )
+  assert.deepEqual((options.members[1]?.value.elements ?? []).map(at), ['"dom"', '"es2022"'])
+})
+
+test.each([
+  {
+    member: 'target',
+    left: jsonc.replace('"target": "ES2022", ', ''),
+  },
+  { member: 'lib', left: jsonc.replace('    "lib": ["dom", "es2022"],\n', '') },
+  { member: 'strict', left: jsonc.replace('    "strict": true,\n', '') },
+])('taking out $member leaves every other byte', async ({ member, left }) => {
+  const options = (await layoutOf(jsonc)).members[1]?.value.object
+  const found = options?.members.find(each => each.name === member)
+  assert.ok(found !== undefined)
+  assert.equal(removed(jsonc, found.removal), left)
+})
+
+test.each([
+  {
+    how: 'the last member on its own line',
+    text: '{\n  "a": 1, // one\n  "b": 2\n}\n',
+    name: 'b',
+    left: '{\n  "a": 1 // one\n}\n',
+  },
+  { how: 'the last member on one line', text: '{ "a": 1, "b": 2 }', name: 'b', left: '{ "a": 1 }' },
+  {
+    how: 'the first member on one line',
+    text: '{ "a": 1, "b": 2 }',
+    name: 'a',
+    left: '{ "b": 2 }',
+  },
+  { how: 'the only member', text: '{\n  "a": 1\n}\n', name: 'a', left: '{\n}\n' },
+  {
+    how: 'the last member with CRLF line breaks',
+    text: '{\r\n  "a": 1,\r\n  "b": 2\r\n}\r\n',
+    name: 'b',
+    left: '{\r\n  "a": 1\r\n}\r\n',
+  },
+  {
+    how: 'a member with CRLF line breaks',
+    text: '{\r\n  "a": 1,\r\n  "b": 2\r\n}\r\n',
+    name: 'a',
+    left: '{\r\n  "b": 2\r\n}\r\n',
+  },
+  {
+    how: 'the last member with a comment after it',
+    text: '{\n  "a": 1,\n  "b": 2 // two\n}\n',
+    name: 'b',
+    left: '{\n  "a": 1\n  // two\n}\n',
+  },
+  {
+    how: 'a member after a character outside the Basic Multilingual Plane',
+    text: '{ "name": "\u{1F600}", "requires": { "slack": 2 } }',
+    name: 'requires',
+    left: '{ "name": "\u{1F600}" }',
+  },
+])('taking out $how', async ({ text, name, left }) => {
+  const found = (await layoutOf(text)).members.find(each => each.name === name)
+  assert.ok(found !== undefined)
+  assert.equal(removed(text, found.removal), left)
+})
+
+test('aTextThatIsntAnObjectHasNoLayout', async () => {
+  assert.equal(await compiler().layout('["a"]'), undefined)
+  assert.equal(await compiler().layout(''), undefined)
+})
+
+// A preview of the tsconfig reads the text given in place of the file, and gives what a check of
+// the project saved with it gives, while the disk stays as it was. A preview of requires after it
+// starts afresh rather than deriving from settings that were never saved.
+test('aPreviewOfTheTsconfigMatchesACheckOfItSaved', async () => {
+  const root = project(t)
+  const text = readFileSync(join(root, 'tsconfig.json'), 'utf8')
+  const config = JSON.parse(text)
+  config.compilerOptions.strictNullChecks = false
+  const changed = JSON.stringify(config, null, 2)
+  const before = tree(dirname(root))
+  const service = compiler()
+  await service.check({ root })
+  const preview = await service.simulate(
+    { root },
+    { tsconfig: { file: 'tsconfig.json', text: changed } },
+  )
+  assert.deepEqual(tree(dirname(root)), before)
+  const saved = project(t)
+  writeFileSync(join(saved, 'tsconfig.json'), changed)
+  assert.deepEqual(preview, await compiler().check({ root: saved }))
+  assert.ok(preview.diagnostics.some(each => each.code === 'BF-CAP-003'))
+  const raised = await service.simulate({ root }, { requires: { slack: 3 } })
+  const fresh = project(t, { slack: 3 })
+  assert.deepEqual(raised, await compiler().check({ root: fresh }))
+})

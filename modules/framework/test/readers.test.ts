@@ -142,8 +142,8 @@ const url = (path: string) => JSON.stringify(pathToFileURL(join(src, path)).href
 
 // The build entry's readers and the module compiler read a module with esbuild refused, and only
 // bundle reaches it, which shows the refusal works. The command's usage and a release with a tag
-// that isn't the version never get as far as a build, so they don't load it either, while build
-// does.
+// that isn't the version never get as far as a build, so they don't load it either, and nor does
+// fix, which goes through Eir and the compiler, while build does.
 test('onlyBundlingLoadsEsbuild', t => {
   const root = tempModule(t, { 'sample-data.json': '{"version": 1}' })
   const read = `
@@ -163,6 +163,11 @@ test('onlyBundlingLoadsEsbuild', t => {
   const release = withoutEsbuild(root, [cli, 'release', 'v9.9.9'])
   assert.equal(release.status, 1)
   assert.match(release.stderr, /^The tag v9\.9\.9 doesn't match the manifest's version, 1\.2\.0, /)
+  for (const how of ['--dry-run', '--apply']) {
+    const fixed = withoutEsbuild(root, [cli, 'fix', '--require', 'slack@1', how, '--json'])
+    assert.equal(fixed.status, 0, fixed.stderr)
+    assert.equal(JSON.parse(fixed.stdout).outcome, 'unchanged')
+  }
   // A failure of the tools' own, as esbuild failing to load is here, exits 3.
   assert.deepEqual(withoutEsbuild(root, [cli, 'build']), {
     status: 3,

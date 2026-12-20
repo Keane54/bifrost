@@ -17,17 +17,26 @@ import {
   resolve as resolvePath,
   sep,
 } from 'node:path'
-import type { Node, SourceFile } from 'typescript/ast'
+import type {
+  CallExpression,
+  ElementAccessExpression,
+  Node,
+  PropertyAccessExpression,
+  SourceFile,
+  VariableDeclaration,
+} from 'typescript/ast'
 import {
   getCombinedNodeFlags,
   getLeadingCommentRanges,
   getTokenAtPosition,
   getTrailingCommentRanges,
+  isArrayLiteralExpression,
   isAsExpression,
   isBindingElement,
   isCallExpression,
   isElementAccessExpression,
   isExportDeclaration,
+  isExpressionStatement,
   isIdentifier,
   isImportDeclaration,
   isImportEqualsDeclaration,
@@ -35,8 +44,10 @@ import {
   isNonNullExpression,
   isNoSubstitutionTemplateLiteral,
   isObjectBindingPattern,
+  isObjectLiteralExpression,
   isParenthesizedExpression,
   isPropertyAccessExpression,
+  isPropertyAssignment,
   isShorthandPropertyAssignment,
   isStringLiteral,
   isTypeAliasDeclaration,
@@ -70,6 +81,7 @@ import {
 } from 'typescript/sync'
 
 import type { SdkBinding } from './catalogue.ts'
+import type { JsonMemberLayout, JsonObjectLayout, JsonRange, JsonValueLayout } from './json.ts'
 import { ModuleCompilerError } from './requirements.ts'
 import type { Cause, Extra, Globals, Leak, OwnSettings, Reference } from './widening.ts'
 import { callable, directDependencies, header, headOf, jsName, libFolderAt } from './widening.ts'
@@ -92,9 +104,9 @@ export interface FoundDiagnostic {
   readonly line: number | undefined
   readonly column: number | undefined
   readonly message: string
-  // For a call TypeScript says might be undefined, when the callee leads back to a call declared
-  // in the replaced client file: that call as Interface.member, and where its name is in the
-  // module's code.
+  // For a call TypeScript says might be undefined, or a read from one such as withOptions, when it
+  // leads back to a call declared in the replaced client file: that call as Interface.member, and
+  // where its name is in the module's code.
   readonly member?: { readonly key: string; readonly line: number; readonly column: number }
   // Set on TypeScript's second error for the same callee, "'x' is possibly 'undefined'" or "Object
   // is possibly 'undefined'", which it gives beside the call's own when it works out the type of a
@@ -158,15 +170,36 @@ const propertyAdvice = 2550
 // becomes BF-CAP-006 for a name the runtime's table has.
 const typeOnly = 2693
 
-const readOnly: FileSystemCallbacks = {
-  directoryExists: serverFS.useOS,
-  fileExists: serverFS.useOS,
-  getAccessibleEntries: serverFS.useOS,
-  readFile: serverFS.useOS,
-  realpath: serverFS.useOS,
-  stat: serverFS.useOS,
-  writeFile: serverFS.error,
-  removeFile: serverFS.error,
+// The disk as the compiler sees it: read as it is, apart from a file a preview puts other text in,
+// and never written to.
+function readOnly(overlay?: Overlay): FileSystemCallbacks {
+  return {
+    directoryExists: serverFS.useOS,
+    fileExists: serverFS.useOS,
+    getAccessibleEntries: serverFS.useOS,
+    readFile:
+      overlay === undefined
+        ? serverFS.useOS
+        : name => (name === overlay.file ? overlay.text : serverFS.useOS),
+    realpath: serverFS.useOS,
+    stat: serverFS.useOS,
+    writeFile: serverFS.error,
+    removeFile: serverFS.error,
+  }
+}
+
+// A file a preview reads with other text in it, such as the module's tsconfig with a change it
+// proposes, by its full real path.
+export interface Overlay {
+  readonly file: string
+  readonly text: string
+}
+
+// A file the check read, by a name that's the same wherever the module is, and the SHA-256 of its
+// content.
+export interface Input {
+  readonly name: string
+  readonly sha256: string
 }
 
 const categories: Record<number, Category> = {
@@ -251,25 +284,78 @@ interface Baseline {
 // sessions, and close releases the snapshot and the process.
 export class CompilerSession {
   readonly #api: API
+  readonly #root: string
   #loaded: Loaded | undefined
   #baseline: Baseline | undefined
   #closed = false
 
-  private constructor(api: API) {
+  private constructor(api: API, root: string) {
     this.#api = api
+    this.#root = root
   }
 
-  static open(root: string): CompilerSession {
+  // A session for the module in a folder, reading one file with other text in it when a preview
+  // gives one.
+  static open(root: string, overlay?: Overlay): CompilerSession {
     // The compiler's client writes a timing report when it closes if TS_API_TIMING_DIR is set,
     // which would break the rule that a check writes nothing, so the variable is held back while
     // the client and its process start, which is when it's read.
     const timing = process.env.TS_API_TIMING_DIR
     delete process.env.TS_API_TIMING_DIR
     try {
-      return new CompilerSession(new API({ cwd: root, fs: readOnly }))
+      return new CompilerSession(new API({ cwd: root, fs: readOnly(overlay) }), root)
     } finally {
       if (timing !== undefined) process.env.TS_API_TIMING_DIR = timing
     }
+  }
+
+  // Where each member is in a JSON or JSONC text, as the compiler's parser reads it, or nothing
+  // when the text isn't an object. Nothing is read from the disk.
+  layout(text: string): JsonObjectLayout | undefined {
+    const retained = this.#api.createSourceFile(join(this.#root, 'layout.json'), text)
+    try {
+      const file = retained.sourceFile
+      const [statement] = file.statements
+      if (statement === undefined || !isExpressionStatement(statement)) return undefined
+      return isObjectLiteralExpression(statement.expression)
+        ? objectLayout(file, statement.expression)
+        : undefined
+    } finally {
+      retained.dispose()
+    }
+  }
+
+  // What the baseline's check read: every file its program holds and every tsconfig its settings
+  // came from, each by a name that doesn't depend on where the module is and the SHA-256 of its
+  // content, never its time. The module's own code is hashed as the program holds it, so an edit
+  // that lands while the check runs isn't taken for what was checked, and anything else as it is
+  // on disk. TypeScript's own libraries go by their file names, as the same compiler's are the
+  // same files whichever platform's package holds them.
+  inputs(): Input[] {
+    const loaded = this.#require()
+    const { program } = this.#requireBaseline()
+    const { root } = loaded.files
+    const packages = new PackageLookup()
+    const names = program.getSourceFileNames()
+    // The compiler's own libraries are the lib.*.d.ts files in the folder of the first one its
+    // metadata marks as a default library, as #scan finds them, which asks for one file's metadata
+    // rather than every file's.
+    const named = names.filter(name => /(?:^|[\\/])lib\.[^\\/]+\.d\.ts$/.test(name))
+    const first = named.find(name => program.getSourceFileMetadata(name)?.isDefaultLibrary)
+    const libraries = first === undefined ? undefined : dirname(first)
+    const found: Input[] = []
+    for (const name of names) {
+      const library = libraries !== undefined && named.includes(name) && dirname(name) === libraries
+      const own = isModuleCode(root, name) ? program.getSourceFile(name)?.text : undefined
+      found.push({
+        name: library ? `typescript/lib/${basename(name)}` : inputName(root, name, packages),
+        sha256: contentHash(own ?? name, own !== undefined),
+      })
+    }
+    for (const file of this.#configFiles()) {
+      found.push({ name: inputName(root, file, packages), sha256: contentHash(file, false) })
+    }
+    return found
   }
 
   // Reads the project's settings and finds the SDK's client file. With the module config's lib
@@ -826,6 +912,34 @@ export class CompilerSession {
     return scan
   }
 
+  // Every tsconfig the settings came from: the module's own, the project's that checks the entry,
+  // each project they reference, and every file any of them extends, at any depth.
+  #configFiles(): string[] {
+    const { files, tsconfig, referenced } = this.#require()
+    const pending = [
+      files.tsconfig,
+      tsconfig,
+      ...[...referenced.values()].flatMap(({ project, from }) => [project, from]),
+    ]
+    const seen = new Set<string>()
+    for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
+      const real = realPath(file)
+      if (seen.has(real)) continue
+      seen.add(real)
+      let config: unknown
+      try {
+        config = this.#api.readConfigFile(file).config
+      } catch {
+        continue
+      }
+      for (const each of extendsOf(config)) {
+        const next = extended(file, each)
+        if (next !== undefined) pending.push(next)
+      }
+    }
+    return [...seen]
+  }
+
   // Nothing when the tsconfig the check uses, or one it extends at any depth, is the SDK's own
   // tsconfig.module.json, and otherwise the target, lib and types that chain sets itself, as a
   // module made before the module config has them. TypeScript folds extends in without saying
@@ -855,10 +969,8 @@ export class CompilerSession {
         if (key in own || typeof options !== 'object' || options === null) continue
         if (key in options) own[key] = (options as Record<string, unknown>)[key]
       }
-      const value = 'extends' in config ? config.extends : undefined
-      const named = typeof value === 'string' ? [value] : Array.isArray(value) ? value : []
-      for (const each of named) {
-        const next = typeof each === 'string' ? extended(file, each) : undefined
+      for (const each of extendsOf(config)) {
+        const next = extended(file, each)
         if (next !== undefined) pending.push(next)
       }
     }
@@ -1035,13 +1147,19 @@ export class CompilerSession {
     const client = loaded.sdk?.client
     if (client === undefined) return []
     const clientKey = this.#api.getCanonicalFileName(client)
-    const { checker } = program.getProject()
+    const { checker, languageService } = program.getProject()
     const found: FoundDiagnostic[] = []
     for (const name of program.getSourceFileNames()) {
       if (!isModuleCode(loaded.files.root, name) || isDeclaration(name)) continue
       if (!/\.[cm]?[jt]sx?$/.test(name) || loaded.referenced.has(name)) continue
       const file = program.getSourceFile(name)
       if (file === undefined || !/!|\bas\b|<|@type/.test(file.text)) continue
+      // Every use of a const, in any file, as the nodes that name it.
+      const uses = (declaration: VariableDeclaration): Node[] =>
+        languageService
+          .getReferencedSymbolsForNode(declaration.name, declaration.name.getStart(file))
+          .flatMap(entry => entry.references)
+          .flatMap(handle => handle.resolve() ?? [])
       const visit = (node: Node): void => {
         // Each chain of assertions is judged once, by its outermost, on what's under them all.
         if (isAssertion(node) && !isAssertion(outside(node))) {
@@ -1050,7 +1168,7 @@ export class CompilerSession {
           // Only where the call can still be undefined, as a guard around it narrows that away.
           const open =
             member !== undefined && canBeUndefined(checker, checker.getTypeAtLocation(inner))
-          if (member !== undefined && open && hidesUndefined(checker, node)) {
+          if (member !== undefined && open && hidesUndefined(checker, node, uses)) {
             found.push({
               code: possiblyUndefinedCall,
               category: 'error',
@@ -1088,15 +1206,30 @@ export class CompilerSession {
     const clientKey = client === undefined ? undefined : this.#api.getCanonicalFileName(client)
     const sorted = sortAndDeduplicateDiagnostics(all)
     // The calls that reach the client, by the callee TypeScript's error spans, so a second error
-    // for the same callee can be told apart from one about anything else.
+    // for the same callee can be told apart from one about anything else. A possibly-undefined
+    // error with no call's error beside it is a read from the call instead, such as
+    // bifrost.slack.search.withOptions('since'), which fails on an older host just as the call
+    // does, so it reaches the client too.
     const members = new Map<string, NonNullable<FoundDiagnostic['member']>>()
+    const reads = new Map<string, NonNullable<FoundDiagnostic['member']>>()
     const root = this.#loaded?.files.root
-    for (const diagnostic of sorted) {
-      if (clientKey === undefined || diagnostic.code !== possiblyUndefinedCall) continue
+    const reaching = (diagnostic: Diagnostic) => {
       const file = diagnostic.fileName
-      if (root === undefined || file === undefined || !isModuleCode(root, file)) continue
-      const member = memberOf(program, checker, diagnostic, clientKey)
+      if (clientKey === undefined || root === undefined || file === undefined) return undefined
+      return isModuleCode(root, file)
+        ? memberOf(program, checker, diagnostic, clientKey)
+        : undefined
+    }
+    for (const diagnostic of sorted) {
+      if (diagnostic.code !== possiblyUndefinedCall) continue
+      const member = reaching(diagnostic)
       if (member !== undefined) members.set(spanOf(diagnostic), member)
+    }
+    for (const diagnostic of sorted) {
+      const read = [possiblyUndefinedName, possiblyUndefinedObject].includes(diagnostic.code)
+      if (!read || members.has(spanOf(diagnostic))) continue
+      const member = reaching(diagnostic)
+      if (member !== undefined) reads.set(spanOf(diagnostic), member)
     }
     return sorted.map(diagnostic => {
       const start = diagnostic.startPosition
@@ -1115,6 +1248,8 @@ export class CompilerSession {
         const api = apiOf(program, checker, diagnostic, scan.globals, root ?? '')
         return api === undefined ? found : { ...found, ...api }
       }
+      const read = reads.get(spanOf(diagnostic))
+      if (read !== undefined) return { ...found, member: read }
       const member = members.get(spanOf(diagnostic))
       if (member === undefined) return found
       if (diagnostic.code === possiblyUndefinedCall) return { ...found, member }
@@ -1200,24 +1335,59 @@ function unasserted(node: Node): Node {
 }
 
 // Whether the outermost assertion of a chain takes the undefined away from what's under it: a !
-// always does, and so does a cast to a type that doesn't take undefined. A cast to any takes it
-// away from whatever reads it, so it counts where its result is called, has a property read from
-// it or is held by a const, which is how a module calls it later, but not where it's passed on as
-// it is. A cast to unknown, or to a type that keeps undefined, takes nothing away, and a cast over
-// one of those is judged on its own as the chain's outermost.
-function hidesUndefined(checker: Checker, node: Node): boolean {
+// always does, and so does a cast to a type that doesn't take undefined, unless optional chaining
+// reads it, as ?. still checks for undefined when the module runs. A cast to any takes it away
+// from whatever reads it, so it counts where its result is called or has a property read from it,
+// or where a const holds it and any use of that const, in any file, does the same, but not where
+// it's only passed on. A cast to unknown, or to a type that keeps undefined, takes nothing away,
+// and a cast over one of those is judged on its own as the chain's outermost.
+function hidesUndefined(
+  checker: Checker,
+  node: Node,
+  uses: (declaration: VariableDeclaration) => readonly Node[],
+): boolean {
+  if (readFrom(node)?.questionDotToken !== undefined) return false
   if (isNonNullExpression(node)) return true
   if (!isAsExpression(node) && !isTypeAssertion(node)) return false
   const type = checker.getTypeFromTypeNode(node.type)
   if ((type.flags & TypeFlags.Any) === 0) return !canBeUndefined(checker, type)
+  return readsAway(node, uses, aliasesFollowed)
+}
+
+// How many consts holding consts a cast to any is followed through, which only stops a chain
+// that loops back on itself.
+const aliasesFollowed = 8
+
+type Read = CallExpression | PropertyAccessExpression | ElementAccessExpression
+
+// The call, property read or element read an expression is the object of, as opposed to an
+// argument of or anything else, which is where its undefined would be taken away.
+function readFrom(node: Node): Read | undefined {
   const around = outside(node)
-  if (around === undefined) return false
+  if (around === undefined) return undefined
   const reads =
     isCallExpression(around) ||
     isPropertyAccessExpression(around) ||
     isElementAccessExpression(around)
-  if (reads) return unasserted(around.expression) === unasserted(node)
-  return isVariableDeclaration(around) && isConst(around) && around.initializer !== undefined
+  return reads && unasserted(around.expression) === unasserted(node) ? around : undefined
+}
+
+// Whether a value of type any is read without optional chaining, where it is or, when a const
+// holds it, wherever that const is used, following a const that holds the const in turn.
+function readsAway(
+  node: Node,
+  uses: (declaration: VariableDeclaration) => readonly Node[],
+  depth: number,
+): boolean {
+  const read = readFrom(node)
+  if (read !== undefined) return read.questionDotToken === undefined
+  const around = outside(node)
+  if (depth === 0 || around === undefined || !isVariableDeclaration(around)) return false
+  if (!isConst(around) || around.initializer === undefined || !isIdentifier(around.name)) {
+    return false
+  }
+  const name = around.name
+  return uses(around).some(use => !sameNode(use, name) && readsAway(use, uses, depth - 1))
 }
 
 // The client member a non-null assertion or a cast is on, when it's one the replaced client
@@ -1291,6 +1461,14 @@ function apiOf(
   const container = checker.getTypeAtLocation(access.expression).getSymbol()
   const api = container === undefined ? undefined : jsName(container.name, name.text, globals)
   return api === undefined ? undefined : { api }
+}
+
+// What a tsconfig's extends names, one file or a list of them.
+function extendsOf(config: unknown): string[] {
+  if (typeof config !== 'object' || config === null || !('extends' in config)) return []
+  const value = config.extends
+  const named = typeof value === 'string' ? [value] : Array.isArray(value) ? value : []
+  return named.filter(each => typeof each === 'string')
 }
 
 // The file a tsconfig's extends names: a relative or absolute path from the file it's in, with
@@ -1697,5 +1875,128 @@ class PackageLookup {
     }
     this.#names.set(folder, name)
     return name
+  }
+}
+
+// A file the check read, named the same wherever the module is: the module's own files from its
+// folder, a package's files as node_modules/<package>/<path in it> wherever the package really is,
+// and anything else from the module's folder, all with / between folders.
+function inputName(root: string, file: string, packages: PackageLookup): string {
+  const inside = fromRoot(root, file)
+  if (!inside.startsWith('../') && !inside.split('/').includes('node_modules')) return inside
+  const real = realPath(file)
+  if (real.split(sep).includes('node_modules')) {
+    const folder = packages.of(real)
+    const name = folder === undefined ? undefined : packages.name(folder)
+    if (folder !== undefined && name !== undefined) {
+      return `node_modules/${name}/${relative(folder, real).split(sep).join('/')}`
+    }
+  }
+  return inside
+}
+
+// The SHA-256 of a text the program holds, or of a file's bytes on disk, or gone when it can't be
+// read.
+function contentHash(source: string, isText: boolean): string {
+  if (isText) return createHash('sha256').update(source).digest('hex')
+  try {
+    return createHash('sha256').update(readFileSync(source)).digest('hex')
+  } catch {
+    return 'gone'
+  }
+}
+
+// An object literal's members, where each one is and what taking it out removes, with the members
+// of any object or array in it.
+function objectLayout(file: SourceFile, object: Node): JsonObjectLayout {
+  const { text } = file
+  const properties = isObjectLiteralExpression(object) ? [...object.properties] : []
+  const members = properties.flatMap(property => {
+    if (!isPropertyAssignment(property)) return []
+    const { name, initializer } = property
+    const key = isStringLiteral(name) || isIdentifier(name) ? name.text : undefined
+    return key === undefined
+      ? []
+      : [{ key, start: property.getStart(file), end: property.end, initializer }]
+  })
+  return {
+    start: object.getStart(file),
+    end: object.end,
+    members: members.map((member, index): JsonMemberLayout => {
+      const comma = commaAfter(text, member.end)
+      return {
+        name: member.key,
+        start: member.start,
+        end: member.end,
+        value: valueLayout(file, member.initializer),
+        ...(comma === undefined ? {} : { comma }),
+        removal: removal(text, members, index),
+      }
+    }),
+  }
+}
+
+function valueLayout(file: SourceFile, value: Node): JsonValueLayout {
+  const range = { start: value.getStart(file), end: value.end }
+  if (isObjectLiteralExpression(value)) return { ...range, object: objectLayout(file, value) }
+  if (isArrayLiteralExpression(value)) {
+    return {
+      ...range,
+      elements: [...value.elements].map(each => ({ start: each.getStart(file), end: each.end })),
+    }
+  }
+  return range
+}
+
+// What taking out the member at index removes, so the members around it and every comment stay:
+// the member and the comma after it, or for the last one the comma before it. A member on a line
+// of its own with nothing after it there goes with its whole line, line break and all, whichever
+// line break the text uses, and one with a comment after it leaves the comment where it was, at
+// the member's indentation.
+function removal(
+  text: string,
+  members: readonly { readonly start: number; readonly end: number }[],
+  index: number,
+): JsonRange[] {
+  const member = members[index]
+  if (member === undefined) return []
+  const lineStart = text.lastIndexOf('\n', member.start - 1) + 1
+  const ownLine = /^[ \t]*$/.test(text.slice(lineStart, member.start))
+  const comma = commaAfter(text, member.end)
+  // Where the member, with its comma if it has one, stops, and what's after that on its line.
+  const stop = comma === undefined ? member.end : comma + 1
+  const lineEnd = text.indexOf('\n', stop)
+  const rest = text.slice(stop, lineEnd === -1 ? text.length : lineEnd)
+  const space = /^[ \t]*/.exec(rest)?.[0].length ?? 0
+  const alone = ownLine && lineEnd !== -1 && /^[ \t\r]*$/.test(rest)
+  const own = alone
+    ? { start: lineStart, end: lineEnd + 1 }
+    : { start: member.start, end: stop + space }
+  if (comma !== undefined) return [own]
+  const previous = members[index - 1]
+  const before = previous === undefined ? undefined : commaAfter(text, previous.end)
+  if (before === undefined) return [own]
+  // On the same line as the comma before it, the two go together, with the space between them.
+  if (!text.slice(before, member.start).includes('\n')) {
+    return [{ start: before, end: member.end }]
+  }
+  return [{ start: before, end: before + 1 }, own]
+}
+
+// Where the comma after a value is, past any space and comments, or nothing when the next thing
+// isn't one.
+function commaAfter(text: string, from: number): number | undefined {
+  let at = from
+  for (;;) {
+    while (at < text.length && /\s/.test(text[at] ?? '')) at += 1
+    if (text.startsWith('//', at)) {
+      const end = text.indexOf('\n', at)
+      at = end === -1 ? text.length : end
+    } else if (text.startsWith('/*', at)) {
+      const end = text.indexOf('*/', at + 2)
+      at = end === -1 ? text.length : end + 2
+    } else {
+      return text[at] === ',' ? at : undefined
+    }
   }
 }
