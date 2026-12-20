@@ -39,6 +39,10 @@ export interface BundleOptions {
   entry?: string
 }
 
+// The edition a bundle is for: ES2025, the newest esbuild 0.28.2 takes, as it refuses es2026. The
+// test modules' own bundles use it too, so they can't drift from the build.
+export const bundleTarget = 'es2025'
+
 // The bundle, and every file esbuild read to make it, as esbuild's metafile names them (paths
 // from the module's folder, with / between folders), with how many bytes of the bundle each one
 // gave it.
@@ -51,7 +55,7 @@ export async function bundleWithInputs(
     write: false,
     bundle: true,
     format: 'iife',
-    target: 'es2025',
+    target: bundleTarget,
     jsx: 'automatic',
     minify: true,
     define: { 'process.env.NODE_ENV': '"production"' },

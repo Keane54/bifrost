@@ -26,7 +26,7 @@ import type { Baseline } from '../../protocol/src/model.ts'
 import { generatedFolders, outputs } from '../../protocol/src/outputs.ts'
 import { loadReleases } from '../../protocol/src/releases.ts'
 import { checkSampleData, readManifest, sha256 } from '../src/build/index.ts'
-import { isBuildFailure, report } from '../src/build/module-build.ts'
+import { bundleTarget, isBuildFailure, report } from '../src/build/module-build.ts'
 
 export const repo = realpathSync(join(import.meta.dirname, '..', '..', '..'))
 const protocol = join(repo, 'modules', 'protocol')
@@ -125,7 +125,7 @@ export async function bundleAgainst(baseline: Baseline | undefined, entry: Entry
     write: false,
     bundle: true,
     format: 'iife',
-    target: 'es2025',
+    target: bundleTarget,
     jsx: 'automatic',
     minify: true,
     define: { 'process.env.NODE_ENV': '"production"' },

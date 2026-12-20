@@ -5,6 +5,8 @@
 // is one.
 import { build } from 'esbuild'
 
+import { bundleTarget } from '../src/build/module-build.ts'
+
 export async function bundle(source: string): Promise<string> {
   const result = await build({
     stdin: {
@@ -16,7 +18,7 @@ export async function bundle(source: string): Promise<string> {
     write: false,
     bundle: true,
     format: 'iife',
-    target: 'es2025',
+    target: bundleTarget,
     jsx: 'automatic',
     minify: true,
     define: { 'process.env.NODE_ENV': '"production"' },
