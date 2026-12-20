@@ -989,6 +989,46 @@ test('aSampleSessionListIsCutAsBifrostCutsIt', async () => {
   assert.ok(bytes(long.slice(0, cut.length + 1)) > sessionBytes)
 })
 
+// Every call in the lock, made with no args by a module that asks for no permission and by one
+// that asks for every permission, so the router turns down exactly the calls the lock gives a
+// permission, and only for that, before it looks at their args. The permission each needs is read
+// from wire.lock.json as data, and the refusal's text is written out here, as the harness and the
+// docs both take theirs from the specs.
+const lockedCalls = Object.entries(
+  JSON.parse(readFileSync(join(repo, 'modules/protocol/wire.lock.json'), 'utf8')).capabilities as {
+    [name: string]: { surface: { calls: { [wire: string]: { permission: string | null } } } }
+  },
+).flatMap(([, entry]) =>
+  Object.entries(entry.surface.calls).map(([wire, { permission }]) => ({
+    wire,
+    permission,
+    needs: permission === null ? 'needs no permission' : `needs ${permission}`,
+  })),
+)
+
+test('theLockHasCallsWithAndWithoutAPermission', () => {
+  assert.ok(lockedCalls.length >= 12)
+  assert.ok(lockedCalls.some(each => each.permission === null))
+  assert.ok(lockedCalls.some(each => each.permission !== null))
+})
+
+test.each(lockedCalls)('$wire $needs', async ({ wire, permission }) => {
+  const code = `__bifrostCall(${JSON.stringify(wire)}, {}).then(
+    () => console.log('answered'),
+    error => console.log(error.code, error.message),
+  )`
+  const notAllowed = "not-allowed This module doesn't have the permission this call needs."
+  const without = runModule(code, { manifest, answer: () => null })
+  await without.settle()
+  assert.equal(without.logs.length, 1)
+  assert.equal(without.logs[0] === notAllowed, permission !== null, without.logs[0])
+  const asking = { ...manifest, permissions: everyPermission }
+  const allowed = runModule(code, { manifest: asking, answer: () => null })
+  await allowed.settle()
+  assert.equal(allowed.logs.length, 1)
+  assert.notEqual(allowed.logs[0], notAllowed)
+})
+
 // Each Slack call needs slack-read, and with it a run answers from the sample.
 test('slackCallsNeedSlackRead', async () => {
   const code = `
