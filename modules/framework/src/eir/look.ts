@@ -62,22 +62,31 @@ export class Look {
 
   // The manifest's name from the module's folder.
   get manifestFile(): string {
-    return this.module.manifest ?? 'bifrost-module.json'
+    return this.nameOf(this.module.manifest ?? 'bifrost-module.json')
   }
 
   // The module's own tsconfig's name from its folder.
   get tsconfigFile(): string {
-    return this.module.tsconfig ?? 'tsconfig.json'
+    return this.nameOf(this.module.tsconfig ?? 'tsconfig.json')
+  }
+
+  // A file as it's named from the module's folder, with / between folders, however it was given.
+  nameOf(file: string): string {
+    return relative(resolve(this.module.root), this.pathOf(file)).split(sep).join('/')
+  }
+
+  // A file's full path, which is the one Eir reads and the one it writes.
+  pathOf(file: string): string {
+    return resolve(this.module.root, file)
   }
 
   // A file by its name from the module's folder, read once, which has to be the content the check
   // read when the check read it.
   read(file: string): Read {
-    const path = resolve(this.module.root, file)
-    const name = relative(resolve(this.module.root), path).split(sep).join('/')
+    const name = this.nameOf(file)
     const kept = this.#files.get(name)
     if (kept !== undefined) return kept
-    const read = readFile(path)
+    const read = readFile(this.pathOf(name))
     const input = this.checked.fingerprint.inputs.find(each => each.name === name)
     if (input !== undefined && input.sha256 !== read.sha256) throw new Changed(name)
     this.#files.set(name, read)

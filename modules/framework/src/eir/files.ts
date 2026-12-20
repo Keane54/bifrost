@@ -1,6 +1,7 @@
 // How Eir reads the files a remedy changes and writes them back: each is read once, as bytes, with
-// the hash the plan binds and the text its edits are worked out on, and written only when it's
-// still exactly what was read, so an edit an author made since is never overwritten.
+// the hash the plan binds and the text its edits are worked out on, and written only when it still
+// hashes to what was read when the write compares it, so an edit an author made before then is
+// kept.
 import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -57,10 +58,11 @@ export function applyEdits(text: string, edits: readonly TextEdit[]): string {
 }
 
 // Writes the bytes over the file only when it still hashes to what was read, and says whether it
-// did. They go to a file beside it first, the hash is compared once that's written, as late as it
-// can be, and a rename puts them in place, so a reader never sees half a file and an edit made
-// before the rename is kept. A link is followed, so the file it points at is the one replaced, and
-// the file keeps its permissions.
+// did. They go to a file beside it first, the hash is compared once that's written, and a rename
+// puts them in place, so a reader never sees half a file and an edit saved before the compare is
+// kept. An edit saved between the compare and the rename is replaced, as nothing that editors
+// honour can lock a file against that. A link is followed, so the file it points at is the one
+// replaced, and the file keeps its permissions.
 export function compareAndSwap(path: string, expected: string, bytes: Uint8Array): boolean {
   let target: string
   try {

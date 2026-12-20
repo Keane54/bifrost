@@ -104,6 +104,19 @@ test.each([
   },
 )
 
+// A manifest given by its full path is read and written at that path.
+test('aManifestGivenByItsFullPathIsWrittenThere', async () => {
+  const root = project(t)
+  const manifest = join(root, 'bifrost-module.json')
+  const result = await apply({ root, manifest }, raise, options)
+  assert.equal(result.outcome, 'applied', JSON.stringify(result))
+  assert.deepEqual(
+    (result.changes as readonly { file: string }[]).map(change => change.file),
+    ['bifrost-module.json'],
+  )
+  assert.match(manifestOf(root).toString('utf8'), /"requires": \{ "slack": 3 \}/)
+})
+
 // A manifest saved with a byte order mark and its keys in an odd order keeps both, and only the
 // value of requires.slack changes.
 test('aManifestWithAByteOrderMarkAndOddKeyOrderKeepsBoth', async () => {

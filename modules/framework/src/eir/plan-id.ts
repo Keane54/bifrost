@@ -3,10 +3,10 @@
 // now and refuse a plan that no longer matches, with nothing kept between the two runs. It binds
 // the fingerprint of every input the check read, the request, each change as the file it's in with
 // the hashes of its bytes before and after, and the tools: the TypeScript that checked the module,
-// this framework's version and the catalogue it judged the module against.
+// this framework's version, and the catalogue and SDK binding it judged the module against.
 import { readFileSync } from 'node:fs'
 
-import type { Catalogue, Fingerprint } from '../build/compiler/index.ts'
+import type { Catalogue, Fingerprint, SdkBinding } from '../build/compiler/index.ts'
 import { byCodePoint } from '../build/manifest.ts'
 import { sha256 } from './files.ts'
 import type { Request } from './index.ts'
@@ -21,10 +21,20 @@ export interface Toolchain {
   readonly typescript: string
   readonly framework: string
   readonly catalogue: string
+  readonly sdk: string
 }
 
-export function toolchainOf(fingerprint: Fingerprint, catalogue: Catalogue): Toolchain {
-  return { typescript: fingerprint.typescript, framework, catalogue: sha256(canonical(catalogue)) }
+export function toolchainOf(
+  fingerprint: Fingerprint,
+  catalogue: Catalogue,
+  sdk: SdkBinding,
+): Toolchain {
+  return {
+    typescript: fingerprint.typescript,
+    framework,
+    catalogue: sha256(canonical(catalogue)),
+    sdk: sha256(canonical(sdk)),
+  }
 }
 
 export interface Planned {

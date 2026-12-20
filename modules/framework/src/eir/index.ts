@@ -12,8 +12,6 @@
 // hints that change nothing. Eir reaches the compiler only through compiler/index.ts and reads
 // manifests through the build's own reader, so it never loads TypeScript itself or a bundler, and
 // neither the compiler nor the build imports it; module-compiler.test.ts holds both.
-import { join } from 'node:path'
-
 import type {
   Catalogue,
   Diagnostics,
@@ -136,7 +134,8 @@ async function run(
   how: { readonly apply: boolean; readonly plan?: string },
 ): Promise<Result> {
   const catalogue = options.catalogue ?? frameworkCatalogue
-  const compiler = new ModuleCompiler({ catalogue, sdk: options.sdk ?? frameworkSdk })
+  const sdk = options.sdk ?? frameworkSdk
+  const compiler = new ModuleCompiler({ catalogue, sdk })
   try {
     const look = await Look.take(compiler, catalogue, module)
     let shared: { readonly request: Request; readonly hints: readonly Hint[] }
@@ -177,7 +176,7 @@ async function run(
         before: read.sha256,
         after: sha256(encode(after, read)),
       })),
-      toolchain: toolchainOf(look.checked.fingerprint, catalogue),
+      toolchain: toolchainOf(look.checked.fingerprint, catalogue, sdk),
     })
     if (!how.apply) {
       return {
@@ -193,7 +192,7 @@ async function run(
       return refused(shared, 'stale-plan', preview.diagnostics, { plan: how.plan })
     }
     for (const { file, read, after } of proposal.edits) {
-      if (!compareAndSwap(join(module.root, file), read.sha256, encode(after, read))) {
+      if (!compareAndSwap(look.pathOf(file), read.sha256, encode(after, read))) {
         return refused(shared, 'changed', preview.diagnostics, { file })
       }
     }
