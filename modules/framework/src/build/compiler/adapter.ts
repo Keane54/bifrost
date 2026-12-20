@@ -25,6 +25,7 @@ import {
   getTrailingCommentRanges,
   isAsExpression,
   isBindingElement,
+  isCallExpression,
   isElementAccessExpression,
   isExportDeclaration,
   isIdentifier,
@@ -65,6 +66,7 @@ import {
   ModuleKind,
   SymbolFlags,
   sortAndDeduplicateDiagnostics,
+  TypeFlags,
 } from 'typescript/sync'
 
 import type { SdkBinding } from './catalogue.ts'
@@ -1039,19 +1041,16 @@ export class CompilerSession {
       if (!isModuleCode(loaded.files.root, name) || isDeclaration(name)) continue
       if (!/\.[cm]?[jt]sx?$/.test(name) || loaded.referenced.has(name)) continue
       const file = program.getSourceFile(name)
-      if (file === undefined || !/!|\bas\b|</.test(file.text)) continue
+      if (file === undefined || !/!|\bas\b|<|@type/.test(file.text)) continue
       const visit = (node: Node): void => {
-        const cast = isAsExpression(node) || isTypeAssertion(node)
-        if (isNonNullExpression(node) || cast) {
-          const member = assertedMember(checker, file, node.expression, clientKey)
-          // Only where the call can still be undefined, as a guard around it narrows that away,
-          // and for a cast, only one to a type that doesn't take undefined, so casting to the
-          // call's own type or adding undefined, unknown or any asserts nothing away.
-          const hides =
-            member !== undefined &&
-            canBeUndefined(checker, checker.getTypeAtLocation(node.expression)) &&
-            (!cast || !canBeUndefined(checker, checker.getTypeFromTypeNode(node.type)))
-          if (member !== undefined && hides) {
+        // Each chain of assertions is judged once, by its outermost, on what's under them all.
+        if (isAssertion(node) && !isAssertion(outside(node))) {
+          const inner = unasserted(node)
+          const member = assertedMember(checker, file, inner, clientKey)
+          // Only where the call can still be undefined, as a guard around it narrows that away.
+          const open =
+            member !== undefined && canBeUndefined(checker, checker.getTypeAtLocation(inner))
+          if (member !== undefined && open && hidesUndefined(checker, node)) {
             found.push({
               code: possiblyUndefinedCall,
               category: 'error',
@@ -1060,7 +1059,7 @@ export class CompilerSession {
               column: member.column,
               message: '',
               member,
-              asserted: cast ? 'cast' : 'non-null',
+              asserted: isNonNullExpression(node) ? 'non-null' : 'cast',
             })
           }
         }
@@ -1173,6 +1172,52 @@ function memberOf(
 // narrowed, and for unknown and any.
 function canBeUndefined(checker: Checker, type: Type): boolean {
   return checker.isTypeAssignableTo(checker.getUndefinedType(), type)
+}
+
+// A non-null assertion or a cast, as or angle-bracket, which is what TypeScript makes of a JSDoc
+// @type cast in checked JavaScript too.
+function isAssertion(node: Node | undefined): boolean {
+  if (node === undefined) return false
+  return isNonNullExpression(node) || isAsExpression(node) || isTypeAssertion(node)
+}
+
+// What a node sits in, past any parentheses.
+function outside(node: Node): Node | undefined {
+  let parent = node.parent
+  while (parent !== undefined && isParenthesizedExpression(parent)) parent = parent.parent
+  return parent
+}
+
+// The expression under a chain of assertions and parentheses.
+function unasserted(node: Node): Node {
+  let inner = node
+  for (;;) {
+    if (isParenthesizedExpression(inner)) inner = inner.expression
+    else if (isNonNullExpression(inner) || isAsExpression(inner) || isTypeAssertion(inner)) {
+      inner = inner.expression
+    } else return inner
+  }
+}
+
+// Whether the outermost assertion of a chain takes the undefined away from what's under it: a !
+// always does, and so does a cast to a type that doesn't take undefined. A cast to any takes it
+// away from whatever reads it, so it counts where its result is called, has a property read from
+// it or is held by a const, which is how a module calls it later, but not where it's passed on as
+// it is. A cast to unknown, or to a type that keeps undefined, takes nothing away, and a cast over
+// one of those is judged on its own as the chain's outermost.
+function hidesUndefined(checker: Checker, node: Node): boolean {
+  if (isNonNullExpression(node)) return true
+  if (!isAsExpression(node) && !isTypeAssertion(node)) return false
+  const type = checker.getTypeFromTypeNode(node.type)
+  if ((type.flags & TypeFlags.Any) === 0) return !canBeUndefined(checker, type)
+  const around = outside(node)
+  if (around === undefined) return false
+  const reads =
+    isCallExpression(around) ||
+    isPropertyAccessExpression(around) ||
+    isElementAccessExpression(around)
+  if (reads) return unasserted(around.expression) === unasserted(node)
+  return isVariableDeclaration(around) && isConst(around) && around.initializer !== undefined
 }
 
 // The client member a non-null assertion or a cast is on, when it's one the replaced client
@@ -1384,8 +1429,9 @@ function heldBy(checker: Checker, symbol: CompilerSymbol | undefined): CompilerS
   const declaration = handle.resolve()
   if (declaration === undefined) return
   if (isVariableDeclaration(declaration)) {
-    const initializer = declaration.initializer
-    if (!isConst(declaration) || initializer === undefined) return
+    if (!isConst(declaration) || declaration.initializer === undefined) return
+    // Under any casts and parentheses, as a const can hold a call with a cast on it.
+    const initializer = unasserted(declaration.initializer)
     if (!isPropertyAccessExpression(initializer)) return
     return checker.getSymbolAtLocation(initializer.name)
   }

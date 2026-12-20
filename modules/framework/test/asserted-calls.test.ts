@@ -44,6 +44,30 @@ const asserted = (
 
 const search = '(query: string) => Promise<unknown>'
 
+// A file of its own with one line of the body of find, as TypeScript, where an angle-bracket cast
+// can go, or as checked JavaScript.
+const inTs = (line: string) =>
+  [
+    "import { bifrost } from '@bifrost-modules/module-framework'",
+    '',
+    'export function find(query: string) {',
+    line,
+    '}',
+    '',
+  ].join('\n')
+const inJs = (line: string) =>
+  [
+    "import { bifrost } from '@bifrost-modules/module-framework'",
+    '',
+    '/** @param {string} query */',
+    'export function find(query) {',
+    line,
+    '}',
+    '',
+  ]
+    .join('\n')
+    .replace(/^/, '// @ts-check\n')
+
 // The same BF-CAP-001 TypeScript's own error gives, with no assertion behind it.
 function unasserted(line: number, column: number): ModuleDiagnostic {
   const { asserted: _, ...plain } = asserted(line, column) as ModuleDiagnostic & {
@@ -132,12 +156,77 @@ const cases: {
     body: [`  return (bifrost.slack.search as (${search}) | undefined)(query)`],
     found: [unasserted(4, 25)],
   },
+  {
+    how: 'as a cast to any that is called',
+    body: ['  return (bifrost.slack.search as any)(query)'],
+    found: [asserted(4, 25, 'cast')],
+  },
+  {
+    how: 'as an angle-bracket cast to any that is called',
+    body: ['  return query'],
+    files: { 'src/cast.ts': inTs('  return (<any>bifrost.slack.search)(query)') },
+    found: [asserted(4, 30, 'cast', 'src/cast.ts')],
+  },
+  {
+    how: 'as a cast through unknown to the call type',
+    body: [`  return (bifrost.slack.search as unknown as ${search})(query)`],
+    found: [asserted(4, 25, 'cast')],
+  },
+  {
+    how: 'as an angle-bracket cast through unknown',
+    body: ['  return query'],
+    files: {
+      'src/cast.ts': inTs(`  return (<${search}><unknown>bifrost.slack.search)(query)`),
+    },
+    found: [asserted(4, 71, 'cast', 'src/cast.ts')],
+  },
+  {
+    how: 'as a ! over a cast that keeps undefined',
+    body: [`  return (bifrost.slack.search as (${search}) | undefined)!(query)`],
+    found: [asserted(4, 25)],
+  },
+  {
+    how: 'as a cast to any held by a const and called later',
+    body: ['  const held = bifrost.slack.search as any', '  return held(query)'],
+    found: [asserted(4, 30, 'cast')],
+  },
+  {
+    how: 'as a cast over a const that holds the call as unknown',
+    body: ['  const kept = bifrost.slack.search as unknown', `  return (kept as ${search})(query)`],
+    found: [asserted(5, 11, 'cast')],
+  },
+  {
+    how: 'as a cast to any passed on as it is',
+    body: [
+      '  const keep = (value: unknown) => value',
+      '  return keep(bifrost.slack.search as any) === query',
+    ],
+    found: [],
+  },
+  {
+    how: 'as a JSDoc cast to any in checked JavaScript',
+    body: ['  return query'],
+    files: { 'src/cast.js': inJs('  return /** @type {any} */ (bifrost.slack.search)(query)') },
+    found: [asserted(6, 44, 'cast', 'src/cast.js')],
+  },
+  {
+    how: 'as a JSDoc cast to Function in checked JavaScript with nothing else to give it away',
+    body: ['  return query'],
+    files: {
+      'src/cast.js': inJs('  return /** @type {Function} */ (bifrost.slack.search)(query)'),
+    },
+    found: [asserted(6, 49, 'cast', 'src/cast.js')],
+  },
 ]
 
 test.each(cases)('an assertion $how', async ({ body, found, files = {} }) => {
+  const javascript = Object.keys(files).some(name => name.endsWith('.js'))
   const root = project(
     { onTestFinished },
-    { files: { 'src/module.tsx': module(...body), ...files } },
+    {
+      files: { 'src/module.tsx': module(...body), ...files },
+      ...(javascript ? { compilerOptions: { allowJs: true } } : {}),
+    },
   )
   const compiler = new ModuleCompiler({ catalogue, sdk })
   onTestFinished(() => compiler.close())
