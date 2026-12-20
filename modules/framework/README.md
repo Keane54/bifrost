@@ -72,7 +72,8 @@ Run it in a module's folder, usually through the module's own scripts:
 
 What the check found goes to stderr, so stdout keeps the one line that says what was built. The
 command exits 0 when it built or released, 1 when it refused, 2 for a usage it doesn't take and 3
-when the tools themselves went wrong rather than the module.
+when the tools themselves went wrong rather than the module, such as TypeScript missing. With
+`--json`, stdout holds one JSON document whatever happens, a usage it doesn't take included.
 
 ## Testing a module
 
