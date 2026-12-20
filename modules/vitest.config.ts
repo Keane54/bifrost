@@ -4,7 +4,15 @@
 // nothing one test does reaches the next. Workers stay few, as builds share this machine and CI's.
 import { join } from 'node:path'
 
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
+
+// A package's tests are every *.test.ts under its test folder, in subfolders too, as Eir keeps its
+// own in test/eir, but never one in a folder of fixtures, which only stand in for a module or hold
+// generated files a test compares against.
+const packageTests = {
+  include: ['test/**/*.test.ts'],
+  exclude: [...configDefaults.exclude, 'test/fixtures/**', 'test/module-compiler/**'],
+}
 
 // Each package gets a project for its tests, named after its folder, and one for its type tests,
 // named <folder>:types, which tsc checks rather than Node runs, and the framework a second,
@@ -15,7 +23,7 @@ const projects = [
     test: {
       name: 'host-check',
       root: 'host-check',
-      include: ['test/*.test.ts'],
+      ...packageTests,
       // The tests read the module folders build.ts makes, so it runs first, as it did before.
       globalSetup: ['test/build-first.ts'],
     },
@@ -38,7 +46,7 @@ const projects = [
     test: {
       name: 'capcheck',
       root: 'capcheck',
-      include: ['test/*.test.ts'],
+      ...packageTests,
       // The slowest test takes about 3 s on a quiet machine and the slowest set-up about 1.5 s,
       // and both take several times that under load, so 30 s only stops a hang.
       testTimeout: 30_000,
@@ -49,7 +57,7 @@ const projects = [
     test: {
       name: 'protocol',
       root: 'protocol',
-      include: ['test/*.test.ts'],
+      ...packageTests,
       // The slowest tests make git repos and take about 4 s on a quiet machine, several times that
       // under load, so 30 s only stops a hang.
       testTimeout: 30_000,
@@ -91,7 +99,7 @@ const projects = [
     test: {
       name: 'create-module',
       root: 'create-module',
-      include: ['test/*.test.ts'],
+      ...packageTests,
       // The scaffold and workflow tests take under a second on a quiet machine, and many times
       // that under load, so 30 s only stops a hang. The clean-machine tests set their own.
       testTimeout: 30_000,
@@ -105,7 +113,7 @@ const projects = [
     test: {
       name: 'framework',
       root: 'framework',
-      include: ['test/*.test.ts'],
+      ...packageTests,
       // The slowest test replays every capability example in about 3 s on a quiet machine, several
       // times that under load, so 30 s only stops a hang.
       testTimeout: 30_000,

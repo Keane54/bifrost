@@ -1524,8 +1524,8 @@ test('aHookMakesNoCallForAnAbsentCallAndReportsNotAvailableYet', async () => {
 })
 
 // The client goes into every module's bundle, so it never reaches for the build tools, the
-// harness, the release tools, the protocol package or TypeScript, and only tooling reads the
-// catalogue. Every import in client/, however it's written, stays among the module-facing
+// harness, the release tools, Eir's remedies, the formatter, the protocol package or TypeScript,
+// and only tooling reads the catalogue. Every import in client/, however it's written, stays among the module-facing
 // sources or is React.
 test('theClientImportsNothingAModuleShouldntCarry', () => {
   const src = join(import.meta.dirname, '..', 'src')
@@ -1536,7 +1536,7 @@ test('theClientImportsNothingAModuleShouldntCarry', () => {
     .map(path => join(client, path))
   assert.ok(files.length >= 17, `only ${files.length} files`)
   const imports = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)['"]([^'"]+)['"]/g
-  const tools = ['build', 'testing', 'release', 'cli.ts']
+  const tools = ['build', 'testing', 'release', 'eir', 'cli.ts', 'format.ts']
   const catalogue = join('client', 'generated', 'catalogue.ts')
   let seen = 0
   for (const file of files) {

@@ -8,6 +8,7 @@
     "../src/testing",
     "../src/build",
     "../src/release",
+    "../src/eir",
     "../src/cli.ts",
     "../src/format.ts",
     "../src/renderer/reconciler.d.ts"

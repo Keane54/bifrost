@@ -7,8 +7,8 @@
 // than checking code differently from the rest of the workspace.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 
 import { test } from 'vitest'
 
@@ -152,4 +152,51 @@ test('everyProgramKeepsTheBasesSharedSettings', () => {
     )
     assert.deepEqual(extra, [], name)
   }
+})
+
+// The files a tsconfig's own include and exclude take in, as tsc --showConfig lists them, by full
+// path, without anything they import.
+function rootFiles(config: string): Set<string> {
+  const done = spawnSync(tsc, ['--showConfig', '-p', config], { encoding: 'utf8' })
+  assert.equal(done.status, 0, `${relative(workspace, config)}: ${done.stdout}${done.stderr}`)
+  const files: string[] = JSON.parse(done.stdout).files ?? []
+  return new Set(files.map(file => join(dirname(config), file)))
+}
+
+// The framework's source is two programs: the module-facing code, which runs in Bifrost's module
+// host, and the tools that run under Node. tsconfig.json and tsconfig.build.json leave the Node
+// folders out by name, and tsconfig.build-node.json and the tests' tsconfig take them in, so a new
+// folder lands in the module-facing program unless all four name it. Every top-level entry in src
+// is wholly in one program or the other, the four lists agree, and which entries run under Node is
+// written down here, so the next folder of Node code can't slip into the wrong one.
+test('everyFrameworkSourceEntryIsInExactlyOneProgram', () => {
+  const framework = join(workspace, 'framework')
+  const src = join(framework, 'src')
+  const module = rootFiles(join(framework, 'tsconfig.build.json'))
+  const node = rootFiles(join(framework, 'tsconfig.build-node.json'))
+  assert.deepEqual([...rootFiles(join(framework, 'tsconfig.json'))].sort(), [...module].sort())
+  const nodeEntries: string[] = []
+  for (const entry of readdirSync(src).sort()) {
+    const path = join(src, entry)
+    const files = statSync(path).isDirectory()
+      ? readdirSync(path, { recursive: true })
+          .map(each => join(path, String(each)))
+          .filter(file => /\.tsx?$/.test(file))
+      : [path]
+    assert.ok(files.length > 0, `src/${entry} has no TypeScript`)
+    const inModule = files.filter(file => module.has(file))
+    const inNode = files.filter(file => node.has(file))
+    const both = files.filter(file => module.has(file) && node.has(file))
+    const neither = files.filter(file => !module.has(file) && !node.has(file))
+    assert.deepEqual([both, neither], [[], []], `src/${entry} is in both programs or neither`)
+    assert.ok(inModule.length === 0 || inNode.length === 0, `src/${entry} is split between them`)
+    if (inNode.length > 0) nodeEntries.push(entry)
+  }
+  assert.deepEqual(nodeEntries, ['build', 'cli.ts', 'eir', 'format.ts', 'release', 'testing'])
+  // pnpm typecheck checks the Node code only through the tests' tsconfig, so it takes in all of it.
+  const tests = rootFiles(join(framework, 'test', 'tsconfig.json'))
+  assert.deepEqual(
+    [...node].filter(file => !tests.has(file)).map(file => relative(framework, file)),
+    [],
+  )
 })

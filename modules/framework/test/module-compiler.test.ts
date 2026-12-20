@@ -1832,10 +1832,16 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
 
 // The production files that could reach for the compiler: every package's own code and scripts,
 // leaving out tests and the private lab package, which only proves the API. Only the module
-// compiler's adapter may import TypeScript, and only the build tools may use the module compiler,
-// so neither ever reaches the runtime SDK or a module's bundle. The diagnostics' formatter renders
-// what the compiler finds, so it takes the compiler's types, and only its types, on one line of
-// import type.
+// compiler's adapter may import TypeScript, and only the build tools and Eir may use the module
+// compiler, so neither ever reaches the runtime SDK or a module's bundle. The diagnostics'
+// formatter renders what the compiler finds, so it takes the compiler's types, and only its types,
+// on one line of import type.
+//
+// Eir, the remedies in src/eir, sits on top of the compiler, which never knows it's there. Eir
+// reaches the compiler only through its public face, compiler/index.ts, reads manifests through
+// the build's own reader in manifest.ts, and takes nothing else outside its folder but Node's own
+// modules, so it never loads TypeScript, a bundler, module-build.ts or the build entry. Only the
+// bifrost-module command calls it: not the build, not the compiler and nothing a module bundles.
 test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
   const production = ['framework/src', 'create-module/src', 'protocol', 'host-check', 'scripts']
   const files = production.flatMap(folder =>
@@ -1857,12 +1863,44 @@ test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
       .sort()
   assert.deepEqual(importers(typescript), ['framework/src/build/compiler/adapter.ts'])
   const formatter = 'framework/src/format.ts'
+  const eir = 'framework/src/eir/'
   for (const file of importers(compiler)) {
-    if (file !== formatter) assert.match(file, /^framework\/src\/build\//)
+    if (file !== formatter && !file.startsWith(eir)) {
+      assert.match(file, /^framework\/src\/build\//)
+    }
   }
   const reaching = readFileSync(join(modules, formatter), 'utf8')
     .split('\n')
     .filter(line => compiler.test(line))
   assert.ok(reaching.length > 0, `${formatter} no longer takes the compiler's types`)
   for (const line of reaching) assert.match(line, /^import type \{[^}]*\} from '/, line)
+
+  // Every import, however it's written, as the file it reaches from the workspace, or as written
+  // for a package or one of Node's modules.
+  const imports = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)['"]([^'"]+)['"]/g
+  const reached = (file: string) =>
+    [...readFileSync(file, 'utf8').matchAll(imports)].map(([, specifier = '']) =>
+      specifier.startsWith('.')
+        ? relative(modules, join(dirname(file), specifier))
+            .split(sep)
+            .join('/')
+        : specifier,
+    )
+  const eirMayReach = ['framework/src/build/compiler/index.ts', 'framework/src/build/manifest.ts']
+  let eirFiles = 0
+  for (const file of files) {
+    const name = relative(modules, file).split(sep).join('/')
+    const targets = reached(file)
+    if (name.startsWith(eir)) {
+      eirFiles += 1
+      for (const target of targets) {
+        const allowed =
+          target.startsWith('node:') || target.startsWith(eir) || eirMayReach.includes(target)
+        assert.ok(allowed, `${name} imports ${target}`)
+      }
+    } else if (name !== 'framework/src/cli.ts') {
+      for (const target of targets) assert.ok(!target.startsWith(eir), `${name} imports ${target}`)
+    }
+  }
+  assert.ok(eirFiles > 0, `no files in ${eir}`)
 })
