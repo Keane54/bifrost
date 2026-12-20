@@ -290,3 +290,31 @@ test('aRequirementTheRealSdkCantMeetIsBfCap002', async t => {
   assert.deepEqual(preview, await compiler(t).check({ root: saved }))
   assert.equal(readFileSync(join(root, 'bifrost-module.json'), 'utf8').includes('requires'), false)
 })
+
+// A preview of the real client's calls on bifrost itself, which the fixture's Slack can't show:
+// below a bifrost-data baseline, as atBaseline sets one, sessions, usage and serviceStatus are each
+// BF-CAP-001 unguarded, and a preview of requiring bifrost-data 1 clears them, giving what a fresh
+// check of the manifest saved with it gives.
+test('aPreviewOfBifrostDataMatchesAFreshCheck', async t => {
+  const older = atBaseline({ ...testBaseline, 'bifrost-data': 0 })
+  const code = [
+    "import { bifrost } from '@bifrost-modules/module-framework'",
+    '',
+    'export async function read(): Promise<unknown> {',
+    '  const sessions = await bifrost.sessions()',
+    '  const usage = await bifrost.usage()',
+    '  return [sessions, usage, await bifrost.serviceStatus()]',
+    '}',
+    '',
+  ].join('\n')
+  const operations = (result: { readonly diagnostics: readonly ModuleDiagnostic[] }) =>
+    result.diagnostics.flatMap(each => (each.code === 'BF-CAP-001' ? [each.operation] : []))
+  const root = sdkProject(t, { code })
+  const service = compiler(t, older)
+  const checked = await service.check({ root })
+  assert.deepEqual(operations(checked), ['sessions.list', 'usage.get', 'serviceStatus.get'])
+  const preview = await service.simulate({ root }, { requires: { 'bifrost-data': 1 } })
+  assert.deepEqual(operations(preview), [])
+  const saved = sdkProject(t, { code, requires: { 'bifrost-data': 1 } })
+  assert.deepEqual(preview, await compiler(t, older).check({ root: saved }))
+})

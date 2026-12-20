@@ -66,7 +66,7 @@ const laterAt = (slack: number) =>
   outputs(later.specs, later.lock, goodReleases, undefined, { ...fixtureBaseline, slack })
 const laterFiles = laterAt(1)
 const laterSets: [string, Map<string, string>, RegExp][] = [
-  ['later-', laterFiles, /\/client\/generated\/(slack\.ts|board\.ts|catalogue\.json)$/],
+  ['later-', laterFiles, /\/client\/generated\/(slack\.ts|board\.ts|notes\.ts|catalogue\.json)$/],
   ['later-at2-', laterAt(2), /\/client\/generated\/(slack|baseline)\.ts$/],
   ['later-at3-', laterAt(3), /\/client\/generated\/(slack|baseline)\.ts$/],
 ]
@@ -544,9 +544,14 @@ test('theLaterStepIsTheGeneratorsOwn', () => {
     filter: 1,
     limit: 2,
   })
-  for (const name of ['storage', 'notes']) {
-    assert.deepEqual(later.lock.capabilities[name], goodLock.capabilities[name], name)
-  }
+  // notes.list came with notes 2, and its after with notes 3.
+  assert.equal(later.lock.capabilities.notes.revision, 3)
+  assert.deepEqual(later.lock.capabilities.notes.introduced.calls['notes.list'], 2)
+  assert.deepEqual(later.lock.capabilities.notes.introduced.args['notes.list'], {
+    limit: 2,
+    after: 3,
+  })
+  assert.deepEqual(later.lock.capabilities.storage, goodLock.capabilities.storage)
 })
 
 // A call with options that came after it gets withOptions, which closes over its own wire name and
@@ -558,7 +563,7 @@ test('aCallWithLaterOptionsGetsWithOptions', () => {
   for (const [name, text] of goldens) {
     assert.equal(text, readFileSync(join(golden, name), 'utf8'), `${name} differs from its copy`)
   }
-  assert.equal(goldens.length, 7)
+  assert.equal(goldens.length, 8)
   const slack = clientFile(laterFiles, 'slack.ts')
   assert.equal(slack.match(/^ +\w+: withOptions</gm)?.length, 1)
   assert.ok(
@@ -602,10 +607,16 @@ test('aCallWithLaterOptionsGetsWithOptions', () => {
   const board = clientFile(laterFiles, 'board.ts')
   assert.ok(board.includes('    cards: withOptions<BoardCards>(\n'), board)
   assert.ok(board.includes("  options?: Gated<BoardCardsOptions, 'limit', P>,\n"), board)
+  // notes.list is a call the baseline hasn't got, so it's only there when the host lists it, and
+  // its later option gets withOptions all the same.
+  const notes = clientFile(laterFiles, 'notes.ts')
+  assert.ok(notes.includes("    ...(support.has('notes.list')\n"), notes)
+  assert.ok(notes.includes('          list: withOptions<NotesList>(\n'), notes)
+  assert.ok(notes.includes("  options?: Gated<NotesListOptions, 'after', P>,\n"), notes)
   for (const [path, text] of laterFiles) {
     if (
       !path.startsWith('modules/framework/') ||
-      /\/(slack|board)\.ts$/.test(path) ||
+      /\/(slack|board|notes)\.ts$/.test(path) ||
       path.includes('/catalogue.')
     )
       continue
