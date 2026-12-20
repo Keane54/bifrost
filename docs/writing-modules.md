@@ -221,8 +221,9 @@ includes, wherever it lives outside `node_modules`, so shared source in a worksp
 module counts as yours, and JavaScript too once `checkJs` is on or the file starts with
 `// @ts-check`. It checks each call to `bifrost` against what the manifest guarantees, so a call
 from a later revision has to be guarded or required, and neither a `// @ts-ignore` or
-`// @ts-expect-error` above one nor a `!` or a cast that takes its `undefined` away hides it. It
-checks every API you use against what the module runtime has, as well as ordinary type errors.
+`// @ts-expect-error` above one nor a `!` or a cast that takes its `undefined` away, through `any`
+or another cast included, hides it. It checks every API you use against what the module runtime
+has, as well as ordinary type errors.
 
 Some code it can't vouch for: JavaScript without `checkJs`, a file with `// @ts-nocheck`, and a
 file a project your `tsconfig.json` references holds, which TypeScript leaves to that project.
@@ -231,7 +232,10 @@ builds the module all the same and says it's only partially validated. The check
 dependencies' code in `node_modules` to them, only trusts global declarations in the module's own
 folder, so a shared `.d.ts` beside it that declares Node's globals doesn't make them yours, and
 can't see a call through a name worked out while the module runs, such as `bifrost.slack[name]`.
-Whatever gets through, Bifrost still refuses a call the host doesn't have when the module runs.
+It judges a `!` or a cast where it's written, so one you keep in a const and only call behind a
+guard, as in `const search = bifrost.slack.search as Search` and then `if (search) search(q)`,
+still stops the build: guard the call itself rather than the const. Whatever gets through, Bifrost
+still refuses a call the host doesn't have when the module runs.
 
 ## Building blocks
 
