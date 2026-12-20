@@ -141,7 +141,8 @@ test('theJobRunsCreateModulesWholeSuiteAndTheFrameworksCommand', async () => {
   }
 })
 
-// A change to anything a module's tools run on, or that says which Node they need, starts a run.
+// A change to anything a module's tools or create-module's tests run on, or that says which Node
+// they need, starts a run.
 test('theJobRunsOnEveryChangeToWhatTheModuleToolsRunOn', () => {
   const on = under(workflow.split('\n'), 'on', 0)
   assert.deepEqual(
@@ -156,7 +157,9 @@ test('theJobRunsOnEveryChangeToWhatTheModuleToolsRunOn', () => {
     'modules/**/tsconfig*.json',
     'modules/create-module/**',
     'modules/framework/src/**',
+    'modules/scripts/pack.ts',
     'modules/scripts/seed-offline.ts',
+    'modules/test/workflow.ts',
     'modules/vitest.config.ts',
     'modules/vitest.setup.ts',
     '.github/workflows/minimum-node.yml',
