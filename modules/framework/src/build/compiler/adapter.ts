@@ -640,10 +640,7 @@ export class CompilerSession {
     // the disk, and Node's types alone have hundreds of declarations to ask about.
     const packages = new PackageLookup()
     const packageOf = remembered((file: string) => packages.of(realPath(file)))
-    const own = (file: string) => {
-      const inside = relative(root, file)
-      return !inside.startsWith('..') && !inside.split(sep).includes('node_modules')
-    }
+    const own = (file: string) => isModuleCode(root, file)
     const sdk = loaded.sdk === undefined ? undefined : packageOf(loaded.sdk.entry)
     const allowed = remembered((path: string) => {
       const lib = libs.get(path)
@@ -858,8 +855,7 @@ export class CompilerSession {
     const bindings: { file: SourceFile; node: Node; pattern: Node; property: string }[] = []
     const shorthands: { file: SourceFile; node: Node; property: Node }[] = []
     for (const name of program.getSourceFileNames()) {
-      const inside = relative(files.root, name)
-      if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
+      if (!isModuleCode(files.root, name)) continue
       if (isDeclaration(name) || !/\.[cm]?[jt]sx?$/.test(name)) continue
       const file = program.getSourceFile(name)
       if (file === undefined) continue
@@ -1019,8 +1015,11 @@ export class CompilerSession {
     // The calls that reach the client, by the callee TypeScript's error spans, so a second error
     // for the same callee can be told apart from one about anything else.
     const members = new Map<string, NonNullable<FoundDiagnostic['member']>>()
+    const root = this.#loaded?.files.root
     for (const diagnostic of sorted) {
       if (clientKey === undefined || diagnostic.code !== possiblyUndefinedCall) continue
+      const file = diagnostic.fileName
+      if (root === undefined || file === undefined || !isModuleCode(root, file)) continue
       const member = memberOf(program, checker, diagnostic, clientKey)
       if (member !== undefined) members.set(spanOf(diagnostic), member)
     }
@@ -1320,7 +1319,7 @@ interface Directed {
   readonly directives: { readonly line: number; readonly kind: Directive }[]
 }
 
-// The module's own files whose comments hold a // @ts-ignore or // @ts-expect-error, each with
+// The module's own code whose comments hold a // @ts-ignore or // @ts-expect-error, each with
 // its text with the @ of each directive swapped for a space, and the directives by line. A
 // directive counts when it's in a comment with nothing but slashes, asterisks and spaces before
 // it on its line, which covers every form TypeScript reads; a mention in a string, or in the
@@ -1328,8 +1327,7 @@ interface Directed {
 function directivesIn(program: Program, loaded: Loaded): Map<string, Directed> {
   const found = new Map<string, Directed>()
   for (const name of program.getSourceFileNames()) {
-    const inside = relative(loaded.files.root, name)
-    if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
+    if (!isModuleCode(loaded.files.root, name)) continue
     if (/\.d\.[cm]?ts$/.test(name) || !/\.[cm]?[jt]sx?$/.test(name)) continue
     if (loaded.referenced.has(name)) continue
     const file = program.getSourceFile(name)
@@ -1372,16 +1370,23 @@ const isDeclaration = (file: string): boolean => /\.d\.[cm]?ts$/.test(file)
 // Whether a file is outside a folder, which is what a path that starts with .. says.
 const isOutside = (folder: string, file: string): boolean => relative(folder, file).startsWith('..')
 
-// The module's own files in the program, outside node_modules, that TypeScript doesn't check:
-// any a referenced project holds, any with // @ts-nocheck, and JavaScript, which allowJs brings in,
-// unless checkJs is on or the file says // @ts-check. Declaration files hold no calls, so they're
-// left out.
+// Whether a file is the module's own code rather than a dependency's: anything outside a
+// node_modules folder, whether it's in the module's folder or not, so workspace source the module
+// imports, or a project its tsconfig references, is the module's own, as the build bundles it as
+// such. It's the one line BF-CAP-001, the directive check, BF-CAP-004 and the runtime checks all
+// draw, so none of them can stop at a place the others look past.
+const isModuleCode = (root: string, file: string): boolean =>
+  !relative(root, file).split(sep).includes('node_modules')
+
+// The module's own code in the program, in its folder or not, that TypeScript doesn't check: any
+// file a referenced project holds, any with // @ts-nocheck, and JavaScript, which allowJs brings
+// in, unless checkJs is on or the file says // @ts-check. Declaration files hold no calls, so
+// they're left out.
 function uncheckedFiles(program: Program, loaded: Loaded): UncheckedFile[] {
   const { files, referenced, options } = loaded
   const found: UncheckedFile[] = []
   for (const name of program.getSourceFileNames()) {
-    const inside = relative(files.root, name)
-    if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
+    if (!isModuleCode(files.root, name)) continue
     if (isDeclaration(name)) continue
     const script = /\.[cm]?jsx?$/.test(name)
     if (!script && !/\.[cm]?tsx?$/.test(name)) continue
