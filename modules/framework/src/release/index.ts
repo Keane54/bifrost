@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
+import type { Built } from '../build/index.ts'
 import { buildModule, readManifest, sha256 } from '../build/index.ts'
 import { checkTag, parseVersion } from '../build/version.ts'
 
@@ -19,6 +20,8 @@ export interface ReleaseOptions {
   // How long one gh call can take before it's stopped, in milliseconds: 30 seconds to read a
   // release and 2 minutes to create one or upload to it, when they're left out.
   timeouts?: { read?: number; write?: number }
+  // Lets the build go ahead with files its type check can't look at, as buildModule's does.
+  allowUnchecked?: boolean
 }
 
 // A release that didn't go up, or went up wrong, with the reason in plain words.
@@ -44,7 +47,8 @@ interface Release {
 // Checks the manifest and that the tag is its version before anything else, so a wrong tag
 // builds nothing, then builds the module into dist, creates the release with the two files or
 // uploads them to one that's there but hasn't got them, and reads it back to check each checksum.
-export async function attachRelease(tag: string, options: ReleaseOptions): Promise<void> {
+// Gives the build it released.
+export async function attachRelease(tag: string, options: ReleaseOptions): Promise<Built> {
   const root = resolve(options.root)
   const gh = options.gh ?? 'gh'
   const limits = {
@@ -58,7 +62,7 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
         `released. Tag the commit v${version}, or change the version and tag again.`,
     )
   }
-  const built = await buildModule({ root })
+  const built = await buildModule({ root, allowUnchecked: options.allowUnchecked === true })
   const folder = relative(root, built.out)
   const paths = FILES.map(file => `${folder}/${file}`)
   const hashes = FILES.map(file => sha256(readFileSync(join(built.out, file))))
@@ -96,6 +100,7 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
       )
     }
   })
+  return built
 }
 
 // The release for the tag as GitHub's API gives it, or null when there isn't one, which gh says

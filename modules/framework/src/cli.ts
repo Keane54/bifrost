@@ -1,40 +1,182 @@
 #!/usr/bin/env node
-// The bifrost-module command, run in a module's folder. build checks the module and writes dist,
-// the folder Bifrost Dev loads, and release <tag> builds it and attaches it to the GitHub release
-// for that tag, which the module's release workflow runs on a pushed tag. A refusal prints its
-// text and exits 1, and anything else prints the usage and exits 2. Each command loads its own
-// code only when it runs, so only building loads the bundler.
+// The bifrost-module command, run in a module's folder. build type checks the module and writes
+// dist, the folder Bifrost Dev loads, and release <tag> builds it and attaches it to the GitHub
+// release for that tag, which the module's release workflow runs on a pushed tag. Both take
+// --allow-unchecked, which lets a build go ahead with files the type check can't look at, only
+// partially validated, and build takes --json, which puts the outcome on stdout as the
+// formatter's versioned JSON and nothing else. What the check found goes to stderr as the
+// formatter renders it, so stdout keeps the one line it always had, or the JSON.
+//
+// The exit codes: 0 when it built or released, 1 when it refused, as for a build the type check
+// stopped or a manifest Bifrost wouldn't take, 2 for a usage it doesn't take, with the usage on
+// stderr, and 3 when something went wrong in the tools themselves rather than in the module.
+// Each command loads its own code only when it runs, so only building loads the bundler.
 import { relative } from 'node:path'
 
 const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>'
 
-async function main(args: readonly string[]): Promise<number> {
-  const root = process.cwd()
-  const [command, tag] = args
-  if (command === 'build' && args.length === 1) {
-    const { buildModule } = await import('./build/index.ts')
-    const { out, bytes, codeSha256 } = await buildModule({ root })
-    const folder = relative(root, out)
-    console.log(`Built ${folder}: module.js is ${bytes} bytes, with codeSha256 ${codeSha256}.`)
-    return 0
-  }
-  if (command === 'release' && tag !== undefined && args.length === 2) {
-    const { attachRelease } = await import('./release/index.ts')
-    await attachRelease(tag, { root })
-    const files = 'bifrost-module.json and module.js'
-    console.log(`Released ${tag} with ${files}, and GitHub's checksums match them.`)
-    return 0
-  }
-  console.error(usage)
-  return 2
+const exitCodes = Object.freeze({ done: 0, refused: 1, usage: 2, internal: 3 })
+
+type Format = typeof import('./format.ts')
+type Finding = import('./format.ts').Finding
+type ModuleDiagnostic = NonNullable<import('./format.ts').Report['diagnostics']>[number]
+
+interface Command {
+  readonly name: 'build' | 'release'
+  readonly tag: string
+  readonly json: boolean
+  readonly allowUnchecked: boolean
 }
 
-try {
-  process.exitCode = await main(process.argv.slice(2))
-} catch (error) {
-  // esbuild has already printed what stopped the bundle, with where each error is, so a failed
-  // bundle adds nothing to it.
-  const printed = typeof error === 'object' && error !== null && 'errors' in error
-  if (!printed) console.error(error instanceof Error ? error.message : String(error))
-  process.exitCode = 1
+// The command the args ask for, or undefined for a usage it doesn't take: build with --json and
+// --allow-unchecked, each once at most, or release with one tag and --allow-unchecked.
+function parse(args: readonly string[]): Command | undefined {
+  const [name, ...rest] = args
+  const flags = rest.filter(arg => arg.startsWith('--'))
+  const given = rest.filter(arg => !arg.startsWith('--'))
+  const known = name === 'build' ? ['--json', '--allow-unchecked'] : ['--allow-unchecked']
+  if (new Set(flags).size !== flags.length || flags.some(flag => !known.includes(flag))) return
+  const json = flags.includes('--json')
+  const allowUnchecked = flags.includes('--allow-unchecked')
+  if (name === 'build' && given.length === 0) return { name, tag: '', json, allowUnchecked }
+  const [tag] = given
+  if (name === 'release' && tag !== undefined && given.length === 1) {
+    return { name, tag, json, allowUnchecked }
+  }
+  return undefined
+}
+
+// The refusals a module can earn, by the name of the error that carries one. Anything else is the
+// tools' own failure.
+const refusals = new Set([
+  'BuildError',
+  'CheckError',
+  'ManifestError',
+  'SampleDataError',
+  'ModuleCompilerError',
+  'ReleaseError',
+])
+
+// The formatter, and each capability's title from the SDK's catalogue, so BF-CAP-001 says Slack.
+async function formatter(): Promise<{ format: Format; capabilities: Capability[] }> {
+  const format = await import('./format.ts')
+  const { catalogue } = await import('./client/generated/catalogue.ts')
+  const capabilities = Object.entries(catalogue.capabilities).map(([name, { title }]) => ({
+    name,
+    title,
+  }))
+  return { format, capabilities }
+}
+
+interface Capability {
+  readonly name: string
+  readonly title: string
+}
+
+// What the check found, to stderr, as an author reads it.
+async function show(diagnostics: readonly ModuleDiagnostic[]): Promise<void> {
+  if (diagnostics.length === 0) return
+  const { format, capabilities } = await formatter()
+  console.error(format.formatText({ diagnostics }, { capabilities }))
+}
+
+async function main(command: Command): Promise<number> {
+  const root = process.cwd()
+  if (command.name === 'build') {
+    const { buildModule } = await import('./build/index.ts')
+    const built = await buildModule({ root, allowUnchecked: command.allowUnchecked })
+    const folder = relative(root, built.out)
+    const { bytes, codeSha256, validation, diagnostics } = built
+    if (command.json) {
+      const { format } = await formatter()
+      const fields = { outcome: 'built', out: folder, bytes, codeSha256, validation }
+      console.log(format.formatJSON({ diagnostics }, fields))
+      return exitCodes.done
+    }
+    await show(diagnostics)
+    console.log(`Built ${folder}: module.js is ${bytes} bytes, with codeSha256 ${codeSha256}.`)
+    return exitCodes.done
+  }
+  const { attachRelease } = await import('./release/index.ts')
+  const { allowUnchecked, tag } = command
+  const released = await attachRelease(tag, { root, allowUnchecked })
+  await show(released.diagnostics)
+  const files = 'bifrost-module.json and module.js'
+  console.log(`Released ${tag} with ${files}, and GitHub's checksums match them.`)
+  return exitCodes.done
+}
+
+// What a failed command says and exits with. A refusal prints its text, and for a build the type
+// check stopped, what it found. esbuild has already printed what stopped a bundle, with where
+// each error is, so a failed bundle adds nothing to it. In JSON the same go on stdout, a refusal
+// and each of esbuild's errors as a finding.
+async function failed(error: unknown, command: Command): Promise<number> {
+  const name = error instanceof Error ? error.name : ''
+  const bundled = typeof error === 'object' && error !== null && 'errors' in error
+  const refused = refusals.has(name) || bundled
+  const code = refused ? exitCodes.refused : exitCodes.internal
+  const checked = name === 'CheckError'
+  const diagnostics = checked ? (error as { diagnostics: ModuleDiagnostic[] }).diagnostics : []
+  if (command.json) {
+    const { format } = await formatter()
+    const findings = bundled ? bundlerFindings(error) : checked ? [] : [finding(error)]
+    const outcome = refused ? 'refused' : 'failed'
+    console.log(format.formatJSON({ diagnostics, findings }, { outcome }))
+    return code
+  }
+  if (!bundled) console.error(error instanceof Error ? error.message : String(error))
+  await show(diagnostics)
+  return code
+}
+
+// A refusal as a finding, with the file it's about and the refusal's name where it has them.
+function finding(error: unknown): Finding {
+  if (!(error instanceof Error)) return { message: String(error) }
+  const refusal = 'refusal' in error && typeof error.refusal === 'string' ? error.refusal : null
+  const files: Record<string, string> = {
+    ManifestError: 'bifrost-module.json',
+    SampleDataError: 'sample-data.json',
+  }
+  const file = files[error.name]
+  return {
+    ...(file === undefined ? {} : { file }),
+    message: error.message,
+    ...(refusal === null ? {} : { refusal }),
+  }
+}
+
+interface BundlerMessage {
+  readonly text: string
+  readonly location: {
+    readonly file: string
+    readonly line: number
+    readonly column: number
+  } | null
+}
+
+// esbuild's errors as findings, at their places, with esbuild's column counted from 1.
+function bundlerFindings(error: unknown): Finding[] {
+  const { errors } = error as { errors: readonly BundlerMessage[] }
+  return errors.map(({ text, location }) =>
+    location === null
+      ? { message: text }
+      : { file: location.file, line: location.line, column: location.column + 1, message: text },
+  )
+}
+
+const command = parse(process.argv.slice(2))
+if (command === undefined) {
+  console.error(usage)
+  process.exitCode = exitCodes.usage
+} else {
+  try {
+    process.exitCode = await main(command)
+  } catch (error) {
+    try {
+      process.exitCode = await failed(error, command)
+    } catch (reporting) {
+      console.error(reporting instanceof Error ? reporting.message : String(reporting))
+      process.exitCode = exitCodes.internal
+    }
+  }
 }
