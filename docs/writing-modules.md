@@ -15,7 +15,7 @@ date.
 [`behaviour/modules.md`](behaviour/modules.md) has every rule Bifrost keeps, in full, and this
 guide points there for the details.
 
-You'll need Node 24.2 or later and pnpm. Modules run in the released Bifrost, which carries its own
+You'll need Node 26.13 or later and pnpm. Modules run in the released Bifrost, which carries its own
 module host, and in Bifrost Dev once its host is built, as the README's "Running the app" explains.
 
 ## What a module can and can't do
@@ -701,7 +701,7 @@ const answer: Answer = (name, args, context) => {
 
 Either way, a call whose permission the manifest doesn't ask for gets `not-allowed` before your
 answer sees it, as in Bifrost. To run the tests yourself, quote the glob so Node expands it,
-`node --test 'test/*.test.ts'`, as Node 24 reads a bare folder after `--test` as a file to run.
+`node --test 'test/*.test.ts'`.
 
 A run plays the Bifrost your framework version came with, by the host inventory it hands your
 module. To try an older one, pass `inventory`, and `inventoryAt` from the testing package makes it
@@ -743,11 +743,14 @@ The harness runs your module as the host does, but a few things can't be the sam
   that types past it sees more than a user could.
 - Sizes are measured with `JSON.stringify`, which writes a few numbers differently from Bifrost, so
   a call right at the 32 KiB cap can come out a byte or two apart.
-- Node's V8 isn't the host's JavaScriptCore. esbuild's `es2022` target only rewrites syntax, so a
-  newer built-in that Node has and the user's macOS hasn't passes the test and fails in Bifrost.
-  Stick to ES2022's built-ins, and try each change in Bifrost Dev as well. The harness does take
-  out V8's `WebAssembly`, `SharedArrayBuffer` and `Atomics`, so a module that uses one fails its
-  test.
+- Node's V8 isn't the host's JavaScriptCore. The build only rewrites syntax, so a built-in that
+  Node has and the user's macOS hasn't passes the test and fails in Bifrost. The module settings
+  allow ES2026's built-ins less the ones macOS 26.0 hasn't got yet, `Math.sumPrecise`,
+  `Map.prototype.getOrInsert`, `Map.prototype.getOrInsertComputed`, `WeakMap.prototype.getOrInsert`,
+  `WeakMap.prototype.getOrInsertComputed` and `Iterator.concat`, so `pnpm typecheck` refuses those
+  even where the test passes. Run both, and try each change in Bifrost Dev as well. The harness
+  does take out V8's `WebAssembly`, `SharedArrayBuffer` and `Atomics`, so a module that uses one
+  fails its test.
 - `node:vm` keeps your module apart from Node's own globals, but it isn't a sandbox, so the
   harness is for testing your own module, not for running a `module.js` you don't trust.
 

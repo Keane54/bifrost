@@ -95,7 +95,7 @@ the module.
 
 ## Versions
 
-The package needs Node 24.2 or later. React and esbuild are peer dependencies at exact versions,
+The package needs Node 26.13 or later. React and esbuild are peer dependencies at exact versions,
 as the renderer's written against one React, so a module needs the same ones, and the scaffold
 pins them for you. TypeScript is a peer too, so the framework's build tools use the module's own
 compiler rather than installing a second one. The framework's published with each Bifrost release

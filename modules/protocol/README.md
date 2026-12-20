@@ -24,7 +24,7 @@ there covers how Heimdall's side fits around the generated code.
 
 ## The two commands
 
-Both run from the repo's root with Node 24.2 or later and nothing installed, as the generator only
+Both run from the repo's root with Node 26.13 or later and nothing installed, as the generator only
 uses `node:` modules, and git to read a base.
 
 ```sh

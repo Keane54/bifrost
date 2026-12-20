@@ -392,7 +392,7 @@ function packageJSON(id: string, framework: string) {
     engines: { node: '>=26.13' },
     scripts: {
       build: 'bifrost-module build',
-      // A glob rather than the folder, as Node 24 reads a folder after --test as a file to run.
+      // The glob is in quotes, so Node expands it rather than the shell.
       test: "bifrost-module build && node --test 'test/*.test.ts'",
       typecheck: 'tsc --noEmit',
       lint: 'biome check',

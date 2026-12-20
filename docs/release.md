@@ -254,7 +254,7 @@ as a job output, which no other job can change. npm-publish won't publish a tarb
 match it.
 
 npm-publish needs npm 11.5.1 or later for trusted publishing and stops with a clear line if the
-runner's Node 24 has an older one, in which case pin a newer Node 24 in that job. It publishes the
+runner's Node 26 has an older one, in which case pin a newer Node 26 in that job. It publishes the
 framework first, as the scaffold's modules depend on it, and skips a version npm already lists, so
 it never tries to put a second tarball under the same number. Its token only lasts the job, and
 npm's trusted publisher for each package names this workflow and the `npm` environment, so no other

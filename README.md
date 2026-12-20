@@ -81,7 +81,7 @@ Before each commit, run the same check as CI:
 
     scripts/check.sh
 
-The check also builds and tests the module workspace in `modules/`, so it needs Node 24.2 or later
+The check also builds and tests the module workspace in `modules/`, so it needs Node 26.13 or later
 and pnpm, and its `modules-install` step needs the network, as it installs the workspace from its
 lockfile and fills pnpm's cache for the scaffold's offline test. To run only the workspace's
 checks, use `pnpm --dir modules test`, which builds, type-checks and runs every suite once. It's
@@ -90,9 +90,8 @@ workspace's lint and layout with Biome, as a new module's `pnpm lint` does, writ
 
 The workspace's tests are moving from Node's own test runner to Vitest a package at a time. So far
 Vitest runs host-check's. For the others, run `node --test 'test/*.test.ts'` in the package's
-folder, with the glob in quotes so Node expands it, as Node 24 reads a bare folder after `--test`
-as a file to run. For the tests on Vitest, from `modules/` once `pnpm build` has built the
-framework:
+folder, with the glob in quotes so Node expands it. For the tests on Vitest, from `modules/` once
+`pnpm build` has built the framework:
 
     pnpm exec vitest run host-check/test/checks.test.ts -t aSignalIsLogged   # one test
     pnpm exec vitest run host-check/test/checks.test.ts                       # one file
