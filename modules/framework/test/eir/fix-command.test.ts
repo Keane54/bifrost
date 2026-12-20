@@ -1,9 +1,9 @@
-// bifrost-module fix as Node runs it, against the framework's own catalogue, where every capability's
-// newest revision is its baseline's, so a raise is either guaranteed already or more than this SDK
-// supports: what it prints and where, the JSON, and the exit codes for each, the usages it doesn't
-// take included. The plans and applies themselves are Eir's tests, on a catalogue with room to
-// raise. Vitest runs this file as it is: pnpm exec vitest run framework/test/eir/fix-command.test.ts,
-// from modules/.
+// bifrost-module fix as Node runs it, against the framework's own catalogue, where every
+// capability's newest revision is its baseline's, so a raise is either guaranteed already or more
+// than this SDK supports: what it prints and where, the JSON, and the exit codes for each, the
+// usages it doesn't take included. The plans and applies themselves are Eir's tests, on a catalogue
+// with room to raise. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/eir/fix-command.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -68,12 +68,16 @@ test.each([
   {
     how: 'a revision above the newest',
     require: 'slack@2',
-    line: 'bifrost-module.json - BF-CAP-002: requires.slack exceeds SDK support (2 requested, 1 supported).',
+    line:
+      'bifrost-module.json - BF-CAP-002: ' +
+      'requires.slack exceeds SDK support (2 requested, 1 supported).',
   },
   {
     how: "a capability this SDK doesn't know",
     require: 'teams@1',
-    line: "bifrost-module.json - BF-CAP-002: requires.teams isn't a capability. Known: storage, notify, bifrost-data, jobs, discuss, slack, links.",
+    line:
+      "bifrost-module.json - BF-CAP-002: requires.teams isn't a capability. " +
+      'Known: storage, notify, bifrost-data, jobs, discuss, slack, links.',
   },
 ])('$how is refused with BF-CAP-002 and exits 1', ({ require, line }) => {
   const root = tempModule(t)

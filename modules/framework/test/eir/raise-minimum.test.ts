@@ -49,8 +49,16 @@ test.each([
   },
   {
     how: 'as requires, at the end, when the manifest has none',
-    manifest:
-      '{\n  "framework": 1,\n  "id": "fixture-module",\n  "name": "Fixture module",\n  "panels": [{ "id": "main", "title": "Fixture", "icon": "check" }],\n  "version": "0.1.0"\n}\n',
+    manifest: [
+      '{',
+      '  "framework": 1,',
+      '  "id": "fixture-module",',
+      '  "name": "Fixture module",',
+      '  "panels": [{ "id": "main", "title": "Fixture", "icon": "check" }],',
+      '  "version": "0.1.0"',
+      '}',
+      '',
+    ].join('\n'),
     against: catalogue,
     request: raise('slack', 3),
     after: (text: string) =>
@@ -59,7 +67,9 @@ test.each([
   {
     how: 'among the entries requires has, in code point order',
     manifest:
-      '{ "framework": 1, "id": "fixture-module", "name": "Fixture module", "panels": [{ "id": "main", "title": "Fixture" }], "requires": {\n    "notes": 1\n  }, "version": "0.1.0" }',
+      '{ "framework": 1, "id": "fixture-module", "name": "Fixture module", ' +
+      '"panels": [{ "id": "main", "title": "Fixture" }], ' +
+      '"requires": {\n    "notes": 1\n  }, "version": "0.1.0" }',
     against: withNotes,
     request: raise('slack', 3),
     after: (text: string) => text.replace('"notes": 1\n', '"notes": 1,\n    "slack": 3\n'),

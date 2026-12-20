@@ -1,8 +1,8 @@
-// Carrying out a plan through Eir: an apply writes exactly the change a dry run previewed and checks
-// the module again, a second apply finds nothing to do, a plan's id is the same for the same module
-// in any folder and after a touch, and a plan that no longer matches the module, as after an edit
-// since the dry run, is refused before anything's written. A manifest saved with a byte order mark
-// and its keys in an odd order keeps both. Each case is the compiler fixture's project, which
+// Carrying out a plan through Eir: an apply writes exactly the change a dry run previewed and
+// checks the module again, a second apply finds nothing to do, a plan's id is the same for the same
+// module in any folder and after a touch, and a plan that no longer matches the module, as after an
+// edit since the dry run, is refused before anything's written. A manifest saved with a byte order
+// mark and its keys in an odd order keeps both. Each case is the compiler fixture's project, which
 // requires Slack 2 and calls search, from Slack 3. Vitest runs this file as it is: pnpm exec vitest
 // run framework/test/eir/apply.test.ts, from modules/.
 import assert from 'node:assert/strict'

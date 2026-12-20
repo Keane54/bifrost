@@ -1,11 +1,11 @@
 // Moving a tsconfig made before the SDK's module config onto it, as BF-CAP-005 asks when the
-// module's settings bring in APIs Bifrost may not have: the config it names goes into extends, last,
-// so it wins over anything the tsconfig already extends, and the settings the tsconfig sets itself
-// that would still override it come out. Everything else, comments, formatting and unrelated
-// settings, stays as it was. A setting that comes from a config it extends is named and left
-// alone, as the module config now comes after it, and a tsconfig outside the module's folder is
-// never edited. The preview reads the new text in place of the file, so it's checked exactly as it
-// will be once it's saved.
+// module's settings bring in APIs Bifrost may not have: the config it names goes into extends,
+// last, so it wins over anything the tsconfig already extends, and the settings the tsconfig sets
+// itself that would still override it come out. Everything else, comments, formatting and unrelated
+// settings, stays as it was. A setting that comes from a config it extends is named and left alone,
+// as the module config now comes after it, and a tsconfig outside the module's folder is never
+// edited. The preview reads the new text in place of the file, so it's checked exactly as it will
+// be once it's saved.
 import type { Diagnostics, ModuleDiagnostic } from '../build/compiler/index.ts'
 import { applyEdits } from './files.ts'
 import type { Remedy, Request } from './index.ts'

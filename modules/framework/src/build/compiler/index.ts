@@ -23,7 +23,7 @@
 // A caller that changes the module, such as Eir, gets three more things, none of them about who's
 // asking: proposedManifest, the manifest a preview of requires checks; a fingerprint of what a
 // check read, when it asks for one, to tell later whether anything has changed; and layout, where
-// each member is in a JSON or JSONC text, so it can change one setting and leave the rest as it was.
+// each member is in a JSON or JSONC text, so it can change one setting and leave the rest alone.
 //
 // The project checked is the one that includes the entry, which for a solution-style tsconfig is
 // one of the projects it references. A capability check rests on TypeScript's own error for an

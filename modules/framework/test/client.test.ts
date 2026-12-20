@@ -1523,10 +1523,10 @@ test('aHookMakesNoCallForAnAbsentCallAndReportsNotAvailableYet', async () => {
   assert.deepEqual(calls, [['notes.list', { limit: 5 }]])
 })
 
-// The client goes into every module's bundle, so it never reaches for the build tools, the
-// harness, the release tools, Eir's remedies, the formatter, the protocol package or TypeScript,
-// and only tooling reads the catalogue. Every import in client/, however it's written, stays among the module-facing
-// sources or is React.
+// The client goes into every module's bundle, so it never reaches for the build tools, the harness,
+// the release tools, Eir's remedies, the formatter, the protocol package or TypeScript, and only
+// tooling reads the catalogue. Every import in client/, however it's written, stays among the
+// module-facing sources or is React.
 test('theClientImportsNothingAModuleShouldntCarry', () => {
   const src = join(import.meta.dirname, '..', 'src')
   const client = join(src, 'client')
