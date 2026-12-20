@@ -74,6 +74,7 @@ test('theContractRunsOnEveryChangeToTheRendererOrTheHost', () => {
     'modules/package.json',
     'modules/pnpm-workspace.yaml',
     'modules/tsconfig.base.json',
+    'modules/tsconfig.node.json',
     'modules/framework/package.json',
     'modules/framework/tsconfig*.json',
     'modules/framework/src/**',

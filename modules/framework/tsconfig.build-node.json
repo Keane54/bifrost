@@ -3,10 +3,8 @@
 // tsconfig.build.json leaves them out, so fetch stays a type error there, and the few
 // module-facing files these import come out the same from either program.
 {
-  "extends": "../tsconfig.base.json",
+  "extends": "../tsconfig.node.json",
   "compilerOptions": {
-    "lib": ["es2022"],
-    "types": ["node"],
     "rootDir": "src",
     "outDir": "lib"
   },
