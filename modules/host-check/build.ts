@@ -34,10 +34,11 @@ export const modules = [
   slackDemo,
 ]
 
-// Node 24.2 and later say whether a script was run directly. On an older one this would quietly
-// build nothing and leave an old dist/ in place, so it stops instead.
+// Node says whether a script was run directly from 24.2, and the workspace needs 26.13 or later
+// anyway. On an older one this would quietly build nothing and leave an old dist/ in place, so it
+// stops instead.
 if (import.meta.main === undefined) {
-  throw new Error('build.ts needs Node 24.2 or later, which sets import.meta.main.')
+  throw new Error('build.ts needs Node 26.13 or later, which sets import.meta.main.')
 }
 if (import.meta.main) {
   for (const module of modules) {

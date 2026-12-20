@@ -42,7 +42,7 @@ function parse(args: string[]) {
 
 async function main(args: string[]): Promise<number> {
   if (isTooOld(process.versions.node)) {
-    console.error(`create-module needs Node 24.2 or later, and this is ${process.versions.node}.`)
+    console.error(`create-module needs Node 26.13 or later, and this is ${process.versions.node}.`)
     return 1
   }
   const parsed = parse(args)

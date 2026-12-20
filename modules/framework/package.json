@@ -4,7 +4,7 @@
   "type": "module",
   "license": "UNLICENSED",
   "engines": {
-    "node": ">=24.2"
+    "node": ">=26.13"
   },
   "exports": {
     ".": {

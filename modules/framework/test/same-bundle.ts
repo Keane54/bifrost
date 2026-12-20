@@ -156,10 +156,10 @@ export async function sameBundle(baseline?: Baseline): Promise<BuiltFiles> {
   }
 }
 
-// Node 24.2 and later say whether a script was run directly. On an older one this would quietly
-// write nothing, so it stops instead.
+// Node says whether a script was run directly from 24.2, and the workspace needs 26.13 or later
+// anyway. On an older one this would quietly write nothing, so it stops instead.
 if (import.meta.main === undefined) {
-  throw new Error('same-bundle.ts needs Node 24.2 or later, which sets import.meta.main.')
+  throw new Error('same-bundle.ts needs Node 26.13 or later, which sets import.meta.main.')
 }
 if (import.meta.main) {
   const files = await sameBundle(testBaseline)

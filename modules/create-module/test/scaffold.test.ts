@@ -508,7 +508,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   for (const version of pinned) assert.match(String(version), /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/)
   assert.equal(made.private, true)
   assert.equal(made.type, 'module')
-  assert.deepEqual(made.engines, { node: '>=24.2' })
+  assert.deepEqual(made.engines, { node: '>=26.13' })
   assert.deepEqual(made.scripts, {
     build: 'bifrost-module build',
     test: "bifrost-module build && node --test 'test/*.test.ts'",
@@ -592,8 +592,10 @@ test('theCommandPrintsItsUsageForAnythingElse', t => {
 })
 
 test('anOldNodeIsTurnedAway', () => {
-  for (const version of ['22.12.0', '23.9.0', '24.0.0', '24.1.9']) assert.ok(isTooOld(version))
-  for (const version of ['24.2.0', '24.10.1', '25.0.0', '26.13.1']) {
+  for (const version of ['22.12.0', '24.2.0', '24.21.0', '25.0.0', '26.0.0', '26.9.0', '26.12.1']) {
+    assert.ok(isTooOld(version), version)
+  }
+  for (const version of ['26.13.0', '26.13.1', '26.15.1', '27.0.0']) {
     assert.ok(!isTooOld(version), version)
   }
 })

@@ -24,11 +24,11 @@ const pnpmSha512 =
   'bd48f1fd85f51cffe73846785fa0f87c56a3a872a1d893f8446741b5cce45457'
 export const packageManager = `pnpm@${versions.pnpm}+sha512.${pnpmSha512}`
 
-// The oldest Node the scaffold and a module's tools run on, as the framework's command needs
-// import.meta.main.
-export const oldestNode = { major: 24, minor: 2 } as const
+// The oldest Node the scaffold and a module's tools run on: 26.13, Node 26's first LTS release,
+// which is the workspace's own floor too.
+export const oldestNode = { major: 26, minor: 13 } as const
 
-// True when a Node version such as 24.1.0 is older than oldestNode.
+// True when a Node version such as 26.12.1 is older than oldestNode.
 export function isTooOld(version: string): boolean {
   const [major = 0, minor = 0] = version.split('.').map(Number)
   return major < oldestNode.major || (major === oldestNode.major && minor < oldestNode.minor)

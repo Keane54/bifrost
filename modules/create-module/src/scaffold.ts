@@ -389,7 +389,7 @@ function packageJSON(id: string, framework: string) {
     private: true,
     type: 'module',
     packageManager,
-    engines: { node: '>=24.2' },
+    engines: { node: '>=26.13' },
     scripts: {
       build: 'bifrost-module build',
       // A glob rather than the folder, as Node 24 reads a folder after --test as a file to run.
