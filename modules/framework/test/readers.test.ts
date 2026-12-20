@@ -1,12 +1,16 @@
 // The build and the module compiler read a module's manifest through the one reader in
 // manifest.ts, which loads without the bundler, so a check or a fix preview takes exactly the
 // manifests a build takes and refuses the rest with the build's own refusal. These hold the two to
-// each other on the same bytes. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/readers.test.ts, from modules/.
+// each other on the same bytes, and hold the build entry's readers, the compiler and the
+// command's paths that don't build to never loading esbuild, which only bundle and buildModule
+// need. Vitest runs this file as it is: pnpm exec vitest run framework/test/readers.test.ts, from
+// modules/.
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
+import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import type { TestContext } from 'vitest'
 import { test } from 'vitest'
@@ -14,6 +18,7 @@ import { test } from 'vitest'
 import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import { readManifest } from '../src/build/index.ts'
 import { catalogue, project, sdk } from './module-compiler-fixture.ts'
+import { tempModule } from './temp-module.ts'
 
 function compiler(t: TestContext): ModuleCompiler {
   const made = new ModuleCompiler({ catalogue, sdk })
@@ -90,4 +95,59 @@ test('theCompilerReadsAManifestsBytesAsTheBuildDoes', async t => {
     assert.deepEqual(await outcome(() => readManifest(root)), refused, name)
     assert.deepEqual(await outcome(() => compiler(t).check({ root })), refused, name)
   }
+})
+
+// A module Node loads first, through --import, that refuses esbuild wherever it's imported from,
+// so a run that loads it fails saying so.
+const refuseEsbuild = `data:text/javascript,${encodeURIComponent(`
+import { registerHooks } from 'node:module'
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const resolved = nextResolve(specifier, context)
+    if (resolved.url.includes('/node_modules/esbuild/')) throw new Error('esbuild was loaded')
+    return resolved
+  },
+})
+`)}`
+
+// Runs Node itself, as Vitest's loader isn't what an author's tools run on, with esbuild refused.
+function withoutEsbuild(cwd: string, args: readonly string[]) {
+  const done = spawnSync(process.execPath, ['--import', refuseEsbuild, ...args], {
+    cwd,
+    encoding: 'utf8',
+  })
+  return { status: done.status, stdout: done.stdout, stderr: done.stderr }
+}
+
+const src = join(import.meta.dirname, '..', 'src')
+const url = (path: string) => JSON.stringify(pathToFileURL(join(src, path)).href)
+
+// The build entry's readers and the module compiler read a module with esbuild refused, and only
+// bundle reaches it, which shows the refusal works. The command's usage and a release with a tag
+// that isn't the version never get as far as a build, so they don't load it either, while build
+// does.
+test('onlyBundlingLoadsEsbuild', t => {
+  const root = tempModule(t, { 'sample-data.json': '{"version": 1}' })
+  const read = `
+    const build = await import(${url('build/index.ts')})
+    await import(${url('build/compiler/index.ts')})
+    console.log(build.readManifest('.').id, build.readSampleData('.').length)
+    await build.bundle({ root: '.' })
+  `
+  const reading = withoutEsbuild(root, ['--input-type=module', '--eval', read])
+  assert.equal(reading.stdout, 'demo-module 14\n', reading.stderr)
+  assert.notEqual(reading.status, 0)
+  assert.match(reading.stderr, /esbuild was loaded/)
+
+  const cli = join(src, 'cli.ts')
+  const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>\n'
+  assert.deepEqual(withoutEsbuild(root, [cli]), { status: 2, stdout: '', stderr: usage })
+  const release = withoutEsbuild(root, [cli, 'release', 'v9.9.9'])
+  assert.equal(release.status, 1)
+  assert.match(release.stderr, /^The tag v9\.9\.9 doesn't match the manifest's version, 1\.2\.0, /)
+  assert.deepEqual(withoutEsbuild(root, [cli, 'build']), {
+    status: 1,
+    stdout: '',
+    stderr: 'esbuild was loaded\n',
+  })
 })
