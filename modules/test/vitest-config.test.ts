@@ -4,11 +4,11 @@
 // type project's files with its own include but checks them by running tsc on the project's
 // tsconfig, so a file the tsconfig leaves out is found, never checked, and reported as passed.
 // Vitest's own search is asked for the files, and tsc for the program, so theirs are the rules
-// tested. The same goes for the tests that rebuild lib/, which have to run after every test that
-// reads it.
+// tested. The same goes for every other test file, which has to be in a program pnpm typecheck
+// checks, and for the tests that rebuild lib/, which have to run after every test that reads it.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 import { test } from 'vitest'
@@ -78,6 +78,34 @@ async function withSearch(check: (vitest: Vitest, found: TestSpecification[]) =>
 }
 
 const fileOf = (each: TestSpecification) => relative(workspace, each.moduleId)
+
+// The tsconfigs pnpm typecheck runs tsc on, read from the typecheck script of each package and of
+// the workspace, so a new one counts as soon as a script names it.
+function typecheckConfigs(): string[] {
+  const packages = readFileSync(join(workspace, 'pnpm-workspace.yaml'), 'utf8')
+    .split('\n')
+    .flatMap(line => /^ {2}- (\S+)$/.exec(line)?.[1] ?? [])
+  return ['.', ...packages].flatMap(folder => {
+    const manifest = JSON.parse(readFileSync(join(workspace, folder, 'package.json'), 'utf8'))
+    const script: string = manifest.scripts?.typecheck ?? ''
+    return [...script.matchAll(/\btsc -p (\S+)/g)].map(match =>
+      join(workspace, folder, match[1] ?? ''),
+    )
+  })
+}
+
+// Every test file Vitest runs is in a program pnpm typecheck checks. Vite's loader drops an import
+// that only types use where Node or tsc would refuse it, so a test file no tsconfig takes in can go
+// wrong without anything saying so. The type tests are held to their own tsconfig above.
+test('everyTestFileIsInAProgramPnpmTypecheckChecks', async () => {
+  const checked = new Set(typecheckConfigs().flatMap(config => [...programFiles(config)]))
+  await withSearch((_, found) => {
+    const files = found.filter(each => !each.project.name.endsWith(':types'))
+    assert.ok(files.length > 0)
+    const unchecked = files.filter(each => !checked.has(realpathSync(each.moduleId))).map(fileOf)
+    assert.deepEqual(unchecked, [])
+  })
+})
 
 // pack.ts clears the framework's lib/ and builds it again, and host-check's tests and the
 // framework's SDK tests read it, so each test that runs pack.ts is in a project that runs one file

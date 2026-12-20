@@ -109,6 +109,7 @@ test('everyProgramHasItsRuntimesSettings', () => {
   assert.deepEqual(found, {
     node: [
       'capcheck/tsconfig.json',
+      'create-module/test/tsconfig.json',
       'create-module/tsconfig.json',
       'framework/test/tsconfig.json',
       'framework/tsconfig.build-node.json',
