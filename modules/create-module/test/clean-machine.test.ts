@@ -220,7 +220,8 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   // table's baseline the Slack call is direct. Against the same catalogue with Slack left out of
   // the baseline, as v1.7.0's host had no Slack, it's BF-CAP-001, and both requiring Slack 1 in a
   // preview and asking for slack-read in the manifest clear it, each named as the minimum's
-  // source.
+  // source. Previews and permissions against the current catalogue are the SDK tests' to cover
+  // (module-compiler-sdk.test.ts), so the probe runs them against the older one only.
   const saved = JSON.parse(readFileSync(join(folder, 'bifrost-module.json'), 'utf8'))
   const reason = 'Reads the channels you choose.'
   const permissions = [...saved.permissions, { id: 'slack-read', reason }]
@@ -246,6 +247,10 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
       '  const compiler = new ModuleCompiler({ catalogue, sdk: frameworkSdk })',
       '  try {',
       '    const checked = await compiler.check({ root: folder })',
+      "    if (name === 'current') {",
+      '      results[name] = { checked }',
+      '      continue',
+      '    }',
       '    const previewed = await compiler.simulate({ root: folder }, { requires: { slack: 1 } })',
       "    const permitted = await compiler.check({ root: folder, manifest: 'permitted.json' })",
       '    results[name] = { checked, previewed, permitted }',
@@ -274,10 +279,9 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
     'BF-CAP-006 SharedArrayBuffer ts-expect-error',
   ]
   const { current, older } = compiled
-  for (const result of [current.checked, current.previewed, current.permitted]) {
-    assert.deepEqual(result.diagnostics.map(found), unavailable)
-    assert.equal(result.minimums.slack, 1)
-  }
+  assert.deepEqual(Object.keys(current), ['checked'])
+  assert.deepEqual(current.checked.diagnostics.map(found), unavailable)
+  assert.equal(current.checked.minimums.slack, 1)
   assert.deepEqual(older.checked.diagnostics.map(found), [
     'BF-CAP-001 slack.channels',
     ...unavailable,
