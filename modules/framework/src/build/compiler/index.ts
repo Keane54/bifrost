@@ -353,12 +353,16 @@ export class ModuleCompiler {
   }
 
   // Runs one call, releasing everything if it fails, so a failed call can't leave a half-made
-  // baseline for the next one.
+  // baseline for the next one, and throws what made it fail.
   #guarded<T>(work: () => T): T {
     try {
       return work()
     } catch (error) {
-      this.close()
+      // A compiler that died can fail to close too, which mustn't take the place of the reason
+      // the call failed.
+      try {
+        this.close()
+      } catch {}
       throw error
     }
   }
@@ -508,7 +512,7 @@ export class ModuleCompiler {
       )
         return undefined
       const place = { file, line: found.line, column: found.column }
-      const hidden = unavailable(place, found.api, inputs.files.root)
+      const hidden = unavailable(place, tabled(found, found.api), inputs.files.root)
       return hidden === undefined ? undefined : { ...hidden, suppressedBy: found.suppressedBy }
     }
     if (found.leak !== undefined) {
@@ -523,7 +527,7 @@ export class ModuleCompiler {
       found.column !== undefined
     ) {
       const place = { file, line: found.line, column: found.column }
-      const replaced = unavailable(place, found.api, inputs.files.root)
+      const replaced = unavailable(place, tabled(found, found.api), inputs.files.root)
       if (replaced !== undefined) return replaced
     }
     return {
@@ -605,6 +609,15 @@ function overriding(own: OwnSettings, config: ModuleSettings): ('target' | 'lib'
     types: own.types !== undefined && !sameList(own.types, config.types),
   }
   return (['target', 'lib', 'types'] as const).filter(key => differs[key])
+}
+
+// The API a use is about as the runtime's table would name it: the property's full name, such as
+// Atomics.waitAsync, when TypeScript's error was about its object and the table names the property,
+// and otherwise the name TypeScript's error was about.
+function tabled(found: FoundDiagnostic, api: string): string {
+  const property = found.apiProperty
+  if (property === undefined) return api
+  return laterBuiltIns.has(property) || neverAvailable.has(property) ? property : api
 }
 
 // BF-CAP-006 for a use of an API the table names, and nothing for any other.

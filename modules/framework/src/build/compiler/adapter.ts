@@ -97,9 +97,13 @@ export interface FoundDiagnostic {
   // Set on a call a // @ts-ignore or // @ts-expect-error hid from TypeScript, to the directive
   // that hid it.
   readonly suppressedBy?: Directive
-  // For one of TypeScript's errors that advise a wider lib or Node's types, the API it's about as
-  // JavaScript names it, such as Math.sumPrecise or process.
+  // For one of TypeScript's errors that advise a wider lib or Node's types, or that say a name only
+  // refers to a type, the API it's about as JavaScript names it, such as Math.sumPrecise or
+  // process.
   readonly api?: string
+  // For a name that's the object of a property, such as Atomics in Atomics.waitAsync, the
+  // property's full name, which the runtime's table can name in place of the object.
+  readonly apiProperty?: string
   // Set on a use in the module's own files of an API only extra declarations have, which
   // TypeScript took, so it has no code or message of TypeScript's.
   readonly leak?: Leak
@@ -139,6 +143,11 @@ const possiblyUndefinedObject = 2532
 // node?" with and without the types field.
 const wideningAdvice = new Set([2550, 2583, 2584, 2580, 2591])
 const propertyAdvice = 2550
+// TypeScript's "only refers to a type, but is being used as a value here", which a name the
+// runtime lacks gets where a package declares an empty interface of that name, as React's types do
+// for Blob, FormData, EventTarget and Event. It's mapped the same way as the advice, so it only
+// becomes BF-CAP-006 for a name the runtime's table has.
+const typeOnly = 2693
 
 const readOnly: FileSystemCallbacks = {
   directoryExists: serverFS.useOS,
@@ -1033,9 +1042,12 @@ export class CompilerSession {
         column: start === undefined ? undefined : start.character + 1,
         message: flattenDiagnosticMessage(diagnostic, '\n'),
       }
-      if (scan !== undefined && wideningAdvice.has(diagnostic.code)) {
+      if (
+        scan !== undefined &&
+        (wideningAdvice.has(diagnostic.code) || diagnostic.code === typeOnly)
+      ) {
         const api = apiOf(program, checker, diagnostic, scan.globals)
-        return api === undefined ? found : { ...found, api }
+        return api === undefined ? found : { ...found, ...api }
       }
       const member = members.get(spanOf(diagnostic))
       if (member === undefined) return found
@@ -1086,23 +1098,32 @@ function memberOf(
 
 // The API one of TypeScript's errors advising a wider lib or Node's types is about, as JavaScript
 // names it: the name it couldn't find, or for a missing property, the property on the global its
-// object is, such as Math.sumPrecise for Math, or Map.prototype.getOrInsert for a Map.
+// object is, such as Math.sumPrecise for Math, or Map.prototype.getOrInsert for a Map. A name it
+// couldn't find that's the object of a property, such as Atomics in Atomics.waitAsync, also gives
+// that property's full name, as the runtime's table can name the property rather than the object.
 function apiOf(
   program: Program,
   checker: Checker,
   diagnostic: Diagnostic,
   globals: Globals,
-): string | undefined {
+): Pick<FoundDiagnostic, 'api' | 'apiProperty'> | undefined {
   if (diagnostic.fileName === undefined) return undefined
   const file = program.getSourceFile(diagnostic.fileName)
   if (file === undefined) return undefined
   const name = spanned(file, diagnostic.pos, diagnostic.end)
   if (name === undefined || !isIdentifier(name) || isNodeEnv(name)) return undefined
-  if (diagnostic.code !== propertyAdvice) return name.text
   const access = name.parent
+  if (diagnostic.code !== propertyAdvice) {
+    const property =
+      access !== undefined && isPropertyAccessExpression(access) && access.expression === name
+        ? `${name.text}.${access.name.text}`
+        : undefined
+    return { api: name.text, ...(property === undefined ? {} : { apiProperty: property }) }
+  }
   if (access === undefined || !isPropertyAccessExpression(access)) return undefined
   const container = checker.getTypeAtLocation(access.expression).getSymbol()
-  return container === undefined ? undefined : jsName(container.name, name.text, globals)
+  const api = container === undefined ? undefined : jsName(container.name, name.text, globals)
+  return api === undefined ? undefined : { api }
 }
 
 // The file a tsconfig's extends names: a relative or absolute path from the file it's in, with
