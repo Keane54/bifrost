@@ -190,7 +190,7 @@ async function run(
       }
     }
     if (how.plan !== undefined && how.plan !== planId) {
-      return refused(shared, 'stale-plan', preview.diagnostics, { planId: how.plan })
+      return refused(shared, 'stale-plan', preview.diagnostics, { plan: how.plan })
     }
     for (const { file, read, after } of proposal.edits) {
       if (!compareAndSwap(join(module.root, file), read.sha256, encode(after, read))) {

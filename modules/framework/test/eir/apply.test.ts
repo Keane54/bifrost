@@ -99,7 +99,7 @@ test.each([
     const result = await apply({ root }, raise, { ...options, plan: planned })
     assert.equal(result.outcome, 'refused')
     assert.equal(result.refusal, 'stale-plan')
-    assert.equal(result.planId, planned)
+    assert.equal(result.plan, planned)
     assert.deepEqual(tree(dirname(root)), edited)
   },
 )
