@@ -30,6 +30,7 @@ import {
   isImportDeclaration,
   isImportEqualsDeclaration,
   isInterfaceDeclaration,
+  isNonNullExpression,
   isNoSubstitutionTemplateLiteral,
   isObjectBindingPattern,
   isParenthesizedExpression,
@@ -97,6 +98,8 @@ export interface FoundDiagnostic {
   // Set on a call a // @ts-ignore or // @ts-expect-error hid from TypeScript, to the directive
   // that hid it.
   readonly suppressedBy?: Directive
+  // Set on a call a non-null assertion (!) told TypeScript was there, so it gave no error.
+  readonly asserted?: true
   // For one of TypeScript's errors that advise a wider lib or Node's types, or that say a name only
   // refers to a type, the API it's about as JavaScript names it, such as Math.sumPrecise or
   // process.
@@ -599,8 +602,9 @@ export class CompilerSession {
     const hidden = this.#hidden(snapshot, program, declarations, diagnostics, scan)
     // A program with no declarations beyond the config has nothing a use could leak through.
     const leaks = scan === undefined || scan.extras.length === 0 ? [] : this.#leaks(program, scan)
+    const asserted = this.#asserted(program)
     return {
-      diagnostics: merged(merged(diagnostics, hidden), leaks),
+      diagnostics: merged(merged(merged(diagnostics, hidden), leaks), asserted),
       unchecked: uncheckedFiles(program, loaded),
       extras: scan?.extras ?? [],
     }
@@ -1004,6 +1008,48 @@ export class CompilerSession {
     }
   }
 
+  // The non-null assertions in the module's own code on an SDK call its minimums don't guarantee,
+  // such as bifrost.slack.search!(query): the call is optional in the replaced client, so
+  // TypeScript would refuse it, but the ! tells TypeScript it's there, so it says nothing, though
+  // the call still fails on an older host. Each comes back as the call it asserts, at the call's
+  // name, which the module compiler makes BF-CAP-001, so the check doesn't rest on a linter
+  // refusing the !. A const alias or a destructured const is followed as memberOf follows one. A
+  // file with no ! in it is never walked.
+  #asserted(program: Program): FoundDiagnostic[] {
+    const loaded = this.#require()
+    const client = loaded.sdk?.client
+    if (client === undefined) return []
+    const clientKey = this.#api.getCanonicalFileName(client)
+    const { checker } = program.getProject()
+    const found: FoundDiagnostic[] = []
+    for (const name of program.getSourceFileNames()) {
+      if (!isModuleCode(loaded.files.root, name) || isDeclaration(name)) continue
+      if (!/\.[cm]?[jt]sx?$/.test(name) || loaded.referenced.has(name)) continue
+      const file = program.getSourceFile(name)
+      if (file === undefined || !file.text.includes('!')) continue
+      const visit = (node: Node): void => {
+        if (isNonNullExpression(node)) {
+          const member = assertedMember(checker, file, node.expression, clientKey)
+          if (member !== undefined) {
+            found.push({
+              code: possiblyUndefinedCall,
+              category: 'error',
+              file: file.fileName,
+              line: member.line,
+              column: member.column,
+              message: '',
+              member,
+              asserted: true,
+            })
+          }
+        }
+        node.forEachChild(visit)
+      }
+      file.forEachChild(visit)
+    }
+    return found.sort((a, b) => (comesAfter(a, b) ? 1 : comesAfter(b, a) ? -1 : 0))
+  }
+
   // The diagnostics tsc would give for the program, in the same order of precedence: settings and
   // syntax first, and the types only when those are clean. With a scan of the program's runtime
   // declarations, each of TypeScript's errors that advises a wider lib or Node's types says
@@ -1091,6 +1137,39 @@ function memberOf(
   } else {
     return
   }
+  const key = declaredIn(symbol, clientKey)
+  if (key === undefined) return
+  return { key, ...position(file, name.getStart(file)) }
+}
+
+// The client member a non-null assertion is on, when it's one the replaced client declares
+// optional, which is one the module's minimums don't guarantee: a property access, an element
+// access with the name written out, either in parentheses, or a const that holds one.
+function assertedMember(
+  checker: Checker,
+  file: SourceFile,
+  expression: Node,
+  clientKey: string,
+): FoundDiagnostic['member'] {
+  let inner = expression
+  while (isParenthesizedExpression(inner)) inner = inner.expression
+  let name: Node
+  let symbol: CompilerSymbol | undefined
+  if (isPropertyAccessExpression(inner)) {
+    name = inner.name
+    symbol = checker.getSymbolAtLocation(inner.name)
+  } else if (isElementAccessExpression(inner)) {
+    const argument = inner.argumentExpression
+    if (!isStringLiteral(argument) && !isNoSubstitutionTemplateLiteral(argument)) return
+    name = argument
+    symbol = checker.getSymbolAtLocation(argument)
+  } else if (isIdentifier(inner)) {
+    name = inner
+    symbol = heldBy(checker, checker.getSymbolAtLocation(inner))
+  } else {
+    return
+  }
+  if (symbol === undefined || (symbol.flags & SymbolFlags.Optional) === 0) return
   const key = declaredIn(symbol, clientKey)
   if (key === undefined) return
   return { key, ...position(file, name.getStart(file)) }

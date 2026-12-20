@@ -114,6 +114,9 @@ export interface CapabilityDiagnostic {
   // directive it is. The call still fails on an older host, so it's the same problem, and a fix
   // that guards the call should take out a @ts-expect-error, which would then be unused.
   readonly suppressedBy?: 'ts-ignore' | 'ts-expect-error'
+  // When a non-null assertion (!) on the call is why TypeScript gave no error of its own. A fix
+  // that guards the call takes the ! out too.
+  readonly asserted?: 'non-null'
 }
 
 // Any other diagnostic, as TypeScript gave it.
@@ -497,6 +500,7 @@ export class ModuleCompiler {
           manifest: inputs.name,
           fixes: ['guard', 'raise-minimum'],
           ...(found.suppressedBy === undefined ? {} : { suppressedBy: found.suppressedBy }),
+          ...(found.asserted === true ? { asserted: 'non-null' as const } : {}),
         }
       }
     }
