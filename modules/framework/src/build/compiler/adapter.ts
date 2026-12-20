@@ -23,13 +23,16 @@ import {
   getLeadingCommentRanges,
   getTokenAtPosition,
   getTrailingCommentRanges,
+  isAsExpression,
   isBindingElement,
+  isCallExpression,
   isElementAccessExpression,
   isExportDeclaration,
   isIdentifier,
   isImportDeclaration,
   isImportEqualsDeclaration,
   isInterfaceDeclaration,
+  isNonNullExpression,
   isNoSubstitutionTemplateLiteral,
   isObjectBindingPattern,
   isParenthesizedExpression,
@@ -37,6 +40,7 @@ import {
   isShorthandPropertyAssignment,
   isStringLiteral,
   isTypeAliasDeclaration,
+  isTypeAssertion,
   isTypeNode,
   isVariableDeclaration,
   NodeFlags,
@@ -53,6 +57,7 @@ import type {
   Program,
   Snapshot,
   SyntheticProjectId,
+  Type,
 } from 'typescript/sync'
 import {
   API,
@@ -61,6 +66,7 @@ import {
   ModuleKind,
   SymbolFlags,
   sortAndDeduplicateDiagnostics,
+  TypeFlags,
 } from 'typescript/sync'
 
 import type { SdkBinding } from './catalogue.ts'
@@ -97,9 +103,16 @@ export interface FoundDiagnostic {
   // Set on a call a // @ts-ignore or // @ts-expect-error hid from TypeScript, to the directive
   // that hid it.
   readonly suppressedBy?: Directive
-  // For one of TypeScript's errors that advise a wider lib or Node's types, the API it's about as
-  // JavaScript names it, such as Math.sumPrecise or process.
+  // Set on a call a non-null assertion (!) or a cast told TypeScript was there, so it gave no
+  // error, to which of the two it was.
+  readonly asserted?: 'non-null' | 'cast'
+  // For one of TypeScript's errors that advise a wider lib or Node's types, or that say a name only
+  // refers to a type, the API it's about as JavaScript names it, such as Math.sumPrecise or
+  // process.
   readonly api?: string
+  // For a name that's the object of a property, such as Atomics in Atomics.waitAsync, the
+  // property's full name, which the runtime's table can name in place of the object.
+  readonly apiProperty?: string
   // Set on a use in the module's own files of an API only extra declarations have, which
   // TypeScript took, so it has no code or message of TypeScript's.
   readonly leak?: Leak
@@ -139,6 +152,11 @@ const possiblyUndefinedObject = 2532
 // node?" with and without the types field.
 const wideningAdvice = new Set([2550, 2583, 2584, 2580, 2591])
 const propertyAdvice = 2550
+// TypeScript's "only refers to a type, but is being used as a value here", which a name the
+// runtime lacks gets where a package declares an empty interface of that name, as React's types do
+// for Blob, FormData, EventTarget and Event. It's mapped the same way as the advice, so it only
+// becomes BF-CAP-006 for a name the runtime's table has.
+const typeOnly = 2693
 
 const readOnly: FileSystemCallbacks = {
   directoryExists: serverFS.useOS,
@@ -590,8 +608,9 @@ export class CompilerSession {
     const hidden = this.#hidden(snapshot, program, declarations, diagnostics, scan)
     // A program with no declarations beyond the config has nothing a use could leak through.
     const leaks = scan === undefined || scan.extras.length === 0 ? [] : this.#leaks(program, scan)
+    const asserted = this.#asserted(program)
     return {
-      diagnostics: merged(merged(diagnostics, hidden), leaks),
+      diagnostics: merged(merged(merged(diagnostics, hidden), leaks), asserted),
       unchecked: uncheckedFiles(program, loaded),
       extras: scan?.extras ?? [],
     }
@@ -640,6 +659,10 @@ export class CompilerSession {
     // the disk, and Node's types alone have hundreds of declarations to ask about.
     const packages = new PackageLookup()
     const packageOf = remembered((file: string) => packages.of(realPath(file)))
+    // A declaration only counts as the module's own when it's in the module's folder. Workspace
+    // code beside it is checked as the module's own for problems, but a shared .d.ts there that
+    // declares Node's or the web's globals for another app is still something the module didn't
+    // make, so it can't make one of those globals allowed.
     const own = (file: string) => {
       const inside = relative(root, file)
       return !inside.startsWith('..') && !inside.split(sep).includes('node_modules')
@@ -858,8 +881,7 @@ export class CompilerSession {
     const bindings: { file: SourceFile; node: Node; pattern: Node; property: string }[] = []
     const shorthands: { file: SourceFile; node: Node; property: Node }[] = []
     for (const name of program.getSourceFileNames()) {
-      const inside = relative(files.root, name)
-      if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
+      if (!isModuleCode(files.root, name)) continue
       if (isDeclaration(name) || !/\.[cm]?[jt]sx?$/.test(name)) continue
       const file = program.getSourceFile(name)
       if (file === undefined) continue
@@ -999,6 +1021,55 @@ export class CompilerSession {
     }
   }
 
+  // The non-null assertions and casts in the module's own code on an SDK call its minimums don't
+  // guarantee, such as bifrost.slack.search!(query) or (bifrost.slack.search as Search)(query):
+  // the call is optional in the replaced client, so TypeScript would refuse it, but the ! or the
+  // cast tells TypeScript it's there, so it says nothing, though the call still fails on an older
+  // host. Each comes back as the call it asserts, at the call's name, which the module compiler
+  // makes BF-CAP-001, so the check doesn't rest on a linter refusing the !. A call a guard has
+  // narrowed asserts nothing away, and nor does a cast to a type that takes undefined, so neither
+  // counts. A const alias or a destructured const is followed as memberOf follows one. A file with
+  // no ! or cast in it is never walked.
+  #asserted(program: Program): FoundDiagnostic[] {
+    const loaded = this.#require()
+    const client = loaded.sdk?.client
+    if (client === undefined) return []
+    const clientKey = this.#api.getCanonicalFileName(client)
+    const { checker } = program.getProject()
+    const found: FoundDiagnostic[] = []
+    for (const name of program.getSourceFileNames()) {
+      if (!isModuleCode(loaded.files.root, name) || isDeclaration(name)) continue
+      if (!/\.[cm]?[jt]sx?$/.test(name) || loaded.referenced.has(name)) continue
+      const file = program.getSourceFile(name)
+      if (file === undefined || !/!|\bas\b|<|@type/.test(file.text)) continue
+      const visit = (node: Node): void => {
+        // Each chain of assertions is judged once, by its outermost, on what's under them all.
+        if (isAssertion(node) && !isAssertion(outside(node))) {
+          const inner = unasserted(node)
+          const member = assertedMember(checker, file, inner, clientKey)
+          // Only where the call can still be undefined, as a guard around it narrows that away.
+          const open =
+            member !== undefined && canBeUndefined(checker, checker.getTypeAtLocation(inner))
+          if (member !== undefined && open && hidesUndefined(checker, node)) {
+            found.push({
+              code: possiblyUndefinedCall,
+              category: 'error',
+              file: file.fileName,
+              line: member.line,
+              column: member.column,
+              message: '',
+              member,
+              asserted: isNonNullExpression(node) ? 'non-null' : 'cast',
+            })
+          }
+        }
+        node.forEachChild(visit)
+      }
+      file.forEachChild(visit)
+    }
+    return found.sort((a, b) => (comesAfter(a, b) ? 1 : comesAfter(b, a) ? -1 : 0))
+  }
+
   // The diagnostics tsc would give for the program, in the same order of precedence: settings and
   // syntax first, and the types only when those are clean. With a scan of the program's runtime
   // declarations, each of TypeScript's errors that advises a wider lib or Node's types says
@@ -1019,8 +1090,11 @@ export class CompilerSession {
     // The calls that reach the client, by the callee TypeScript's error spans, so a second error
     // for the same callee can be told apart from one about anything else.
     const members = new Map<string, NonNullable<FoundDiagnostic['member']>>()
+    const root = this.#loaded?.files.root
     for (const diagnostic of sorted) {
       if (clientKey === undefined || diagnostic.code !== possiblyUndefinedCall) continue
+      const file = diagnostic.fileName
+      if (root === undefined || file === undefined || !isModuleCode(root, file)) continue
       const member = memberOf(program, checker, diagnostic, clientKey)
       if (member !== undefined) members.set(spanOf(diagnostic), member)
     }
@@ -1034,9 +1108,12 @@ export class CompilerSession {
         column: start === undefined ? undefined : start.character + 1,
         message: flattenDiagnosticMessage(diagnostic, '\n'),
       }
-      if (scan !== undefined && wideningAdvice.has(diagnostic.code)) {
-        const api = apiOf(program, checker, diagnostic, scan.globals)
-        return api === undefined ? found : { ...found, api }
+      if (
+        scan !== undefined &&
+        (wideningAdvice.has(diagnostic.code) || diagnostic.code === typeOnly)
+      ) {
+        const api = apiOf(program, checker, diagnostic, scan.globals, root ?? '')
+        return api === undefined ? found : { ...found, ...api }
       }
       const member = members.get(spanOf(diagnostic))
       if (member === undefined) return found
@@ -1049,9 +1126,10 @@ export class CompilerSession {
 
 // The call a possibly-undefined error is about, when its callee leads back to a member declared in
 // the replaced client file: a property access such as bifrost.slack.search, an element access with
-// the name written out, such as bifrost.slack['search'], either in parentheses, or a const that
-// holds one, directly or destructured. Anything else, such as a let, a parameter or a
-// conditional, keeps TypeScript's own error, as the callee's source can't be pinned down.
+// the name written out, such as bifrost.slack['search'], either in parentheses or under a cast
+// that keeps its undefined, or a const that holds one, directly or destructured. Anything else,
+// such as a let, a parameter or a conditional, keeps TypeScript's own error, as the callee's
+// source can't be pinned down.
 function memberOf(
   program: Program,
   checker: Checker,
@@ -1062,7 +1140,12 @@ function memberOf(
   const file = program.getSourceFile(diagnostic.fileName)
   if (file === undefined) return
   let callee = spanned(file, diagnostic.pos, diagnostic.end)
-  while (callee !== undefined && isParenthesizedExpression(callee)) callee = callee.expression
+  while (
+    callee !== undefined &&
+    (isParenthesizedExpression(callee) || isAsExpression(callee) || isTypeAssertion(callee))
+  ) {
+    callee = callee.expression
+  }
   if (callee === undefined) return
   let name: Node
   let symbol: CompilerSymbol | undefined
@@ -1085,25 +1168,129 @@ function memberOf(
   return { key, ...position(file, name.getStart(file)) }
 }
 
+// Whether undefined can be a value of the type, as it can for an optional call TypeScript hasn't
+// narrowed, and for unknown and any.
+function canBeUndefined(checker: Checker, type: Type): boolean {
+  return checker.isTypeAssignableTo(checker.getUndefinedType(), type)
+}
+
+// A non-null assertion or a cast, as or angle-bracket, which is what TypeScript makes of a JSDoc
+// @type cast in checked JavaScript too.
+function isAssertion(node: Node | undefined): boolean {
+  if (node === undefined) return false
+  return isNonNullExpression(node) || isAsExpression(node) || isTypeAssertion(node)
+}
+
+// What a node sits in, past any parentheses.
+function outside(node: Node): Node | undefined {
+  let parent = node.parent
+  while (parent !== undefined && isParenthesizedExpression(parent)) parent = parent.parent
+  return parent
+}
+
+// The expression under a chain of assertions and parentheses.
+function unasserted(node: Node): Node {
+  let inner = node
+  for (;;) {
+    if (isParenthesizedExpression(inner)) inner = inner.expression
+    else if (isNonNullExpression(inner) || isAsExpression(inner) || isTypeAssertion(inner)) {
+      inner = inner.expression
+    } else return inner
+  }
+}
+
+// Whether the outermost assertion of a chain takes the undefined away from what's under it: a !
+// always does, and so does a cast to a type that doesn't take undefined. A cast to any takes it
+// away from whatever reads it, so it counts where its result is called, has a property read from
+// it or is held by a const, which is how a module calls it later, but not where it's passed on as
+// it is. A cast to unknown, or to a type that keeps undefined, takes nothing away, and a cast over
+// one of those is judged on its own as the chain's outermost.
+function hidesUndefined(checker: Checker, node: Node): boolean {
+  if (isNonNullExpression(node)) return true
+  if (!isAsExpression(node) && !isTypeAssertion(node)) return false
+  const type = checker.getTypeFromTypeNode(node.type)
+  if ((type.flags & TypeFlags.Any) === 0) return !canBeUndefined(checker, type)
+  const around = outside(node)
+  if (around === undefined) return false
+  const reads =
+    isCallExpression(around) ||
+    isPropertyAccessExpression(around) ||
+    isElementAccessExpression(around)
+  if (reads) return unasserted(around.expression) === unasserted(node)
+  return isVariableDeclaration(around) && isConst(around) && around.initializer !== undefined
+}
+
+// The client member a non-null assertion or a cast is on, when it's one the replaced client
+// declares optional, which is one the module's minimums don't guarantee: a property access, an
+// element access with the name written out, either in parentheses, or a const that holds one.
+function assertedMember(
+  checker: Checker,
+  file: SourceFile,
+  expression: Node,
+  clientKey: string,
+): FoundDiagnostic['member'] {
+  let inner = expression
+  while (isParenthesizedExpression(inner)) inner = inner.expression
+  let name: Node
+  let symbol: CompilerSymbol | undefined
+  if (isPropertyAccessExpression(inner)) {
+    name = inner.name
+    symbol = checker.getSymbolAtLocation(inner.name)
+  } else if (isElementAccessExpression(inner)) {
+    const argument = inner.argumentExpression
+    if (!isStringLiteral(argument) && !isNoSubstitutionTemplateLiteral(argument)) return
+    name = argument
+    symbol = checker.getSymbolAtLocation(argument)
+  } else if (isIdentifier(inner)) {
+    name = inner
+    symbol = heldBy(checker, checker.getSymbolAtLocation(inner))
+  } else {
+    return
+  }
+  if (symbol === undefined || (symbol.flags & SymbolFlags.Optional) === 0) return
+  const key = declaredIn(symbol, clientKey)
+  if (key === undefined) return
+  return { key, ...position(file, name.getStart(file)) }
+}
+
 // The API one of TypeScript's errors advising a wider lib or Node's types is about, as JavaScript
 // names it: the name it couldn't find, or for a missing property, the property on the global its
-// object is, such as Math.sumPrecise for Math, or Map.prototype.getOrInsert for a Map.
+// object is, such as Math.sumPrecise for Math, or Map.prototype.getOrInsert for a Map. A name it
+// couldn't find that's the object of a property, such as Atomics in Atomics.waitAsync, also gives
+// that property's full name, as the runtime's table can name the property rather than the object.
+// For "only refers to a type", the name has to be declared only outside the module's own code.
 function apiOf(
   program: Program,
   checker: Checker,
   diagnostic: Diagnostic,
   globals: Globals,
-): string | undefined {
+  root: string,
+): Pick<FoundDiagnostic, 'api' | 'apiProperty'> | undefined {
   if (diagnostic.fileName === undefined) return undefined
   const file = program.getSourceFile(diagnostic.fileName)
   if (file === undefined) return undefined
   const name = spanned(file, diagnostic.pos, diagnostic.end)
   if (name === undefined || !isIdentifier(name) || isNodeEnv(name)) return undefined
-  if (diagnostic.code !== propertyAdvice) return name.text
+  // "Only refers to a type" is about the runtime's global only when nothing in the module's own
+  // code declares the name, as React's empty interfaces don't count but the module's own Event
+  // type does, and that one is TypeScript's error to explain.
+  if (diagnostic.code === typeOnly) {
+    // The name has no value to resolve, so it's looked up as the type it is, where it's used.
+    const declared = checker.resolveName(name.text, SymbolFlags.Type, name)?.declarations ?? []
+    if (declared.some(handle => isModuleCode(root, handle.path))) return undefined
+  }
   const access = name.parent
+  if (diagnostic.code !== propertyAdvice) {
+    const property =
+      access !== undefined && isPropertyAccessExpression(access) && access.expression === name
+        ? `${name.text}.${access.name.text}`
+        : undefined
+    return { api: name.text, ...(property === undefined ? {} : { apiProperty: property }) }
+  }
   if (access === undefined || !isPropertyAccessExpression(access)) return undefined
   const container = checker.getTypeAtLocation(access.expression).getSymbol()
-  return container === undefined ? undefined : jsName(container.name, name.text, globals)
+  const api = container === undefined ? undefined : jsName(container.name, name.text, globals)
+  return api === undefined ? undefined : { api }
 }
 
 // The file a tsconfig's extends names: a relative or absolute path from the file it's in, with
@@ -1242,8 +1429,9 @@ function heldBy(checker: Checker, symbol: CompilerSymbol | undefined): CompilerS
   const declaration = handle.resolve()
   if (declaration === undefined) return
   if (isVariableDeclaration(declaration)) {
-    const initializer = declaration.initializer
-    if (!isConst(declaration) || initializer === undefined) return
+    if (!isConst(declaration) || declaration.initializer === undefined) return
+    // Under any casts and parentheses, as a const can hold a call with a cast on it.
+    const initializer = unasserted(declaration.initializer)
     if (!isPropertyAccessExpression(initializer)) return
     return checker.getSymbolAtLocation(initializer.name)
   }
@@ -1320,7 +1508,7 @@ interface Directed {
   readonly directives: { readonly line: number; readonly kind: Directive }[]
 }
 
-// The module's own files whose comments hold a // @ts-ignore or // @ts-expect-error, each with
+// The module's own code whose comments hold a // @ts-ignore or // @ts-expect-error, each with
 // its text with the @ of each directive swapped for a space, and the directives by line. A
 // directive counts when it's in a comment with nothing but slashes, asterisks and spaces before
 // it on its line, which covers every form TypeScript reads; a mention in a string, or in the
@@ -1328,8 +1516,7 @@ interface Directed {
 function directivesIn(program: Program, loaded: Loaded): Map<string, Directed> {
   const found = new Map<string, Directed>()
   for (const name of program.getSourceFileNames()) {
-    const inside = relative(loaded.files.root, name)
-    if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
+    if (!isModuleCode(loaded.files.root, name)) continue
     if (/\.d\.[cm]?ts$/.test(name) || !/\.[cm]?[jt]sx?$/.test(name)) continue
     if (loaded.referenced.has(name)) continue
     const file = program.getSourceFile(name)
@@ -1372,16 +1559,23 @@ const isDeclaration = (file: string): boolean => /\.d\.[cm]?ts$/.test(file)
 // Whether a file is outside a folder, which is what a path that starts with .. says.
 const isOutside = (folder: string, file: string): boolean => relative(folder, file).startsWith('..')
 
-// The module's own files in the program, outside node_modules, that TypeScript doesn't check:
-// any a referenced project holds, any with // @ts-nocheck, and JavaScript, which allowJs brings in,
-// unless checkJs is on or the file says // @ts-check. Declaration files hold no calls, so they're
-// left out.
+// Whether a file is the module's own code rather than a dependency's: anything outside a
+// node_modules folder, whether it's in the module's folder or not, so workspace source the module
+// imports, or a project its tsconfig references, is the module's own, as the build bundles it as
+// such. It's the one line BF-CAP-001, the directive check, BF-CAP-004 and the runtime checks all
+// draw, so none of them can stop at a place the others look past.
+const isModuleCode = (root: string, file: string): boolean =>
+  !relative(root, file).split(sep).includes('node_modules')
+
+// The module's own code in the program, in its folder or not, that TypeScript doesn't check: any
+// file a referenced project holds, any with // @ts-nocheck, and JavaScript, which allowJs brings
+// in, unless checkJs is on or the file says // @ts-check. Declaration files hold no calls, so
+// they're left out.
 function uncheckedFiles(program: Program, loaded: Loaded): UncheckedFile[] {
   const { files, referenced, options } = loaded
   const found: UncheckedFile[] = []
   for (const name of program.getSourceFileNames()) {
-    const inside = relative(files.root, name)
-    if (inside.startsWith('..') || inside.split(sep).includes('node_modules')) continue
+    if (!isModuleCode(files.root, name)) continue
     if (isDeclaration(name)) continue
     const script = /\.[cm]?jsx?$/.test(name)
     if (!script && !/\.[cm]?tsx?$/.test(name)) continue
@@ -1431,9 +1625,7 @@ function stampsOf(
 ): string {
   const hash = createHash('sha256')
   for (const name of program.getSourceFileNames()) {
-    const inside = relative(root, name)
-    const own = !inside.startsWith('..') && !inside.split(sep).includes('node_modules')
-    if (own) {
+    if (isModuleCode(root, name)) {
       const text = textOf(name)?.replace(/^\uFEFF/, '')
       const stamp = text === undefined ? 'gone' : createHash('sha256').update(text).digest('hex')
       hash.update(`${name}\0${stamp}\n`)

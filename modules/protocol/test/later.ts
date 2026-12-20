@@ -1,9 +1,11 @@
 // The good fixture one step on, for withOptions: its slack.history takes cursor from slack 2 and
 // since from slack 3, and its board.cards takes limit from board 2, each in the call's { } group,
 // as a later Bifrost might add them, while the release table's frozen baseline still has slack and
-// board at 1. board.cards is a call the framework itself doesn't know, so a test harness that plays
-// an older Bifrost reads its args only from the inventory, where slack.history's go through the
-// framework's own parse as well. Each step is written into a copy of the fixture, read by the spec
+// board at 1. notes.list, which came in with notes 2, above the baseline's notes 1, takes after
+// from notes 3, so a call a module can't count on gains an option of its own. board.cards is a
+// call the framework itself doesn't know, so a test harness that plays an older Bifrost reads its
+// args only from the inventory, where slack.history's go through the framework's own parse as
+// well. Each step is written into a copy of the fixture, read by the spec
 // checker and planned against the lock the step before made, as the generator plans a branch
 // against main, so the lock is the generator's own, and the good fixture and every test that reads
 // it stay as they are.
@@ -51,6 +53,16 @@ const steps: { [file: string]: { [wire: string]: (call: SpecCall) => void } }[] 
     },
   },
   {
+    notes: {
+      'notes.list': call => {
+        call.args.after = { format: 'noteId', optional: true }
+        call.client = 'list({ limit, after })'
+        call.doc = [
+          'The notes, newest first, up to limit of them, or with after the ones after',
+          'it.',
+        ]
+      },
+    },
     slack: {
       'slack.history': call => {
         call.args.since = { type: 'time', optional: true }

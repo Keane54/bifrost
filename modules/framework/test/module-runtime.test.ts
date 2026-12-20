@@ -48,17 +48,16 @@ const later = (api: string, macOS: string, line: number, column: number) =>
 const never = (api: string, line: number, column: number) =>
   `BF-CAP-006 ${line}:${column} Bifrost modules can't use ${api}.`
 
-// What the module config makes of each line: the table's APIs as BF-CAP-006, and TypeScript's own
-// error for the rest, Atomics among them, as the runtime has it and only the config hides it.
+// What the module config makes of each line: the table's APIs as BF-CAP-006, Atomics.waitAsync
+// among them though TypeScript's advice is about Atomics, which the config hides, and TypeScript's
+// own error for the rest.
 const refused = {
   sumPrecise: later('Math.sumPrecise', '26.2', 2, 32),
   getOrInsert: later('Map.prototype.getOrInsert', '26.2', 3, 54),
   getOrInsertComputed: later('WeakMap.prototype.getOrInsertComputed', '26.2', 4, 66),
   concat: later('Iterator.concat', '26.4', 5, 32),
   shared: never('SharedArrayBuffer', 6, 27),
-  atomics:
-    "TS2583 7:26 Cannot find name 'Atomics'. Do you need to change your target library? " +
-    "Try changing the 'lib' compiler option to 'es2017' or later.",
+  atomics: never('Atomics.waitAsync', 7, 26),
   process: never('process', 8, 20),
   fetch: "TS2304 9:24 Cannot find name 'fetch'.",
   stack: "TS2304 10:26 Cannot find name 'DisposableStack'.",

@@ -50,7 +50,9 @@ import type { Minimum, MinimumSource } from './requirements.ts'
 import {
   floorOf,
   ModuleCompilerError,
+  permissionsOf,
   proposedManifest,
+  redundantOf,
   revisionsOf,
   unmeetable,
 } from './requirements.ts'
@@ -108,12 +110,17 @@ export interface CapabilityDiagnostic {
   readonly source: MinimumSource
   // The manifest checked, whose permissions and requires the minimum was worked out from.
   readonly manifest: string
+  // When a permission the manifest asks for set the minimum, which one.
+  readonly permission?: string
   // Guard the call and choose a fallback, or require the newer revision.
   readonly fixes: readonly ['guard', 'raise-minimum']
   // When a // @ts-ignore or // @ts-expect-error above the call hides TypeScript's error, which
   // directive it is. The call still fails on an older host, so it's the same problem, and a fix
   // that guards the call should take out a @ts-expect-error, which would then be unused.
   readonly suppressedBy?: 'ts-ignore' | 'ts-expect-error'
+  // When a non-null assertion (!) or a cast on the call is why TypeScript gave no error of its
+  // own. A fix that guards the call takes the assertion out too.
+  readonly asserted?: 'non-null' | 'cast'
 }
 
 // Any other diagnostic, as TypeScript gave it.
@@ -245,6 +252,12 @@ export interface Diagnostics {
   // The revision of each capability the check counted on, and where each one came from.
   readonly minimums: Readonly<Record<string, number>>
   readonly sources: Readonly<Record<string, MinimumSource>>
+  // For each minimum a permission set, the permission, left out when none did.
+  readonly permissions?: Readonly<Record<string, string>>
+  // The manifest's requires entries that set no minimum, as the baseline or a permission already
+  // guarantees as much, by name in code point order, left out when there are none. A fix can drop
+  // one without changing anything a host does.
+  readonly redundant?: readonly string[]
   readonly diagnostics: readonly ModuleDiagnostic[]
 }
 
@@ -287,6 +300,7 @@ function moduleSettings(): ModuleSettings {
   if (typeof target !== 'string' || !strings(lib) || !strings(types)) {
     throw new ModuleCompilerError(
       `The framework's module config at ${moduleConfig} has no lib list. Reinstall the framework.`,
+      { toolchain: true },
     )
   }
   return { target, lib, types }
@@ -353,12 +367,16 @@ export class ModuleCompiler {
   }
 
   // Runs one call, releasing everything if it fails, so a failed call can't leave a half-made
-  // baseline for the next one.
+  // baseline for the next one, and throws what made it fail.
   #guarded<T>(work: () => T): T {
     try {
       return work()
     } catch (error) {
-      this.close()
+      // A compiler that died can fail to close too, which mustn't take the place of the reason
+      // the call failed.
+      try {
+        this.close()
+      } catch {}
       throw error
     }
   }
@@ -376,6 +394,12 @@ export class ModuleCompiler {
     const floor = floorOf(manifest, this.#catalogue)
     const minimums = revisionsOf(floor)
     const sources = sourcesOf(floor)
+    const permissions = permissionsOf(floor)
+    const redundant = redundantOf(manifest.requires ?? {}, floor)
+    const provenance = {
+      ...(Object.keys(permissions).length === 0 ? {} : { permissions }),
+      ...(redundant.length === 0 ? {} : { redundant }),
+    }
     const declarations = this.#declarations(manifest)
     const unmet = unmeetable(manifest.requires ?? {}, this.#catalogue).map(
       (each): RequirementDiagnostic => ({
@@ -423,7 +447,9 @@ export class ModuleCompiler {
         return mapped === undefined ? [] : [mapped]
       }),
     ]
-    if (session.nullChecks) return { minimums, sources, diagnostics: [...unmet, ...diagnostics] }
+    if (session.nullChecks) {
+      return { minimums, sources, ...provenance, diagnostics: [...unmet, ...diagnostics] }
+    }
     const setting: ConfigurationDiagnostic = {
       code: 'BF-CAP-003',
       file: tsconfig,
@@ -431,7 +457,7 @@ export class ModuleCompiler {
       column: null,
       setting: 'strictNullChecks',
     }
-    return { minimums, sources, diagnostics: [...unmet, setting, ...diagnostics] }
+    return { minimums, sources, ...provenance, diagnostics: [...unmet, setting, ...diagnostics] }
   }
 
   #declarations(manifest: Manifest): ClientDeclarations {
@@ -490,12 +516,17 @@ export class ModuleCompiler {
           minimum: minimum.revision,
           introduced: operation.introduced,
           source: minimum.source,
+          ...(minimum.permission === undefined ? {} : { permission: minimum.permission }),
           manifest: inputs.name,
           fixes: ['guard', 'raise-minimum'],
           ...(found.suppressedBy === undefined ? {} : { suppressedBy: found.suppressedBy }),
+          ...(found.asserted === undefined ? {} : { asserted: found.asserted }),
         }
       }
     }
+    // An assertion the compiler found on its own, with no error of TypeScript's behind it, only
+    // counts as the call it asserts, so one on any other optional member says nothing.
+    if (found.asserted !== undefined) return undefined
     // A directive doesn't make an API the runtime lacks appear, so that use is still BF-CAP-006,
     // saying which directive hides it. Anything else a directive hides stays hidden, as the
     // directive means it to.
@@ -508,7 +539,7 @@ export class ModuleCompiler {
       )
         return undefined
       const place = { file, line: found.line, column: found.column }
-      const hidden = unavailable(place, found.api, inputs.files.root)
+      const hidden = unavailable(place, tabled(found, found.api), inputs.files.root)
       return hidden === undefined ? undefined : { ...hidden, suppressedBy: found.suppressedBy }
     }
     if (found.leak !== undefined) {
@@ -523,7 +554,7 @@ export class ModuleCompiler {
       found.column !== undefined
     ) {
       const place = { file, line: found.line, column: found.column }
-      const replaced = unavailable(place, found.api, inputs.files.root)
+      const replaced = unavailable(place, tabled(found, found.api), inputs.files.root)
       if (replaced !== undefined) return replaced
     }
     return {
@@ -605,6 +636,15 @@ function overriding(own: OwnSettings, config: ModuleSettings): ('target' | 'lib'
     types: own.types !== undefined && !sameList(own.types, config.types),
   }
   return (['target', 'lib', 'types'] as const).filter(key => differs[key])
+}
+
+// The API a use is about as the runtime's table would name it: the property's full name, such as
+// Atomics.waitAsync, when TypeScript's error was about its object and the table names the property,
+// and otherwise the name TypeScript's error was about.
+function tabled(found: FoundDiagnostic, api: string): string {
+  const property = found.apiProperty
+  if (property === undefined) return api
+  return laterBuiltIns.has(property) || neverAvailable.has(property) ? property : api
 }
 
 // BF-CAP-006 for a use of an API the table names, and nothing for any other.

@@ -10,6 +10,7 @@ import { join } from 'node:path'
 
 import { afterAll, beforeAll, test } from 'vitest'
 
+import type { CheckError } from '../../framework/src/build/index.ts'
 import { buildModule, bundle } from '../../framework/src/build/index.ts'
 import { tree } from '../../framework/test/module-compiler-fixture.ts'
 import type { B3Diagnostics } from '../src/b3/compiler.ts'
@@ -140,13 +141,23 @@ for (const candidate of candidates) {
     cpSync(folder, applied, { recursive: true })
     writeManifest(applied, { slack: 2 })
     assert.deepEqual(await compiler.check({ root: applied }), preview)
-    // The build: esbuild's bundle, the build's own step, takes it, and now that C1 has joined,
-    // so does the whole build, whose manifest keeps the requires the apply wrote. The CLI comes
-    // with D1.
+    // The build: esbuild's bundle, the build's own step, takes it, and the manifest keeps the
+    // requires the apply wrote. The whole build type checks the module against the real
+    // framework's catalogue, which has no lab Slack 2, so it refuses the module with BF-CAP-002
+    // rather than publish it, as it would refuse any module that needs a newer SDK than its own.
     const code = await bundle({ root: applied })
     assert.ok(code.length > 0)
-    const built = await buildModule({ root: applied })
-    const manifest = JSON.parse(readFileSync(join(built.out, 'bifrost-module.json'), 'utf8'))
+    const manifest = JSON.parse(readFileSync(join(applied, 'bifrost-module.json'), 'utf8'))
     assert.deepEqual(manifest.requires, { slack: 2 })
+    await assert.rejects(buildModule({ root: applied }), (error: unknown) => {
+      const { name, diagnostics } = error as CheckError
+      assert.equal(name, 'CheckError')
+      const unmet = diagnostics.filter(each => each.code === 'BF-CAP-002')
+      assert.deepEqual(
+        unmet.map(each => [each.capability, each.requested, each.supported]),
+        [['slack', 2, 1]],
+      )
+      return true
+    })
   })
 }

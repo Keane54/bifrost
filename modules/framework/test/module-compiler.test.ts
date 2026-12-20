@@ -540,9 +540,11 @@ test('previewsInARowEachGiveTheirOwnAnswer', async t => {
     const preview = await service.simulate({ root }, { requires: { slack } })
     const expected: ModuleDiagnostic[] = slack === 3 ? [unrelated] : [search(slack), unrelated]
     const sources = { slack: slack === 1 ? 'baseline' : 'requires' }
+    // Requiring Slack 1 asks for no more than the baseline gives, so it sets no minimum.
+    const redundant = slack === 1 ? { redundant: ['slack'] } : {}
     assert.deepEqual(
       preview,
-      { minimums: { slack }, sources, diagnostics: expected },
+      { minimums: { slack }, sources, ...redundant, diagnostics: expected },
       `Slack ${slack}`,
     )
   }
@@ -1802,6 +1804,7 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
     () => checkTypeScript(folder),
     new ModuleCompilerError(
       `The module compiler needs TypeScript ${requiredTypeScript}, which isn't installed. ${fix}`,
+      { toolchain: true },
     ),
   )
   const installed = join(folder, 'node_modules', 'typescript')

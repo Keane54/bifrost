@@ -45,10 +45,12 @@ export interface FormatOptions {
   readonly capabilities?: readonly Pick<CatalogueCapability, 'name' | 'title'>[]
 }
 
-// The JSON form, which goes up a version only when a reader of this one would misread it.
+// The JSON form, which goes up a version only when a reader of this one would misread it. A
+// command can add fields of its own beside the diagnostics, such as what a build wrote.
 export interface MachineReport {
   readonly schemaVersion: 1
   readonly diagnostics: readonly (ModuleDiagnostic | Finding)[]
+  readonly [field: string]: unknown
 }
 
 // The line a build that a type error stopped starts with, naming the folder it left as it was.
@@ -64,13 +66,19 @@ export function formatText(report: Report, options: FormatOptions = {}): string 
     .join('\n')
 }
 
-// The report as JSON, which is all a command in machine mode puts on stdout.
-export function formatJSON(report: Report): string {
-  return JSON.stringify(machineReport(report), null, 2)
+// The report as JSON, which is all a command in machine mode puts on stdout, with any fields the
+// command adds between the version and the diagnostics.
+export function formatJSON(report: Report, fields: Readonly<Record<string, unknown>> = {}): string {
+  return JSON.stringify(machineReport(report, fields), null, 2)
 }
 
-export function machineReport(report: Report): MachineReport {
-  return { schemaVersion: 1, diagnostics: ordered(report).map(({ record }) => record) }
+export function machineReport(
+  report: Report,
+  fields: Readonly<Record<string, unknown>> = {},
+): MachineReport {
+  const { schemaVersion: _, diagnostics: __, ...added } = fields
+  const diagnostics = ordered(report).map(({ record }) => record)
+  return { schemaVersion: 1, ...added, diagnostics }
 }
 
 // A diagnostic or a finding, as the report said which it is, with its place and code.

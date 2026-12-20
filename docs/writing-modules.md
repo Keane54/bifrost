@@ -167,18 +167,21 @@ stops without it.
 | `.gitignore`, `README.md` | Keep `node_modules` and `dist` out of git, and say how to work on the module |
 
 `package.json` has five scripts. `pnpm build` runs `bifrost-module build`, which checks the
-manifest and the sample data the way Bifrost will, bundles `src/module.tsx` into one script and
-writes `dist`: `module.js`, the manifest with `codeSha256` (the SHA-256 of `module.js`) added, and
-a copy of `sample-data.json`. `dist` is the folder Bifrost loads. `pnpm test` builds and then runs
-every `test/*.test.ts` with Node, and `pnpm typecheck` runs `tsc`. `pnpm lint` runs Biome over the
-module's TypeScript with the rules in `biome.json`, which are Biome's recommended ones with a
-non-null assertion (`value!`) or an explicit `any` as an error rather than the warning Biome makes
-it by default. It checks the formatting too, using the layout in `biome.json` that the scaffold's
-code already has, and it only checks, so it never rewrites your code. `pnpm format` is the one that
-rewrites it, so run that when `pnpm lint` complains about layout. The release workflow doesn't run
-either, so they're yours to run when you like. Every version is pinned exactly,
-the framework at the version of the scaffold you ran, so the module keeps building with what it was
-tested with until you change one, and the package is private, so it can't go to npm by accident.
+manifest and the sample data the way Bifrost will, type checks the module, bundles `src/module.tsx`
+into one script and writes `dist`: `module.js`, the manifest with `codeSha256` (the SHA-256 of
+`module.js`) added, and a copy of `sample-data.json`. `dist` is the folder Bifrost loads. The type
+check reads your `tsconfig.json`, and anything it finds wrong stops the build with `dist` left as
+it was, so a module that doesn't type check never reaches Bifrost (see "What the build checks").
+`pnpm test` builds and then runs every `test/*.test.ts` with Node, and `pnpm typecheck` runs `tsc`.
+`pnpm lint` runs Biome over the module's TypeScript with the rules in `biome.json`, which are
+Biome's recommended ones with a non-null assertion (`value!`) or an explicit `any` as an error
+rather than the warning Biome makes it by default. It checks the formatting too, using the layout
+in `biome.json` that the scaffold's code already has, and it only checks, so it never rewrites your
+code. `pnpm format` is the one that rewrites it, so run that when `pnpm lint` complains about
+layout. The release workflow doesn't run either, so they're yours to run when you like. Every
+version is pinned exactly, the framework at the version of the scaffold you ran, so the module
+keeps building with what it was tested with until you change one, and the package is private, so
+it can't go to npm by accident.
 
 The manifest holds this, spread over more lines:
 
@@ -210,6 +213,29 @@ The manifest holds this, spread over more lines:
 A key Bifrost doesn't know is refused with its path, such as `panels[0].width`, so a typo never
 goes unnoticed. `bifrost-module build` refuses a manifest Bifrost would refuse, in Bifrost's own
 words, and "The manifest" in [`behaviour/modules.md`](behaviour/modules.md) has every rule.
+
+### What the build checks
+
+The type check covers your own code: every TypeScript file the entry reaches or `tsconfig.json`
+includes, wherever it lives outside `node_modules`, so shared source in a workspace beside the
+module counts as yours, and JavaScript too once `checkJs` is on or the file starts with
+`// @ts-check`. It checks each call to `bifrost` against what the manifest guarantees, so a call
+from a later revision has to be guarded or required, and neither a `// @ts-ignore` or
+`// @ts-expect-error` above one nor a `!` or a cast that takes its `undefined` away, through `any`
+or another cast included, hides it. It checks every API you use against what the module runtime
+has, as well as ordinary type errors.
+
+Some code it can't vouch for: JavaScript without `checkJs`, a file with `// @ts-nocheck`, and a
+file a project your `tsconfig.json` references holds, which TypeScript leaves to that project.
+Each of those stops the build with the file named, unless you pass `--allow-unchecked`, which
+builds the module all the same and says it's only partially validated. The check leaves your
+dependencies' code in `node_modules` to them, only trusts global declarations in the module's own
+folder, so a shared `.d.ts` beside it that declares Node's globals doesn't make them yours, and
+can't see a call through a name worked out while the module runs, such as `bifrost.slack[name]`.
+It judges a `!` or a cast where it's written, so one you keep in a const and only call behind a
+guard, as in `const search = bifrost.slack.search as Search` and then `if (search) search(q)`,
+still stops the build: guard the call itself rather than the const. Whatever gets through, Bifrost
+still refuses a call the host doesn't have when the module runs.
 
 ## Building blocks
 

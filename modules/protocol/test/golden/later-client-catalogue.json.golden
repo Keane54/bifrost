@@ -13,7 +13,7 @@
     },
     "notes": {
       "title": "notes",
-      "revision": 2,
+      "revision": 3,
       "permissions": {
         "notes-read": {
           "since": 1
@@ -101,6 +101,12 @@
         {
           "name": "limit",
           "since": 2,
+          "optional": true,
+          "options": true
+        },
+        {
+          "name": "after",
+          "since": 3,
           "optional": true,
           "options": true
         }
@@ -293,9 +299,10 @@
         }
       },
       "notes": {
-        "revision": 2,
+        "revision": 3,
         "calls": {
           "notes.list": [
+            "after",
             "limit"
           ],
           "notes.write": [

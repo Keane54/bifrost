@@ -422,6 +422,17 @@ test('theJsonKeepsEveryFieldAndNothingElse', () => {
   })
   assert.deepEqual(JSON.parse(json), machineReport(report))
   assert.deepEqual(JSON.parse(formatJSON({})), { schemaVersion: 1, diagnostics: [] })
+  // A command's own fields go between the version and the diagnostics, and can't take the place
+  // of either.
+  const fields = { outcome: 'built', schemaVersion: 2, diagnostics: [], bytes: 10 }
+  const added = formatJSON(report, fields)
+  assert.deepEqual(Object.keys(JSON.parse(added)), [
+    'schemaVersion',
+    'outcome',
+    'bytes',
+    'diagnostics',
+  ])
+  assert.deepEqual(JSON.parse(added), { ...machineReport(report), outcome: 'built', bytes: 10 })
   assert.match(json, /^\{\n {2}"schemaVersion": 1,\n/)
 })
 

@@ -163,8 +163,9 @@ test('onlyBundlingLoadsEsbuild', t => {
   const release = withoutEsbuild(root, [cli, 'release', 'v9.9.9'])
   assert.equal(release.status, 1)
   assert.match(release.stderr, /^The tag v9\.9\.9 doesn't match the manifest's version, 1\.2\.0, /)
+  // A failure of the tools' own, as esbuild failing to load is here, exits 3.
   assert.deepEqual(withoutEsbuild(root, [cli, 'build']), {
-    status: 1,
+    status: 3,
     stdout: '',
     stderr: 'esbuild was loaded\n',
   })

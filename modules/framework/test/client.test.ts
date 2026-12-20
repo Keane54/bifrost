@@ -33,6 +33,7 @@ import { bundle } from './bundle.ts'
 import { baseline as fixtureBaseline } from './fixtures/generated/baseline.ts'
 import { boardCalls } from './fixtures/generated/board.ts'
 import { notesCalls } from './fixtures/generated/notes.ts'
+import { notesCalls as laterNotesCalls } from './fixtures/generated/notes-later.ts'
 import type { SlackHistory, SlackMessage } from './fixtures/generated/slack.ts'
 import { slackCalls } from './fixtures/generated/slack.ts'
 import { record, settle, waitFor } from './harness.ts'
@@ -1222,12 +1223,13 @@ test('theFixtureClientIsTheGeneratorsOwn', () => {
     const copy = readFileSync(join(import.meta.dirname, 'fixtures', 'generated', name), 'utf8')
     assert.equal(copy, golden(`client-${name}.golden`), name)
   }
-  // slack.ts and board.ts are from the fixture's next step, whose slack.history and board.cards
-  // have later options and whose baseline is the same, and the -at2 and -at3 files are that step
-  // made against framework baselines with slack at 2 and at 3.
+  // slack.ts, board.ts and notes-later.ts are from the fixture's next step, whose slack.history,
+  // board.cards and notes.list have later options and whose baseline is the same, and the -at2 and
+  // -at3 files are that step made against framework baselines with slack at 2 and at 3.
   const copies = [
     ['slack.ts', 'later-client-slack.ts.golden'],
     ['board.ts', 'later-client-board.ts.golden'],
+    ['notes-later.ts', 'later-client-notes.ts.golden'],
     ['slack-at2.ts', 'later-at2-client-slack.ts.golden'],
     ['baseline-at2.ts', 'later-at2-client-baseline.ts.golden'],
     ['slack-at3.ts', 'later-at3-client-slack.ts.golden'],
@@ -1730,6 +1732,7 @@ const laterOptions = Object.entries(laterCatalogue.calls).flatMap(([path, each])
         wire: each.wire,
         option: arg.name,
         capability: each.capability,
+        callSince: each.since,
         since: arg.since,
         revision: index + 1,
       }))
@@ -1738,7 +1741,12 @@ const laterOptions = Object.entries(laterCatalogue.calls).flatMap(([path, each])
 
 // A value for each later option, and the fixture's own generated call for each path, with the args
 // to call it with and the args it should send, the option included.
-const optionValues: Record<string, unknown> = { cursor: '1765101600.000100', since: 1, limit: 5 }
+const optionValues: Record<string, unknown> = {
+  cursor: '1765101600.000100',
+  since: 1,
+  limit: 5,
+  after: 'N000001',
+}
 const laterCall = {
   'bifrost.slack.history': (given: unknown, option: string) => ({
     made: slackFor(given).history,
@@ -1750,23 +1758,34 @@ const laterCall = {
     args: [{ [option]: optionValues[option] }],
     sent: { [option]: optionValues[option] },
   }),
+  // A call the baseline hasn't got either, so it's only there on a host that lists it.
+  'bifrost.notes.list': (given: unknown, option: string) => ({
+    made: laterNotesCalls(call, readSupport(given, fixtureBaseline)).list,
+    args: [{ [option]: optionValues[option] }],
+    sent: { [option]: optionValues[option] },
+  }),
 } as const
 
 test('theFixturesNextStepHasLaterOptionsOnMoreThanOneCall', () => {
   assert.deepEqual([...new Set(laterOptions.map(each => each.path))].sort(), [
     'bifrost.cards',
+    'bifrost.notes.list',
     'bifrost.slack.history',
   ])
 })
 
 test.each(laterOptions)(
   "$path's $option from $capability $since, on a host with $capability $revision",
-  async ({ path, wire, option, since, capability, revision }) => {
+  async ({ path, wire, option, callSince, since, capability, revision }) => {
     const calls = stand(() => null)
     const given = environment(hostWith(capability, revision))
     const { made, args, sent } = laterCall[path as keyof typeof laterCall](given, option)
+    // A host without the call itself has nothing to ask withOptions of.
+    assert.equal(made === undefined, callSince > revision)
     type Asked = ((...given: unknown[]) => Promise<unknown>) | undefined
-    const asked = (made as unknown as { withOptions(name: string): Asked }).withOptions(option)
+    const asked = (
+      made as unknown as { withOptions(name: string): Asked } | undefined
+    )?.withOptions(option)
     // The same function back where the host takes the option, and nothing where it doesn't.
     assert.equal(asked, (since <= revision ? made : undefined) as unknown)
     await asked?.(...args)
