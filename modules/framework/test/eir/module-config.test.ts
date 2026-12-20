@@ -260,6 +260,24 @@ test('aTsconfigWithCrlfLineBreaksKeepsThem', async () => {
   ])
 })
 
+// A preview that still asks for the module config hasn't done what the migration is for, so it's
+// refused and nothing's written. Here the SDK binding names a package the module can't resolve,
+// so the config the diagnostic names, which the migration adds to extends, can't be found.
+test('aMigrationWhosePreviewStillAsksForTheModuleConfigIsRefused', async () => {
+  const root = project(t, { files: { 'tsconfig.json': scaffold } })
+  const elsewhere = { ...sdk, specifier: '@bifrost-modules/not-installed' }
+  const folder = tree(dirname(root))
+  for (const result of [
+    await plan({ root }, migrate, { catalogue, sdk: elsewhere }),
+    await apply({ root }, migrate, { catalogue, sdk: elsewhere }),
+  ]) {
+    assert.equal(result.outcome, 'refused', JSON.stringify(result))
+    assert.equal(result.refusal, 'unresolved')
+    assert.ok(result.diagnostics.some(each => each.code === 'BF-CAP-005'))
+  }
+  assert.deepEqual(tree(dirname(root)), folder)
+})
+
 // The fixture's own tsconfig already extends the module config, so there's nothing to do.
 test('aTsconfigThatExtendsTheModuleConfigChangesNothing', async () => {
   const root = project(t)

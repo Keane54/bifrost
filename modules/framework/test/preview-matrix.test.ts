@@ -163,23 +163,36 @@ test.each([
     column: 18,
     at: 5,
   },
-])('an unguarded call with $how is BF-CAP-001', async ({ line, column, against, at = 4 }) => {
-  const code = module('export function recent() {', line, '  return search', '}')
-  const root = project({ onTestFinished }, { files: { 'src/module.tsx': code }, slack: 2 })
-  const { diagnostics } = await compiler(against).check({ root })
-  assert.deepEqual(diagnostics, [
-    {
-      code: 'BF-CAP-001',
-      file: 'src/module.tsx',
-      line: at,
-      column,
-      operation: 'slack.search',
-      capability: 'slack',
-      minimum: 2,
-      introduced: 3,
-      source: 'requires',
-      manifest: 'bifrost-module.json',
-      fixes: ['guard', 'raise-minimum'],
-    },
-  ])
-})
+  // A directive hides TypeScript's error, but the read still fails on an older host.
+  {
+    how: 'withOptions read from it under // @ts-ignore',
+    line: "  // @ts-ignore\n  const search = bifrost.slack.search.withOptions('since')",
+    column: 32,
+    against: withSince,
+    at: 5,
+    hidden: { suppressedBy: 'ts-ignore' },
+  },
+])(
+  'an unguarded call with $how is BF-CAP-001',
+  async ({ line, column, against, at = 4, hidden = {} }) => {
+    const code = module('export function recent() {', line, '  return search', '}')
+    const root = project({ onTestFinished }, { files: { 'src/module.tsx': code }, slack: 2 })
+    const { diagnostics } = await compiler(against).check({ root })
+    assert.deepEqual(diagnostics, [
+      {
+        code: 'BF-CAP-001',
+        file: 'src/module.tsx',
+        line: at,
+        column,
+        operation: 'slack.search',
+        capability: 'slack',
+        minimum: 2,
+        introduced: 3,
+        source: 'requires',
+        manifest: 'bifrost-module.json',
+        fixes: ['guard', 'raise-minimum'],
+        ...hidden,
+      },
+    ])
+  },
+)

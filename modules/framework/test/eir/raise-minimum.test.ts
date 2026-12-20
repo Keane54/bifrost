@@ -65,6 +65,26 @@ test.each([
       text.replace('"version": "0.1.0"\n', '"version": "0.1.0",\n  "requires": { "slack": 3 }\n'),
   },
   {
+    how: 'as requires, at the end, with the CRLF the manifest uses',
+    manifest: [
+      '{',
+      '  "framework": 1,',
+      '  "id": "fixture-module",',
+      '  "name": "Fixture module",',
+      '  "panels": [{ "id": "main", "title": "Fixture", "icon": "check" }],',
+      '  "version": "0.1.0"',
+      '}',
+      '',
+    ].join('\r\n'),
+    against: catalogue,
+    request: raise('slack', 3),
+    after: (text: string) =>
+      text.replace(
+        '"version": "0.1.0"\r\n',
+        '"version": "0.1.0",\r\n  "requires": { "slack": 3 }\r\n',
+      ),
+  },
+  {
     how: 'among the entries requires has, in code point order',
     manifest:
       '{ "framework": 1, "id": "fixture-module", "name": "Fixture module", ' +
