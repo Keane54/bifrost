@@ -153,6 +153,11 @@ final class RealWriter {
     var said: [String] { lines.values }
 }
 
+// Each of the 72 cases starts Node and a module host. All together they'd start well over a
+// hundred processes at once, and the other real-process tests would wait behind them, one of
+// them past its wait limit on a loaded Mac, so only four run at a time.
+private let writerCases = RunLimit(4)
+
 // CI always has Node, as check.sh runs it, so there the suite runs and fails loudly without it,
 // while a Mac with no Node on its PATH skips it and says why.
 @MainActor
@@ -170,6 +175,9 @@ struct PublicationWriterTests {
             Issue.record("Node isn't on the PATH, and the real writer runs in it.")
             return
         }
+        // The place goes back once the rig's processes have gone.
+        await writerCases.enter()
+        defer { writerCases.leave() }
         let watcher = FakeFolderWatcher()
         let rig = try HubRig(afterCode: publishedUsageEachRun, watcher: watcher)
         defer { rig.remove() }
