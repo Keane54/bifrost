@@ -357,8 +357,8 @@ run_step rules-selftest scripts/test-check-rules.sh
 run_step debug-names-selftest scripts/test-debug-only-names.sh
 run_step rules python3 -I scripts/check_rules.py .
 run_step forbidden python3 -I scripts/check_forbidden.py Packages App
-# Node runs the mod's TypeScript as it is, as it strips the types, so the test of the Live details
-# mod needs no build and no packages.
+# Node strips the types of the mod's TypeScript and runs it as it is, so the test of the Live
+# details mod needs no build and no packages.
 run_step live-mod node --test scripts/test-live-mod.ts
 # The capability specs in modules/protocol against what's generated from them: it fails when a
 # generated Swift or TypeScript file, or wire.lock.json, isn't what the specs make, and when a spec

@@ -399,6 +399,23 @@ lists the versions it does have. Change `DEVELOPER_DIR` in `ci.yml`, in the buil
 `modules/test/host-check-workflow.test.ts` fails when they differ. A change to `ci.yml` or
 `release.yml` also starts the module host check's contract run, so a new Xcode always gets one.
 
+### Node
+
+CI, the Release workflow and the module host check take their Node from `.node-version` at the
+repo's root, which holds just the major, 26, and each setup step asks for its newest patch with
+`check-latest`, so every run is on the current 26.x and nobody has to bump a patch number.
+npm-publish, which checks nothing out, and a new module's own release workflow name the same major
+themselves. The file never holds a patch, as that would hold back only the jobs that read it and
+leave those two on a different Node, and `modules/test/host-check-workflow.test.ts` fails if it
+does or if any step goes its own way.
+
+The Minimum Node workflow is the one exception. It runs create-module's tests and a quick check of
+`bifrost-module` on 26.13.0, the oldest Node the packages accept, so a change that needs a newer
+one fails there rather than on an author's machine. Every package's `engines`, create-module's
+`oldestNode` and that job's version have to agree, which
+`modules/test/minimum-node-workflow.test.ts` checks, so when the floor moves, change all three
+together.
+
 ### npm and trusted publishing
 
 The packages live in the `bifrost-modules` organisation on npm, and the account that owns it keeps

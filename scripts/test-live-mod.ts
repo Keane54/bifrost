@@ -1,6 +1,6 @@
 // Tests the prompt and tool lines of the Live details mod
 // (App/Bifrost/Resources/live-mod/hooks/register.ts) against a fake engine, so it needs no
-// Claude Code and opens no socket. Node runs it as it is, as it strips the types:
+// Claude Code and opens no socket. Node strips the types and runs it as it is:
 // node --test scripts/test-live-mod.ts
 //
 // The origin kinds are the ones Claude Code 2.1.332 hands a prompt.submit hook, and the person

@@ -74,6 +74,46 @@ framework doesn't type it, so declare it where you use it:
 declare const __bifrostEnvironment: { readonly locale: string; readonly timeZone: string }
 ```
 
+### Compatibility reference
+
+Bifrost runs on macOS 26.0 and later, so these are the APIs a module can't count on, as the
+module compiler's own table has them. The module settings leave every one of them out, so using
+one is a type error.
+
+These come with a later release of macOS 26, so they're left out until the oldest macOS Bifrost
+runs on has them:
+
+| API | First macOS with it |
+|---|---|
+| `Math.sumPrecise` | 26.2 |
+| `Map.prototype.getOrInsert` | 26.2 |
+| `Map.prototype.getOrInsertComputed` | 26.2 |
+| `WeakMap.prototype.getOrInsert` | 26.2 |
+| `WeakMap.prototype.getOrInsertComputed` | 26.2 |
+| `Iterator.concat` | 26.4 |
+
+These aren't there on any release of macOS 26:
+
+- Shared memory, which is off in every JavaScriptCore context Bifrost makes: `SharedArrayBuffer`
+  and `Atomics.waitAsync`.
+- WebAssembly, which the host turns off: `WebAssembly`.
+- Explicit Resource Management, which is behind a flag that's off: `DisposableStack`,
+  `AsyncDisposableStack`, `Symbol.dispose` and `Symbol.asyncDispose`.
+- ShadowRealm, which is behind a flag that's off: `ShadowRealm`.
+- Temporal, which is behind a flag that's off: `Temporal`.
+- Node's and the web's globals, as the host adds only its own few: `fetch`, `process`, `Buffer`,
+  `require`, `module`, `exports`, `global`, `__dirname`, `__filename`, `setInterval`,
+  `clearInterval`, `setImmediate`, `clearImmediate`, `structuredClone`, `atob`, `btoa`, `crypto`,
+  `performance`, `navigator`, `window`, `document`, `localStorage`, `sessionStorage`,
+  `XMLHttpRequest`, `WebSocket`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`,
+  `AbortController`, `AbortSignal`, `Headers`, `Request`, `Response`, `Blob`, `FormData`,
+  `EventTarget` and `Event`.
+- The console methods the host lacks, as its `console` has only `log`, `info`, `warn`, `error` and
+  `debug`: `console.assert`, `console.clear`, `console.count`, `console.countReset`,
+  `console.dir`, `console.dirxml`, `console.group`, `console.groupCollapsed`, `console.groupEnd`,
+  `console.table`, `console.time`, `console.timeEnd`, `console.timeLog`, `console.timeStamp`,
+  `console.trace`, `console.profile` and `console.profileEnd`.
+
 ## Making a module
 
 ```sh
@@ -743,16 +783,25 @@ The harness runs your module as the host does, but a few things can't be the sam
   that types past it sees more than a user could.
 - Sizes are measured with `JSON.stringify`, which writes a few numbers differently from Bifrost, so
   a call right at the 32 KiB cap can come out a byte or two apart.
-- Node's V8 isn't the host's JavaScriptCore. The build only rewrites syntax, so a built-in that
-  Node has and the user's macOS hasn't passes the test and fails in Bifrost. The module settings
-  allow ES2026's built-ins less the ones macOS 26.0 hasn't got yet, `Math.sumPrecise`,
-  `Map.prototype.getOrInsert`, `Map.prototype.getOrInsertComputed`, `WeakMap.prototype.getOrInsert`,
-  `WeakMap.prototype.getOrInsertComputed` and `Iterator.concat`, so `pnpm typecheck` refuses those
-  even where the test passes. Run both, and try each change in Bifrost Dev as well. The harness
-  does take out V8's `WebAssembly`, `SharedArrayBuffer` and `Atomics`, so a module that uses one
-  fails its test.
 - `node:vm` keeps your module apart from Node's own globals, but it isn't a sandbox, so the
   harness is for testing your own module, not for running a `module.js` you don't trust.
+
+### Testing against Bifrost
+
+Module tests run in Node.js, which uses V8. Bifrost runs modules in JavaScriptCore, the JavaScript
+engine included with macOS.
+
+A test can therefore pass in Node and fail in Bifrost if it uses a JavaScript feature unavailable
+on the user's Mac.
+
+The SDK targets macOS 26.0. Its TypeScript configuration excludes
+[unsupported APIs](#compatibility-reference), including `Math.sumPrecise`, `Iterator.concat` and
+the `getOrInsert` methods on `Map` and `WeakMap`.
+
+The test harness also removes `WebAssembly`, `SharedArrayBuffer` and `Atomics`.
+
+Before releasing a module, run `pnpm typecheck` and `pnpm test`, then try your changes in
+Bifrost Dev.
 
 ## Releasing
 
