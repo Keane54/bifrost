@@ -1,7 +1,7 @@
 // What the build's readers and its bundle step share, kept apart from the bundler so the manifest's
 // and the sample data's readers, and anything that imports them, such as the module compiler, load
-// without esbuild: the error a build refuses with, reading one of the module's files, and the hash a
-// built manifest gives its code.
+// without esbuild: the error a build refuses with, reading one of the module's files, and the hash
+// a built manifest gives its code.
 import type { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'

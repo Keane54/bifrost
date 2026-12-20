@@ -458,11 +458,12 @@ wire name, its capability, the revision that brought it, each of its args in the
 takes them, with the revision that brought it, whether it can be left out and whether it goes in
 the `{ }` group, and the permission it needs. Then it lists each capability's title, its spec's
 or its name when the spec has none, and its revision and permissions, each with the revision that
-brought it, so one with no calls, such as links, still says what it lets a module ask for. Last comes the inventory, what a build made from these specs
-hands every module on its code line: each capability's revision with each call's wire name and the
-arg keys Bifrost takes for it, sorted, and then the release table's baseline and rows. The
-revisions come from the lock, so the catalogue is the history a module author's tools read: the
-SDK, the host's inventory and the CLI's diagnostics.
+brought it, so one with no calls, such as links, still says what it lets a module ask for. Last
+comes the inventory, what a build made from these specs hands every module on its code line: each
+capability's revision with each call's wire name and the arg keys Bifrost takes for it, sorted,
+and then the release table's baseline and rows. The revisions come from the lock, so the
+catalogue is the history a module author's tools read: the SDK, the host's inventory and the
+CLI's diagnostics.
 `catalogue.json` beside it holds the same for tools that don't read TypeScript, and the
 framework's `catalogue.test.ts` checks every path against the `bifrost` that `client/calls.ts`
 puts together by hand, so `bifrost.sessions` sends `sessions.list` and `bifrost.job` sends
