@@ -4,7 +4,7 @@
 // it before calling it. Every real call is in the baseline today, so the calls that came later are
 // the protocol fixture's notes, made against a baseline with notes at 1, where notes.list came at
 // notes 2. Every line marked to expect an error has to fail the check, or the test it's in fails.
-import { expectTypeOf, test } from 'vitest'
+import { assertType, expectTypeOf, test } from 'vitest'
 
 import type { catalogue } from '../src/client/generated/catalogue.ts'
 import type { Json } from '../src/index.ts'
@@ -80,8 +80,10 @@ test('hostRevisionTakesOnlyACapabilityThisSdkKnows', () => {
   // @ts-expect-error github isn't a capability this SDK knows.
   bifrost.host.revision('github')
   // @ts-expect-error A host may not have the capability at all.
-  const sure: number = bifrost.host.revision('slack')
+  assertType<number>(bifrost.host.revision('slack'))
   // @ts-expect-error bifrost.host has no arg check, as withOptions is that.
   bifrost.host.supports('slack.history', 'limit')
-  expectTypeOf(sure).toBeNumber()
+  // It takes exactly the capabilities the catalogue has, so none is missing from it.
+  type Capability = keyof (typeof catalogue)['capabilities']
+  expectTypeOf(bifrost.host.revision).parameter(0).toEqualTypeOf<Capability>()
 })
