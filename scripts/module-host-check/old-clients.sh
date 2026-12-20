@@ -8,8 +8,10 @@
 # from. HeimdallTests' "Old clients in the real host" suite runs each one in the real
 # bifrost-module-host, with its calls answered by Heimdall's router over the sample services, and
 # checks what the old client saw. "Module runtime in the real host" checks what a module's first
-# line sees, the host inventory included, and "Same bundle in the real host" runs one bundle, from
-# Fixtures/SameBundle, on a Bifrost with Slack and on one without. The host puts its own sandbox on
+# line sees, the host inventory included, "Same bundle in the real host" runs one bundle, from
+# Fixtures/SameBundle, on a Bifrost with Slack and on one without, and "Runtime contract in the
+# real host" runs the probe in Fixtures/RuntimeContract, which checks what JavaScriptCore has and
+# lacks on this macOS against the module runtime's table. The host puts its own sandbox on
 # before it reads anything, and macOS won't let a process that's already in a sandbox do that, so
 # these tests can't run in the test sandbox with the rest (scripts/run-sandboxed.sh) and run here
 # instead, with BIFROST_TEST_MODULE_HOST naming the host. They write no file and start nothing but
@@ -50,7 +52,7 @@ out=.build/check/old-clients-swift-test.log
 code=0
 BIFROST_TEST_MODULE_HOST=$host swift test --package-path Packages/Bifrost \
     --scratch-path .build/pkg --disable-sandbox -Xswiftc -warnings-as-errors \
-    --filter 'HeimdallTests\.(OldClient|ModuleRuntimeRealHostTests|SameBundleRealHostTests)' \
+    --filter 'HeimdallTests\.(OldClient|(ModuleRuntime|SameBundle|RuntimeContract)RealHostTests)' \
     >"$out" 2>&1 || code=$?
 cat "$out"
 # Each suite gets its own line, a failed one told apart from one that never ran. A suite that
@@ -59,7 +61,7 @@ cat "$out"
 # swift's own exit status still gets its line after them.
 problems=0
 for suite in "Old clients in the real host" "Module runtime in the real host" \
-    "Same bundle in the real host"; do
+    "Same bundle in the real host" "Runtime contract in the real host"; do
     grep -qF "Suite \"$suite\" passed" "$out" && continue
     problems=1
     if grep -qF -e "Suite \"$suite\" failed" -e "Suite \"$suite\" started" "$out"; then
@@ -70,4 +72,4 @@ for suite in "Old clients in the real host" "Module runtime in the real host" \
 done
 [ "$code" -eq 0 ] || fail "A test failed in the real host (swift test exited $code)."
 [ "$problems" -eq 0 ] || exit 1
-echo "The old clients, the module runtime and the same bundle passed in the real host."
+echo "Every real-host suite passed."
