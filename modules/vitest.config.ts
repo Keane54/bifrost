@@ -94,13 +94,6 @@ const projects = [
       name: 'framework',
       root: 'framework',
       include: ['test/*.test.ts'],
-      // These still run under node:test, in the framework's own test script, until they move.
-      exclude: [
-        'test/build.test.ts',
-        'test/module-compiler.test.ts',
-        'test/module-runtime.test.ts',
-        'test/module-compiler-sdk.test.ts',
-      ],
       // The slowest test replays every capability example in about 3 s on a quiet machine, several
       // times that under load, so 30 s only stops a hang.
       testTimeout: 30_000,
@@ -110,12 +103,9 @@ const projects = [
 
 // The packages on Vitest, by project name less :types, which scripts/vitest-partial.ts reads to
 // say what a partial run skips. The workspace's own tests in test/ are the workspace project.
-// The framework's tests move in steps, and until the last some still run on node:test, so the
-// partial runs go on naming it as skipped and coverage leaves its source out.
-const partlyMoved = ['framework']
 export const vitestPackages = [
   ...new Set(projects.map(project => project.test.name.replace(/:types$/, ''))),
-].filter(name => !partlyMoved.includes(name))
+]
 
 // The source coverage covers for each of them: a package's src, or the workspace's scripts.
 export const coveredSource = vitestPackages.map(name =>

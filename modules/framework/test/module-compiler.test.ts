@@ -22,11 +22,11 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
-import type { TestContext } from 'node:test'
-import { test } from 'node:test'
 import type { FileSystemCallbacks } from 'typescript/fs'
 import { serverFS } from 'typescript/fs'
 import { API, Snapshot } from 'typescript/sync'
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
 import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import { clientDeclarations } from '../src/build/compiler/declarations.ts'
@@ -88,7 +88,7 @@ const filesOf = (root: string) => ({
 
 function compiler(t: TestContext, against: Catalogue = catalogue): ModuleCompiler {
   const made = new ModuleCompiler({ catalogue: against, sdk })
-  t.after(() => made.close())
+  t.onTestFinished(() => made.close())
   return made
 }
 
@@ -96,7 +96,7 @@ function compiler(t: TestContext, against: Catalogue = catalogue): ModuleCompile
 // revision, or a whole requires, as a preview's change would leave it.
 function applied(t: TestContext, root: string, change: number | Record<string, number>): string {
   const copy = mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-applied-'))
-  t.after(() => rmSync(copy, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(copy, { recursive: true, force: true }))
   cpSync(join(root, '..'), copy, { recursive: true })
   const module = join(copy, 'module')
   // The copy's links still point at the original store, which is the same SDK and React.
@@ -842,7 +842,9 @@ test('theSessionReleasesEverySnapshotItDerives', t => {
   const update = Object.getOwnPropertyDescriptor(Snapshot.prototype, 'update')
   const real = update?.get
   assert.ok(update !== undefined && real !== undefined, 'Snapshot.update is no longer a getter')
-  t.after(() => Object.defineProperty(Snapshot.prototype, 'update', update))
+  t.onTestFinished(() => {
+    Object.defineProperty(Snapshot.prototype, 'update', update)
+  })
   Object.defineProperty(Snapshot.prototype, 'update', {
     configurable: true,
     get(this: Snapshot) {
@@ -1305,7 +1307,7 @@ test('theOrdinaryDiagnosticsAreTheOnesTscGives', async t => {
 test('aCheckAndItsPreviewsWriteNothingAnywhere', async t => {
   const root = project(t, { compilerOptions: { incremental: true } })
   const scratch = mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-scratch-'))
-  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(scratch, { recursive: true, force: true }))
   const folders = ['work', 'home', 'tmp', 'cache', 'timing'].map(name => join(scratch, name))
   for (const folder of folders) mkdirSync(folder)
   const [work, home, temp, cache, timing] = folders as [string, string, string, string, string]
@@ -1765,7 +1767,7 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
   const framework = JSON.parse(readFileSync(manifest, 'utf8'))
   assert.equal(requiredTypeScript, framework.peerDependencies.typescript)
   const folder = mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-typescript-'))
-  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
   const fix = `Run pnpm add -D typescript@${requiredTypeScript}.`
   assert.throws(
     () => checkTypeScript(folder),

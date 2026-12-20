@@ -226,17 +226,17 @@ function runtimeCost(): void {
   const uses = "export const sum = Math.sumPrecise([1])\nexport const answer = fetch('x')\n"
   const leaked = (name: 'leaky-lib' | 'leaky-node') =>
     project(
-      { after },
+      { onTestFinished: after },
       {
         slack: 3,
         leaky: [name],
         files: { 'src/leak.ts': `export type * from '${name}'\n`, 'src/uses.ts': uses },
       },
     )
-  const realReact = project({ after }, { slack: 3 })
+  const realReact = project({ onTestFinished: after }, { slack: 3 })
   withRealReact(realReact)
   const projects = [
-    { label: 'fixture', root: project({ after }, { slack: 3 }) },
+    { label: 'fixture', root: project({ onTestFinished: after }, { slack: 3 }) },
     { label: 'with real React types', root: realReact },
     { label: 'importing leaky-lib, with uses', root: leaked('leaky-lib') },
     { label: 'importing leaky-node, with uses', root: leaked('leaky-node') },
@@ -284,8 +284,8 @@ try {
     process.exit(0)
   }
   const projects = [
-    { label: 'fixture', root: project({ after }) },
-    { label: 'fixture with real React types', root: project({ after }) },
+    { label: 'fixture', root: project({ onTestFinished: after }) },
+    { label: 'fixture with real React types', root: project({ onTestFinished: after }) },
   ]
   withRealReact(projects[1]?.root ?? '')
   const bare: number[] = []
@@ -377,7 +377,7 @@ try {
   // looks for calls the directives hide.
   const main = readFileSync(join(projects[0]?.root ?? '', 'src', 'module.tsx'), 'utf8')
   for (const { label, root } of projects) {
-    const directed = project({ after })
+    const directed = project({ onTestFinished: after })
     if (label !== 'fixture') withRealReact(directed)
     writeFileSync(
       join(directed, 'src', 'module.tsx'),

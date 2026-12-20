@@ -18,8 +18,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TestContext } from 'node:test'
-import { test } from 'node:test'
+
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
 import type { Catalogue, ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import {
@@ -44,7 +45,7 @@ interface Options {
 // entry, which has no JSX so it needs no React of its own.
 function sdkProject(t: TestContext, options: Options): string {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-sdk-')))
-  t.after(() => rmSync(temp, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(temp, { recursive: true, force: true }))
   const root = join(temp, 'module')
   mkdirSync(join(root, 'src'), { recursive: true })
   mkdirSync(join(root, 'node_modules', '@bifrost-modules'), { recursive: true })
@@ -89,7 +90,7 @@ function atBaseline(revisions: Readonly<Record<string, number>>): Catalogue {
 
 function compiler(t: TestContext, catalogue: Catalogue = frameworkCatalogue): ModuleCompiler {
   const made = new ModuleCompiler({ catalogue, sdk: frameworkSdk })
-  t.after(() => made.close())
+  t.onTestFinished(() => made.close())
   return made
 }
 

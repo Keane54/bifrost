@@ -1,13 +1,15 @@
 // Tests buildModule, the sample data check and the bifrost-module command on small modules in
-// temporary folders, whose code needs nothing installed. Node runs this file as it is:
-// node --test 'test/*.test.ts'
+// temporary folders, whose code needs nothing installed. Vitest runs this file as it is:
+// pnpm exec vitest run framework/test/build.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+
+import { test } from 'vitest'
+
 import type { Built } from '../src/build/index.ts'
 import { buildModule, bundle, checkManifest, sha256 } from '../src/build/index.ts'
 import { manifestRefusals } from '../src/build/manifest.ts'

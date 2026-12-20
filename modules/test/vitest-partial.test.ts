@@ -11,7 +11,6 @@ import { test } from 'vitest'
 import { scope } from '../scripts/vitest-partial.ts'
 
 const workspace = join(import.meta.dirname, '..')
-const onNodeTest = 'framework, which run on node:test'
 const fullSuite = 'Run pnpm test for the full suite.'
 
 // The test's own environment less Vitest's variables, such as VITEST and VITEST_WORKER_ID, so the
@@ -21,25 +20,23 @@ const outsideVitest = Object.fromEntries(
 )
 
 test('eachPartialRunNamesItsScopeWhatItSkipsAndTheFullSuite', () => {
+  const all = "host-check, capcheck, protocol, the workspace's test/, create-module and framework"
+  const others = `Skipped: the other tests of ${all}.`
   assert.deepEqual(scope(['run', '--project', '*:types']), [
-    "Host-check, capcheck, protocol, the workspace's test/ and create-module type tests only.",
-    "Skipped: the other tests of host-check, capcheck, protocol, the workspace's test/ and " +
-      `create-module, and ${onNodeTest}.`,
+    `H${all.slice(1)} type tests only.`,
+    others,
     fullSuite,
   ])
   assert.deepEqual(scope(['run', '--changed']), [
-    "Host-check, capcheck, protocol, the workspace's test/ and create-module tests affected by " +
-      'your changes only.',
-    "Skipped: the other tests of host-check, capcheck, protocol, the workspace's test/ and " +
-      `create-module, and ${onNodeTest}.`,
+    `H${all.slice(1)} tests affected by your changes only.`,
+    others,
     fullSuite,
   ])
   assert.deepEqual(scope(['run', '--changed', 'main']), scope(['run', '--changed']))
   assert.deepEqual(scope(['run', '--coverage']), [
-    "Host-check, capcheck, protocol, the workspace's test/ and create-module tests only, with " +
-      'coverage of host-check/src, capcheck/src, protocol/src, scripts and create-module/src.',
+    `H${all.slice(1)} tests only, with coverage of host-check/src, capcheck/src, protocol/src, ` +
+      'scripts, create-module/src and framework/src.',
     "Code that only runs bundled in a vm or in a child process reads 0%, as V8 can't see it there.",
-    `Skipped: ${onNodeTest}.`,
     fullSuite,
   ])
 })

@@ -26,9 +26,6 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { TestContext } from 'node:test'
-
-import type { TestContext as VitestContext } from 'vitest'
 
 import type { Catalogue, SdkBinding } from '../src/build/compiler/index.ts'
 
@@ -117,15 +114,13 @@ export interface ProjectChanges {
 }
 
 // A new copy of the fixture project, with its real path, as the compiler reports real paths. It
-// takes either runner's test context while the tests that use it move from node:test to Vitest.
+// goes when t's onTestFinished runs, which a Vitest test's context and capcheck's bench both have.
 export function project(
-  t: Pick<TestContext, 'after'> | Pick<VitestContext, 'onTestFinished'>,
+  t: { onTestFinished(cleanup: () => void): void },
   changes: ProjectChanges = {},
 ): string {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-')))
-  const clean = () => rmSync(temp, { recursive: true, force: true })
-  if ('onTestFinished' in t) t.onTestFinished(clean)
-  else t.after(clean)
+  t.onTestFinished(() => rmSync(temp, { recursive: true, force: true }))
   const root = join(temp, 'module')
   cpSync(join(fixture, 'project'), root, { recursive: true })
   for (const name of ['sdk', 'react']) {
