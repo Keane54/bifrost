@@ -1,8 +1,8 @@
 // Tests checkManifest, parseVersion and checkTag against Bifrost's own rules: every key set, length
 // and refusal text is read from the Swift, the permission ids and the daily caps a manifest can
 // suggest come from the capability specs, and each rule is tried with a manifest Bifrost takes and
-// ones it refuses. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/manifest.test.ts, from modules/.
+// ones it refuses. Vitest runs this file as it is:
+// pnpm exec vitest run framework/test/manifest.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

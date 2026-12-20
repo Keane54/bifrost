@@ -1,6 +1,6 @@
 // Tests attachRelease against a fake gh that logs its arguments and keeps one release, so nothing
-// reaches the network or a real repo. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/release.test.ts, from modules/.
+// reaches the network or a real repo. Vitest runs this file as it is:
+// pnpm exec vitest run framework/test/release.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'

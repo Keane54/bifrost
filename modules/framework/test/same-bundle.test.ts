@@ -1,8 +1,8 @@
 // The same-bundle fixture the Swift tests run in the real module host (same-bundle.ts says how it's
 // made). Swift can't run Node, so the build is committed, and it has to be what same-bundle.ts
 // makes from this tree, or the Swift tests would hold an old client to the host. When it isn't, the
-// failure gives the one command that rebuilds it. Vitest runs this file as it is: pnpm exec vitest
-// run framework/test/same-bundle.test.ts, from modules/.
+// failure gives the one command that rebuilds it. Vitest runs this file as it is:
+// pnpm exec vitest run framework/test/same-bundle.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {

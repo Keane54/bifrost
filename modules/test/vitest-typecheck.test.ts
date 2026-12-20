@@ -1,9 +1,9 @@
 // Holds the rule that only Vitest's exit status says whether a run passed, on a throwaway project
 // in the workspace, so the real projects are never touched. Vitest's type-check mode is
 // experimental and its summaries mislead: when a type project's tsc can't run, the run exits with
-// 1 while the counts say the type tests passed and the JSON says success. Each case runs straight
-// through Vitest, as pnpm test ends, and through scripts/vitest-partial.ts, as the partial
-// commands do. If a new Vitest changes any of this, a test here says so.
+// 1 while the counts say the type tests passed and the JSON says success. Each case runs Vitest
+// as pnpm test and the partial commands do. If a new Vitest changes any of this, a test here says
+// so.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,7 +14,6 @@ import { afterAll, beforeAll, test } from 'vitest'
 
 const workspace = join(import.meta.dirname, '..')
 const vitest = fileURLToPath(new URL('vitest.mjs', import.meta.resolve('vitest/package.json')))
-const partial = join(workspace, 'scripts', 'vitest-partial.ts')
 let fixture = ''
 
 // The test's own environment less Vitest's variables, such as VITEST and VITEST_WORKER_ID, so the
@@ -84,17 +83,17 @@ interface Summary {
   testResults: { assertionResults: { title: string; status: string }[] }[]
 }
 
-// Runs Vitest on one of the fixture's configs, straight or through the partial-run script, with
-// the JSON written beside it, and gives the exit status, the output and the JSON.
-function run(name: string, through: 'vitest' | 'partial') {
-  const json = join(fixture, `${name}-${through}.json`)
+// Runs Vitest on one of the fixture's configs, with the JSON written beside it, and gives the exit
+// status, the output and the JSON.
+function run(name: string) {
+  const json = join(fixture, `${name}-results.json`)
   const args = ['run', '--root', fixture, '--config', join(fixture, `${name}.config.ts`)]
   const reporters = ['--reporter=default', '--reporter=json', `--outputFile.json=${json}`]
-  const done = spawnSync(
-    process.execPath,
-    [through === 'vitest' ? vitest : partial, ...args, ...reporters],
-    { cwd: workspace, encoding: 'utf8', env: { ...outsideVitest, NO_COLOR: '1' } },
-  )
+  const done = spawnSync(process.execPath, [vitest, ...args, ...reporters], {
+    cwd: workspace,
+    encoding: 'utf8',
+    env: { ...outsideVitest, NO_COLOR: '1' },
+  })
   const summary = JSON.parse(readFileSync(json, 'utf8')) as Summary
   return { status: done.status, output: done.stdout + done.stderr, summary }
 }
@@ -106,32 +105,26 @@ const titles = (summary: Summary, status: string) =>
 
 // The control: the fixture works, so the failures below come from what each case breaks.
 test('aTypeProjectThatHoldsPassesWithExitStatus0', () => {
-  for (const through of ['vitest', 'partial'] as const) {
-    const { status, summary, output } = run('holds', through)
-    assert.equal(status, 0, output)
-    assert.equal(summary.success, true)
-    assert.deepEqual(titles(summary, 'passed'), ['aGuaranteeThatHolds'])
-  }
+  const { status, summary, output } = run('holds')
+  assert.equal(status, 0, output)
+  assert.equal(summary.success, true)
+  assert.deepEqual(titles(summary, 'passed'), ['aGuaranteeThatHolds'])
 })
 
 // Only the exit status says this run failed: the counts and the JSON both read as passed.
 test('aMissingTsconfigFailsOnlyByTheExitStatus', () => {
-  for (const through of ['vitest', 'partial'] as const) {
-    const { status, summary, output } = run('missing', through)
-    assert.equal(status, 1, output)
-    assert.match(output, /TS5058/)
-    assert.equal(summary.success, true)
-    assert.equal(summary.numFailedTests, 0)
-    assert.deepEqual(titles(summary, 'passed'), ['aGuaranteeThatHolds'])
-  }
+  const { status, summary, output } = run('missing')
+  assert.equal(status, 1, output)
+  assert.match(output, /TS5058/)
+  assert.equal(summary.success, true)
+  assert.equal(summary.numFailedTests, 0)
+  assert.deepEqual(titles(summary, 'passed'), ['aGuaranteeThatHolds'])
 })
 
 test('aBrokenGuaranteeFailsNamingItsTest', () => {
-  for (const through of ['vitest', 'partial'] as const) {
-    const { status, summary, output } = run('broken', through)
-    assert.equal(status, 1, output)
-    assert.match(output, /aBrokenGuarantee/)
-    assert.deepEqual(titles(summary, 'failed'), ['aBrokenGuarantee'])
-    assert.deepEqual(titles(summary, 'passed'), ['aGuaranteeThatHolds'])
-  }
+  const { status, summary, output } = run('broken')
+  assert.equal(status, 1, output)
+  assert.match(output, /aBrokenGuarantee/)
+  assert.deepEqual(titles(summary, 'failed'), ['aBrokenGuarantee'])
+  assert.deepEqual(titles(summary, 'passed'), ['aGuaranteeThatHolds'])
 })

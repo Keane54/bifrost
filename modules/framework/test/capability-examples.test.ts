@@ -1,8 +1,8 @@
 // Replays every example the capability specs give through the harness an author tests with,
 // runModule over sampleAnswers, so the framework's side of each call is held to the specs as
 // CapabilityExamplesTests.swift holds Heimdall's. Until a capability's code moves behind its spec,
-// a failure here means the spec is wrong rather than the code. Vitest runs this file as it is: pnpm
-// exec vitest run framework/test/capability-examples.test.ts, from modules/.
+// a failure here means the spec is wrong rather than the code. Vitest runs this file as it is:
+// pnpm exec vitest run framework/test/capability-examples.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -12,9 +12,9 @@
     "lint": "biome check",
     "test": "pnpm build && pnpm typecheck && vitest run",
     "test:watch": "vitest watch",
-    "test:changed": "node scripts/vitest-partial.ts run --changed",
-    "test:coverage": "node scripts/vitest-partial.ts run --coverage",
-    "test:types": "node scripts/vitest-partial.ts run --project '*:types'",
+    "test:changed": "vitest run --changed",
+    "test:coverage": "vitest run --coverage",
+    "test:types": "vitest run --project '*:types'",
     "test:ui": "vitest --ui",
     "pack-all": "node scripts/pack.ts",
     "seed-offline": "node scripts/seed-offline.ts"

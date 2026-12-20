@@ -5,8 +5,8 @@
 // runs in a folder of its own, with that client in place of the one the source was written against
 // and the client's own imports beside it, so it's tsc's verdict on exactly that pair. Then the same
 // guards run against each client: a name the baseline has always gets the call, whatever the
-// inventory says. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/baselines.test.ts, from modules/.
+// inventory says. Vitest runs this file as it is:
+// pnpm exec vitest run framework/test/baselines.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

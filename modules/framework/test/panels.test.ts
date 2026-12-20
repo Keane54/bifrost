@@ -1,8 +1,8 @@
 // Tests the panels and focus signals as a module's components see them: the last panels list that a
 // component mounting later still gets, usePanels, useFocus and Panels. Each test sends the list it
 // needs first, and the ones that need no list yet are in panels-initial.test.ts, as the client
-// keeps the last list for the whole run. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/panels.test.ts, from modules/.
+// keeps the last list for the whole run. Vitest runs this file as it is:
+// pnpm exec vitest run framework/test/panels.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import type { ReactNode } from 'react'
 import React from 'react'

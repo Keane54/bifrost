@@ -1,5 +1,5 @@
-// The module workspace's one Vitest config, with projects for each package whose tests have moved
-// over from node:test. Every test runs in Node and imports test, expect and vi itself, as globals
+// The module workspace's one Vitest config, with a project for each package's tests and one for
+// the workspace's own. Every test runs in Node and imports test, expect and vi itself, as globals
 // stay off. Spies, stubbed globals and env, and fake timers go back to normal between tests, so
 // nothing one test does reaches the next. Workers stay few, as builds share this machine and CI's.
 import { join } from 'node:path'
@@ -9,8 +9,7 @@ import { defineConfig } from 'vitest/config'
 // Each package gets a project for its tests, named after its folder, and one for its type tests,
 // named <folder>:types, which tsc checks rather than Node runs. The type tests need a project of
 // their own, as Vitest doesn't pass --typecheck on to projects, and it means a plain vitest run
-// checks them too. Packages without projects still run under node:test inside pnpm test, until
-// they move over.
+// checks them too.
 const projects = [
   {
     test: {
@@ -101,16 +100,11 @@ const projects = [
   },
 ]
 
-// The packages on Vitest, by project name less :types, which scripts/vitest-partial.ts reads to
-// say what a partial run skips. The workspace's own tests in test/ are the workspace project.
-export const vitestPackages = [
+// The source coverage covers: each package's src, by project name less :types, and the
+// workspace's scripts for its own tests.
+const coveredSource = [
   ...new Set(projects.map(project => project.test.name.replace(/:types$/, ''))),
-]
-
-// The source coverage covers for each of them: a package's src, or the workspace's scripts.
-export const coveredSource = vitestPackages.map(name =>
-  name === 'workspace' ? 'scripts' : `${name}/src`,
-)
+].map(name => (name === 'workspace' ? 'scripts' : `${name}/src`))
 
 export default defineConfig({
   test: {
@@ -127,7 +121,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'json', 'json-summary'],
-      // Only the source of the packages above, so the report never reads as the whole workspace's.
+      // Each package's source and the workspace's scripts, never the tests and their fixtures.
       include: coveredSource.map(folder => `${folder}/**`),
     },
     projects,

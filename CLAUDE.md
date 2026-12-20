@@ -9,9 +9,16 @@ AppKit way, never as a copy of the TypeScript code.
   characters or less.
 - In-app text is friendly, plain English.
 - Run tests through `scripts/run-sandboxed.sh`; the full gate is `scripts/check.sh`.
-- In `modules/`, `pnpm test` is the only full check of the TypeScript workspace. The commands in
-  the README's "Build and test" for one test, one file, one package, a change or JSON results only
-  cover what Vitest runs, and `test:changed`, `test:types` and `test:coverage` say what they skip,
-  so never take one of them passing for the whole workspace passing. Judge every Vitest run by its
-  exit status, never its counts or the JSON's `success`: a type project whose tsc can't run fails
-  the run while its tests still count as passed.
+- In `modules/`, `pnpm test` is the only full check of the TypeScript workspace. The commands in the
+  README's "Build and test" for one test, one file, one package or a change, and `test:changed`,
+  `test:types` and `test:coverage`, each run only part of it, so never take one of them passing for
+  the whole workspace passing. Judge every Vitest run by its exit status, never its counts or the
+  JSON's `success`: a type project whose tsc can't run fails the run while its tests still count as
+  passed.
+- The workspace's tests keep `node:assert/strict`, as they did under node:test, and new tests can
+  use `expect`. Vite's loader runs the test files and is more forgiving than Node's, so a test that
+  proves what real Node does (a child process, the CLI, a package's exports, the compiler, or code
+  a generator writes) runs Node itself with `spawnSync(process.execPath, ...)`, asks
+  `import.meta.resolve`, or has its project hand the files to Node with `server.deps.external`. A
+  child that runs Vitest leaves the `VITEST` variables out of its environment, and a test that
+  rebuilds `lib/` runs in a later `sequence.groupOrder` than the tests that read it.
