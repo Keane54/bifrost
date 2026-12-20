@@ -5,7 +5,8 @@
 // option takes the example's own fallback, and a denied permission or a disconnected Slack comes
 // back as the call's own refusal without changing what a lookup says.
 import assert from 'node:assert/strict'
-import { after, before, test } from 'node:test'
+
+import { afterAll, beforeAll, test } from 'vitest'
 
 import { bundle } from '../../framework/src/build/index.ts'
 import { parseCall } from '../../framework/src/testing/generated/index.ts'
@@ -22,7 +23,7 @@ const since = 1765101500000
 let root = ''
 const bundles = new Map<Candidate, string>()
 
-before(async () => {
+beforeAll(async () => {
   root = workspace()
   for (const candidate of candidates) {
     const folder = moduleProject(root, candidate, `runtime-${candidate}`, {
@@ -32,7 +33,7 @@ before(async () => {
   }
 })
 
-after(() => removeWorkspace(root))
+afterAll(() => removeWorkspace(root))
 
 // The hosts each bundle runs against, with the Slack revision the SDK should see.
 function hosts(made: Model): { name: string; slack: number; options: HostOptions }[] {

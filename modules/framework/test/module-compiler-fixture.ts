@@ -28,6 +28,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { TestContext } from 'node:test'
 
+import type { TestContext as VitestContext } from 'vitest'
+
 import type { Catalogue, SdkBinding } from '../src/build/compiler/index.ts'
 
 const fixture = join(import.meta.dirname, 'module-compiler')
@@ -114,10 +116,16 @@ export interface ProjectChanges {
   readonly leaky?: readonly ('leaky-lib' | 'leaky-node')[]
 }
 
-// A new copy of the fixture project, with its real path, as the compiler reports real paths.
-export function project(t: Pick<TestContext, 'after'>, changes: ProjectChanges = {}): string {
+// A new copy of the fixture project, with its real path, as the compiler reports real paths. It
+// takes either runner's test context while the tests that use it move from node:test to Vitest.
+export function project(
+  t: Pick<TestContext, 'after'> | Pick<VitestContext, 'onTestFinished'>,
+  changes: ProjectChanges = {},
+): string {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-module-compiler-')))
-  t.after(() => rmSync(temp, { recursive: true, force: true }))
+  const clean = () => rmSync(temp, { recursive: true, force: true })
+  if ('onTestFinished' in t) t.onTestFinished(clean)
+  else t.after(clean)
   const root = join(temp, 'module')
   cpSync(join(fixture, 'project'), root, { recursive: true })
   for (const name of ['sdk', 'react']) {

@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict'
 import { cpSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, before, test } from 'node:test'
+
+import { afterAll, beforeAll, test } from 'vitest'
 
 import { buildModule, bundle } from '../../framework/src/build/index.ts'
 import { tree } from '../../framework/test/module-compiler-fixture.ts'
@@ -26,11 +27,11 @@ import {
 
 let root = ''
 
-before(() => {
+beforeAll(() => {
   root = workspace()
 })
 
-after(() => removeWorkspace(root))
+afterAll(() => removeWorkspace(root))
 
 // Both later features with nothing guarding them, beside an error that has nothing to do with
 // them.

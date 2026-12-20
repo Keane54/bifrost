@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test } from 'node:test'
+
+import { test } from 'vitest'
 
 import { seedSha256 } from '../../protocol/src/run.ts'
 import type { Variant } from '../src/b3/fixture.ts'

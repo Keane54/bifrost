@@ -10,8 +10,6 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TestContext } from 'node:test'
-import { test } from 'node:test'
 import {
   getTouchingPropertyName,
   isCallExpression,
@@ -22,6 +20,8 @@ import type { FileSystemCallbacks } from 'typescript/fs'
 import { createFileSystemLayer, createFileSystemWithLib, serverFS } from 'typescript/fs'
 import type { Diagnostic, Program, SyntheticProjectId } from 'typescript/sync'
 import { API } from 'typescript/sync'
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
 
 const pin = '7.1.2'
 
@@ -77,7 +77,7 @@ function only(programs: readonly Program<SyntheticProjectId>[]): Program<Synthet
 
 function tempFolder(t: TestContext): string {
   const folder = mkdtempSync(join(tmpdir(), 'bifrost-capcheck-'))
-  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  t.onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
   return folder
 }
 
@@ -85,12 +85,16 @@ test('thePublicEntryPointsAreThereAndTheUnstableOnesAreGone', async () => {
   const require = createRequire(import.meta.url)
   const manifest = JSON.parse(readFileSync(require.resolve('typescript/package.json'), 'utf8'))
   assert.equal(manifest.version, pin)
+  // Node's own resolver finds each entry, as an import here goes through Vitest's loader, which
+  // refuses a path the package doesn't export without Node's error code.
   for (const entry of ['sync', 'async', 'fs', 'ast', 'path', 'proto']) {
     assert.ok(manifest.exports[`./${entry}`], entry)
-    await import(`typescript/${entry}`)
+    await import(import.meta.resolve(`typescript/${entry}`))
   }
   for (const entry of ['unstable/sync', 'unstable/async', 'unstable/fs', 'unstable/ast']) {
-    await assert.rejects(import(`typescript/${entry}`), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
+    assert.throws(() => import.meta.resolve(`typescript/${entry}`), {
+      code: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
+    })
   }
 })
 

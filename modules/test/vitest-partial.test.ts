@@ -11,23 +11,23 @@ import { scope } from '../scripts/vitest-partial.ts'
 
 const workspace = join(import.meta.dirname, '..')
 const onNodeTest =
-  "framework, create-module, protocol, capcheck and the workspace's test/, which run on node:test"
+  "framework, create-module, protocol and the workspace's test/, which run on node:test"
 const fullSuite = 'Run pnpm test for the full suite.'
 
 test('eachPartialRunNamesItsScopeWhatItSkipsAndTheFullSuite', () => {
   assert.deepEqual(scope(['run', '--project', '*:types']), [
-    'Host-check type tests only.',
-    `Skipped: the other tests of host-check, and ${onNodeTest}.`,
+    'Host-check and capcheck type tests only.',
+    `Skipped: the other tests of host-check and capcheck, and ${onNodeTest}.`,
     fullSuite,
   ])
   assert.deepEqual(scope(['run', '--changed']), [
-    'Host-check tests affected by your changes only.',
-    `Skipped: the other tests of host-check, and ${onNodeTest}.`,
+    'Host-check and capcheck tests affected by your changes only.',
+    `Skipped: the other tests of host-check and capcheck, and ${onNodeTest}.`,
     fullSuite,
   ])
   assert.deepEqual(scope(['run', '--changed', 'main']), scope(['run', '--changed']))
   assert.deepEqual(scope(['run', '--coverage']), [
-    'Host-check tests only, with coverage of host-check/src.',
+    'Host-check and capcheck tests only, with coverage of host-check/src and capcheck/src.',
     "Code that only runs bundled in a vm or in a child process reads 0%, as V8 can't see it there.",
     `Skipped: ${onNodeTest}.`,
     fullSuite,

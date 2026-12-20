@@ -6,7 +6,9 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, before, test } from 'node:test'
+
+import { afterAll, beforeAll, test } from 'vitest'
+
 import { OptionCompiler } from '../src/b3/compiler.ts'
 import type { Candidate } from '../src/b3/emit.ts'
 import { candidates } from '../src/b3/emit.ts'
@@ -17,11 +19,11 @@ import { exampleFiles, moduleProject, removeWorkspace, workspace } from '../src/
 const tsc = join(import.meta.dirname, '..', 'node_modules', '.bin', 'tsc')
 let root = ''
 
-before(() => {
+beforeAll(() => {
   root = workspace()
 })
 
-after(() => removeWorkspace(root))
+afterAll(() => removeWorkspace(root))
 
 const unavailableError =
   "error TS2322: Type 'string' is not assignable to type " +

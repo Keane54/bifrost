@@ -35,6 +35,17 @@ const projects = [
       },
     },
   },
+  {
+    test: {
+      name: 'capcheck',
+      root: 'capcheck',
+      include: ['test/*.test.ts'],
+      // The slowest test takes about 3 s on a quiet machine and the slowest set-up about 1.5 s,
+      // and both take several times that under load, so 30 s only stops a hang.
+      testTimeout: 30_000,
+      hookTimeout: 30_000,
+    },
+  },
 ]
 
 // The packages on Vitest, by project name less :types, which scripts/vitest-partial.ts reads to
