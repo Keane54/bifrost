@@ -394,6 +394,22 @@ async function imported(text: string): Promise<Record<string, unknown>> {
   return import(pathToFileURL(join(folder, 'file.ts')).href)
 }
 
+// The control for the scratch folder: Node runs its TypeScript, not Vite's loader, so an import
+// of a name only a type has is refused as Node refuses it, where Vite's loader would drop the
+// import and pass. It fails if the protocol project stops handing the scratch folder to Node.
+test('nodeRunsTheTypeScriptInTheScratchFolder', async () => {
+  const folder = mkdtempSync(join(scratch, 'control-'))
+  writeFileSync(join(folder, 'package.json'), '{ "type": "module" }\n')
+  writeFileSync(join(folder, 'shape.ts'), 'export type Shape = { size: number }\n')
+  const uses =
+    "import { Shape } from './shape.ts'\n\nexport const size = (shape: Shape) => shape.size\n"
+  writeFileSync(join(folder, 'uses.ts'), uses)
+  await assert.rejects(
+    import(pathToFileURL(join(folder, 'uses.ts')).href),
+    /does not provide an export named 'Shape'/,
+  )
+})
+
 const clientFile = (made: Map<string, string>, name: string) =>
   made.get(`modules/framework/src/client/generated/${name}`) ?? ''
 
