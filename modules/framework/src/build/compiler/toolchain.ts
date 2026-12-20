@@ -40,8 +40,10 @@ export function checkTypeScript(folder: string): void {
   try {
     manifest = createRequire(join(folder, 'index.js')).resolve('typescript/package.json')
   } catch {
-    throw new ModuleCompilerError(`${needs}, which isn't installed. ${fix}`)
+    throw new ModuleCompilerError(`${needs}, which isn't installed. ${fix}`, { toolchain: true })
   }
   const version = String(JSON.parse(readFileSync(manifest, 'utf8')).version)
-  if (!isCompatible(version)) throw new ModuleCompilerError(`${needs}, not ${version}. ${fix}`)
+  if (!isCompatible(version)) {
+    throw new ModuleCompilerError(`${needs}, not ${version}. ${fix}`, { toolchain: true })
+  }
 }

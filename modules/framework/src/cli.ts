@@ -9,7 +9,9 @@
 //
 // The exit codes: 0 when it built or released, 1 when it refused, as for a build the type check
 // stopped or a manifest Bifrost wouldn't take, 2 for a usage it doesn't take, with the usage on
-// stderr, and 3 when something went wrong in the tools themselves rather than in the module.
+// stderr, and 3 when something went wrong in the tools themselves rather than in the module, such
+// as TypeScript missing or a bug. With --json anywhere in the args, stdout holds one JSON document
+// whatever happens, a usage it doesn't take included.
 // Each command loads its own code only when it runs, so only building loads the bundler.
 import { relative } from 'node:path'
 
@@ -47,7 +49,7 @@ function parse(args: readonly string[]): Command | undefined {
 }
 
 // The refusals a module can earn, by the name of the error that carries one. Anything else is the
-// tools' own failure.
+// tools' own failure, and so is a ModuleCompilerError the compiler marks as the toolchain's.
 const refusals = new Set([
   'BuildError',
   'CheckError',
@@ -112,8 +114,12 @@ async function main(command: Command): Promise<number> {
 // and each of esbuild's errors as a finding.
 async function failed(error: unknown, command: Command): Promise<number> {
   const name = error instanceof Error ? error.name : ''
-  const bundled = typeof error === 'object' && error !== null && 'errors' in error
-  const refused = refusals.has(name) || bundled
+  // esbuild's own failure, which carries its errors and its warnings, as isBuildFailure in
+  // module-build.ts has it, so another error with an errors list, such as an AggregateError,
+  // isn't taken for one.
+  const bundled = error instanceof Error && 'errors' in error && 'warnings' in error
+  const toolchain = error instanceof Error && 'toolchain' in error && error.toolchain === true
+  const refused = (refusals.has(name) && !toolchain) || bundled
   const code = refused ? exitCodes.refused : exitCodes.internal
   const checked = name === 'CheckError'
   const diagnostics = checked ? (error as { diagnostics: ModuleDiagnostic[] }).diagnostics : []
@@ -164,9 +170,18 @@ function bundlerFindings(error: unknown): Finding[] {
   )
 }
 
-const command = parse(process.argv.slice(2))
+const args = process.argv.slice(2)
+const command = parse(args)
 if (command === undefined) {
   console.error(usage)
+  if (args.includes('--json')) {
+    try {
+      const { format } = await formatter()
+      console.log(format.formatJSON({ findings: [{ message: usage }] }, { outcome: 'usage' }))
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error))
+    }
+  }
   process.exitCode = exitCodes.usage
 } else {
   try {

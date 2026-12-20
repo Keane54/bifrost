@@ -1,7 +1,7 @@
 // Tests the bifrost-module command as Node runs it: what it prints and where, and what it exits
-// with, for a clean build, a build the type check stops, a manifest Bifrost refuses and a usage it
-// doesn't take, the same in JSON with --json, and --allow-unchecked. Vitest runs this file as it
-// is: pnpm exec vitest run framework/test/cli.test.ts, from modules/.
+// with, for a clean build, a build the type check stops, a manifest Bifrost refuses, a usage it
+// doesn't take and the tools' own failures, the same in JSON with --json, and --allow-unchecked.
+// Vitest runs this file as it is: pnpm exec vitest run framework/test/cli.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -18,9 +18,30 @@ const t = { onTestFinished }
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
 
 function command(root: string, ...args: string[]) {
-  const done = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' })
+  return commandWith([], root, ...args)
+}
+
+// The command with options for Node itself first, such as an --import.
+function commandWith(node: readonly string[], root: string, ...args: string[]) {
+  const done = spawnSync(process.execPath, [...node, cli, ...args], { cwd: root, encoding: 'utf8' })
   return { status: done.status, stdout: done.stdout, stderr: done.stderr }
 }
+
+// A module Node loads first, through --import, that makes resolving a package throw the error
+// given, so the command meets the tools failing as it would if the package were missing.
+const failing = (name: string, error: string) =>
+  `data:text/javascript,${encodeURIComponent(`
+import { registerHooks } from 'node:module'
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const resolved = nextResolve(specifier, context)
+    if (resolved.url.includes('/node_modules/${name}/')) throw ${error}
+    return resolved
+  },
+})
+`)}`
+
+const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>'
 
 const typeError = "const count: number = 'one'\n__bifrostSend([count])\n"
 const typeErrorLine =
@@ -75,13 +96,68 @@ test('aBuildTheCheckStopsExits1WithWhatItFound', () => {
 })
 
 test.each([
-  { usage: 'an unknown flag', args: ['build', '--verbose'] },
-  { usage: 'a flag twice', args: ['build', '--json', '--json'] },
-  { usage: '--json on release', args: ['release', 'v1.2.0', '--json'] },
-  { usage: 'a release with no tag', args: ['release', '--allow-unchecked'] },
-])('$usage exits 2 with the usage alone', ({ args }) => {
-  const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>\n'
-  assert.deepEqual(command(tempModule(t), ...args), { status: 2, stdout: '', stderr: usage })
+  { wrong: 'an unknown flag', args: ['build', '--verbose'] },
+  { wrong: 'a release with no tag', args: ['release', '--allow-unchecked'] },
+  { wrong: 'no command at all', args: [] },
+])('$wrong exits 2 with the usage alone', ({ args }) => {
+  const done = command(tempModule(t), ...args)
+  assert.deepEqual(done, { status: 2, stdout: '', stderr: `${usage}\n` })
+})
+
+// A usage it doesn't take with --json anywhere in it still gives one JSON document on stdout.
+test.each([
+  { wrong: 'an unknown flag', args: ['build', '--json', '--verbose'] },
+  { wrong: 'a flag twice', args: ['build', '--json', '--json'] },
+  { wrong: '--json on release', args: ['release', 'v1.2.0', '--json'] },
+  { wrong: '--json before the command', args: ['--json', 'build'] },
+])('$wrong in JSON exits 2 with the usage as its one finding', ({ args }) => {
+  const done = command(tempModule(t), ...args)
+  assert.equal(done.status, 2)
+  assert.deepEqual(JSON.parse(done.stdout), {
+    schemaVersion: 1,
+    outcome: 'usage',
+    diagnostics: [{ message: usage }],
+  })
+  assert.equal(done.stderr, `${usage}\n`)
+})
+
+// The tools' own failures exit 3, with their reason, whether a package won't load, an error that
+// carries a list of errors as an AggregateError does, which isn't esbuild's, or TypeScript
+// missing, which the compiler marks as the toolchain's rather than the module's. In JSON each is
+// the one document, failed, with the reason as its finding.
+const tools = [
+  {
+    failure: 'esbuild failing to load',
+    hook: failing('esbuild', "new Error('esbuild was loaded')"),
+    reason: 'esbuild was loaded',
+  },
+  {
+    failure: 'an error with a list of errors',
+    hook: failing('esbuild', "new AggregateError([new Error('one')], 'esbuild was loaded')"),
+    reason: 'esbuild was loaded',
+  },
+  {
+    failure: 'TypeScript missing',
+    hook: failing('typescript', "new Error('typescript was loaded')"),
+    reason:
+      "The module compiler needs TypeScript 7.1.2, which isn't installed. " +
+      'Run pnpm add -D typescript@7.1.2.',
+  },
+]
+
+test.each(tools)('$failure exits 3 with its reason', ({ hook, reason }) => {
+  const done = commandWith(['--import', hook], tempModule(t), 'build')
+  assert.deepEqual(done, { status: 3, stdout: '', stderr: `${reason}\n` })
+})
+
+test.each(tools)('$failure in JSON exits 3 as failed', ({ hook, reason }) => {
+  const done = commandWith(['--import', hook], tempModule(t), 'build', '--json')
+  assert.equal(done.status, 3, done.stderr)
+  assert.deepEqual(JSON.parse(done.stdout), {
+    schemaVersion: 1,
+    outcome: 'failed',
+    diagnostics: [{ message: reason }],
+  })
 })
 
 // Unchecked files stop a build unless --allow-unchecked lets them through, when they're shown on

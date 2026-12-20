@@ -1804,6 +1804,7 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
     () => checkTypeScript(folder),
     new ModuleCompilerError(
       `The module compiler needs TypeScript ${requiredTypeScript}, which isn't installed. ${fix}`,
+      { toolchain: true },
     ),
   )
   const installed = join(folder, 'node_modules', 'typescript')

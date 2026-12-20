@@ -6,11 +6,17 @@ import type { Manifest, Requires } from '../manifest.ts'
 import { byCodePoint, checkManifest } from '../manifest.ts'
 import type { Catalogue } from './catalogue.ts'
 
-// Inputs the compiler can't check a module with, with the reason in plain words.
+// Inputs the compiler can't check a module with, with the reason in plain words. toolchain marks
+// one that's about the tools rather than the module, such as TypeScript missing, which a command
+// tells apart from a module it refuses.
 export class ModuleCompilerError extends Error {
-  constructor(message: string) {
+  // Declared rather than initialised, so an error that isn't the toolchain's has no such field.
+  declare readonly toolchain?: true
+
+  constructor(message: string, options: { readonly toolchain?: boolean } = {}) {
     super(message)
     this.name = 'ModuleCompilerError'
+    if (options.toolchain === true) this.toolchain = true
   }
 }
 

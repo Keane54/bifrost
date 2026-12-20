@@ -300,6 +300,7 @@ function moduleSettings(): ModuleSettings {
   if (typeof target !== 'string' || !strings(lib) || !strings(types)) {
     throw new ModuleCompilerError(
       `The framework's module config at ${moduleConfig} has no lib list. Reinstall the framework.`,
+      { toolchain: true },
     )
   }
   return { target, lib, types }

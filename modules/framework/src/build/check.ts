@@ -59,6 +59,9 @@ export async function checkModule(
     const unchecked = diagnostics.some(each => each.code === 'BF-CAP-004')
     return { diagnostics, validation: unchecked ? 'partial' : 'full' }
   } finally {
-    compiler.close()
+    // A compiler that fails to close mustn't take the place of what the check found.
+    try {
+      compiler.close()
+    } catch {}
   }
 }

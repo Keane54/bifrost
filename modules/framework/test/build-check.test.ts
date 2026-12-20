@@ -8,9 +8,10 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { onTestFinished, test } from 'vitest'
+import { onTestFinished, test, vi } from 'vitest'
 import { blocks } from '../src/build/check.ts'
 import type { ModuleDiagnostic } from '../src/build/compiler/index.ts'
+import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import type { CheckError } from '../src/build/index.ts'
 import { buildModule } from '../src/build/index.ts'
 import { manifest, tempModule, tsconfig } from './temp-module.ts'
@@ -243,3 +244,32 @@ test.each(kinds)(
     assert.deepEqual([blocks(diagnostic, false), blocks(diagnostic, true)], stops)
   },
 )
+
+// A compiler that fails to close after the check doesn't take the place of what the check found,
+// or of a build that went ahead.
+test('aFailingCloseLeavesWhatTheCheckFound', async () => {
+  // The closes check makes itself go as usual, and the close once the check is done fails, as a
+  // compiler that has died would.
+  const [checking, closing] = [ModuleCompiler.prototype.check, ModuleCompiler.prototype.close]
+  const checked = new WeakSet<ModuleCompiler>()
+  vi.spyOn(ModuleCompiler.prototype, 'check').mockImplementation(async function (
+    this: ModuleCompiler,
+    module,
+  ) {
+    const result = await checking.call(this, module)
+    checked.add(this)
+    return result
+  })
+  const close = vi.spyOn(ModuleCompiler.prototype, 'close').mockImplementation(function (
+    this: ModuleCompiler,
+  ) {
+    closing.call(this)
+    if (checked.has(this)) throw new Error('The compiler had already gone.')
+  })
+  const root = tempModule(t, { 'src/module.tsx': "const count: number = 'one'\n" })
+  const error = await refused(root)
+  assert.deepEqual(codes(error.diagnostics), ['TS2322'])
+  const built = await buildModule({ root: tempModule(t) })
+  assert.equal(built.validation, 'full')
+  assert.ok(close.mock.calls.length >= 2)
+})
