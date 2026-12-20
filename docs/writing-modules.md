@@ -335,6 +335,11 @@ const search = bifrost.slack.search
 const found = search ? await search(query) : searchLoadedMessages(query)
 ```
 
+If you'd rather not keep a fallback, require the revision that brings the call instead.
+`bifrost-module fix --require slack@3 --dry-run` shows the change it would make to
+`bifrost-module.json` and what the type check would find afterwards, and `--apply` makes it. The
+call is always there after that, but a Bifrost older than that revision won't start the module.
+
 Whether a call is there says nothing about what the user allowed, so one you've tested for can
 still be refused with `not-allowed`. A hook over a call that isn't there makes no call and reports
 `not-available-yet` in its `error`. `bifrost.host.revision(capability)` gives the revision of a

@@ -1557,7 +1557,7 @@ test('theClientImportsNothingAModuleShouldntCarry', () => {
 })
 
 // And a module's bundle shows it: it carries the calls and the baseline, but nothing from the
-// catalogue, the protocol tooling or TypeScript.
+// catalogue, the protocol tooling, TypeScript or Eir.
 test('aBundleHoldsNoCompilerOrCatalogueCode', async () => {
   const code = await bundle(`
     import { bifrost, render, Text, useStorage } from '../src/index.ts'
@@ -1576,6 +1576,8 @@ test('aBundleHoldsNoCompilerOrCatalogueCode', async () => {
     'lockVersion',
     'typescript',
     'useCaseSensitiveFileNames',
+    'extend-module-config',
+    'stale-plan',
   ]
   for (const marker of tooling) assert.ok(!code.includes(marker), marker)
 })
