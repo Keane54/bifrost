@@ -70,7 +70,7 @@ function typeLines(text: string): number {
   return count
 }
 const minified = (code: string) =>
-  transformSync(code, { minify: true, format: 'esm', target: 'es2022' }).code
+  transformSync(code, { minify: true, format: 'esm', target: 'es2025' }).code
 
 const root = workspace()
 try {

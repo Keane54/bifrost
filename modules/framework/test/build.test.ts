@@ -15,6 +15,7 @@ import { buildModuleWithInputs } from '../src/build/module-build.ts'
 import type { SampleRefusal } from '../src/build/sample-data.ts'
 import { sampleRefusals, sampleRules } from '../src/build/sample-data.ts'
 import { runModule } from '../src/testing/index.ts'
+import { bundle as bundleTestModule } from './bundle.ts'
 import { findLet, readCaseTexts, readFields, readSwift, SwiftFields } from './swift-source.ts'
 import { manifest, code as moduleCode, tempModule } from './temp-module.ts'
 
@@ -483,4 +484,19 @@ test('theBuildReadsTheModuleConfigTheModuleExtends', async t => {
   assert.doesNotMatch(kept, /this\.value=1/)
   const older = await bundle({ root: installed('ES2020') })
   assert.match(older, /this\.value=1/)
+})
+
+// The bundle is for ES2025, the newest edition esbuild 0.28.2 takes. Against es2022 that changes
+// one thing, a regexp with the v flag, which ES2024 and later keep as a literal where es2022 turns
+// it into new RegExp. The test modules' own bundle (test/bundle.ts) has the same target.
+test('theBundleIsForES2025', async t => {
+  const source = 'const letters = /[\\p{L}--[a-z]]/v\n__bifrostSend([letters.flags])\n'
+  const literal = /\/\[\\p\{L\}--\[a-z\]\]\/v/
+  for (const code of [
+    await bundle({ root: tempModule(t, { 'src/module.tsx': source }) }),
+    await bundleTestModule(source),
+  ]) {
+    assert.match(code, literal)
+    assert.doesNotMatch(code, /new RegExp/)
+  }
 })

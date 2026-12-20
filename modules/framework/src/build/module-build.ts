@@ -51,7 +51,7 @@ export async function bundleWithInputs(
     write: false,
     bundle: true,
     format: 'iife',
-    target: 'es2022',
+    target: 'es2025',
     jsx: 'automatic',
     minify: true,
     define: { 'process.env.NODE_ENV': '"production"' },
