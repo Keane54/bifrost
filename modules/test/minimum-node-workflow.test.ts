@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -181,7 +182,9 @@ test('theJobRunsOnEveryChangeToWhatTheModuleToolsRunOn', () => {
 
 // Runs the command check as GitHub runs a step, with the PATH's node first, or a stand-in for it.
 // The checkout the step sees is a stand-in too, whose modules/framework/lib/cli.js only imports
-// the framework's src/cli.ts, as pnpm test's packages test rebuilds the real lib/ at the same time.
+// the framework's src/cli.ts, as pnpm test's packages test rebuilds the real lib/ at the same time,
+// with the framework's module config and package.json beside it, which the smoke module's tsconfig
+// extends.
 function runCheck(t: TestContext, node?: string) {
   const temp = tempFolder(t)
   const bin = join(temp, 'bin')
@@ -196,6 +199,9 @@ function runCheck(t: TestContext, node?: string) {
   writeFileSync(join(checkout, 'package.json'), '{ "type": "module" }\n')
   const cli = pathToFileURL(join(workspace, 'framework', 'src', 'cli.ts')).href
   writeFileSync(join(lib, 'cli.js'), `import ${JSON.stringify(cli)}\n`)
+  for (const file of ['tsconfig.module.json', 'package.json']) {
+    copyFileSync(join(workspace, 'framework', file), join(lib, '..', file))
+  }
   const path = [bin, dirname(process.execPath), process.env.PATH].join(delimiter)
   const script = step(job(workflow, 'create-module'), "Check the framework's command").run ?? ''
   return runStep(script, {

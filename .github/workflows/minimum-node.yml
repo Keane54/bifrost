@@ -91,7 +91,9 @@ jobs:
       - name: Run create-module's tests
         run: pnpm --dir modules exec vitest run --project create-module
 
-      # The command gives its usage with nothing to do, and builds a module of one panel.
+      # The command gives its usage with nothing to do, and type checks and builds a module of one
+      # panel, whose tsconfig extends the framework's module config and which declares the one host
+      # global its code uses.
       - name: Check the framework's command
         run: |
           cli="$GITHUB_WORKSPACE/modules/framework/lib/cli.js"
@@ -108,5 +110,8 @@ jobs:
           echo "{\"framework\": 1, $manifest, \"panels\": [$panel]}" > "$module/bifrost-module.json"
           echo "__bifrostSend([['create', 1, 'Panel', { id: 'main' }], ['append', 0, 1]])" \
             > "$module/src/module.tsx"
+          echo "declare function __bifrostSend(batch: unknown[]): void" > "$module/src/host.d.ts"
+          config="$GITHUB_WORKSPACE/modules/framework/tsconfig.module.json"
+          echo "{\"extends\": \"$config\", \"include\": [\"src\"]}" > "$module/tsconfig.json"
           cd "$module"
           node "$cli" build
