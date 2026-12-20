@@ -50,7 +50,9 @@ import type { Minimum, MinimumSource } from './requirements.ts'
 import {
   floorOf,
   ModuleCompilerError,
+  permissionsOf,
   proposedManifest,
+  redundantOf,
   revisionsOf,
   unmeetable,
 } from './requirements.ts'
@@ -108,6 +110,8 @@ export interface CapabilityDiagnostic {
   readonly source: MinimumSource
   // The manifest checked, whose permissions and requires the minimum was worked out from.
   readonly manifest: string
+  // When a permission the manifest asks for set the minimum, which one.
+  readonly permission?: string
   // Guard the call and choose a fallback, or require the newer revision.
   readonly fixes: readonly ['guard', 'raise-minimum']
   // When a // @ts-ignore or // @ts-expect-error above the call hides TypeScript's error, which
@@ -248,6 +252,12 @@ export interface Diagnostics {
   // The revision of each capability the check counted on, and where each one came from.
   readonly minimums: Readonly<Record<string, number>>
   readonly sources: Readonly<Record<string, MinimumSource>>
+  // For each minimum a permission set, the permission, left out when none did.
+  readonly permissions?: Readonly<Record<string, string>>
+  // The manifest's requires entries that set no minimum, as the baseline or a permission already
+  // guarantees as much, by name in code point order, left out when there are none. A fix can drop
+  // one without changing anything a host does.
+  readonly redundant?: readonly string[]
   readonly diagnostics: readonly ModuleDiagnostic[]
 }
 
@@ -383,6 +393,12 @@ export class ModuleCompiler {
     const floor = floorOf(manifest, this.#catalogue)
     const minimums = revisionsOf(floor)
     const sources = sourcesOf(floor)
+    const permissions = permissionsOf(floor)
+    const redundant = redundantOf(manifest.requires ?? {}, floor)
+    const provenance = {
+      ...(Object.keys(permissions).length === 0 ? {} : { permissions }),
+      ...(redundant.length === 0 ? {} : { redundant }),
+    }
     const declarations = this.#declarations(manifest)
     const unmet = unmeetable(manifest.requires ?? {}, this.#catalogue).map(
       (each): RequirementDiagnostic => ({
@@ -430,7 +446,9 @@ export class ModuleCompiler {
         return mapped === undefined ? [] : [mapped]
       }),
     ]
-    if (session.nullChecks) return { minimums, sources, diagnostics: [...unmet, ...diagnostics] }
+    if (session.nullChecks) {
+      return { minimums, sources, ...provenance, diagnostics: [...unmet, ...diagnostics] }
+    }
     const setting: ConfigurationDiagnostic = {
       code: 'BF-CAP-003',
       file: tsconfig,
@@ -438,7 +456,7 @@ export class ModuleCompiler {
       column: null,
       setting: 'strictNullChecks',
     }
-    return { minimums, sources, diagnostics: [...unmet, setting, ...diagnostics] }
+    return { minimums, sources, ...provenance, diagnostics: [...unmet, setting, ...diagnostics] }
   }
 
   #declarations(manifest: Manifest): ClientDeclarations {
@@ -497,6 +515,7 @@ export class ModuleCompiler {
           minimum: minimum.revision,
           introduced: operation.introduced,
           source: minimum.source,
+          ...(minimum.permission === undefined ? {} : { permission: minimum.permission }),
           manifest: inputs.name,
           fixes: ['guard', 'raise-minimum'],
           ...(found.suppressedBy === undefined ? {} : { suppressedBy: found.suppressedBy }),

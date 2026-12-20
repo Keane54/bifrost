@@ -25,6 +25,8 @@ export type MinimumSource = 'baseline' | 'permission' | 'requires'
 export interface Minimum {
   readonly revision: number
   readonly source: MinimumSource
+  // For a minimum a permission set, which permission it was.
+  readonly permission?: string
 }
 
 // What the floor reads from a manifest.
@@ -43,7 +45,13 @@ export function floorOf(manifest: FloorManifest, catalogue: Catalogue): Record<s
         { revision: baseline, source: 'baseline' },
         ...catalogue.permissions
           .filter(each => each.capability === name && asked.has(each.id))
-          .map((each): Minimum => ({ revision: each.introduced, source: 'permission' })),
+          .map(
+            (each): Minimum => ({
+              revision: each.introduced,
+              source: 'permission',
+              permission: each.id,
+            }),
+          ),
         ...(Object.hasOwn(requires, name)
           ? [{ revision: requires[name] ?? 0, source: 'requires' } as const]
           : []),
@@ -55,6 +63,27 @@ export function floorOf(manifest: FloorManifest, catalogue: Catalogue): Record<s
       return [name, highest]
     }),
   )
+}
+
+// The permission that set each minimum a permission set, by capability.
+export function permissionsOf(floor: Readonly<Record<string, Minimum>>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(floor).flatMap(([name, { permission }]) =>
+      permission === undefined ? [] : [[name, permission]],
+    ),
+  )
+}
+
+// The requires entries that set no minimum, as the baseline or a permission already guarantees as
+// much or more, by capability name in code point order. One for a capability the catalogue
+// doesn't know isn't among them, as BF-CAP-002 covers it.
+export function redundantOf(
+  requires: Readonly<Requires>,
+  floor: Readonly<Record<string, Minimum>>,
+): string[] {
+  return Object.keys(requires)
+    .filter(name => floor[name] !== undefined && floor[name].source !== 'requires')
+    .sort(byCodePoint)
 }
 
 // Each capability's minimum revision on its own, as the declarations take it.
