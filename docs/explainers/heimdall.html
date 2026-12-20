@@ -704,8 +704,10 @@ and can answer its calls from sample data, so an author never has to install the
   panels, but keeps the list, so the modules come back when it's turned on again. Installed modules run on, and
   an install's or an update's approval stays. A module runs while any of its panels is open and stops when the
   last one closes, and Bifrost kills every host as it quits, once its last saves are done.</p></div>
-  <div class="card win"><h3>Reloading as you build</h3><p>FSEvents watches each dev module's folder for its two
-  files, and for <code>sample-data.json</code> in sample mode. 300 ms after the last change the module reloads
+  <div class="card win"><h3>Reloading as you build</h3><p>kqueue watches each dev module's folder for its two
+  files and its publication record, and for <code>sample-data.json</code> in sample mode, with FSEvents as a hint
+  and a one-second poll while a dev module is loaded to catch anything both miss. 300 ms after the last change
+  the module reloads
   exactly as Reload would, approvals included, so a rebuild shows up on its own and a new permission still
   asks.</p></div>
   <div class="card win"><h3>Use sample data</h3><p>A dev module's switch that answers its data calls from
@@ -795,6 +797,7 @@ authors.</p>
   <code>GitHubWeb.swift</code>, <code>GitHubCLI.swift</code> and <code>Heimdall/Model/GitHubRepo.swift</code>,
   <code>Release.swift</code>, <code>ReleaseRefusal.swift</code></td></tr>
   <tr><td>The author's tools</td><td><code>BifrostFoundation/Services/FolderWatcher.swift</code>,
+  <code>FolderReconciler.swift</code>, <code>FolderPoll.swift</code>,
   <code>Heimdall/Model/SampleData.swift</code>,
   <code>Heimdall/Services/Capabilities/CapabilitySamples.swift</code></td></tr>
   <tr><td>The wiring</td><td><code>BifrostApp/UI/Shell.swift</code>,
