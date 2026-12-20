@@ -9,7 +9,9 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, test } from 'node:test'
+
+import { afterAll, test } from 'vitest'
+
 import { job, runStep, step } from '../../test/workflow.ts'
 import { loadSpecs, SpecError } from '../src/check.ts'
 import { docsTables } from '../src/emit-docs.ts'
@@ -28,7 +30,7 @@ import { run } from '../src/run.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-releases-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
 const noDocs: RunOptions = { noDocs: true }
 const withBase = (base: string): RunOptions => ({ ...noDocs, base })

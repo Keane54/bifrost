@@ -15,8 +15,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+
+import { afterAll, test } from 'vitest'
 
 import { loadSpecs } from '../src/check.ts'
 import { envelope } from '../src/emit-swift.ts'
@@ -34,7 +35,7 @@ import { laterFixture } from './later.ts'
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const golden = join(import.meta.dirname, 'golden')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-emit-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
 // A test's own repo has no modules.md, so its runs write no tables.
 const noDocs: RunOptions = { noDocs: true }

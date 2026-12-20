@@ -19,7 +19,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { after, test } from 'node:test'
+
+import { afterAll, test } from 'vitest'
 
 import { loadSpecs, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
@@ -44,7 +45,7 @@ type Loose = any
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-lock-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
 // A test's own repo has no modules.md, so its runs write no tables.
 const noDocs: RunOptions = { noDocs: true }

@@ -46,6 +46,19 @@ const projects = [
       hookTimeout: 30_000,
     },
   },
+  {
+    test: {
+      name: 'protocol',
+      root: 'protocol',
+      include: ['test/*.test.ts'],
+      // The slowest tests make git repos and take about 4 s on a quiet machine, several times that
+      // under load, so 30 s only stops a hang.
+      testTimeout: 30_000,
+      // The emit tests run the TypeScript the generator writes to their scratch folder, and Node
+      // loads it there rather than Vite, so Node's own type stripping and imports still judge it.
+      server: { deps: { external: [/\/bifrost-protocol-emit-[^/]+\//] } },
+    },
+  },
 ]
 
 // The packages on Vitest, by project name less :types, which scripts/vitest-partial.ts reads to
@@ -68,6 +81,9 @@ export default defineConfig({
     unstubGlobals: true,
     unstubEnvs: true,
     setupFiles: [join(import.meta.dirname, 'vitest.setup.ts')],
+    // test.each puts a case's name in its title in full, rather than cutting it at 40 characters,
+    // so every case keeps the name it had under node:test.
+    taskTitleValueFormatTruncate: 0,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'json', 'json-summary'],

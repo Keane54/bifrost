@@ -10,24 +10,24 @@ import { test } from 'node:test'
 import { scope } from '../scripts/vitest-partial.ts'
 
 const workspace = join(import.meta.dirname, '..')
-const onNodeTest =
-  "framework, create-module, protocol and the workspace's test/, which run on node:test"
+const onNodeTest = "framework, create-module and the workspace's test/, which run on node:test"
 const fullSuite = 'Run pnpm test for the full suite.'
 
 test('eachPartialRunNamesItsScopeWhatItSkipsAndTheFullSuite', () => {
   assert.deepEqual(scope(['run', '--project', '*:types']), [
-    'Host-check and capcheck type tests only.',
-    `Skipped: the other tests of host-check and capcheck, and ${onNodeTest}.`,
+    'Host-check, capcheck and protocol type tests only.',
+    `Skipped: the other tests of host-check, capcheck and protocol, and ${onNodeTest}.`,
     fullSuite,
   ])
   assert.deepEqual(scope(['run', '--changed']), [
-    'Host-check and capcheck tests affected by your changes only.',
-    `Skipped: the other tests of host-check and capcheck, and ${onNodeTest}.`,
+    'Host-check, capcheck and protocol tests affected by your changes only.',
+    `Skipped: the other tests of host-check, capcheck and protocol, and ${onNodeTest}.`,
     fullSuite,
   ])
   assert.deepEqual(scope(['run', '--changed', 'main']), scope(['run', '--changed']))
   assert.deepEqual(scope(['run', '--coverage']), [
-    'Host-check and capcheck tests only, with coverage of host-check/src and capcheck/src.',
+    'Host-check, capcheck and protocol tests only, with coverage of host-check/src, capcheck/src ' +
+      'and protocol/src.',
     "Code that only runs bundled in a vm or in a child process reads 0%, as V8 can't see it there.",
     `Skipped: ${onNodeTest}.`,
     fullSuite,

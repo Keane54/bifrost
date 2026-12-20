@@ -8,14 +8,16 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, test } from 'node:test'
+
+import { afterAll, describe, test } from 'vitest'
+
 import type { Problem } from '../src/check.ts'
 import { loadSpecs, problemLine, SpecError } from '../src/check.ts'
 import { isSafePattern, parsePattern } from '../src/pattern.ts'
 
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
 const emDash = String.fromCodePoint(0x2014)
 const rlo = String.fromCodePoint(0x202e)
@@ -1547,18 +1549,16 @@ test('aDashOrHiddenCharacterInAValuePasses', () => {
   assert.deepEqual(problems(write(files)), [])
 })
 
-test('eachBadSpecIsRefused', async t => {
-  for (const bad of badCases) {
-    await t.test(bad.name, () => {
-      const files = goodFiles()
-      bad.change(files)
-      const found = problems(write(files, bad.raw?.(files)))
-        .map(problemLine)
-        .sort()
-      const wanted = [{ file: bad.file, path: bad.path, message: bad.message }, ...(bad.more ?? [])]
-      assert.deepEqual(found, wanted.map(problemLine).sort())
-    })
-  }
+describe('eachBadSpecIsRefused', () => {
+  test.each(badCases)('$name', bad => {
+    const files = goodFiles()
+    bad.change(files)
+    const found = problems(write(files, bad.raw?.(files)))
+      .map(problemLine)
+      .sort()
+    const wanted = [{ file: bad.file, path: bad.path, message: bad.message }, ...(bad.more ?? [])]
+    assert.deepEqual(found, wanted.map(problemLine).sort())
+  })
 })
 
 test('aSpecFileCoreJsonDoesntListIsRefused', () => {

@@ -15,7 +15,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, test } from 'node:test'
+
+import { afterAll, test } from 'vitest'
 
 import { loadSpecs } from '../src/check.ts'
 import type { TableName } from '../src/emit-docs.ts'
@@ -31,7 +32,7 @@ import type { Spec } from '../src/spec.ts'
 const protocol = join(import.meta.dirname, '..')
 const good = join(import.meta.dirname, 'fixtures', 'good')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-protocol-docs-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
 const names: TableName[] = ['calls', 'refusals', 'call-caps', 'releases']
 // The tables the specs make, which the release table doesn't touch.
