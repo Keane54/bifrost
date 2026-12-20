@@ -3,13 +3,13 @@ name: Module host check
 # Two kinds of run check the module host, the process Heimdall runs each module in.
 #
 # The contract job runs on each pull request and push to main that changes what the renderer or
-# the host is made of: the module workspace's lockfile and shared settings, the framework's source
-# and build settings, the check app and its test module, the host's Swift and its package, the
-# scripts that build them, and this workflow. It builds the check app ad hoc with
-# scripts/module-host-check/contract.sh, with no secrets and no signing, and runs the test module
-# in the real host, so a React or react-reconciler bump that breaks the renderer fails on its PR
-# before it merges. A new push to a pull request stops that PR's old contract run, but a run on
-# main always completes. Its report stays as an artifact for seven days.
+# the host is made of: the Node it builds with, the module workspace's lockfile and shared
+# settings, the framework's source and build settings, the check app and its test module, the
+# host's Swift and its package, the scripts that build them, and this workflow. It builds the
+# check app ad hoc with scripts/module-host-check/contract.sh, with no secrets and no signing, and
+# runs the test module in the real host, so a React or react-reconciler bump that breaks the
+# renderer fails on its PR before it merges. A new push to a pull request stops that PR's old
+# contract run, but a run on main always completes. Its report stays as an artifact for seven days.
 #
 # It also runs on any change to ci.yml or release.yml, as they pin the same Xcode as this workflow
 # (modules/test/host-check-workflow.test.ts holds the pins together), so a new Xcode always gets a
@@ -40,6 +40,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - .node-version
       - modules/pnpm-lock.yaml
       - modules/package.json
       - modules/pnpm-workspace.yaml
@@ -60,6 +61,7 @@ on:
   push:
     branches: [main]
     paths:
+      - .node-version
       - modules/pnpm-lock.yaml
       - modules/package.json
       - modules/pnpm-workspace.yaml
@@ -112,12 +114,13 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # The test module's build runs its TypeScript in Node, which needs 24 or later to strip the
-      # types. No cache, as the workflow only runs by hand.
+      # The test module's build runs its TypeScript in Node, which strips the types, on the newest
+      # patch of the major in .node-version. No cache, as the workflow only runs by hand.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
 
       # With no identity the script signs ad hoc, and the sign job signs the app again for real.
@@ -416,12 +419,14 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      # The test module's build runs its TypeScript in Node, which needs 24 or later to strip the
-      # types. No cache, so each run installs from the lockfile it's checking.
+      # The test module's build runs its TypeScript in Node, which strips the types, on the newest
+      # patch of the major in .node-version. No cache, so each run installs from the lockfile it's
+      # checking.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
 
       # Builds the check app ad hoc, runs its checks with --ci and fails on any FAIL.

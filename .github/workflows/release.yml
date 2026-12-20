@@ -114,7 +114,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
 
       # Each release that bundles the module host needs its row in modules/protocol/releases.json
@@ -605,7 +606,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
 
       - name: Install dependencies
@@ -667,7 +669,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
+          check-latest: true
           package-manager-cache: false
 
       - name: Install the module workspace
@@ -729,11 +732,13 @@ jobs:
       APP_VERSION: ${{ needs.check.outputs.app_version }}
 
     steps:
-      # No cache, as this job holds a publish token.
+      # No cache, as this job holds a publish token. There's no checkout to read .node-version
+      # from, so it names the same major.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24"
+          node-version: "26"
+          check-latest: true
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
@@ -742,8 +747,8 @@ jobs:
           lowest=11.5.1
           found=$(npm --version)
           if [ "$(printf '%s\n' "$lowest" "$found" | sort -V | head -n 1)" != "$lowest" ]; then
-            message="Trusted publishing needs npm $lowest or later, and this runner's Node 24 has"
-            echo "::error::$message npm $found. Pin a newer Node 24 in this job."
+            message="Trusted publishing needs npm $lowest or later, and this runner's Node 26 has"
+            echo "::error::$message npm $found. Pin a newer Node 26 in this job."
             exit 1
           fi
           echo "npm $found can use trusted publishing."

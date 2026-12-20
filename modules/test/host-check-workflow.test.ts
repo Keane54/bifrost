@@ -1,7 +1,8 @@
 // The host check workflow, read job by job from module-host-check.yml. A pull request runs the
 // branch's own code, so the contract job it starts holds no secret and can't ask for a token, and
 // the three jobs of the signed run only ever start by hand on main. Every workflow pins the same
-// Xcode, and a change to any of them starts a contract run. No job in this workflow or the Release
+// Xcode, and a change to any of them starts a contract run, and every job that sets up Node, the
+// scaffold's included, takes the Node in .node-version. No job in this workflow or the Release
 // one unpacks a ZIP before check-zip.sh has checked it in the same step, leaves the folder
 // unchecked after, or can carry on past a failed check through its shell, a set or
 // continue-on-error. The sign jobs in both remove the key files, and the Release one its
@@ -18,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { basename, delimiter, join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { test } from 'node:test'
 import {
@@ -35,7 +36,8 @@ import {
   workflowHead,
 } from './workflow.ts'
 
-const workflows = join(import.meta.dirname, '..', '..', '.github', 'workflows')
+const repo = join(import.meta.dirname, '..', '..')
+const workflows = join(repo, '.github', 'workflows')
 const workflow = readFileSync(join(workflows, 'module-host-check.yml'), 'utf8')
 const release = readFileSync(join(workflows, 'release.yml'), 'utf8')
 
@@ -67,6 +69,7 @@ test('theContractRunsOnEveryChangeToTheRendererOrTheHost', () => {
     ['workflow_dispatch:', 'pull_request:', 'push:'],
   )
   const paths = [
+    '.node-version',
     'modules/pnpm-lock.yaml',
     'modules/package.json',
     'modules/pnpm-workspace.yaml',
@@ -131,7 +134,8 @@ test('theContractRunsOnEveryChangeToTheRendererOrTheHost', () => {
   )
   assert.deepEqual(step(contract, 'Checkout code').with, ['persist-credentials: false'])
   assert.deepEqual(step(contract, 'Setup Node.js').with, [
-    'node-version: "24"',
+    'node-version-file: .node-version',
+    'check-latest: true',
     'package-manager-cache: false',
   ])
   assert.deepEqual(
@@ -182,6 +186,61 @@ test('theXcodePinIsTheSameEverywhere', () => {
     for (const file of ['ci.yml', 'release.yml', 'module-host-check.yml']) {
       assert.ok(paths.includes(`- .github/workflows/${file}`), `${event} misses ${file}`)
     }
+  }
+})
+
+// Every job that sets up Node gets the newest patch of the one major .node-version names, so CI,
+// the release and a module's own release all run the same Node, and none of them sits on an older
+// patch a runner image happens to have cached. A job with a checkout reads the file once it's
+// checked out. npm-publish checks nothing out, and the scaffold's workflow runs in a module's own
+// repo, which has no .node-version, so those two name the same major. A change to the file starts
+// a contract run, as the contract job builds with that Node.
+test('everyJobSetsUpTheNodeInNodeVersion', () => {
+  const pinned = readFileSync(join(repo, '.node-version'), 'utf8')
+  assert.match(pinned, /^\d+\n$/)
+  const major = pinned.trim()
+  const scaffold = join(repo, 'modules', 'create-module', 'template', 'github', 'workflows')
+  const found: string[] = []
+  for (const path of [
+    join(workflows, 'ci.yml'),
+    join(workflows, 'module-host-check.yml'),
+    join(workflows, 'release.yml'),
+    join(scaffold, 'release.yml'),
+  ]) {
+    const file = path.startsWith(scaffold) ? 'scaffold' : basename(path)
+    for (const [name, body] of readJobs(readFileSync(path, 'utf8'))) {
+      const each = steps(body)
+      const checkout = each.findIndex(one => one.uses?.startsWith('actions/checkout@'))
+      for (const [index, one] of each.entries()) {
+        if (!one.uses?.startsWith('actions/setup-node@')) continue
+        const where = `${file} ${name}`
+        found.push(where)
+        const readsTheFile = file !== 'scaffold' && checkout >= 0 && checkout < index
+        const version = readsTheFile
+          ? 'node-version-file: .node-version'
+          : `node-version: "${major}"`
+        assert.deepEqual(one.with.slice(0, 2), [version, 'check-latest: true'], where)
+        assert.equal(one.with.filter(line => /^node-version/.test(line)).length, 1, where)
+      }
+    }
+  }
+  assert.deepEqual(found, [
+    'ci.yml checks',
+    'ci.yml release-config',
+    'module-host-check.yml build',
+    'module-host-check.yml contract',
+    'release.yml check',
+    'release.yml publish',
+    'release.yml npm-pack',
+    'release.yml npm-publish',
+    'scaffold check',
+    'scaffold release',
+  ])
+
+  const on = under(workflow.split('\n'), 'on', 0)
+  for (const event of ['pull_request', 'push']) {
+    const paths = under(under(on, event, 0), 'paths', 0)
+    assert.ok(paths.includes('- .node-version'), `${event} misses .node-version`)
   }
 })
 

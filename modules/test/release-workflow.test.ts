@@ -380,7 +380,11 @@ test('theReleaseJobsKeepTheirRoles', () => {
     'persist-credentials: false',
   ])
   const node = step(pack, 'Setup Node.js')
-  assert.deepEqual(node.with, ['node-version: "24"', 'package-manager-cache: false'])
+  assert.deepEqual(node.with, [
+    'node-version-file: .node-version',
+    'check-latest: true',
+    'package-manager-cache: false',
+  ])
   assert.equal(
     step(pack, 'Install the module workspace').run,
     'pnpm --dir modules install --frozen-lockfile --ignore-scripts',
@@ -421,7 +425,8 @@ test('theReleaseJobsKeepTheirRoles', () => {
   const actions = steps(publish).flatMap(each => (each.uses ? [each.uses.split('@')[0]] : []))
   assert.deepEqual(actions, ['actions/setup-node', 'actions/download-artifact'])
   assert.deepEqual(step(publish, 'Setup Node.js').with, [
-    'node-version: "24"',
+    'node-version: "26"',
+    'check-latest: true',
     'registry-url: https://registry.npmjs.org',
     'package-manager-cache: false',
   ])
@@ -578,8 +583,8 @@ test('anOldNpmStopsThePublishWithAClearLine', t => {
     assert.equal(done.status, 1, version)
     assert.equal(
       done.stdout,
-      `::error::Trusted publishing needs npm 11.5.1 or later, and this runner's Node 24 has npm ` +
-        `${version}. Pin a newer Node 24 in this job.\n`,
+      `::error::Trusted publishing needs npm 11.5.1 or later, and this runner's Node 26 has npm ` +
+        `${version}. Pin a newer Node 26 in this job.\n`,
     )
   }
 })

@@ -206,7 +206,8 @@ test('onlyTheReleaseJobCanWriteAndItRunsNoTests', () => {
     const node = steps.filter(step => uses(step, 'actions/setup-node'))
     assert.equal(node.length, 1)
     assert.deepEqual(pairs(child(node[0] ?? [], 'with').children), [
-      'node-version: "24"',
+      'node-version: "26"',
+      'check-latest: true',
       'package-manager-cache: false',
     ])
   }
