@@ -25,24 +25,20 @@ export const floorLimited: readonly LaterBuiltIn[] = Object.freeze([
   { name: 'Iterator.concat', macOS: '26.4' },
 ])
 
-// What a module can't use on any release of macOS 26. Shared memory is off in every JSContext,
-// and Atomics.waitAsync is only installed for JavaScriptCore's default VM, not an API context.
-// The host turns WebAssembly off. Explicit resource management, ShadowRealm and Temporal are
-// behind flags that are off in every 26.x release, which a later macOS could turn on. Node's and
-// the web's globals aren't there: a fresh JSContext has none of them, and the host adds only
+// What a module can't use on any release of macOS 26, in two parts by why it's missing, as a later
+// macOS can change one and not the other.
+
+// What the host keeps from a module on every macOS, through the context it makes, its options and
+// its prelude. Shared memory is off in every JSContext, and Atomics.waitAsync is only installed for
+// JavaScriptCore's default VM, not an API context. The host turns WebAssembly off. Node's and the
+// web's globals aren't there: a fresh JSContext has none of them, and the host adds only
 // setTimeout, clearTimeout, queueMicrotask, console and its own __bifrost names. That console,
 // which replaces JavaScriptCore's own, has log, info, warn, error and debug and nothing else, so
 // the other methods a console usually has are missing too.
-export const hostExcluded: readonly string[] = Object.freeze([
+export const withheldByHost: readonly string[] = Object.freeze([
   'SharedArrayBuffer',
   'Atomics.waitAsync',
   'WebAssembly',
-  'DisposableStack',
-  'AsyncDisposableStack',
-  'Symbol.dispose',
-  'Symbol.asyncDispose',
-  'ShadowRealm',
-  'Temporal',
   'fetch',
   'process',
   'Buffer',
@@ -98,4 +94,22 @@ export const hostExcluded: readonly string[] = Object.freeze([
   'console.trace',
   'console.profile',
   'console.profileEnd',
+])
+
+// What JavaScriptCore itself keeps behind feature flags that are off in every 26.x release:
+// explicit resource management, ShadowRealm and Temporal. A later macOS could turn one on, and
+// then it moves to floorLimited with the first macOS that has it.
+export const behindEngineFlags: readonly string[] = Object.freeze([
+  'DisposableStack',
+  'AsyncDisposableStack',
+  'Symbol.dispose',
+  'Symbol.asyncDispose',
+  'ShadowRealm',
+  'Temporal',
+])
+
+// Everything a module can't use on any release of macOS 26, which is both of the above.
+export const hostExcluded: readonly string[] = Object.freeze([
+  ...withheldByHost,
+  ...behindEngineFlags,
 ])

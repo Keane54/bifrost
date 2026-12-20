@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { test } from 'vitest'
+import { describe, test } from 'vitest'
 
 import { icons } from '../src/blocks/schema.ts'
 import type { ManifestRefusal } from '../src/build/manifest.ts'
@@ -485,7 +485,7 @@ test('aVersionAndCodeHashBifrostWouldRefuseAreRefused', () => {
 
 // Each value is checked in the order Bifrost checks it, so a manifest with two things wrong hears
 // about the same one from both.
-test('theChecksGoInBifrostsOrder', () => {
+describe('theChecksGoInBifrostsOrder', () => {
   const bad = {
     id: 'X',
     name: '',
@@ -496,21 +496,25 @@ test('theChecksGoInBifrostsOrder', () => {
     version: '1',
     codeSha256: 'x',
   }
-  const order: [keyof typeof bad, ManifestRefusal][] = [
-    ['id', 'badID'],
-    ['name', 'badName'],
-    ['panels', 'badPanels'],
-    ['permissions', 'unknownPermission'],
-    ['suggests', 'badSuggests'],
-    ['requires', 'badRequires'],
-    ['version', 'badVersion'],
-    ['codeSha256', 'badCodeHash'],
+  const order: { key: keyof typeof bad; refusal: ManifestRefusal }[] = [
+    { key: 'id', refusal: 'badID' },
+    { key: 'name', refusal: 'badName' },
+    { key: 'panels', refusal: 'badPanels' },
+    { key: 'permissions', refusal: 'unknownPermission' },
+    { key: 'suggests', refusal: 'badSuggests' },
+    { key: 'requires', refusal: 'badRequires' },
+    { key: 'version', refusal: 'badVersion' },
+    { key: 'codeSha256', refusal: 'badCodeHash' },
   ]
-  order.forEach(([key, refusal], index) => {
-    const fields = Object.fromEntries(order.slice(index).map(([each]) => [each, bad[each]]))
-    const shown = refusal === 'unknownPermission' ? 'read-files' : ''
-    refused(manifest(fields), refusal, shown, key)
-  })
+  // Each key wrong along with every key after it, so it's the one refused.
+  test.each(order.map((each, index) => ({ ...each, index })))(
+    '$key comes before everything after it, as $refusal',
+    ({ refusal, index }) => {
+      const fields = Object.fromEntries(order.slice(index).map(({ key }) => [key, bad[key]]))
+      const shown = refusal === 'unknownPermission' ? 'read-files' : ''
+      refused(manifest(fields), refusal, shown)
+    },
+  )
 })
 
 // The cases ManifestTests.swift reads too, so both validators are held to one table: requires
@@ -527,27 +531,30 @@ const requiresFile = JSON.parse(
 ) as { texts: Record<string, string[]>; cases: RequiresCase[] }
 const requiresCases = requiresFile.cases
 
-test('requiresTakesWhatBifrostTakes', () => {
-  assert.ok(requiresCases.length >= 20)
-  // The texts both validators give, word for word, each in pieces so no line of the file gets too
-  // long, with the path in place of {path}.
-  const codes = ['badRequires', 'tooManyRequires', 'badRequiresName', 'badRequiresRevision']
-  assert.deepEqual(Object.keys(requiresFile.texts).sort(), [...codes].sort())
-  for (const code of codes as ManifestRefusal[]) {
-    assert.equal(manifestRefusals[code], requiresFile.texts[code]?.join(''), code)
-  }
-  for (const each of requiresCases) {
+describe('requiresTakesWhatBifrostTakes', () => {
+  test('theTextsAreTheOnesBothValidatorsGive', () => {
+    assert.ok(requiresCases.length >= 20)
+    // The texts both validators give, word for word, each in pieces so no line of the file gets
+    // too long, with the path in place of {path}.
+    const codes = ['badRequires', 'tooManyRequires', 'badRequiresName', 'badRequiresRevision']
+    assert.deepEqual(Object.keys(requiresFile.texts).sort(), [...codes].sort())
+    for (const code of codes as ManifestRefusal[]) {
+      assert.equal(manifestRefusals[code], requiresFile.texts[code]?.join(''), code)
+    }
+  })
+
+  test.each(requiresCases)('$name', each => {
     const given = Object.hasOwn(each, 'requires')
     const value = given ? manifest({ requires: each.requires }) : manifest()
     if (each.refusal === null) {
-      assert.equal(checkManifest(value).requires, each.requires, each.name)
-      if (given) assert.equal(checkRequires(each.requires), each.requires, each.name)
+      assert.equal(checkManifest(value).requires, each.requires)
+      if (given) assert.equal(checkRequires(each.requires), each.requires)
     } else {
       refused(value, each.refusal, each.shown ?? '', each.name)
       const message = manifestRefusals[each.refusal].replace(/\{\w+\}/, each.shown ?? '')
       assert.throws(() => checkRequires(each.requires), { refusal: each.refusal, message })
     }
-  }
+  })
 })
 
 // requires comes after suggests and before the version, so a manifest refused for anything checked

@@ -139,6 +139,9 @@ test('everyBlocksPropsMatchItsRuleInTheSchema', () => {
           | ChildrenProblem<B>
           | PropProblems<B>
       }[BlockType]
-  // A failure here names each block and prop that's out of step with its rule.
-  expectTypeOf<Problems>().toBeNever()
+  // NoProblems takes only never, so a failure here is tsc saying Problems doesn't satisfy that,
+  // naming the first block or prop out of step with its rule, such as "Stat keys", however many
+  // there are. expectTypeOf on Problems alone would name only a lone one.
+  type NoProblems<T extends never> = T
+  expectTypeOf<NoProblems<Problems>>().toBeNever()
 })

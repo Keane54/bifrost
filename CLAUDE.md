@@ -27,6 +27,13 @@ AppKit way, never as a copy of the TypeScript code.
 - Type tests are `*.test-d.ts` or `*.test-d.tsx` files that tsc checks in a `<package>:types`
   project rather than Node runs. Put every check, `@ts-expect-error` lines included, inside a named
   `test`, as an error outside one fails only the file. A type project's tsconfig extends the one its
-  code is checked with and adds only `skipLibCheck`, the framework's files are checked again with
-  `exactOptionalPropertyTypes` on in `framework:types-exact`, and a new type project goes on the
-  list in test/vitest-config.test.ts.
+  code is checked with, adds only `skipLibCheck`, and takes in its package's src as well as the type
+  tests, as a module's globals, such as console, come from the framework it imports. The
+  framework's files are checked again with `exactOptionalPropertyTypes` on in
+  `framework:types-exact`, and a new type project goes on the list in test/vitest-config.test.ts.
+- A test that tries one thing across many cases is a `test.each` or `describe.each` whose names
+  say the case, such as `'$path $when, on a Bifrost $bifrost'`, rather than a loop in one test. Take
+  the cases from the source of truth, such as the catalogue, the lock or a shared case table, only
+  where that can't hide a defect, and work out what each case expects from something other than the
+  code under test, such as comparing two revisions; where the code under test reads the same source,
+  write the cases by hand.

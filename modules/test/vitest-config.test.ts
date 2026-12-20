@@ -60,6 +60,14 @@ test('everyTypeProjectFindsAndChecksItsOwnTypeTests', async () => {
         include.join(', '),
       )
     }
+    // The framework's two projects check every file both ways, with exactOptionalPropertyTypes off
+    // and on, so neither can leave one out.
+    const filesOf = (name: string) =>
+      found
+        .filter(each => each.project.name === name)
+        .map(each => relative(workspace, each.moduleId))
+        .sort()
+    assert.deepEqual(filesOf('framework:types-exact'), filesOf('framework:types'))
   } finally {
     await vitest.close()
   }

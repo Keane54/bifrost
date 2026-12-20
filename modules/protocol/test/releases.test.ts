@@ -10,7 +10,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { afterAll, test } from 'vitest'
+import { afterAll, describe, test } from 'vitest'
 
 import { job, runStep, step } from '../../test/workflow.ts'
 import { loadSpecs, SpecError } from '../src/check.ts'
@@ -352,85 +352,167 @@ test('theBaselineCanGoDownBeforeTheFirstRow', () => {
   assert.deepEqual([recorded.releaseRefusals, recorded.recorded], [[], row180])
 })
 
-test('aRevisionAboveTheLockIsRefused', () => {
-  const { root, protocol, base } = repo()
-  writeTable(protocol, tableOf({ ...shipped, notes: 3, github: 1 }))
-  assert.deepEqual(refusals(protocol, root, withBase(base)), [
-    "releases.json: the framework 1 baseline has notes at 3, above the lock's 2, so lower it " +
-      'to 2',
-    "releases.json: the framework 1 baseline has github, which the lock doesn't have, so take " +
-      'it out',
-  ])
+// A revision above the lock is refused, in the baseline or in a row, each with what to do. The
+// cases share one repo and each writes its own table.
+describe('aRevisionAboveTheLockIsRefused', () => {
+  let made: ReturnType<typeof repo> | undefined
   const above = { ...shipped, slack: 2 }
-  writeTable(protocol, tableOf(above, [{ bifrost: '1.8.0', core: 2, capabilities: above }]))
-  assert.deepEqual(refusals(protocol, root, withBase(base)), [
-    "releases.json: the framework 1 baseline has slack at 2, above the lock's 1, so lower it " +
-      'to 1',
-    "releases.json: 1.8.0 has core at 2, above the lock's 1, so take out its row and run " +
-      '--record-release v1.8.0',
-    "releases.json: 1.8.0 has slack at 2, above the lock's 1, so take out its row and run " +
-      '--record-release v1.8.0',
-  ])
+  test.each([
+    {
+      name: 'a baseline with notes above the lock and a capability it lacks',
+      table: tableOf({ ...shipped, notes: 3, github: 1 }),
+      refused: [
+        "releases.json: the framework 1 baseline has notes at 3, above the lock's 2, so lower " +
+          'it to 2',
+        "releases.json: the framework 1 baseline has github, which the lock doesn't have, so " +
+          'take it out',
+      ],
+    },
+    {
+      name: 'a baseline and a row with slack above the lock, and the row with the core too',
+      table: tableOf(above, [{ bifrost: '1.8.0', core: 2, capabilities: above }]),
+      refused: [
+        "releases.json: the framework 1 baseline has slack at 2, above the lock's 1, so lower " +
+          'it to 1',
+        "releases.json: 1.8.0 has core at 2, above the lock's 1, so take out its row and run " +
+          '--record-release v1.8.0',
+        "releases.json: 1.8.0 has slack at 2, above the lock's 1, so take out its row and run " +
+          '--record-release v1.8.0',
+      ],
+    },
+  ])('$name', ({ table, refused }) => {
+    made ??= repo()
+    const { root, protocol, base } = made
+    writeTable(protocol, table)
+    assert.deepEqual(refusals(protocol, root, withBase(base)), refused)
+  })
 })
 
-// Versions compare by number, so 1.10.0 comes after 1.9.0.
-test('rowsOutOfReleaseOrderAreRefused', () => {
-  const { root, protocol, base } = repo()
+// Versions compare by number, so 1.10.0 comes after 1.9.0, and a release has one row. The cases
+// share one repo and each writes its own table.
+describe('rowsOutOfReleaseOrderAreRefused', () => {
+  let made: ReturnType<typeof repo> | undefined
   const rowOf = (bifrost: string): ReleaseRow => ({ ...row180, bifrost })
-  writeTable(protocol, tableOf(shipped, [rowOf('1.10.0'), rowOf('1.9.0')]))
-  assert.deepEqual(refusals(protocol, root, withBase(base)), [
-    'releases.json: 1.9.0 comes after 1.10.0, so put the rows in release order',
-  ])
-  writeTable(protocol, tableOf(shipped, [rowOf('1.9.0'), rowOf('1.9.0')]))
-  assert.deepEqual(refusals(protocol, root, withBase(base)), [
-    'releases.json: 1.9.0 has two rows, so take one out',
-  ])
-  writeTable(protocol, tableOf(shipped, [rowOf('1.9.0'), rowOf('1.10.0')]))
-  assert.deepEqual(refusals(protocol, root, withBase(base)), [])
+  test.each([
+    {
+      name: '1.10.0 before 1.9.0',
+      rows: [rowOf('1.10.0'), rowOf('1.9.0')],
+      refused: ['releases.json: 1.9.0 comes after 1.10.0, so put the rows in release order'],
+    },
+    {
+      name: 'two rows for 1.9.0',
+      rows: [rowOf('1.9.0'), rowOf('1.9.0')],
+      refused: ['releases.json: 1.9.0 has two rows, so take one out'],
+    },
+    { name: '1.9.0 before 1.10.0', rows: [rowOf('1.9.0'), rowOf('1.10.0')], refused: [] },
+  ])('$name', ({ rows, refused }) => {
+    made ??= repo()
+    const { root, protocol, base } = made
+    writeTable(protocol, tableOf(shipped, rows))
+    assert.deepEqual(refusals(protocol, root, withBase(base)), refused)
+  })
 })
 
 // Where a row's tag is here, the row has to be what that tag's lock says, and a tag from before
-// the lock needs no row at all.
-test('aRowHasToMatchItsTagsLockWhereTheTagIsHere', () => {
-  const { root, protocol, base } = repo()
-  git(root, 'tag', 'v1.8.0')
+// the lock needs no row at all. The cases share one repo with v1.8.0 tagged.
+describe('aRowHasToMatchItsTagsLockWhereTheTagIsHere', () => {
+  let made: ReturnType<typeof repo> | undefined
   const lower = { ...shipped, notes: 1 }
-  writeTable(protocol, tableOf(lower, [{ ...row180, capabilities: lower }]))
-  assert.deepEqual(refusals(protocol, root, withBase(base)), [
-    'releases.json: 1.8.0 has notes at ' +
-      '1, but the lock at v1.8.0 has 2, so take out its row and run --record-release v1.8.0',
-  ])
-  writeTable(protocol, tableOf(shipped, [{ ...row180, bifrost: '1.7.0' }, row180]))
-  assert.deepEqual(refusals(protocol, root, withBase(base)), [
-    "releases.json: v1.7.0 has no wire.lock.json, so take out 1.7.0's row",
-  ])
+  test.each([
+    {
+      name: "a row for 1.8.0 with notes at 1, where v1.8.0's lock has 2",
+      table: tableOf(lower, [{ ...row180, capabilities: lower }]),
+      refused: [
+        'releases.json: 1.8.0 has notes at 1, but the lock at v1.8.0 has 2, so take out its row ' +
+          'and run --record-release v1.8.0',
+      ],
+    },
+    {
+      name: 'a row for 1.7.0, whose tag has no lock',
+      table: tableOf(shipped, [{ ...row180, bifrost: '1.7.0' }, row180]),
+      refused: ["releases.json: v1.7.0 has no wire.lock.json, so take out 1.7.0's row"],
+    },
+  ])('$name', ({ table, refused }) => {
+    if (made === undefined) {
+      made = repo()
+      git(made.root, 'tag', 'v1.8.0')
+    }
+    const { root, protocol, base } = made
+    writeTable(protocol, table)
+    assert.deepEqual(refusals(protocol, root, withBase(base)), refused)
+  })
 })
 
-// The Release workflow's check holds every release whose tag has the lock to its own row, so the
-// first, a middle one or the newest missing is refused, each with the command that adds it, and
-// every row needs its tag.
-test('everyReleaseWithTheModuleHostNeedsItsRow', () => {
-  const { root, protocol } = releasesRepo()
-  writeTable(protocol, tableOf(shipped, [row180, row1100]))
-  assert.deepEqual(releaseCheck(protocol, root).refused, [missingRow('v1.9.0')])
-  writeTable(protocol, tableOf(row190.capabilities, [row190, row1100]))
-  assert.deepEqual(releaseCheck(protocol, root).refused, [missingRow('v1.8.0')])
-  writeTable(protocol, tableOf(shipped, [row180]))
-  assert.deepEqual(releaseCheck(protocol, root).refused, [
-    missingRow('v1.9.0'),
-    missingRow('v1.10.0'),
-  ])
+// The Release workflow's check holds every release whose tag has the lock to its own row, so a
+// table without the first, a middle one, the newest or the two newest is refused, each missing row
+// with the command that adds it, and every row needs its tag. The cases share one repo with v1.8.0,
+// v1.9.0 and v1.10.0 tagged, and each writes its own table. The lines are written out here, as the
+// check reads the same tags the cases are made from.
+describe('everyReleaseWithTheModuleHostNeedsItsRow', () => {
+  let made: ReturnType<typeof releasesRepo> | undefined
+  const check = (table: Releases) => {
+    made ??= releasesRepo()
+    writeTable(made.protocol, table)
+    return releaseCheck(made.protocol, made.root)
+  }
 
-  writeTable(protocol, tableOf(shipped, [row180, row190, row1100]))
-  assert.deepEqual(releaseCheck(protocol, root), {
-    lines: ['Each release with the module host, from v1.8.0 to v1.10.0, has its row.'],
-    refused: [],
+  test.each([
+    {
+      missing: 'the first row (v1.8.0)',
+      table: tableOf(row190.capabilities, [row190, row1100]),
+      refused: [
+        'v1.8.0 has no row in modules/protocol/releases.json. Run node ' +
+          'modules/protocol/generate.ts --record-release v1.8.0, merge what it writes, then ' +
+          'release.',
+      ],
+    },
+    {
+      missing: 'a middle row (v1.9.0)',
+      table: tableOf(shipped, [row180, row1100]),
+      refused: [
+        'v1.9.0 has no row in modules/protocol/releases.json. Run node ' +
+          'modules/protocol/generate.ts --record-release v1.9.0, merge what it writes, then ' +
+          'release.',
+      ],
+    },
+    {
+      missing: 'the newest row (v1.10.0)',
+      table: tableOf(shipped, [row180, row190]),
+      refused: [
+        'v1.10.0 has no row in modules/protocol/releases.json. Run node ' +
+          'modules/protocol/generate.ts --record-release v1.10.0, merge what it writes, then ' +
+          'release.',
+      ],
+    },
+    {
+      missing: 'the two newest rows (v1.9.0 and v1.10.0)',
+      table: tableOf(shipped, [row180]),
+      refused: [
+        'v1.9.0 has no row in modules/protocol/releases.json. Run node ' +
+          'modules/protocol/generate.ts --record-release v1.9.0, merge what it writes, then ' +
+          'release.',
+        'v1.10.0 has no row in modules/protocol/releases.json. Run node ' +
+          'modules/protocol/generate.ts --record-release v1.10.0, merge what it writes, then ' +
+          'release.',
+      ],
+    },
+  ])('a table missing $missing is refused', ({ table, refused }) => {
+    assert.deepEqual(check(table).refused, refused)
   })
-  const unreleased = { ...row1100, bifrost: '1.11.0' }
-  writeTable(protocol, tableOf(shipped, [row180, row190, row1100, unreleased]))
-  assert.deepEqual(releaseCheck(protocol, root).refused, [
-    'releases.json: 1.11.0 has no tag v1.11.0 here, so fetch the tags or take out its row',
-  ])
+
+  test('aTableWithEveryRowPasses', () => {
+    assert.deepEqual(check(tableOf(shipped, [row180, row190, row1100])), {
+      lines: ['Each release with the module host, from v1.8.0 to v1.10.0, has its row.'],
+      refused: [],
+    })
+  })
+
+  test('aRowWithNoTagIsRefused', () => {
+    const unreleased = { ...row1100, bifrost: '1.11.0' }
+    assert.deepEqual(check(tableOf(shipped, [row180, row190, row1100, unreleased])).refused, [
+      'releases.json: 1.11.0 has no tag v1.11.0 here, so fetch the tags or take out its row',
+    ])
+  })
 })
 
 // Before any release has the lock, the one about to start is the first with the module host, so
@@ -691,25 +773,31 @@ test('theReleaseStepStopsAReleaseButADryRunOnlyWarns', () => {
   assert.deepEqual(ran(plain), [1, '', `${missingRow('v1.8.0')}\n`])
 })
 
-test('theGeneratorRefusesOptionsThatDontGoTogether', () => {
-  const refused: [string[], string][] = [
+// Options that don't go together stop the generator before it reads anything, each with its own
+// reason and the usage.
+describe('theGeneratorRefusesOptionsThatDontGoTogether', () => {
+  test.each(
     [
-      ['--check', '--record-release', 'v1.8.0'],
-      "--record-release writes a row, so it can't go " + 'with --check',
-    ],
-    [['--check-release', '--check'], '--check-release only takes --dry-run'],
-    [['--check-release', '--base', 'main'], '--check-release only takes --dry-run'],
-    [['--dry-run'], '--dry-run only goes with --check-release'],
-    [['--check', '--dry-run'], '--dry-run only goes with --check-release'],
-  ]
-  for (const [args, message] of refused) {
+      {
+        args: ['--check', '--record-release', 'v1.8.0'],
+        message: "--record-release writes a row, so it can't go with --check",
+      },
+      { args: ['--check-release', '--check'], message: '--check-release only takes --dry-run' },
+      {
+        args: ['--check-release', '--base', 'main'],
+        message: '--check-release only takes --dry-run',
+      },
+      { args: ['--dry-run'], message: '--dry-run only goes with --check-release' },
+      { args: ['--check', '--dry-run'], message: '--dry-run only goes with --check-release' },
+    ].map(each => ({ ...each, given: each.args.join(' ') })),
+  )('$given', ({ args, message }) => {
     const result = spawnSync(process.execPath, [generator, ...args], {
       cwd: scratch,
       env: cliEnv,
       encoding: 'utf8',
     })
-    assert.deepEqual(ran(result), [2, '', `${message}\n${usage}\n`], args.join(' '))
-  }
+    assert.deepEqual(ran(result), [2, '', `${message}\n${usage}\n`])
+  })
 })
 
 // A shallow clone of root with no tags, as CI's checkout is, and an empty GITHUB_ENV file for it.

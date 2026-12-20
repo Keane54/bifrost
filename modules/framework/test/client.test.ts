@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import React from 'react'
 import type { TestContext } from 'vitest'
-import { test, vi } from 'vitest'
+import { describe, test, vi } from 'vitest'
 
 import { call, member } from '../src/client/calls.ts'
 import { orAbsent } from '../src/client/hooks.ts'
@@ -31,6 +31,7 @@ import type { RunOptions } from '../src/testing/index.ts'
 import { runModule } from '../src/testing/index.ts'
 import { bundle } from './bundle.ts'
 import { baseline as fixtureBaseline } from './fixtures/generated/baseline.ts'
+import { boardCalls } from './fixtures/generated/board.ts'
 import { notesCalls } from './fixtures/generated/notes.ts'
 import type { SlackHistory, SlackMessage } from './fixtures/generated/slack.ts'
 import { slackCalls } from './fixtures/generated/slack.ts'
@@ -1615,48 +1616,163 @@ function slackAt(revision: number, args: string[]) {
 }
 
 // Hosts with neither option, only the first and both, as slack 1, 2 and 3 have them, and a host
-// that sends no inventory, which the SDK takes for the baseline.
-const hosts: [string, unknown, { cursor: boolean; since: boolean }][] = [
-  ['neither', environment(slackAt(1, ['channel', 'limit'])), { cursor: false, since: false }],
-  [
-    'only cursor',
-    environment(slackAt(2, ['channel', 'cursor', 'limit'])),
-    { cursor: true, since: false },
-  ],
-  ['both', environment(laterInventory), { cursor: true, since: true }],
-  ['no inventory', environment(), { cursor: false, since: false }],
+// that sends no inventory, which the SDK takes for the baseline. Each test below runs on each.
+const hosts: { host: string; given: unknown; takes: { cursor: boolean; since: boolean } }[] = [
+  {
+    host: 'neither option',
+    given: environment(slackAt(1, ['channel', 'limit'])),
+    takes: { cursor: false, since: false },
+  },
+  {
+    host: 'only cursor',
+    given: environment(slackAt(2, ['channel', 'cursor', 'limit'])),
+    takes: { cursor: true, since: false },
+  },
+  {
+    host: 'both options',
+    given: environment(laterInventory),
+    takes: { cursor: true, since: true },
+  },
+  { host: 'no inventory', given: environment(), takes: { cursor: false, since: false } },
 ]
 
 const slackFor = (given: unknown) => slackCalls(call, readSupport(given, fixtureBaseline))
 
-// Asking makes no call, whatever the host has: withOptions hands back the call itself when the
-// host takes every option named, and undefined otherwise. A call with no later options has no
-// withOptions at all.
-test('withOptionsMakesNoCallAndAnswersFromTheInventory', () => {
-  const calls = stand(() => pageOf('Hello'))
-  for (const [what, given, takes] of hosts) {
+describe.each(hosts)('on a host with $host', ({ given, takes }) => {
+  // Asking makes no call, whatever the host has: withOptions hands back the call itself when the
+  // host takes every option named, and undefined otherwise. A call with no later options has no
+  // withOptions at all.
+  test('withOptionsMakesNoCallAndAnswersFromTheInventory', () => {
+    const calls = stand(() => pageOf('Hello'))
     const slack = slackFor(given)
     const { history } = slack
     const expect = (has: boolean) => (has ? history : undefined)
-    assert.equal(history.withOptions('cursor'), expect(takes.cursor), what)
-    assert.equal(history.withOptions('since'), expect(takes.since), what)
-    assert.equal(history.withOptions('cursor', 'since'), expect(takes.cursor && takes.since), what)
-    assert.equal(history.withOptions('since', 'cursor'), expect(takes.cursor && takes.since), what)
+    assert.equal(history.withOptions('cursor'), expect(takes.cursor))
+    assert.equal(history.withOptions('since'), expect(takes.since))
+    assert.equal(history.withOptions('cursor', 'since'), expect(takes.cursor && takes.since))
+    assert.equal(history.withOptions('since', 'cursor'), expect(takes.cursor && takes.since))
     assert.equal(
       history.withOptions('cursor')?.withOptions('since'),
       expect(takes.cursor && takes.since),
-      what,
     )
     // A name it doesn't know is never there, whatever a caller that gets past the types sends.
-    assert.equal(history.withOptions('cursr' as 'cursor'), undefined, what)
-    assert.equal(history.withOptions(5 as unknown as 'cursor'), undefined, what)
-    assert.ok(Object.isFrozen(history), what)
+    assert.equal(history.withOptions('cursr' as 'cursor'), undefined)
+    assert.equal(history.withOptions(5 as unknown as 'cursor'), undefined)
+    assert.ok(Object.isFrozen(history))
     for (const other of [slack.channels, slack.thread, slack.user]) {
-      assert.equal('withOptions' in other, false, what)
+      assert.equal('withOptions' in other, false)
     }
-  }
-  assert.deepEqual(calls, [])
+    assert.deepEqual(calls, [])
+  })
+
+  // Where the host doesn't take an option, the module's explicit fallback runs and nothing is
+  // sent, so a module that pages never asks for the first page again in place of an older one.
+  test('aMissingOptionTakesTheFallback', async () => {
+    const calls = stand(() => pageOf('Older'))
+    const oldest = '1765101600.000100'
+    const { history } = slackFor(given)
+    const page = history.withOptions('cursor')
+    const older = page ? await page(channel, { cursor: oldest }) : 'nothing older'
+    const recent = history.withOptions('cursor', 'since')
+    const since = recent ? await recent(channel, { cursor: oldest, since: 1 }) : 'nothing since'
+    assert.equal(older === 'nothing older', !takes.cursor)
+    assert.equal(since === 'nothing since', !(takes.cursor && takes.since))
+    const sent = [
+      ...(takes.cursor ? [['slack.history', { channel, cursor: oldest }]] : []),
+      ...(takes.cursor && takes.since
+        ? [['slack.history', { channel, cursor: oldest, since: 1 }]]
+        : []),
+    ]
+    assert.deepEqual(calls, sent)
+  })
 })
+
+// Every option the fixture's next step brought after its call, on a host at each revision of the
+// option's capability, with every other capability at the baseline. The cases come from the step's
+// catalogue, and each host's inventory is built here from the revision each call and arg came at,
+// so what a case expects, the call where the host's revision has the option and undefined below
+// it, comes from comparing two revisions rather than from the support code under test.
+const laterCatalogue = JSON.parse(golden('later-client-catalogue.json.golden')) as {
+  capabilities: Record<string, { revision: number }>
+  calls: Record<
+    string,
+    {
+      wire: string
+      capability: string
+      since: number
+      args: { name: string; since: number; options: boolean }[]
+    }
+  >
+  baselines: Record<string, Record<string, number>>
+}
+
+function hostWith(capability: string, revision: number) {
+  const revisions = { ...laterCatalogue.baselines['1'], [capability]: revision }
+  const capabilities: Record<string, { revision: number; calls: Record<string, string[]> }> = {}
+  for (const [name, at] of Object.entries(revisions))
+    capabilities[name] = { revision: at, calls: {} }
+  for (const each of Object.values(laterCatalogue.calls)) {
+    const at = revisions[each.capability] ?? 0
+    const entry = capabilities[each.capability]
+    if (entry === undefined || each.since > at) continue
+    entry.calls[each.wire] = each.args.flatMap(arg => (arg.since <= at ? [arg.name] : [])).sort()
+  }
+  return { schema: 1, capabilities }
+}
+
+const laterOptions = Object.entries(laterCatalogue.calls).flatMap(([path, each]) =>
+  each.args
+    .filter(arg => arg.since > each.since)
+    .flatMap(arg => {
+      const newest = laterCatalogue.capabilities[each.capability]?.revision ?? 0
+      return Array.from({ length: newest }, (_, index) => ({
+        path,
+        wire: each.wire,
+        option: arg.name,
+        capability: each.capability,
+        since: arg.since,
+        revision: index + 1,
+      }))
+    }),
+)
+
+// A value for each later option, and the fixture's own generated call for each path, with the args
+// to call it with and the args it should send, the option included.
+const optionValues: Record<string, unknown> = { cursor: '1765101600.000100', since: 1, limit: 5 }
+const laterCall = {
+  'bifrost.slack.history': (given: unknown, option: string) => ({
+    made: slackFor(given).history,
+    args: [channel, { [option]: optionValues[option] }],
+    sent: { channel, [option]: optionValues[option] },
+  }),
+  'bifrost.cards': (given: unknown, option: string) => ({
+    made: boardCalls(call, readSupport(given, fixtureBaseline)).cards,
+    args: [{ [option]: optionValues[option] }],
+    sent: { [option]: optionValues[option] },
+  }),
+} as const
+
+test('theFixturesNextStepHasLaterOptionsOnMoreThanOneCall', () => {
+  assert.deepEqual([...new Set(laterOptions.map(each => each.path))].sort(), [
+    'bifrost.cards',
+    'bifrost.slack.history',
+  ])
+})
+
+test.each(laterOptions)(
+  "$path's $option from $capability $since, on a host with $capability $revision",
+  async ({ path, wire, option, since, capability, revision }) => {
+    const calls = stand(() => null)
+    const given = environment(hostWith(capability, revision))
+    const { made, args, sent } = laterCall[path as keyof typeof laterCall](given, option)
+    type Asked = ((...given: unknown[]) => Promise<unknown>) | undefined
+    const asked = (made as unknown as { withOptions(name: string): Asked }).withOptions(option)
+    // The same function back where the host takes the option, and nothing where it doesn't.
+    assert.equal(asked, (since <= revision ? made : undefined) as unknown)
+    await asked?.(...args)
+    assert.deepEqual(calls, since <= revision ? [[wire, sent]] : [])
+  },
+)
 
 // The call withOptions hands back sends exactly the args it's given, once, under its wire name,
 // with any left out dropped rather than sent.
@@ -1673,30 +1789,6 @@ test('aCallWithOptionsSendsExactlyItsArgsOnce', async () => {
   calls.length = 0
   await both(channel, { cursor: '1765101600.000100' })
   assert.deepEqual(calls, [['slack.history', { channel, cursor: '1765101600.000100' }]])
-})
-
-// Where the host doesn't take an option, the module's explicit fallback runs and nothing is sent,
-// so a module that pages never asks for the first page again in place of an older one.
-test('aMissingOptionTakesTheFallback', async () => {
-  const calls = stand(() => pageOf('Older'))
-  const oldest = '1765101600.000100'
-  for (const [what, given, takes] of hosts) {
-    calls.length = 0
-    const { history } = slackFor(given)
-    const page = history.withOptions('cursor')
-    const older = page ? await page(channel, { cursor: oldest }) : 'nothing older'
-    const recent = history.withOptions('cursor', 'since')
-    const since = recent ? await recent(channel, { cursor: oldest, since: 1 }) : 'nothing since'
-    assert.equal(older === 'nothing older', !takes.cursor, what)
-    assert.equal(since === 'nothing since', !(takes.cursor && takes.since), what)
-    const sent = [
-      ...(takes.cursor ? [['slack.history', { channel, cursor: oldest }]] : []),
-      ...(takes.cursor && takes.since
-        ? [['slack.history', { channel, cursor: oldest, since: 1 }]]
-        : []),
-    ]
-    assert.deepEqual(calls, sent, what)
-  }
 })
 
 // Whether the host takes an option says nothing about what the user allowed or whether Slack is
@@ -1751,8 +1843,9 @@ function useHistory(read: SlackHistory, inChannel: string) {
 
 // A module hands the hook page ?? slack.history on every render, so every hook runs whatever the
 // host has, and only a host that takes cursor gets the older page asked for.
-test('aHookTakesTheCallItsGivenAndOffersOlderOnlyWithCursor', async () => {
-  for (const [what, given, takes] of hosts.slice(0, 2)) {
+test.each(hosts.slice(0, 2))(
+  'aHookTakesTheCallItsGivenAndOffersOlderOnlyWithCursor, on a host with $host',
+  async ({ host: what, given, takes }) => {
     const calls = stand((_, args) => pageOf(args.cursor === undefined ? 'Newest' : 'Older'))
     const slack = slackFor(given)
     const shown = probe(() => {
@@ -1776,5 +1869,5 @@ test('aHookTakesTheCallItsGivenAndOffersOlderOnlyWithCursor', async () => {
       ],
       what,
     )
-  }
-})
+  },
+)

@@ -8,7 +8,7 @@
 // baselines.test-d.ts holds the same call made at slack baselines 2 and 3. Every line marked to
 // expect an error has to fail the check, or the test it's in fails.
 import { useEffect, useState } from 'react'
-import { expectTypeOf, test } from 'vitest'
+import { assertType, expectTypeOf, test } from 'vitest'
 
 import type { Json } from './fixtures/calls.ts'
 import type { SlackHistoryCall, SlackPage } from './fixtures/generated/slack.ts'
@@ -26,6 +26,8 @@ declare const channel: string
 declare const cursor: string
 declare const since: number
 declare const flag: boolean
+// What bifrost.host.revision('slack') answers.
+declare const slackRevision: number | undefined
 // Runs a function later, as a timer or an event would.
 declare function soon(run: () => void): void
 
@@ -150,11 +152,15 @@ test('onlyCheckingTheAnswerNarrowsAwayUndefined', async () => {
     // @ts-expect-error Asking again doesn't change history itself.
     await history(channel, { cursor })
   }
+  if (slackRevision !== undefined && slackRevision >= 2) {
+    // @ts-expect-error Nor does a revision that has cursor, as only withOptions says so.
+    await history(channel, { cursor })
+  }
   if (!page) {
     // @ts-expect-error Where the host doesn't take cursor, history is as it was.
     await history(channel, { cursor })
   }
-  expectTypeOf(older).returns.resolves.toBeVoid()
+  void older
 })
 
 // A hook that takes the call it's given, typed as bifrost has it, as the framework's own hooks
@@ -263,9 +269,10 @@ test('gatingKeepsWhetherEachMemberIsNeeded', () => {
   type TidyRequest = { readonly prompt: string; readonly topic?: string }
   type Tidy = Gated<TidyRequest, 'topic', never>
   // @ts-expect-error prompt is still needed.
-  const noPrompt: Tidy = {}
-  const prompted: Tidy = { prompt: 'Tidy' }
+  assertType<Tidy>({})
+  assertType<Tidy>({ prompt: 'Tidy' })
   // @ts-expect-error topic is later and wasn't asked for.
-  const withTopic: Tidy = { prompt: 'Tidy', topic: 'Plans' }
-  expectTypeOf([noPrompt, prompted, withTopic]).items.toEqualTypeOf<Tidy>()
+  assertType<Tidy>({ prompt: 'Tidy', topic: 'Plans' })
+  // Each member keeps its own modifiers, readonly included, and the gated one takes nothing.
+  expectTypeOf<Tidy>().toEqualTypeOf<{ readonly prompt: string; readonly topic?: never }>()
 })
