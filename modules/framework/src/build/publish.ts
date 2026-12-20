@@ -321,7 +321,10 @@ function readLock(path: string): { holder: Holder | null; ino: number } | null {
 function isHolder(value: unknown): value is Holder {
   if (typeof value !== 'object' || value === null) return false
   const { pid, startedAt } = value as Record<string, unknown>
-  return Number.isSafeInteger(pid) && (pid as number) > 0 && typeof startedAt === 'string'
+  if (!Number.isSafeInteger(pid) || (pid as number) <= 0 || typeof startedAt !== 'string') {
+    return false
+  }
+  return !Number.isNaN(Date.parse(startedAt))
 }
 
 // Moves the lock it judged dead out of the way. Another writer can have taken it over and made its
@@ -345,9 +348,14 @@ function takeOver(path: string, ino: number): void {
   }
 }
 
-// True while the holder's process runs: its pid is there and, where ps can say, it started when the
-// lock says. A pid that's gone is dead, and one this writer can't look into counts as alive, so a
-// lock is only ever taken over when its writer has certainly gone.
+// True while the holder's process runs: its pid is there, and, where ps can say, the process with
+// that pid didn't start after the lock's time. ps gives a start to the second, from when the pid
+// was exec'd, which for a version manager's shim is before Node's own start, so the holder itself
+// never shows a later start than its lock, while a process that was given a dead writer's pid
+// always started after it. Only a start more than the second ps cuts it to after the lock's time
+// is another process. A pid that's gone is dead, and one this writer can't look into counts as
+// alive, so a lock is only ever taken over when its writer has certainly gone. A lock whose time
+// doesn't parse is one this writer can't read (isHolder), which is taken over.
 function isAlive(holder: Holder): boolean {
   try {
     process.kill(holder.pid, 0)
@@ -357,17 +365,18 @@ function isAlive(holder: Holder): boolean {
   if (holder.pid === self.pid) return holder.startedAt === self.startedAt
   const started = startTime(holder.pid)
   if (started === null) return true
-  return Math.abs(started - Date.parse(holder.startedAt)) < 2000
+  return started - Date.parse(holder.startedAt) < 1000
 }
 
-// When the process started, from ps, which gives it to the second, or null when ps can't say.
+// When the process started, from ps, which gives it to the second, or null when ps can't say. ps
+// gives it in UTC, so the hour the clocks go back can't make it an hour out.
 function startTime(pid: number): number | null {
   const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
     encoding: 'utf8',
-    env: { ...process.env, LC_ALL: 'C' },
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' },
     timeout: 2000,
   })
   if (ps.status !== 0) return null
-  const time = Date.parse(ps.stdout.trim())
+  const time = Date.parse(`${ps.stdout.trim()} GMT`)
   return Number.isNaN(time) ? null : time
 }

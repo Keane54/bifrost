@@ -429,10 +429,53 @@ test('aLockWhosePidWasGivenToAnotherProcessIsTakenOver', async t => {
   assert.equal(readsAs(out), 'complete')
 })
 
-test('aLockThisWriterCantReadIsTakenOver', async t => {
+// ps gives another process's start to the second, from when its pid was exec'd, which for a
+// version manager's shim is before Node starts, so a holder's ps start is never later than the
+// start its lock gives, and a process that was given a dead writer's pid always started after it.
+// This process's parent stands in for another live process; ps is refused in Bifrost's test
+// sandbox, where the writer counts every live pid as alive, so these only run where ps works.
+const psWorks =
+  spawnSync('ps', ['-o', 'lstart=', '-p', String(process.ppid)], { encoding: 'utf8' }).status === 0
+
+test.skipIf(!psWorks).each([
+  {
+    holder: 'a process that started after the lock it names',
+    startedAt: '2001-01-01T00:00:00.000Z',
+    held: false,
+  },
+  { holder: 'the holder, started before its lock says', startedAt: 'an hour from now', held: true },
+])('a lock naming $holder is held: $held', async ({ startedAt, held }) => {
+  const t = { onTestFinished }
   const out = folder(t)
   mkdirSync(out)
-  writeFileSync(join(out, names.lock), '{"pid":')
+  const time =
+    startedAt === 'an hour from now' ? new Date(Date.now() + 3_600_000).toISOString() : startedAt
+  const lock = { pid: process.ppid, startedAt: time }
+  writeFileSync(join(out, names.lock), `${JSON.stringify(lock)}\n`)
+  const published = publish(out, buildA, { lockWait: 300 })
+  if (!held) {
+    await published
+    assert.equal(readsAs(out), 'complete')
+    return
+  }
+  const error = await published.then(
+    () => assert.fail('the lock of a live holder was taken over'),
+    (thrown: unknown) => thrown,
+  )
+  assert.ok(error instanceof PublishError)
+  assert.equal(error.code, publishCodes.locked)
+  assert.equal(error.details.pid, process.ppid)
+  assert.ok(existsSync(join(out, names.lock)))
+})
+
+test.each([
+  { lock: 'cut short', text: '{"pid":' },
+  { lock: 'with a time that is no time', text: `{"pid":${process.ppid},"startedAt":"soon"}\n` },
+])('a lock this writer cannot read, $lock, is taken over', async ({ text }) => {
+  const t = { onTestFinished }
+  const out = folder(t)
+  mkdirSync(out)
+  writeFileSync(join(out, names.lock), text)
   await publish(out, buildA, { lockWait: 1000 })
   assert.equal(readsAs(out), 'complete')
 })
