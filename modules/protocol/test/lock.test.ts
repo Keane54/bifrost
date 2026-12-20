@@ -20,7 +20,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 
-import { afterAll, test } from 'vitest'
+import { afterAll, describe, test } from 'vitest'
 
 import { loadSpecs, SpecError } from '../src/check.ts'
 import type { Lock } from '../src/lock.ts'
@@ -232,129 +232,155 @@ function refused(name: string, change: (spec: Loose) => void, wanted: string[]) 
   assert.deepEqual(plan.entries.find(entry => entry.name === name)?.refused, wanted)
 }
 
-test('aCallArgFieldOrCodeThatGoesIsRefused', () => {
-  refused(
-    'slack',
-    spec => {
-      delete spec.calls['slack.user']
-    },
-    ['the call slack.user is gone'],
-  )
-  refused(
-    'slack',
-    spec => {
-      delete spec.calls['slack.history'].args.limit
-    },
-    ["slack.history's arg limit is gone"],
-  )
-  refused(
-    'slack',
-    spec => {
-      delete spec.types.SlackMessage.fields.edited
-    },
-    ["SlackMessage's field edited is gone"],
-  )
-  refused(
-    'slack',
-    spec => {
-      delete spec.refusals['slack-not-connected']
-    },
-    ['the refusal slack-not-connected is gone'],
-  )
-  refused(
-    'notes',
-    spec => {
-      spec.enums.NoteState = ['draft', 'done']
-    },
-    ['the enum NoteState lost the value needs-you'],
-  )
-  refused(
-    'notes',
-    spec => {
-      delete spec.permissions['notes-tidy']
-      spec.calls['notes.tidy'].permission = 'notes-read'
-    },
-    ['the permission notes-tidy is gone', 'notes.tidy needs notes-read now, not notes-tidy'],
-  )
-  refused(
-    'slack',
-    spec => {
-      delete spec.types.SlackUser
-      spec.calls['slack.user'].answer = 'json'
-    },
-    ['the type SlackUser is gone', "slack.user's answer has another shape now"],
-  )
+// A table of changes the plan refuses, each a test named by what the plan says about it, or by a
+// name of its own where two changes give the same lines.
+interface Refusal {
+  readonly capability: string
+  readonly change: (spec: Loose) => void
+  readonly wanted: string[]
+  readonly name?: string
+}
+const refusals = (rows: Refusal[]) =>
+  rows.map(row => ({ ...row, name: row.name ?? row.wanted.join('; ') }))
+
+describe('aCallArgFieldOrCodeThatGoesIsRefused', () => {
+  test.each(
+    refusals([
+      {
+        capability: 'slack',
+        change: spec => {
+          delete spec.calls['slack.user']
+        },
+        wanted: ['the call slack.user is gone'],
+      },
+      {
+        capability: 'slack',
+        change: spec => {
+          delete spec.calls['slack.history'].args.limit
+        },
+        wanted: ["slack.history's arg limit is gone"],
+      },
+      {
+        capability: 'slack',
+        change: spec => {
+          delete spec.types.SlackMessage.fields.edited
+        },
+        wanted: ["SlackMessage's field edited is gone"],
+      },
+      {
+        capability: 'slack',
+        change: spec => {
+          delete spec.refusals['slack-not-connected']
+        },
+        wanted: ['the refusal slack-not-connected is gone'],
+      },
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.enums.NoteState = ['draft', 'done']
+        },
+        wanted: ['the enum NoteState lost the value needs-you'],
+      },
+      {
+        capability: 'notes',
+        change: spec => {
+          delete spec.permissions['notes-tidy']
+          spec.calls['notes.tidy'].permission = 'notes-read'
+        },
+        wanted: [
+          'the permission notes-tidy is gone',
+          'notes.tidy needs notes-read now, not notes-tidy',
+        ],
+      },
+      {
+        capability: 'slack',
+        change: spec => {
+          delete spec.types.SlackUser
+          spec.calls['slack.user'].answer = 'json'
+        },
+        wanted: ['the type SlackUser is gone', "slack.user's answer has another shape now"],
+      },
+    ]),
+  )('$name', ({ capability, change, wanted }) => refused(capability, change, wanted))
 })
 
-test('anArgTurnedRequiredIsRefused', () => {
-  refused(
-    'slack',
-    spec => {
-      delete spec.calls['slack.history'].args.limit.default
-    },
-    ["slack.history's arg limit is needed now, where it could be left out"],
-  )
-  refused(
-    'notes',
-    spec => {
-      spec.calls['notes.write'].args.colour = 'string'
-    },
-    ["notes.write's new arg colour is needed, so old calls fail"],
-  )
-  // A new field in a type an arg takes would refuse what modules send without it.
-  refused(
-    'notes',
-    spec => {
-      spec.types.NoteCard.fields.colour = 'string'
-    },
-    ["NoteCard's new field colour would refuse what modules send without it"],
-  )
+describe('anArgTurnedRequiredIsRefused', () => {
+  test.each(
+    refusals([
+      {
+        capability: 'slack',
+        change: spec => {
+          delete spec.calls['slack.history'].args.limit.default
+        },
+        wanted: ["slack.history's arg limit is needed now, where it could be left out"],
+      },
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.calls['notes.write'].args.colour = 'string'
+        },
+        wanted: ["notes.write's new arg colour is needed, so old calls fail"],
+      },
+      // A new field in a type an arg takes would refuse what modules send without it.
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.types.NoteCard.fields.colour = 'string'
+        },
+        wanted: ["NoteCard's new field colour would refuse what modules send without it"],
+      },
+    ]),
+  )('$name', ({ capability, change, wanted }) => refused(capability, change, wanted))
 })
 
-test('aSmallerRangeOrTextCapIsRefused', () => {
-  refused(
-    'slack',
-    spec => {
-      spec.limits.slackHistory.range = [1, 40]
-    },
-    ["slack.history's arg limit takes less than it did"],
-  )
-  refused(
-    'notes',
-    spec => {
-      spec.limits.noteTitle.value = 60
-    },
-    ["notes.write's arg title takes less than it did"],
-  )
-  refused(
-    'notes',
-    spec => {
-      spec.calls['notes.write'].args.body.min = 1
-    },
-    ["notes.write's arg body takes less than it did"],
-  )
-  refused(
-    'notes',
-    spec => {
-      spec.limits.noteCards.value = 4
-    },
-    ["notes.write's arg cards takes less than it did"],
-  )
-  refused(
-    'slack',
-    spec => {
-      spec.calls['slack.history'].args.limit.default = 20
-    },
-    ["slack.history's arg limit has another default"],
-  )
-  // An answer field of another shape, nullable included, is refused too.
-  refused(
-    'slack',
-    spec => {
-      spec.types.SlackMessage.fields.ts = { nullable: 'ts' }
-    },
-    ["SlackMessage's field ts has another shape now"],
-  )
+describe('aSmallerRangeOrTextCapIsRefused', () => {
+  test.each(
+    refusals([
+      {
+        capability: 'slack',
+        change: spec => {
+          spec.limits.slackHistory.range = [1, 40]
+        },
+        wanted: ["slack.history's arg limit takes less than it did"],
+      },
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.limits.noteTitle.value = 60
+        },
+        wanted: ["notes.write's arg title takes less than it did"],
+      },
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.calls['notes.write'].args.body.min = 1
+        },
+        wanted: ["notes.write's arg body takes less than it did"],
+      },
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.limits.noteCards.value = 4
+        },
+        wanted: ["notes.write's arg cards takes less than it did"],
+      },
+      {
+        capability: 'slack',
+        change: spec => {
+          spec.calls['slack.history'].args.limit.default = 20
+        },
+        wanted: ["slack.history's arg limit has another default"],
+      },
+      // An answer field of another shape, nullable included, is refused too.
+      {
+        capability: 'slack',
+        change: spec => {
+          spec.types.SlackMessage.fields.ts = { nullable: 'ts' }
+        },
+        wanted: ["SlackMessage's field ts has another shape now"],
+      },
+    ]),
+  )('$name', ({ capability, change, wanted }) => refused(capability, change, wanted))
 })
 
 // A cap a module's arg meets through a type is still the arg's cap, so lowering it narrows the
@@ -380,63 +406,77 @@ test('aSmallerCapInATypeAnArgTakesIsRefused', () => {
 
 // A module reads an answer as it is, so any change to a cap an answer names, or a type only an
 // answer reaches, is another shape, whichever way the cap moves.
-test('aCapAnAnswerNamesKeepsItsValue', () => {
-  refused(
-    'notes',
-    spec => {
-      spec.limits.noteRows.value = 100
-    },
-    ["notes.list's answer has another shape now"],
-  )
-  refused(
-    'notes',
-    spec => {
-      spec.limits.noteRows.value = 300
-    },
-    ["notes.list's answer has another shape now"],
-  )
+describe('aCapAnAnswerNamesKeepsItsValue', () => {
+  test.each(
+    refusals([
+      {
+        name: 'a lower cap on the rows notes.list gives',
+        capability: 'notes',
+        change: spec => {
+          spec.limits.noteRows.value = 100
+        },
+        wanted: ["notes.list's answer has another shape now"],
+      },
+      {
+        name: 'a higher cap on the rows notes.list gives',
+        capability: 'notes',
+        change: spec => {
+          spec.limits.noteRows.value = 300
+        },
+        wanted: ["notes.list's answer has another shape now"],
+      },
+    ]),
+  )('$name', ({ capability, change, wanted }) => refused(capability, change, wanted))
 })
 
-test('aCapInATypeOnlyAnAnswerReachesKeepsItsValue', () => {
-  refused(
-    'notes',
-    spec => {
-      spec.limits.noteViews.range = [0, 2000000]
-    },
-    ["Note's field views has another shape now"],
-  )
+describe('aCapInATypeOnlyAnAnswerReachesKeepsItsValue', () => {
+  test.each(
+    refusals([
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.limits.noteViews.range = [0, 2000000]
+        },
+        wanted: ["Note's field views has another shape now"],
+      },
+    ]),
+  )('$name', ({ capability, change, wanted }) => refused(capability, change, wanted))
 })
 
-test('aChangedFormatIsRefused', () => {
-  refused(
-    'slack',
-    spec => {
-      spec.formats.user = '[U][A-Z0-9]{8,12}'
-    },
-    ["the format user's pattern changed"],
-  )
-  refused(
-    'storage',
-    spec => {
-      spec.limits.storageKey.range = [1, 32]
-    },
-    ["the format key's pattern changed"],
-  )
-  refused(
-    'slack',
-    spec => {
-      delete spec.formats.user
-      spec.types.SlackMessage.fields.user = { nullable: 'ts' }
-      spec.types.SlackUser.fields.id = 'ts'
-      spec.calls['slack.user'].args.id = 'ts'
-    },
-    [
-      'the format user is gone',
-      "SlackMessage's field user has another shape now",
-      "SlackUser's field id has another shape now",
-      "slack.user's arg id takes less than it did",
-    ],
-  )
+describe('aChangedFormatIsRefused', () => {
+  test.each(
+    refusals([
+      {
+        capability: 'slack',
+        change: spec => {
+          spec.formats.user = '[U][A-Z0-9]{8,12}'
+        },
+        wanted: ["the format user's pattern changed"],
+      },
+      {
+        capability: 'storage',
+        change: spec => {
+          spec.limits.storageKey.range = [1, 32]
+        },
+        wanted: ["the format key's pattern changed"],
+      },
+      {
+        capability: 'slack',
+        change: spec => {
+          delete spec.formats.user
+          spec.types.SlackMessage.fields.user = { nullable: 'ts' }
+          spec.types.SlackUser.fields.id = 'ts'
+          spec.calls['slack.user'].args.id = 'ts'
+        },
+        wanted: [
+          'the format user is gone',
+          "SlackMessage's field user has another shape now",
+          "SlackUser's field id has another shape now",
+          "slack.user's arg id takes less than it did",
+        ],
+      },
+    ]),
+  )('$name', ({ capability, change, wanted }) => refused(capability, change, wanted))
 })
 
 // The surface keeps each limit a form names with its kind and unit, so a change of either shows.
@@ -614,109 +654,121 @@ test('anOrderAModuleReadsStillCounts', () => {
 // A module paced to the old rate would be refused more often, so a bucket that allows fewer
 // calls, by its burst or its refill, is refused, and so is a call moved to such a bucket, or to a
 // bucket where it had none of its own. A rate that only allows more takes the next revision.
-test('aRateThatAllowsFewerCallsIsRefused', () => {
-  refused(
-    'notes',
-    spec => {
-      spec.limits.noteBurst.value = 9
-    },
-    ['noteWrites.burst decreased from 10 to 9'],
-  )
-  refused(
-    'notes',
-    spec => {
-      spec.limits.noteRefill.seconds = 7
-    },
-    ['noteWrites.refillEvery increased from 6s to 7s'],
-  )
-  refused(
-    'storage',
-    spec => {
-      spec.limits.setsPerSecond.value = 5
-    },
-    ['sets.perSecond decreased from 10 to 5'],
-  )
-  refused(
-    'storage',
-    spec => {
-      delete spec.buckets.sets.perSecond
-      spec.buckets.sets.refillEvery = 'storageWriteEvery'
-    },
-    ['sets.refill changed from perSecond to refillEvery'],
-  )
-  // Each part that allows fewer is a line of its own.
-  refused(
-    'notes',
-    spec => {
-      spec.limits.noteBurst.value = 9
-      spec.limits.noteRefill.seconds = 7
-    },
-    ['noteWrites.burst decreased from 10 to 9', 'noteWrites.refillEvery increased from 6s to 7s'],
-  )
-  // The same cut made by moving a call to another bucket, or giving it one where it had none.
-  refused(
-    'notes',
-    spec => {
-      spec.buckets.slowWrites = { burst: 'noteCards', refillEvery: 'noteRefill' }
-      spec.calls['notes.write'].bucket = 'slowWrites'
-    },
-    [
-      'notes.write.bucket changed from noteWrites to slowWrites, where burst decreased from 10 ' +
-        'to 8',
-    ],
-  )
-  refused(
-    'notes',
-    spec => {
-      spec.calls['notes.tidy'].bucket = 'noteWrites'
-    },
-    [
-      'notes.tidy.bucket changed from none to noteWrites',
-      'notes.write and notes.tidy now share noteWrites',
-    ],
-  )
-  // Two calls that had a bucket each and share one now each get less of it, though its values
-  // are the same.
-  const apart = changed('notes', spec => {
-    spec.buckets.noteReads = { burst: 'noteBurst', refillEvery: 'noteRefill' }
-    spec.calls['notes.list'].bucket = 'noteReads'
-  })
-  const withoutNotes = structuredClone(locked)
-  delete withoutNotes.capabilities.notes
-  assert.deepEqual(
-    planLock(
-      planLock(withoutNotes, apart).lock,
-      changed(
-        'notes',
-        spec => {
-          spec.calls['notes.list'].bucket = 'noteWrites'
+describe('aRateThatAllowsFewerCallsIsRefused', () => {
+  test.each(
+    refusals([
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.limits.noteBurst.value = 9
         },
-        apart,
-      ),
-    ).breaches,
-    ['capabilities/notes.json: notes.list and notes.write now share noteWrites'],
-  )
+        wanted: ['noteWrites.burst decreased from 10 to 9'],
+      },
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.limits.noteRefill.seconds = 7
+        },
+        wanted: ['noteWrites.refillEvery increased from 6s to 7s'],
+      },
+      {
+        capability: 'storage',
+        change: spec => {
+          spec.limits.setsPerSecond.value = 5
+        },
+        wanted: ['sets.perSecond decreased from 10 to 5'],
+      },
+      {
+        capability: 'storage',
+        change: spec => {
+          delete spec.buckets.sets.perSecond
+          spec.buckets.sets.refillEvery = 'storageWriteEvery'
+        },
+        wanted: ['sets.refill changed from perSecond to refillEvery'],
+      },
+      // Each part that allows fewer is a line of its own.
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.limits.noteBurst.value = 9
+          spec.limits.noteRefill.seconds = 7
+        },
+        wanted: [
+          'noteWrites.burst decreased from 10 to 9',
+          'noteWrites.refillEvery increased from 6s to 7s',
+        ],
+      },
+      // The same cut made by moving a call to another bucket, or giving it one where it had none.
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.buckets.slowWrites = { burst: 'noteCards', refillEvery: 'noteRefill' }
+          spec.calls['notes.write'].bucket = 'slowWrites'
+        },
+        wanted: [
+          'notes.write.bucket changed from noteWrites to slowWrites, where burst decreased ' +
+            'from 10 to 8',
+        ],
+      },
+      {
+        capability: 'notes',
+        change: spec => {
+          spec.calls['notes.tidy'].bucket = 'noteWrites'
+        },
+        wanted: [
+          'notes.tidy.bucket changed from none to noteWrites',
+          'notes.write and notes.tidy now share noteWrites',
+        ],
+      },
+    ]),
+  )('$name', ({ capability, change, wanted }) => refused(capability, change, wanted))
 
-  // The real notify spec's bucket, as the cuts first showed up there under "Needs review".
-  const real = join(import.meta.dirname, '..')
-  const realLock = readLock(readFileSync(join(real, 'wire.lock.json'), 'utf8'))
-  const notify = (change: (spec: Loose) => void) => {
-    const specs = loadSpecs(real)
-    change(specs.specs.find(spec => spec.capability === 'notify') as Spec)
-    return planLock(realLock, specs).breaches
-  }
-  assert.deepEqual(
-    notify(spec => {
-      spec.limits.notifyBurst.value = 9
-    }),
-    ['capabilities/notify.json: notifications.burst decreased from 10 to 9'],
-  )
-  assert.deepEqual(
-    notify(spec => {
-      spec.limits.notifyRefill.seconds = 7
-    }),
-    ['capabilities/notify.json: notifications.refillEvery increased from 6s to 7s'],
-  )
+  test('twoCallsThatHadABucketEachAndShareOneNowAreRefused', () => {
+    // Two calls that had a bucket each and share one now each get less of it, though its values
+    // are the same.
+    const apart = changed('notes', spec => {
+      spec.buckets.noteReads = { burst: 'noteBurst', refillEvery: 'noteRefill' }
+      spec.calls['notes.list'].bucket = 'noteReads'
+    })
+    const withoutNotes = structuredClone(locked)
+    delete withoutNotes.capabilities.notes
+    assert.deepEqual(
+      planLock(
+        planLock(withoutNotes, apart).lock,
+        changed(
+          'notes',
+          spec => {
+            spec.calls['notes.list'].bucket = 'noteWrites'
+          },
+          apart,
+        ),
+      ).breaches,
+      ['capabilities/notes.json: notes.list and notes.write now share noteWrites'],
+    )
+  })
+
+  test('theRealNotifySpecsCutsAreRefused', () => {
+    // The real notify spec's bucket, as the cuts first showed up there under "Needs review".
+    const real = join(import.meta.dirname, '..')
+    const realLock = readLock(readFileSync(join(real, 'wire.lock.json'), 'utf8'))
+    const notify = (change: (spec: Loose) => void) => {
+      const specs = loadSpecs(real)
+      change(specs.specs.find(spec => spec.capability === 'notify') as Spec)
+      return planLock(realLock, specs).breaches
+    }
+    assert.deepEqual(
+      notify(spec => {
+        spec.limits.notifyBurst.value = 9
+      }),
+      ['capabilities/notify.json: notifications.burst decreased from 10 to 9'],
+    )
+    assert.deepEqual(
+      notify(spec => {
+        spec.limits.notifyRefill.seconds = 7
+      }),
+      ['capabilities/notify.json: notifications.refillEvery increased from 6s to 7s'],
+    )
+  })
 })
 
 test('aRateThatAllowsMoreCallsTakesTheNextRevision', () => {
