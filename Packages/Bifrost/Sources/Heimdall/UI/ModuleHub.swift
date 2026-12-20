@@ -358,7 +358,13 @@ package final class ModuleHub {
         let result = await folderRead(
             URL(filePath: old.folder, directoryHint: .isDirectory), config.limits,
             config.inventory)
-        if case .failure(let refusal) = place(of: old, in: store) { return .refused(refusal) }
+        // A press of Reload can replace the entry while the folder's read, so the build is held to
+        // the entry as it is now, never the one before the read.
+        let current: DevModule
+        switch place(of: old, in: store) {
+        case .failure(let refusal): return .refused(refusal)
+        case .success(let index): current = store.modules[index]
+        }
         let build: DevBuild
         switch result {
         case .failure(let refusal):
@@ -375,8 +381,8 @@ package final class ModuleHub {
         }
         var module = build.module
         let newID = module.manifest.id
-        if watched, newID == id, runs(build, as: old) {
-            recordUnchanged(old, build, in: store)
+        if watched, newID == id, runs(build, as: current) {
+            recordUnchanged(current, build, in: store)
             return .unchanged
         }
         if let refusal = takenElsewhere(newID, replacing: id, in: store) {

@@ -100,8 +100,11 @@ package struct DevSnapshot: Sendable {
 // code, and a dev module's reads its folder (DevFolder.start).
 package enum StartRead: Sendable {
     // The code and, in sample mode, the sample data, with the build to keep when the read was a
-    // complete publication of the entry's own build.
-    case run(ModuleCode, sample: Result<SampleData, LoadRefusal>?, keep: DevBuild?)
+    // complete publication of the entry's own build, and the refusal the row keeps showing when
+    // the kept build runs in place of a whole build Bifrost refused.
+    case run(
+        ModuleCode, sample: Result<SampleData, LoadRefusal>?, keep: DevBuild?,
+        standing: LoadRefusal? = nil)
     case refused(LoadRefusal)
     // The folder holds a whole build other than the one loaded, with nothing kept to run instead,
     // so the module says its code has changed, as a Reload puts right.
@@ -117,11 +120,33 @@ package enum DevFolder {
     // one. A folder with neither record nor marker is a legacy module, read and checked as Bifrost
     // always has. Anything else holds no whole build: the marker, or a record that doesn't match,
     // is a publication part way, and a record Bifrost can't use is malformed or unsupported, unless
-    // the marker says a writer is replacing it.
+    // the marker says a writer is replacing it. A file the record names that's over Bifrost's cap,
+    // with nothing else different, can't be hashed but is no publication part way either, as the
+    // writer only ever renames whole files, so it's refused for its size as a Load would be.
     @concurrent package static func read(
         _ folder: URL, limits: ModuleLimits, inventory: HostInventory?,
         install: InstallLimits = .standard
     ) async -> Result<DevSnapshot, LoadRefusal> {
+        look(folder, limits: limits, inventory: inventory, install: install).flatMap { look in
+            switch look.build {
+            case nil: .success(DevSnapshot(state: look.state, build: nil))
+            case .success(let build)?: .success(DevSnapshot(state: look.state, build: build))
+            case .failure(let refusal)?: .failure(refusal)
+            }
+        }
+    }
+
+    // What one read of the folder found: what it reads as and, for a complete or legacy folder,
+    // its build or why ModuleFolder's checks refused it, which a start needs apart from a folder
+    // that couldn't be opened at all.
+    struct Look: Sendable {
+        let state: PublicationState
+        let build: Result<DevBuild, LoadRefusal>?
+    }
+
+    static func look(
+        _ folder: URL, limits: ModuleLimits, inventory: HostInventory?, install: InstallLimits
+    ) -> Result<Look, LoadRefusal> {
         let path = ModuleFolder.path(of: folder)
         let descriptor: Int32
         do throws(LoadRefusal) {
@@ -130,14 +155,16 @@ package enum DevFolder {
             return .failure(error)
         }
         defer { close(descriptor) }
-        return read(
-            in: descriptor, path: path, limits: limits, inventory: inventory, install: install)
+        return .success(
+            look(
+                in: descriptor, path: path, limits: limits, inventory: inventory,
+                install: install))
     }
 
-    static func read(
+    static func look(
         in folder: Int32, path: String, limits: ModuleLimits, inventory: HostInventory?,
         install: InstallLimits
-    ) -> Result<DevSnapshot, LoadRefusal> {
+    ) -> Look {
         let record = readRecord(in: folder)
         let marked = isThere(PublicationRecord.markerName, in: folder)
         let manifest = readResult(
@@ -147,19 +174,20 @@ package enum DevFolder {
             ModuleFolder.codeName, in: folder, limit: limits.codeBytes, missing: .noCode,
             tooLarge: .codeTooLarge)
         let sample = readSample(in: folder, install: install)
-        let waiting = { (state: PublicationState) in
-            Result<DevSnapshot, LoadRefusal>.success(DevSnapshot(state: state, build: nil))
-        }
         switch record {
         case .some(.success(let record)):
-            guard matches(record, manifest: manifest, code: code, sample: sample) else {
-                return waiting(.incomplete)
+            switch matches(record, manifest: manifest, code: code, sample: sample) {
+            case .same:
+                return check(manifest, code, sample, path, limits, inventory, verified: true)
+            case .overCap(let refusal) where !marked:
+                return Look(state: .complete, build: .failure(refusal))
+            case .different, .overCap:
+                return Look(state: .incomplete, build: nil)
             }
-            return check(manifest, code, sample, path, limits, inventory, verified: true)
         case .some(.failure(let state)):
-            return waiting(marked ? .incomplete : state)
+            return Look(state: marked ? .incomplete : state, build: nil)
         case nil:
-            if marked { return waiting(.incomplete) }
+            if marked { return Look(state: .incomplete, build: nil) }
             return check(manifest, code, sample, path, limits, inventory, verified: false)
         }
     }
@@ -170,31 +198,60 @@ package enum DevFolder {
         _ manifest: Result<Data, LoadRefusal>, _ code: Result<Data, LoadRefusal>,
         _ sample: Result<Data?, LoadRefusal>, _ path: String, _ limits: ModuleLimits,
         _ inventory: HostInventory?, verified: Bool
-    ) -> Result<DevSnapshot, LoadRefusal> {
+    ) -> Look {
         let state: PublicationState = verified ? .complete : .legacy
         do throws(LoadRefusal) {
             let files = try ModuleFolder.check(
                 manifest: manifest.get(), code: code.get(), limits: limits, inventory: inventory
             ).get()
             let build = DevBuild(folder: path, files: files, sample: sample, verified: verified)
-            return .success(DevSnapshot(state: state, build: build))
+            return Look(state: state, build: .success(build))
         } catch {
-            return .failure(error)
+            return Look(state: state, build: .failure(error))
         }
     }
 
-    // True when each file is there with the hash the record gives, and the sample file is missing
-    // when the record has none.
+    // How the files compare with the record: all the same, one that isn't (or is missing, or is
+    // there when the record has no sample data), or, with nothing else different, a file the
+    // record names that's over Bifrost's cap, which can't be hashed and is the build's own fault.
+    private enum Match {
+        case same, different
+        case overCap(LoadRefusal)
+    }
+
     private static func matches(
         _ record: PublicationRecord, manifest: Result<Data, LoadRefusal>,
         code: Result<Data, LoadRefusal>, sample: Result<Data?, LoadRefusal>
-    ) -> Bool {
-        guard case .success(let manifest) = manifest, case .success(let code) = code,
-            case .success(let sample) = sample,
-            ModuleCode.sha256(of: manifest) == record.manifestSha256,
-            ModuleCode.sha256(of: code) == record.codeSha256
-        else { return false }
-        return sample.map { ModuleCode.sha256(of: $0) } == record.sampleSha256
+    ) -> Match {
+        let each = [
+            match(manifest, record.manifestSha256, cap: .manifest(.notJSON)),
+            match(code, record.codeSha256, cap: .codeTooLarge),
+            sampleMatch(sample, record.sampleSha256),
+        ]
+        if each.contains(where: { if case .different = $0 { true } else { false } }) {
+            return .different
+        }
+        for case .overCap(let refusal) in each { return .overCap(refusal) }
+        return .same
+    }
+
+    private static func match(_ read: Result<Data, LoadRefusal>, _ hash: String, cap: LoadRefusal)
+        -> Match
+    {
+        switch read {
+        case .success(let data): ModuleCode.sha256(of: data) == hash ? .same : .different
+        case .failure(let refusal): refusal == cap ? .overCap(cap) : .different
+        }
+    }
+
+    private static func sampleMatch(_ read: Result<Data?, LoadRefusal>, _ hash: String?) -> Match {
+        switch (read, hash) {
+        case (.success(nil), nil): .same
+        case (.success(let data?), let hash?):
+            ModuleCode.sha256(of: data) == hash ? .same : .different
+        case (.failure(.sampleData(.notJSON)), _?): .overCap(.sampleData(.notJSON))
+        default: .different
+        }
     }
 
     // The record, nil when there's none, or the state of one Bifrost can't use: too big, a link
@@ -271,36 +328,44 @@ package enum DevFolder {
     // manifest, and a complete one is kept for later starts when its manifest is the entry's. A
     // legacy folder runs as Bifrost always has: its code has to be the entry's, or the module says
     // its code has changed, and the sample data is the file as it is now. Any other folder, a
-    // publication part way or a different build, runs the kept build when there's one for the
-    // entry, so a start never waits on a build that's still being written, and after a relaunch,
-    // with nothing kept, it's refused or says the code has changed. The hub has checked the entry's
-    // requires before this, so it reads with no inventory.
+    // publication part way, a different build or a whole build Bifrost refuses, runs the kept
+    // build when there's one for the entry, so a start never waits on a build that's still being
+    // written, and after a relaunch, with nothing kept, it's refused or says the code has changed.
+    // The hub has checked the entry's requires before this, so it reads with no inventory.
     @concurrent package static func start(
         _ entry: ModuleEntry, kept: DevBuild?, limits: ModuleLimits, callLimits: CallLimits,
         install: InstallLimits = .standard
     ) async -> StartRead {
         let folder = URL(filePath: entry.folder, directoryHint: .isDirectory)
-        let snapshot: DevSnapshot
-        switch await read(folder, limits: limits, inventory: nil, install: install) {
+        let look: Look
+        switch Self.look(folder, limits: limits, inventory: nil, install: install) {
         case .failure(let refusal): return .refused(refusal)
-        case .success(let read): snapshot = read
+        case .success(let found): look = found
         }
-        let run = { (build: DevBuild, keep: DevBuild?) -> StartRead in
+        let run = { (build: DevBuild, keep: DevBuild?, standing: LoadRefusal?) -> StartRead in
             let sample = build.sampleData(limits: callLimits, install: install)
             return .run(
                 ModuleCode(bytes: build.files.code, sha256: entry.codeSha256),
-                sample: entry.sampleData ? sample : nil, keep: keep)
+                sample: entry.sampleData ? sample : nil, keep: keep, standing: standing)
         }
-        if let build = snapshot.build {
+        let kept = kept.flatMap { $0.isBuild(of: entry) ? $0 : nil }
+        switch look.build {
+        case .success(let build)?:
             let sameCode = build.files.codeSha256 == entry.codeSha256
-            if !build.verified { return sameCode ? run(build, nil) : .changed }
+            if !build.verified { return sameCode ? run(build, nil, nil) : .changed }
             let sameManifest = build.files.manifest == entry.manifest
             if sameCode, sameManifest || !entry.sampleData {
-                return run(build, sameManifest ? build : nil)
+                return run(build, sameManifest ? build : nil, nil)
             }
+            return kept.map { run($0, nil, nil) } ?? .changed
+        case .failure(let refusal)?:
+            // A legacy folder's refusal stands, as it always has, while a whole build Bifrost
+            // refuses leaves the kept build to run, with the refusal still on the row.
+            guard look.state == .complete, let kept else { return .refused(refusal) }
+            return run(kept, nil, refusal)
+        case nil:
+            return kept.map { run($0, nil, nil) } ?? .refused(.publication(look.state))
         }
-        if let kept, kept.isBuild(of: entry) { return run(kept, nil) }
-        return snapshot.build == nil ? .refused(.publication(snapshot.state)) : .changed
     }
 
     // Reads and checks the sample-data.json in a dev module's folder for a start in sample mode,

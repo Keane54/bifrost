@@ -17,15 +17,19 @@ import Testing
 
 private let mainPanel = PanelID.module(id: "ideas", panel: "main")
 
-// The stops the real writer takes, by its own step names.
+// The stops the real writer takes, by its own step names, from a folder it published or from one an
+// older SDK wrote with no record, where the writer's publication is the folder's first.
 struct WriterRow: Sendable, CustomTestStringConvertible {
     let change: PublishedChange
     let sampleMode: Bool
     // A step of a publication, or nil for one that pauses after every step.
     let stop: PublishStep?
+    let fromLegacy: Bool
 
     var testDescription: String {
-        "\(change.rawValue), \(sampleMode ? "sample mode" : "live"), \(stop?.name ?? "every step")"
+        let from = fromLegacy ? "from a legacy folder, " : ""
+        let mode = sampleMode ? "sample mode" : "live"
+        return "\(from)\(change.rawValue), \(mode), \(stop?.name ?? "every step")"
     }
 
     var target: PublicationOutcome {
@@ -49,8 +53,12 @@ let writerRows: [WriterRow] = [PublishedChange.everything, .notCode, .sampleOnly
         [PublishStep.marked, .staged, .code, .sample, .manifest, .committed].filter {
             $0.file.map(changed.contains) ?? true
         } + [nil]
-    return [false, true].flatMap { sampleMode in
-        stops.map { WriterRow(change: change, sampleMode: sampleMode, stop: $0) }
+    return [false, true].flatMap { fromLegacy in
+        [false, true].flatMap { sampleMode in
+            stops.map {
+                WriterRow(change: change, sampleMode: sampleMode, stop: $0, fromLegacy: fromLegacy)
+            }
+        }
     }
 }
 
@@ -87,7 +95,7 @@ final class RealWriter {
     static let script = root.appending(path: "modules/framework/test/publish-stop.ts")
 
     // Node from the PATH, as the module workspace's tests and check.sh run it.
-    static var node: String? {
+    nonisolated static var node: String? {
         let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
         return path.split(separator: ":").map { "\($0)/node" }.first {
             FileManager.default.isExecutableFile(atPath: $0)
@@ -145,8 +153,14 @@ final class RealWriter {
     var said: [String] { lines.values }
 }
 
+// CI always has Node, as check.sh runs it, so there the suite runs and fails loudly without it,
+// while a Mac with no Node on its PATH skips it and says why.
 @MainActor
-@Suite("Module hub, the real writer", .testTimeLimit, .tags(.realProcess))
+@Suite(
+    "Module hub, the real writer", .testTimeLimit, .tags(.realProcess),
+    .enabled(
+        if: RealWriter.node != nil || ProcessInfo.processInfo.environment["CI"] != nil,
+        "Node isn't on the PATH, and the real writer runs in it."))
 struct PublicationWriterTests {
     init() throws { try TestSandbox.require() }
 
@@ -168,10 +182,18 @@ struct PublicationWriterTests {
             for name in HubRig.publishedNames { watcher.change(name, in: folder) }
         }
 
-        let first = try write(publishedA, [])
-        #expect(await first.ended() == (0, false))
-        #expect(first.said == ["published module.js sample-data.json bifrost-module.json"])
+        if row.fromLegacy {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            for name in RecordPublish.files {
+                try publishedA.bytes(of: name)?.write(to: folder.appending(path: name))
+            }
+        } else {
+            let first = try write(publishedA, [])
+            #expect(await first.ended() == (0, false))
+            #expect(first.said == ["published module.js sample-data.json bifrost-module.json"])
+        }
         #expect(try await rig.loadAllowing(folder) == nil)
+        #expect(rig.hub.publication(of: "ideas") == (row.fromLegacy ? .legacy : .complete))
         if row.sampleMode { rig.hub.setSampleData(true, for: "ideas") }
         rig.hub.panelOpened(mainPanel)
         let newBuild = row.change.build

@@ -37,12 +37,15 @@ struct PublishedBuild: Equatable, Sendable {
     var version: String
     var usage: String
     var asks: [ModulePermission] = [.readUsage]
+    // Keys the manifest gives before its own, such as one a later SDK writes that this Bifrost
+    // doesn't know.
+    var extra = ""
 
     var manifest: String {
         let hash = ModuleCode.sha256(of: Data(code.utf8))
         let permissions = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
             .joined(separator: ",")
-        return #"{"codeSha256":"\#(hash)","framework":1,"id":"ideas","name":"Ideas","#
+        return #"{\#(extra)"codeSha256":"\#(hash)","framework":1,"id":"ideas","name":"Ideas","#
             + #""panels":[{"id":"main","title":"Ideas"}],"permissions":[\#(permissions)],"#
             + #""version":"\#(version)"}"#
     }

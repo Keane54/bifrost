@@ -2,6 +2,7 @@ import BifrostFoundation
 import BifrostLayout
 import BifrostTestSupport
 import Foundation
+import Synchronization
 import Testing
 
 @testable import Heimdall
@@ -37,6 +38,55 @@ let unusableRecords: [UnusableRecord] = [
         name: "too big", bytes: Data(repeating: 0x20, count: PublicationRecord.maxBytes + 1),
         state: .malformed),
 ]
+
+// A complete build Bifrost refuses, and the refusal its row shows.
+struct RefusedBuild: Sendable, CustomTestStringConvertible {
+    let name: String
+    let build: PublishedBuild
+    let refusal: LoadRefusal
+
+    var testDescription: String { name }
+}
+
+let refusedBuilds: [RefusedBuild] = [
+    RefusedBuild(
+        name: "a key this Bifrost doesn't know",
+        build: PublishedBuild(
+            code: "draw(2)", version: "1.0.1", usage: usageB, extra: #""later":1,"#),
+        refusal: .manifest(.unknownKey("later"))),
+    RefusedBuild(
+        name: "module.js over the cap",
+        build: PublishedBuild(
+            code: "draw(2);" + String(repeating: " ", count: ModuleLimits.standard.codeBytes),
+            version: "1.0.1", usage: usageB),
+        refusal: .codeTooLarge),
+]
+
+// The hub's folder read, with its first call held at the gate once it has read, so a test can
+// let a later read overtake it.
+final class FirstReadHeld: Sendable {
+    let gate = TestGate()
+    private let calls = Mutex(0)
+
+    func read(_ folder: URL, _ limits: ModuleLimits, _ inventory: HostInventory) async -> Result<
+        DevSnapshot, LoadRefusal
+    > {
+        let first = calls.withLock { count in
+            count += 1
+            return count == 1
+        }
+        let read = await DevFolder.read(folder, limits: limits, inventory: inventory)
+        if first { await gate.pass() }
+        return read
+    }
+}
+
+// The approval Heimdall's panel shows, if it shows one.
+@MainActor
+private func approval(_ core: HeimdallCore) -> ApprovalRequest? {
+    guard case .approval(let approval)? = core.desk.current?.kind else { return nil }
+    return approval
+}
 
 // The stops of a first publication, from the marker to the record.
 let firstPublicationStops: [PublishStep] = [.marked, .staged, .code, .sample, .manifest, .committed]
@@ -100,43 +150,127 @@ struct ModuleHubPublicationTests {
         #expect(publishedCodes(rig).last == FakeModuleHost.codeLine(publishedA.code))
     }
 
-    // A build that asks for more waits for the user's Allow while another completes. Meanwhile a
-    // start runs the build the module has, and once the user allows, the module starts on exactly
-    // the build they were shown, though the folder holds a newer one by then, and the next reload
-    // takes that.
-    @Test func anApprovalPendingWhileAnotherBuildCompletes() async throws {
+    // A build that asks for more waits for the user's Allow while another completes that asks for
+    // more again. Meanwhile a start runs the build the module has, and once the user allows, the
+    // module starts on exactly the build they were shown, though the folder holds the newer one by
+    // then. The newer one asks for its own Allow, and its code never runs before it, nor at all
+    // after a Don't allow, when a start runs the build that was allowed.
+    @Test(arguments: [true, false])
+    func anApprovalPendingWhileAnotherBuildCompletes(allowsNewer: Bool) async throws {
         let (rig, watcher, folder) = try await publishedRig(sampleMode: false)
         defer { rig.remove() }
         let core = try rig.core
         let more = PublishedBuild(
             code: "draw(2)", version: "1.0.1", usage: usageB, asks: [.readUsage, .notify])
         let newer = PublishedBuild(
-            code: "draw(3)", version: "1.0.2", usage: usageB, asks: [.readUsage, .notify])
+            code: "draw(3)", version: "1.0.2", usage: usageB,
+            asks: [.readUsage, .notify, .readSessions])
+        let newerLine = FakeModuleHost.codeLine(newer.code)
         let watch = PublicationWatch(
             rig: rig, builds: [publishedA, more, newer], sampleMode: false)
         await watch.settle()
         let writer = RecordPublish(folder: folder, watcher: watcher)
         try writer.publish(more)
         rig.clock.advance(by: .milliseconds(300))
-        #expect(await waitUntil { core.desk.current != nil })
+        #expect(await waitUntil { approval(core)?.new == [.notify] })
 
         #expect(await watch.restart())
         #expect(watch.lastCode == FakeModuleHost.codeLine(publishedA.code))
 
         try writer.publish(newer)
-        let item = try #require(core.desk.current)
-        core.desk.answer(true, item: item.id)
+        let first = try #require(core.desk.current)
+        core.desk.answer(true, item: first.id)
         #expect(await waitUntil { watch.reloads == 1 })
         #expect(await waitUntil { rig.runs == 3 })
         #expect(watch.lastCode == FakeModuleHost.codeLine(more.code))
         #expect(rig.hub.entry("ideas")?.manifest.version.description == "1.0.1")
         #expect(rig.hub.notice(of: "ideas") == nil)
 
-        await watch.settle()
-        #expect(watch.reloads == 2)
-        #expect(watch.lastCode == FakeModuleHost.codeLine(newer.code))
+        // The newer build's reload asks again, for what it adds, and nothing of it runs meanwhile.
+        rig.clock.advance(by: .milliseconds(300))
+        #expect(await waitUntil { approval(core)?.new == [.readSessions] })
+        #expect(rig.runs == 3 && !rig.received(newerLine))
+        #expect(await watch.restart())
+        #expect(watch.lastCode == FakeModuleHost.codeLine(more.code))
+        #expect(!rig.received(newerLine))
+
+        let second = try #require(core.desk.current)
+        core.desk.answer(allowsNewer, item: second.id)
+        #expect(await waitUntil { rig.hub.reloadingAfterChange.isEmpty })
+        if allowsNewer {
+            #expect(await waitUntil { watch.reloads == 2 && rig.runs == 5 })
+            #expect(watch.lastCode == newerLine)
+            #expect(rig.hub.problem(of: "ideas") == nil)
+        } else {
+            #expect(watch.reloads == 1)
+            #expect(rig.hub.problem(of: "ideas") == .moreNotAllowed)
+            #expect(rig.hub.entry("ideas")?.manifest.version.description == "1.0.1")
+            #expect(await watch.restart())
+            #expect(watch.lastCode == FakeModuleHost.codeLine(more.code))
+            #expect(!rig.received(newerLine))
+        }
         #expect(core.desk.current == nil)
-        #expect(watch.outcome == PublicationOutcome(reloads: 2, mixed: 0, refused: 0))
+    }
+
+    // A complete build that Bifrost refuses, here with a key a later SDK wrote or a module.js over
+    // the cap, shows on the row as the watch reads it, and a start meanwhile runs the build the
+    // module has rather than stopping on the refusal.
+    @Test(arguments: refusedBuilds)
+    func aWholeBuildBifrostRefusesKeepsTheLastBuildRunning(_ refused: RefusedBuild) async throws {
+        let (rig, watcher, folder) = try await publishedRig(sampleMode: true)
+        defer { rig.remove() }
+        let watch = PublicationWatch(
+            rig: rig, builds: [publishedA, refused.build], sampleMode: true)
+        await watch.settle()
+        try RecordPublish(folder: folder, watcher: watcher).publish(refused.build)
+        await watch.settle()
+        #expect(rig.hub.problem(of: "ideas") == refused.refusal)
+        #expect(await watch.restart())
+        #expect(watch.lastCode == FakeModuleHost.codeLine(publishedA.code))
+        #expect(rig.hub.problem(of: "ideas") == refused.refusal)
+        #expect(watch.outcome == PublicationOutcome(reloads: 0, mixed: 0, refused: 1))
+    }
+
+    // A watch's read that a press of Reload overtakes compares the folder with the entry as it is
+    // once the read is back, so the kept build is always the entry's, and the watch's next round
+    // ends on the newest build. No panel is open, so no start keeps a build of its own meanwhile.
+    @Test func aWatchReadOvertakenByAReloadKeepsOnlyTheEntrysBuild() async throws {
+        let (rig, watcher, folder) = try await publishedRig(sampleMode: true)
+        defer { rig.remove() }
+        let hub = rig.hub
+        let watch = PublicationWatch(rig: rig, builds: [publishedA, buildB], sampleMode: true)
+        await watch.settle()
+        hub.panelClosed(mainPanel)
+        let held = FirstReadHeld()
+        defer { held.gate.openAll() }
+        hub.folderRead = { await held.read($0, $1, $2) }
+
+        // The watch reads build A and is held, the folder takes build B, and a press of Reload
+        // takes that.
+        watcher.change(PublicationRecord.fileName, in: folder)
+        rig.clock.advance(by: .milliseconds(300))
+        #expect(await held.gate.waitUntilHolding(1))
+        try RecordPublish(folder: folder, watcher: FakeFolderWatcher()).publish(buildB)
+        #expect(await hub.reload("ideas") == nil)
+        let entryB = try #require(hub.entry("ideas"))
+        #expect(entryB.codeSha256 == ModuleCode.sha256(of: Data(buildB.code.utf8)))
+        #expect(hub.kept["ideas"]?.isBuild(of: entryB) == true)
+
+        held.gate.openAll()
+        #expect(await waitUntil { hub.reloadingAfterChange.isEmpty })
+        let after = try #require(hub.entry("ideas"))
+        #expect(hub.kept["ideas"]?.isBuild(of: after) == true)
+
+        // The folder's change reaches the watch, which ends on build B.
+        watcher.change(PublicationRecord.fileName, in: folder)
+        rig.clock.advance(by: .milliseconds(300))
+        #expect(
+            await waitUntil {
+                hub.reloadingAfterChange.isEmpty && hub.reloadTimers["ideas"]?.isPending != true
+                    && hub.entry("ideas")?.codeSha256 == entryB.codeSha256
+            })
+        let final = try #require(hub.entry("ideas"))
+        #expect(hub.kept["ideas"]?.isBuild(of: final) == true)
     }
 
     // A Load of a folder that a first publication is still writing is refused at every stop from

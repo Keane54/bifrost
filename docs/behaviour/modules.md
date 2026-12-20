@@ -535,8 +535,9 @@ module carries on as it was.
 
 Bifrost keeps the bytes of the build each dev module last loaded or reloaded, bound to that
 module's manifest and the approval you gave it, and a start runs them while the folder holds a
-build that's still being written, one Bifrost can't use, or a newer build it hasn't reloaded yet,
-so opening a panel part way through a build runs the last one that worked. A folder an older SDK
+build that's still being written, one Bifrost can't use, a newer build it hasn't reloaded yet, or a
+whole build it refuses, whose refusal stays on the row, so opening a panel part way through a build
+runs the last one that worked. A folder an older SDK
 built is read at every start as it always was, so a rebuild there that hasn't been reloaded shows
 "This module's code has changed since it was loaded." The kept build goes with Remove and when
 Developer mode goes off, and after a relaunch, with nothing kept, a start takes only a whole build

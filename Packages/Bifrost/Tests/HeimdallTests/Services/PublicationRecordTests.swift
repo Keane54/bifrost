@@ -220,6 +220,25 @@ struct PublicationRecordTests {
         #expect(await state(of: complete) == .incomplete)
     }
 
+    // A file the record names that's over Bifrost's cap can't be hashed, but the writer only ever
+    // renames whole files, so with nothing else different it's refused for its size rather than
+    // waited on for ever. With the marker there, or another file different, it's still part way.
+    @Test func aFileOverTheCapThatTheRecordNamesIsRefusedForItsSize() async throws {
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let big = "x" + String(repeating: " ", count: ModuleLimits.standard.codeBytes)
+        let over = try folder(
+            in: parent, record: record(code: hash(big)), files: [ModuleFolder.codeName: big])
+        #expect(
+            await DevFolder.read(over, limits: .standard, inventory: .current).map(\.state)
+                == .failure(.codeTooLarge))
+        try Data().write(to: over.appending(path: PublicationRecord.markerName))
+        #expect(await state(of: over) == .incomplete)
+        try FileManager.default.removeItem(at: over.appending(path: PublicationRecord.markerName))
+        try Data("{}".utf8).write(to: over.appending(path: ModuleFolder.manifestName))
+        #expect(await state(of: over) == .incomplete)
+    }
+
     // The record and the marker are read through the folder's own open, never through a link: a
     // record that's a link is one Bifrost can't use, and a link named as the marker still counts.
     @Test func linksNeverStandInForTheRecord() async throws {

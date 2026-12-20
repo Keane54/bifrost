@@ -94,7 +94,7 @@ extension ModuleHub {
                     module, kept: kept, limits: limits, callLimits: callLimits)
             } else {
                 switch await codeRead(module, limits) {
-                case .success(let code): read = .run(code, sample: nil, keep: nil)
+                case .success(let code): read = .run(code, sample: nil, keep: nil, standing: nil)
                 case .failure(let refusal): read = .refused(refusal)
                 }
             }
@@ -114,6 +114,7 @@ extension ModuleHub {
         }
         let code: ModuleCode
         var data: SampleData?
+        var standing: LoadRefusal?
         do throws(LoadRefusal) {
             switch read {
             case .changed:
@@ -124,7 +125,7 @@ extension ModuleHub {
                 return
             case .refused(let refusal):
                 throw refusal
-            case .run(let given, let sample, let keep):
+            case .run(let given, let sample, let keep, let refusal):
                 // A run in sample mode never starts without its file's answers, so it can't fall
                 // back to the core's services.
                 if module.sampleData {
@@ -134,6 +135,7 @@ extension ModuleHub {
                     kept[session.id] = keep
                 }
                 code = given
+                standing = refusal
             }
         } catch {
             setProblem(session.id, error)
@@ -141,7 +143,9 @@ extension ModuleHub {
             session.run = nil
             return
         }
-        setProblem(session.id, nil)
+        // A kept build that runs in place of a whole build Bifrost refused leaves that refusal on
+        // the row, as it's what the author has to put right.
+        setProblem(session.id, standing)
         let runtime = makeRuntime(
             session, ticket: ticket, module: module, code: code, sample: data, hostPath: hostPath)
         let end = await runtime.run()
