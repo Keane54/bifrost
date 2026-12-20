@@ -735,8 +735,10 @@ test('aColumnCountsUtf16CodeUnits', async t => {
 // When a call sets a declaration whose type TypeScript works out from it, TypeScript reports the
 // callee as possibly undefined a second time, as "'x' is possibly 'undefined'" for a name and
 // "Object is possibly 'undefined'" for anything else. That's the same call, so it goes into the
-// call's one BF-CAP-001, which also covers a callee in parentheses or one named in brackets. The
-// same errors about anything else stay as TypeScript gave them.
+// call's one BF-CAP-001, which also covers a callee in parentheses or one named in brackets. A read
+// from the call that isn't a call of it, such as bind, fails on an older host just the same, so
+// its one error is BF-CAP-001 too. The same errors about anything else stay as TypeScript gave
+// them.
 const twins = [
   "import { bifrost } from '@bifrost-modules/module-framework'",
   '',
@@ -766,8 +768,8 @@ test('aCallsSecondPossiblyUndefinedErrorGoesIntoItsBfCap001', async t => {
       ['BF-CAP-001', at('named'), 36],
       ['BF-CAP-001', at('Holder'), 45],
       ['BF-CAP-001', at('inside'), 45],
-      // Not a call, so TypeScript's error is the only one.
-      ['TS18048', at('bound'), 22],
+      // A read from the call rather than a call, at the call's name all the same.
+      ['BF-CAP-001', at('bound'), 36],
       // Another object's method, with both of TypeScript's errors.
       ['TS2722', at('unrelated'), 26],
       ['TS18048', at('unrelated'), 26],

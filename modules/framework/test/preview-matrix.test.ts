@@ -125,11 +125,13 @@ describe.each(reaching)('a later call that later gains an option, reached $how',
 })
 
 // What each of them gives at each end: nothing for the chained one, and for the unguarded one,
-// TypeScript's possibly-undefined error at Slack 2 and nothing once Slack 3 guarantees the call.
+// BF-CAP-001 at Slack 2 and nothing once Slack 3 guarantees the call. Reading withOptions off a
+// call the host may not have fails on an older host just as calling it does, so it's the same
+// diagnostic, with the same fixes, rather than TypeScript's possibly-undefined error.
 test.each([
   { how: 'through optional chaining', slack: 2, codes: [] },
   { how: 'through optional chaining', slack: 3, codes: [] },
-  { how: 'with no guard on the call', slack: 2, codes: ['TS18048'] },
+  { how: 'with no guard on the call', slack: 2, codes: ['BF-CAP-001'] },
   { how: 'with no guard on the call', slack: 3, codes: [] },
 ])('reached $how at Slack $slack, it gives $codes', async ({ how, slack, codes }) => {
   const code = reaching.find(each => each.how === how)?.code ?? ''
@@ -139,4 +141,45 @@ test.each([
     diagnostics.map(each => each.code),
     codes,
   )
+})
+
+// Any read from a call the minimum doesn't guarantee is BF-CAP-001 at the call's name, held in a
+// const or not, as TypeScript's possibly-undefined error for it is about the same missing call.
+test.each([
+  {
+    how: 'withOptions read from it',
+    line: "  const search = bifrost.slack.search.withOptions('since')",
+    column: 32,
+    against: withSince,
+  },
+  {
+    how: 'a property read from it',
+    line: '  const search = bifrost.slack.search.length',
+    column: 32,
+  },
+  {
+    how: 'a property read through a const',
+    line: '  const held = bifrost.slack.search\n  const search = held.length',
+    column: 18,
+    at: 5,
+  },
+])('an unguarded call with $how is BF-CAP-001', async ({ line, column, against, at = 4 }) => {
+  const code = module('export function recent() {', line, '  return search', '}')
+  const root = project({ onTestFinished }, { files: { 'src/module.tsx': code }, slack: 2 })
+  const { diagnostics } = await compiler(against).check({ root })
+  assert.deepEqual(diagnostics, [
+    {
+      code: 'BF-CAP-001',
+      file: 'src/module.tsx',
+      line: at,
+      column,
+      operation: 'slack.search',
+      capability: 'slack',
+      minimum: 2,
+      introduced: 3,
+      source: 'requires',
+      manifest: 'bifrost-module.json',
+      fixes: ['guard', 'raise-minimum'],
+    },
+  ])
 })

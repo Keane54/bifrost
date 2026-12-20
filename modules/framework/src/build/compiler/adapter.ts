@@ -17,7 +17,14 @@ import {
   resolve as resolvePath,
   sep,
 } from 'node:path'
-import type { Node, SourceFile } from 'typescript/ast'
+import type {
+  CallExpression,
+  ElementAccessExpression,
+  Node,
+  PropertyAccessExpression,
+  SourceFile,
+  VariableDeclaration,
+} from 'typescript/ast'
 import {
   getCombinedNodeFlags,
   getLeadingCommentRanges,
@@ -92,9 +99,9 @@ export interface FoundDiagnostic {
   readonly line: number | undefined
   readonly column: number | undefined
   readonly message: string
-  // For a call TypeScript says might be undefined, when the callee leads back to a call declared
-  // in the replaced client file: that call as Interface.member, and where its name is in the
-  // module's code.
+  // For a call TypeScript says might be undefined, or a read from one such as withOptions, when it
+  // leads back to a call declared in the replaced client file: that call as Interface.member, and
+  // where its name is in the module's code.
   readonly member?: { readonly key: string; readonly line: number; readonly column: number }
   // Set on TypeScript's second error for the same callee, "'x' is possibly 'undefined'" or "Object
   // is possibly 'undefined'", which it gives beside the call's own when it works out the type of a
@@ -1035,13 +1042,19 @@ export class CompilerSession {
     const client = loaded.sdk?.client
     if (client === undefined) return []
     const clientKey = this.#api.getCanonicalFileName(client)
-    const { checker } = program.getProject()
+    const { checker, languageService } = program.getProject()
     const found: FoundDiagnostic[] = []
     for (const name of program.getSourceFileNames()) {
       if (!isModuleCode(loaded.files.root, name) || isDeclaration(name)) continue
       if (!/\.[cm]?[jt]sx?$/.test(name) || loaded.referenced.has(name)) continue
       const file = program.getSourceFile(name)
       if (file === undefined || !/!|\bas\b|<|@type/.test(file.text)) continue
+      // Every use of a const, in any file, as the nodes that name it.
+      const uses = (declaration: VariableDeclaration): Node[] =>
+        languageService
+          .getReferencedSymbolsForNode(declaration.name, declaration.name.getStart(file))
+          .flatMap(entry => entry.references)
+          .flatMap(handle => handle.resolve() ?? [])
       const visit = (node: Node): void => {
         // Each chain of assertions is judged once, by its outermost, on what's under them all.
         if (isAssertion(node) && !isAssertion(outside(node))) {
@@ -1050,7 +1063,7 @@ export class CompilerSession {
           // Only where the call can still be undefined, as a guard around it narrows that away.
           const open =
             member !== undefined && canBeUndefined(checker, checker.getTypeAtLocation(inner))
-          if (member !== undefined && open && hidesUndefined(checker, node)) {
+          if (member !== undefined && open && hidesUndefined(checker, node, uses)) {
             found.push({
               code: possiblyUndefinedCall,
               category: 'error',
@@ -1088,15 +1101,30 @@ export class CompilerSession {
     const clientKey = client === undefined ? undefined : this.#api.getCanonicalFileName(client)
     const sorted = sortAndDeduplicateDiagnostics(all)
     // The calls that reach the client, by the callee TypeScript's error spans, so a second error
-    // for the same callee can be told apart from one about anything else.
+    // for the same callee can be told apart from one about anything else. A possibly-undefined
+    // error with no call's error beside it is a read from the call instead, such as
+    // bifrost.slack.search.withOptions('since'), which fails on an older host just as the call
+    // does, so it reaches the client too.
     const members = new Map<string, NonNullable<FoundDiagnostic['member']>>()
+    const reads = new Map<string, NonNullable<FoundDiagnostic['member']>>()
     const root = this.#loaded?.files.root
-    for (const diagnostic of sorted) {
-      if (clientKey === undefined || diagnostic.code !== possiblyUndefinedCall) continue
+    const reaching = (diagnostic: Diagnostic) => {
       const file = diagnostic.fileName
-      if (root === undefined || file === undefined || !isModuleCode(root, file)) continue
-      const member = memberOf(program, checker, diagnostic, clientKey)
+      if (clientKey === undefined || root === undefined || file === undefined) return undefined
+      return isModuleCode(root, file)
+        ? memberOf(program, checker, diagnostic, clientKey)
+        : undefined
+    }
+    for (const diagnostic of sorted) {
+      if (diagnostic.code !== possiblyUndefinedCall) continue
+      const member = reaching(diagnostic)
       if (member !== undefined) members.set(spanOf(diagnostic), member)
+    }
+    for (const diagnostic of sorted) {
+      const read = [possiblyUndefinedName, possiblyUndefinedObject].includes(diagnostic.code)
+      if (!read || members.has(spanOf(diagnostic))) continue
+      const member = reaching(diagnostic)
+      if (member !== undefined) reads.set(spanOf(diagnostic), member)
     }
     return sorted.map(diagnostic => {
       const start = diagnostic.startPosition
@@ -1115,6 +1143,8 @@ export class CompilerSession {
         const api = apiOf(program, checker, diagnostic, scan.globals, root ?? '')
         return api === undefined ? found : { ...found, ...api }
       }
+      const read = reads.get(spanOf(diagnostic))
+      if (read !== undefined) return { ...found, member: read }
       const member = members.get(spanOf(diagnostic))
       if (member === undefined) return found
       if (diagnostic.code === possiblyUndefinedCall) return { ...found, member }
@@ -1200,24 +1230,59 @@ function unasserted(node: Node): Node {
 }
 
 // Whether the outermost assertion of a chain takes the undefined away from what's under it: a !
-// always does, and so does a cast to a type that doesn't take undefined. A cast to any takes it
-// away from whatever reads it, so it counts where its result is called, has a property read from
-// it or is held by a const, which is how a module calls it later, but not where it's passed on as
-// it is. A cast to unknown, or to a type that keeps undefined, takes nothing away, and a cast over
-// one of those is judged on its own as the chain's outermost.
-function hidesUndefined(checker: Checker, node: Node): boolean {
+// always does, and so does a cast to a type that doesn't take undefined, unless optional chaining
+// reads it, as ?. still checks for undefined when the module runs. A cast to any takes it away
+// from whatever reads it, so it counts where its result is called or has a property read from it,
+// or where a const holds it and any use of that const, in any file, does the same, but not where
+// it's only passed on. A cast to unknown, or to a type that keeps undefined, takes nothing away,
+// and a cast over one of those is judged on its own as the chain's outermost.
+function hidesUndefined(
+  checker: Checker,
+  node: Node,
+  uses: (declaration: VariableDeclaration) => readonly Node[],
+): boolean {
+  if (readFrom(node)?.questionDotToken !== undefined) return false
   if (isNonNullExpression(node)) return true
   if (!isAsExpression(node) && !isTypeAssertion(node)) return false
   const type = checker.getTypeFromTypeNode(node.type)
   if ((type.flags & TypeFlags.Any) === 0) return !canBeUndefined(checker, type)
+  return readsAway(node, uses, aliasesFollowed)
+}
+
+// How many consts holding consts a cast to any is followed through, which only stops a chain
+// that loops back on itself.
+const aliasesFollowed = 8
+
+type Read = CallExpression | PropertyAccessExpression | ElementAccessExpression
+
+// The call, property read or element read an expression is the object of, as opposed to an
+// argument of or anything else, which is where its undefined would be taken away.
+function readFrom(node: Node): Read | undefined {
   const around = outside(node)
-  if (around === undefined) return false
+  if (around === undefined) return undefined
   const reads =
     isCallExpression(around) ||
     isPropertyAccessExpression(around) ||
     isElementAccessExpression(around)
-  if (reads) return unasserted(around.expression) === unasserted(node)
-  return isVariableDeclaration(around) && isConst(around) && around.initializer !== undefined
+  return reads && unasserted(around.expression) === unasserted(node) ? around : undefined
+}
+
+// Whether a value of type any is read without optional chaining, where it is or, when a const
+// holds it, wherever that const is used, following a const that holds the const in turn.
+function readsAway(
+  node: Node,
+  uses: (declaration: VariableDeclaration) => readonly Node[],
+  depth: number,
+): boolean {
+  const read = readFrom(node)
+  if (read !== undefined) return read.questionDotToken === undefined
+  const around = outside(node)
+  if (depth === 0 || around === undefined || !isVariableDeclaration(around)) return false
+  if (!isConst(around) || around.initializer === undefined || !isIdentifier(around.name)) {
+    return false
+  }
+  const name = around.name
+  return uses(around).some(use => !sameNode(use, name) && readsAway(use, uses, depth - 1))
 }
 
 // The client member a non-null assertion or a cast is on, when it's one the replaced client
