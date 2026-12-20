@@ -710,3 +710,78 @@ test('aConsoleMethodTheHostLacksIsUnavailable', async t => {
   })
   assert.deepEqual(inRuntime(await compiler(t).check({ root })), [never('console.table', 2, 9)])
 })
+
+// A member keeps the name of the global that declares it, however many other globals inherit it,
+// so Math.sumPrecise stays the table's API when a dependency makes ErrorConstructor extend Math,
+// and a member Error gets isn't listed again under TypeError, which inherits it.
+test('anInheritedMemberKeepsItsOwnGlobalsName', async t => {
+  const root = project(t, {
+    slack: 3,
+    files: {
+      ...declaresGlobals(
+        'reexposing',
+        [
+          'declare global {',
+          '  interface Math {',
+          '    sumPrecise(values: Iterable<number>): number',
+          '  }',
+          '  interface ErrorConstructor extends Math {}',
+          '  interface Error {',
+          '    extra(): void',
+          '  }',
+          '  interface TypeError {',
+          '    own(): void',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
+      ),
+      ...imports('reexposing'),
+      'src/runtime.ts':
+        'export const sum = Math.sumPrecise([1])\n' +
+        'const { sumPrecise } = Math\n' +
+        'export const again = sumPrecise([1])\n',
+    },
+  })
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(
+    warnings(result).map(each => each.names),
+    [['Error.prototype.extra', 'Math.sumPrecise', 'TypeError.prototype.own']],
+  )
+  assert.deepEqual(inRuntime(result), [
+    later('Math.sumPrecise', '26.2', 1, 25),
+    later('Math.sumPrecise', '26.2', 2, 9),
+  ])
+})
+
+// A method the module declares for console itself, through a base interface of its own, is the
+// module's, even when Node's types declare one of the same name, as a module's own declaration
+// and implementation are allowed. Node's other methods are still BF-CAP-006.
+test('aConsoleMethodTheModuleDeclaresThroughItsOwnBaseIsAllowed', async t => {
+  const root = project(t, {
+    slack: 3,
+    leaky: ['leaky-node'],
+    files: {
+      ...imports('leaky-node'),
+      'src/console.ts':
+        'declare global {\n  interface Console {\n    log(...values: unknown[]): ' +
+        'void\n  }\n  var console: Console\n}\n\nexport {}\n',
+      'src/own.ts': [
+        'interface Grouping {',
+        '  group(...label: any[]): void',
+        '}',
+        'declare global {',
+        '  interface Console extends Grouping {}',
+        '}',
+        "console.group = (...label: unknown[]) => console.log('>', ...label)",
+        'export {}',
+        '',
+      ].join('\n'),
+      'src/runtime.ts': "console.group('fine')\nconsole.table([])\n",
+    },
+  })
+  const result = await compiler(t).check({ root })
+  assert.deepEqual(inFile('src/own.ts', result), [])
+  assert.deepEqual(inRuntime(result), [never('console.table', 2, 9)])
+  assert.ok(!warnings(result).some(each => each.names?.includes('console.group')))
+})

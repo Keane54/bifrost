@@ -672,6 +672,13 @@ export class CompilerSession {
       outside.set(api, [...(outside.get(api) ?? []), ...handles])
       for (const handle of handles) apis.set(handleKey(handle), api)
     }
+    // A member nothing allowed declares, under the name of the global it's reached through.
+    const member = (global: string, symbol: CompilerSymbol) => {
+      const handles = symbol.declarations
+      if (handles.length === 0 || handles.some(handle => allowed(handle.path))) return
+      add(jsName(global, symbol.name, globals), handles)
+    }
+    const heirs: CompilerSymbol[] = []
     for (const symbol of scope) {
       // An ambient module such as "fs" isn't a global a module's code can name.
       if (symbol.name.startsWith('"')) continue
@@ -684,10 +691,17 @@ export class CompilerSession {
       // Members of an interface that's only a type, such as ArrayBufferTypes, have nothing to
       // call.
       if (!callable(symbol.name, globals)) continue
-      for (const member of membersOf(checker, symbol)) {
-        const handles = member.declarations
-        if (handles.length === 0 || handles.some(handle => allowed(handle.path))) continue
-        add(jsName(symbol.name, member.name, globals), handles)
+      for (const [, each] of symbol.getMembers()) member(symbol.name, each)
+      if ((symbol.flags & SymbolFlags.Interface) !== 0) heirs.push(symbol)
+    }
+    // What an interface inherits comes once every global's own members have their names, so a
+    // member keeps the name of the global that declares it, as Math.sumPrecise does when a
+    // dependency makes ErrorConstructor extend Math. From version 26 Node's types make the global
+    // Console extend node:console's Console, which is how console.table is found.
+    for (const symbol of heirs) {
+      for (const each of inherited(checker, symbol, allowed)) {
+        if (each.declarations.some(handle => apis.has(handleKey(handle)))) continue
+        member(symbol.name, each)
       }
     }
     const scan: Scan = { extras: [], globals, allowed, apis, causeOf: () => [] }
@@ -1166,17 +1180,24 @@ function apiFor(symbol: CompilerSymbol, scan: Scan): string | undefined {
   return undefined
 }
 
-// A global's own members, and for an interface what it inherits as well, as an extra declaration
-// can add members through extends rather than declare them: from version 26 Node's types make the
-// global Console extend node:console's Console, so console.table isn't one of its own members.
-function membersOf(checker: Checker, symbol: CompilerSymbol): CompilerSymbol[] {
-  const own = [...symbol.getMembers().values()]
-  if ((symbol.flags & SymbolFlags.Interface) === 0) return own
-  const names = new Set(own.map(member => member.name))
-  const inherited = checker
-    .getPropertiesOfType(checker.getDeclaredTypeOfSymbol(symbol))
-    .filter(property => !names.has(property.name))
-  return [...own, ...inherited]
+// What an interface inherits rather than declares itself, less any name one of its bases declares
+// somewhere allowed: a module that gives console a method through a base interface of its own
+// declares that method, whichever base's declaration TypeScript happens to pick when Node's types
+// have one of the same name.
+function inherited(
+  checker: Checker,
+  symbol: CompilerSymbol,
+  allowed: (path: string) => boolean,
+): CompilerSymbol[] {
+  const declared = checker.getDeclaredTypeOfSymbol(symbol)
+  if (!declared.isClassOrInterface()) return []
+  const skipped = new Set([...symbol.getMembers().values()].map(member => member.name))
+  for (const base of checker.getBaseTypes(declared)) {
+    for (const property of checker.getPropertiesOfType(base)) {
+      if (property.declarations.some(handle => allowed(handle.path))) skipped.add(property.name)
+    }
+  }
+  return checker.getPropertiesOfType(declared).filter(property => !skipped.has(property.name))
 }
 
 // The line, from 1, of the declaration a handle points at, which means reading its file's tree.
