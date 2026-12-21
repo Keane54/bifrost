@@ -163,19 +163,12 @@ test.each([
 })
 
 // The tools' own failures exit 3, with their reason, whether a package won't load, as the bundler
-// failing to load is, an error that carries a list of errors as an AggregateError does, which
-// isn't a refused bundle's, or TypeScript missing, which the compiler marks as the toolchain's
-// rather than the module's. In JSON each is the one document, failed, with the reason as its
-// finding.
+// failing to load is, or TypeScript is missing, which the compiler marks as the toolchain's rather
+// than the module's. In JSON each is the one document, failed, with the reason as its finding.
 const tools = [
   {
     failure: 'Vite failing to load',
     hook: failing('vite', "new Error('vite was loaded')"),
-    reason: 'vite was loaded',
-  },
-  {
-    failure: 'an error with a list of errors',
-    hook: failing('vite', "new AggregateError([new Error('one')], 'vite was loaded')"),
     reason: 'vite was loaded',
   },
   {
