@@ -20,6 +20,33 @@ package struct ModulePanel: Codable, Sendable, Equatable {
     }
 }
 
+// A well-formed manifest that holds something only a later SDK would write, such as a key, an icon
+// or a model this Bifrost doesn't know, as far as a caller needs it to say why it can't run.
+package struct LaterManifest: Sendable, Equatable {
+    package let id: String
+    package let version: ModuleVersion
+    package let codeSha256: String?
+    package let requires: [String: Int]?
+    // The permissions it can't do without that this Bifrost doesn't know, in the manifest's order.
+    package let requiredUnknown: [String]
+    // What the manifest is refused for when this build meets everything it requires, which is the
+    // first thing in it Bifrost doesn't know, most likely a typo.
+    package let first: ManifestRefusal
+}
+
+// What a well-formed manifest reads as.
+package enum ManifestReading: Sendable, Equatable {
+    case manifest(ModuleManifest)
+    case later(LaterManifest)
+
+    package var codeSha256: String? {
+        switch self {
+        case .manifest(let manifest): manifest.codeSha256
+        case .later(let later): later.codeSha256
+        }
+    }
+}
+
 // What bifrost-module.json says about a module. These are the only keys a manifest can hold, at
 // each level, and the parse refuses any other, so a misspelt key is named rather than quietly
 // doing nothing.
@@ -150,6 +177,41 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         permissions.map(\.permission.tier).max() ?? .standard
     }
 
+    // The permissions the module can't do without that this Bifrost doesn't know, which make it
+    // incompatible (HostInventory.incompatibility).
+    package var requiredUnknown: [String] {
+        unknownPermissions.filter { !$0.optional }.map(\.id)
+    }
+
+    // The Event log's lines for the optional permissions the module asks for that this Bifrost
+    // doesn't have, leaving out any the version it replaces asked for too, so a module that's
+    // reloaded over and over says it once.
+    package func unavailableLines(after old: ModuleManifest? = nil) -> [String] {
+        let said = Set(old?.unknownPermissions.map(\.id) ?? [])
+        return unknownPermissions.filter { $0.optional && !said.contains($0.id) }.map {
+            "\(id): \($0.id) is optional and isn't available in this version."
+        }
+    }
+
+    // The manifest, for a caller with no inventory to ask, or what's wrong with it. A manifest
+    // with something only a later SDK would write, or a permission it can't do without that this
+    // Bifrost doesn't know, is refused for the first such thing in it.
+    package static func parse(
+        _ data: Data, stored: Bool = false
+    ) -> Result<ModuleManifest, ManifestRefusal> {
+        read(data, stored: stored).flatMap { reading in
+            switch reading {
+            case .later(let later): .failure(later.first)
+            case .manifest(let manifest):
+                if let id = manifest.requiredUnknown.first {
+                    .failure(.unknownPermission(id))
+                } else {
+                    .success(manifest)
+                }
+            }
+        }
+    }
+
     // Reads a manifest, or says what's wrong with it. The framework goes first, so a module built
     // for another version hears that rather than something about a key whose shape has moved on,
     // and every level's keys come next. Then each value is checked in the order 1A and 1B
@@ -157,54 +219,87 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     // checks refused still gets the same answer. The nesting is checked before the decode, as the
     // decoder recurses once for each level.
     //
+    // A key, an icon or a model this Bifrost doesn't know doesn't end the read, as only a later
+    // SDK may know it, and nor does a permission. The rest is still held to every rule, so a
+    // manifest that's malformed is refused as that whatever else it holds, naming the first thing
+    // found in it, and one that isn't comes back as .later or with its unknown permissions. The
+    // caller then finishes its own checks, such as the hashes, before it asks the inventory
+    // whether the module is incompatible or the manifest just has a typo.
+    //
     // A stored manifest is one Bifrost already keeps, in a store's entry or the installed copy a
     // start reads again. It gets every check but the side bar names, so a module that took one
     // before that rule came in keeps running until its next update or Reload brings a new
     // manifest, which refuses it (user decision, 2026-12-09).
-    package static func parse(
+    package static func read(
         _ data: Data, stored: Bool = false
-    ) -> Result<ModuleManifest, ManifestRefusal> {
+    ) -> Result<ManifestReading, ManifestRefusal> {
         guard JSONNesting.isWithin(data, depth: HostLimits.nesting),
             let value = try? JSONDecoder().decode(WireValue.self, from: data),
             case .object(let fields) = value
         else { return .failure(.notJSON) }
+        var strange = Strange()
         do throws(ManifestRefusal) {
             let framework = try Self.framework(fields["framework"])
-            try Self.checkKeys(fields)
+            if let key = Self.unknownKey(in: fields) { strange.note(key) }
             let id = try Self.moduleID(fields["id"])
             let name = try Self.label(fields["name"], refusal: .badName)
             if isReserved(name) { throw ManifestRefusal.badName }
             if !stored, let builtIn = builtInName(name) {
                 throw ManifestRefusal.reservedName(builtIn)
             }
-            let panels = try Self.panels(fields["panels"])
+            let panels = try Self.panels(fields["panels"], strange: &strange)
             let (permissions, unknown) = try Self.permissions(fields["permissions"])
-            let suggests = try Self.suggests(fields["suggests"])
+            if let id = unknown.first(where: { !$0.optional })?.id {
+                strange.note(.unknownPermission(id), later: false)
+            }
+            let suggests = try Self.suggests(fields["suggests"], strange: &strange)
             let requires = try Self.requires(fields["requires"])
             let version = try Self.version(fields["version"])
             let codeSha256 = try Self.codeHash(fields["codeSha256"])
+            if strange.isLater, let first = strange.first {
+                return .success(
+                    .later(
+                        LaterManifest(
+                            id: id, version: version, codeSha256: codeSha256, requires: requires,
+                            requiredUnknown: unknown.filter { !$0.optional }.map(\.id),
+                            first: first)))
+            }
             return .success(
-                ModuleManifest(
-                    id: id, name: name, framework: framework, panels: panels,
-                    permissions: permissions, unknownPermissions: unknown, suggests: suggests,
-                    requires: requires, version: version, codeSha256: codeSha256))
+                .manifest(
+                    ModuleManifest(
+                        id: id, name: name, framework: framework, panels: panels,
+                        permissions: permissions, unknownPermissions: unknown,
+                        suggests: suggests, requires: requires, version: version,
+                        codeSha256: codeSha256)))
         } catch {
-            return .failure(error)
+            return .failure(strange.first ?? error)
+        }
+    }
+
+    // What a read has met that only a later SDK may know. later is false for a permission, which
+    // the manifest can carry on its own without losing anything else it says.
+    private struct Strange {
+        var first: ManifestRefusal?
+        var isLater = false
+
+        mutating func note(_ refusal: ManifestRefusal, later: Bool = true) {
+            if first == nil { first = refusal }
+            if later { isLater = true }
         }
     }
 
     // The top level, each panel, each permission and suggests hold only their own keys, apart from
     // a permission this Bifrost doesn't know, whose keys are for the later one that does, as hosts
-    // is for open-links. A level whose value has the wrong shape is left for its own check to
-    // refuse. When a level has more
-    // than one unknown key, the first in sorted order is named, so the refusal doesn't change
-    // from one read to the next.
-    private static func checkKeys(_ fields: [String: WireValue]) throws(ManifestRefusal) {
-        try refuseUnknownKey(in: fields, known: topKeys, path: "")
+    // is for open-links. This is the first other key, or nil. A level whose value has the wrong
+    // shape is left for its own check to refuse. When a level has more than one unknown key, the
+    // first in sorted order is named, so the refusal doesn't change from one read to the next.
+    private static func unknownKey(in fields: [String: WireValue]) -> ManifestRefusal? {
+        if let key = unknownKey(in: fields, known: topKeys, path: "") { return key }
         if case .array(let items)? = fields["panels"] {
             for (index, item) in items.enumerated() {
                 guard case .object(let panel) = item else { continue }
-                try refuseUnknownKey(in: panel, known: panelKeys, path: "panels[\(index)].")
+                let path = "panels[\(index)]."
+                if let key = unknownKey(in: panel, known: panelKeys, path: path) { return key }
             }
         }
         if case .array(let items)? = fields["permissions"] {
@@ -212,22 +307,23 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
                 guard case .object(let entry) = item, UnknownPermission(item) == nil else {
                     continue
                 }
-                try refuseUnknownKey(
-                    in: entry, known: permissionKeys, path: "permissions[\(index)].")
+                let path = "permissions[\(index)]."
+                if let key = unknownKey(in: entry, known: permissionKeys, path: path) {
+                    return key
+                }
             }
         }
-        if case .object(let suggests)? = fields["suggests"] {
-            try refuseUnknownKey(in: suggests, known: suggestsKeys, path: "suggests.")
-        }
+        guard case .object(let suggests)? = fields["suggests"] else { return nil }
+        return unknownKey(in: suggests, known: suggestsKeys, path: "suggests.")
     }
 
     // Bifrost writes the path to the level itself, so only the author's key is made printable,
     // and the whole path is cut at 60 scalars.
-    private static func refuseUnknownKey(
+    private static func unknownKey(
         in fields: [String: WireValue], known: Set<String>, path: String
-    ) throws(ManifestRefusal) {
-        guard let key = fields.keys.filter({ !known.contains($0) }).min() else { return }
-        throw .unknownKey(String((path + printableKey(key, limit: pathLength)).prefix(pathLength)))
+    ) -> ManifestRefusal? {
+        guard let key = fields.keys.filter({ !known.contains($0) }).min() else { return nil }
+        return .unknownKey(String((path + printableKey(key, limit: pathLength)).prefix(pathLength)))
     }
 
     // A missing framework, or one that isn't a whole number, comes from before frameworks were
@@ -306,7 +402,9 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         return text
     }
 
-    private static func panels(_ value: WireValue?) throws(ManifestRefusal) -> [ModulePanel] {
+    private static func panels(_ value: WireValue?, strange: inout Strange)
+        throws(ManifestRefusal) -> [ModulePanel]
+    {
         guard case .array(let items)? = value, panelCount.contains(items.count) else {
             throw .badPanels
         }
@@ -317,23 +415,29 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
                 !found.contains(where: { $0.id == id })
             else { throw .badPanels }
             let title = try label(fields["title"], refusal: .badPanels)
-            found.append(ModulePanel(id: id, title: title, icon: try icon(fields["icon"])))
+            let icon = try icon(fields["icon"], strange: &strange)
+            found.append(ModulePanel(id: id, title: title, icon: icon))
         }
         return found
     }
 
-    private static func icon(_ value: WireValue?) throws(ManifestRefusal) -> String? {
+    // A name this Bifrost has no icon for may be a later one's, so it's only noted.
+    private static func icon(_ value: WireValue?, strange: inout Strange)
+        throws(ManifestRefusal) -> String?
+    {
         guard let value else { return nil }
-        guard case .string(let name) = value, ModuleIcons.names.contains(name) else {
-            throw .badIcon
+        guard case .string(let name) = value else { throw .badIcon }
+        guard ModuleIcons.names.contains(name) else {
+            strange.note(.badIcon)
+            return nil
         }
         return name
     }
 
     // A missing list asks for nothing. The list holds each permission once at most and 32 in all,
-    // which goes before any entry, and optional is only ever true. An unknown id is named,
-    // cleaned, so the author hears which one this version can't give, unless the entry is well
-    // formed and optional, when the module does without it. llm-jobs-auto can't come without
+    // which goes before any entry, and optional is only ever true. A well-formed entry with an id
+    // this version doesn't know comes back beside the ones it does, and an id that isn't well
+    // formed is refused by name, cleaned. llm-jobs-auto can't come without
     // llm-jobs, and a module that can't run without llm-jobs-auto can't run without llm-jobs
     // either. Only open-links can name hosts.
     private static func permissions(_ value: WireValue?) throws(ManifestRefusal)
@@ -359,9 +463,7 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
                 fields["optional"] == nil || fields["optional"] == .bool(true)
             else { throw .badPermissions }
             guard let permission else {
-                guard let later = UnknownPermission(item), later.optional else {
-                    throw .unknownPermission(id)
-                }
+                guard let later = UnknownPermission(item) else { throw .badPermissions }
                 unknown.append(later)
                 continue
             }
@@ -408,16 +510,20 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     }
 
     // Either key can be left out. The model has to be one --model takes, so the empty default
-    // choice is refused, and the cap is a whole number Settings would take.
-    private static func suggests(_ value: WireValue?) throws(ManifestRefusal) -> JobSuggestion? {
+    // choice is refused, while another name may be a later Bifrost's and is only noted, and the
+    // cap is a whole number Settings would take.
+    private static func suggests(_ value: WireValue?, strange: inout Strange)
+        throws(ManifestRefusal) -> JobSuggestion?
+    {
         guard let value else { return nil }
         guard case .object(let fields) = value else { throw .badSuggests }
         var model: ModelChoice?
         if let given = fields["model"] {
-            guard case .string(let name) = given, let choice = ModelChoice(rawValue: name),
-                choice != .standard
-            else { throw .badSuggests }
-            model = choice
+            guard case .string(let name) = given, name != ModelChoice.standard.rawValue else {
+                throw .badSuggests
+            }
+            model = ModelChoice(rawValue: name)
+            if model == nil { strange.note(.badSuggests) }
         }
         var dailyCap: Int?
         if let given = fields["dailyCap"] {

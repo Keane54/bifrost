@@ -239,7 +239,7 @@ struct InstalledModuleStoreTests {
         #expect(log.values == [.defaulted(file: file.path(percentEncoded: false), keys: dropped)])
     }
 
-    // A later Bifrost can write an entry this one can't read: one that asks for a permission it
+    // A later Bifrost can write an entry this one can't read: one from a kind of source it
     // added doesn't decode here, and one with a panel icon it added fails Load's checks. Each is
     // dropped, but its whole folder stays through the open, so going back to the later app finds
     // the module where it left it, while the rest of the record is tidied as normal. A previous
@@ -259,13 +259,12 @@ struct InstalledModuleStoreTests {
         let trail = installedModule(trailNew, previous: trailOld, source: source)
         var trailKept = trail
         trailKept.previous = nil
-        let laterPermission: [[String: Any]] = [["id": "a-later-permission", "reason": "Later."]]
         let laterIcon: [[String: Any]] = [["id": "main", "title": "Maps", "icon": "a-later-icon"]]
         let entries: [[String: Any]] = [
             try object(demo),
             changing(
-                try object(installedModule(notes, source: source)), ["manifest", "permissions"],
-                to: laterPermission),
+                try object(installedModule(notes, source: source)), ["source", "kind"],
+                to: "a-later-kind"),
             changing(
                 try object(installedModule(maps, source: source)), ["manifest", "panels"],
                 to: laterIcon),

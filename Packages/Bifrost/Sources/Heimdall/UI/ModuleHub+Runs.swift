@@ -86,12 +86,14 @@ extension ModuleHub {
         session.ticket += 1
         let ticket = session.ticket
         let (limits, callLimits, codeRead) = (config.limits, self.callLimits, self.codeRead)
+        let inventory = config.inventory
         let kept = module.isDev ? self.kept[module.id] : nil
         session.run = Task { [weak self] in
             let read: StartRead
             if module.isDev {
                 read = await DevFolder.start(
-                    module, kept: kept, limits: limits, callLimits: callLimits)
+                    module, kept: kept, limits: limits, callLimits: callLimits,
+                    inventory: inventory)
             } else {
                 switch await codeRead(module, limits) {
                 case .success(let code): read = .run(code, sample: nil, keep: nil, standing: nil)
@@ -138,7 +140,7 @@ extension ModuleHub {
                 standing = refusal
             }
         } catch {
-            setProblem(session.id, error)
+            setProblem(session.id, logged(error))
             session.notice = .of(error)
             session.run = nil
             return

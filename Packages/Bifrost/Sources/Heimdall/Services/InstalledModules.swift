@@ -240,6 +240,7 @@ package final class InstalledModules {
             return .couldntSave
         }
         log("\(id): Installed \(manifest.version.text) from \(prepared.source.shown).")
+        for line in manifest.unavailableLines() { log(line) }
         changed(.added(id))
         return nil
     }
@@ -448,6 +449,7 @@ package final class InstalledModules {
         }
         updates[id] = .upToDate
         log("\(id): Updated from \(old.text) to \(manifest.version.text).")
+        for line in manifest.unavailableLines(after: module.manifest) { log(line) }
         changed(.replaced(id))
         // No record names the version before the old one now, so its folder goes.
         if let dropped = module.previous?.folder, dropped != folder,
@@ -478,6 +480,19 @@ package final class InstalledModules {
         // A Remove while the folder was read has forgotten the module, so there's nothing to ask
         // and nothing to refuse.
         guard installed(id) == module else { return .cancelled }
+        if case .failure(.later(let files)) = read,
+            files.manifestSha256 == previous.manifestSha256,
+            files.codeSha256 == previous.codeSha256, files.manifest.id == id,
+            files.manifest.version == previous.version
+        {
+            // The copy the record pins, with a manifest only a later Bifrost can read in full.
+            let refusal = installer.inventory.refusal(of: files.manifest)
+            guard case .needsNewerBifrost(let incompatibility) = refusal else {
+                return .load(refusal)
+            }
+            log(incompatibility.logLine)
+            return .goBackNeedsNewerBifrost(incompatibility)
+        }
         guard case .success(let files) = read, files.manifestSha256 == previous.manifestSha256,
             files.codeSha256 == previous.codeSha256, files.manifest.id == id,
             files.manifest.version == previous.version
@@ -502,6 +517,7 @@ package final class InstalledModules {
         }
         updates[id] = offered(after: back, left: module.current.version)
         log("\(id): Went back to \(previous.version.text).")
+        for line in files.manifest.unavailableLines(after: module.manifest) { log(line) }
         changed(.replaced(id))
         return nil
     }

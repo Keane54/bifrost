@@ -309,6 +309,7 @@ package final class ModuleHub {
         }
         save(store.modules + [module], in: store)
         log("\(id): \(Self.grantsNote)")
+        for line in module.manifest.unavailableLines() { log(line) }
         setProblem(id, nil)
         kept[id] = build
         notePublication(id, build.verified ? .complete : .legacy)
@@ -426,6 +427,9 @@ package final class ModuleHub {
         var modules = store.modules
         modules[index] = module
         save(modules, in: store)
+        for line in module.manifest.unavailableLines(after: newID == id ? old.manifest : nil) {
+            log(line)
+        }
         setProblem(id, nil)
         kept[newID] = build
         refreshList()

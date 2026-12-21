@@ -69,13 +69,31 @@ package struct HostInventory: Sendable, Equatable {
 }
 
 extension HostInventory {
-    // Why the manifest can't run on this build, or nil when it can. Every place that accepts or
-    // starts a module asks before any of the module's code runs.
+    // Why the manifest can't run on this build, or nil when it can: a requirement this build
+    // can't meet, or a permission the module can't do without that this build doesn't know. Every
+    // place that accepts or starts a module asks before any of the module's code runs.
     package func incompatibility(of manifest: ModuleManifest) -> Incompatibility? {
-        guard let requires = manifest.requires else { return nil }
-        let unmet = unmet(requires)
-        guard !unmet.isEmpty else { return nil }
-        return Incompatibility(id: manifest.id, version: manifest.version, unmet: unmet)
+        incompatibility(
+            id: manifest.id, version: manifest.version, requires: manifest.requires,
+            permissions: manifest.requiredUnknown)
+    }
+
+    // Why a manifest with something only a later SDK would write can't run here. It's incompatible
+    // when it says so itself, in requires or in a permission it can't do without, and with
+    // everything it requires met, what this build doesn't know in it is a mistake.
+    package func refusal(of later: LaterManifest) -> LoadRefusal {
+        let found = incompatibility(
+            id: later.id, version: later.version, requires: later.requires,
+            permissions: later.requiredUnknown)
+        return found.map(LoadRefusal.needsNewerBifrost) ?? .manifest(later.first)
+    }
+
+    private func incompatibility(
+        id: String, version: ModuleVersion, requires: [String: Int]?, permissions: [String]
+    ) -> Incompatibility? {
+        let unmet = unmet(requires ?? [:])
+        guard !unmet.isEmpty || !permissions.isEmpty else { return nil }
+        return Incompatibility(id: id, version: version, unmet: unmet, permissions: permissions)
     }
 }
 

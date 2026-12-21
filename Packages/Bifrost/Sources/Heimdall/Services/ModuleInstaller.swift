@@ -46,18 +46,11 @@ package struct ModuleInstaller: Sendable {
     @concurrent package func fromFolder(_ folder: URL) async
         -> Result<PreparedInstall, InstallRefusal>
     {
-        switch await ModuleFolder.read(folder, limits: moduleLimits, inventory: nil) {
-        case .failure(let refusal):
-            return .failure(.load(refusal))
-        case .success(let files):
-            guard files.manifest.codeSha256 != nil else { return .failure(.needsCodeHash) }
-            if let incompatibility = inventory.incompatibility(of: files.manifest) {
-                return .failure(.load(.needsNewerBifrost(incompatibility)))
-            }
-            return .success(
-                PreparedInstall(
-                    files: files, source: .folder(path: ModuleFolder.path(of: folder)), tag: nil,
-                    commit: nil, repoID: nil, notes: ""))
+        let read = await ModuleFolder.read(folder, limits: moduleLimits, inventory: nil)
+        return accepted(read).map { files in
+            PreparedInstall(
+                files: files, source: .folder(path: ModuleFolder.path(of: folder)), tag: nil,
+                commit: nil, repoID: nil, notes: "")
         }
     }
 
@@ -116,17 +109,9 @@ package struct ModuleInstaller: Sendable {
             let manifest = try await download(
                 release.manifest, in: repo, limit: limits.manifestBytes)
             let code = try await download(release.code, in: repo, limit: limits.codeBytes)
-            let files = try ModuleFolder.check(
-                manifest: manifest, code: code, limits: moduleLimits, inventory: nil
-            )
-            .mapError(InstallRefusal.load).get()
-            guard files.manifest.codeSha256 != nil else { throw .needsCodeHash }
-            guard files.manifest.version == release.version else {
-                throw .tagNotVersion(tag: release.tag, version: files.manifest.version.text)
-            }
-            if let incompatibility = inventory.incompatibility(of: files.manifest) {
-                throw .load(.needsNewerBifrost(incompatibility))
-            }
+            let read = ModuleFolder.check(
+                manifest: manifest, code: code, limits: moduleLimits, inventory: nil)
+            let files = try accepted(read, release: release).get()
             let commit = try await host.commit(of: release.tag, in: repo)
                 .mapError(InstallRefusal.release).get()
             return .success(
@@ -136,6 +121,40 @@ package struct ModuleInstaller: Sendable {
         } catch {
             return .failure(error)
         }
+    }
+
+    // The files an install takes, once they've passed Load's checks: the manifest has to give
+    // codeSha256 and, from a release, the version its tag names, and only then is it held to the
+    // inventory. A manifest only a later Bifrost can read in full meets the same checks in the
+    // same order, so a release that's broken in itself never comes out as incompatible.
+    private func accepted(
+        _ read: Result<ModuleFiles, LoadRefusal>, release: ReleaseInfo? = nil
+    ) -> Result<ModuleFiles, InstallRefusal> {
+        let version: ModuleVersion
+        let codeSha256: String?
+        switch read {
+        case .success(let files):
+            (version, codeSha256) = (files.manifest.version, files.manifest.codeSha256)
+        case .failure(.later(let files)):
+            (version, codeSha256) = (files.manifest.version, files.manifest.codeSha256)
+        case .failure(let refusal):
+            return .failure(.load(refusal))
+        }
+        guard codeSha256 != nil else { return .failure(.needsCodeHash) }
+        if let release, version != release.version {
+            return .failure(.tagNotVersion(tag: release.tag, version: version.text))
+        }
+        return read.flatMapError { refusal in
+            guard case .later(let files) = refusal else { return .failure(refusal) }
+            return .failure(inventory.refusal(of: files.manifest))
+        }
+        .flatMap { files in
+            guard let found = inventory.incompatibility(of: files.manifest) else {
+                return .success(files)
+            }
+            return .failure(.needsNewerBifrost(found))
+        }
+        .mapError(InstallRefusal.load)
     }
 
     // One of the release's files. The code host holds a download to its cap and digest too, but
