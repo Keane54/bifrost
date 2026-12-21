@@ -109,6 +109,27 @@ struct OldClientTests {
         Self.checkSlackClient(run)
     }
 
+    // A SourceLink the block checks refuse pauses the old client's run, with the log line that
+    // names the refusal. The Slack client links to the newest message it read, so a history whose
+    // newest ts isn't one of Slack's leads it to draw a slack prop the checks refuse. Bifrost's
+    // own services only ever answer with Slack's ts, so a router that hands the client that
+    // history stands in for the data, which the pinned client draws as it is. The web link it
+    // drew before stays on the panel, and the refused one never reaches it.
+    @Test func aSourceLinkTheBlockChecksRefusePausesTheRun() async throws {
+        let run = try await OldClientRun.run(.slackClient, host: RealModuleHost.require()) {
+            NewestTs("1765103100", router: $0)
+        }
+        guard case .paused(.badProp(let node, "slack"))? = run.end else {
+            Issue.record("the run ended \(String(describing: run.end)) with log \(run.log)")
+            return
+        }
+        let line = "Paused because Bifrost refused a change it sent: bad-prop slack on \(node)."
+        #expect(run.log.contains(line), "\(run.log)")
+        #expect(run.reports["done"] == nil)
+        let links = [#"{"label":"About this check","href":"https://example.com/"}"#]
+        #expect(run.sourceLinks.map { compactJSON($0) } == links.map { compactJSON(wire($0)) })
+    }
+
     // The same checks over a router with one route cut turn exactly that route's checks red, so
     // none of them would pass against a router that lost a call.
     @Test(arguments: Disconnection.all)
