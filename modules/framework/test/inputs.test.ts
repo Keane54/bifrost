@@ -10,12 +10,15 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -414,6 +417,58 @@ test('theFrameworksNodeSideCodeIsATool', async t => {
     ],
   )
 })
+
+// The rule's list of the framework's Node-side code is kept by hand, so it's held to the source:
+// every top-level entry of the framework's src, from a listing, as the package ships it in lib, is
+// refused as a tool exactly when the build compiles it with Node's types (tsconfig.build-node.json),
+// and any entry with a file that imports one of Node's own modules has to be among those. A folder
+// added later fails here until the rule and the build both know which side it's on.
+test('everyEntryOfTheFrameworksSourceIsModuleFacingOrATool', async t => {
+  const name = '@bifrost-modules/module-framework'
+  const src = join(import.meta.dirname, '..', 'src')
+  const entries = readdirSync(src).sort()
+  const shipped = (entry: string) =>
+    /\.tsx?$/.test(entry) ? `lib/${entry.replace(/\.tsx?$/, '.js')}` : `lib/${entry}/index.js`
+  const { root, at } = layout(t, {
+    'notes/package.json': pkg({ name: 'notes', dependencies: { [name]: '1' } }),
+    'notes/src/module.tsx': '',
+    [`notes/node_modules/${name}/package.json`]: pkg({ name, main: 'lib/index.js' }),
+    ...Object.fromEntries(entries.map(each => [`notes/node_modules/${name}/${shipped(each)}`, ''])),
+  })
+  const module = at('notes/src/module.tsx')
+  const input = record([
+    [module],
+    ...entries.map(each => [at(`notes/node_modules/${name}/${shipped(each)}`), module] as const),
+  ] as [string, ...string[]][])
+  const refused = (await refusals(root, input)).map(each => each.message)
+  const tools = entries.filter(each =>
+    refused.includes(`Can't bundle ${name}/${shipped(each)}. It's a build or test tool.`),
+  )
+  const config = readFileSync(join(src, '..', 'tsconfig.build-node.json'), 'utf8')
+  const { include } = JSON.parse(config.replace(/^\s*\/\/.*$/gm, '')) as { include: string[] }
+  assert.deepEqual(tools, include.map(each => each.replace(/^src\//, '')).sort())
+  const usesNode = entries.filter(each => importsOfNode(join(src, each)).length > 0)
+  assert.deepEqual(
+    usesNode.filter(each => !tools.includes(each)),
+    [],
+    'entries that import a Node module but are module-facing',
+  )
+  assert.ok(usesNode.includes('dev') && usesNode.includes('build'), usesNode.join(', '))
+})
+
+// The names of Node's own modules a file, or any file in a folder, imports.
+function importsOfNode(path: string): string[] {
+  const files = statSync(path).isDirectory()
+    ? readdirSync(path, { recursive: true })
+        .map(each => join(path, String(each)))
+        .filter(each => /\.tsx?$/.test(each))
+    : [path]
+  return files.flatMap(file =>
+    [...readFileSync(file, 'utf8').matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)]
+      .map(match => match[1] ?? '')
+      .filter(each => isBuiltin(each)),
+  )
+}
 
 // The same record in any order, its modules and their importers both, gives the same findings in
 // the same order, as the bundler's record follows the order it happened to load in.

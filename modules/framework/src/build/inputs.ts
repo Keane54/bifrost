@@ -176,9 +176,11 @@ const toolNames = [
 ]
 const tools = new RegExp(`^(?:${toolNames.join('|')})$`)
 const framework = '@bifrost-modules/module-framework'
-// The framework's code that runs in Node: the build, the test harness, the release and Eir, the
-// command and the formatter.
-const frameworkTools = /^(?:lib|src)\/(?:(?:build|testing|release|eir)\/|(?:cli|format)\.[jt]s$)/
+// The framework's code that runs in Node: the build, the test harness, the release, Eir, the dev
+// command, the bifrost-module command and the formatter, which are what tsconfig.build-node.json
+// compiles with Node's types, as inputs.test.ts holds them to be.
+const frameworkTools =
+  /^(?:lib|src)\/(?:(?:build|testing|release|eir|dev)\/|(?:cli|format)\.[jt]s$)/
 
 export async function checkInputs(
   record: InputRecord,
