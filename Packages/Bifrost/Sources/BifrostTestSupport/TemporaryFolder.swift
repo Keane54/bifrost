@@ -1,13 +1,16 @@
 import Dispatch
 import Foundation
+import Testing
 
 // A new empty folder for one test, with mode 0700. The test removes it with remove(), for
 // example in a defer: the path is free at once, and the content goes in the background. Outside
 // the test sandbox, the init records an issue and throws (TestSandbox), so no test writes a
 // real file outside the sandbox.
 //
-// The default folder is in the temp folder of the user. A short folder is /tmp/bk-<8 hex
-// characters>: a socket path in it stays below the limit of 103 bytes.
+// The default folder is in TMPDIR when it's set, so a run can be given a temp folder of its own,
+// and in the user's temp folder otherwise, as Foundation's temporaryDirectory always gives that
+// one whatever TMPDIR says. A short folder is /tmp/bk-<8 hex characters>: a socket path in it
+// stays below the limit of 103 bytes.
 package struct TemporaryFolder: Sendable {
     package struct Failure: Error {
         package var code: Int32
@@ -17,8 +20,7 @@ package struct TemporaryFolder: Sendable {
 
     package init(short: Bool = false) throws {
         try TestSandbox.require()
-        let parent =
-            short ? "/tmp" : FileManager.default.temporaryDirectory.path(percentEncoded: false)
+        let parent = short ? "/tmp" : Self.parent
         let base = parent.hasSuffix("/") ? String(parent.dropLast()) : parent
         while true {
             let name =
@@ -32,6 +34,35 @@ package struct TemporaryFolder: Sendable {
             let code = errno
             if code != EEXIST { throw Failure(code: code) }
         }
+    }
+
+    // Where a folder that isn't short goes: TMPDIR, and the user's temp folder otherwise.
+    // SharedScript puts its one copy here too, as a hard link to it has to be on the same disk as
+    // the test's folder.
+    //
+    // The user's temp folder comes as /var/folders/..., behind the link to /private/var, and tests
+    // lean on that: one checks a folder reached through a link is reported as it was given, and
+    // others compare a path Bifrost has standardised, which drops /private, with the folder's own.
+    // So TMPDIR is taken in the same linked form, /tmp/... for /private/tmp/..., and only when
+    // that form is behind a link, as macOS's temp folders are. Any other TMPDIR is left alone and
+    // the user's temp folder used.
+    package static var parent: String {
+        if let given = ProcessInfo.processInfo.environment["TMPDIR"], given.hasPrefix("/") {
+            let linked = (given as NSString).standardizingPath
+            var isFolder: ObjCBool = false
+            if FileManager.default.fileExists(atPath: linked, isDirectory: &isFolder),
+                isFolder.boolValue, let real = realPath(of: linked), real != linked
+            {
+                return linked
+            }
+        }
+        return FileManager.default.temporaryDirectory.path(percentEncoded: false)
+    }
+
+    private static func realPath(of path: String) -> String? {
+        guard let resolved = Darwin.realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     // The file URL of the folder.
@@ -63,6 +94,21 @@ package struct TemporaryFolder: Sendable {
             return
         }
         Self.removals.async { Self.removeContent(gone) }
+    }
+
+    // Removes the folder as remove() does, but only once the test's body has ended and wait has
+    // too, for a folder whose stores may still be saving into it, such as a rig's. A save that
+    // lands after the rename makes the folder's whole path again, which nothing would remove, so
+    // the rig waits for its stores' last saves as a quit does. It needs the waitsForCleanup trait
+    // on the test's suite (TestCleanup).
+    package func remove(
+        sourceLocation: SourceLocation = #_sourceLocation,
+        after wait: @escaping @Sendable () async -> Void
+    ) {
+        TestCleanup.afterTest(sourceLocation: sourceLocation) {
+            await wait()
+            remove()
+        }
     }
 
     // The queue of the removals of the renamed folders.

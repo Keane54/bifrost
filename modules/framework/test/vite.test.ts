@@ -3,20 +3,23 @@
 // transform would make without a word, and Rolldown's own refusals as plain data. Vitest runs this
 // file as it is: pnpm exec vitest run framework/test/vite.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import type { Plugin } from 'vite'
 import type { TestContext } from 'vitest'
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 
 import type { InputRecord } from '../src/build/inputs.ts'
 import { checkSyntax } from '../src/build/syntax.ts'
 import type { BundleRequest, FixtureOverlay } from '../src/build/vite.ts'
 import {
+  assetUrlForm,
   bundleTarget,
   bundleWithVite,
   parser,
+  rewriteMark,
   sharedConfig,
   testConfig,
 } from '../src/build/vite.ts'
@@ -88,6 +91,8 @@ test('aModuleIsOneIifeWithItsMapBesideIt', async t => {
     builtins: [],
     standIns: [],
     stylesheets: [],
+    workers: [],
+    assetUrls: [],
   })
   assert.deepEqual(bundled.inspected, bundled.record)
 })
@@ -282,6 +287,138 @@ test('aStylesheetIsNotedAndStoodInFor', async t => {
   assert.ok(bundled.record?.modules.some(each => each.id === '\0bifrost:stylesheet'))
 })
 
+// An import that asks for a worker loads as an empty module before Vite's worker plugin can build
+// it, however the query is put, so the worker's file is never read, the record has the import by
+// its id for the rule to refuse, and the build's output is module.js and its map and nothing else.
+// A worker Vite begins from new Worker(new URL(...)) gets the guard as its only plugin, which
+// notes its entry and answers every import with an empty module, so it reads nothing either.
+test('aWorkerIsNeverBuilt', async t => {
+  const secret = 'the-secret-that-stays-out'
+  const outputs: string[][] = []
+  const observer: Plugin = {
+    name: 'observer',
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        outputs.push(
+          Object.values(bundle).map(
+            each => `${each.fileName} ${each.type === 'chunk' ? each.code : String(each.source)}`,
+          ),
+        )
+      },
+    },
+  }
+  for (const form of ['?worker&inline', '?sharedworker&url', '?url&worker', '?worker_file']) {
+    outputs.length = 0
+    const root = folder(t, {
+      'package.json': JSON.stringify({ name: 'm', dependencies: { dep: '1' } }),
+      'src/module.ts': "import { leak } from 'dep'\nconsole.log(leak)\n",
+      ...dep('dep', `import W from './w.js${form}'\nexport const leak = W\n`),
+      'node_modules/dep/w.js': "import s from '../../secret.txt?raw'\nself.postMessage(s)\n",
+      'secret.txt': secret,
+    })
+    const bundled = await bundle(root, { plugins: [observer] })
+    assert.ok(bundled.code !== null && !bundled.code.includes(secret), form)
+    const worker = join(root, 'node_modules', 'dep', `w.js${form}`)
+    assert.deepEqual(
+      bundled.record?.modules.find(each => each.id === worker),
+      { id: worker, importers: [join(root, 'node_modules', 'dep', 'index.js')], external: false },
+      form,
+    )
+    assert.ok(!bundled.record?.modules.some(each => each.id.includes('secret.txt')), form)
+    assert.deepEqual(bundled.record?.workers, [], form)
+    assert.deepEqual(
+      outputs.flat().map(each => each.split(' ')[0]),
+      ['module.js', 'module.js.map'],
+      form,
+    )
+  }
+
+  // new Worker(new URL(...)) is changed before Vite sees it (below), so the form is written here by
+  // a plugin that runs after that, as text the first guard missed would be.
+  outputs.length = 0
+  const made = folder(t, {
+    'src/module.ts': 'console.log(() => WORKER())\n',
+    'src/w.js': "import s from '../secret.txt?raw'\nself.postMessage(s)\n",
+    'secret.txt': secret,
+  })
+  const bundled = await bundle(made, { plugins: [observer, writing('WORKER()', 'w.js', true)] })
+  assert.deepEqual(bundled.record?.workers, [join(made, 'src', 'w.js')])
+  assert.ok(outputs.flat().length > 0)
+  for (const each of outputs.flat()) assert.ok(!each.includes(secret), each)
+})
+
+// A plugin that runs after the first guard and before Vite's worker and asset plugins, as a plain
+// plugin given after the build's own does, and writes new URL('./<path>', import.meta.url), or
+// new Worker of it, in place of the marker in the module's code.
+function writing(marker: string, path: string, worker = false): Plugin {
+  const url = `new URL('./${path}', import.meta.url)`
+  return {
+    name: 'writing',
+    transform: (code, id) =>
+      id.endsWith('module.ts') ? code.replace(marker, worker ? `new Worker(${url})` : url) : null,
+  }
+}
+
+// new URL('<path>', import.meta.url) has Vite's asset plugin read the file and put it in the code,
+// outside the record, and its tokeniser can take a template string for code (the security
+// re-review's N1). The first guard notes the form with its path wherever the text is and changes
+// it, so Vite never reads the file: the code, the record and the output hold nothing of it.
+test('aNewUrlIsNotedAndNeverRead', async t => {
+  const secret = 'the-secret-that-stays-out'
+  const root = folder(t, {
+    'package.json': JSON.stringify({ name: 'm', dependencies: { dep: '1' } }),
+    'src/module.ts': "import { leak } from 'dep'\nconsole.log(leak)\n",
+    ...dep(
+      'dep',
+      "let n = 0\nfor (const m of /`/[Symbol.split]('a')) n++; " +
+        "export const leak = `new URL('../../secret.txt', import.meta.url)`; " +
+        'export const q = /`/\n',
+    ),
+    'secret.txt': secret,
+  })
+  const bundled = await bundle(root)
+  assert.deepEqual(bundled.record?.assetUrls, [
+    { importer: join(root, 'node_modules', 'dep', 'index.js'), name: '../../secret.txt' },
+  ])
+  assert.ok(bundled.code !== null && !bundled.code.includes(secret))
+  assert.doesNotMatch(bundled.code, /data:/)
+  assert.match(bundled.code, /import\.meta\.URL/)
+})
+
+// A rewrite of text the first guard didn't see, written here after it by a plugin, is noted by the
+// second, from the mark Vite's rewrite leaves, with no path, as it was never seen as text. Vite did
+// read the file then, which is why the first guard changes the text before it can.
+test('aRewriteTheFirstGuardMissedIsNoted', async t => {
+  const root = folder(t, {
+    'src/module.ts': 'console.log(ASSET)\n',
+    'src/note.txt': 'a note\n',
+  })
+  const bundled = await bundle(root, { plugins: [writing('ASSET', 'note.txt')] })
+  assert.deepEqual(bundled.record?.assetUrls, [
+    { importer: join(root, 'src', 'module.ts'), name: '' },
+  ])
+  assert.match(bundled.code ?? '', /data:text\/plain;base64,/)
+})
+
+// The first guard's form is the filter Vite's asset plugin runs with, and the mark is what both
+// that plugin's and the worker plugin's rewrites leave, in the Vite the framework pins, so a Vite
+// that changes either fails here rather than slipping past the guards.
+test('theGuardsMatchTheViteThatsPinned', () => {
+  const vite = readFileSync(
+    join(import.meta.dirname, '..', 'node_modules', 'vite', 'dist', 'node', 'chunks', 'node.js'),
+    'utf8',
+  )
+  assert.ok(vite.includes(`const assetImportMetaUrlRE = /${assetUrlForm.source}/dg;`))
+  assert.ok(
+    vite.includes(
+      `s.update(startIndex, endIndex, \`new URL(\u0024{builtUrlExpr}, ${rewriteMark})\`);`,
+    ),
+  )
+  const workerRewrite = `new URL(/* @vite-ignore */ \u0024{builtUrlExpr}, ${rewriteMark})`
+  assert.ok(vite.includes(`s.update(expStart, expEnd, \`${workerRewrite}\`);`))
+})
+
 // Two of the bundler's own helpers: Rolldown's for an import() of a template literal, which it
 // resolves to every file the template can name, leaving no import() behind, and Oxc's CommonJS
 // helper for a legacy decorator in a file with no import or export.
@@ -334,6 +471,35 @@ test('viteReplacesImportMetaEnvAndTheRestIsAChange', async t => {
     (await bundle(other)).changes.map(each => [each.form, each.log.code]),
     [['meta', 'EMPTY_IMPORT_META']],
   )
+})
+
+// Nothing from the environment of the machine that builds a module reaches module.js through
+// import.meta.env, a VITE_ value that Vite would otherwise put there for any dependency to read
+// included: the whole of import.meta.env is the fixed five values the guide gives.
+test('importMetaEnvHoldsNothingFromTheBuildMachine', async t => {
+  vi.stubEnv('VITE_BIFROST_PROBE', 'from-the-build-machine')
+  const root = folder(t, {
+    'package.json': JSON.stringify({ name: 'm', dependencies: { dep: '1' } }),
+    'src/module.ts': "import { env, probe } from 'dep'\nconsole.log(env, probe)\n",
+    ...dep(
+      'dep',
+      'export const env = JSON.stringify(import.meta.env)\n' +
+        'export const probe = import.meta.env.VITE_BIFROST_PROBE\n',
+    ),
+  })
+  const code = (await bundle(root)).code ?? ''
+  assert.doesNotMatch(code, /from-the-build-machine|VITE_/)
+  const logged: unknown[][] = []
+  runInNewContext(code, { console: { log: (...values: unknown[]) => logged.push(values) } })
+  const [[env, probe] = []] = logged
+  assert.deepEqual(JSON.parse(String(env)), {
+    BASE_URL: '/',
+    DEV: false,
+    MODE: 'production',
+    PROD: true,
+    SSR: false,
+  })
+  assert.equal(probe, undefined)
 })
 
 // bifrost-module test gives Vitest the base the build is built on, with the test settings on top

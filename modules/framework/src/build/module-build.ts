@@ -25,7 +25,7 @@ import { buildFailed, formatText, sizeAgainstLimit } from '../format.ts'
 import type { Checked, Diagnose, Validation } from './check.ts'
 import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
-import { BuildError, sha256 } from './files.ts'
+import { BuildError, buildDefaults, sha256 } from './files.ts'
 import type { Declarations, Judged, Owner } from './inputs.ts'
 import { checkInputs, inputCodes } from './inputs.ts'
 import { byCodePoint, readManifest } from './manifest.ts'
@@ -449,16 +449,6 @@ async function timed<T>(work: () => Promise<T>): Promise<Timed<T>> {
   const value = await work()
   return { value, ms: performance.now() - started }
 }
-
-// The names a build reads and writes when its options leave them out, kept in one place, so the
-// dev command watches exactly the files a build reads.
-export const buildDefaults = Object.freeze({
-  entry: 'src/module.tsx',
-  manifest: 'bifrost-module.json',
-  sampleData: 'sample-data.json',
-  tsconfig: 'tsconfig.json',
-  out: 'dist',
-})
 
 // The files a build with these options reads and the folder it writes, from the module's folder.
 // The sample data is optional unless the options name it, but this is its name either way.

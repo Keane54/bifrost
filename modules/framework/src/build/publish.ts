@@ -159,8 +159,14 @@ export async function publish(
     ]
     const changed = wanted.filter(([name, bytes]) => !holds(out, name, bytes)).map(([name]) => name)
     if (changed.length > 0 || !holds(out, publicationNames.record, record)) {
+      // Whatever has the marker's name goes first, as a link there, which a module's repo can
+      // carry, would have the write land wherever it points, and the marker is then made new, so
+      // it's never anything but a file of its own.
       const marker = join(out, publicationNames.marker)
-      await writing(folder, () => writeFileSync(marker, ''))
+      await writing(folder, () => {
+        rmSync(marker, { recursive: true, force: true })
+        writeFileSync(marker, '', { flag: 'wx' })
+      })
       await step('marked')
       await writing(folder, () => {
         mkdirSync(staging)

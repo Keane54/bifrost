@@ -47,16 +47,18 @@ private struct HealthRig {
         hub.panelOpened(ideasPanel)
     }
 
+    // Stops the hub, and takes the folder away once its stores have saved, as a quit waits.
     func remove() {
         hub.stopAll()
-        folder.remove()
+        let hub = hub
+        folder.remove { await hub.waitForWrites() }
     }
 }
 
 private let ideasPanel = PanelID.module(id: "ideas", panel: "main")
 
 @MainActor
-@Suite("Module hub health", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub health", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct ModuleHubHealthTests {
     init() throws { try TestSandbox.require() }
 

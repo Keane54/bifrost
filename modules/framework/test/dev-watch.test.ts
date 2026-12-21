@@ -245,20 +245,30 @@ test('hintsDuringALookGiveExactlyOneMore', async () => {
   assert.equal(watcher.counts.looks - before, 2)
 })
 
-test('aChangeHeldBackFromKqueueAndFSEventsIsFoundByThePollWithinAnInterval', async () => {
+// With kqueue and FSEvents held back, every look comes from a tick of the poll, so the tick count
+// when the report comes says which tick found it: the first after the write, or the one already on
+// its way when the write landed. That holds however late a busy machine fires the timer, so the
+// test counts ticks rather than timing them.
+test('aChangeHeldBackFromKqueueAndFSEventsIsFoundByTheNextPoll', async () => {
   const root = module()
-  const interval = 200
-  const { reports } = await watching(root, {
-    sources: { kqueue: false, fsevents: false, poll: true },
-    pollInterval: interval,
-  })
-  // Half an interval in, so the next tick is the one that has to find it.
-  await pause(interval / 2)
-  const written = Date.now()
+  const reports: string[][] = []
+  const ticks: number[] = []
+  const watcher: ModuleWatcher = watchModule(
+    setOf(root),
+    paths => {
+      reports.push(paths.map(path => relative(root, path)))
+      ticks.push(watcher.counts.hints)
+    },
+    { sources: { kqueue: false, fsevents: false, poll: true }, pollInterval: 200 },
+  )
+  t.onTestFinished(() => watcher.close())
+  await settled()
+  const before = watcher.counts.hints
   writeInPlace(join(root, 'src', 'module.tsx'), 'two\n')
-  assert.ok(await until(() => reports.length === 1, interval * 5), 'the poll never found it')
-  assert.ok(Date.now() - written < interval * 2, `found after ${Date.now() - written} ms`)
+  assert.ok(await until(() => reports.length === 1), 'the poll never found it')
   assert.deepEqual(reports, [['src/module.tsx']])
+  const [found = Number.NaN] = ticks
+  assert.ok(found - before <= 1, `found on tick ${found - before} after the write`)
 })
 
 // A source folder removed and made again, or replaced by another renamed over it, as a branch

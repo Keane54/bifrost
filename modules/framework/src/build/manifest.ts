@@ -18,7 +18,7 @@ import { hasStackedMarks } from '../testing/call-args.ts'
 import { callLimits, permissionIds } from '../testing/generated/index.ts'
 import { openLinksTarget } from '../testing/generated/links.ts'
 import { isHidden } from '../text.ts'
-import { readModuleFile } from './files.ts'
+import { buildDefaults, readModuleFile } from './files.ts'
 import { parseVersion } from './version.ts'
 
 // What a module can ask for, in the order Bifrost lists them (ModulePermission), from the specs.
@@ -190,7 +190,7 @@ const within = (length: number, range: { min: number; max: number }) =>
 
 // The module's manifest, read from its folder and checked as Bifrost's Load checks it. Bifrost
 // reads any file name as bifrost-module.json, so its texts name that one.
-export function readManifest(root: string, name = 'bifrost-module.json'): Manifest {
+export function readManifest(root: string, name: string = buildDefaults.manifest): Manifest {
   return parseManifest(readModuleFile(root, name))
 }
 

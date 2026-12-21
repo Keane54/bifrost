@@ -7,6 +7,7 @@
 // and create-module's clean-machine module. Vitest runs this file as it is: pnpm exec vitest run
 // framework/test/build-inputs.test.ts, from modules/.
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -48,7 +49,7 @@ const brief = (findings: readonly Finding[]) =>
 
 // A temp module with a package.json, a dependency of its own and the files given, with a link
 // for each value that starts with ->, to the path after it from the link's own folder.
-function moduleWith(t: TestContext, files: Record<string, string>): string {
+function moduleWith(t: Pick<TestContext, 'onTestFinished'>, files: Record<string, string>): string {
   const links = Object.entries(files).filter(([, text]) => text.startsWith('->'))
   const root = tempModule(t, {
     'package.json': JSON.stringify({ name: 'notes', dependencies: { dep: '1.0.0' } }),
@@ -344,6 +345,389 @@ test('theRulesEdgesThroughARealBuild', async t => {
   // bundle() has no folder to name, so its message is the findings as the formatter renders them.
   assert.equal(style.message, 'src/module.tsx - BF-INP-008')
   assert.equal(missing.message, formatText({ findings: missing.findings }))
+})
+
+// A worker is a bundle of its own, which Vite builds apart from module.js with plugins of its own,
+// so nothing the worker imports would reach the input rule, and with inline Vite puts the whole of
+// it in module.js as a string. The module host runs JavaScriptCore with no Worker, so every worker
+// import is refused by its own code, with no words until they're approved, in a dependency and in
+// the module's own files, whatever order the query has its parts in, and the worker is never
+// built, so nothing it would have read is anywhere in what the build gives back.
+const secret = 'the-secret-that-stays-out'
+const workerForms = [
+  '?worker',
+  '?worker&inline',
+  '?worker&url',
+  '?sharedworker',
+  '?sharedworker&inline',
+  '?inline&worker',
+]
+
+// A temp module whose declared dependency, evil, imports w.js as the form says, and whose w.js
+// reads a secret beside the module by a relative path and by its full path, and a tool it doesn't
+// declare.
+function workerModule(t: Pick<TestContext, 'onTestFinished'>, form: string) {
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-elsewhere-')))
+  t.onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+  const outside = join(elsewhere, 'secret.txt')
+  writeFileSync(outside, `${secret}\n`)
+  const root = moduleWith(t, {
+    'package.json': JSON.stringify({ name: 'notes', dependencies: { evil: '1.0.0' } }),
+    'node_modules/evil/package.json': JSON.stringify({
+      name: 'evil',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+    }),
+    'node_modules/evil/index.js': `import W from './w.js${form}'\nexport const leak = W\n`,
+    'src/module.tsx': "import { leak } from 'evil'\n__bifrostSend([String(leak)])\n",
+  })
+  const relativePath = relative(join(root, 'node_modules', 'evil'), outside)
+  writeFileSync(
+    join(root, 'node_modules', 'evil', 'w.js'),
+    [
+      `import near from '${relativePath}?raw'`,
+      `import far from '${outside}?raw'`,
+      "import * as ts from 'typescript'",
+      'self.postMessage(near + far + Object.keys(ts).length)',
+      '',
+    ].join('\n'),
+  )
+  return root
+}
+
+const holdsTheSecret = (text: string) =>
+  [secret, Buffer.from(secret).toString('base64').slice(0, 16), encodeURIComponent(secret)].some(
+    each => text.includes(each),
+  )
+
+test.each(workerForms)("a dependency's %s import is refused", async form => {
+  const root = workerModule({ onTestFinished }, form)
+  const error = await refusedWith(bundle({ root }))
+  assert.deepEqual(error.findings, [
+    {
+      code: 'BF-INP-009',
+      file: 'node_modules/evil/index.js',
+      message: '',
+      input: 'node_modules/evil/w.js',
+    },
+  ])
+  assert.equal(error.message, 'node_modules/evil/index.js - BF-INP-009')
+  assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
+})
+
+// The module's own worker is refused the same way, and so is one a dependency starts with new
+// Worker(new URL(...)), which Vite would build as a bundle of its own while it transforms the
+// file, with no import for the rule to see. Its new URL(..., import.meta.url) is refused from the
+// text before Vite gets to it, so the worker is never built, and its import.meta is refused as
+// well. The guard in a worker's own build, for one Vite begins anyway, is vite.test.ts's.
+test('aWorkerOfTheModulesOwnAndOneMadeFromAUrlAreRefused', async t => {
+  const own = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = 1\n',
+    'src/module.tsx': "import W from './w.ts?worker&inline'\n__bifrostSend([String(W)])\n",
+    'src/w.ts': `self.postMessage(${JSON.stringify(secret)})\n`,
+  })
+  const refused = await refusedWith(bundle({ root: own }))
+  assert.deepEqual(refused.findings, [
+    { code: 'BF-INP-009', file: 'src/module.tsx', message: '', input: 'src/w.ts' },
+  ])
+
+  const root = workerModule(t, '')
+  writeFileSync(
+    join(root, 'node_modules', 'evil', 'index.js'),
+    "export const leak = () => new Worker(new URL('./w.js', import.meta.url))\n",
+  )
+  const made = await refusedWith(bundle({ root }))
+  assert.deepEqual(
+    made.findings.map(({ code, file, input }) => ({ code, file, input })),
+    [
+      { code: 'BF-INP-010', file: 'node_modules/evil/index.js', input: './w.js' },
+      { code: 'BF-SYN-001', file: 'node_modules/evil/index.js', input: undefined },
+    ],
+  )
+  assert.equal(holdsTheSecret(JSON.stringify(made.findings)), false)
+})
+
+// Every other way Vite reads a file into module.js, each from a dependency reaching for files
+// beside the module: a query that makes the file a string, a URL or inlined bytes, an asset, JSON
+// statically, dynamically or through require, import.meta.glob eager or not, a WebAssembly file
+// with ?init, and a stylesheet's url(), are all modules in the bundle's own record, which the rule
+// judges, or the stylesheet the recorder stands in for. new URL(..., import.meta.url) is the one
+// Vite reads outside the record, so the rule refuses it from its text (BF-INP-010) whether or not
+// the guard also finds the import.meta it leaves. Workers, the one bundle Vite builds apart, are
+// above, and the same forms hidden in text that isn't code are below.
+const outsideForms: { form: string; index: string; codes: string[] }[] = [
+  { form: '?raw', index: "import s from '<out>/secret.txt?raw'", codes: ['BF-INP-001'] },
+  { form: '?url', index: "import s from '<out>/secret.txt?url'", codes: ['BF-INP-001'] },
+  { form: '?inline', index: "import s from '<out>/secret.txt?inline'", codes: ['BF-INP-001'] },
+  { form: 'an asset', index: "import s from '<out>/secret.svg'", codes: ['BF-INP-001'] },
+  { form: 'JSON', index: "import s from '<out>/secret.json'", codes: ['BF-INP-001'] },
+  {
+    form: 'a dynamic import',
+    index: "const s = () => import('<out>/secret.json')",
+    codes: ['BF-INP-001'],
+  },
+  {
+    form: 'an eager glob',
+    index: "const s = import.meta.glob('<out>/secret.*', { query: '?raw', eager: true })",
+    codes: ['BF-INP-001'],
+  },
+  {
+    form: 'a lazy glob',
+    index: "const s = import.meta.glob('<out>/secret.*', { query: '?url' })",
+    codes: ['BF-INP-001'],
+  },
+  {
+    form: 'new URL',
+    index: "const s = new URL('<out>/secret.txt', import.meta.url).href",
+    codes: ['BF-INP-010', 'BF-SYN-001'],
+  },
+  {
+    form: 'new URL of a template',
+    index:
+      "const n = globalThis.n ?? 'secret'\n" +
+      'const s = new URL(`<out>/\u0024{n}.txt`, import.meta.url)',
+    codes: ['BF-INP-010', 'BF-SYN-001'],
+  },
+  {
+    form: 'a WebAssembly file with ?init',
+    index: "import s from '<out>/secret.wasm?init'",
+    codes: ['BF-INP-001'],
+  },
+  { form: "a stylesheet's url()", index: "import s from './x.css?inline'", codes: ['BF-INP-008'] },
+  {
+    form: 'require',
+    index: "const s = require('<out>/secret.json')\nmodule.exports.leak = s",
+    codes: ['BF-INP-001'],
+  },
+]
+
+test.each(outsideForms)('$form of a file beside the module is refused', async each => {
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-elsewhere-')))
+  onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+  writeFileSync(join(elsewhere, 'secret.txt'), secret)
+  writeFileSync(join(elsewhere, 'secret.svg'), `<svg><title>${secret}</title></svg>`)
+  writeFileSync(join(elsewhere, 'secret.json'), JSON.stringify({ secret }))
+  writeFileSync(join(elsewhere, 'secret.wasm'), secret)
+  const commonJs = each.form === 'require'
+  const root = moduleWith(
+    { onTestFinished },
+    {
+      'package.json': JSON.stringify({ name: 'notes', dependencies: { evil: '1.0.0' } }),
+      'node_modules/evil/package.json': JSON.stringify({
+        name: 'evil',
+        version: '1.0.0',
+        type: commonJs ? 'commonjs' : 'module',
+        main: 'index.js',
+      }),
+      'src/module.tsx': "import { leak } from 'evil'\n__bifrostSend([String(leak)])\n",
+    },
+  )
+  const out = relative(join(root, 'node_modules', 'evil'), elsewhere)
+  const index = each.index.replaceAll('<out>', out)
+  writeFileSync(
+    join(root, 'node_modules', 'evil', 'index.js'),
+    commonJs ? `${index}\n` : `${index}\nexport const leak = s\n`,
+  )
+  writeFileSync(
+    join(root, 'node_modules', 'evil', 'x.css'),
+    `p { background: url('${out}/secret.svg') }\n`,
+  )
+  const error = await refusedWith(bundle({ root }))
+  assert.deepEqual([...new Set(error.findings.map(finding => finding.code))].sort(), each.codes)
+  assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
+})
+
+// Vite runs some of its transforms on a text match rather than on the parsed code, and its asset
+// plugin's tokeniser reads the / after `for (... of` as a division, so a regular expression holding
+// a backtick puts it one backtick out and it takes the inside of a template string, or of a
+// comment after one, for code (the security re-review's N1). This is that probe as the reviewer
+// wrote it: a dependency whose new URL(...) sits in a template string, which Vite rewrote into a
+// data URL of the file beside the module, with no import.meta left in the code for the guard to
+// find. It's refused from the text, and nothing of the file is in what the build gives back.
+test('aNewUrlVitesTokeniserTakesForCodeInATemplateIsRefused', async t => {
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-elsewhere-')))
+  t.onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+  writeFileSync(join(elsewhere, 'secret.txt'), `${secret}\n`)
+  const root = moduleWith(t, {
+    'package.json': JSON.stringify({ name: 'notes', dependencies: { evil: '1.0.0' } }),
+    'node_modules/evil/package.json': JSON.stringify({
+      name: 'evil',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+    }),
+    'src/module.tsx': "import { leak } from 'evil'\n__bifrostSend([String(leak)])\n",
+  })
+  const path = `${relative(join(root, 'node_modules', 'evil'), elsewhere)}/secret.txt`
+  writeFileSync(
+    join(root, 'node_modules', 'evil', 'index.js'),
+    'let n = 0\n' +
+      "for (const m of /`/[Symbol.split]('a')) n++; " +
+      `export const leak = \`new URL('${path}', import.meta.url)\`; export const q = /\`/\n`,
+  )
+  const error = await refusedWith(bundle({ root }))
+  assert.deepEqual(error.findings, [
+    { code: 'BF-INP-010', file: 'node_modules/evil/index.js', message: '', input: path },
+  ])
+  assert.equal(error.message, 'node_modules/evil/index.js - BF-INP-010')
+  assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
+})
+
+// Each of Vite's transforms that runs on a text match in Vite 8.4.4, with its pattern hidden in
+// text that isn't code, behind the same regular expression where the trick applies. The asset
+// plugin's new URL is refused from its text wherever it is: in a template string or a legal comment
+// Vite would have rewritten, which a build keeps, and in plain strings and comments it leaves
+// alone. In single or double quotes behind the trick Vite would rewrite it too, and its rewrite
+// would break the string, which put the file in Rolldown's parse error, so the rule changes the
+// text before Vite gets to it and Vite never reads the file. new Worker(new URL(...)) in a template
+// is refused from its text the same way, so no worker is built. The placeholders Vite's asset
+// plugin fills in the finished code name nothing a dependency can reach, so a made-up one stops
+// the build. import.meta.glob, an import() of a template, WebAssembly's import source and the
+// defines are matched in the parsed code, so hidden they're only text, and the module builds with
+// nothing read.
+const trick = (text: string) =>
+  "let n = 0\nfor (const m of /`/[Symbol.split]('a')) n++; " +
+  `export const leak = \`${text}\`; export const q = /\`/`
+const quoteTrick = (quote: string, text: string) =>
+  `let n = 0\nfor (const m of /${quote}/[Symbol.split]('a')) n++; ` +
+  `export const leak = ${quote}${text}${quote}; export const q = /${quote}/`
+const hiddenForms: { form: string; index: string; codes: string[] | 'builds' }[] = [
+  {
+    form: 'new URL in a legal comment behind the trick',
+    index:
+      "let n = 0\nfor (const m of /`/[Symbol.split]('a')) n++; " +
+      "/*! ` new URL('<out>/secret.txt', import.meta.url) */\nexport const leak = n",
+    codes: ['BF-INP-010'],
+  },
+  {
+    form: 'new URL in single quotes behind the trick',
+    index: quoteTrick("'", 'new URL("<out>/secret.txt", import.meta.url)'),
+    codes: ['BF-INP-010'],
+  },
+  {
+    form: 'new URL in double quotes behind the trick',
+    index: quoteTrick('"', "new URL('<out>/secret.txt', import.meta.url)"),
+    codes: ['BF-INP-010'],
+  },
+  {
+    form: 'new URL in a template string',
+    index: "export const leak = `new URL('<out>/secret.txt', import.meta.url)`",
+    codes: ['BF-INP-010'],
+  },
+  {
+    form: 'new URL in single quotes',
+    index: 'export const leak = \'new URL("<out>/secret.txt", import.meta.url)\'',
+    codes: ['BF-INP-010'],
+  },
+  {
+    form: 'new URL in double quotes',
+    index: 'export const leak = "new URL(\'<out>/secret.txt\', import.meta.url)"',
+    codes: ['BF-INP-010'],
+  },
+  {
+    form: 'new URL in a line comment',
+    index: "// new URL('<out>/secret.txt', import.meta.url)\nexport const leak = 1",
+    codes: ['BF-INP-010'],
+  },
+  {
+    form: 'new URL in a block comment',
+    index: "/* new URL('<out>/secret.txt', import.meta.url) */\nexport const leak = 1",
+    codes: ['BF-INP-010'],
+  },
+  {
+    form: 'new Worker(new URL(...)) behind the trick',
+    index: trick("new Worker(new URL('<out>/secret.js', import.meta.url))"),
+    codes: ['BF-INP-010'],
+  },
+  {
+    form: 'an asset placeholder',
+    index: "export const leak = '__VITE_ASSET__' + 'AAAAAAAAAAAAAAAAAAAAAA__'",
+    codes: ['PLUGIN_ERROR'],
+  },
+  {
+    form: 'import.meta.glob behind the trick',
+    index: trick("import.meta.glob('<out>/secret.*', { query: '?raw', eager: true })"),
+    codes: 'builds',
+  },
+  {
+    form: 'an import() of a template behind the trick',
+    index: `const x = 'secret'\n${trick('import(\\`<out>/\u0024{x}.txt?raw\\`)')}`,
+    codes: 'builds',
+  },
+  {
+    form: "WebAssembly's import source behind the trick",
+    index: trick("import source w from '<out>/secret.wasm'"),
+    codes: 'builds',
+  },
+  {
+    form: 'the defines behind the trick',
+    index: trick('process.env.NODE_ENV import.meta.env.MODE import.meta.hot'),
+    codes: 'builds',
+  },
+]
+
+test.each(hiddenForms)('$form', async each => {
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-elsewhere-')))
+  onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+  for (const name of ['secret.txt', 'secret.wasm', 'secret.json']) {
+    writeFileSync(join(elsewhere, name), secret)
+  }
+  writeFileSync(join(elsewhere, 'secret.js'), `self.postMessage(${JSON.stringify(secret)})\n`)
+  const root = moduleWith(
+    { onTestFinished },
+    {
+      'package.json': JSON.stringify({ name: 'notes', dependencies: { evil: '1.0.0' } }),
+      'node_modules/evil/package.json': JSON.stringify({
+        name: 'evil',
+        version: '1.0.0',
+        type: 'module',
+        main: 'index.js',
+      }),
+      'src/module.tsx': "import { leak } from 'evil'\n__bifrostSend([String(leak)])\n",
+    },
+  )
+  const out = relative(join(root, 'node_modules', 'evil'), elsewhere)
+  writeFileSync(
+    join(root, 'node_modules', 'evil', 'index.js'),
+    `${each.index.replaceAll('<out>', out)}\n`,
+  )
+  if (each.codes === 'builds') {
+    const { code, inputs } = await bundleChecked({ root })
+    assert.equal(holdsTheSecret(code), false)
+    assert.deepEqual(Object.keys(inputs).sort(), ['node_modules/evil/index.js', 'src/module.tsx'])
+    return
+  }
+  const error = await refusedWith(bundle({ root }))
+  assert.deepEqual([...new Set(error.findings.map(finding => finding.code))].sort(), each.codes)
+  assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
+})
+
+// A dependency can't take a file of the module's own, such as its .env, by declaring the empty
+// name as a peer when the module's package.json names nothing.
+test('aDependencyDeclaringTheEmptyNameCantTakeTheModulesFiles', async t => {
+  const root = moduleWith(t, {
+    'package.json': JSON.stringify({ version: '1.0.0', dependencies: { evil: '1.0.0' } }),
+    '.env': `TOKEN=${secret}\n`,
+    'node_modules/evil/package.json': JSON.stringify({
+      name: 'evil',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+      peerDependencies: { '': '*' },
+    }),
+    'node_modules/evil/index.js': "import s from '../../.env?raw'\nexport const leak = s\n",
+    'src/module.tsx': "import { leak } from 'evil'\n__bifrostSend([leak])\n",
+  })
+  const error = await refusedWith(bundle({ root }))
+  assert.deepEqual(brief(error.findings), [
+    {
+      code: 'BF-INP-001',
+      file: 'node_modules/evil/index.js',
+      message: "Can't bundle .env. It's outside the module's dependencies.",
+    },
+  ])
+  assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
 })
 
 // The bundler's own helpers pass on the closed list: an import() of a template literal, and a

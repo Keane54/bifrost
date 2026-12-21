@@ -31,12 +31,14 @@ extension HeimdallCoreTests {
     // quit stops each service before waitForWrites flushes it.
     @Test func eachServiceHearsEachLifecycleEvent() async throws {
         let folder = try TemporaryFolder()
-        defer { folder.remove() }
         let core = HeimdallCore(
             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: LinkCalls().links, clock: ManualClock(), log: { _ in })
-        defer { core.stopAll() }
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
         let hearing = HearingService()
         core.lifecycle.append(hearing)
         #expect(

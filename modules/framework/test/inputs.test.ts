@@ -10,12 +10,15 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -85,6 +88,8 @@ const record = (
   builtins: [],
   standIns: [],
   stylesheets: [],
+  workers: [],
+  assetUrls: [],
   ...more,
 })
 
@@ -361,6 +366,8 @@ test('aNodeBuiltInAndAnUnresolvedImportAreRefused', async t => {
     ],
     standIns: [],
     stylesheets: [],
+    workers: [],
+    assetUrls: [],
   }
   assert.deepEqual(await refusals(root, input), [
     {
@@ -413,6 +420,59 @@ test('theFrameworksNodeSideCodeIsATool', async t => {
   )
 })
 
+// The rule's list of the framework's Node-side code is kept by hand, so it's held to the source:
+// every top-level entry of the framework's src, from a listing, as the package ships it in lib, is
+// refused as a tool exactly when the build compiles it with Node's types
+// (tsconfig.build-node.json), and any entry with a file that imports one of Node's own modules has
+// to be among those. A folder added later fails here until the rule and the build both know which
+// side it's on.
+test('everyEntryOfTheFrameworksSourceIsModuleFacingOrATool', async t => {
+  const name = '@bifrost-modules/module-framework'
+  const src = join(import.meta.dirname, '..', 'src')
+  const entries = readdirSync(src).sort()
+  const shipped = (entry: string) =>
+    /\.tsx?$/.test(entry) ? `lib/${entry.replace(/\.tsx?$/, '.js')}` : `lib/${entry}/index.js`
+  const { root, at } = layout(t, {
+    'notes/package.json': pkg({ name: 'notes', dependencies: { [name]: '1' } }),
+    'notes/src/module.tsx': '',
+    [`notes/node_modules/${name}/package.json`]: pkg({ name, main: 'lib/index.js' }),
+    ...Object.fromEntries(entries.map(each => [`notes/node_modules/${name}/${shipped(each)}`, ''])),
+  })
+  const module = at('notes/src/module.tsx')
+  const input = record([
+    [module],
+    ...entries.map(each => [at(`notes/node_modules/${name}/${shipped(each)}`), module] as const),
+  ] as [string, ...string[]][])
+  const refused = (await refusals(root, input)).map(each => each.message)
+  const tools = entries.filter(each =>
+    refused.includes(`Can't bundle ${name}/${shipped(each)}. It's a build or test tool.`),
+  )
+  const config = readFileSync(join(src, '..', 'tsconfig.build-node.json'), 'utf8')
+  const { include } = JSON.parse(config.replace(/^\s*\/\/.*$/gm, '')) as { include: string[] }
+  assert.deepEqual(tools, include.map(each => each.replace(/^src\//, '')).sort())
+  const usesNode = entries.filter(each => importsOfNode(join(src, each)).length > 0)
+  assert.deepEqual(
+    usesNode.filter(each => !tools.includes(each)),
+    [],
+    'entries that import a Node module but are module-facing',
+  )
+  assert.ok(usesNode.includes('dev') && usesNode.includes('build'), usesNode.join(', '))
+})
+
+// The names of Node's own modules a file, or any file in a folder, imports.
+function importsOfNode(path: string): string[] {
+  const files = statSync(path).isDirectory()
+    ? readdirSync(path, { recursive: true })
+        .map(each => join(path, String(each)))
+        .filter(each => /\.tsx?$/.test(each))
+    : [path]
+  return files.flatMap(file =>
+    [...readFileSync(file, 'utf8').matchAll(/\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)]
+      .map(match => match[1] ?? '')
+      .filter(each => isBuiltin(each)),
+  )
+}
+
 // The same record in any order, its modules and their importers both, gives the same findings in
 // the same order, as the bundler's record follows the order it happened to load in.
 test('theFindingsDontDependOnTheRecordsOrder', async t => {
@@ -440,6 +500,8 @@ test('theFindingsDontDependOnTheRecordsOrder', async t => {
       builtins: [],
       standIns: [],
       stylesheets: [],
+      workers: [],
+      assetUrls: [],
     }
     assert.deepEqual(await refusals(root, shuffled), expected)
   }
@@ -529,6 +591,76 @@ test('aStylesheetIsRefusedByItsOwnCode', async t => {
   assert.deepEqual(await refusals(root, input), [
     { code: inputCodes.stylesheet, file: 'src/module.tsx', message: '', input: 'src/a.css' },
     { code: inputCodes.stylesheet, file: 'src/panel.ts', message: '', input: 'src/b.scss' },
+  ])
+})
+
+// A module's own files are only ever the module's to import. A dependency that reaches one is
+// refused whatever it declares: with the module's package.json naming nothing and the dependency
+// declaring the empty name, which once passed as the module's own name, and with the module's
+// name declared and a link back to the module where the dependency looks for it, which once led
+// to the module's own folder. A package.json whose name is empty names no package either, so a
+// file under it with no named folder above is outside, even for a dependency declaring that name.
+test('aDependencyCantReachTheModulesOwnFiles', async t => {
+  const peerOfEverything = { name: 'evil', peerDependencies: { '': '*', notes: '*' } }
+  const unnamed = layout(t, {
+    'notes/package.json': pkg({ dependencies: { evil: '1' } }),
+    'notes/src/module.tsx': '',
+    'notes/.env': '',
+    'notes/node_modules/evil/package.json': pkg(peerOfEverything),
+    'notes/node_modules/evil/index.js': '',
+  })
+  const evil = unnamed.at('notes/node_modules/evil/index.js')
+  const unnamedRecord = record([
+    [unnamed.at('notes/src/module.tsx')],
+    [evil, unnamed.at('notes/src/module.tsx')],
+    [unnamed.at('notes/.env'), evil],
+  ])
+  const reached = {
+    code: inputCodes.outside,
+    file: 'node_modules/evil/index.js',
+    message: "Can't bundle .env. It's outside the module's dependencies.",
+    input: '.env',
+  }
+  assert.deepEqual(await refusals(unnamed.root, unnamedRecord), [reached])
+
+  const named = layout(t, {
+    'notes/package.json': pkg({ name: 'notes', dependencies: { evil: '1' } }),
+    'notes/src/module.tsx': '',
+    'notes/.env': '',
+    'notes/node_modules/evil/package.json': pkg(peerOfEverything),
+    'notes/node_modules/evil/index.js': '',
+    'notes/node_modules/evil/node_modules/notes': '->../../..',
+  })
+  const namedEvil = named.at('notes/node_modules/evil/index.js')
+  const namedRecord = record([
+    [named.at('notes/src/module.tsx')],
+    [namedEvil, named.at('notes/src/module.tsx')],
+    [named.at('notes/.env'), namedEvil],
+  ])
+  assert.deepEqual(await refusals(named.root, namedRecord), [reached])
+
+  const blank = layout(t, {
+    'notes/package.json': pkg({ name: 'notes', dependencies: { evil: '1' } }),
+    'notes/src/module.tsx': '',
+    'notes/node_modules/evil/package.json': pkg({ name: 'evil', dependencies: { '': '1' } }),
+    'notes/node_modules/evil/index.js': '',
+    'blank/package.json': pkg({ name: '' }),
+    'blank/index.js': '',
+    'notes/node_modules/evil/node_modules/blank': '->../../../../blank',
+  })
+  const blankEvil = blank.at('notes/node_modules/evil/index.js')
+  const blankRecord = record([
+    [blank.at('notes/src/module.tsx')],
+    [blankEvil, blank.at('notes/src/module.tsx')],
+    [blank.at('blank/index.js'), blankEvil],
+  ])
+  assert.deepEqual(await refusals(blank.root, blankRecord), [
+    {
+      code: inputCodes.outside,
+      file: 'node_modules/evil/index.js',
+      message: "Can't bundle ../blank/index.js. It's outside the module's dependencies.",
+      input: '../blank/index.js',
+    },
   ])
 })
 

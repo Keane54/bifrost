@@ -2,6 +2,7 @@
 // now, with a fingerprint of everything the check read, and the files a remedy changes, each read
 // once after the check and held to what the check read, so a plan can't rest on a file that moved
 // on in between.
+import { realpathSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 
 import type {
@@ -11,6 +12,7 @@ import type {
   ModuleCompiler,
   ModuleInput,
 } from '../build/compiler/index.ts'
+import { buildDefaults } from '../build/files.ts'
 import type { Manifest } from '../build/manifest.ts'
 import { parseManifest } from '../build/manifest.ts'
 import type { Read } from './files.ts'
@@ -62,12 +64,12 @@ export class Look {
 
   // The manifest's name from the module's folder.
   get manifestFile(): string {
-    return this.nameOf(this.module.manifest ?? 'bifrost-module.json')
+    return this.nameOf(this.module.manifest ?? buildDefaults.manifest)
   }
 
   // The module's own tsconfig's name from its folder.
   get tsconfigFile(): string {
-    return this.nameOf(this.module.tsconfig ?? 'tsconfig.json')
+    return this.nameOf(this.module.tsconfig ?? buildDefaults.tsconfig)
   }
 
   // A file as it's named from the module's folder, with / between folders, however it was given.
@@ -78,6 +80,20 @@ export class Look {
   // A file's full path, which is the one Eir reads and the one it writes.
   pathOf(file: string): string {
     return resolve(this.module.root, file)
+  }
+
+  // Where a file really is once links are followed, from the module's own folder, with / between
+  // folders, as the compiler names a file, or its name as given when it isn't there.
+  realNameOf(file: string): string {
+    try {
+      const real = relative(
+        realpathSync(resolve(this.module.root)),
+        realpathSync(this.pathOf(file)),
+      )
+      return real.split(sep).join('/')
+    } catch {
+      return this.nameOf(file)
+    }
   }
 
   // A file by its name from the module's folder, read once, which has to be the content the check
@@ -98,4 +114,10 @@ export class Look {
     const read = this.read(this.manifestFile)
     return { read, manifest: parseManifest(read.bytes) }
   }
+}
+
+// Whether a file, named from the module's folder once links are followed, belongs to more than the
+// module: one outside its folder, or one in its node_modules. Eir never edits one.
+export function outsideModule(name: string): boolean {
+  return name === '..' || name.startsWith('../') || name.split('/').includes('node_modules')
 }

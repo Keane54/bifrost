@@ -18,7 +18,7 @@ import { isAbsolute, resolve, sep } from 'node:path'
 import type { InlineConfig, Logger, Plugin, Rollup } from 'vite'
 
 import type { BuiltinImport, InputRecord, RecordedModule, Resolve } from './inputs.ts'
-import { standInIds } from './inputs.ts'
+import { asksForWorker, standInIds } from './inputs.ts'
 import type { Parse, SourceMap } from './syntax.ts'
 import { sourcePlace } from './syntax.ts'
 
@@ -137,6 +137,53 @@ const externalized = (each: BuiltinImport) =>
 // in its own words.
 const styleLanguages = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)$/
 
+// What a module whose id asks for a worker loads as, in place of the worker Vite would build.
+const emptyModule = 'export default undefined\n'
+
+// The form Vite's asset plugin (vite:asset-import-meta-url) rewrites: it reads the file the path
+// names, outside the bundle's record, and puts it in the code as a data URL, or emits it. This is
+// the filter it runs with, as Vite 8.4.4 has it, which vite.test.ts holds to Vite's own. The filter
+// reads the module's text as it is, so a module whose text matches it anywhere, in code, a string
+// or a comment, is one the plugin looks at, and its own tokeniser can be led to take text in a
+// template string or a comment for code.
+export const assetUrlForm =
+  /\bnew\s+URL\s*\(\s*('[^']+'|"[^"]+"|`[^`]+`)\s*,\s*import\.meta\.url\s*(?:,\s*)?\)/g
+// What Vite's rewrite of that form, and of new Worker(new URL(...)), always leaves in the code.
+export const rewriteMark = "'' + import.meta.url"
+const marks = (code: string) => code.split(rewriteMark).length - 1
+
+// The code with each match of the form changed where it names import.meta.url, so Vite's filter,
+// and the worker plugin's, which needs the same text, no longer match anywhere in it and neither
+// plugin looks at the module. Every character keeps its place, so the module's map still holds.
+function defused(code: string): string {
+  let text = code
+  while (text.search(assetUrlForm) !== -1) {
+    text = text.replace(assetUrlForm, match => {
+      const at = match.lastIndexOf('import.meta.url')
+      return `${match.slice(0, at)}import.meta.URL${match.slice(at + 'import.meta.url'.length)}`
+    })
+  }
+  return text
+}
+
+// A worker is a bundle Vite builds on its own, with only the plugins worker.plugins gives it, so
+// the recorder never sees what goes into it. This is the one plugin every such build gets, as a
+// second guard behind the recorder, which stands in for an import that asks for a worker before
+// Vite can build it: it notes the worker's entry for the rule to refuse and answers every import,
+// the entry's own included, with an empty module, so the worker's build reads nothing at all.
+function workerGuard(workers: string[]): Plugin {
+  const empty = '\0bifrost:worker'
+  return {
+    name: 'bifrost:workers',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (importer === undefined) workers.push(source.split('?')[0] ?? source)
+      return { id: empty, moduleSideEffects: false }
+    },
+    load: id => (id === empty ? emptyModule : null),
+  }
+}
+
 export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bundled<T>> {
   const { mergeConfig, build } = await vite()
   const root = resolve(request.root)
@@ -144,6 +191,8 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
   const builtins: BuiltinImport[] = []
   const standIns: BuiltinImport[] = []
   const stylesheets: BuiltinImport[] = []
+  const workers: string[] = []
+  const assetUrls: BuiltinImport[] = []
   // What the plugin's hooks found, kept in one place as they run inside the build.
   const found: { record?: InputRecord; inspected?: T; failure?: { error: unknown } } = {}
 
@@ -168,8 +217,11 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
       if (resolved?.id.startsWith(builtinStandIn)) builtins.push({ importer, name: source })
       return null
     },
+    // A module whose id asks for a worker, however it got that id, loads as an empty module here,
+    // ahead of Vite's own worker plugin, so the worker is never built and the rule refuses it by
+    // its id.
     load(id) {
-      return id === standInIds.stylesheet ? 'export default undefined\n' : null
+      return id === standInIds.stylesheet || asksForWorker(id) ? emptyModule : null
     },
     async buildEnd(error) {
       if (error !== undefined) return
@@ -199,6 +251,8 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
         builtins: [...builtins].sort(byImport),
         standIns: [...standIns].sort(byImport),
         stylesheets: [...stylesheets].sort(byImport),
+        workers: [...new Set(workers)].sort(byCodePoint),
+        assetUrls: [...assetUrls].sort(byImport),
       }
       found.record = record
       const resolveName = nameResolver((name, importer) =>
@@ -225,6 +279,11 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
       'import.meta.env.DEV': 'false',
       'import.meta.env.PROD': 'true',
     },
+    // Vite puts every variable of the build's own environment whose name starts with the prefix
+    // into import.meta.env, VITE_ unless it's told otherwise, where any dependency can read it.
+    // No variable's name can start with =, as the first = in each entry ends its name, so none
+    // gets in, and import.meta.env is BASE_URL, MODE, DEV, PROD and SSR and nothing else.
+    envPrefix: '=',
     resolve: { conditions: ['module', 'browser', 'production'] },
     oxc: { jsx: { development: false } },
   }
@@ -250,8 +309,45 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
     },
   }
 
+  // Two guards on Vite's rewrite of new URL('<path>', import.meta.url). The first is a plain
+  // plugin, so its transform runs after Vite's TypeScript one and right before the worker and
+  // asset plugins' own, on the code they're given: it notes every match of the asset plugin's
+  // filter, with the path, wherever the text is, and changes the match so Vite never reads the
+  // file at all, as a rewrite it then can't parse would put the file in the error Rolldown shows.
+  // The second runs after every transform and notes a module whose code has more of the rewrite's
+  // mark than the first saw, so a rewrite of text the first didn't match is caught too. The rule
+  // refuses both.
+  const seenMarks = new Map<string, number>()
+  const urlsBefore: Plugin = {
+    name: 'bifrost:asset-urls',
+    transform: {
+      filter: { code: /import\.meta\.url/ },
+      handler(code, id) {
+        seenMarks.set(id, marks(code))
+        const found = [...code.matchAll(assetUrlForm)]
+        if (found.length === 0) return null
+        for (const [, path = ''] of found) assetUrls.push({ importer: id, name: path.slice(1, -1) })
+        return { code: defused(code), map: null }
+      },
+    },
+  }
+  const urlsAfter: Plugin = {
+    name: 'bifrost:asset-urls-after',
+    transform: {
+      order: 'post',
+      filter: { code: /import\.meta\.url/ },
+      handler(code, id) {
+        const seen = assetUrls.some(each => each.importer === id)
+        if (!seen && marks(code) > (seenMarks.get(id) ?? 0))
+          assetUrls.push({ importer: id, name: '' })
+        return null
+      },
+    },
+  }
+
   const release: InlineConfig = {
-    plugins: [recorder, sources],
+    plugins: [recorder, sources, urlsBefore, urlsAfter],
+    worker: { plugins: () => [workerGuard(workers)] },
     build: {
       write: false,
       outDir: 'dist',

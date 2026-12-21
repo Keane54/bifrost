@@ -77,7 +77,7 @@ private func linkLines(_ lines: Recorder<String>) -> [String] {
 }
 
 @MainActor
-@Suite("Links service", .testTimeLimit)
+@Suite("Links service", .testTimeLimit, .waitsForCleanup)
 struct LinksServiceTests {
     // A press after the module's switch went off, while its link may still be drawn on, opens
     // nothing, asks nothing and writes no line, whether it's a web link to an allowed host, to any

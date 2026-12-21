@@ -92,7 +92,7 @@ private func approval(_ core: HeimdallCore) -> ApprovalRequest? {
 let firstPublicationStops: [PublishStep] = [.marked, .staged, .code, .sample, .manifest, .committed]
 
 @MainActor
-@Suite("Module hub, publication cases", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub, publication cases", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct ModuleHubPublicationTests {
     init() throws { try TestSandbox.require() }
 

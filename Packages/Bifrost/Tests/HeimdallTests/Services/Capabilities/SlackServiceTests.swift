@@ -189,13 +189,14 @@ private func stamps(_ outcome: CallOutcome) -> [String] {
 }
 
 @MainActor
-@Suite("Slack service", .testTimeLimit)
+@Suite("Slack service", .testTimeLimit, .waitsForCleanup)
 struct SlackServiceTests {
     // A Disconnect, once the reader has dropped what it held, tells every service of the core
     // that each module whose record holds slack-read has lost it, and only those.
     @Test func aDisconnectTellsEachModuleThatHeldSlackRead() async throws {
         let folder = try TemporaryFolder()
-        defer { folder.remove() }
+        let cores = Recorder<HeimdallCore>()
+        defer { folder.remove { for each in cores.values { await each.waitForWrites() } } }
         let clock = ManualClock()
         let account = try await connectedAccount(in: folder, clock: clock)
         let reader = SlackReader(
@@ -207,6 +208,7 @@ struct SlackServiceTests {
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: LinkCalls().links, slack: SlackParts(account: account, reader: reader),
             clock: clock, log: { _ in })
+        cores.record(core)
         defer { core.stopAll() }
         let hearing = LossHearing()
         core.lifecycle.append(hearing)

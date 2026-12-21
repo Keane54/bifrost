@@ -43,7 +43,9 @@ private final class ReportingWatcher: FolderWatching {
 }
 
 @MainActor
-@Suite("Module hub, the real folder watcher", .testTimeLimit, .tags(.realProcess, .timing))
+@Suite(
+    "Module hub, the real folder watcher", .testTimeLimit, .waitsForCleanup,
+    .tags(.realProcess, .timing))
 struct ModuleHubFolderWatchTests {
     init() throws { try TestSandbox.require() }
 

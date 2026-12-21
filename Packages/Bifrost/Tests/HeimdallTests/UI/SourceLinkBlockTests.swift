@@ -103,7 +103,9 @@ extension HubRig {
 }
 
 @MainActor
-@Suite("SourceLink block", .serialized, .testTimeLimit, .tags(.window, .realProcess))
+@Suite(
+    "SourceLink block", .serialized, .testTimeLimit, .waitsForCleanup,
+    .tags(.window, .realProcess))
 struct SourceLinkBlockTests {
     init() throws { try TestSandbox.require() }
 

@@ -41,9 +41,11 @@ private struct ServicesRig {
             links: links.links, clock: ManualClock(), log: { _ in })
     }
 
+    // Stops the core, then takes the folder away once its stores have saved, as a quit waits.
     func remove() {
         core.stopAll()
-        folder.remove()
+        let core = core
+        folder.remove { await core.waitForWrites() }
     }
 
     func module(asks: [ModulePermission]) -> ModuleEntry {

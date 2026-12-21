@@ -71,7 +71,9 @@ private func discussShown(_ core: HeimdallCore) -> DiscussAsk? {
 }
 
 @MainActor
-@Suite("DiscussButton block", .serialized, .testTimeLimit, .tags(.window, .realProcess))
+@Suite(
+    "DiscussButton block", .serialized, .testTimeLimit, .waitsForCleanup,
+    .tags(.window, .realProcess))
 struct DiscussBlockTests {
     init() throws { try TestSandbox.require() }
 

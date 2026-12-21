@@ -174,7 +174,7 @@ private func text(_ text: String) -> Result<WireValue, CallRefusal> {
 }
 
 @MainActor
-@Suite("Jobs service", .testTimeLimit)
+@Suite("Jobs service", .testTimeLimit, .waitsForCleanup)
 struct JobsServiceTests {
     // A text job gives the CLI's text and a JSON job its one value, as the module gets them.
     @Test func aJobsAnswerComesBackAsTheModuleGetsIt() async throws {

@@ -40,7 +40,7 @@ private func notify(
 }
 
 @MainActor
-@Suite("Notify service", .testTimeLimit)
+@Suite("Notify service", .testTimeLimit, .waitsForCleanup)
 struct NotifyServiceTests {
     @Test func aNotificationGoesOutWithTheModulesName() async {
         let links = LinkCalls()

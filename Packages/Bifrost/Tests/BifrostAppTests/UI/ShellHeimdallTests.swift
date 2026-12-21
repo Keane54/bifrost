@@ -156,11 +156,13 @@ private final class Bed {
         return (try? JSONDecoder().decode(SlackConnectionFile.self, from: data))?.connection
     }
 
-    func remove() { folder.remove() }
+    // Takes the folder away once the test has ended, after any core a test made on it has
+    // finished its stores' last saves, as each one hands that wait over first.
+    func remove() { folder.remove {} }
 }
 
 @MainActor
-@Suite("The shell and Heimdall", .serialized, .testTimeLimit)
+@Suite("The shell and Heimdall", .serialized, .testTimeLimit, .waitsForCleanup)
 struct ShellHeimdallTests {
     // Each way a Connect can end without a connection has its own line under the button, as the
     // plan's texts give them, a code from Slack goes into its line as it is, and an account that
@@ -310,12 +312,14 @@ struct ShellHeimdallTests {
     // manifest's own while it's off, as an Allow would give those.
     @Test func theSlackAndLinkRowsSayWhatTheyReach() async throws {
         let folder = try TemporaryFolder()
-        defer { folder.remove() }
         let core = HeimdallCore(
             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
             jobsRoot: folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
             links: .none, clock: ManualClock(), log: { _ in })
-        defer { core.stopAll() }
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
         await core.waitForOpen()
         func finder(_ hosts: [String]) -> ModuleEntry {
             let manifest = ModuleManifest(
@@ -388,7 +392,10 @@ struct ShellHeimdallTests {
             jobsRoot: bed.folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
             links: .none, slack: SlackParts(account: bed.account, reader: reader),
             clock: ManualClock(), log: { _ in })
-        defer { core.stopAll() }
+        defer {
+            core.stopAll()
+            TestCleanup.afterTest { await core.waitForWrites() }
+        }
         let manifest = ModuleManifest(
             id: "finder", name: "Finder", framework: 1,
             panels: [ModulePanel(id: "main", title: "Finder")],

@@ -251,16 +251,20 @@ only resolves because something else installed it, is refused with the file and 
 named, and so is one of Node's modules, such as `fs`, as Bifrost modules can't use Node.js APIs,
 unless the package that imports it maps it to `false` in its `browser` field, which says it does
 without it and gets an empty module instead. A stylesheet is refused too, as there's no page for
-it to style. Then `module.js` itself, as it'll be written, has to be code that JavaScriptCore on
+it to style, and so is a worker, such as a `?worker` import, as Bifrost has no way to start one.
+So is `new URL('<path>', import.meta.url)` anywhere in a file's text, even in a string or a
+comment, as Vite would read the file it names straight into the code where the checks above can't
+judge it. Then `module.js` itself, as it'll be written, has to be code that JavaScriptCore on
 macOS 26.0 parses, so decorators, auto-accessors, `using` and `await using` declarations,
 `import.defer()`, `import.source()` and an `import()` the build couldn't resolve are each refused,
 at their place in your code or with the dependency they came from. `import.meta` is refused too,
 apart from what Vite replaces as it builds: `import.meta.env`, where `MODE` reads "production",
-`PROD` true, `DEV` false, `BASE_URL` "/" and anything else undefined, `import.meta.hot`, which is
-undefined, and `import.meta.glob`, which becomes ordinary imports the checks above judge. Regular
-expressions are checked with Node's own, which catches one that no engine takes but not every
-difference between the two. Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001,
-in the output and in `--json`, and none of them touches `dist`.
+`PROD` true, `DEV` and `SSR` false, `BASE_URL` "/" and anything else undefined, whatever the
+machine that builds it has in its environment, `import.meta.hot`, which is undefined, and
+`import.meta.glob`, which becomes ordinary imports the checks above judge. Regular expressions are
+checked with Node's own, which catches one that no engine takes but not every difference between
+the two. Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001, in the output and
+in `--json`, and none of them touches `dist`.
 
 `module.js` can be up to 4 MiB, and a build that's bigger is refused. `pnpm exec bifrost-module
 analyze` shows where the bytes go: it bundles the module as the build does, without the type check
@@ -289,7 +293,7 @@ same from one release to the next, so they're the thing to search for or branch 
 | BF-CAP-004 | A file the type check couldn't look at, which `--allow-unchecked` lets through |
 | BF-CAP-005 | Types that declare APIs Bifrost may not have, brought in by a dependency, a file of the module's own or its own `lib` or `types` setting, or a tsconfig that doesn't extend the framework's module settings, which is a warning |
 | BF-CAP-006 | An API the module runtime hasn't got, either not yet on the oldest macOS Bifrost runs on or never, such as `fetch` (see "Compatibility reference") |
-| BF-INP-001 to 008 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules or a stylesheet |
+| BF-INP-001 to 010 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules, a stylesheet, a worker or a file named in `new URL(..., import.meta.url)` |
 | BF-SYN-001 to 004 | Code in `module.js` that JavaScriptCore on macOS 26.0 can't run: a form it hasn't got, a regular expression, other syntax it doesn't know, or `module.js` not parsing as a script |
 | BF-LIM-001 | `module.js` over 4 MiB |
 | BF-PUB-001, BF-PUB-002 | `dist` couldn't be written, as another build or `bifrost-module dev` holds it, or a write failed |
@@ -794,8 +798,9 @@ checks, so a type error leaves `dist`, and the module in Bifrost, as they were. 
 build found as `pnpm build` does, once until it changes, though a build that went ahead doesn't say
 so yet, and `--json` gives a line of JSON for each build as it finishes, with what it built and how
 long the type check, the bundle and the write took. `bifrost-module dev` holds `dist` while it runs,
-so a `pnpm build` beside it waits and then refuses with BF-PUB-001. It keeps the framework it
-started with, so after you update the framework, TypeScript or Vite, stop it and start it again.
+so a `pnpm build` beside it waits up to ten seconds and then stops with exit code 1. It doesn't say
+why yet, but with `--json` the refusal is BF-PUB-001. dev keeps the framework it started with, so
+after you update the framework, TypeScript or Vite, stop it and start it again.
 
 Use sample data, on the module's row in Settings > Modules, answers its calls from
 `sample-data.json` in `dist` and never reaches the real data, and the badge then reads "Sample
@@ -1047,16 +1052,22 @@ them there, newest first, in one go:
 
 ```sh
 git switch -c back-to-esbuild feat/heimdall-integration
-section='/^### Going back to the esbuild build/,/^3\. Run `pnpm remove vitest`/'
-git revert --no-edit \
-  $(git log --format=%h --no-patch -L "$section:docs/writing-modules.md" 382a9c4e..)
+git revert --no-edit -m 1 $(git log --format=%h --merges --first-parent 382a9c4e..)
 git revert --no-edit -m 1 382a9c4e 91e14360 ec4e6a57 572512b9 23b7d696
-git cherry-pick 3c07019e
+git cherry-pick 3c07019e 06fd1e82 4268b2a5
 ```
 
-The first revert takes out whatever has changed these two sections since D2's join, newest first,
-including the commit that wrote them as they are now, so each join meets the text it left. The
-joins then come out in reverse order, and each takes everything its lane brought:
+The first revert takes out every join that came after D2's, newest first, as those lanes changed
+lines the joins below brought, and a join's revert stops on a conflict when a later commit has
+changed its lines. That's PF's lane, which wrote these two sections as they are now and shares one
+fake module host and CLI across the Swift tests, and the final review's fix round, which refuses
+worker imports, keeps the build machine's environment out of `import.meta.env`, stops the
+publication marker and Eir writing through links, stops the Swift tests leaving folders behind,
+refuses `new URL(..., import.meta.url)` from its text, widens the Minimum Node job's paths and
+brings the docs up to date. Any of their commits that doesn't depend on what the joins below take
+can be cherry-picked back afterwards, and the last line does that for 06fd1e82 and 4268b2a5, the two
+link fixes, as well as 3c07019e. D2's join and those before it then come out in reverse order, and
+each takes everything its lane brought:
 
 | Join | Lane | What it takes with it |
 | --- | --- | --- |
@@ -1068,15 +1079,18 @@ joins then come out in reverse order, and each takes everything its lane brought
 
 So going back to esbuild costs `bifrost-module dev`, `test` and `analyze` and all of D2's work as
 well as the Vite build, as they're all built on it, and a new module's tests go back to Node's own
-runner. What's left is the tree as it was at 3bbfd540, V1b's join and the last one before Vite,
-plus whatever else has come in since D2's join, so V1's rule that Bifrost only takes a whole build
-and its folder watcher stay. The last line puts back the one commit of V2a's lane that has nothing
-to do with Vite: at 3bbfd540 the workspace's check that old-clients.sh runs every real-host suite
-failed on V1b's Build timing suite, which only runs when it's asked for, and 3c07019e made the
-check leave such suites out. A join's revert stops on a conflict if a later commit changed the same
-lines, and only this section's own changes are taken out first, so check
-`git log --oneline 382a9c4e.. -- modules docs` for anything else that touched what the joins
-revert, and revert that first too.
+runner. It also takes the input rule and the syntax guard, which only the Vite step calls, and with
+them every protection they give: the esbuild build checks nothing of what goes into `module.js`, so
+a file outside the module's dependencies, a package it doesn't declare, a build tool, one of Node's
+modules, a worker or a `new URL(..., import.meta.url)` goes in unrefused, and nothing holds
+`module.js` to what JavaScriptCore on macOS 26.0 runs. Only go back to esbuild with that in mind.
+What's left is the tree as it was at 3bbfd540, V1b's join and the last one before Vite, so V1's rule
+that Bifrost only takes a whole build and its folder watcher stay. 3c07019e, on the last line, is
+the one commit of V2a's lane that has nothing to do with Vite: at 3bbfd540 the workspace's check
+that old-clients.sh runs every real-host suite failed on V1b's Build timing suite, which only runs
+when it's asked for, and 3c07019e made the check leave such suites out. Only joins come out first,
+so check `git log --oneline --no-merges --first-parent 382a9c4e..` for a commit made straight onto
+the branch since D2's join, and revert that first too.
 
 Then put the workspace back on esbuild and check it, from the repo's root:
 
@@ -1127,28 +1141,30 @@ esbuild's install script can run, and writes `esbuild: set this to true or false
 ### Going back to node:test in the scaffold
 
 A new module runs its tests with Vitest through `bifrost-module test`. If the scaffold ever has to
-go back to Node's own test runner, reverting two joins on `feat/heimdall-integration` does it, so
-it needs that branch kept after the squash as well:
+go back to Node's own test runner, put the scaffold's own files back as they were before it moved.
+That's a change forward rather than a revert, so the framework, the Vite build and every fix since
+stay as they are, the input rule's and the guard's among them:
 
 ```sh
 git switch -c back-to-node-test feat/heimdall-integration
-section='/^### Going back to the esbuild build/,/^3\. Run `pnpm remove vitest`/'
-git revert --no-edit \
-  $(git log --format=%h --no-patch -L "$section:docs/writing-modules.md" 382a9c4e..)
-git revert --no-edit -m 1 382a9c4e 91e14360
+files='modules/create-module/src/scaffold.ts modules/create-module/src/versions.ts
+  modules/create-module/template/test/module.test.ts modules/create-module/template/tsconfig.json
+  modules/create-module/test/scaffold.test.ts modules/scripts/seed-offline.ts'
+git log --oneline 11d9eda4.. -- $files
+git checkout 11d9eda4^ -- $files
+git commit -m "feat(create-module): scaffold modules on node:test again"
 ```
 
-The first revert takes out this section's own later changes, as in the esbuild steps, and then:
-
-| Join | Lane | What it takes with it |
-| --- | --- | --- |
-| 382a9c4e | D2 | All of D2's work, as in the table above, as it's built on V3b |
-| 91e14360 | V3b | `bifrost-module test` and `bifrost-module analyze`, and a new module's tests on Vitest: the template's test goes back on `node:test`, `pnpm test` back to `node --test 'test/*.test.ts'` after the build, Vitest out of a new module's `devDependencies` and the seed back to resolving without installing |
-
-So it costs `bifrost-module test` and `analyze` and all of D2, the fix to where the bundler's
-findings point among it, and keeps the Vite build and `bifrost-module dev`. What's left is the tree
-as it was at ec4e6a57, V3a's join, plus whatever else has come in since D2's join, and the same
-check of `git log --oneline 382a9c4e.. -- modules docs` applies before the joins come out.
+11d9eda4 is the commit that moved the scaffold onto Vitest, and it was the last to change any of
+those six files, so this puts back exactly what it replaced: the template's test on `node:test`,
+`pnpm test` as `bifrost-module build && node --test 'test/*.test.ts'`, Vitest out of a new
+module's `devDependencies` and versions.ts, and the seed back to resolving the scaffold without
+installing it. The clean-machine test reads the Vitest pin from the module it scaffolds, so with
+no pin it runs the module's test on Node's runner, and needs no change. The `git log` line has to
+print nothing, as a commit it lists has changed one of those files since, and that commit's change
+would have to be made again by hand after the checkout. Two docs still say tests run on Vitest:
+the scaffold's README, under `pnpm test`, and the paragraph on testing earlier in this guide, so
+change those to Node's test runner as well.
 
 Then, from the repo's root:
 
@@ -1159,14 +1175,13 @@ pnpm --dir modules test
 ```
 
 The workspace's lockfile doesn't change, as the workspace has always had Vitest, and the seed needs
-the network, as it has to fill pnpm's cache for the scaffold as it is now. Neither lane touched the
+the network, as it has to fill pnpm's cache for the scaffold as it is now. Nothing here touches the
 module client, so the SameBundle fixture stays as it is and needs no rebuild.
 
 A module scaffolded from this branch pins Vitest and runs `bifrost-module test`, and it keeps
-working for as long as it stays on the framework version it pins, as its lockfile holds that
-framework and Vitest. Once its author moves it onto a framework release made after this rollback,
-which has no `bifrost-module test`, `pnpm test` stops with the command's usage, and three changes
-put Node's test runner back:
+working on any framework release that still has that command, which this way back keeps. On a
+framework release that hasn't got it, as after going back to esbuild, `pnpm test` stops with the
+command's usage, and three changes put Node's test runner back:
 
 1. In `package.json`, set the test script back to
    `"test": "bifrost-module build && node --test 'test/*.test.ts'"`.

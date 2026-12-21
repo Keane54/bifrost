@@ -16,7 +16,7 @@ import { storageKey } from '../testing/call-args.ts'
 import { checkBifrostDataSample } from '../testing/generated/bifrost-data.ts'
 import { sampleCallKeys, sampleTopKeys } from '../testing/generated/index.ts'
 import { checkSlackSample } from '../testing/generated/slack.ts'
-import { readModuleFile } from './files.ts'
+import { buildDefaults, readModuleFile } from './files.ts'
 import { byCodePoint, parseModuleJSON, printableKey } from './manifest.ts'
 
 export const sampleRules = Object.freeze({
@@ -72,7 +72,7 @@ function refuseUnknownKey(fields: Fields, known: readonly string[], path: string
 // they are, once Bifrost would take them, or null when the module has none. That's fine for
 // sample-data.json, but a file named here has to be there.
 export function readSampleData(root: string, name?: string): Buffer | null {
-  const file = name ?? 'sample-data.json'
+  const file = name ?? buildDefaults.sampleData
   if (name === undefined && !existsSync(resolve(root, file))) return null
   const bytes = readModuleFile(root, file)
   // One over the cap, or nested deeper than Bifrost reads, isn't valid JSON to it.

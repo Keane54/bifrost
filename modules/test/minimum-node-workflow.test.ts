@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -156,13 +157,16 @@ test('theJobRunsOnEveryChangeToWhatTheModuleToolsRunOn', () => {
     'modules/pnpm-lock.yaml',
     'modules/pnpm-workspace.yaml',
     'modules/**/tsconfig*.json',
+    'modules/biome.json',
     'modules/create-module/**',
     'modules/framework/src/**',
+    'modules/framework/test/fixtures/recording-hook.ts',
     'modules/scripts/pack.ts',
     'modules/scripts/seed-offline.ts',
     'modules/test/workflow.ts',
     'modules/vitest.config.ts',
     'modules/vitest.setup.ts',
+    '.github/workflows/ci.yml',
     '.github/workflows/minimum-node.yml',
   ]
   for (const event of ['pull_request', 'push']) {
@@ -179,6 +183,68 @@ test('theJobRunsOnEveryChangeToWhatTheModuleToolsRunOn', () => {
     )
   }
 })
+
+// The list above is kept by hand, so it's held to what create-module's tests really read: every
+// file they import, and every file those import in turn, followed through the repo, and every
+// path they build from the workspace's folders with join, as the clean-machine test names the
+// framework's recording hook. Each one outside create-module has to be under one of the job's
+// paths, so a change to it starts a run on the oldest Node.
+test('theJobsPathsCoverEverythingCreateModulesTestsRead', () => {
+  const createModule = join(workspace, 'create-module')
+  const tests = join(createModule, 'test')
+  const read = new Set<string>()
+  const queue = readdirSync(tests)
+    .filter(name => name.endsWith('.ts'))
+    .map(name => join(tests, name))
+  const seen = new Set<string>()
+  for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+    if (seen.has(file)) continue
+    seen.add(file)
+    const text = readFileSync(file, 'utf8')
+    for (const [, specifier = ''] of text.matchAll(/\b(?:from|import)\s*\(?\s*'(\.\.?\/[^']+)'/g)) {
+      const target = join(dirname(file), specifier)
+      read.add(target)
+      if (/\.tsx?$/.test(target)) queue.push(target)
+    }
+    if (dirname(file) !== tests) continue
+    const roots: Record<string, string> = { workspace, createModule, 'import.meta.dirname': tests }
+    const joined = /\bjoin\(\s*(workspace|createModule|import\.meta\.dirname)((?:\s*,\s*'[^']*')+)/g
+    for (const [, root = '', parts = ''] of text.matchAll(joined)) {
+      read.add(
+        join(roots[root] ?? '', ...[...parts.matchAll(/'([^']*)'/g)].map(each => each[1] ?? '')),
+      )
+    }
+  }
+  const files = [...read]
+    .filter(path => statSync(path, { throwIfNoEntry: false })?.isFile() === true)
+    .map(path => relative(repo, path))
+    .filter(path => !path.startsWith('modules/create-module/'))
+    .sort()
+  assert.ok(files.includes('modules/framework/test/fixtures/recording-hook.ts'), files.join('\n'))
+  const on = under(workflow.split('\n'), 'on', 0)
+  const globs = under(under(on, 'push', 0), 'paths', 0).map(line =>
+    globPattern(line.replace(/^- /, '').replace(/^"(.*)"$/, '$1')),
+  )
+  assert.deepEqual(
+    files.filter(path => !globs.some(glob => glob.test(path))),
+    [],
+    "files create-module's tests read that no path of the job covers",
+  )
+})
+
+// A path filter as GitHub reads one: ** for any number of folders, * for part of one name.
+function globPattern(glob: string): RegExp {
+  const pattern = glob
+    .split(/(\*\*\/|\*\*|\*)/)
+    .map(part => {
+      if (part === '**/') return '(?:.*/)?'
+      if (part === '**') return '.*'
+      if (part === '*') return '[^/]*'
+      return part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+    })
+    .join('')
+  return new RegExp(`^${pattern}$`)
+}
 
 // Runs the command check as GitHub runs a step, with the PATH's node first, or a stand-in for it.
 // The checkout the step sees is a stand-in too, whose modules/framework/lib/cli.js only imports

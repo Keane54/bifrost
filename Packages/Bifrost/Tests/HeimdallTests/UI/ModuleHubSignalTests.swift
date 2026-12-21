@@ -130,7 +130,7 @@ extension HubRig {
 }
 
 @MainActor
-@Suite("Module hub, signals", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub, signals", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct ModuleHubSignalTests {
     init() throws { try TestSandbox.require() }
 

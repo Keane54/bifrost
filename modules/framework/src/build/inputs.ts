@@ -9,7 +9,9 @@
 // - A file inside the module's folder and outside its node_modules is the module's own, and one of
 //   those in the out folder is refused.
 // - Any other file belongs to the nearest folder above it whose package.json has a name, and one
-//   with no such folder is outside the module's dependencies.
+//   with no such folder is outside the module's dependencies. An empty name names nothing.
+// - The module's own files are the module's alone to import, so one that another package imports
+//   is outside the module's dependencies, whatever that package declares.
 // - Build and test tools, and the framework's Node-side code, never belong in module.js, whatever
 //   a package.json says about them.
 // - Each importer from another package has to declare the package: the module in dependencies or
@@ -22,6 +24,11 @@
 //   own helpers. A Node built-in is refused, naming the importer and the built-in, unless the
 //   importing package maps it to false in its browser field, and so is a stylesheet; their
 //   stand-ins pass only for the imports the record says they stand in for.
+// - A worker is refused, whether it came as an import with a worker query or as a bundle of its
+//   own that Vite began, as the host has no Worker to start it with.
+// - A module whose text holds new URL('<path>', import.meta.url) is refused, wherever the text
+//   is, as Vite reads the file that names outside the record and puts it in the code, and so is
+//   one whose code Vite was seen to rewrite that way.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
@@ -47,6 +54,13 @@ export interface InputRecord {
   readonly builtins: readonly BuiltinImport[]
   readonly standIns: readonly BuiltinImport[]
   readonly stylesheets: readonly BuiltinImport[]
+  // The entry of each worker bundle Vite began on its own, such as for new Worker(new URL(...)),
+  // whose build read nothing, as the guard in it answers every import with an empty module.
+  readonly workers: readonly string[]
+  // Each module whose text holds the new URL('<path>', import.meta.url) form Vite's asset plugin
+  // rewrites, with the path as it's written, or with an empty name when the form wasn't seen but
+  // Vite's rewrite of it was.
+  readonly assetUrls: readonly BuiltinImport[]
 }
 
 // Where a name leads from an importer, as the bundler's resolver finds it: the file's path, or
@@ -104,7 +118,26 @@ export const inputCodes = Object.freeze({
   // A stylesheet, which module.js has no use for, as the host has no page to style. Its words
   // aren't approved yet, so its message is empty and its fields say which file.
   stylesheet: 'BF-INP-008',
+  // A worker, which the host has no way to start. Its words aren't approved yet either, so its
+  // message is empty, file is where it's imported, or the worker itself when Vite began it from
+  // a URL, and input is the worker's file.
+  worker: 'BF-INP-009',
+  // new URL('<path>', import.meta.url), which has Vite read the file the path names outside what
+  // the rule judges. No words yet either: file is the module whose text holds it, and input the
+  // path as written, or that module again when only Vite's rewrite of it was seen.
+  assetUrl: 'BF-INP-010',
 })
+
+// The queries that make Vite build a file as a worker of its own, in whatever order the query has
+// its parts in: worker and sharedworker, which an import asks for, and worker_file, which Vite
+// gives a worker's own entry. A part with a value counts too, as nothing else should ever name it.
+const workerQuery = /(?:^|&)(?:worker|sharedworker|worker_file)(?:[=&]|$)/
+
+// Whether a module id's query asks for a worker.
+export function asksForWorker(id: string): boolean {
+  const query = id.indexOf('?')
+  return query !== -1 && workerQuery.test(id.slice(query + 1))
+}
 
 // The bundler's own helpers, by id, which the bundle may read without an owner: Rolldown's
 // runtime, its helper for an import() of a template literal, which it resolves to the files the
@@ -154,9 +187,11 @@ const toolNames = [
 ]
 const tools = new RegExp(`^(?:${toolNames.join('|')})$`)
 const framework = '@bifrost-modules/module-framework'
-// The framework's code that runs in Node: the build, the test harness, the release and Eir, the
-// command and the formatter.
-const frameworkTools = /^(?:lib|src)\/(?:(?:build|testing|release|eir)\/|(?:cli|format)\.[jt]s$)/
+// The framework's code that runs in Node: the build, the test harness, the release, Eir, the dev
+// command, the bifrost-module command and the formatter, which are what tsconfig.build-node.json
+// compiles with Node's types, as inputs.test.ts holds them to be.
+const frameworkTools =
+  /^(?:lib|src)\/(?:(?:build|testing|release|eir|dev)\/|(?:cli|format)\.[jt]s$)/
 
 export async function checkInputs(
   record: InputRecord,
@@ -196,7 +231,7 @@ export async function checkInputs(
       seen.push(dir)
       const json = readPackage(dir)
       packages.set(dir, json)
-      if (json?.name !== undefined) {
+      if (json?.name !== undefined && json.name !== '') {
         owner = { name: json.name, version: json.version ?? null, dir, module: false }
         break
       }
@@ -256,6 +291,12 @@ export async function checkInputs(
   for (const { id, importers, external } of [...record.modules].sort(byId)) {
     const first = [...importers].sort(compare).find(each => fileOf(each) !== null)
     const at = first === undefined ? null : shown(fileOf(first) ?? first)
+    if (asksForWorker(id)) {
+      const file = fileOf(id)
+      const input = file === null ? id.replace('\0', '') : shown(file)
+      refuse({ code: inputCodes.worker, file: at ?? input, message: '', input })
+      continue
+    }
     if (bundlerHelpers.includes(id) || standsIn(id, importers)) continue
     const file = external ? null : fileOf(id)
     const owner = file === null ? null : ownerOf(file)
@@ -283,6 +324,11 @@ export async function checkInputs(
       const from = ownerOfId(importer)
       const importerFile = fileOf(importer)
       if (from === null || importerFile === null || from.dir === owner.dir) continue
+      if (owner.module) {
+        const message = `Can't bundle ${input}. It's outside the module's dependencies.`
+        refuse({ code: inputCodes.outside, file: shown(importerFile), message, input })
+        continue
+      }
       const declarations = packages.get(from.dir) ?? {}
       const fields = { file: shown(importerFile), package: owner.name, input }
       if (!declares(declarations, owner.name, from.module)) {
@@ -324,12 +370,24 @@ export async function checkInputs(
     const input = file === null ? name.replace('\0', '') : shown(file)
     refuse({ code: inputCodes.stylesheet, file: importingFile(importer), message: '', input })
   }
+  // A worker Vite began as a bundle of its own has no import in the record to name it by, so the
+  // worker's own file is where it's refused.
+  for (const entry of [...record.workers].sort(compare)) {
+    const input = importingFile(entry)
+    refuse({ code: inputCodes.worker, file: input, message: '', input })
+  }
+  for (const { importer, name } of [...record.assetUrls].sort(byImporter)) {
+    const file = importingFile(importer)
+    refuse({ code: inputCodes.assetUrl, file, message: '', input: name === '' ? file : name })
+  }
   return { findings: [...found.values()], owners }
 }
 
 // Whether a package.json declares a name: the module's dependencies and optionalDependencies, and
-// for any other package those, its peerDependencies and its bundledDependencies too.
+// for any other package those, its peerDependencies and its bundledDependencies too. The empty
+// name is never declared, as no package has it.
 function declares(json: Declarations, name: string, module: boolean): boolean {
+  if (name === '') return false
   const lists = [json.dependencies, json.optionalDependencies]
   if (!module) lists.push(json.peerDependencies)
   if (lists.some(list => list !== undefined && Object.hasOwn(list, name))) return true

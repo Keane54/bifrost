@@ -159,6 +159,30 @@ struct DisconnectedRoute: CallRouter {
     }
 }
 
+// Heimdall's router with every slack.history answer's newest message given this ts in place of
+// its own, and every other answer as the router gave it.
+struct NewestTs: CallRouter {
+    let ts: String
+    let router: HeimdallRouter
+
+    init(_ ts: String, router: HeimdallRouter) {
+        self.ts = ts
+        self.router = router
+    }
+
+    func answer(name: String, args: WireValue) async -> CallOutcome {
+        let outcome = await router.answer(name: name, args: args)
+        guard name == "slack.history", case .value(.object(var page)) = outcome,
+            case .array(var messages)? = page["messages"],
+            case .object(var newest)? = messages.first
+        else { return outcome }
+        newest["ts"] = .string(ts)
+        messages[0] = .object(newest)
+        page["messages"] = .array(messages)
+        return .value(.object(page))
+    }
+}
+
 // What one run of an old client gave: what the module reported for each step, every line of the
 // run's log, the lines the sample services logged, the panel as Heimdall's shadow tree holds it,
 // and how the run ended once the test stopped it.
