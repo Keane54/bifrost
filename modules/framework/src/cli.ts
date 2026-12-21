@@ -209,7 +209,7 @@ type Change = import('./eir/index.ts').Change
 
 // The dev session, until Ctrl-C or a TERM stops it, with each build's outcome shown as build shows
 // its own: what a build that went ahead found, when it isn't what the last one showed, and a
-// refusal or a failure in full, or with --json, a line of JSON for each build. A second Ctrl-C
+// refusal or a failure in full, or with --json, a line of JSON for each build. A Ctrl-C or a TERM
 // while it stops ends it at once.
 async function dev(
   command: { readonly json: boolean; readonly allowUnchecked: boolean },
@@ -263,8 +263,15 @@ async function dev(
   }
   const session = await startDev({ root, allowUnchecked: command.allowUnchecked, report })
   await new Promise<void>(resolve => {
-    process.once('SIGINT', () => resolve())
-    process.once('SIGTERM', () => resolve())
+    // Either signal stops the session, and both go back to Node's own handling at once, so a
+    // Ctrl-C after a TERM, or a second Ctrl-C, ends the process while it stops.
+    const stop = () => {
+      process.off('SIGINT', stop)
+      process.off('SIGTERM', stop)
+      resolve()
+    }
+    process.on('SIGINT', stop)
+    process.on('SIGTERM', stop)
   })
   await session.close()
   return exitCodes.done

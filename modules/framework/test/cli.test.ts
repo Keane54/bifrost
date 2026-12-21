@@ -511,6 +511,23 @@ test('devReportsABuildWhoseWorkersBothStop', async () => {
   assert.deepEqual(await running.ended, { code: 0, signal: null })
 })
 
+// Either signal stops dev and hands both back to Node, so a Ctrl-C after a TERM ends it at once
+// while it waits for a build to stop, here one whose check never comes back.
+test('aCtrlCAfterATermEndsDevAtOnce', async () => {
+  const root = tempModule(t)
+  const running = devWith(['--import', workerHook(null)], root)
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  running.child.kill('SIGTERM')
+  await new Promise(resolve => setTimeout(resolve, 500))
+  assert.equal(running.child.exitCode, null, 'dev stopped before its build did')
+  running.child.kill('SIGINT')
+  const ended = await Promise.race([
+    running.ended,
+    new Promise(resolve => setTimeout(() => resolve('still running'), 10_000)),
+  ])
+  assert.deepEqual(ended, { code: null, signal: 'SIGINT' })
+})
+
 test.each([
   { wrong: 'an unknown flag', args: ['dev', '--verbose'] },
   { wrong: 'something after it', args: ['dev', 'now'] },
