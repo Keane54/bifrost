@@ -1,12 +1,13 @@
 // Tests the dev command's watcher (src/dev/watch.ts) on a real file system, with no stand-in for
 // any source: a safe save, a write in place, a new source file the poll finds, a deleted file, a
 // config change, one change told of many times giving one report, a change or hints during a look
-// giving exactly one more look, a change held back from kqueue and FSEvents that the poll finds,
-// files that join the set, and the out folder, which is never watched. Each test holds back the
-// sources it isn't about, so the one it's about has to carry the change alone. Each module sits in
-// a temporary folder of its own, as a shared parent would hide a missing watch, and a write in
-// place is one write call, as two could have a look fall between them. Vitest runs this file as
-// it is: pnpm exec vitest run framework/test/dev-watch.test.ts, from modules/.
+// giving exactly one more look, a change held back from kqueue and FSEvents that the poll finds, a
+// source folder removed or replaced, files that join the set, and the out folder, which is never
+// watched. Each test holds back the sources it isn't about, so the one it's about has to carry the
+// change alone. Each module sits in a temporary folder of its own, as a shared parent would hide a
+// missing watch, and a write in place is one write call, as two could have a look fall between
+// them. Vitest runs this file as it is: pnpm exec vitest run framework/test/dev-watch.test.ts,
+// from modules/.
 import assert from 'node:assert/strict'
 import {
   closeSync,
@@ -133,13 +134,31 @@ test('aSafeSaveIsReportedAndTheWatchMovesToTheNewFile', async () => {
   assert.deepEqual(reports, [['src/module.tsx'], ['src/module.tsx']])
 })
 
-test('aWriteInPlaceIsReported', async () => {
+// A change kqueue alone carries: a write in place, a file deleted and a config file changed, each
+// reported once as the file it is.
+test.each([
+  {
+    change: 'a write in place',
+    file: 'src/other.ts',
+    make: (root: string) => writeInPlace(join(root, 'src', 'other.ts'), 'again\n'),
+  },
+  {
+    change: 'a deleted file',
+    file: 'src/other.ts',
+    make: (root: string) => unlinkSync(join(root, 'src', 'other.ts')),
+  },
+  {
+    change: 'a config change',
+    file: 'tsconfig.json',
+    make: (root: string) => writeInPlace(join(root, 'tsconfig.json'), '{ }\n'),
+  },
+])('$change is reported', async ({ file, make }) => {
   const root = module()
   const { reports } = await watching(root, { sources: kqueueOnly })
-  writeInPlace(join(root, 'src', 'other.ts'), 'again\n')
-  assert.ok(await until(() => reports.length === 1), 'the write was never reported')
+  make(root)
+  assert.ok(await until(() => reports.length === 1), `${file} was never reported`)
   await pause(200)
-  assert.deepEqual(reports, [['src/other.ts']])
+  assert.deepEqual(reports, [[file]])
 })
 
 test('aNewSourceFileIsFoundByThePoll', async () => {
@@ -156,23 +175,6 @@ test('aNewSourceFileIsFoundByThePoll', async () => {
   assert.ok(await until(() => reports.length === 1, 2000), 'the new file was never reported')
   await pause(300)
   assert.deepEqual(reports, [['src/parts/extra.ts']])
-})
-
-test('aDeletedFileIsReported', async () => {
-  const root = module()
-  const { reports } = await watching(root, { sources: kqueueOnly })
-  unlinkSync(join(root, 'src', 'other.ts'))
-  assert.ok(await until(() => reports.length === 1), 'the deletion was never reported')
-  await pause(200)
-  assert.deepEqual(reports, [['src/other.ts']])
-})
-
-test('aConfigChangeIsReported', async () => {
-  const root = module()
-  const { reports } = await watching(root, { sources: kqueueOnly })
-  writeInPlace(join(root, 'tsconfig.json'), '{ }\n')
-  assert.ok(await until(() => reports.length === 1), 'the config change was never reported')
-  assert.deepEqual(reports, [['tsconfig.json']])
 })
 
 // A file the set always watches that isn't there yet, such as sample data, is reported when it
@@ -257,6 +259,47 @@ test('aChangeHeldBackFromKqueueAndFSEventsIsFoundByThePollWithinAnInterval', asy
   assert.ok(await until(() => reports.length === 1, interval * 5), 'the poll never found it')
   assert.ok(Date.now() - written < interval * 2, `found after ${Date.now() - written} ms`)
   assert.deepEqual(reports, [['src/module.tsx']])
+})
+
+// A source folder removed and made again, or replaced by another renamed over it, as a branch
+// switch or a tool that writes a folder afresh can do: its new file is reported, and the file
+// watch moves to it, so a write in place there is seen with the poll off. Renaming the folder
+// tells no file watch, so a hint stands in for the poll that would find it.
+test.each([
+  {
+    how: 'removed and made again',
+    change: (src: string) => {
+      rmSync(src, { recursive: true })
+      mkdirSync(src)
+      writeFileSync(join(src, 'module.tsx'), 'new\n')
+    },
+  },
+  {
+    how: 'replaced by a rename',
+    change: (src: string) => {
+      const fresh = `${src}.new`
+      mkdirSync(fresh)
+      writeFileSync(join(fresh, 'module.tsx'), 'new\n')
+      renameSync(src, `${src}.old`)
+      renameSync(fresh, src)
+    },
+  },
+])('a source folder $how is followed', async ({ change }) => {
+  const root = module()
+  const src = join(root, 'src')
+  const { watcher, reports } = await watching(root, { sources: kqueueOnly })
+  change(src)
+  watcher.hint()
+  assert.ok(await until(() => reports.length >= 1), 'the new folder was never reported')
+  assert.ok(reports.flat().includes('src/module.tsx'), JSON.stringify(reports))
+  await settled()
+  const before = reports.length
+  writeInPlace(join(src, 'module.tsx'), 'newer\n')
+  assert.ok(
+    await until(() => reports.length > before),
+    'the write to the new folder was never reported',
+  )
+  assert.deepEqual(reports.at(-1), ['src/module.tsx'])
 })
 
 // The out folder stays out even when the set names it or a file in it, so a publication there is
