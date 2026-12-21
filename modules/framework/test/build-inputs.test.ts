@@ -960,6 +960,170 @@ test('theModulesOwnFilesAndItsDependenciesStillShowWhatsWrong', async t => {
   assert.match(exportsError.message, /Invalid "exports" target "shown-target"/)
 })
 
+// A module whose dependency, evil, has the types given, with <outside> for a folder of its own
+// beside the module, which holds secret.ts with the text given, and the module's code given.
+function typesLeadOutside(
+  t: Pick<TestContext, 'onTestFinished'>,
+  secretText: string,
+  types: string,
+  code: string,
+): { root: string; input: string } {
+  const { root, input } = leadsOutside(t, 'secret.ts', secretText, 'export const leak = 1\n')
+  const outside = relative(join(root, 'node_modules', 'evil'), dirname(join(root, input)))
+  writeFileSync(
+    join(root, 'node_modules', 'evil', 'index.d.ts'),
+    types.replace('<outside>', outside),
+  )
+  writeFileSync(join(root, 'src', 'module.tsx'), code)
+  return { root, input }
+}
+
+// A dependency's types can lead the type check outside the module, as an index.d.ts that
+// re-exports from a .ts beside the module does, and TypeScript's diagnostics quote the code they're
+// about and name types and values from whichever file declared them: a diagnostic in that file
+// gave its own text, one in the module's file whose related information pointed there gave its
+// literal type, and a message's chain spelt it out a line further in. Once the check reads a file
+// outside the module's view, everything it found gives way to BF-INP-001 for that file, through
+// the build and through fix, in text and in --json, and nothing of the file shows.
+const config = `export interface Config { readonly key: '${secret}' }\n`
+const typeRoutes = [
+  {
+    route: 'a diagnostic in a file outside',
+    secretText: `export const leak: string = ${name}\n`,
+    types: "export { leak } from '<outside>/secret.ts'\n",
+    code: "import { leak } from 'evil'\n__bifrostSend([leak])\n",
+  },
+  {
+    route: 'a diagnostic whose related information is outside',
+    secretText: config,
+    types: "export type { Config } from '<outside>/secret.ts'\n",
+    code:
+      "import type { Config } from 'evil'\n" +
+      "const c: Config = { key: 'x' }\n__bifrostSend([c])\n",
+  },
+  {
+    route: 'a message chain that reaches a type outside',
+    secretText: config,
+    types: "export type { Config } from '<outside>/secret.ts'\n",
+    code:
+      "import type { Config } from 'evil'\n" +
+      'const v = { key: 1 }\nconst c: Config = v\n__bifrostSend([c])\n',
+  },
+]
+
+test.each(typeRoutes)('$route shows nothing of it', ({ secretText, types, code }) => {
+  const { root, input } = typesLeadOutside({ onTestFinished }, secretText, types, code)
+  const message = `Can't bundle ${input}. It's outside the module's dependencies.`
+  const refusal = { code: 'BF-INP-001', file: input, message, input }
+  const line = `${input} - BF-INP-001: ${message}\n`
+  const cli = join(framework, 'src', 'cli.ts')
+  const run = (...args: string[]) => {
+    const done = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' })
+    return { status: done.status, stdout: done.stdout, stderr: done.stderr }
+  }
+  const human = run('build')
+  assert.deepEqual(human, {
+    status: 1,
+    stdout: '',
+    stderr: `Type check failed. dist unchanged.\n${line}`,
+  })
+  const machine = run('build', '--json')
+  assert.equal(machine.status, 1, machine.stderr)
+  assert.deepEqual(JSON.parse(machine.stdout), {
+    schemaVersion: 1,
+    outcome: 'refused',
+    diagnostics: [refusal],
+  })
+  const fix = run('fix', '--require', 'slack@1', '--dry-run')
+  assert.deepEqual(fix, { status: 0, stdout: '', stderr: line })
+  const fixMachine = run('fix', '--require', 'slack@1', '--dry-run', '--json')
+  assert.deepEqual(JSON.parse(fixMachine.stdout).diagnostics, [refusal])
+  const shown = [human, machine, fix, fixMachine]
+    .flatMap(each => [each.stdout, each.stderr])
+    .join('\n')
+  assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
+})
+
+// What's wrong in the module's own file, in a declared dependency's types and in TypeScript's own
+// lib still shows as the check gives it, and so does the module's own error when its tsconfig
+// extends a base config outside its folder, as a workspace's can, as the settings a tsconfig gives
+// are the author's.
+test('theCheckStillShowsWhatsWrongInTheModuleAndWhatItDeclares', async t => {
+  const diagnosticsOf = async (root: string) => {
+    const error = await refusedWith(buildModule({ root }))
+    assert.equal(error.name, 'CheckError')
+    return (error as unknown as { diagnostics: Record<string, unknown>[] }).diagnostics
+  }
+  const ownError = {
+    code: 'TS2322',
+    category: 'error',
+    file: 'src/module.tsx',
+    line: 2,
+    column: 7,
+    message: "Type 'string' is not assignable to type 'number'.",
+  }
+  const types = 'export declare const kind: string\n'
+  const own = moduleWith(t, {
+    'node_modules/dep/index.js': "export const kind = 'k'\n",
+    'node_modules/dep/index.d.ts': types,
+    'src/module.tsx': "import { kind } from 'dep'\nconst n: number = kind\n__bifrostSend([n])\n",
+  })
+  assert.deepEqual(await diagnosticsOf(own), [ownError])
+
+  const dependency = moduleWith(t, {
+    'node_modules/dep/index.js': "export const kind = 'k'\n",
+    'node_modules/dep/index.d.ts': 'export declare const kind: NoSuchType\n',
+    'src/module.tsx': importsDep,
+  })
+  assert.deepEqual(await diagnosticsOf(dependency), [
+    {
+      code: 'TS2304',
+      category: 'error',
+      file: 'node_modules/dep/index.d.ts',
+      line: 1,
+      column: 28,
+      message: "Cannot find name 'NoSuchType'.",
+    },
+  ])
+
+  const lib = moduleWith(t, {
+    'node_modules/dep/index.js': "export const kind = 'k'\n",
+    'node_modules/dep/index.d.ts': types,
+    'src/globals.d.ts': 'type PropertyKey = string\n',
+    'src/module.tsx': importsDep,
+  })
+  const duplicates = await diagnosticsOf(lib)
+  assert.deepEqual(
+    duplicates.map(({ code, message }) => ({ code, message })),
+    [0, 1].map(() => ({ code: 'TS2300', message: "Duplicate identifier 'PropertyKey'." })),
+  )
+  assert.match(String(duplicates[0]?.file), /\/lib\.es5\.d\.ts$/)
+  assert.equal(duplicates[1]?.file, 'src/globals.d.ts')
+
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-base-')))
+  t.onTestFinished(() => rmSync(base, { recursive: true, force: true }))
+  writeFileSync(
+    join(base, 'tsconfig.base.json'),
+    JSON.stringify({
+      extends: join(framework, 'tsconfig.module.json'),
+      compilerOptions: { noEmit: true, allowImportingTsExtensions: true },
+    }),
+  )
+  const extending = moduleWith(t, {
+    'node_modules/dep/index.js': "export const kind = 'k'\n",
+    'node_modules/dep/index.d.ts': types,
+    'src/module.tsx': "import { kind } from 'dep'\nconst n: number = kind\n__bifrostSend([n])\n",
+  })
+  writeFileSync(
+    join(extending, 'tsconfig.json'),
+    JSON.stringify({
+      extends: `${relative(extending, base)}/tsconfig.base.json`,
+      include: ['src'],
+    }),
+  )
+  assert.deepEqual(await diagnosticsOf(extending), [ownError])
+})
+
 // The bundler's own helpers pass on the closed list: an import() of a template literal, and a
 // legacy decorator in a file with no import or export.
 test('theBundlersOwnHelpersPass', async t => {

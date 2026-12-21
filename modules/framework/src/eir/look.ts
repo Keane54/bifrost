@@ -55,7 +55,7 @@ export class Look {
     catalogue: Catalogue,
     module: ModuleInput,
   ): Promise<Look> {
-    const checked = await compiler.check(module, { fingerprint: true })
+    const checked = await compiler.check(module, { fingerprint: true, files: true })
     const { fingerprint } = checked
     if (fingerprint === undefined)
       throw new Error('Eir internal error: the check has no fingerprint.')

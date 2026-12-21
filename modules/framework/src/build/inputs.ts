@@ -212,13 +212,7 @@ export async function checkInputs(
   const root = realPath(options.root) ?? options.root
   const out = options.out === undefined ? null : realPath(options.out)
   const own = readPackage(root) ?? options.declared ?? {}
-  const self: Owner = {
-    name: own.name ?? '',
-    version: own.version ?? null,
-    dir: root,
-    module: true,
-  }
-  const packages = new Map<string, Declarations | null>([[root, own]])
+  const { packages, ownerOf } = ownership(root, own)
   const owners = new Map<string, Owner>()
   const found = new Map<string, Finding>()
   const shown = (path: string) => relative(root, path).split(sep).join('/')
@@ -236,34 +230,6 @@ export async function checkInputs(
   const judge = (file: string, passed: boolean) =>
     letIn.set(file, (letIn.get(file) ?? true) && passed)
   const letInFrom = new Set<string>([root])
-
-  // The nearest folder above a file whose package.json has a name, cached by folder.
-  const named = new Map<string, Owner | null>()
-  const packageOf = (file: string): Owner | null => {
-    const seen: string[] = []
-    let dir = dirname(file)
-    let owner: Owner | null | undefined
-    for (;;) {
-      owner = named.get(dir)
-      if (owner !== undefined) break
-      seen.push(dir)
-      const json = readPackage(dir)
-      packages.set(dir, json)
-      if (json?.name !== undefined && json.name !== '') {
-        owner = { name: json.name, version: json.version ?? null, dir, module: false }
-        break
-      }
-      if (dirname(dir) === dir) {
-        owner = null
-        break
-      }
-      dir = dirname(dir)
-    }
-    for (const each of seen) named.set(each, owner)
-    return owner
-  }
-  const ownerOf = (file: string): Owner | null =>
-    inside(root, file) && !inside(join(root, 'node_modules'), file) ? self : packageOf(file)
 
   // The file a module id names, with any query left off, or null for one that isn't a file.
   const fileOf = (id: string): string | null => {
@@ -444,6 +410,58 @@ export async function checkInputs(
   return { findings: [...found.values()], owners, outside }
 }
 
+// What a check of the module's types may show. The check reads more than the bundle does, such as
+// TypeScript's libs and every declaration file a package's types lead to, and its diagnostics quote
+// the code they're about, so a file can show only when the module owns it, or when it belongs to
+// the framework or the TypeScript doing the check, to a package the module declares for run time,
+// to one those declare in turn, or to the type package of any of them, each where Node would find
+// it from the package that declares it. The check gives no importers, so it's judged by owner
+// alone.
+export interface TypeView {
+  // BF-INP-001 for a file outside the view, by its full path, or null for one in it.
+  readonly outside: (file: string) => Finding | null
+}
+
+export function typeView(options: {
+  readonly root: string
+  readonly framework: string
+  readonly typescript: string | null
+}): TypeView {
+  const root = realPath(options.root) ?? options.root
+  const own = readPackage(root) ?? {}
+  const { ownerOf } = ownership(root, own)
+  const inView = new Set<string>()
+  const pending = [root, options.framework, options.typescript].flatMap(dir => {
+    const real = dir === null ? null : realPath(dir)
+    return real === null ? [] : [real]
+  })
+  for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
+    if (inView.has(dir)) continue
+    inView.add(dir)
+    const json = dir === root ? own : (readPackage(dir) ?? {})
+    for (const name of declaredNames(json, dir === root)) {
+      for (const each of [name, typePackageOf(name)]) {
+        const found = each === null ? null : installed(each, join(dir, 'package.json'))
+        const real = found === null ? null : realPath(dirname(found))
+        if (real !== null && !inView.has(real)) pending.push(real)
+      }
+    }
+  }
+  return {
+    outside(path) {
+      const file = realPath(path) ?? path
+      const owner = ownerOf(file)
+      // A file in the module's node_modules that no package there names is no package's, though
+      // the nearest package.json above it is the module's.
+      const shows =
+        owner !== null && (owner.module || (owner.dir !== root && inView.has(owner.dir)))
+      if (shows) return null
+      const input = relative(root, file).split(sep).join('/')
+      return { code: inputCodes.outside, file: input, message: cantBundle(input), input }
+    },
+  }
+}
+
 const cantBundle = (input: string) =>
   `Can't bundle ${input}. It's outside the module's dependencies.`
 
@@ -454,18 +472,71 @@ const newUrlUnsupported =
   "Bifrost modules don't support new URL(\u2026, import.meta.url). Remove it from code, comments " +
   'and strings.'
 
+// Who owns a file: the module, for one inside its folder and outside its node_modules, and
+// otherwise the nearest folder above it whose package.json has a name, or no one. Each package.json
+// read on the way is kept by its folder, the module's own among them.
+function ownership(root: string, own: Declarations) {
+  const self: Owner = {
+    name: own.name ?? '',
+    version: own.version ?? null,
+    dir: root,
+    module: true,
+  }
+  const packages = new Map<string, Declarations | null>([[root, own]])
+  const named = new Map<string, Owner | null>()
+  const packageOf = (file: string): Owner | null => {
+    const seen: string[] = []
+    let dir = dirname(file)
+    let owner: Owner | null | undefined
+    for (;;) {
+      owner = named.get(dir)
+      if (owner !== undefined) break
+      seen.push(dir)
+      const json = readPackage(dir)
+      packages.set(dir, json)
+      if (json?.name !== undefined && json.name !== '') {
+        owner = { name: json.name, version: json.version ?? null, dir, module: false }
+        break
+      }
+      if (dirname(dir) === dir) {
+        owner = null
+        break
+      }
+      dir = dirname(dir)
+    }
+    for (const each of seen) named.set(each, owner)
+    return owner
+  }
+  const ownerOf = (file: string): Owner | null =>
+    inside(root, file) && !inside(join(root, 'node_modules'), file) ? self : packageOf(file)
+  return { packages, ownerOf }
+}
+
 // Whether a package.json declares a name: the module's dependencies and optionalDependencies, and
 // for any other package those, its peerDependencies and its bundledDependencies too. The empty
 // name is never declared, as no package has it.
 function declares(json: Declarations, name: string, module: boolean): boolean {
-  if (name === '') return false
+  return name !== '' && declaredNames(json, module).includes(name)
+}
+
+// Every name a package.json declares, as declares reads it.
+function declaredNames(json: Declarations, module: boolean): string[] {
   const lists = [json.dependencies, json.optionalDependencies]
   if (!module) lists.push(json.peerDependencies)
-  if (lists.some(list => list !== undefined && Object.hasOwn(list, name))) return true
-  if (module) return false
-  return [json.bundledDependencies, json.bundleDependencies].some(
-    list => Array.isArray(list) && list.includes(name),
-  )
+  const named = lists.flatMap(list => Object.keys(list ?? {}))
+  const bundled = module
+    ? []
+    : [json.bundledDependencies, json.bundleDependencies].flatMap(list =>
+        Array.isArray(list) ? list : [],
+      )
+  return [...new Set([...named, ...bundled])].filter(name => name !== '')
+}
+
+// The package that holds a package's types when it doesn't ship its own, as @types/react does
+// react's, or null for a type package itself.
+function typePackageOf(name: string): string | null {
+  if (name.startsWith('@types/')) return null
+  return `@types/${name.startsWith('@') ? name.slice(1).replace('/', '__') : name}`
 }
 
 // Whether the importing package's browser field maps the built-in, as it was written or without

@@ -235,20 +235,27 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
     capability: command.capability,
     revision: command.revision,
   } as const
+  // What of Eir's checks can show, judged as a build judges its own.
+  const { inView } = await import('./build/check.ts')
+  const shown = (found: readonly ModuleDiagnostic[], files: readonly string[]) => {
+    const { diagnostics, refusals } = inView(root, { diagnostics: found, files })
+    return { diagnostics, findings: refusals }
+  }
   const result = command.apply
-    ? await eir.apply({ root }, request, { plan: command.plan })
-    : await eir.plan({ root }, request)
+    ? await eir.apply({ root }, request, { plan: command.plan, shown })
+    : await eir.plan({ root }, request, { shown })
   const code = result.outcome === 'refused' ? exitCodes.refused : exitCodes.done
   const { format, capabilities } = await formatter()
-  const { diagnostics, changes, ...fields } = result
+  const { diagnostics, findings = [], changes, ...fields } = result
   const changed = Array.isArray(changes) ? (changes as Change[]) : []
   if (command.json) {
     const shown = changed.map(change => ({ file: change.file, diff: format.formatDiff(change) }))
     const report = { ...fields, ...(changes === undefined ? {} : { changes: shown }) }
-    console.log(format.formatJSON({ diagnostics }, report))
+    console.log(format.formatJSON({ diagnostics, findings }, report))
     return code
   }
-  const { out, err } = format.formatFix({ ...result, changes: changed }, { capabilities })
+  const report = { ...fields, diagnostics, findings, changes: changed }
+  const { out, err } = format.formatFix(report, { capabilities })
   if (out !== '') console.log(out)
   if (err !== '') console.error(err)
   return code
@@ -354,7 +361,7 @@ function failureOf(error: unknown) {
   const checked = name === 'CheckError'
   const diagnostics = checked ? (error as { diagnostics: ModuleDiagnostic[] }).diagnostics : []
   const found = findingsOf(error)
-  const findings = checked ? [] : found.length > 0 ? found : [finding(error)]
+  const findings = checked || found.length > 0 ? found : [finding(error)]
   return {
     refused,
     outcome: refused ? 'refused' : 'failed',
@@ -402,9 +409,11 @@ function finding(error: unknown): Finding {
   }
 }
 
-// The findings a refused bundle carries, each a finding with a code, or none for any other error.
+// The findings a refused bundle carries, each a finding with a code, or a check that read a file
+// outside the module's view, or none for any other error.
 function findingsOf(error: unknown): readonly Finding[] {
-  if (!(error instanceof Error) || error.name !== 'BuildError' || !('findings' in error)) return []
+  const carries = error instanceof Error && ['BuildError', 'CheckError'].includes(error.name)
+  if (!carries || !('findings' in error)) return []
   return Array.isArray(error.findings) ? (error.findings as Finding[]) : []
 }
 

@@ -56,7 +56,8 @@ export interface Change {
 
 // What Eir did, as data, with what each remedy adds beside it, such as the releases a raised
 // minimum leaves behind. diagnostics are the preview's for a plan, the fresh check's after an
-// apply, and the module's as it is otherwise.
+// apply, and the module's as it is otherwise, each as far as the caller's shown lets them show,
+// with its findings beside them when it gives any.
 export type Result = (
   | { readonly outcome: 'planned'; readonly planId: string; readonly changes: readonly Change[] }
   | {
@@ -71,6 +72,7 @@ export type Result = (
 ) & {
   readonly request: Request
   readonly diagnostics: readonly ModuleDiagnostic[]
+  readonly findings?: readonly Finding[]
   readonly hints: readonly Hint[]
   readonly [detail: string]: unknown
 }
@@ -107,7 +109,22 @@ export interface Options {
   // The catalogue and SDK the module is judged against, the framework's own unless they're given.
   readonly catalogue?: Catalogue
   readonly sdk?: SdkBinding
+  // What of a check's diagnostics can show, given every file the check read, as the command judges
+  // them the way a build judges its own check. Every diagnostic shows when it's left out.
+  readonly shown?: Shown
 }
+
+// A finding that takes the place of diagnostics that can't show, as format.ts renders it.
+export interface Finding {
+  readonly code?: string
+  readonly message: string
+  readonly [field: string]: unknown
+}
+
+export type Shown = (
+  diagnostics: readonly ModuleDiagnostic[],
+  files: readonly string[],
+) => { readonly diagnostics: readonly ModuleDiagnostic[]; readonly findings: readonly Finding[] }
 
 // The plan for a request: what would change, previewed, with its id, or why nothing would.
 // Nothing is written.
@@ -140,6 +157,17 @@ async function run(
   const compiler = new ModuleCompiler({ catalogue, sdk })
   try {
     const look = await Look.take(compiler, catalogue, module)
+    // A preview reads the same files as the check before it, and the only tsconfig a remedy
+    // changes reaches no further than the framework's config and TypeScript's libs, so a preview's
+    // diagnostics are judged with what the first look read.
+    const read = look.checked.files ?? []
+    const shown = (diagnostics: readonly ModuleDiagnostic[], files = read): ShownFields => {
+      const judged = options.shown?.(diagnostics, files)
+      if (judged === undefined || judged.findings.length === 0) {
+        return { diagnostics: judged?.diagnostics ?? diagnostics }
+      }
+      return judged
+    }
     let shared: { readonly request: Request; readonly hints: readonly Hint[] }
     let proposal: Proposal
     try {
@@ -148,23 +176,23 @@ async function run(
     } catch (error) {
       if (!(error instanceof Changed)) throw error
       const nothing = { request, hints: [] }
-      return refused(nothing, 'changed', look.checked.diagnostics, { file: error.file })
+      return refused(nothing, 'changed', shown(look.checked.diagnostics), { file: error.file })
     }
     if (proposal.kind === 'unchanged') {
       return {
         outcome: 'unchanged',
         ...shared,
         ...proposal.details,
-        diagnostics: look.checked.diagnostics,
+        ...shown(look.checked.diagnostics),
       }
     }
     if (proposal.kind === 'refused') {
-      return refused(shared, proposal.refusal, look.checked.diagnostics, proposal.details)
+      return refused(shared, proposal.refusal, shown(look.checked.diagnostics), proposal.details)
     }
     const preview = await compiler.simulate(module, proposal.changes, { fingerprint: true })
     const refusal = refusalOf(request, preview)
     if (refusal !== undefined)
-      return refused(shared, refusal, preview.diagnostics, proposal.details)
+      return refused(shared, refusal, shown(preview.diagnostics), proposal.details)
     const changes = proposal.edits.map(({ file, read, after }) => ({
       file,
       before: read.text,
@@ -191,18 +219,18 @@ async function run(
         changes,
         ...shared,
         ...proposal.details,
-        diagnostics: preview.diagnostics,
+        ...shown(preview.diagnostics),
       }
     }
     if (how.plan !== undefined && how.plan !== planId) {
-      return refused(shared, 'stale-plan', preview.diagnostics, { plan: how.plan })
+      return refused(shared, 'stale-plan', shown(preview.diagnostics), { plan: how.plan })
     }
     for (const { file, read, after } of proposal.edits) {
       if (!compareAndSwap(look.pathOf(file), read.sha256, encode(after, read))) {
-        return refused(shared, 'changed', preview.diagnostics, { file })
+        return refused(shared, 'changed', shown(preview.diagnostics), { file })
       }
     }
-    const checked = await compiler.check(module)
+    const checked = await compiler.check(module, { files: true })
     return {
       outcome: 'applied',
       planId,
@@ -211,7 +239,7 @@ async function run(
       ...shared,
       ...proposal.details,
       hints: hintsFor(checked, readManifest(module.root, look.manifestFile)),
-      diagnostics: checked.diagnostics,
+      ...shown(checked.diagnostics, checked.files ?? []),
     }
   } finally {
     compiler.close()
@@ -239,8 +267,14 @@ function refusalOf(request: Request, preview: Diagnostics): Refusal | undefined 
 function refused(
   shared: { readonly request: Request; readonly hints: readonly Hint[] },
   refusal: Refusal,
-  diagnostics: readonly ModuleDiagnostic[],
+  shown: ShownFields,
   details: Readonly<Record<string, unknown>>,
 ): Result {
-  return { outcome: 'refused', refusal, ...shared, ...details, diagnostics }
+  return { outcome: 'refused', refusal, ...shared, ...details, ...shown }
+}
+
+// A result's diagnostics as far as they can show, with findings only when there are any.
+interface ShownFields {
+  readonly diagnostics: readonly ModuleDiagnostic[]
+  readonly findings?: readonly Finding[]
 }
