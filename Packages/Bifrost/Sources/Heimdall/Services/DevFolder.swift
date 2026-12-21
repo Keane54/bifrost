@@ -163,10 +163,11 @@ package enum DevFolder {
                 install: install))
     }
 
-    // afterManifest is for the tests, which pause a read there to change the folder under it.
+    // afterManifest and betweenLooks are for the tests, which pause a read there to change the
+    // folder under it.
     static func look(
         in folder: Int32, path: String, limits: ModuleLimits, inventory: HostInventory?,
-        install: InstallLimits, afterManifest: () -> Void = {}
+        install: InstallLimits, afterManifest: () -> Void = {}, betweenLooks: () -> Void = {}
     ) -> Look {
         let record = readRecord(in: folder)
         let marked = isThere(PublicationRecord.markerName, in: folder)
@@ -191,7 +192,9 @@ package enum DevFolder {
         case .some(.failure(let state)):
             return Look(state: marked ? .incomplete : state, build: nil)
         case nil:
-            if marked || changedUnder(folder) { return Look(state: .incomplete, build: nil) }
+            if marked || changedUnder(folder, betweenLooks: betweenLooks) {
+                return Look(state: .incomplete, build: nil)
+            }
             return check(manifest, code, sample, path, limits, inventory, verified: false)
         }
     }
@@ -200,10 +203,15 @@ package enum DevFolder {
     // folder has no record to hold its files against, so a first publication that starts while
     // the files are read, or even finishes, could have given the read some of each build. The
     // writer keeps its marker in from before it changes a file until its record's in, and never
-    // takes a record away, so with neither there now, nothing has changed the files since the
-    // read looked, and they're one build.
-    private static func changedUnder(_ folder: Int32) -> Bool {
-        readRecord(in: folder) != nil || isThere(PublicationRecord.markerName, in: folder)
+    // takes a record away. The two looks happen at two moments, so the order matters: the marker
+    // first, then the record. A writer that changed a file before the marker look had marked
+    // already, so either its marker is still there or it has cleaned up, which it only does once
+    // its record is in, and the record look finds that. The other way round, a writer that
+    // commits and cleans up between the looks leaves neither for them to find.
+    private static func changedUnder(_ folder: Int32, betweenLooks: () -> Void) -> Bool {
+        let marked = isThere(PublicationRecord.markerName, in: folder)
+        betweenLooks()
+        return marked || readRecord(in: folder) != nil
     }
 
     // The manifest and module.js checked as a Load checks them, in the same order as

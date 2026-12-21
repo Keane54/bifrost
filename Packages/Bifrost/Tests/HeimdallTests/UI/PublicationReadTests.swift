@@ -215,4 +215,74 @@ struct PublicationReadTests {
         #expect(problem(with: snapshot, [newBuild]) == nil)
         #expect(bytes(PublicationRecord.markerName, in: folder) == nil)
     }
+
+    // The read's second look checks two names at two moments, so a writer that commits its record
+    // and cleans up between them must still never give a mix. The read stops after the manifest
+    // while the writer goes up to its last file, then stops again between the second look's two
+    // checks while the writer commits and takes its marker away.
+    @Test(arguments: changes)
+    func aWriterThatFinishesDuringTheSecondLookGivesNoMix(_ change: PublishedChange) async throws {
+        let node = try #require(RealWriter.node, "Node isn't on the PATH.")
+        await readCases.enter()
+        defer { readCases.leave() }
+        let parent = try TemporaryFolder()
+        defer { parent.remove() }
+        let folder = URL(filePath: parent.appending("dist"), directoryHint: .isDirectory)
+        let scratch = URL(filePath: parent.appending("inputs"), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        for name in RecordPublish.files {
+            try publishedA.bytes(of: name)?.write(to: folder.appending(path: name))
+        }
+        let writer = try RealWriter(
+            node: node, into: folder, build: change.build, scratch: scratch, flags: ["--pause"])
+        var seen = 0
+        #expect(await writer.line(after: seen) == "locked")
+        seen += 1
+        // Lets the writer go on until it has said the step.
+        let until = { (last: String) async throws in
+            var line = ""
+            while line != last {
+                writer.go()
+                line = try #require(await writer.line(after: seen) as String?)
+                seen += 1
+            }
+        }
+        let lastFile = try #require(stops(for: change).dropLast().last?.name)
+
+        let afterManifest = TestGate()
+        let betweenLooks = TestGate()
+        defer {
+            afterManifest.openAll()
+            betweenLooks.openAll()
+        }
+        let path = ModuleFolder.path(of: folder)
+        let descriptor = try ModuleFolder.openFolder(path)
+        let reading = Task {
+            await BlockingExecutor.run {
+                DevFolder.look(
+                    in: descriptor, path: path, limits: .standard, inventory: nil,
+                    install: .standard, afterManifest: { afterManifest.passBlocking() },
+                    betweenLooks: { betweenLooks.passBlocking() })
+            }
+        }
+        var failure: (any Error)?
+        do {
+            #expect(await afterManifest.waitUntilHolding(1))
+            try await until(lastFile)
+            afterManifest.openAll()
+            #expect(await betweenLooks.waitUntilHolding(1))
+            try await until("cleaned")
+        } catch {
+            failure = error
+        }
+        afterManifest.openAll()
+        betweenLooks.openAll()
+        let look = await reading.value
+        close(descriptor)
+        writer.go()
+        #expect(await writer.ended() == (0, false))
+        if let failure { throw failure }
+        let found = problem(with: look, [publishedA, change.build])
+        #expect(found == nil, "\(found ?? "")")
+    }
 }

@@ -20,8 +20,10 @@
 // record to mismatch, and moving an old record aside would leave exactly that. So the marker goes
 // in first, and Bifrost reads a folder that has it, and no record that matches, as unfinished. It
 // stays in from then until the record is, across an interrupted publication and the one that
-// recovers it, and Bifrost looks for it and the record again once it has read a legacy folder's
-// files, so a publication that starts meanwhile can't hand it some of each build.
+// recovers it, and Bifrost looks for it and then the record again once it has read a legacy
+// folder's files, so a publication that starts meanwhile can't hand it some of each build. That
+// order matters, as it looks at two moments: a publication that finishes between the two looks
+// has taken its marker away by the second, but only once its record was in.
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'

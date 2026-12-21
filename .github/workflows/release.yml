@@ -224,9 +224,10 @@ jobs:
 
       # No cache, like every other job here: CI's checks job writes its Swift package cache after
       # running npm code it resolved that minute, so a restored checkout could hold anything. The
-      # build fetches each package afresh at the revision Package.resolved pins (build-app.sh),
-      # which takes longer but only ever builds what the pins say. GitHub sets CI=true, so the
-      # build skips the trust prompt of the package build plug-ins.
+      # build fetches each package afresh at the revision Package.resolved pins (build-app.sh), as
+      # long as the project and Package.resolved are in step: xcodebuild would still resolve again
+      # if they disagreed. GitHub sets CI=true, so the build skips the trust prompt of the package
+      # build plug-ins.
       - name: Build the Release app
         env:
           APP_VERSION: ${{ needs.check.outputs.app_version }}

@@ -8,7 +8,8 @@
 // What goes up is the bytes the build published, kept in memory, never the files in dist, as
 // another build can replace those while this one waits on GitHub. They go up as copies in a
 // private folder of their own, under the names Bifrost installs from, which goes once gh is done,
-// and the out folder's lock is never held while gh runs.
+// or when a signal ends the release meanwhile, and the out folder's lock is never held while gh
+// runs.
 import { execFile } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -84,6 +85,21 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
     }
   }
   const copies = mkdtempSync(join(tmpdir(), 'bifrost-release-'))
+  // A signal that ends the release while gh runs, a Ctrl-C or a cancelled CI job, skips the
+  // finally, so a handler takes the copies away too. It's only there while they are, and once
+  // it's gone it ends the process as the signal would have, unless something else listens for it.
+  const removeCopies = () => rmSync(copies, { recursive: true, force: true })
+  const onSignal = (signal: NodeJS.Signals) => {
+    stopListening()
+    removeCopies()
+    if (process.listenerCount(signal) === 0) process.kill(process.pid, signal)
+  }
+  const stopListening = () => {
+    process.off('SIGINT', onSignal)
+    process.off('SIGTERM', onSignal)
+  }
+  process.on('SIGINT', onSignal)
+  process.on('SIGTERM', onSignal)
   try {
     const paths = FILES.map(file => {
       const path = join(copies, file)
@@ -100,7 +116,8 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
       await run(gh, upload, root, `upload to the release ${tag}`, limits.write)
     }
   } finally {
-    rmSync(copies, { recursive: true, force: true })
+    stopListening()
+    removeCopies()
   }
 
   const after = await readRelease(gh, root, tag, limits.read)

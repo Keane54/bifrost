@@ -117,10 +117,13 @@ export function judge(
   return { diagnostics, validation: unchecked ? 'partial' : 'full' }
 }
 
-// What of a check of the module in the folder can show (see the top of this file).
-export function inView(folder: string, run: CheckRun): Shown {
+// What of a check of the module in the folder can show (see the top of this file). A check that
+// found nothing has nothing to judge, so it returns before the view's walk of the packages, which
+// every dev rebuild would otherwise pay for. makeView is for the tests.
+export function inView(folder: string, run: CheckRun, makeView = viewOf): Shown {
+  if (run.diagnostics.length === 0) return { diagnostics: [], refusals: [] }
   const root = realpathSync(resolve(folder))
-  const view = typeView({ root, framework, typescript: typescriptFolder() })
+  const view = makeView(root)
   const outside = (files: readonly string[]) => {
     const found = new Map<string, Finding>()
     for (const file of files) {
@@ -129,7 +132,6 @@ export function inView(folder: string, run: CheckRun): Shown {
     }
     return [...found.values()]
   }
-  if (run.diagnostics.length === 0) return { diagnostics: [], refusals: [] }
   const read = outside(run.files.filter(file => !isConfig(file)))
   if (read.length > 0) return { diagnostics: [], refusals: read }
   const refusals: Finding[] = []
@@ -147,6 +149,9 @@ function placesOf(each: ModuleDiagnostic): string[] {
   const declared = 'declaration' in each ? each.declaration?.file : undefined
   return [each.file, declared].flatMap(file => (typeof file === 'string' ? [file] : []))
 }
+
+// The view of the module in the folder, a walk of every package its types can come from.
+const viewOf = (root: string) => typeView({ root, framework, typescript: typescriptFolder() })
 
 // A tsconfig, by its name, as the compiler hands over the files a check read, its sources and its
 // tsconfigs, in one list. A config under any other name, such as base.json, is judged as a source,

@@ -68,18 +68,37 @@ struct TemporaryFolderTests {
         #expect(realPath(of: parentPath(of: folder.path)) == realPath(of: expected))
     }
 
-    // Whatever the run's own TMPDIR, a TMPDIR of a folder by its real path, with no link anywhere
-    // in it, and of a folder in /tmp spelt either way, each gets the folder it names, the /tmp
-    // ones spelt /tmp/..., the way Bifrost standardises a path.
-    @Test(arguments: ["no link", "/tmp", "/private/tmp"])
-    func eachTMPDIRGetsTheFolderItNames(_ spelling: String) throws {
-        let base = try spelling == "no link" ? TemporaryFolder() : TemporaryFolder(short: true)
+    // Whatever the run's own TMPDIR, a TMPDIR of a folder in /tmp spelt either way gets the
+    // folder it names, spelt /tmp/..., the way Bifrost standardises a path.
+    @Test(arguments: ["/tmp", "/private/tmp"])
+    func eachSpellingOfTmpGetsTheFolderItNames(_ spelling: String) throws {
+        let base = try TemporaryFolder(short: true)
         defer { base.remove() }
         let name = (base.path as NSString).lastPathComponent
-        let given = spelling == "no link" ? base.realPath : "\(spelling)/\(name)"
+        let folder = try TemporaryFolder(in: TemporaryFolder.parent(for: "\(spelling)/\(name)"))
+        #expect(realPath(of: parentPath(of: folder.path)) == base.realPath)
+        #expect(parentPath(of: folder.path) == "/tmp/\(name)")
+    }
+
+    // A TMPDIR with no link anywhere in its path, outside /private, so no other spelling stands in
+    // for it, is taken as it is: /usr, which needs no write, and a folder made in the package's
+    // own .build. TMPDIR was once only taken when it sat behind a link, and these got the user's
+    // temp folder instead, while a folder in the run's own TMPDIR can't show it, as its real path
+    // is under /private and standardises back to /tmp/... or /var/....
+    @Test func aTMPDIRWithNoLinkInItIsTakenAsItIs() throws {
+        #expect(TemporaryFolder.parent(for: "/usr") == "/usr")
+        let package = URL(filePath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let builds = package.appending(path: ".build/temporary-folder-tests").path(
+            percentEncoded: false)
+        try FileManager.default.createDirectory(atPath: builds, withIntermediateDirectories: true)
+        let base = try TemporaryFolder(in: realPath(of: builds))
+        defer { base.remove() }
+        let given = base.path
+        #expect(realPath(of: given) == given)
         let folder = try TemporaryFolder(in: TemporaryFolder.parent(for: given))
-        #expect(realPath(of: parentPath(of: folder.path)) == base.realPath, "\(given)")
-        if spelling != "no link" { #expect(parentPath(of: folder.path) == "/tmp/\(name)") }
+        #expect(realPath(of: parentPath(of: folder.path)) == given)
+        #expect(parentPath(of: folder.path) == (given as NSString).standardizingPath)
     }
 
     // A second remove, or a remove of a folder that is gone, does nothing.
