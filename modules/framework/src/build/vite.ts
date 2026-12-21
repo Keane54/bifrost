@@ -380,6 +380,9 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
         onLog(level, log) {
           if (level === 'warn') logs.push(plain('warn', log))
         },
+        // Off, as it warns when plugins took a while, which is about how busy the Mac is and not
+        // the module. Every other check keeps Rolldown's default.
+        checks: { bundlerTimings: false },
         // Licence notices stay in module.js, as React's MIT licence asks of every copy, and the
         // guard never sees a comment.
         output: { comments: { legal: true } },
