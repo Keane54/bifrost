@@ -53,24 +53,39 @@ export const prelude =
   if (typeof inventory === 'string') environment.inventory = freeze(JSON.parse(inventory));
   globalThis.__bifrostEnvironment = Object.freeze(environment);
   // JavaScriptCore's own default is US English in here, so each built-in that takes a
-  // locale gets the user's when the module gives it none. One the module does give goes on
-  // as it is, an empty list included. A Proxy leaves everything else about the built-in
-  // alone, and its handler has no prototype, so nothing a module puts on Object.prototype
-  // becomes a trap. A plain number or sort goes to a formatter made on its first use and
-  // kept, as JavaScriptCore keeps its own, since one for each call is many times slower.
+  // locale gets the user's when the module gives it none, or a list the standard reads as
+  // empty. One the module does give goes on as it is. A Proxy leaves everything else about
+  // the built-in alone, and its handler has no prototype, so nothing a module puts on
+  // Object.prototype becomes a trap. A plain number or sort goes to a formatter made on its
+  // first use and kept, as JavaScriptCore keeps its own, since one for each call is many
+  // times slower.
   const { apply, construct } = Reflect;
+  const { getCanonicalLocales } = Intl;
+  const givesNone = (locales) => {
+    if (locales === undefined) return true;
+    if (typeof locales === 'string') return false;
+    try {
+      return getCanonicalLocales(locales).length === 0;
+    } catch {
+      // The built-in turns it down itself.
+      return false;
+    }
+  };
   const localise = (owner, name, { at = 0, kind, once } = {}) => {
-    const fill = (args) => {
-      if (args[at] === undefined) args[at] = locale;
-      return args;
-    };
     const value = new Proxy(owner[name], {
       __proto__: null,
-      apply: (target, self, args) =>
-        typeof self === kind && args[at] === undefined && args[at + 1] === undefined
-          ? once(self, args[0])
-          : apply(target, self, fill(args)),
-      construct: (target, args, made) => construct(target, fill(args), made),
+      apply(target, self, args) {
+        if (givesNone(args[at])) {
+          const plain = typeof self === kind && args[at + 1] === undefined;
+          if (plain) return once(self, args[0]);
+          args[at] = locale;
+        }
+        return apply(target, self, args);
+      },
+      construct(target, args, made) {
+        if (givesNone(args[at])) args[at] = locale;
+        return construct(target, args, made);
+      },
     });
     Object.defineProperty(owner, name, { value });
     return value;
