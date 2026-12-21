@@ -80,11 +80,11 @@ export interface RunOptions {
   // doesn't stop the module. A listed call the framework doesn't know goes to the answer unchecked.
   //
   // 'none' plays a Bifrost from before the inventory: the module gets none and every call the
-  // framework knows is answered, but that Bifrost doesn't know the requires key either, or
-  // optional on a permission, so a module whose manifest has one never starts, and logs holds the
-  // text its Load turns the manifest down with. An object that isn't schema 1, such as one a test hands the SDK to see it
-  // fall back, goes to the module as it is, every call the framework knows is answered and
-  // neither requires nor the permissions are held to it.
+  // framework knows is answered, but that Bifrost doesn't know the requires key either, or optional
+  // on a permission, so a module whose manifest has one never starts, and logs holds the text its
+  // Load turns the manifest down with. An object that isn't schema 1, such as one a test hands the
+  // SDK to see it fall back, goes to the module as it is, every call the framework knows is
+  // answered and neither requires nor the permissions are held to it.
   inventory?: 'none' | CatalogueInventory | { readonly [key: string]: ReadonlyJson }
   // The permissions the user hasn't allowed, or has turned off since, out of the ones the manifest
   // asks for, needed or optional. Their calls are still on bifrost where that Bifrost has them, as
