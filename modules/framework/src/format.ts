@@ -69,6 +69,17 @@ export const typeDiagnosticsHidden =
 // The line a build whose bundle was refused starts with, naming the folder it left as it was.
 export const buildFailed = (folder: string): string => `Build failed. ${folder} unchanged.`
 
+// The line a fix that wrote its change, but whose check after the write couldn't be shown, starts
+// with, naming each file it wrote, as the diff does.
+export const updatedUnverified = (files: readonly string[]): string =>
+  `Updated ${listed(files)}, but couldn't verify the change. Review the diagnostics below.`
+
+// Names in a sentence: one, two with "and", or more with commas and "and" before the last.
+function listed(names: readonly string[]): string {
+  if (names.length <= 2) return names.join(' and ')
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
 // The size of a built module.js.
 export const moduleSize = (bytes: number): string => `module.js is ${bytes} bytes.`
 
@@ -317,6 +328,8 @@ export interface FixReport {
   readonly diagnostics: readonly ModuleDiagnostic[]
   // The files outside the module's view the check read, in place of what it found there.
   readonly findings?: readonly Finding[]
+  // false for an apply that wrote its change but whose check after the write couldn't be shown.
+  readonly verified?: boolean
 }
 
 // The refusals the diagnostics that come with them explain: the preview's BF-CAP-002 for a
@@ -328,7 +341,9 @@ const explained = new Set(['unsupported', 'unresolved'])
 // refusal has its diagnostics only when they're why it was refused. A stale plan or a file that
 // changed while fix ran has nothing to do with what the check finds, so its diagnostics would read
 // as the cause, and such a refusal reads as nothing until its own words are approved. A file
-// outside the module's view that the check read always shows, as nothing else of it can.
+// outside the module's view that the check read always shows, as nothing else of it can. An apply
+// that wrote its change but couldn't verify it says so first, naming each file it wrote, as every
+// change it lists went to disk.
 export function formatFix(
   report: FixReport,
   options: FormatOptions = {},
@@ -339,7 +354,10 @@ export function formatFix(
     .join('\n')
   const explains = report.outcome !== 'refused' || explained.has(String(report.refusal))
   const diagnostics = explains ? report.diagnostics : []
-  const err = formatText({ diagnostics, findings: report.findings ?? [] }, options)
+  const shown = formatText({ diagnostics, findings: report.findings ?? [] }, options)
+  const written = (report.changes ?? []).map(change => change.file)
+  const unverified = report.outcome === 'applied' && report.verified === false && written.length > 0
+  const err = unverified ? [updatedUnverified(written), shown].filter(Boolean).join('\n') : shown
   return { out, err }
 }
 

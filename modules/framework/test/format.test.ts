@@ -20,6 +20,7 @@ import {
   machineReport,
   moduleSize,
   typeCheckFailed,
+  typeDiagnosticsHidden,
 } from '../src/format.ts'
 import { catalogue, project, sdk } from './module-compiler-fixture.ts'
 
@@ -609,4 +610,40 @@ test.each([
 test('fixPrintsTheBfCap002ThatRefusedAnUnsupportedChange', () => {
   const report = { outcome: 'refused', refusal: 'unsupported', diagnostics: [unmetSlack] }
   assert.deepEqual(formatFix(report, { capabilities }), { out: '', err: unmetLine })
+})
+
+// An apply that wrote its change but whose check after the write can't be shown says so once,
+// naming each file it wrote as the diff names it, before what the check gave in place of its
+// findings. The diff still goes to stdout.
+const hidden = { code: 'BF-INP-001', file: '../outside.d.ts', message: typeDiagnosticsHidden }
+const hiddenLine = `../outside.d.ts - BF-INP-001: ${typeDiagnosticsHidden}`
+const unverified = { outcome: 'applied', verified: false, diagnostics: [], findings: [hidden] }
+const config = { file: 'tsconfig.json', before: '{}\n', after: '{ "a": 1 }\n' }
+
+test('fixSaysOnceBeforeTheDiagnosticsWhichFileItUpdatedButCouldntVerify', () => {
+  const one = formatFix({ ...unverified, changes: [changed] }, { capabilities })
+  const line =
+    "Updated bifrost-module.json, but couldn't verify the change. Review the diagnostics below."
+  assert.deepEqual(one, { out: diffOut, err: `${line}\n${hiddenLine}` })
+  const two = formatFix({ ...unverified, changes: [changed, config] }, { capabilities })
+  assert.equal(
+    two.err,
+    "Updated bifrost-module.json and tsconfig.json, but couldn't verify the change. " +
+      `Review the diagnostics below.\n${hiddenLine}`,
+  )
+  assert.equal(two.err.split('Updated').length, 2)
+})
+
+// The line is only ever for an apply that wasn't verified: a verified apply, a plan and a refusal
+// before anything was written, such as a preview that can't be shown, say nothing of the kind.
+test.each([
+  { what: 'a verified apply', report: { outcome: 'applied', changes: [changed] } },
+  { what: 'a plan', report: { outcome: 'planned', verified: false, changes: [changed] } },
+  {
+    what: 'a refusal before the write',
+    report: { outcome: 'refused', refusal: 'outside-dependencies', verified: false },
+  },
+])('fix says nothing of verifying for $what', ({ report }) => {
+  const printed = formatFix({ ...report, diagnostics: [], findings: [hidden] }, { capabilities })
+  assert.equal(printed.err, hiddenLine)
 })
