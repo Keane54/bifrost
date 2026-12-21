@@ -19,13 +19,13 @@
 // change goes to stdout as a diff and the preview's, or the fresh check's, diagnostics to stderr,
 // and --json gives the same as the formatter's JSON, with the planId.
 //
-// The exit codes: 0 when it built, released, planned, applied or found nothing to change, 1 when
-// it refused, as for a build the type check stopped, a manifest Bifrost wouldn't take or a fix
-// whose plan is stale, 2 for a usage it doesn't take, with the usage on stderr, and 3 when
-// something went wrong in the tools themselves rather than in the module, such as TypeScript
-// missing or a bug. With --json anywhere in the args, stdout holds one JSON document whatever
-// happens, a usage it doesn't take included, apart from dev, which gives a line of it for each
-// build.
+// The exit codes: 0 when it built, released, planned, applied or found nothing to change, or when
+// Ctrl-C stopped dev, 1 when it refused, as for a build the type check stopped, a manifest Bifrost
+// wouldn't take or a fix whose plan is stale, 2 for a usage it doesn't take, with the usage on
+// stderr, and 3 when something went wrong in the tools themselves rather than in the module, such
+// as TypeScript missing or a bug. With --json anywhere in the args, stdout holds one JSON document
+// whatever happens, a usage it doesn't take included, apart from dev, which gives a line of it for
+// each build.
 // Each command loads its own code only when it runs, so only building loads the bundler.
 import { realpathSync } from 'node:fs'
 import { relative } from 'node:path'
