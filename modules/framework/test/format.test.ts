@@ -148,7 +148,7 @@ test('aMessagesTrailingBlankLinesAndSpacesAreLeftOff', () => {
     text({ findings: [warning] }),
     ['src/module.tsx:1:16 - EVAL: Use of eval.', '   |', '', '   1 | eval("1")'].join('\n'),
   )
-  assert.equal(machineReport({ findings: [warning] }).diagnostics[0]?.message, warning.message)
+  assert.deepEqual(machineReport({ findings: [warning] }).diagnostics, [warning])
 })
 
 // BF-CAP-002 is the compiler's own message, so its cases come from requirements.ts.
