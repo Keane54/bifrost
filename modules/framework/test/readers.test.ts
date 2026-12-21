@@ -17,7 +17,7 @@ import { onTestFinished, test } from 'vitest'
 import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import { readManifest } from '../src/build/index.ts'
 import { catalogue, project, sdk } from './module-compiler-fixture.ts'
-import { linkVitest, tempModule } from './temp-module.ts'
+import { linkVitest, tempModule, usageLine } from './temp-module.ts'
 
 // A compiler that's closed when the test ends.
 function compiler(): ModuleCompiler {
@@ -172,8 +172,9 @@ test('onlyBundlingLoadsTheBundler', t => {
   assert.match(reading.stderr, /vite was loaded/)
 
   const cli = join(src, 'cli.ts')
-  const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>\n'
-  assert.deepEqual(without(bundlers, root, [cli]), { status: 2, stdout: '', stderr: usage })
+  const usage = without(bundlers, root, [cli])
+  assert.deepEqual([usage.status, usage.stdout], [2, ''])
+  assert.match(usage.stderr, usageLine)
   const release = without(bundlers, root, [cli, 'release', 'v9.9.9'])
   assert.equal(release.status, 1)
   assert.match(release.stderr, /^The tag v9\.9\.9 doesn't match the manifest's version, 1\.2\.0, /)

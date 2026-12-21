@@ -404,15 +404,17 @@ const holdsTheSecret = (text: string) =>
 test.each(workerForms)("a dependency's %s import is refused", async form => {
   const root = workerModule({ onTestFinished }, form)
   const error = await refusedWith(bundle({ root }))
+  const message = "Can't bundle node_modules/evil/w.js. Bifrost modules don't support workers."
   assert.deepEqual(error.findings, [
     {
       code: 'BF-INP-009',
       file: 'node_modules/evil/index.js',
-      message: '',
+      message,
       input: 'node_modules/evil/w.js',
     },
   ])
-  assert.equal(error.message, 'node_modules/evil/index.js - BF-INP-009')
+  // The importer is the place, once, and the message names the worker.
+  assert.equal(error.message, `node_modules/evil/index.js - BF-INP-009: ${message}`)
   assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
 })
 
@@ -429,7 +431,12 @@ test('aWorkerOfTheModulesOwnAndOneMadeFromAUrlAreRefused', async t => {
   })
   const refused = await refusedWith(bundle({ root: own }))
   assert.deepEqual(refused.findings, [
-    { code: 'BF-INP-009', file: 'src/module.tsx', message: '', input: 'src/w.ts' },
+    {
+      code: 'BF-INP-009',
+      file: 'src/module.tsx',
+      message: "Can't bundle src/w.ts. Bifrost modules don't support workers.",
+      input: 'src/w.ts',
+    },
   ])
 
   const root = workerModule(t, '')

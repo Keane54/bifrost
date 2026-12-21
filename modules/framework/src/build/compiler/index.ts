@@ -117,7 +117,8 @@ export interface CheckOptions {
   // Whether to give a fingerprint of what the check read, which reads each input it hasn't got in
   // memory once more, so it's only made when it's asked for.
   readonly fingerprint?: boolean
-  // Whether to give the full path of every file the check read, for a caller that watches them.
+  // Whether to give the full path of every file the check read, and of every local import it
+  // looked for and didn't find, for a caller that watches them.
   readonly files?: boolean
 }
 
@@ -305,6 +306,9 @@ export interface Diagnostics {
   // Where the check read from, when it was asked for: every file its program held, every tsconfig
   // its settings came from and the manifest, each by its full path, whatever the diagnostics say.
   readonly files?: readonly string[]
+  // The local imports in the module's own files that resolved to nothing, when files was asked
+  // for, each as the full path it names, which can be without an extension.
+  readonly missing?: readonly string[]
 }
 
 export interface ModuleCompilerOptions {
@@ -392,26 +396,39 @@ export class ModuleCompiler {
       const session = this.#session
       if (session === undefined) throw new Error('Module compiler internal error: no session.')
       const files =
-        options.files === true ? { files: [...session.files(), inputs.manifestPath] } : {}
+        options.files === true
+          ? { files: [...session.files(), inputs.manifestPath], missing: session.missing() }
+          : {}
       if (options.fingerprint !== true) return { ...checked, ...files }
-      const read = [...session.inputs(), { name: inputs.name, sha256: inputs.manifestSha256 }]
-      return { ...checked, ...files, fingerprint: fingerprintOf(read, typescript) }
+      return { ...checked, ...files, fingerprint: this.#fingerprint(inputs, typescript) }
     })
   }
 
-  async simulate(module: ModuleInput, changes: ProposedChanges): Promise<Diagnostics> {
-    const { CompilerSession } = await adapter()
+  // The module with the changes, previewed, and with fingerprint, what the preview read, which
+  // for other settings takes in every config they bring in that the module's own check never read,
+  // so a plan that rests on the preview can be told apart from one made before such a config
+  // changed. A preview of other requires reads the same files as the check, as only the client
+  // file's text, held in memory, changes.
+  async simulate(
+    module: ModuleInput,
+    changes: ProposedChanges,
+    options: Pick<CheckOptions, 'fingerprint'> = {},
+  ): Promise<Diagnostics> {
+    const { CompilerSession, typescript } = await adapter()
+    const fingerprint = options.fingerprint === true ? typescript : undefined
     const { tsconfig } = changes
     if (tsconfig !== undefined) {
-      return this.#reconfigured(CompilerSession, module, { ...changes, tsconfig })
+      return this.#reconfigured(CompilerSession, module, { ...changes, tsconfig }, fingerprint)
     }
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
       const proposed = proposedManifest(inputs.manifest, changes.requires)
-      return this.#analyse(CompilerSession, inputs, proposed, (session, fresh) => {
+      const previewed = this.#analyse(CompilerSession, inputs, proposed, (session, fresh) => {
         if (fresh) session.baseline(this.#declarations(inputs.manifest).text)
         return session.derive(this.#declarations(proposed).text)
       })
+      if (fingerprint === undefined) return previewed
+      return { ...previewed, fingerprint: this.#fingerprint(inputs, fingerprint) }
     })
   }
 
@@ -433,13 +450,15 @@ export class ModuleCompiler {
 
   // A preview with other settings: a fresh compiler that reads the tsconfig given in place of the
   // file on disk, with the manifest the change proposes, closed again afterwards, as nothing
-  // derived from settings that aren't saved can be kept.
+  // derived from settings that aren't saved can be kept. Given the TypeScript's version, it adds a
+  // fingerprint of what the preview read, the configs the new settings extend among it.
   #reconfigured(
     open: Adapter['CompilerSession'],
     module: ModuleInput,
     changes: ProposedChanges & {
       readonly tsconfig: { readonly file: string; readonly text: string }
     },
+    typescript?: string,
   ): Diagnostics {
     this.close()
     try {
@@ -454,7 +473,7 @@ export class ModuleCompiler {
         const overlay: Overlay = { file: realpathSync(path), text: changes.tsconfig.text }
         const proposed = proposedManifest(inputs.manifest, changes.requires)
         const declarations = this.#declarations(proposed).text
-        return this.#analyse(
+        const previewed = this.#analyse(
           open,
           inputs,
           proposed,
@@ -464,6 +483,8 @@ export class ModuleCompiler {
           },
           overlay,
         )
+        if (typescript === undefined) return previewed
+        return { ...previewed, fingerprint: this.#fingerprint(inputs, typescript) }
       })
     } finally {
       this.close()
@@ -480,6 +501,14 @@ export class ModuleCompiler {
 
   [Symbol.dispose](): void {
     this.close()
+  }
+
+  // What the session's last check or preview read, the manifest's bytes among it, as a fingerprint.
+  #fingerprint(inputs: Inputs, typescript: string): Fingerprint {
+    const session = this.#session
+    if (session === undefined) throw new Error('Module compiler internal error: no session.')
+    const read = [...session.inputs(), { name: inputs.name, sha256: inputs.manifestSha256 }]
+    return fingerprintOf(read, typescript)
   }
 
   // Runs one call, releasing everything if it fails, so a failed call can't leave a half-made

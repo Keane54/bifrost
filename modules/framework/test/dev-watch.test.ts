@@ -2,12 +2,12 @@
 // any source: a safe save, a write in place, a new source file the poll finds, a deleted file, a
 // config change, one change told of many times giving one report, a change or hints during a look
 // giving exactly one more look, a change held back from kqueue and FSEvents that the poll finds, a
-// source folder removed or replaced, files that join the set, and the out folder, which is never
-// watched. Each test holds back the sources it isn't about, so the one it's about has to carry the
-// change alone. Each module sits in a temporary folder of its own, as a shared parent would hide a
-// missing watch, and a write in place is one write call, as two could have a look fall between
-// them. Vitest runs this file as it is: pnpm exec vitest run framework/test/dev-watch.test.ts,
-// from modules/.
+// source folder removed or replaced, files that join the set, a missing path whose file comes, and
+// the out folder, which is never watched. Each test holds back the sources it isn't about, so the
+// one it's about has to carry the change alone. Each module sits in a temporary folder of its own,
+// as a shared parent would hide a missing watch, and a write in place is one write call, as two
+// could have a look fall between them. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/dev-watch.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import {
   closeSync,
@@ -364,6 +364,59 @@ test('aFileTheSetNoLongerHasIsDroppedWithoutAReport', async () => {
   watcher.look()
   assert.deepEqual(reports, [])
   assert.ok(!watcher.kqueueWatched().includes(join(root, 'tsconfig.json')))
+})
+
+// A path a build looked for and didn't find, here an import without its extension in a folder
+// that isn't there either, is reported once when its file comes, by the poll alone and by FSEvents
+// alone, while nothing else in the folder above it, or further in, is: the watcher never walks
+// below that one folder.
+test.for([
+  { how: 'the poll alone', sources: { kqueue: false, fsevents: false, poll: true } },
+  { how: 'FSEvents alone', sources: { kqueue: false, fsevents: true, poll: false } },
+])('aMissingPathIsReportedWhenItsFileComes ($how)', async ({ sources }) => {
+  const root = module()
+  const labels = join(root, 'shared', 'labels')
+  const { reports } = await watching(
+    root,
+    { sources, pollInterval: 50 },
+    { ...setOf(root), missing: [labels] },
+  )
+  mkdirSync(join(root, 'other'))
+  writeFileSync(join(root, 'other', 'labels.ts'), 'elsewhere\n')
+  writeFileSync(join(root, 'notes.txt'), 'notes\n')
+  await pause(400)
+  assert.deepEqual(reports, [])
+  mkdirSync(join(root, 'shared'))
+  writeFileSync(join(root, 'shared', 'labels.ts'), 'labels\n')
+  assert.ok(await until(() => reports.length >= 1, 10_000), 'the new file was never reported')
+  await pause(400)
+  assert.ok(
+    reports.flat().every(path => path === 'shared/labels'),
+    JSON.stringify(reports),
+  )
+  const last = reports.length
+  writeFileSync(join(root, 'shared', 'other.ts'), 'other\n')
+  await pause(400)
+  assert.equal(reports.length, last)
+})
+
+// Once the next build reads the file a missing path stood for, it's watched as a file, and the
+// change of how it's watched is no change to the file.
+test('aMissingPathThatBecomesAFileIsNotReportedAgain', async () => {
+  const root = module()
+  const labels = join(root, 'shared', 'labels.ts')
+  const set = { ...setOf(root), missing: [labels] }
+  const { watcher, reports } = await watching(root, { sources: kqueueOnly }, set)
+  mkdirSync(join(root, 'shared'))
+  writeFileSync(labels, 'labels\n')
+  watcher.look()
+  assert.deepEqual(reports, [['shared/labels.ts']])
+  const began = Date.now() + 1000
+  watcher.watch({ ...setOf(root), files: [...set.files, labels] }, began)
+  await settled()
+  assert.deepEqual(reports, [['shared/labels.ts']])
+  writeInPlace(labels, 'changed\n')
+  assert.ok(await until(() => reports.length === 2), 'the change to the file was never reported')
 })
 
 test('closingStopsEveryReport', async () => {

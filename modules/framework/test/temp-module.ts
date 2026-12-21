@@ -2,12 +2,17 @@
 // a src/module.tsx with plain code that needs nothing installed, a tsconfig that extends the
 // framework's module config, as every module's does, and the two host globals the plain code uses
 // declared in src/host.d.ts, so the build's type check passes it, plus any other files a test
-// gives. The folder goes when the test ends.
+// gives. The folder goes when the test ends. The tests that run the command also share the shape
+// of its usage line from here.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import type { TestContext } from 'vitest'
+
+// The command's usage on stderr, whatever its words: one line that starts by naming the command.
+// cli.test.ts holds the words themselves in one test, so a change to them is one change there.
+export const usageLine = /^Usage: bifrost-module \S[^\n]*\n$/
 
 // A manifest Bifrost takes, which a test can change a field of.
 export function manifest(fields: Record<string, unknown> = {}): Record<string, unknown> {

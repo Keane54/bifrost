@@ -2,13 +2,16 @@
 // manifest's requires entry for it set to the revision, by changing that entry's value or adding
 // one, with every other byte of the manifest as it was. It's only ever what the author asked for,
 // and never a change that does nothing: when the module's minimum is already that revision or
-// above, whatever set it, the baseline, a permission or requires, there's nothing to change. The
-// manifest written is exactly the one the preview checks, proposedManifest's, and a revision this
-// SDK can't meet is refused from the preview's own BF-CAP-002. With the catalogue's history of
-// Bifrost releases, it names the releases the raised minimum leaves behind.
+// above, whatever set it, the baseline, a permission or requires, there's nothing to change. Only
+// a revision the build would take and this SDK supports can be already guaranteed, though: one
+// outside the range Bifrost takes fails the build's own manifest check first, 0 among them, and
+// one this SDK can't meet goes on to the preview, whose own BF-CAP-002 refuses it, even when the
+// module already requires it. The manifest written is exactly the one the preview checks,
+// proposedManifest's. With the catalogue's history of Bifrost releases, it names the releases the
+// raised minimum leaves behind.
 import type { Catalogue, Diagnostics, JsonObjectLayout } from '../build/compiler/index.ts'
 import { proposedManifest } from '../build/compiler/index.ts'
-import { byCodePoint, parseManifest } from '../build/manifest.ts'
+import { byCodePoint, checkRequires, parseManifest } from '../build/manifest.ts'
 import { applyEdits, encode } from './files.ts'
 import type { Remedy, Request } from './index.ts'
 import { insertMember, memberOf, replaceValue } from './json-edits.ts'
@@ -19,8 +22,13 @@ export const raiseMinimum: Remedy<Request & { readonly remedy: 'raise-minimum' }
   async propose(look, request) {
     const { capability, revision } = request
     const { checked } = look
+    // The build's own check of the entry asked for, which refuses a revision outside the range
+    // Bifrost takes before anything else is worked out.
+    checkRequires({ [capability]: revision })
     const minimum = checked.minimums[capability]
-    if (minimum !== undefined && revision <= minimum) {
+    const known = look.catalogue.capabilities.find(each => each.name === capability)
+    const supported = known !== undefined && revision <= known.latest
+    if (supported && minimum !== undefined && revision <= minimum) {
       const permission = checked.permissions?.[capability]
       return {
         kind: 'unchanged',
@@ -42,8 +50,7 @@ export const raiseMinimum: Remedy<Request & { readonly remedy: 'raise-minimum' }
     }
     const { read, manifest } = look.manifest()
     const requires = { [capability]: revision }
-    // The build's own check of the manifest the preview checks, which refuses a revision outside
-    // the range Bifrost takes before anything else is worked out.
+    // The build's own check of the manifest the preview checks.
     const proposed = proposedManifest(manifest, requires)
     const layout = await look.compiler.layout(read.text)
     if (layout === undefined) throw new Error('Eir internal error: the manifest has no layout.')

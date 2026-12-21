@@ -1,7 +1,7 @@
 // A plan's id: the same for the same inputs, request, change and tools, whatever order their keys
 // come in, and another for another TypeScript, framework, catalogue or SDK binding, as each changes
-// what the check finds. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/eir/plan-id.test.ts, from modules/.
+// what the check finds, or for another preview of the same change. Vitest runs this file as it
+// is: pnpm exec vitest run framework/test/eir/plan-id.test.ts, from modules/.
 import assert from 'node:assert/strict'
 
 import { test } from 'vitest'
@@ -13,8 +13,8 @@ import { catalogue, sdk } from '../module-compiler-fixture.ts'
 const fingerprint: Fingerprint = { digest: 'a'.repeat(64), inputs: [], typescript: '7.1.2' }
 const request = { remedy: 'raise-minimum', capability: 'slack', revision: 3 } as const
 const changes = [{ file: 'bifrost-module.json', before: 'b'.repeat(64), after: 'c'.repeat(64) }]
-const idWith = (toolchain = toolchainOf(fingerprint, catalogue, sdk)) =>
-  planIdOf({ inputs: fingerprint.digest, request, changes, toolchain })
+const idWith = (toolchain = toolchainOf(fingerprint, catalogue, sdk), preview = 'd'.repeat(64)) =>
+  planIdOf({ inputs: fingerprint.digest, preview, request, changes, toolchain })
 
 test('theSamePlanHasTheSameIdWhateverOrderItsKeysComeIn', () => {
   const reordered = Object.fromEntries(Object.entries(sdk).reverse()) as typeof sdk
@@ -45,4 +45,10 @@ test.each([
   },
 ])('another $what is another plan', ({ toolchain }) => {
   assert.notEqual(idWith(toolchain), idWith())
+})
+
+// The same change previewed from other inputs, such as a config it newly extends that's changed
+// since, is another plan.
+test('anotherPreviewIsAnotherPlan', () => {
+  assert.notEqual(idWith(undefined, 'e'.repeat(64)), idWith())
 })

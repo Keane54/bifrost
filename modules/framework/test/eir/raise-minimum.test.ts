@@ -12,7 +12,7 @@ import { onTestFinished, test } from 'vitest'
 import type { Catalogue } from '../../src/build/compiler/index.ts'
 import { ManifestError } from '../../src/build/manifest.ts'
 import type { Result } from '../../src/eir/index.ts'
-import { plan } from '../../src/eir/index.ts'
+import { apply, plan } from '../../src/eir/index.ts'
 import { excluded } from '../../src/eir/raise-minimum.ts'
 import { catalogue, catalogueWith, project, sdk, tree } from '../module-compiler-fixture.ts'
 
@@ -183,18 +183,44 @@ test.each([
   )
 })
 
-// A revision above any Bifrost takes fails the build's own manifest check, with its refusal, before
-// anything else is worked out. One at or below the minimum is already guaranteed, 0 included.
-test('aRevisionBifrostWouldRefuseFailsTheManifestCheck', async () => {
+// A revision outside the range Bifrost takes, above any it takes or 0, fails the build's own
+// manifest check, with its refusal, before anything else is worked out, even when the module's
+// minimum is already above it, and a plan or an apply writes nothing.
+test.each([
+  { how: 'above any Bifrost takes', revision: 10_000 },
+  { how: '0, below a minimum the module has', revision: 0 },
+])('a revision $how fails the manifest check', async ({ revision }) => {
   const root = project(t)
-  await assert.rejects(
-    plan({ root }, raise('slack', 10_000), { catalogue, sdk }),
-    (error: unknown) => {
-      assert.ok(error instanceof ManifestError)
-      assert.equal(error.refusal, 'badRequiresRevision')
-      return true
-    },
-  )
+  const folder = tree(join(root, '..'))
+  for (const run of [plan, apply]) {
+    await assert.rejects(
+      run({ root }, raise('slack', revision), { catalogue, sdk }),
+      (error: unknown) => {
+        assert.ok(error instanceof ManifestError)
+        assert.equal(error.refusal, 'badRequiresRevision')
+        return true
+      },
+    )
+  }
+  assert.deepEqual(tree(join(root, '..')), folder)
+})
+
+// A revision this SDK can't meet is refused with the preview's BF-CAP-002 even when the module
+// already requires it, so Eir never calls it guaranteed, and an apply writes nothing.
+test('aRevisionTheModuleRequiresButThisSdkCantMeetIsRefused', async () => {
+  const root = project(t, { slack: 4 })
+  const folder = tree(join(root, '..'))
+  for (const run of [plan, apply]) {
+    const result = await run({ root }, raise('slack', 4), { catalogue, sdk })
+    assert.equal(result.outcome, 'refused', JSON.stringify(result))
+    assert.equal(result.refusal, 'unsupported')
+    const unmet = result.diagnostics.filter(each => each.code === 'BF-CAP-002')
+    assert.deepEqual(
+      unmet.map(each => [each.capability, each.requested, each.supported]),
+      [['slack', 4, 3]],
+    )
+  }
+  assert.deepEqual(tree(join(root, '..')), folder)
 })
 
 // The releases a raise leaves behind come from the catalogue's history: each that runs the module

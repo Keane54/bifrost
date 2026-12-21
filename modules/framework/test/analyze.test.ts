@@ -11,12 +11,11 @@ import { join } from 'node:path'
 
 import { onTestFinished, test } from 'vitest'
 
-import { tempModule } from './temp-module.ts'
+import { tempModule, usageLine } from './temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
 const t = { onTestFinished }
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
-const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>'
 
 function command(root: string, ...args: string[]) {
   const done = spawnSync(process.execPath, [cli, ...args], {
@@ -202,5 +201,5 @@ test.each([
 ])('$args is a usage it does not take', ({ args }) => {
   const done = command(tempModule(t), ...args.split(' '))
   assert.equal(done.status, 2)
-  assert.equal(done.stderr, `${usage}\n`)
+  assert.match(done.stderr, usageLine)
 })

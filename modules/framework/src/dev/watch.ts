@@ -15,6 +15,13 @@
 // - The poll, once a second for as long as the watcher runs, which finds what both miss, new files
 //   in the source folders among them, as Node has no kqueue watch on a folder.
 //
+// A path a build looked for and didn't find, such as a local import that isn't there yet, has no
+// file to watch, so it's watched through the nearest folder above it that's there: the names in
+// that one folder that could be the path, or the first missing folder on the way to it, as they are
+// or with an extension, stand in for it, and that folder gets an FSEvents watch of its own, which
+// only tells of names directly in it. Nothing below it is walked, so a missing import never has the
+// watcher look through the workspace or node_modules.
+//
 // Looks coalesce: a hint while one is waiting adds nothing, and the look clears it as it starts, so
 // a hint while it runs gives exactly one more. A file that joins the watched set gets a first
 // snapshot that reports nothing, unless it changed after the build that read it began. The out
@@ -25,7 +32,7 @@
 // a second while idle, with 2,013 descriptors open.
 import type { FSWatcher } from 'node:fs'
 import { lstatSync, readdirSync, statSync, watch } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 
 // What the watcher watches, every path in full.
 export interface WatchSet {
@@ -38,6 +45,10 @@ export interface WatchSet {
   // Folders never looked into or watched, however the set reaches them: the out folder, and
   // node_modules inside a source folder.
   readonly never: readonly string[]
+  // Paths a build looked for and didn't find, which can be without an extension, as
+  // ../shared/labels can be for labels.ts. One appearing, or a folder on the way to it, is a
+  // change.
+  readonly missing?: readonly string[]
 }
 
 export interface WatchOptions {
@@ -107,6 +118,27 @@ function folderIdentity(path: string): string | null {
 
 const skipped = (name: string) => name.startsWith('.') || name.endsWith('~')
 
+// Where a missing path would appear: the nearest folder above it that's there, and the first name
+// under that folder on the way to the path, less its extension.
+function nearest(path: string): { readonly folder: string; readonly stem: string } {
+  let name = basename(path)
+  let folder = dirname(path)
+  while (folderIdentity(folder) === null && dirname(folder) !== folder) {
+    name = basename(folder)
+    folder = dirname(folder)
+  }
+  return { folder, stem: name.replace(/(?<=.)\.[^.]*$/, '') }
+}
+
+// The names in the folder that could be the path or the folder on the way to it: the stem itself,
+// or the stem with an extension, in code point order.
+function standIns(folder: string, stem: string, names: (folder: string) => string[]): string[] {
+  return names(folder)
+    .filter(name => name === stem || name.startsWith(`${stem}.`))
+    .sort()
+    .map(name => join(folder, name))
+}
+
 // Every file in the folder and its subfolders, less what's skipped and the folders never looked in.
 function filesIn(folder: string, never: ReadonlySet<string>): string[] {
   const found: string[] = []
@@ -131,6 +163,15 @@ function filesIn(folder: string, never: ReadonlySet<string>): string[] {
   return found
 }
 
+const missingOf = (set: WatchSet): readonly string[] => set.missing ?? []
+
+// How the set watches a path: as a file, as a file in one of its folders, as a missing path when
+// it's only that, or not at all.
+function kindOf(set: WatchSet, path: string): 'file' | 'missing' | null {
+  if (set.files.includes(path) || set.folders.some(folder => within(folder, path))) return 'file'
+  return missingOf(set).includes(path) ? 'missing' : null
+}
+
 // Whether the path is the folder or inside it.
 function within(folder: string, path: string): boolean {
   const inside = relative(folder, path)
@@ -148,13 +189,15 @@ export function watchModule(
   const counts = { looks: 0, hints: 0 }
   let set: WatchSet = { files: [], folders: [], never: [] }
   let never = new Set<string>()
-  // The last snapshot of every watched path.
+  // The last snapshot of every watched path, a missing one's as its stand-ins' signatures.
   const snapshot = new Map<string, string | null>()
   // Files and folders taken in since the last look, with the time a change has to come after to
   // count.
   const joining = new Map<string, number | undefined>()
   const armed = new Map<string, Armed>()
   const streams = new Map<string, { identity: string | null; watcher: FSWatcher | null }>()
+  // The FSEvents watch on the nearest folder above each missing path, by the folder.
+  const nearby = new Map<string, { identity: string | null; watcher: FSWatcher | null }>()
   let scheduled = false
   let closed = false
 
@@ -191,26 +234,37 @@ export function watchModule(
     }
   }
 
-  // The folder's FSEvents stream, made again when the folder is a new one.
-  const stream = (folder: string) => {
+  // The folder's FSEvents stream, made again when the folder is a new one, into its subfolders for
+  // a source folder, and for the folder above a missing path, only of the names directly in it.
+  const stream = (folder: string, recursive = true) => {
+    const kept = recursive ? streams : nearby
     const identity = folderIdentity(folder)
-    const known = streams.get(folder)
+    const known = kept.get(folder)
     if (known !== undefined && known.identity === identity) return
     known?.watcher?.close()
     let watcher: FSWatcher | null = null
     if (sources.fsevents && identity !== null) {
       try {
-        watcher = watch(folder, { persistent: true, recursive: true }, () => hint())
+        watcher = watch(folder, { persistent: true, recursive }, () => hint())
         watcher.on('error', () => {
           watcher?.close()
-          streams.set(folder, { identity: null, watcher: null })
+          kept.set(folder, { identity: null, watcher: null })
           hint()
         })
       } catch {
         watcher = null
       }
     }
-    streams.set(folder, { identity, watcher })
+    kept.set(folder, { identity, watcher })
+  }
+
+  // What stands in for a missing path in a look: the names that could be it, and their state,
+  // with the folder they're in, so a stand-in coming, going or changing changes the path's state.
+  const missingState = (path: string, names: (folder: string) => string[]) => {
+    const { folder, stem } = nearest(path)
+    const found = standIns(folder, stem, names)
+    const state = JSON.stringify([folder, ...found.map(each => [each, signature(each)])])
+    return { folder, found, state }
   }
 
   const look = (): readonly string[] => {
@@ -237,6 +291,34 @@ export function watchModule(
       now.set(path, signature(path))
     }
     for (const path of armed.keys()) if (!paths.has(path)) disarm(path)
+    // Each missing path the set doesn't already watch as a file, or in one of its folders, which
+    // would find it coming, through the nearest folder above it.
+    const listed = new Map<string, string[]>()
+    const names = (folder: string) => {
+      let found = listed.get(folder)
+      if (found === undefined) {
+        try {
+          found = readdirSync(folder).filter(name => !skipped(name))
+        } catch {
+          found = []
+        }
+        listed.set(folder, found)
+      }
+      return found
+    }
+    const lookedFor = new Map<string, readonly string[]>()
+    for (const path of missingOf(set)) {
+      if (inNever(path) || kindOf(set, path) !== 'missing') continue
+      const { folder, found, state } = missingState(path, names)
+      lookedFor.set(path, found)
+      now.set(path, state)
+      stream(folder, false)
+    }
+    for (const [folder, known] of [...nearby]) {
+      if (listed.has(folder)) continue
+      known.watcher?.close()
+      nearby.delete(folder)
+    }
     options.duringLook?.()
 
     const changed: string[] = []
@@ -251,11 +333,12 @@ export function watchModule(
         changed.push(path)
         continue
       }
+      // A missing path counts as changed since then when one of its stand-ins does.
       const since = joined[1]
-      const found = since === undefined ? null : lookAt(path)
-      if (found !== null && since !== undefined && found.ctimeMs >= BigInt(Math.floor(since))) {
-        changed.push(path)
-      }
+      if (since === undefined) continue
+      const after = BigInt(Math.floor(since))
+      const found = (lookedFor.get(path) ?? [path]).map(each => lookAt(each))
+      if (found.some(each => each !== null && each.ctimeMs >= after)) changed.push(path)
     }
     for (const path of snapshot.keys()) if (!now.has(path)) changed.push(path)
     snapshot.clear()
@@ -270,18 +353,29 @@ export function watchModule(
   const inNever = (path: string) => [...never].some(folder => within(folder, path))
 
   const watchSet = (next: WatchSet, since?: number) => {
+    const before = set
     const files = new Set(set.files)
     const folders = new Set(set.folders)
-    set = { files: [...next.files], folders: [...next.folders], never: [...next.never] }
+    set = {
+      files: [...next.files],
+      folders: [...next.folders],
+      never: [...next.never],
+      missing: [...missingOf(next)],
+    }
     never = new Set(next.never)
     for (const file of set.files) if (!files.has(file)) joining.set(file, since)
     for (const folder of set.folders) if (!folders.has(folder)) joining.set(folder, since)
+    // A path that's missing now, or that was and is now a file, joins afresh, as its snapshot is of
+    // the other kind.
+    for (const path of new Set([...missingOf(before), ...missingOf(set)])) {
+      if (kindOf(before, path) !== kindOf(set, path)) {
+        snapshot.delete(path)
+        joining.set(path, since)
+      }
+    }
     // What the set no longer has leaves the snapshot without being reported.
     for (const path of [...snapshot.keys()]) {
-      const kept =
-        !inNever(path) &&
-        (set.files.includes(path) || set.folders.some(folder => within(folder, path)))
-      if (!kept) snapshot.delete(path)
+      if (inNever(path) || kindOf(set, path) === null) snapshot.delete(path)
     }
     for (const [folder, known] of [...streams]) {
       if (set.folders.includes(folder)) continue
@@ -302,8 +396,9 @@ export function watchModule(
       closed = true
       if (poll !== null) clearInterval(poll)
       for (const path of [...armed.keys()]) disarm(path)
-      for (const { watcher } of streams.values()) watcher?.close()
+      for (const { watcher } of [...streams.values(), ...nearby.values()]) watcher?.close()
       streams.clear()
+      nearby.clear()
     },
     counts,
     kqueueWatched: () => [...armed.keys()].sort(),

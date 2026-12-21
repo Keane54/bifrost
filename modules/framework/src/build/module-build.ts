@@ -31,7 +31,7 @@ import { BuildError, buildDefaults, sha256 } from './files.ts'
 import type { Declarations, InputRecord, Judged, Owner } from './inputs.ts'
 import { checkInputs, inputCodes } from './inputs.ts'
 import { byCodePoint, readManifest } from './manifest.ts'
-import type { HeldLock } from './publish.ts'
+import type { HeldLock, PublicationFiles } from './publish.ts'
 import { publish } from './publish.ts'
 import { readSampleData } from './sample-data.ts'
 import { bytesBySource } from './sizes.ts'
@@ -303,14 +303,16 @@ export interface Built {
   findings: readonly Finding[]
 }
 
-// What buildModuleWithInputs gives the workspace's tests and the dev command on top: every file the
-// bundle read, by its path from the module's folder, with the package that owns it, or null for the
-// module's own, the names the publication changed, none when the folder already held the build,
-// and how long each part took.
+// What buildModuleWithInputs gives the workspace's tests, the dev command and the release command
+// on top: every file the bundle read, by its path from the module's folder, with the package that
+// owns it, or null for the module's own, the names the publication changed, none when the folder
+// already held the build, how long each part took, and the bytes it published, which stay this
+// build's whatever another build puts in the folder afterwards.
 export interface BuiltWithInputs extends Built {
   inputs: Readonly<Record<string, OwnedBy | null>>
   changed: readonly string[]
   timings: BuildTimings
+  published: PublicationFiles
 }
 
 // How long a build's parts took, in milliseconds to a tenth: the type check and the bundle step
@@ -408,9 +410,8 @@ export async function buildModuleWithInputs(
   const built = Buffer.from(`${JSON.stringify({ ...manifest, codeSha256 }, null, 2)}\n`)
   stillWanted()
   const lock = session.lock
-  const published = await timed(() =>
-    publish(out, { code, manifest: built, sample }, { folder, ...(lock ? { lock } : {}) }),
-  )
+  const files: PublicationFiles = { code, manifest: built, sample }
+  const published = await timed(() => publish(out, files, { folder, ...(lock ? { lock } : {}) }))
   const { findings, inputs } = bundled.value
   const timings = {
     check: tenths(checked.ms),
@@ -420,7 +421,8 @@ export async function buildModuleWithInputs(
   }
   const { changed } = published.value
   const bytes = code.length
-  return { out, codeSha256, bytes, validation, diagnostics, findings, inputs, changed, timings }
+  const outcome = { out, codeSha256, bytes, validation, diagnostics, findings }
+  return { ...outcome, inputs, changed, timings, published: files }
 }
 
 // What bifrost-module analyze reports: module.js's real size, which is exact, the most Bifrost

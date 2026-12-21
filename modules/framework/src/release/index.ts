@@ -4,12 +4,18 @@
 // a release that hasn't got them, and then checks GitHub's checksum of each against the file it
 // built. gh runs with its arguments as a list and no shell, in the module's folder, so it finds
 // the repo there.
+//
+// What goes up is the bytes the build published, kept in memory, never the files in dist, as
+// another build can replace those while this one waits on GitHub. They go up as copies in a
+// private folder of their own, under the names Bifrost installs from, which goes once gh is done,
+// and the out folder's lock is never held while gh runs.
 import { execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 
 import type { Built } from '../build/index.ts'
-import { buildModule, readManifest, sha256 } from '../build/index.ts'
+import { readManifest, sha256 } from '../build/index.ts'
 import { checkTag, parseVersion } from '../build/version.ts'
 
 export interface ReleaseOptions {
@@ -45,9 +51,10 @@ interface Release {
 }
 
 // Checks the manifest and that the tag is its version before anything else, so a wrong tag
-// builds nothing, then builds the module into dist, creates the release with the two files or
-// uploads them to one that's there but hasn't got them, and reads it back to check each checksum.
-// Gives the build it released.
+// builds nothing, then builds the module into dist and checks the tag again against the manifest
+// that build published, as the file can change while it builds. Then it creates the release with
+// the two files the build published or uploads them to one that's there but hasn't got them, and
+// reads it back to check each checksum. Gives the build it released.
 export async function attachRelease(tag: string, options: ReleaseOptions): Promise<Built> {
   const root = resolve(options.root)
   const gh = options.gh ?? 'gh'
@@ -55,25 +62,19 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
     read: options.timeouts?.read ?? 30_000,
     write: options.timeouts?.write ?? 120_000,
   }
-  const { version } = readManifest(root)
-  if (!checkTag(tag, version)) {
-    throw new ReleaseError(
-      `The tag ${tag} doesn't match the manifest's version, ${version}, so nothing was ` +
-        `released. Tag the commit v${version}, or change the version and tag again.`,
-    )
-  }
-  const built = await buildModule({ root, allowUnchecked: options.allowUnchecked === true })
-  const folder = relative(root, built.out)
-  const paths = FILES.map(file => `${folder}/${file}`)
-  const hashes = FILES.map(file => sha256(readFileSync(join(built.out, file))))
+  matchTag(tag, readManifest(root).version)
+  const { buildModuleWithInputs } = await import('../build/module-build.ts')
+  const { published, ...built } = await buildModuleWithInputs({
+    root,
+    allowUnchecked: options.allowUnchecked === true,
+  })
+  const content = { 'bifrost-module.json': published.manifest, 'module.js': published.code }
+  const { version } = JSON.parse(published.manifest.toString('utf8')) as { version: string }
+  matchTag(tag, version)
+  const hashes = FILES.map(file => sha256(content[file]))
 
   const existing = await readRelease(gh, root, tag, limits.read)
-  if (existing === null) {
-    const prerelease = (parseVersion(version)?.prerelease.length ?? 0) > 0
-    const flags = ['--verify-tag', '--generate-notes', ...(prerelease ? ['--prerelease'] : [])]
-    const create = ['release', 'create', tag, ...paths, ...flags]
-    await run(gh, create, root, `create the release ${tag}`, limits.write)
-  } else {
+  if (existing !== null) {
     const there = FILES.find(file => existing.assets.some(asset => asset.name === file))
     if (there !== undefined) {
       throw new ReleaseError(
@@ -81,8 +82,25 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
           "it's seen, so make a new version instead.",
       )
     }
-    const upload = ['release', 'upload', tag, ...paths]
-    await run(gh, upload, root, `upload to the release ${tag}`, limits.write)
+  }
+  const copies = mkdtempSync(join(tmpdir(), 'bifrost-release-'))
+  try {
+    const paths = FILES.map(file => {
+      const path = join(copies, file)
+      writeFileSync(path, content[file], { flag: 'wx', mode: 0o600 })
+      return path
+    })
+    if (existing === null) {
+      const prerelease = (parseVersion(version)?.prerelease.length ?? 0) > 0
+      const flags = ['--verify-tag', '--generate-notes', ...(prerelease ? ['--prerelease'] : [])]
+      const create = ['release', 'create', tag, ...paths, ...flags]
+      await run(gh, create, root, `create the release ${tag}`, limits.write)
+    } else {
+      const upload = ['release', 'upload', tag, ...paths]
+      await run(gh, upload, root, `upload to the release ${tag}`, limits.write)
+    }
+  } finally {
+    rmSync(copies, { recursive: true, force: true })
   }
 
   const after = await readRelease(gh, root, tag, limits.read)
@@ -100,7 +118,17 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
       )
     }
   })
-  return built
+  const { out, codeSha256, bytes, validation, diagnostics, findings } = built
+  return { out, codeSha256, bytes, validation, diagnostics, findings }
+}
+
+// Refuses a tag that isn't the manifest's version, before anything goes up.
+function matchTag(tag: string, version: string): void {
+  if (checkTag(tag, version)) return
+  throw new ReleaseError(
+    `The tag ${tag} doesn't match the manifest's version, ${version}, so nothing was ` +
+      `released. Tag the commit v${version}, or change the version and tag again.`,
+  )
 }
 
 // The release for the tag as GitHub's API gives it, or null when there isn't one, which gh says

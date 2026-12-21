@@ -1,9 +1,11 @@
 // Eir, the module's remedies for what ModuleCompiler finds. Asked for one, such as raising the
 // module's minimum of a capability, it works the change out from a fresh check, previews it
 // through the compiler's simulate, says what it means for older hosts, and writes only when it's
-// told to, and then only if nothing it rests on has changed: a plan's id is a digest of the
-// inputs, the remedy, the change and the tools, worked out again on apply, so a stale plan is
-// refused before anything's written and nothing has to be kept between runs. A write is
+// told to, and then only if nothing it rests on has changed: a plan's id is a digest of what the
+// check and the preview read, the remedy, the change and the tools, worked out again on apply, so
+// a stale plan is refused before anything's written and nothing has to be kept between runs. The
+// preview's own inputs count as well as the check's, as new settings can bring in a config the
+// module's check never read, and the plan rests on what the preview found there. A write is
 // compare-and-swap, the module is checked again afterwards, and a second apply finds nothing left
 // to do. Eir only produces data, which the formatter renders and the bifrost-module command prints.
 //
@@ -159,7 +161,7 @@ async function run(
     if (proposal.kind === 'refused') {
       return refused(shared, proposal.refusal, look.checked.diagnostics, proposal.details)
     }
-    const preview = await compiler.simulate(module, proposal.changes)
+    const preview = await compiler.simulate(module, proposal.changes, { fingerprint: true })
     const refusal = refusalOf(request, preview)
     if (refusal !== undefined)
       return refused(shared, refusal, preview.diagnostics, proposal.details)
@@ -168,8 +170,12 @@ async function run(
       before: read.text,
       after,
     }))
+    if (preview.fingerprint === undefined) {
+      throw new Error('Eir internal error: the preview has no fingerprint.')
+    }
     const planId = planIdOf({
       inputs: look.checked.fingerprint.digest,
+      preview: preview.fingerprint.digest,
       request,
       changes: proposal.edits.map(({ file, read, after }) => ({
         file,

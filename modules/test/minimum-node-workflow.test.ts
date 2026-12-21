@@ -290,3 +290,51 @@ test('theCommandCheckPassesOnlyWhenTheCommandWorks', t => {
   assert.equal(broken.status, 1)
   assert.match(broken.stdout, /^::error::bifrost-module said "Something else"/)
 })
+
+// A node that gives this usage with this status when it's run with the command alone, and runs
+// the real node for anything else, so the module still builds.
+const usageNode = (said: string, status: number) =>
+  `#!/bin/sh\nif [ $# = 1 ]; then echo '${said}' >&2; exit ${status}; fi\n` +
+  `exec '${process.execPath}' "$@"\n`
+
+// The check holds the command to exiting 2 with a usage line that names build and release, and
+// not to its words, which the framework's own tests hold, so new words pass it, while a usage that
+// exits 0, or one that leaves a command out, fails it.
+test.for([
+  {
+    how: 'other words that name both commands',
+    said: 'Usage: bifrost-module build, dev, test, analyze, fix or release <tag>',
+    status: 2,
+    passes: true,
+  },
+  {
+    how: 'the usage with status 0',
+    said: 'Usage: bifrost-module build, or bifrost-module release <tag>',
+    status: 0,
+    passes: false,
+  },
+  {
+    how: 'a usage that leaves out release',
+    said: 'Usage: bifrost-module build',
+    status: 2,
+    passes: false,
+  },
+  {
+    how: 'a usage that only has the commands inside other words',
+    said: 'Usage: bifrost-module rebuild or prerelease',
+    status: 2,
+    passes: false,
+  },
+])('theCommandCheckHoldsTheUsageToItsCommands ($how)', ({ said, status, passes }, t) => {
+  const done = runCheck(t, usageNode(said, status))
+  if (passes) {
+    assert.equal(done.status, 0, done.stderr)
+    assert.match(done.stdout, /^Built dist: module\.js is \d+ bytes/)
+  } else {
+    assert.equal(done.status, 1)
+    assert.equal(
+      done.stdout,
+      `::error::bifrost-module said "${said}" with status ${status}, not its usage.\n`,
+    )
+  }
+})
