@@ -992,13 +992,14 @@ pnpm update @bifrost-modules/module-framework --latest
 ```
 
 That moves the module onto the newest framework, and then it's worth running `pnpm typecheck` and
-`pnpm test` and trying the module in Bifrost Dev. The framework's published with every Bifrost
-release, at Bifrost's version number, whether or not the framework itself changed, so the number
-tells you which Bifrost it came with, and a newer one doesn't mean you have to update. React and
-Vite are peer dependencies at exact versions, as the renderer's written against one React and the
-build bundles with Vite, and so is TypeScript, so the framework's build tools share your module's
-compiler. If the new framework pins different ones, pnpm says so and you update yours to match,
-with `pnpm add react@<version>`, `pnpm add -D vite@<version>` and
+`pnpm test` and trying the module in Bifrost Dev. The framework goes to npm at Bifrost's version
+number with a Bifrost release that's set to publish it, once the maintainer approves that, whether
+or not the framework itself changed. So the number tells you which Bifrost it came with, a newer
+one doesn't mean you have to update, and some Bifrost versions have no framework of their own.
+React and Vite are peer dependencies at exact versions, as the renderer's written against one React
+and the build bundles with Vite, and so is TypeScript, so the framework's build tools share your
+module's compiler. If the new framework pins different ones, pnpm says so and you update yours to
+match, with `pnpm add react@<version>`, `pnpm add -D vite@<version>` and
 `pnpm add -D typescript@<version>`. The scaffold pins Vitest too, for `bifrost-module test`, but it
 isn't a peer, so pnpm won't say when it falls behind, and it's worth moving it to the version a new
 scaffold pins with `pnpm add -D vitest@<version>` when you update.
