@@ -4,10 +4,13 @@
 // of every module the bundle read, and every warning, or the errors when Rolldown refused. It also
 // passes on Oxc's parser, which the syntax guard reads the final code with.
 //
-// The config is the SDK's own, with no config file in the module: a base, the release overlay
-// (library mode, so module.js is one IIFE with nothing to load later and no browser preload
-// helper, ES2026, minified, with a hidden map that leaves the code's bytes as they are) and, for
-// the workspace's fixtures only, an overlay of aliases and plugins, merged with mergeConfig.
+// The config is the SDK's own, with no config file in the module: the base a module's build and
+// its tests share, the build's production settings, the release overlay (library mode, so
+// module.js is one IIFE with nothing to load later and no browser preload helper, ES2026,
+// minified, with a hidden map that leaves the code's bytes as they are) and, for the workspace's
+// fixtures only, an overlay of aliases and plugins, merged with mergeConfig. bifrost-module test
+// gives Vitest the same base with the test settings on top, through testing/vitest.config.ts, so
+// this file never imports Vitest.
 import { readFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
 import { resolve } from 'node:path'
@@ -84,6 +87,37 @@ const vite = (): Promise<Vite> => {
 // Oxc's parser, as Vite carries it.
 export async function parser(): Promise<Parse> {
   return (await vite()).parseSync
+}
+
+// What a module's build and its tests share: the module's folder as the root, no .env files or
+// public folder read from it, as module.js has no use for either, and JSX through React's automatic
+// runtime, as the scaffold's tsconfig has it.
+export function sharedConfig(root: string): InlineConfig {
+  return {
+    root,
+    envDir: false,
+    publicDir: false,
+    clearScreen: false,
+    oxc: { jsx: { runtime: 'automatic' } },
+  }
+}
+
+// The config bifrost-module test runs Vitest with: the shared base, with each test file in Node,
+// Vitest's functions imported rather than global, and spies, stubbed globals and stubbed env put
+// back after every test, so nothing one test does reaches the next. Vitest's own defaults hold
+// for the rest, such as which files are tests. It's plain data for Vitest's config loader, so this
+// file still imports nothing of Vitest's.
+export async function testConfig(root: string): Promise<Record<string, unknown>> {
+  const { mergeConfig } = await vite()
+  return mergeConfig(sharedConfig(root), {
+    test: {
+      environment: 'node',
+      globals: false,
+      restoreMocks: true,
+      unstubGlobals: true,
+      unstubEnvs: true,
+    },
+  })
 }
 
 // The stand-in Vite gives a Node built-in in a browser build, and the warning it gives with it.
@@ -173,14 +207,10 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
     },
   }
 
-  const base: InlineConfig = {
+  const production: InlineConfig = {
     configFile: false,
-    root,
-    envDir: false,
-    publicDir: false,
     logLevel: 'silent',
     customLogger: logger(logs),
-    clearScreen: false,
     // Production whatever NODE_ENV says: Vite reads it, and a build inside a Vitest worker sees
     // test, which would otherwise turn on the development export condition, JSX's development
     // runtime and import.meta.env.DEV, so module.js would differ from the command's.
@@ -191,7 +221,7 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
       'import.meta.env.PROD': 'true',
     },
     resolve: { conditions: ['module', 'browser', 'production'] },
-    oxc: { jsx: { runtime: 'automatic', development: false } },
+    oxc: { jsx: { development: false } },
   }
   const release: InlineConfig = {
     plugins: [recorder],
@@ -233,7 +263,8 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
 
   let output: Rollup.RollupOutput
   try {
-    const built = await build(mergeConfig(mergeConfig(base, release), fixture))
+    const merged = mergeConfig(mergeConfig(sharedConfig(root), production), release)
+    const built = await build(mergeConfig(merged, fixture))
     output = (Array.isArray(built) ? built[0] : built) as Rollup.RollupOutput
   } catch (error) {
     const errors = (error as { errors?: unknown }).errors

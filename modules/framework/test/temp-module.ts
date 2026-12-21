@@ -3,7 +3,7 @@
 // framework's module config, as every module's does, and the two host globals the plain code uses
 // declared in src/host.d.ts, so the build's type check passes it, plus any other files a test
 // gives. The folder goes when the test ends.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -46,6 +46,15 @@ export const hostGlobals = [
   'declare const console: { log(...values: unknown[]): void }',
   '',
 ].join('\n')
+
+// The workspace's own Vitest, linked into the module's node_modules as an install would put it, so
+// bifrost-module test finds it from the module's folder.
+export function linkVitest(root: string): string {
+  const workspace = join(import.meta.dirname, '..', '..', 'node_modules', 'vitest')
+  mkdirSync(join(root, 'node_modules'), { recursive: true })
+  symlinkSync(realpathSync(workspace), join(root, 'node_modules', 'vitest'))
+  return root
+}
 
 export function tempModule(
   t: Pick<TestContext, 'onTestFinished'>,

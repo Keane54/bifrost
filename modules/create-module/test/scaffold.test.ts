@@ -76,6 +76,8 @@ test('theIdComesFromTheFolderName', async t => {
     id: 'hello-module',
     name: 'Hello module',
   })
+  // Every file a module gets, with no config for Vite or Vitest among them, as bifrost-module build
+  // and bifrost-module test bring the framework's own.
   assert.deepEqual(filesIn(made.folder), [
     '.github/workflows/release.yml',
     '.gitignore',
@@ -466,6 +468,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   assert.deepEqual(versions, {
     react: framework.peerDependencies.react,
     vite: framework.peerDependencies.vite,
+    vitest: root.devDependencies.vitest,
     typescript: root.devDependencies.typescript,
     '@types/react': root.devDependencies['@types/react'],
     '@biomejs/biome': root.devDependencies['@biomejs/biome'],
@@ -502,6 +505,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
     '@types/react': versions['@types/react'],
     typescript: versions.typescript,
     vite: versions.vite,
+    vitest: versions.vitest,
   })
   const pinned = [made.dependencies.react, ...Object.values(made.devDependencies)]
   // An exact version, which can be a prerelease such as a compiler's release candidate, but never a
@@ -512,7 +516,7 @@ test('theScaffoldPinsTheWorkspacesVersions', async t => {
   assert.deepEqual(made.engines, { node: '>=26.13' })
   assert.deepEqual(made.scripts, {
     build: 'bifrost-module build',
-    test: "bifrost-module build && node --test 'test/*.test.ts'",
+    test: 'bifrost-module build && bifrost-module test',
     typecheck: 'tsc --noEmit',
     lint: 'biome check',
     format: 'biome format --write',

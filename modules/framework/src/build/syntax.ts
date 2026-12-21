@@ -259,7 +259,7 @@ export function whereIs(code: string, map: SourceMap | null, offset: number): Pl
     let generated = 0
     for (const segment of segments.split(',')) {
       if (segment === '') continue
-      const [delta = 0, sourceDelta, lineDelta = 0, columnDelta = 0] = decode(segment)
+      const [delta = 0, sourceDelta, lineDelta = 0, columnDelta = 0] = decodeSegment(segment)
       generated += delta
       if (sourceDelta === undefined) {
         if (index === line && generated <= column) found = null
@@ -280,8 +280,8 @@ export function whereIs(code: string, map: SourceMap | null, offset: number): Pl
 const base64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
 // One segment of a map's mappings, Base64 VLQ, which fails on a character that isn't Base64 rather
-// than reading it as 0.
-function decode(segment: string): number[] {
+// than reading it as 0. analyze's estimates (sizes.ts) read the map with it too.
+export function decodeSegment(segment: string): number[] {
   const values: number[] = []
   let value = 0
   let shift = 0

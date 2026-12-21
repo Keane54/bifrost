@@ -86,6 +86,25 @@ Run it in a module's folder, usually through the module's own scripts:
   type check, the bundle and the publication took, or why it stopped. It takes
   `--allow-unchecked` too. dev keeps the SDK it started with, so after you update the framework,
   TypeScript or Vite, stop it and start it again.
+- `bifrost-module test` runs the module's tests with Vitest, through Vitest's own `vitest run` and
+  a config the framework ships, so the module needs no `vitest.config.ts`, and the command doesn't
+  read one it has. That config is the build's own base, with each test file run in Node, `test`,
+  `expect` and `vi` imported from `vitest` rather than global, and stubbed env, stubbed globals
+  and spies put back after every test. Anything after `test` goes to Vitest, such as a file name
+  to run only that file, `-t <name>` or `--watch`, apart from `--config`, `--configLoader`,
+  `--root`, `--dir` and `--project` in any form Vitest reads them (`-r`, `--r` and `-p` among
+  them), which would swap the framework's config or the module's folder for another. It runs the
+  Vitest in the module's own `devDependencies`, it's the only command that loads Vitest, and it
+  exits with Vitest's own status.
+- `bifrost-module analyze` bundles the module as `build` does, without the type check, and writes
+  nothing. It prints `module.js`'s real size against Bifrost's 4 MiB limit, then an estimate of
+  how many of those bytes each package accounts for, the module's own code among them, largest
+  first, with the bytes no package accounts for, such as the bundler's wrapper, on the last line
+  under a dash. Only the real size is exact. The estimates come from the bundle's source map,
+  which credits code the minifier merged to whichever source came just before it, so they say
+  roughly where the bytes come from, and they always add up to the real size. `--json` gives the
+  same as data: `bytes`, `limit`, each package's `estimatedBytes` and the `unattributed` ones. A
+  module over the limit is still analysed, and exits 0.
 - `bifrost-module release <tag>` checks the tag is the manifest's version, builds, and attaches
   `bifrost-module.json` and `module.js` to the tag's GitHub release with `gh`, then checks GitHub's
   checksums match. It won't add files to a release that already has them, as Bifrost won't use
@@ -101,21 +120,21 @@ Run it in a module's folder, usually through the module's own scripts:
   it previewed.
 
 What the check found goes to stderr, so stdout keeps the one line that says what was built, or the
-diff. The command exits 0 when it built, released, planned or applied a fix, or found nothing to
-fix, or when Ctrl-C stops dev, 1 when it refused, 2 for a usage it doesn't take and 3 when the
-tools themselves went wrong rather than the module, such as TypeScript missing. With `--json`,
+diff. The command exits 0 when it built, released, analysed, planned or applied a fix, or found
+nothing to fix, or when Ctrl-C stops dev, 1 when it refused, 2 for a usage it doesn't take and 3
+when the tools themselves went wrong rather than the module, such as TypeScript or Vitest missing,
+apart from test, which exits with Vitest's own status once Vitest is running. With `--json`,
 stdout holds one JSON document whatever happens, a usage it doesn't take included, apart from dev,
 which gives a line of it for each build.
 
 ## Testing a module
 
 ```ts
-import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { test } from 'node:test'
 
 import { bundle } from '@bifrost-modules/module-framework/build'
 import { runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
+import { expect, test } from 'vitest'
 
 const readJSON = (name: string) => JSON.parse(readFileSync(name, 'utf8'))
 
@@ -127,10 +146,13 @@ test('a press counts', async () => {
   await run.settle()
   run.press(run.find('Button', 'Press'))
   await run.settle()
-  assert.deepEqual(run.refusals, [])
+  expect(run.refusals).toEqual([])
   run.find('Text', 'Presses: 1')
 })
 ```
+
+`bifrost-module test` runs it with Vitest and the framework's own config, so the module needs no
+config file, and the scaffold's `pnpm test` builds the module first and then runs that.
 
 `run.refusals` says in plain words why Heimdall would refuse a batch, such as a `gap` outside its
 range, naming the block and the prop, so you find out in a test rather than when Bifrost pauses
@@ -141,7 +163,8 @@ the module.
 The package needs Node 26.13 or later. React and Vite are peer dependencies at exact versions, as
 the renderer's written against one React and the build bundles with Vite, so a module needs the
 same ones, and the scaffold pins them for you. TypeScript is a peer too, so the framework's build
-tools use the module's own compiler rather than installing a second one. The framework's published
-with each Bifrost release at the same version number, and
+tools use the module's own compiler rather than installing a second one. Vitest isn't a peer, as
+only `bifrost-module test` runs it, from the module's own install, and the scaffold pins it beside
+the others. The framework's published with each Bifrost release at the same version number, and
 `pnpm update @bifrost-modules/module-framework --latest` moves a module onto the newest. If that
 release pins a different React, Vite or TypeScript, update those to match.

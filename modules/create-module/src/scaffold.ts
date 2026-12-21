@@ -382,7 +382,9 @@ function check(options: ScaffoldOptions, folder: string): { id: string; name: st
 
 // private keeps a module off npm by accident, and every version is exact, so the module builds
 // with what it was tested with until the author changes one. The name has a prefix so a module
-// whose id is react or vite doesn't share a name with one of its own dependencies.
+// whose id is react or vite doesn't share a name with one of its own dependencies. The tests run
+// through bifrost-module test, which gives Vitest the framework's own config, so the module has no
+// config file for Vite or Vitest.
 function packageJSON(id: string, framework: string) {
   return {
     name: `bifrost-module-${id}`,
@@ -392,8 +394,7 @@ function packageJSON(id: string, framework: string) {
     engines: { node: '>=26.13' },
     scripts: {
       build: 'bifrost-module build',
-      // The glob is in quotes, so Node expands it rather than the shell.
-      test: "bifrost-module build && node --test 'test/*.test.ts'",
+      test: 'bifrost-module build && bifrost-module test',
       typecheck: 'tsc --noEmit',
       lint: 'biome check',
       format: 'biome format --write',
@@ -404,6 +405,7 @@ function packageJSON(id: string, framework: string) {
       '@types/react': versions['@types/react'],
       typescript: versions.typescript,
       vite: versions.vite,
+      vitest: versions.vitest,
     },
   }
 }

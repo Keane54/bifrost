@@ -1,7 +1,8 @@
 // A module made from the packed create package, in a folder outside the repo, installs with no
-// network, type-checks, lints, passes its own test and builds, with the framework sharing the
-// module's own TypeScript and no compiler in the bundle. It catches a module that leans on
-// something only this workspace has, or on a file npm leaves out of a package.
+// network, type-checks, lints, passes its own test through Vitest with no config file of its own,
+// builds, is analysed and runs dev until it's stopped, with the framework sharing the module's own
+// TypeScript and no compiler in the bundle. It catches a module that leans on something only this
+// workspace has, or on a file npm leaves out of a package.
 //
 // pnpm resolves a project with no lockfile from its metadata cache, even with --offline, and a
 // --frozen-lockfile install never fills that cache. So on a fresh machine, such as a CI runner,
@@ -16,7 +17,7 @@
 // so nothing in the user's own .npmrc or pnpm config, such as another registry or strict
 // settings, changes the result.
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -42,10 +43,10 @@ const workspace = join(import.meta.dirname, '..', '..')
 const closed = 'http://127.0.0.1:9'
 
 // The test's own environment, less anything that would change how pnpm or the module's test
-// runs: the settings pnpm hands its scripts, a proxy bypass, node:test's marker, which would turn
-// the module's own node --test into a child of this one, and Vitest's own variables. Then the
-// closed proxy, and a user config of nothing for pnpm (its .npmrc and its own config folder) and
-// for npm.
+// runs: the settings pnpm hands its scripts, a proxy bypass, node:test's marker, and Vitest's own
+// variables, which would have the module's own Vitest run as part of this one. Then the closed
+// proxy, and a user config of nothing for pnpm (its .npmrc and its own config folder) and for
+// npm.
 function environment(root: string): NodeJS.ProcessEnv {
   const config = join(root, 'config')
   mkdirSync(config, { recursive: true })
@@ -154,7 +155,7 @@ async function scaffoldFrom(
   await run('pnpm', dlx, root, { ...env, pnpm_config_cache_dir: join(root, 'dlx-cache') })
 }
 
-test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000 }, async t => {
+test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000 }, async t => {
   const root = tempRoot(t)
   const env = environment(root)
 
@@ -372,7 +373,19 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
     rmSync(loose)
   }
 
-  await run('pnpm', ['test'], folder, env)
+  // The module's test runs with its own Vitest, at the scaffold's pin, through bifrost-module test
+  // and the framework's config, as the module has none of its own.
+  const vitest = JSON.parse(
+    readFileSync(join(folder, 'node_modules', 'vitest', 'package.json'), 'utf8'),
+  )
+  assert.equal(vitest.version, versions.vitest)
+  assert.deepEqual(
+    readdirSync(folder).filter(name => /^vite(?:st)?\.config\./.test(name)),
+    [],
+  )
+  const tested = await run('pnpm', ['test'], folder, env)
+  assert.match(tested, new RegExp(`RUN {2}v${versions.vitest.replaceAll('.', '\\.')} `))
+  assert.match(tested, /Test Files {2}1 passed \(1\)/)
   // The bundler reads the module's tsconfig too, extends and all, and only warns if it can't
   // follow it, so the build has to say nothing about it.
   const building = await attempt('pnpm', ['build'], folder, env)
@@ -396,7 +409,71 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   for (const marker of ['typescript', 'useCaseSensitiveFileNames']) {
     assert.equal(code.toLowerCase().includes(marker.toLowerCase()), false, marker)
   }
+
+  // analyze gives module.js's real size, the one the build wrote, and estimates for React, the
+  // framework and the module's own code that add up to it.
+  const analysis = JSON.parse(
+    await run('pnpm', ['exec', 'bifrost-module', 'analyze', '--json'], folder, env),
+  )
+  assert.equal(analysis.outcome, 'analyzed')
+  assert.equal(analysis.bytes, readFileSync(join(dist, 'module.js')).length)
+  const estimates = new Map<string, number>(
+    analysis.packages.map((each: { package: string; estimatedBytes: number }) => [
+      each.package,
+      each.estimatedBytes,
+    ]),
+  )
+  for (const name of ['react', 'react-reconciler', FRAMEWORK, 'bifrost-module-hello-module']) {
+    assert.ok((estimates.get(name) ?? 0) > 0, `${name} in ${JSON.stringify(analysis.packages)}`)
+  }
+  const estimated = [...estimates.values()].reduce((sum, each) => sum + each, 0)
+  assert.equal(estimated + analysis.unattributed.estimatedBytes, analysis.bytes)
+
+  // dev builds the module, builds it again after an edit, and Ctrl-C stops it, all offline too. In
+  // the Minimum Node job this is dev's one run on Linux, where its file and folder watches are
+  // inotify. Either finds the edit, and if both missed it, dev's one-second poll of every watched
+  // file's lstat, which is the same on every system, would find it a second later.
+  await devBuildsAndRebuilds(folder, env)
 })
+
+// Runs the module's bifrost-module dev with --json until it has built twice, the second time after
+// an edit to src/module.tsx, then stops it with SIGINT, as Ctrl-C does, which exits 0.
+async function devBuildsAndRebuilds(folder: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const cli = join(folder, 'node_modules', FRAMEWORK, 'lib', 'cli.js')
+  const dev = spawn(process.execPath, [cli, 'dev', '--json'], { cwd: folder, env })
+  const said = { stdout: '', stderr: '' }
+  dev.stdout.on('data', data => {
+    said.stdout += String(data)
+  })
+  dev.stderr.on('data', data => {
+    said.stderr += String(data)
+  })
+  const ended = new Promise(resolve => dev.on('exit', (code, signal) => resolve({ code, signal })))
+  try {
+    const builds = async (count: number) => {
+      const end = Date.now() + 60_000
+      for (;;) {
+        const lines = said.stdout.split('\n').filter(line => line !== '')
+        const built = lines.map(line => JSON.parse(line)).filter(each => each.outcome === 'built')
+        if (built.length >= count) return built
+        if (Date.now() > end)
+          assert.fail(`dev didn't build ${count} times:\n${said.stdout}${said.stderr}`)
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+    }
+    const [first] = await builds(1)
+    assert.equal(first.out, 'dist')
+    const source = join(folder, 'src', 'module.tsx')
+    writeFileSync(source, `${readFileSync(source, 'utf8')}\n// An edit dev builds again for.\n`)
+    const [, second] = await builds(2)
+    assert.deepEqual(second.changed, [])
+    dev.kill('SIGINT')
+    assert.deepEqual(await ended, { code: 0, signal: null })
+    assert.equal(said.stderr, '')
+  } finally {
+    dev.kill('SIGKILL')
+  }
+}
 
 // The guard the test above leans on. With an empty cache, which is a machine the seed hasn't run
 // on, an offline install of the module's React fails, and without --offline the install reaches

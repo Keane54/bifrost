@@ -3,11 +3,11 @@
 // manifests a build takes and refuses the rest with the build's own refusal. These hold the two to
 // each other on the same bytes, and hold the build entry's readers, the compiler and the
 // command's paths that don't build to never loading a bundler, which only bundle and buildModule
-// need, and then only Vite. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/readers.test.ts, from modules/.
+// need, and then only Vite, and every command but test to never loading Vitest. Vitest runs this
+// file as it is: pnpm exec vitest run framework/test/readers.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -17,7 +17,7 @@ import { onTestFinished, test } from 'vitest'
 import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import { readManifest } from '../src/build/index.ts'
 import { catalogue, project, sdk } from './module-compiler-fixture.ts'
-import { tempModule } from './temp-module.ts'
+import { linkVitest, tempModule } from './temp-module.ts'
 
 // A compiler that's closed when the test ends.
 function compiler(): ModuleCompiler {
@@ -131,12 +131,20 @@ registerHooks({
 })
 `)}`
 
+// This run's environment less Vitest's own variables and the NODE_PATH pnpm exec sets, as an
+// author's commands start from a shell, not from inside another Vitest.
+const shell = Object.fromEntries(
+  Object.entries(process.env).filter(([key]) => !/^(?:vitest|node_path$)/i.test(key)),
+)
+
 // Runs Node itself, as Vitest's loader isn't what an author's tools run on, with the packages
 // given refused.
 function without(names: readonly string[], cwd: string, args: readonly string[]) {
   const done = spawnSync(process.execPath, ['--import', refusing(names), ...args], {
     cwd,
+    env: shell,
     encoding: 'utf8',
+    timeout: 60_000,
   })
   return { status: done.status, stdout: done.stdout, stderr: done.stderr }
 }
@@ -186,4 +194,64 @@ test('onlyBundlingLoadsTheBundler', t => {
     built.stdout,
     /^Built dist: module\.js is \d+ bytes, with codeSha256 [0-9a-f]{64}\.\n$/,
   )
+})
+
+const testers = ['vitest', '@vitest']
+
+// Only test loads Vitest. With every Vitest package refused, a module builds, is analysed as text
+// and as JSON, gets a fix preview and runs dev until Ctrl-C, each as it would with nothing refused.
+// test itself fails on the refusal as soon as it looks for the module's Vitest, in the command's
+// own process before Vitest starts, as the hook catches a resolve as well as a load, so a command
+// that only looked Vitest up would fail too. With nothing refused, test passes, which shows the
+// refusal is what stopped it.
+test('onlyTestLoadsVitest', { timeout: 120_000 }, async t => {
+  const root = linkVitest(
+    tempModule(t, {
+      'sample-data.json': '{"version": 1}',
+      'test/module.test.ts': "import { test } from 'vitest'\ntest('runs', () => {})\n",
+    }),
+  )
+  const cli = join(src, 'cli.ts')
+  const built = without(testers, root, [cli, 'build'])
+  assert.equal(built.status, 0, built.stderr)
+  const analysed = without(testers, root, [cli, 'analyze'])
+  assert.equal(analysed.status, 0, analysed.stderr)
+  assert.match(analysed.stdout, /^module\.js is \d+ bytes\. Bifrost allows up to 4 MiB\.\n/)
+  const asJSON = without(testers, root, [cli, 'analyze', '--json'])
+  assert.equal(asJSON.status, 0, asJSON.stderr)
+  assert.equal(JSON.parse(asJSON.stdout).outcome, 'analyzed')
+  const fixed = without(testers, root, [cli, 'fix', '--require', 'slack@1', '--dry-run', '--json'])
+  assert.equal(fixed.status, 0, fixed.stderr)
+
+  // dev's first build gives its line of JSON once it's done, by when Ctrl-C stops dev.
+  const dev = spawn(process.execPath, ['--import', refusing(testers), cli, 'dev', '--json'], {
+    cwd: root,
+    env: shell,
+  })
+  t.onTestFinished(() => void dev.kill('SIGKILL'))
+  const said = { stdout: '', stderr: '' }
+  dev.stdout.on('data', data => {
+    said.stdout += String(data)
+  })
+  dev.stderr.on('data', data => {
+    said.stderr += String(data)
+  })
+  const ended = new Promise(resolve => dev.on('exit', (code, signal) => resolve({ code, signal })))
+  const until = Date.now() + 60_000
+  while (!said.stdout.includes('\n')) {
+    if (Date.now() > until) assert.fail(`dev never built:\n${said.stderr}`)
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  assert.equal(JSON.parse(said.stdout).outcome, 'built', said.stdout)
+  dev.kill('SIGINT')
+  assert.deepEqual(await ended, { code: 0, signal: null })
+  assert.equal(said.stderr, '')
+
+  assert.deepEqual(without(testers, root, [cli, 'test']), {
+    status: 3,
+    stdout: '',
+    stderr: 'vitest was loaded\n',
+  })
+  const control = without([], root, [cli, 'test'])
+  assert.equal(control.status, 0, `${control.stdout}${control.stderr}`)
 })

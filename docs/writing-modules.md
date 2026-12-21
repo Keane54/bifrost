@@ -176,7 +176,9 @@ build checks"). The build only rewrites the files that changed, and it writes
 `bifrost-publication.json` last, a record of the SHA-256 of each of the three files, so Bifrost can
 tell a build that's finished from one that's still being written and never loads half of one. Two
 builds into the same `dist` take turns, as the second waits for the first to finish.
-`pnpm test` builds and then runs every `test/*.test.ts` with Node, and `pnpm typecheck` runs `tsc`.
+`pnpm test` builds and then runs the module's tests with Vitest through `bifrost-module test`,
+which gives Vitest the framework's own config, so the module has no config file for Vite or Vitest,
+and `pnpm typecheck` runs `tsc`.
 `pnpm lint` runs Biome over the module's TypeScript with the rules in `biome.json`, which are
 Biome's recommended ones with a non-null assertion (`value!`) or an explicit `any` as an error
 rather than the warning Biome makes it by default. It checks the formatting too, using the layout
@@ -259,6 +261,15 @@ undefined, and `import.meta.glob`, which becomes ordinary imports the checks abo
 expressions are checked with Node's own, which catches one that no engine takes but not every
 difference between the two. Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001,
 in the output and in `--json`, and none of them touches `dist`.
+
+`module.js` can be up to 4 MiB, and a build that's bigger is refused. `pnpm exec bifrost-module
+analyze` shows where the bytes go: it bundles the module as the build does, without the type check
+and without writing anything, and prints the real size against the limit, then an estimate for
+each package, your own code among them, largest first, with what no package accounts for, such as
+the bundler's wrapper, on the last line under a dash. Only the real size is exact, as the estimates
+come from the bundle's source map, which credits code the minifier merged to whichever source came
+just before it, but they always add up to the real size, and they're usually enough to tell which
+dependency to trim. `--json` gives the same as data, each estimate as `estimatedBytes`.
 
 ## Building blocks
 
@@ -745,9 +756,13 @@ while writing a module is the pause after a refused update, and Resume starts th
 
 ## Testing with runModule
 
-`pnpm test` builds the module and runs every `test/*.test.ts` with Node's test runner. The
-scaffold's test shows the shape: it bundles the module, runs it, presses Save and Summarise, and
-checks what Bifrost would show at each step.
+`pnpm test` builds the module and runs its tests with Vitest, through `bifrost-module test`, which
+finds the test files as Vitest does by default, such as `test/module.test.ts`, and runs them with
+the config the framework ships: each file in Node, with `test`, `expect` and `vi` imported from
+`vitest` rather than global, and stubbed env, stubbed globals and spies put back after every test.
+`bifrost-module test` doesn't read a `vitest.config.ts` of your own, so a setting there, such as
+`setupFiles`, does nothing. The scaffold's test shows the shape: it bundles the module, runs it,
+presses Save and Summarise, and checks what Bifrost would show at each step.
 
 ```ts
 const run = runModule(await bundle({ root }), {
@@ -758,7 +773,7 @@ await run.settle()
 run.press(run.find('Button', 'Summarise'))
 await run.settle()
 run.find('Text', 'A one-line note about trying Summarise.')
-assert.deepEqual(run.refusals, [])
+expect(run.refusals).toEqual([])
 ```
 
 `runModule(code, options)` runs the bundle in a `node:vm` context with only the host's globals,
@@ -795,8 +810,11 @@ const answer: Answer = (name, args, context) => {
 ```
 
 Either way, a call whose permission the manifest doesn't ask for gets `not-allowed` before your
-answer sees it, as in Bifrost. To run the tests yourself, quote the glob so Node expands it,
-`node --test 'test/*.test.ts'`.
+answer sees it, as in Bifrost. To run the tests without the build first, use
+`pnpm exec bifrost-module test`. Anything after `test` goes to Vitest, such as a file's name to run
+only that file, `-t Summarise` to run only the tests whose names match, or `--watch` to run them
+again whenever you save, apart from the options that would swap the framework's config or the
+module's folder for another, such as `--config` or `--root`.
 
 A run plays the Bifrost your framework version came with, by the host inventory it hands your
 module. To try an older one, pass `inventory`, and `inventoryAt` from the testing package makes it
@@ -911,7 +929,9 @@ Vite are peer dependencies at exact versions, as the renderer's written against 
 build bundles with Vite, and so is TypeScript, so the framework's build tools share your module's
 compiler. If the new framework pins different ones, pnpm says so and you update yours to match,
 with `pnpm add react@<version>`, `pnpm add -D vite@<version>` and
-`pnpm add -D typescript@<version>`.
+`pnpm add -D typescript@<version>`. The scaffold pins Vitest too, for `bifrost-module test`, but it
+isn't a peer, so pnpm won't say when it falls behind, and it's worth moving it to the version a new
+scaffold pins with `pnpm add -D vitest@<version>` when you update.
 
 The manifest's `framework` number is something else: the version of the contract between a module
 and Bifrost, which only changes when a module built for one Bifrost can't run on another. Every
@@ -1043,3 +1063,67 @@ pnpm add -D esbuild@<version>
 ```
 
 If that release no longer names Vite as a peer, `pnpm remove vite` takes it out of the module too.
+
+### Going back to node:test in the scaffold
+
+A new module runs its tests with Vitest through `bifrost-module test`. If the scaffold ever has to
+go back to Node's own test runner, reverting the commit that made the move puts it back: the
+template's test on `node:test`, `pnpm test` as `node --test 'test/*.test.ts'` after the build, no
+Vitest in a new module's `devDependencies`, the seed back to resolving without installing, and the
+docs and tests that go with them. Like the esbuild steps above, it needs a checkout of
+`feat/heimdall-integration`, as the hashes don't exist on main. Any later commit that changed the
+same lines, other than the ones the steps below revert, such as a fix to the clean-machine test or
+to `scaffold.ts`, has to come out first, or a revert stops on a conflict. Revert the commits that
+wrote this section, newest first, then the move itself, in one go:
+
+```sh
+section='/^### Going back to node:test in the scaffold/,/^3\. Run `pnpm remove vitest`/'
+git revert --no-edit \
+  $(git log --format=%h --no-patch -L "$section:docs/writing-modules.md" 11d9eda4..) 11d9eda4
+```
+
+The `git log` finds every commit since 11d9eda4 that changed this section, newest first, as the
+newest can't give its own hash. Some of them also changed lines the move wrote elsewhere, such as a
+line of create-module's README, a comment in the Minimum Node workflow and in the clean-machine
+test, and the guide's testing section, so they have to go before the move does. The move is this
+one:
+
+| Commit | Subject |
+| --- | --- |
+| 11d9eda4 | feat(create-module): scaffold modules on Vitest, with no config file |
+
+Then, in `modules`, run `pnpm install --frozen-lockfile --prefer-offline`, `pnpm seed-offline` with
+the network, as the seed has to fill pnpm's cache for the scaffold as it is now, and `pnpm test`.
+The workspace's lockfile doesn't change, as the workspace has always had Vitest.
+
+That leaves `bifrost-module test` and `bifrost-module analyze` in the framework, which is fine, as
+they're commands of their own that nothing else calls, so a module that doesn't use them is
+unaffected. To take them out too, revert these as well, in this order, and run the same three
+commands again:
+
+```sh
+git revert --no-edit 42873d33 4b0abb85 c308d6b1 6a660660 af139301
+```
+
+| Commit | Subject |
+| --- | --- |
+| 42873d33 | test(framework): say test trips the Vitest refusal in its own process |
+| 4b0abb85 | fix(framework): refuse every form Vitest reads test's kept options by |
+| c308d6b1 | docs(framework): say test runs the module's own Vitest without leaning on the scaffold |
+| 6a660660 | feat(framework): add bifrost-module test, which runs Vitest with the config the SDK ships |
+| af139301 | feat(framework): add bifrost-module analyze, with each package's estimated bytes |
+
+The first three are fixes to what the fourth adds, so they go first.
+
+A module scaffolded while the scaffold used Vitest pins Vitest and runs `bifrost-module test`, and
+it keeps working for as long as it stays on the framework version it pins, as its lockfile holds
+that framework and Vitest. A later framework that still has `bifrost-module test` changes nothing
+for it either. Only if its author moves it onto a release without the command does `pnpm test`
+stop with the command's usage, and then three changes put Node's test runner back:
+
+1. In `package.json`, set the test script back to
+   `"test": "bifrost-module build && node --test 'test/*.test.ts'"`.
+2. In each test file, import `test` from `node:test` and `assert` from `node:assert/strict` in
+   place of `vitest`'s `expect` and `test`, and write `expect(a).toEqual(b)` as
+   `assert.deepEqual(a, b)` and `expect(a).toBe(b)` as `assert.equal(a, b)`.
+3. Run `pnpm remove vitest`.

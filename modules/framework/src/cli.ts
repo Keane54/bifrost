@@ -13,20 +13,34 @@
 // it, what each build found goes to stderr as build shows it, and a build that went ahead says
 // nothing else until the words for it are approved.
 //
+// test runs the module's tests with Vitest's own command, `vitest run`, and the config the SDK
+// ships, so the module needs no config file of its own. What comes after test goes on to Vitest,
+// such as a file name to run or --watch, apart from what would swap the SDK's config or folder for
+// another (--config, --configLoader, --root, --dir and --project, in every form Vitest reads them,
+// -r and --r among them) and --json, which are a usage it doesn't take. It exits with Vitest's own
+// status. Only test loads Vitest, in a process of its own, so no other command ever does.
+//
+// analyze bundles the module as build does, without the type check, and writes nothing. It shows
+// module.js's real size against Bifrost's limit, then an estimate of how many of those bytes each
+// package accounts for, from the bundle's hidden source map, with the bytes the map gives no
+// package on a line of their own. --json gives the same as data, each estimate as estimatedBytes.
+//
 // fix --require <capability>@<revision> asks Eir to raise the module's minimum of a capability.
 // With --dry-run it previews the change and writes nothing; with --apply it makes it, and with
 // --plan <planId> as well only if the plan a dry run gave is still the one the module gives. The
 // change goes to stdout as a diff and the preview's, or the fresh check's, diagnostics to stderr,
 // and --json gives the same as the formatter's JSON, with the planId.
 //
-// The exit codes: 0 when it built, released, planned, applied or found nothing to change, or when
-// Ctrl-C stopped dev, 1 when it refused, as for a build the type check stopped, a manifest Bifrost
-// wouldn't take or a fix whose plan is stale, 2 for a usage it doesn't take, with the usage on
-// stderr, and 3 when something went wrong in the tools themselves rather than in the module, such
-// as TypeScript missing or a bug. With --json anywhere in the args, stdout holds one JSON document
-// whatever happens, a usage it doesn't take included, apart from dev, which gives a line of it for
-// each build.
-// Each command loads its own code only when it runs, so only building loads the bundler.
+// The exit codes: 0 when it built, released, analysed, planned, applied or found nothing to change,
+// or when Ctrl-C stopped dev, 1 when it refused, as for a build the type check stopped, a manifest
+// Bifrost wouldn't take or a fix whose plan is stale, 2 for a usage it doesn't take, with the usage
+// on stderr, and 3 when something went wrong in the tools themselves rather than in the module,
+// such as TypeScript or Vitest missing or a bug, apart from test, whose status is Vitest's once
+// Vitest is running. With --json anywhere in the args, stdout holds one JSON document whatever
+// happens, a usage it doesn't take included, apart from dev, which gives a line of it for each
+// build.
+// Each command loads its own code only when it runs, so only building and analyze load the bundler,
+// and only test loads Vitest.
 import { realpathSync } from 'node:fs'
 import { relative } from 'node:path'
 
@@ -45,6 +59,8 @@ type Command =
       readonly json: boolean
       readonly allowUnchecked: boolean
     }
+  | { readonly name: 'test'; readonly json: false; readonly args: readonly string[] }
+  | { readonly name: 'analyze'; readonly json: boolean }
   | {
       readonly name: 'fix'
       readonly json: boolean
@@ -55,10 +71,18 @@ type Command =
     }
 
 // The command the args ask for, or undefined for a usage it doesn't take: build or dev with --json
-// and --allow-unchecked, each once at most, release with one tag and --allow-unchecked, or fix.
+// and --allow-unchecked, each once at most, release with one tag and --allow-unchecked, analyze
+// with --json at most once, test, or fix.
 function parse(args: readonly string[]): Command | undefined {
   const [name, ...rest] = args
   if (name === 'fix') return parseFix(rest)
+  if (name === 'test') return parseTest(rest)
+  if (name === 'analyze') {
+    if (rest.length === 0 || (rest.length === 1 && rest[0] === '--json')) {
+      return { name, json: rest.length === 1 }
+    }
+    return undefined
+  }
   const flags = rest.filter(arg => arg.startsWith('--'))
   const given = rest.filter(arg => !arg.startsWith('--'))
   const building = name === 'build' || name === 'dev'
@@ -74,6 +98,26 @@ function parse(args: readonly string[]): Command | undefined {
     return { name, tag, json, allowUnchecked }
   }
   return undefined
+}
+
+// test with whatever Vitest takes after it, apart from the options that would swap the SDK's
+// config or the module's folder for another, and --json, which the command keeps for its own JSON.
+// Vitest's parser reads each of those by its long name and by its one-letter alias with one dash or
+// two (-r and --r for --root, -c and --c for --config, -p and --p for --project), with no- in
+// front, a value after = or a field after a dot, and a one-letter alias in a cluster (-wr), so
+// every one of those is refused, and so is any shorter start of a long name (--roo), in case a
+// later parser takes unique prefixes. What comes after a -- is Vitest's alone.
+const keptFromVitest = ['config', 'configLoader', 'config-loader', 'root', 'dir', 'project', 'json']
+
+function parseTest(args: readonly string[]): Command | undefined {
+  const end = args.indexOf('--')
+  const options = end === -1 ? args : args.slice(0, end)
+  const swaps = (arg: string) => {
+    if (!arg.startsWith('--')) return /^-[A-Za-z]*[crp]/.test(arg)
+    const name = arg.slice(2).replace(/^no-/, '').split(/[=.]/)[0] ?? ''
+    return name !== '' && keptFromVitest.some(each => each.startsWith(name))
+  }
+  return options.some(swaps) ? undefined : { name: 'test', json: false, args }
 }
 
 // fix with --require <capability>@<revision> and one of --dry-run or --apply, --plan <planId> only
@@ -152,6 +196,11 @@ async function main(command: Command): Promise<number> {
   const root = process.cwd()
   if (command.name === 'fix') return fix(command, root)
   if (command.name === 'dev') return dev(command, root)
+  if (command.name === 'analyze') return analyze(command, root)
+  if (command.name === 'test') {
+    const { runTests } = await import('./testing/run-tests.ts')
+    return runTests(root, command.args)
+  }
   if (command.name === 'build') {
     const { buildModule } = await import('./build/index.ts')
     const built = await buildModule({ root, allowUnchecked: command.allowUnchecked })
@@ -206,6 +255,22 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
 }
 
 type Change = import('./eir/index.ts').Change
+
+// What analyze found: the size and the estimates on stdout, with what the bundler said on stderr as
+// build shows it, or with --json, the same as data, outcome analyzed. Over the limit is still an
+// analysis, so it exits 0, and the JSON's bytes and limit say whether it fits.
+async function analyze(command: { readonly json: boolean }, root: string): Promise<number> {
+  const { analyzeModule } = await import('./build/module-build.ts')
+  const { findings, ...analysis } = await analyzeModule({ root })
+  const { format } = await formatter()
+  if (command.json) {
+    console.log(format.formatJSON({ findings }, { outcome: 'analyzed', ...analysis }))
+    return exitCodes.done
+  }
+  await show([], findings)
+  console.log(format.formatAnalysis(analysis))
+  return exitCodes.done
+}
 
 // The dev session, until Ctrl-C or a TERM stops it, with each build's outcome shown as build shows
 // its own: what a build that went ahead found, when it isn't what the last one showed, and a
