@@ -148,8 +148,9 @@ function placesOf(each: ModuleDiagnostic): string[] {
   return [each.file, declared].flatMap(file => (typeof file === 'string' ? [file] : []))
 }
 
-// A tsconfig, by the names TypeScript's own and the module's take, which only ever adds to what
-// the check takes as one: anything else it read is judged as a source.
+// A tsconfig, by its name, as the compiler hands over the files a check read, its sources and its
+// tsconfigs, in one list. A config under any other name, such as base.json, is judged as a source,
+// so the name can only ever keep something from showing, never let it show.
 const isConfig = (file: string) => /^[jt]sconfig(?:\.[^/]*)?\.json$/.test(basename(file))
 
 // The framework doing the check, whose own types a module's are checked against, and the

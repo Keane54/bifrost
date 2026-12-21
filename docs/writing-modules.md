@@ -245,12 +245,15 @@ still refuses a call the host doesn't have when the module runs.
 
 What the check finds only shows while everything it read is the module's own, TypeScript's, the
 framework's, or from a package the module declares and that package's types, as TypeScript's
-messages can quote any file the check reads. If a dependency's types lead it to a file outside
-those, such as one beside the module, everything it found gives way to BF-INP-001 naming that file,
-the same refusal the bundle gives a file outside the module's dependencies, and shared source beside
-the module counts as outside here unless it's a package the module declares. A tsconfig you extend
-from outside the folder, such as a workspace's base config, is your own setting, so it doesn't
-count.
+messages can quote any file the check reads. devDependencies count here, so a package you only
+import types from can live there, as a type-only import never reaches the bundle. If a package's
+types lead the check to a file outside all of those, such as one beside the module, everything it
+found gives way to BF-INP-001 naming that file, the same refusal the bundle gives a file outside the
+module's dependencies, and shared source beside the module counts as outside here unless it's a
+package the module declares. A tsconfig you extend from outside the folder, such as a workspace's
+base config, is your own setting, so it doesn't count, as long as its name starts with `tsconfig`
+or `jsconfig` and ends in `.json`: the check knows a config by its name, so a `base.json` outside
+the folder counts as a file outside.
 
 The bundle has checks of its own. Everything in it has to come from the module's own files or a
 package it declares in `dependencies` or `optionalDependencies`, and from what those packages

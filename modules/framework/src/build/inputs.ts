@@ -413,10 +413,11 @@ export async function checkInputs(
 // What a check of the module's types may show. The check reads more than the bundle does, such as
 // TypeScript's libs and every declaration file a package's types lead to, and its diagnostics quote
 // the code they're about, so a file can show only when the module owns it, or when it belongs to
-// the framework or the TypeScript doing the check, to a package the module declares for run time,
-// to one those declare in turn, or to the type package of any of them, each where Node would find
-// it from the package that declares it. The check gives no importers, so it's judged by owner
-// alone.
+// the framework or the TypeScript doing the check, to a package the module declares, its
+// devDependencies among them, as a type-only import of one never reaches the bundle, to one those
+// declare in turn, or to the type package of any of them, each where Node would find it from the
+// package that declares it. A file outside every package is never in it. The check gives no
+// importers, so it's judged by owner alone.
 export interface TypeView {
   // BF-INP-001 for a file outside the view, by its full path, or null for one in it.
   readonly outside: (file: string) => Finding | null
@@ -439,7 +440,8 @@ export function typeView(options: {
     if (inView.has(dir)) continue
     inView.add(dir)
     const json = dir === root ? own : (readPackage(dir) ?? {})
-    for (const name of declaredNames(json, dir === root)) {
+    const development = dir === root ? Object.keys(own.devDependencies ?? {}) : []
+    for (const name of [...declaredNames(json, dir === root), ...development]) {
       for (const each of [name, typePackageOf(name)]) {
         const found = each === null ? null : installed(each, join(dir, 'package.json'))
         const real = found === null ? null : realPath(dirname(found))

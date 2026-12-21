@@ -742,14 +742,21 @@ test('onlyWhatTheRuleLetsInCanShow', async t => {
 })
 
 // What the type check may show, by who owns each file it read: the module's own, a package it
-// declares and what that declares in turn, the type package of a declared one and what that
-// declares, the TypeScript doing the check and the platform package it declares, which holds its
-// libs, and the framework doing it and its peers. Not a file in the module's node_modules that no
-// package there names, a package that's installed but not declared, a file outside any package,
-// or a package nothing declares.
+// declares, devDependencies among them, and what that declares in turn, the type package of a
+// declared one and what that declares, the TypeScript doing the check and the platform package it
+// declares, which holds its libs, and the framework doing it and its peers. Not a file in the
+// module's node_modules that no package there names, a package that's installed but not declared,
+// a file outside any package, or a package nothing declares.
 test('theTypeCheckSeesTheModuleWhatItDeclaresAndItsTools', t => {
   const { root, at } = layout(t, {
     ...installed,
+    'notes/package.json': pkg({
+      name: 'notes',
+      dependencies: { react: '1', 'dep-a': '1' },
+      devDependencies: { shapes: '1' },
+    }),
+    'notes/node_modules/shapes/package.json': pkg({ name: 'shapes' }),
+    'notes/node_modules/shapes/index.d.ts': '',
     'notes/node_modules/@types/react': '->../.pnpm/@types+react@1/node_modules/@types/react',
     'notes/node_modules/.pnpm/@types+react@1/node_modules/@types/react/package.json': pkg({
       name: '@types/react',
@@ -794,6 +801,7 @@ test('theTypeCheckSeesTheModuleWhatItDeclaresAndItsTools', t => {
     'notes/package.json',
     'notes/node_modules/react/index.js',
     'notes/node_modules/.pnpm/dep-a@1/node_modules/dep-b/index.js',
+    'notes/node_modules/shapes/index.d.ts',
     'notes/node_modules/@types/react/index.d.ts',
     'notes/node_modules/.pnpm/csstype@1/node_modules/csstype/index.d.ts',
     'tools/typescript/node_modules/@typescript/native/lib/lib.es5.d.ts',
