@@ -8,10 +8,10 @@ draws the panels itself, so a module looks and behaves like the rest of the app 
 anything the user hasn't allowed. Heimdall is the part of Bifrost in between: it checks everything
 a module sends before it reaches the screen, and every call it makes before Bifrost answers.
 
-This guide goes from nothing to a released module: making one with the scaffold, what's in it, the
-building blocks and the hooks, how text and storage work, module jobs, reading Slack, links and
-sample data, trying it in Bifrost Dev, testing it, releasing it and keeping its framework up to
-date.
+This guide goes from nothing to a released module: making one with the scaffold, what's in it,
+what the build checks and how to read what it finds, the building blocks and the hooks, how text
+and storage work, module jobs, reading Slack, links and sample data, trying it in Bifrost Dev,
+testing it, releasing it and keeping its framework up to date.
 [`behaviour/modules.md`](behaviour/modules.md) has every rule Bifrost keeps, in full, and this
 guide points there for the details.
 
@@ -265,11 +265,44 @@ in the output and in `--json`, and none of them touches `dist`.
 `module.js` can be up to 4 MiB, and a build that's bigger is refused. `pnpm exec bifrost-module
 analyze` shows where the bytes go: it bundles the module as the build does, without the type check
 and without writing anything, and prints the real size against the limit, then an estimate for
-each package, your own code among them, largest first, with what no package accounts for, such as
-the bundler's wrapper, on the last line under a dash. Only the real size is exact, as the estimates
-come from the bundle's source map, which credits code the minifier merged to whichever source came
-just before it, but they always add up to the real size, and they're usually enough to tell which
-dependency to trim. `--json` gives the same as data, each estimate as `estimatedBytes`.
+each package, your own code among them, largest first, and last the bytes no package accounts for,
+such as the bundler's wrapper. Only the real size is exact, as the estimates come from the bundle's
+source map, which credits code the minifier merged to whichever source came just before it, but they
+always add up to the real size, and they're usually enough to tell which dependency to trim.
+`--json` gives the same as data, each estimate as `estimatedBytes`.
+
+### Reading what the build found
+
+What the type check and the bundle find goes to stderr, one finding after another in the order of
+where each one is, so stdout only ever has the line that says what was built. Each finding reads
+`<file>:<line>:<column> - <code>: <message>`, leaving out whatever part of the place it hasn't got,
+with what you can do about it indented underneath. TypeScript's own errors keep their `TS` codes,
+the bundler's warnings keep Rolldown's, such as `EVAL`, at their place in your file as you wrote it
+and with Rolldown's help under them, and Bifrost's checks have codes of their own that stay the
+same from one release to the next, so they're the thing to search for or branch on:
+
+| Code | What it's about |
+| --- | --- |
+| BF-CAP-001 | A call from a later revision than the module guarantees, made without testing for it (see "Hooks and calls") |
+| BF-CAP-002 | A `requires` entry this framework can't meet, a revision it hasn't got or a capability it doesn't know |
+| BF-CAP-003 | A setting the capability checks need, such as `strictNullChecks`, turned off in your tsconfig |
+| BF-CAP-004 | A file the type check couldn't look at, which `--allow-unchecked` lets through |
+| BF-CAP-005 | Types that declare APIs Bifrost may not have, brought in by a dependency, a file of the module's own or its own `lib` or `types` setting, or a tsconfig that doesn't extend the framework's module settings, which is a warning |
+| BF-CAP-006 | An API the module runtime hasn't got, either not yet on the oldest macOS Bifrost runs on or never, such as `fetch` (see "Compatibility reference") |
+| BF-INP-001 to 008 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules or a stylesheet |
+| BF-SYN-001 to 004 | Code in `module.js` that JavaScriptCore on macOS 26.0 can't run: a form it hasn't got, a regular expression, other syntax it doesn't know, or `module.js` not parsing as a script |
+| BF-LIM-001 | `module.js` over 4 MiB |
+| BF-PUB-001, BF-PUB-002 | `dist` couldn't be written, as another build or `bifrost-module dev` holds it, or a write failed |
+
+A few of these don't have their words yet, so the text says little or nothing about them for now,
+and `--json` has every detail. With `--json` the command puts one JSON document on stdout and
+nothing else: `schemaVersion`, which only goes up if a reader of this one would misread it, an
+`outcome`, what was built when it was, and `diagnostics`, every finding with every field it has,
+such as a BF-CAP-001's `operation`, `minimum` and `introduced`, so a script or an agent can act on
+the fields without reading the text. The exit code says how it went whichever way you run it: 0
+when it built, 1 when it refused, as for a build the type check stopped, 2 for a usage it doesn't
+take, and 3 when the tools themselves went wrong rather than your module, such as TypeScript
+missing.
 
 ## Building blocks
 
@@ -373,6 +406,16 @@ If you'd rather not keep a fallback, require the revision that brings the call i
 `bifrost-module fix --require slack@3 --dry-run` shows the change it would make to
 `bifrost-module.json` and what the type check would find afterwards, and `--apply` makes it. The
 call is always there after that, but a Bifrost older than that revision won't start the module.
+
+`bifrost-module fix` only ever adds or changes the one `requires` entry it was asked for and leaves
+every other entry in the manifest as it was. It changes nothing when the module already counts on
+that revision, whether from `requires`, a permission or the baseline, so running it twice is safe,
+and a revision this framework hasn't got is refused with BF-CAP-002. `--apply` works the change out
+afresh, writes nothing if the manifest changed after it read it, and checks the module again once
+it's written. A script or an agent can preview and apply exactly the same thing: `--dry-run --json`
+gives the change, the diagnostics and a `planId`, and `--apply --plan <planId>` applies that plan
+only if nothing it rests on has changed since, a comment in your code included, so run the dry run
+again when it refuses. A build never changes the manifest itself.
 
 Whether a call is there says nothing about what the user allowed, so one you've tested for can
 still be refused with `not-allowed`. A hook over a call that isn't there makes no call and reports
@@ -744,6 +787,16 @@ uses, such as new sample data while it runs on real data, restarts nothing. The 
 `console` lines, why the module was paused if it was, and "Reloaded after its files changed." after
 each build, each line with the module's id in front.
 
+Rather than building after every edit yourself, run `pnpm exec bifrost-module dev` in the module's
+folder. It builds the module as `pnpm build` does and then again each time you save, until you stop
+it with Ctrl-C, so Bifrost reloads the module after every edit. Each build goes through the same
+checks, so a type error leaves `dist`, and the module in Bifrost, as they were. It shows what each
+build found as `pnpm build` does, once until it changes, though a build that went ahead doesn't say
+so yet, and `--json` gives a line of JSON for each build as it finishes, with what it built and how
+long the type check, the bundle and the write took. `bifrost-module dev` holds `dist` while it runs,
+so a `pnpm build` beside it waits and then refuses with BF-PUB-001. It keeps the framework it
+started with, so after you update the framework, TypeScript or Vite, stop it and start it again.
+
 Use sample data, on the module's row in Settings > Modules, answers its calls from
 `sample-data.json` in `dist` and never reaches the real data, and the badge then reads "Sample
 data". Switching it either way starts the module afresh. While it's on, every permission the
@@ -1102,18 +1155,23 @@ unaffected. To take them out too, revert these as well, in this order, and run t
 commands again:
 
 ```sh
-git revert --no-edit 42873d33 4b0abb85 c308d6b1 6a660660 af139301
+git revert --no-edit 6439125a 2e8b6f01 42873d33 4b0abb85 c308d6b1 6a660660 af139301
 ```
 
 | Commit | Subject |
 | --- | --- |
+| 6439125a | docs: put right the details the D2 review found in the module guide |
+| 2e8b6f01 | docs: bring the module guide and the READMEs up to the workflow that ships |
 | 42873d33 | test(framework): say test trips the Vitest refusal in its own process |
 | 4b0abb85 | fix(framework): refuse every form Vitest reads test's kept options by |
 | c308d6b1 | docs(framework): say test runs the module's own Vitest without leaning on the scaffold |
 | 6a660660 | feat(framework): add bifrost-module test, which runs Vitest with the config the SDK ships |
 | af139301 | feat(framework): add bifrost-module analyze, with each package's estimated bytes |
 
-The first three are fixes to what the fourth adds, so they go first.
+The first two rewrote lines in the framework's README and this guide next to the ones test and
+analyze brought, so they go first, and they take the guide's table of codes, its notes on fix and
+dev and the scaffold README's command list with them, which is fine, as that list names analyze.
+The next three are fixes to what the sixth adds, so they come before it.
 
 A module scaffolded while the scaffold used Vitest pins Vitest and runs `bifrost-module test`, and
 it keeps working for as long as it stays on the framework version it pins, as its lockfile holds

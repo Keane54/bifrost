@@ -26,10 +26,11 @@ pnpm build
 ```
 
 Then, in Bifrost Dev with Developer mode on, use Load from folder… in Settings > Modules and pick
-the `dist` folder. When you commit, include `pnpm-lock.yaml`, as the release workflow installs
-exactly what's in it. The module's own README covers its commands, trying it in Bifrost and
-releasing, and Bifrost's module guide, `docs/writing-modules.md` in the Bifrost repo, covers the
-rest.
+the `dist` folder, and run `pnpm exec bifrost-module dev` to build it again each time you save, so
+Bifrost reloads it as you work. When you commit, include `pnpm-lock.yaml`, as the release
+workflow installs exactly what's in it. The module's own README covers its commands, trying it in
+Bifrost and releasing, and Bifrost's module guide, `docs/writing-modules.md` in the Bifrost repo,
+covers the rest.
 
 The new module pins `@bifrost-modules/module-framework` at this package's own version, so it starts
 on the framework it was released with, and pins React, Vite, Vitest, TypeScript and Biome exactly
