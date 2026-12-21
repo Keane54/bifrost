@@ -2,21 +2,22 @@
 // reaches the network or a real repo. Vitest runs this file as it is:
 // pnpm exec vitest run framework/test/release.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 
 import type { TestContext } from 'vitest'
 import { test } from 'vitest'
 
+import { buildModule, sha256 } from '../src/build/index.ts'
 import { attachRelease } from '../src/release/index.ts'
-import type { FakeGhOptions } from './fake-gh.ts'
+import type { FakeGh, FakeGhOptions } from './fake-gh.ts'
 import { fakeGh } from './fake-gh.ts'
-import { manifest, tempModule } from './temp-module.ts'
+import { code, manifest, tempModule } from './temp-module.ts'
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
 
 const read = ['api', 'repos/{owner}/{repo}/releases/tags/v1.2.0']
-const files = ['dist/bifrost-module.json', 'dist/module.js']
+const files = ['bifrost-module.json', 'module.js']
 const flags = (...more: string[]) => ['--verify-tag', '--generate-notes', ...more]
 
 // A module at version (1.2.0 by default) with any other files given, and a fake gh.
@@ -31,6 +32,11 @@ function setUp(
 }
 
 const refusal = (message: string) => ({ name: 'ReleaseError', message })
+
+// The fake's calls with each file gh was given by its name, as the folder of private copies the
+// release gives gh is a new one every time (thePrivateCopiesGoWhenTheReleaseIsDone looks at it).
+const shown = (fake: FakeGh) =>
+  fake.calls().map(call => call.map(arg => (isAbsolute(arg) ? basename(arg) : arg)))
 
 test('aTagThatIsntTheVersionStopsBeforeAnyBuild', async t => {
   const { root, fake } = setUp(t, {}, '1.2.0', { 'dist/old.js': 'the last build' })
@@ -50,13 +56,13 @@ test('aNewReleaseGetsExactlyTheTwoFiles', async t => {
   const { root, fake } = setUp(t)
   await attachRelease('v1.2.0', { root, gh: fake.gh })
   const create = ['release', 'create', 'v1.2.0', ...files, '--verify-tag', '--generate-notes']
-  assert.deepEqual(fake.calls(), [read, create, read])
+  assert.deepEqual(shown(fake), [read, create, read])
 })
 
 test('aTagWithoutTheVIsTakenToo', async t => {
   const { root, fake } = setUp(t)
   await attachRelease('1.2.0', { root, gh: fake.gh })
-  assert.deepEqual(fake.calls()[1], ['release', 'create', '1.2.0', ...files, ...flags()])
+  assert.deepEqual(shown(fake)[1], ['release', 'create', '1.2.0', ...files, ...flags()])
 })
 
 test('aStaleFileInDistNeverGoesUp', async t => {
@@ -75,7 +81,7 @@ test('aStaleFileInDistNeverGoesUp', async t => {
   // Even a module with sample data releases only the two files Bifrost installs from.
   const sampled = setUp(t, {}, '1.2.0', { 'sample-data.json': '{"version": 1}' })
   await attachRelease('v1.2.0', { root: sampled.root, gh: sampled.fake.gh })
-  assert.deepEqual(sampled.fake.calls()[1], ['release', 'create', 'v1.2.0', ...files, ...flags()])
+  assert.deepEqual(shown(sampled.fake)[1], ['release', 'create', 'v1.2.0', ...files, ...flags()])
 })
 
 test('aReleaseThatAlreadyHasAFileIsRefused', async t => {
@@ -98,7 +104,7 @@ test('anEmptyExistingReleaseGetsTheFilesUploaded', async t => {
   for (const assets of [[], [{ name: 'notes.txt', digest: null }]]) {
     const { root, fake } = setUp(t, { release: { assets } })
     await attachRelease('v1.2.0', { root, gh: fake.gh })
-    assert.deepEqual(fake.calls(), [read, ['release', 'upload', 'v1.2.0', ...files], read])
+    assert.deepEqual(shown(fake), [read, ['release', 'upload', 'v1.2.0', ...files], read])
     assert.ok(!fake.calls().flat().includes('--clobber'))
   }
 })
@@ -107,7 +113,7 @@ test('aPrereleaseVersionIsMarkedPrerelease', async t => {
   const { root, fake } = setUp(t, {}, '1.0.0-beta.1')
   await attachRelease('v1.0.0-beta.1', { root, gh: fake.gh })
   const create = ['release', 'create', 'v1.0.0-beta.1', ...files, ...flags('--prerelease')]
-  assert.deepEqual(fake.calls()[1], create)
+  assert.deepEqual(shown(fake)[1], create)
 })
 
 test('aDigestThatDoesntMatchFailsTheRelease', async t => {
@@ -204,4 +210,66 @@ test('aGhThatIgnoresSigtermIsStillStopped', { timeout: 10_000 }, async t => {
     ),
   )
   assert.ok(Date.now() - started < 5_000, 'gh outlived its limit')
+})
+
+// MARK: What goes up is what the release built
+
+// The files a call gave gh, by their full paths.
+const given = (call: readonly string[]) => call.slice(3).filter(arg => !arg.startsWith('--'))
+
+// A build into the same folder while the release waits on GitHub, as a second build or a dev
+// session beside it can make, never changes what goes up: the release still gets both files of the
+// build it made, under their own names, whether it's creating the release or adding to an empty
+// one, and GitHub's checksums match them.
+test.for([
+  { path: 'creating the release', release: null },
+  { path: 'adding to an empty release', release: { assets: [] } },
+])('aBuildWhileTheReleaseWaitsNeverChangesWhatGoesUp ($path)', async ({ release }, t) => {
+  const { root, fake } = setUp(t, { release, pause: 'api' })
+  const releasing = attachRelease('v1.2.0', { root, gh: fake.gh })
+  await fake.paused()
+  const built = ['bifrost-module.json', 'module.js'].map(name =>
+    readFileSync(join(root, 'dist', name)),
+  )
+  writeFileSync(join(root, 'bifrost-module.json'), json(manifest({ version: '1.2.1' })))
+  writeFileSync(join(root, 'src', 'module.tsx'), `${code}console.log('1.2.1')\n`)
+  const next = await buildModule({ root })
+  assert.notEqual(next.codeSha256, sha256(built[1] as Buffer))
+  fake.resume()
+  await releasing
+  const assets = fake.release()?.assets.map(({ name, digest }) => [name, digest])
+  assert.deepEqual(assets, [
+    ['bifrost-module.json', `sha256:${sha256(built[0] as Buffer)}`],
+    ['module.js', `sha256:${sha256(built[1] as Buffer)}`],
+  ])
+})
+
+// The release puts up copies of its own, kept apart from the out folder and gone once it's done,
+// whether gh went up, failed or was stopped for taking too long. Only the call that hangs gets the
+// short limit, as just starting the fake can take a while on a busy Mac.
+test.for([
+  { how: 'it went up', gh: {}, rejects: false, write: 120_000 },
+  { how: 'creating failed', gh: { fail: 'release create' }, rejects: true, write: 120_000 },
+  {
+    how: 'uploading failed',
+    gh: { release: { assets: [] }, fail: 'release upload' },
+    rejects: true,
+    write: 120_000,
+  },
+  { how: 'creating took too long', gh: { hang: 'release create' }, rejects: true, write: 1000 },
+])('thePrivateCopiesGoWhenTheReleaseIsDone ($how)', async ({ gh, rejects, write }, t) => {
+  const { root, fake } = setUp(t, gh)
+  const releasing = attachRelease('v1.2.0', { root, gh: fake.gh, timeouts: { write } })
+  if (rejects) await assert.rejects(releasing, { name: 'ReleaseError' })
+  else await releasing
+  const [, call = []] = fake.calls()
+  const paths = given(call)
+  assert.deepEqual(
+    paths.map(path => basename(path)),
+    ['bifrost-module.json', 'module.js'],
+  )
+  for (const path of paths) {
+    assert.ok(isAbsolute(path) && relative(join(root, 'dist'), path).startsWith('..'), path)
+    assert.ok(!existsSync(dirname(path)), `${dirname(path)} is still there`)
+  }
 })
