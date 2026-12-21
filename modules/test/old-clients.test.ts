@@ -3,7 +3,8 @@
 // only when every suite it lists says it passed, so a filter that misses one, or a suite that's
 // skipped, fails the step rather than passing with nothing checked, and it says which suites
 // failed and which didn't run. Its filter and its list have to name every suite that needs the
-// real host, which the first test holds to the Swift. The others run the script itself in a folder
+// real host, apart from the ones that only run when they're asked for, which the first test holds
+// to the Swift. The others run the script itself in a folder
 // of its own laid out like the repo, with a swift on the PATH that prints what the test gives it,
 // so nothing is built and no host starts.
 import assert from 'node:assert/strict'
@@ -133,13 +134,19 @@ function heimdallSuites(): SwiftSuite[] {
     .flatMap(path => suitesIn(path, readFileSync(join(folder, path), 'utf8')))
 }
 
+// The real-host suites that only run when they're asked for, each behind a gate of its own, so the
+// script leaves them out: it would report each as not run. A new one still needs its name here.
+const onDemand = ['Build timing']
+
 test('theScriptRunsEveryRealHostSuite', () => {
   const realHost = heimdallSuites().filter(suite => suite.realHost)
   // The script greps for the name swift test prints in quotes, which only a display name gets.
   for (const suite of realHost) {
     assert.ok(suite.name !== undefined, `${suite.file}:${suite.line} needs a display name`)
   }
-  assert.deepEqual(realHost.map(suite => suite.name).sort(), [...listed].sort())
+  const names = realHost.map(suite => suite.name ?? '')
+  for (const name of onDemand) assert.ok(names.includes(name), `${name} is no longer a suite`)
+  assert.deepEqual(names.filter(name => !onDemand.includes(name)).sort(), [...listed].sort())
   assert.deepEqual(listed, [
     'Old clients in the real host',
     'Module runtime in the real host',
@@ -148,7 +155,11 @@ test('theScriptRunsEveryRealHostSuite', () => {
   ])
   // swift test matches the filter against each test's id, which starts with the target and type.
   const picks = new RegExp(filter)
-  for (const suite of realHost) assert.match(`HeimdallTests.${suite.type}/test()`, picks)
+  for (const suite of realHost) {
+    const id = `HeimdallTests.${suite.type}/test()`
+    if (onDemand.includes(suite.name ?? '')) assert.doesNotMatch(id, picks)
+    else assert.match(id, picks)
+  }
 })
 
 // The reading finds a real-host suite however it's written, and fails on a form it can't read
