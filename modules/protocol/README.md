@@ -389,10 +389,26 @@ Nothing was written. Undo these changes, or add the new call or limit beside the
 so you keep the range, and where a call really has to work another way, add a new call beside it.
 
 Now say another branch lands its own slack 2, `slack.reactions`, first. Bring your branch up to
-date with main, by merging it in or with Update branch, and run the generator again: it plans
-against the new main, so reactions keeps 2 and search moves to 3. Where git shows a conflict in
-`wire.lock.json` or a generated file, take main's side and run the generator rather than picking
-either revision by hand, and push, so CI checks the result against the new base.
+date with main and run the generator again, so it plans against the new main: reactions keeps 2
+and search moves to 3. If main went in without a conflict, or with Update branch, the plain command
+does it, as your branch's last commit then has main in it.
+
+If the merge stops on a conflict, which it usually does in `wire.lock.json`, don't pick either
+revision by hand. Settle the specs first, keeping both changes, then take main's side of the lock
+and of any generated file that conflicts, and name the main you're merging as the base:
+
+```sh
+git checkout --theirs modules/protocol/wire.lock.json
+node modules/protocol/generate.ts --base MERGE_HEAD
+```
+
+Leaving the base out there gives the wrong answer, and `--check` agrees with it. Until you commit
+the merge your last commit is still the old one, so the generator plans against the main you first
+branched from and gives search the 2 that reactions already has. It should say `slack 2 -> 3`.
+Commit the merge with what it wrote, run `node modules/protocol/generate.ts --check`, which now
+finds the new main without being told, and push, so CI checks the result against the new base. When
+you rebase onto `origin/main` instead, the plain command is right during a conflict too, though
+main's side is then `--ours`.
 
 When a call has to change in a way the rules refuse, add its replacement beside it and keep the old
 one working through an adapter in the service, so installed modules get the same answers, defaults
