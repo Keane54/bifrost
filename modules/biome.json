@@ -13,7 +13,6 @@
       "!framework/src/client/generated",
       "!framework/src/testing/generated",
       "!framework/test/fixtures/generated",
-      "!capcheck/b3/generated",
       "!protocol/capabilities",
       "!protocol/core.json",
       "!protocol/wire.lock.json",
