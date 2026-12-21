@@ -339,6 +339,63 @@ test.each(['a file', 'a folder'])('aMarkerLinkedTo %s is never written through',
   assert.deepEqual(listing(out), withSample)
 })
 
+// A first publication that stops part way leaves its marker beside part of the new build, and the
+// next one keeps that very file until its record's in, so the folder never has neither the marker
+// nor a record while it holds a mix, which Bifrost would read as a legacy module. The test writes
+// into the marker, so a new one can be told apart on any file system, even one that gives it the
+// old one's inode.
+test.each(['module.js', 'sample-data.json', 'bifrost-module.json'] as const)(
+  'theMarkerAFirstPublicationLeftAfter %s staysUntilTheRecord',
+  async at => {
+    const out = folder({ onTestFinished })
+    legacy(out, buildA)
+    await stoppedAt(out, buildB, at)
+    const marker = join(out, names.marker)
+    writeFileSync(marker, 'left')
+    const { ino } = lstatSync(marker)
+    const kept: [PublishStep, boolean][] = []
+    await publish(out, buildB, {
+      afterStep: step => {
+        const same = existsSync(marker) && lstatSync(marker).ino === ino
+        kept.push([step, same && readFileSync(marker, 'utf8') === 'left'])
+      },
+    })
+    assert.deepEqual(kept.at(-1), ['cleaned', false])
+    const before = kept.slice(0, -1)
+    assert.deepEqual(
+      before.slice(0, 3).map(([step]) => step),
+      ['locked', 'recovered', 'marked'],
+    )
+    assert.equal(before.at(-1)?.[0], 'committed')
+    assert.deepEqual(
+      before.filter(([, same]) => !same),
+      [],
+    )
+    assert.equal(holding(out, buildB), buildB)
+    assert.deepEqual(listing(out), withSample)
+  },
+)
+
+// A folder with the marker's name, which a module's repo could carry, already marks the folder,
+// and nothing is ever written into it, so it stays the marker until the record's in and then goes
+// with whatever it holds.
+test('aFolderWithTheMarkersNameIsTheMarkerUntilTheRecord', async t => {
+  const out = folder(t)
+  const marker = join(out, names.marker)
+  mkdirSync(marker, { recursive: true })
+  writeFileSync(join(marker, 'inside.txt'), 'kept until the record\n')
+  const { ino } = lstatSync(marker)
+  const seen: [PublishStep, boolean][] = []
+  await publish(out, buildA, {
+    afterStep: step => void seen.push([step, existsSync(marker) && lstatSync(marker).ino === ino]),
+  })
+  assert.deepEqual(
+    seen.filter(([, same]) => !same).map(([step]) => step),
+    ['cleaned'],
+  )
+  assert.deepEqual(listing(out), withSample)
+})
+
 test('aWriteThatFailsSaysCouldntUpdateAndLeavesTheFolderUnfinished', async t => {
   const out = folder(t)
   await publish(out, buildA)

@@ -18,7 +18,10 @@
 // built with no record. A folder with a record that doesn't match its files already reads as
 // unfinished, but a first publication into an empty folder, or into one an older SDK wrote, has no
 // record to mismatch, and moving an old record aside would leave exactly that. So the marker goes
-// in first, and Bifrost reads a folder that has it, and no record that matches, as unfinished.
+// in first, and Bifrost reads a folder that has it, and no record that matches, as unfinished. It
+// stays in from then until the record is, across an interrupted publication and the one that
+// recovers it, and Bifrost looks for it and the record again once it has read a legacy folder's
+// files, so a publication that starts meanwhile can't hand it some of each build.
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -159,13 +162,19 @@ export async function publish(
     ]
     const changed = wanted.filter(([name, bytes]) => !holds(out, name, bytes)).map(([name]) => name)
     if (changed.length > 0 || !holds(out, publicationNames.record, record)) {
-      // Whatever has the marker's name goes first, as a link there, which a module's repo can
-      // carry, would have the write land wherever it points, and the marker is then made new, so
-      // it's never anything but a file of its own.
+      // The marker stays in from here until the record's in, with no moment without it, so a
+      // folder an interrupted publication left with part of a build never reads as a legacy
+      // module while this one recovers it. A plain file or a folder with its name already marks
+      // the folder and is left as it is, as nothing's ever written into the marker. Anything else
+      // there, such as a link, which a module's repo can carry and a write would follow, is
+      // replaced by a new empty file in one rename, which never follows it.
       const marker = join(out, publicationNames.marker)
       await writing(folder, () => {
-        rmSync(marker, { recursive: true, force: true })
-        writeFileSync(marker, '', { flag: 'wx' })
+        const found = lookAt(marker)
+        if (found?.isFile() || found?.isDirectory()) return
+        const fresh = `${marker}.${process.pid}.${randomUUID()}`
+        writeFileSync(fresh, '', { flag: 'wx' })
+        renameSync(fresh, marker)
       })
       await step('marked')
       await writing(folder, () => {
@@ -200,7 +209,7 @@ export async function publish(
         if (name === publicationNames.marker || name === publicationNames.staging) continue
         rmSync(join(out, name), { recursive: true, force: true })
       }
-      rmSync(join(out, publicationNames.marker), { force: true })
+      rmSync(join(out, publicationNames.marker), { recursive: true, force: true })
       rmSync(staging, { recursive: true, force: true })
     })
     await step('cleaned')
