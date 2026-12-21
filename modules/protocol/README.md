@@ -39,7 +39,8 @@ makes every output, checks them as a set, and writes each generated file that is
 make, the lock among them, through a temporary file that's renamed into place once they're all
 written, and removes any file in a generated folder that nothing makes any more. A rename swaps a
 whole file in, so a run that fails partway leaves every file as it was or as it should be, and
-says how many it wrote, which another run finishes. `--check` writes nothing and fails with each
+says how many it wrote, which another run finishes. When the change adds a call or a capability it
+ends with the files that still need changing by hand. `--check` writes nothing and fails with each
 file that's stale, which is the `capabilities` step of `scripts/check.sh`, so CI fails when
 someone edits a spec and forgets to generate.
 
@@ -577,7 +578,9 @@ but slack-read, so both need telling. On the framework's side `parseCall`, `call
 `refusalTexts`, `refusalCodes` and `limits` come from the generated index files, so the call only
 needs its place in `sampleAnswers` in `testing/sample.ts`, and in `bifrost` in `client/calls.ts`
 where that capability's calls are listed one by one, which the catalogue's test holds to the path
-the catalogue gives it. The harness checks a call's target with
+the catalogue gives it. Any type or enum the spec gains needs exporting from `client/calls.ts` and
+`client/index.ts`, so an author can name what a call gave them, and a framework test fails for one
+that isn't. The harness checks a call's target with
 `channelOf` in `testing/call-args.ts`, which is written by hand, so a new call that reads a channel,
 or names any other target, needs it there too.
 
@@ -586,3 +589,7 @@ A brand new capability needs a spec, its place in `core.json`'s list (and any ne
 or hand-written. `CapabilityServices` gets a field for it from the spec, so the compiler won't
 build until the core's `services` and `CapabilityServices.samples` hand it its service and its
 sample.
+
+You needn't remember all that, as a run that adds a call or a capability ends with the files it
+still needs changing by hand. It can't tell which you've already done, so it names them each time
+until the change is on main.

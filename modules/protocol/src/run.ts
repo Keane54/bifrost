@@ -35,6 +35,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { BaseError, fileAt, protocolIn, readBase } from './base.ts'
 import { loadSpecs, SpecError } from './check.ts'
 import { docsPath } from './emit-docs.ts'
+import { handEdits } from './hand-edits.ts'
 import type { Lock } from './lock.ts'
 import { lockText, readLock } from './lock.ts'
 import { checkOutput, generatedFolders, OutputError, outputs } from './outputs.ts'
@@ -87,6 +88,9 @@ export interface RunResult {
   // Each way the release table breaks its rules, by releases.json. When there's any, nothing was
   // written either.
   releaseRefusals: string[]
+  // The files a new call or capability still needs changed by hand, as lines to end the run with
+  // (handEdits).
+  byHand: string[]
   // The row record added.
   recorded?: ReleaseRow
   // The outputs that aren't on disk as the specs make them, and the generated files nothing
@@ -191,12 +195,14 @@ export function run(
     plan: plan.entries,
     breaches: plan.breaches,
     releaseRefusals: [],
+    byHand: [],
     ...(recorded === undefined ? {} : { recorded }),
     stale: [],
     written: [],
     removed: [],
   }
   if (result.breaches.length > 0) return result
+  result.byHand = handEdits(specs, plan.lock, plan.entries)
   // Recording a row needs the tags here anyway, so then every row has to have its tag, which
   // keeps a row no tag backs from riding in with it.
   result.releaseRefusals = tableProblems(
