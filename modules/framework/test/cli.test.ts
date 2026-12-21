@@ -12,7 +12,7 @@ import { onTestFinished, test } from 'vitest'
 
 import { sha256 } from '../src/build/index.ts'
 import { manifestRefusals } from '../src/build/manifest.ts'
-import { manifest, tempModule, tsconfig, usageLine } from './temp-module.ts'
+import { manifest, stops, tempModule, tsconfig, usageLine } from './temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
 const t = { onTestFinished }
@@ -61,6 +61,7 @@ const typeErrorRecord = {
   line: 1,
   column: 7,
   message: "Type 'string' is not assignable to type 'number'.",
+  blocks: true,
 }
 
 // A module with JavaScript the check can't look at, as checkJs is off.
@@ -293,7 +294,7 @@ test.each([
   assert.deepEqual(JSON.parse(done.stdout), {
     schemaVersion: 1,
     outcome: 'usage',
-    diagnostics: [{ message: done.stderr.trimEnd() }],
+    diagnostics: [{ message: done.stderr.trimEnd(), ...stops }],
   })
 })
 
@@ -326,7 +327,7 @@ test.each(tools)('$failure in JSON exits 3 as failed', ({ hook, reason }) => {
   assert.deepEqual(JSON.parse(done.stdout), {
     schemaVersion: 1,
     outcome: 'failed',
-    diagnostics: [{ message: reason }],
+    diagnostics: [{ message: reason, ...stops }],
   })
 })
 
@@ -395,7 +396,12 @@ const machine: {
       schemaVersion: 1,
       outcome: 'refused',
       diagnostics: [
-        { file: 'bifrost-module.json', message: manifestRefusals.badID, refusal: 'badID' },
+        {
+          file: 'bifrost-module.json',
+          message: manifestRefusals.badID,
+          refusal: 'badID',
+          ...stops,
+        },
       ],
     }),
   },
@@ -424,7 +430,16 @@ test('aPartiallyValidatedBuildSaysSoInJson', () => {
       column: null,
       reason: 'checkJs',
       tsconfig: 'tsconfig.json',
+      message: 'Capability checks skipped for this file.',
+      category: 'error',
+      blocks: false,
+      remedies: ['Enable checkJs or add // @ts-check.'],
     },
+  ])
+  const refused = command(root, 'build', '--json')
+  assert.equal(refused.status, 1, refused.stderr)
+  assert.deepEqual(JSON.parse(refused.stdout).diagnostics, [
+    { ...report.diagnostics[0], blocks: true },
   ])
 })
 
@@ -569,7 +584,7 @@ test('devInJsonSaysTheToolsFailedWhenTypeScriptIsMissing', async () => {
   await until(() => lines(stdout).length === 1)
   const report = JSON.parse(lines(stdout)[0] ?? '')
   assert.equal(report.outcome, 'failed')
-  assert.deepEqual(report.diagnostics, [{ message: missing.reason }])
+  assert.deepEqual(report.diagnostics, [{ message: missing.reason, ...stops }])
   child.kill('SIGINT')
   assert.equal(await ended, 0)
 })
@@ -639,7 +654,12 @@ test('devReportsABuildWhoseWorkersBothStop', async () => {
   const [report] = running.reports()
   assert.equal(report.outcome, 'failed')
   assert.equal(report.generation, 1)
-  assert.deepEqual(report.diagnostics, [{ message: '' }])
+  assert.deepEqual(report.diagnostics, [
+    {
+      message: 'The type check stopped before it finished, with exit code 9.',
+      ...stops,
+    },
+  ])
   running.child.kill('SIGINT')
   assert.deepEqual(await running.ended, { code: 0, signal: null })
 })
@@ -692,9 +712,10 @@ test('aBuildBesideDevWaitsForItsLockAndRefuses', { timeout: 60_000 }, async () =
   const report = JSON.parse(stdout)
   assert.equal(report.outcome, 'refused')
   const [finding] = report.diagnostics
+  const by = `another build or bifrost-module dev is using it (process ${running.child.pid})`
   assert.deepEqual(
     [finding.code, finding.message, finding.folder, finding.pid],
-    ['BF-PUB-001', '', 'dist', running.child.pid],
+    ['BF-PUB-001', `Couldn't update dist: ${by}.`, 'dist', running.child.pid],
   )
   assert.deepEqual(readFileSync(join(root, 'dist', 'module.js')), code)
   running.child.kill('SIGINT')

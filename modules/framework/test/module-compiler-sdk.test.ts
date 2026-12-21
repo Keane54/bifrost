@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { TestContext } from 'vitest'
-import { test } from 'vitest'
+import { onTestFinished, test } from 'vitest'
 
 import type { Catalogue, ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import {
@@ -29,6 +29,8 @@ import {
   ModuleCompiler,
 } from '../src/build/compiler/index.ts'
 import { catalogue as generated } from '../src/client/generated/catalogue.ts'
+import { formatText, machineReport } from '../src/format.ts'
+import { withRealReact } from './module-compiler-fixture.ts'
 import { testBaseline } from './same-bundle.ts'
 
 const framework = join(import.meta.dirname, '..')
@@ -150,6 +152,7 @@ function unguarded(
       frameworkCatalogue.operations.find(each => each.name === operation)?.introduced ?? -1,
     source,
     manifest: 'bifrost-module.json',
+    call: Object.entries(generated.calls).find(([, each]) => each.wire === operation)?.[0] ?? '',
     fixes: ['guard', 'raise-minimum'],
   }
 }
@@ -323,4 +326,215 @@ test('aPreviewOfBifrostDataMatchesAFreshCheck', async t => {
   assert.deepEqual(operations(preview), [])
   const saved = sdkProject(t, { code, requires: { 'bifrost-data': 1 } })
   assert.deepEqual(preview, await compiler(t, older).check({ root: saved }))
+})
+
+// The shipped catalogue with Slack a revision on and thread arriving in it, so a module that
+// guarantees Slack 1 has to guard bifrost.slack.thread.
+const threadLater: Catalogue = {
+  ...atBaseline({ ...testBaseline, slack: 1 }),
+  operations: frameworkCatalogue.operations.map(each =>
+    each.name === 'slack.thread' ? { ...each, introduced: 2 } : each,
+  ),
+}
+
+const panel = (...body: string[]) =>
+  [
+    "import { Button, bifrost } from '@bifrost-modules/module-framework'",
+    "import { useEffect } from 'react'",
+    '',
+    ...body,
+    '',
+    'export const used = [Button, bifrost, useEffect]',
+    '',
+  ].join('\n')
+
+const storeThread = 'Store bifrost.slack.thread in a local constant and check it before calling it.'
+
+// Safe ways of guarding a later call that TypeScript can't narrow through, so the check refuses
+// them, each with the same code after an author has done what the line under BF-CAP-001 says.
+const safeStyles: { how: string; before: string[]; after: string[] }[] = [
+  {
+    how: 'a JSX && with the call in an onPress closure',
+    before: [
+      'export const Load = () =>',
+      '  bifrost.slack.thread && (',
+      "    <Button label=\"Load\" onPress={() => void bifrost.slack.thread('C1', '1')} />",
+      '  )',
+    ],
+    after: [
+      'export const Load = () => {',
+      '  const thread = bifrost.slack.thread',
+      "  return thread && <Button label=\"Load\" onPress={() => void thread('C1', '1')} />",
+      '}',
+    ],
+  },
+  {
+    how: 'an early return with the call in a closure',
+    before: [
+      'export function Load() {',
+      '  useEffect(() => {',
+      '    if (!bifrost.slack.thread) return',
+      "    const timer = setTimeout(() => void bifrost.slack.thread('C1', '1'), 10)",
+      '    return () => clearTimeout(timer)',
+      '  }, [])',
+      '  return null',
+      '}',
+    ],
+    after: [
+      'export function Load() {',
+      '  useEffect(() => {',
+      '    const thread = bifrost.slack.thread',
+      '    if (!thread) return',
+      "    const timer = setTimeout(() => void thread('C1', '1'), 10)",
+      '    return () => clearTimeout(timer)',
+      '  }, [])',
+      '  return null',
+      '}',
+    ],
+  },
+  {
+    how: 'a boolean const',
+    before: [
+      'export async function load() {',
+      '  const canLoad = bifrost.slack.thread !== undefined',
+      "  return canLoad ? bifrost.slack.thread('C1', '1') : null",
+      '}',
+    ],
+    after: [
+      'export async function load() {',
+      '  const thread = bifrost.slack.thread',
+      '  const canLoad = thread !== undefined',
+      "  return canLoad ? thread('C1', '1') : null",
+      '}',
+    ],
+  },
+  {
+    how: 'a module-level boolean const',
+    before: [
+      'const canLoad = bifrost.slack.thread !== undefined',
+      "export const load = async () => (canLoad ? bifrost.slack.thread('C1', '1') : null)",
+    ],
+    after: [
+      'const thread = bifrost.slack.thread',
+      "export const load = async () => (thread ? thread('C1', '1') : null)",
+    ],
+  },
+  {
+    how: "bifrost.host.revision('slack') >= 2",
+    before: [
+      'export async function load() {',
+      "  if ((bifrost.host.revision('slack') ?? 0) >= 2) return bifrost.slack.thread('C1', '1')",
+      '  return null',
+      '}',
+    ],
+    after: [
+      'export async function load() {',
+      '  const thread = bifrost.slack.thread',
+      "  if (thread) return thread('C1', '1')",
+      '  return null',
+      '}',
+    ],
+  },
+  {
+    how: "'thread' in bifrost.slack",
+    before: [
+      'export async function load() {',
+      "  return 'thread' in bifrost.slack ? bifrost.slack.thread('C1', '1') : null",
+      '}',
+    ],
+    after: [
+      'export async function load() {',
+      '  const { thread } = bifrost.slack',
+      "  return thread ? thread('C1', '1') : null",
+      '}',
+    ],
+  },
+  {
+    how: 'a supports() helper',
+    before: [
+      'const supports = (name: keyof typeof bifrost.slack) => bifrost.slack[name] !== undefined',
+      'export async function load() {',
+      "  return supports('thread') ? bifrost.slack.thread('C1', '1') : null",
+      '}',
+    ],
+    after: [
+      'const supports = (name: keyof typeof bifrost.slack) => bifrost.slack[name] !== undefined',
+      'export async function load() {',
+      '  const thread = bifrost.slack.thread',
+      "  return supports('thread') && thread ? thread('C1', '1') : null",
+      '}',
+    ],
+  },
+]
+
+test.each(safeStyles)('the line under BF-CAP-001 clears $how', async ({ before, after }) => {
+  const t = { onTestFinished } as TestContext
+  const check = async (body: string[]) => {
+    const root = sdkProject(t, { code: panel(...body) })
+    withRealReact(root)
+    return (await compiler(t, threadLater).check({ root })).diagnostics
+  }
+  const refused = await check(before)
+  const { capabilities } = threadLater
+  assert.deepEqual(
+    machineReport({ diagnostics: refused }, {}, { capabilities }).diagnostics.map(each => [
+      each.code,
+      each.message,
+      each.remedies,
+    ]),
+    [
+      [
+        'BF-CAP-001',
+        'slack.thread requires Slack 2. This module guarantees Slack 1.',
+        [storeThread],
+      ],
+    ],
+  )
+  assert.ok(formatText({ diagnostics: refused }).endsWith(`\n  ${storeThread}`))
+  assert.deepEqual(await check(after), [])
+})
+
+// The line reads right however the call was reached, as it names the call on bifrost rather than
+// what the module calls it, and storing it is no guard on its own. A ! or a cast has to go as well,
+// as one on the constant would hide the same thing again, and so does a directive.
+test.each([
+  {
+    how: 'through a constant nothing checks',
+    body: ['const thread = bifrost.slack.thread', "export const load = () => thread('C1', '1')"],
+    remedies: [storeThread],
+  },
+  {
+    how: 'by destructuring',
+    body: ['const { thread } = bifrost.slack', "export const load = () => thread('C1', '1')"],
+    remedies: [storeThread],
+  },
+  {
+    how: 'through an alias of the object it is on',
+    body: ['const api = bifrost.slack', "export const load = () => api.thread('C1', '1')"],
+    remedies: [storeThread],
+  },
+  {
+    how: 'with a !',
+    body: ["export const load = () => bifrost.slack.thread!('C1', '1')"],
+    remedies: [storeThread, 'Remove the non-null assertion (!).'],
+  },
+  {
+    how: 'with a cast',
+    body: ["export const load = () => (bifrost.slack.thread as any)('C1', '1')"],
+    remedies: [storeThread, 'Remove the cast.'],
+  },
+  {
+    how: 'under a directive',
+    body: ['// @ts-ignore', "export const load = () => bifrost.slack.thread('C1', '1')"],
+    remedies: [storeThread, 'Remove // @ts-ignore.'],
+  },
+])('the line under BF-CAP-001 reads right for a call reached $how', async each => {
+  const t = { onTestFinished } as TestContext
+  const root = sdkProject(t, { code: panel(...each.body) })
+  withRealReact(root)
+  const { diagnostics } = await compiler(t, threadLater).check({ root })
+  assert.deepEqual(
+    machineReport({ diagnostics }).diagnostics.map(({ code, remedies }) => [code, remedies]),
+    [['BF-CAP-001', each.remedies]],
+  )
 })

@@ -61,7 +61,7 @@ import type {
 } from './adapter.ts'
 import type { Catalogue, SdkBinding } from './catalogue.ts'
 import type { ClientDeclarations } from './declarations.ts'
-import { clientDeclarations } from './declarations.ts'
+import { callPath, clientDeclarations } from './declarations.ts'
 import type { JsonObjectLayout } from './json.ts'
 import type { Minimum, MinimumSource } from './requirements.ts'
 import {
@@ -146,6 +146,8 @@ export interface CapabilityDiagnostic {
   // The operation's wire name, such as slack.search, and its capability.
   readonly operation: string
   readonly capability: string
+  // The call as a module makes it, such as bifrost.slack.search, however this one reached it.
+  readonly call: string
   // The revision the module counts on, and the one that brought the operation in.
   readonly minimum: number
   readonly introduced: number
@@ -713,6 +715,7 @@ export class ModuleCompiler {
           column: found.member.column,
           operation: operation.name,
           capability: operation.capability,
+          call: callPath(operation),
           minimum: minimum.revision,
           introduced: operation.introduced,
           source: minimum.source,

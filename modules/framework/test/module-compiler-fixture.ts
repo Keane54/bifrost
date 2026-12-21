@@ -171,7 +171,7 @@ export function withRealReact(root: string): void {
   const react = dirname(realpathSync(framework.resolve('react/package.json')))
   const workspace = createRequire(join(import.meta.dirname, '..', '..', 'package.json'))
   const types = dirname(realpathSync(workspace.resolve('@types/react/package.json')))
-  rmSync(join(root, 'node_modules', 'react'))
+  rmSync(join(root, 'node_modules', 'react'), { force: true })
   symlinkSync(react, join(root, 'node_modules', 'react'))
   mkdirSync(join(root, 'node_modules', '@types'), { recursive: true })
   symlinkSync(types, join(root, 'node_modules', '@types', 'react'))

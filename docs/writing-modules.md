@@ -240,8 +240,8 @@ folder, so a shared `.d.ts` beside it that declares Node's globals doesn't make 
 can't see a call through a name worked out while the module runs, such as `bifrost.slack[name]`.
 It judges a `!` or a cast where it's written, so one you keep in a const and only call behind a
 guard, as in `const search = bifrost.slack.search as Search` and then `if (search) search(q)`,
-still stops the build: guard the call itself rather than the const. Whatever gets through, Bifrost
-still refuses a call the host doesn't have when the module runs.
+still stops the build: leave the cast out and guard the call as it is. Whatever gets through,
+Bifrost still refuses a call the host doesn't have when the module runs.
 
 The module config sets `skipLibCheck`, so what's wrong inside a `.d.ts` file isn't reported. Plenty
 of good packages, zod among them, have declarations that name `URL` or `AbortSignal`, which the
@@ -320,12 +320,15 @@ same from one release to the next, so they're the thing to search for or branch 
 | BF-LIM-001 | `module.js` over 4 MiB |
 | BF-PUB-001, BF-PUB-002 | `dist` couldn't be written, as another build or `bifrost-module dev` holds it, or a write failed |
 
-A few of these don't have their words yet, so the text says little or nothing about them for now,
-and `--json` has every detail. With `--json` the command puts one JSON document on stdout and
-nothing else: `schemaVersion`, which only goes up if a reader of this one would misread it, an
-`outcome`, what was built when it was, and `diagnostics`, every finding with every field it has,
-such as a BF-CAP-001's `operation`, `minimum` and `introduced`, so a script or an agent can act on
-the fields without reading the text. The exit code says how it went whichever way you run it: 0
+With `--json` the command puts one JSON document on stdout and nothing else: `schemaVersion`, which
+only goes up if a reader of this one would misread it, an `outcome`, what was built when it was, and
+`diagnostics`, every finding in the same order. Each one has the `message` the text shows, a
+`category`, which is `error`, `warning`, `suggestion` or `message`, and `blocks`, which says whether
+it stops this build, so a BF-CAP-004 is still an `error` under `--allow-unchecked` but doesn't
+block. What you can do about it is in `remedies`, when there's something to say, and each kind has
+fields of its own as well, such as a BF-CAP-001's `operation`, `call`, `minimum` and `introduced`,
+so a script or an agent can act on them without reading the text. In what `fix` gives, `blocks` is
+what a plain `build` would make of it. The exit code says how it went whichever way you run it: 0
 when it built, 1 when it refused, as for a build the type check stopped, 2 for a usage it doesn't
 take, and 3 when the tools themselves went wrong rather than your module, such as TypeScript
 missing.
@@ -427,6 +430,11 @@ be, so test for it and fall back:
 const search = bifrost.slack.search
 const found = search ? await search(query) : searchLoadedMessages(query)
 ```
+
+Keep that shape, with the call in a constant and the constant checked, as it's the one the type
+check can follow into an `onPress` or an effect. Checking `bifrost.slack.search` and calling it
+again in a closure, or going by `bifrost.host.revision('slack')`, `'search' in bifrost.slack` or a
+helper of your own, may be just as safe, but the check can't tell and stops with BF-CAP-001.
 
 If you'd rather not keep a fallback, require the revision that brings the call instead.
 `bifrost-module fix --require slack@3 --dry-run` shows the change it would make to
@@ -820,8 +828,8 @@ checks, so a type error leaves `dist`, and the module in Bifrost, as they were. 
 build found as `pnpm build` does, once until it changes, though a build that went ahead doesn't say
 so yet, and `--json` gives a line of JSON for each build as it finishes, with what it built and how
 long the type check, the bundle and the write took. `bifrost-module dev` holds `dist` while it runs,
-so a `pnpm build` beside it waits up to ten seconds and then stops with exit code 1. It doesn't say
-why yet, but with `--json` the refusal is BF-PUB-001. dev keeps the framework it started with, so
+so a `pnpm build` beside it waits up to ten seconds, then says what's using `dist` and stops with
+exit code 1, which is BF-PUB-001 in `--json`. dev keeps the framework it started with, so
 after you update the framework, TypeScript or Vite, stop it and start it again.
 
 Use sample data, on the module's row in Settings > Modules, answers its calls from

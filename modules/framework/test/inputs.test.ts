@@ -595,8 +595,18 @@ test('aStylesheetIsRefusedByItsOwnCode', async t => {
     ],
   })
   assert.deepEqual(await refusals(root, input), [
-    { code: inputCodes.stylesheet, file: 'src/module.tsx', message: '', input: 'src/a.css' },
-    { code: inputCodes.stylesheet, file: 'src/panel.ts', message: '', input: 'src/b.scss' },
+    {
+      code: inputCodes.stylesheet,
+      file: 'src/module.tsx',
+      message: "Can't bundle src/a.css. Bifrost modules can't use stylesheets.",
+      input: 'src/a.css',
+    },
+    {
+      code: inputCodes.stylesheet,
+      file: 'src/panel.ts',
+      message: "Can't bundle src/b.scss. Bifrost modules can't use stylesheets.",
+      input: 'src/b.scss',
+    },
   ])
 })
 

@@ -38,6 +38,7 @@ const asserted = (
   introduced: 3,
   source: 'requires',
   manifest: 'bifrost-module.json',
+  call: 'bifrost.slack.search',
   fixes: ['guard', 'raise-minimum'],
   asserted: how,
 })

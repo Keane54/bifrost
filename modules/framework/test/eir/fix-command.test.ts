@@ -17,7 +17,7 @@ import { onTestFinished, test } from 'vitest'
 import { ManifestError } from '../../src/build/manifest.ts'
 import { typeDiagnosticsHidden, updatedUnverified } from '../../src/format.ts'
 import { project, tree } from '../module-compiler-fixture.ts'
-import { manifest, tempModule, usageLine } from '../temp-module.ts'
+import { manifest, stops, tempModule, usageLine } from '../temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', '..', 'src', 'cli.ts')
 const t = { onTestFinished }
@@ -192,7 +192,9 @@ test.each([
       document: {
         schemaVersion: 1,
         outcome: 'refused',
-        diagnostics: [{ file: 'bifrost-module.json', message, refusal: 'badRequiresRevision' }],
+        diagnostics: [
+          { file: 'bifrost-module.json', message, refusal: 'badRequiresRevision', ...stops },
+        ],
       },
       stderr: '',
     })
@@ -231,7 +233,7 @@ test.each([
   const usage = done.stderr.trimEnd()
   assert.deepEqual(json(root, ...args), {
     status: 2,
-    document: { schemaVersion: 1, outcome: 'usage', diagnostics: [{ message: usage }] },
+    document: { schemaVersion: 1, outcome: 'usage', diagnostics: [{ message: usage, ...stops }] },
     stderr: `${usage}\n`,
   })
 })
@@ -324,7 +326,7 @@ test('aPlannedRaiseIsRefusedBeforeTheWriteWhenItsPreviewCantBeShown', () => {
     const document = JSON.parse(done.stdout)
     assert.deepEqual(
       [document.outcome, document.refusal, document.diagnostics, 'planId' in document],
-      ['refused', 'outside-dependencies', [outsideFinding], false],
+      ['refused', 'outside-dependencies', [{ ...outsideFinding, ...stops }], false],
     )
     assert.equal('changes' in document, false)
   }
@@ -353,6 +355,6 @@ test('anApplyItCouldntVerifyExits1', () => {
   const document = JSON.parse(done.stdout)
   assert.deepEqual(
     [document.outcome, document.verified, document.diagnostics],
-    ['applied', false, [outsideFinding]],
+    ['applied', false, [{ ...outsideFinding, ...stops }]],
   )
 })

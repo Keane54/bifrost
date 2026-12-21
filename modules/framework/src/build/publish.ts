@@ -96,7 +96,7 @@ export interface Published {
 }
 
 // A publication that didn't happen or didn't finish, with a stable code and what an agent would
-// act on in details. A refusal whose words aren't approved yet has an empty message.
+// act on in details.
 export class PublishError extends Error {
   readonly code: string
   readonly details: Readonly<Record<string, unknown>>
@@ -331,7 +331,8 @@ async function takeLock(out: string, wait: number, folder: string): Promise<Lock
       continue
     }
     if (Date.now() >= until) {
-      throw new PublishError(publishCodes.locked, '', {
+      const by = `another build or bifrost-module dev is using it (process ${found.holder.pid})`
+      throw new PublishError(publishCodes.locked, `Couldn't update ${folder}: ${by}.`, {
         folder,
         lock: publicationNames.lock,
         pid: found.holder.pid,

@@ -1,10 +1,10 @@
 // The type check a build makes before it publishes: ModuleCompiler's check of the module against
-// the framework's own catalogue and SDK, through the module's own tsconfig, and which of its
-// diagnostics stop the build. An error of any kind does, BF-CAP-001 and BF-CAP-003 among them, and
-// so does BF-CAP-004, a file the check couldn't look at, unless the build was told to allow
-// unchecked files, in which case the build goes ahead only partially validated. Warnings never
-// stop it. The compiler loads when a build runs, so importing the build entry still loads neither
-// TypeScript nor the bundler.
+// the framework's own catalogue and SDK, through the module's own tsconfig, stopped by whichever
+// of its diagnostics severity.ts says stop a build. An error of any kind does, BF-CAP-001 and
+// BF-CAP-003 among them, and so does BF-CAP-004, a file the check couldn't look at, unless the
+// build was told to allow unchecked files, in which case the build goes ahead only partially
+// validated. Warnings never stop it. The compiler loads when a build runs, so importing the build
+// entry still loads neither TypeScript nor the bundler.
 //
 // Running the check and judging what it found are apart, so the dev command can run the same check
 // in a worker of its own (src/dev/check-worker.ts), with a compiler it keeps between checks, and
@@ -31,6 +31,7 @@ import type { Finding } from '../format.ts'
 import { cantShowTypeErrors, typeCheckFailed, typeDiagnosticsHidden } from '../format.ts'
 import type { ModuleCompiler, ModuleDiagnostic, ModuleInput } from './compiler/index.ts'
 import { inputCodes, typeView } from './inputs.ts'
+import { blocks } from './severity.ts'
 
 export type { ModuleDiagnostic, ModuleInput } from './compiler/index.ts'
 
@@ -55,19 +56,6 @@ export class CheckError extends Error {
     this.name = 'CheckError'
     this.diagnostics = diagnostics
     this.findings = findings
-  }
-}
-
-// Whether a diagnostic stops a build.
-export function blocks(each: ModuleDiagnostic, allowUnchecked: boolean): boolean {
-  switch (each.code) {
-    case 'BF-CAP-001':
-    case 'BF-CAP-003':
-      return true
-    case 'BF-CAP-004':
-      return !allowUnchecked
-    default:
-      return each.category === 'error'
   }
 }
 
@@ -117,7 +105,7 @@ export function judge(
   options: { readonly folder: string; readonly allowUnchecked: boolean },
 ): Checked {
   const { diagnostics, refusals } = shown
-  if (refusals.length > 0 || diagnostics.some(each => blocks(each, options.allowUnchecked))) {
+  if ([...refusals, ...diagnostics].some(each => blocks(each, options.allowUnchecked))) {
     throw new CheckError(options.folder, diagnostics, refusals)
   }
   const unchecked = diagnostics.some(each => each.code === 'BF-CAP-004')

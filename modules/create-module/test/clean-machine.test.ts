@@ -325,6 +325,7 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
       introduced: 1,
       source: 'baseline',
       manifest: 'bifrost-module.json',
+      call: 'bifrost.slack.channels',
       fixes: ['guard', 'raise-minimum'],
     },
   )

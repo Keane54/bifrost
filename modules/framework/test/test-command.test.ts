@@ -11,7 +11,7 @@ import { join } from 'node:path'
 
 import { onTestFinished, test } from 'vitest'
 
-import { linkVitest, tempModule, usageLine } from './temp-module.ts'
+import { linkVitest, stops, tempModule, usageLine } from './temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
 const t = { onTestFinished }
@@ -171,7 +171,7 @@ test('testWithJsonGivesTheUsageAsJson', () => {
   assert.deepEqual(JSON.parse(done.stdout), {
     schemaVersion: 1,
     outcome: 'usage',
-    diagnostics: [{ message: done.stderr.trimEnd() }],
+    diagnostics: [{ message: done.stderr.trimEnd(), ...stops }],
   })
 })
 

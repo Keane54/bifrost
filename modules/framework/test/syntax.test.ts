@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { parseSync } from 'vite'
 import { test } from 'vitest'
 
-import type { SourceMap } from '../src/build/syntax.ts'
+import type { Parse, SourceMap } from '../src/build/syntax.ts'
 import { cantRun, checkSyntax, syntaxCodes, syntaxFinding, whereIs } from '../src/build/syntax.ts'
 
 const check = (code: string) => checkSyntax(code, parseSync)
@@ -105,6 +105,45 @@ test('aNodeTypeTheListDoesntNameIsRefused', () => {
     assert.equal(typeof parse?.reason, 'string', code)
     for (const each of found) assert.ok(codes.includes(each.code))
   }
+})
+
+// Every refusal says what's wrong in words, whichever it is, as the JSON's message and the text
+// both come from it.
+test.each([
+  {
+    code: 'var r=/\\p{Script=Notreal}/u;',
+    reads: "macOS 26.0 can't run this regular expression in module.js.",
+  },
+  {
+    code: 'var r=/a/x;',
+    program: { type: 'Literal', start: 6, regex: { pattern: 'a', flags: 'x' } },
+    reads: "macOS 26.0 can't run a regular expression with the x flag in module.js.",
+  },
+  {
+    code: 'match(a){}',
+    program: { type: 'MatchExpression', start: 0 },
+    reads: "macOS 26.0 can't run MatchExpression syntax in module.js.",
+  },
+  {
+    code: 'later a=1;',
+    program: { type: 'VariableDeclaration', kind: 'later', start: 0 },
+    reads: "macOS 26.0 can't run 'later' declarations in module.js.",
+  },
+  { code: 'export const a=1;', reads: /^module\.js doesn't parse as a script: .+/ },
+])('$code is refused in words', ({ code, program, reads }) => {
+  // The parser refuses an unknown flag and syntax it hasn't heard of itself, so those go through a
+  // parser that lets them by, as a later one would.
+  const later: Parse = (name, text, options) =>
+    program === undefined ? parseSync(name, text, options) : { errors: [], program }
+  const messages = checkSyntax(code, later).map(each => each.message)
+  const found = messages.some(each =>
+    typeof reads === 'string' ? each === reads : reads.test(each),
+  )
+  assert.ok(found, JSON.stringify(messages))
+  assert.ok(
+    messages.every(each => each.trim() !== ''),
+    JSON.stringify(messages),
+  )
 })
 
 // Offsets count UTF-16 code units, as JavaScript strings and source maps do, so a refusal after an

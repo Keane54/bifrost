@@ -31,7 +31,7 @@ import type { FixtureOptions } from '../src/build/module-build.ts'
 import { bundleChecked, bundleFixture } from '../src/build/module-build.ts'
 import type { Finding } from '../src/format.ts'
 import { formatText } from '../src/format.ts'
-import { tempModule, tsconfig } from './temp-module.ts'
+import { stops, tempModule, tsconfig } from './temp-module.ts'
 
 const framework = join(import.meta.dirname, '..')
 const modules = join(framework, '..')
@@ -146,6 +146,7 @@ test('theBuildAndTheCommandShowEachFinding', async t => {
         file: 'node_modules/dep/index.js',
         message: "node_modules/dep/index.js imports fs. Bifrost modules can't use Node.js APIs.",
         builtin: 'fs',
+        ...stops,
       },
     ],
   })
@@ -340,10 +341,19 @@ test('theRulesEdgesThroughARealBuild', async t => {
   })
   const style = await refusedWith(bundle({ root: styled }))
   assert.deepEqual(style.findings, [
-    { code: 'BF-INP-008', file: 'src/module.tsx', message: '', input: 'src/panel.css' },
+    {
+      code: 'BF-INP-008',
+      file: 'src/module.tsx',
+      message: "Can't bundle src/panel.css. Bifrost modules can't use stylesheets.",
+      input: 'src/panel.css',
+    },
   ])
   // bundle() has no folder to name, so its message is the findings as the formatter renders them.
-  assert.equal(style.message, 'src/module.tsx - BF-INP-008')
+  assert.equal(
+    style.message,
+    "src/module.tsx - BF-INP-008: Can't bundle src/panel.css. Bifrost modules can't use " +
+      'stylesheets.',
+  )
   assert.equal(missing.message, formatText({ findings: missing.findings }))
 })
 
@@ -837,7 +847,9 @@ test.each(unreadable)(
     assert.deepEqual(JSON.parse(machine.stdout), {
       schemaVersion: 1,
       outcome: 'refused',
-      diagnostics: [{ code: 'BF-INP-001', file: 'node_modules/evil/index.js', message, input }],
+      diagnostics: [
+        { code: 'BF-INP-001', file: 'node_modules/evil/index.js', message, input, ...stops },
+      ],
     })
     const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
     for (const line of text.split('\n').filter(each => each !== '')) {
@@ -1022,7 +1034,7 @@ const typeRoutes = [
 
 test.each(typeRoutes)('$route shows nothing of it', ({ secretText, types, code }) => {
   const { root, input } = typesLeadOutside({ onTestFinished }, secretText, types, code)
-  const refusal = { code: 'BF-INP-001', file: input, message: typesHidden }
+  const refusal = { code: 'BF-INP-001', file: input, message: typesHidden, ...stops }
   const line = `${input} - BF-INP-001: ${typesHidden}\n`
   const cli = join(framework, 'src', 'cli.ts')
   const run = (...args: string[]) => {
@@ -1189,7 +1201,7 @@ test('aTypeOnlyDevDependencyLeavesTheModulesOwnErrorToShow', t => {
     schemaVersion: 1,
     outcome: 'refused',
     diagnostics: [
-      { code: 'TS2322', category: 'error', file: 'src/module.tsx', line: 3, column: 7, message },
+      { code: 'TS2322', file: 'src/module.tsx', line: 3, column: 7, message, ...stops },
     ],
   })
 })
@@ -1214,7 +1226,7 @@ test('aDevDependencysTypesStillCantShowAFileOutside', t => {
     stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${typesHidden}\n`,
   })
   assert.deepEqual(machine.document.diagnostics, [
-    { code: 'BF-INP-001', file: input, message: typesHidden },
+    { code: 'BF-INP-001', file: input, message: typesHidden, ...stops },
   ])
   const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
   assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
@@ -1282,7 +1294,7 @@ test('aBaseConfigInTheExtendsChainLeavesTheModulesErrorsToShowWhateverItsName', 
     stdout: '',
     stderr: `Type check failed. dist unchanged.\n${line}`,
   })
-  assert.deepEqual(machine.document.diagnostics, [atConfig])
+  assert.deepEqual(machine.document.diagnostics, [{ ...atConfig, ...stops }])
   assert.equal(
     [JSON.stringify(hidden), human.stderr, machine.stdout].join('').includes(name),
     false,
@@ -1371,7 +1383,7 @@ test('theConfigsJudgedAreTheOnesTypeScriptFollowed', async t => {
       stderr: `Type check failed. dist unchanged.\n${config} - BF-INP-001: ${cantShowTypes}\n`,
     })
     assert.equal(machine.status, 1, machine.stderr)
-    assert.deepEqual(machine.document.diagnostics, [atConfig])
+    assert.deepEqual(machine.document.diagnostics, [{ ...atConfig, ...stops }])
     const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
     assert.equal(shown.includes(name), false, shown)
   }
@@ -1398,7 +1410,7 @@ test.each(['tsconfig.secret.json', 'jsconfig.json'])(
       stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${typesHidden}\n`,
     })
     assert.deepEqual(machine.document.diagnostics, [
-      { code: 'BF-INP-001', file: input, message: typesHidden },
+      { code: 'BF-INP-001', file: input, message: typesHidden, ...stops },
     ])
     const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
     assert.equal(holdsTheSecret(shown) || shown.includes('secretKeyName'), false, shown)

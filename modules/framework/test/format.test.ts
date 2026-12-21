@@ -37,6 +37,7 @@ const search: ModuleDiagnostic = {
   introduced: 3,
   source: 'requires',
   manifest: 'bifrost-module.json',
+  call: 'bifrost.slack.search',
   fixes: ['guard', 'raise-minimum'],
 }
 
@@ -50,6 +51,13 @@ const typeError: ModuleDiagnostic = {
 }
 
 const text = (report: Report) => formatText(report, { capabilities })
+
+// What a finding that stops the build has in the JSON beyond its own fields, and one that doesn't.
+const stops = { category: 'error', blocks: true }
+const warns = { category: 'warning', blocks: false }
+
+// The line under every BF-CAP-001, which names the call as a module makes it.
+const guardSearch = 'Store bifrost.slack.search in a local constant and check it before calling it.'
 
 // A place reads as far as the finding has it, and a part after one that's missing never shows, as
 // a column without a line, or a line without a file, says nothing on its own.
@@ -89,9 +97,9 @@ const places: { what: string; finding: Finding; reads: string }[] = [
   },
   { what: 'neither a place nor a code', finding: { message: 'Why.' }, reads: 'Why.' },
   {
-    what: 'no approved words yet',
-    finding: { code: 'BF-SYN-002', file: 'src/a.ts', line: 3, column: 7, message: '' },
-    reads: 'src/a.ts:3:7 - BF-SYN-002',
+    what: 'nothing in its message, as the bundler could leave one',
+    finding: { code: 'ODD', file: 'src/a.ts', line: 3, column: 7, message: ' \n' },
+    reads: 'src/a.ts:3:7 - ODD: No details were given.',
   },
 ]
 
@@ -149,7 +157,7 @@ test('aMessagesTrailingBlankLinesAndSpacesAreLeftOff', () => {
     text({ findings: [warning] }),
     ['src/module.tsx:1:16 - EVAL: Use of eval.', '   |', '', '   1 | eval("1")'].join('\n'),
   )
-  assert.deepEqual(machineReport({ findings: [warning] }).diagnostics, [warning])
+  assert.deepEqual(machineReport({ findings: [warning] }).diagnostics, [{ ...warning, ...stops }])
 })
 
 // BF-CAP-002 is the compiler's own message, so its cases come from requirements.ts.
@@ -209,6 +217,31 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
     reads: [
       'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires Slack 3. ' +
         'This module guarantees Slack 2.',
+      `  ${guardSearch}`,
+    ],
+  },
+  {
+    text: 'BF-CAP-001 for a call a ! hides from TypeScript',
+    rendered: () => text({ diagnostics: [{ ...search, asserted: 'non-null' }] }),
+    reads: [
+      'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires Slack 3. ' +
+        'This module guarantees Slack 2.',
+      `  ${guardSearch}`,
+      '  Remove the non-null assertion (!).',
+    ],
+  },
+  {
+    text: 'BF-CAP-001 for a call a cast hides from TypeScript, under a directive',
+    rendered: () =>
+      text({
+        diagnostics: [{ ...search, asserted: 'cast', suppressedBy: 'ts-expect-error' }],
+      }),
+    reads: [
+      'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires Slack 3. ' +
+        'This module guarantees Slack 2.',
+      `  ${guardSearch}`,
+      '  Remove the cast.',
+      '  Remove // @ts-expect-error.',
     ],
   },
   {
@@ -217,6 +250,7 @@ const approved: { text: string; rendered: () => string; reads: string[] }[] = [
     reads: [
       'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires slack 3. ' +
         'This module guarantees slack 2.',
+      `  ${guardSearch}`,
     ],
   },
   {
@@ -418,6 +452,7 @@ test('theOrderIsTheSameWhateverOrderTheFindingsCameIn', () => {
     'src/a.ts:10:1 - BF-X: C.',
     'src/dashboard.tsx:42:23 - BF-CAP-001: slack.search requires Slack 3. ' +
       'This module guarantees Slack 2.',
+    `  ${guardSearch}`,
     "src/module.tsx:9:14 - TS2322: Type 'string' is not assignable to type 'number'.",
   ].join('\n')
   const first = machineReport({ diagnostics, findings })
@@ -437,9 +472,9 @@ test('theOrderIsTheSameWhateverOrderTheFindingsCameIn', () => {
   )
 })
 
-// The JSON is the version and the diagnostics in the text's order, each with every field it had
-// and nothing made from prose, and it's all the text there is, so it parses as it is.
-test('theJsonKeepsEveryFieldAndNothingElse', () => {
+// The JSON is the version and the diagnostics in the text's order, each with every field it had,
+// and it's all the text there is, so it parses as it is.
+test('theJsonKeepsEveryField', () => {
   const refusal: Finding = {
     file: 'bifrost-module.json',
     message: "bifrost-module.json isn't valid JSON.",
@@ -450,7 +485,16 @@ test('theJsonKeepsEveryFieldAndNothingElse', () => {
   const json = formatJSON(report)
   assert.deepEqual(JSON.parse(json), {
     schemaVersion: 1,
-    diagnostics: [refusal, suppressed, typeError],
+    diagnostics: [
+      { ...refusal, ...stops },
+      {
+        ...suppressed,
+        ...stops,
+        message: 'slack.search requires slack 3. This module guarantees slack 2.',
+        remedies: [guardSearch, 'Remove // @ts-expect-error.'],
+      },
+      { ...typeError, ...stops },
+    ],
   })
   assert.deepEqual(JSON.parse(json), machineReport(report))
   assert.deepEqual(JSON.parse(formatJSON({})), { schemaVersion: 1, diagnostics: [] })
@@ -468,6 +512,135 @@ test('theJsonKeepsEveryFieldAndNothingElse', () => {
   assert.match(json, /^\{\n {2}"schemaVersion": 1,\n/)
 })
 
+const strictOff: ModuleDiagnostic = {
+  code: 'BF-CAP-003',
+  file: 'tsconfig.json',
+  line: null,
+  column: null,
+  setting: 'strictNullChecks',
+}
+const extra: ModuleDiagnostic = {
+  code: 'BF-CAP-005',
+  category: 'warning',
+  file: 'src/dom.ts',
+  line: 1,
+  column: null,
+  message: 'src/dom.ts adds types for APIs Bifrost may not support.',
+  dependency: 'src/dom.ts',
+  names: ['fetch'],
+}
+const extendsNothing: ModuleDiagnostic = {
+  code: 'BF-CAP-005',
+  category: 'warning',
+  file: 'tsconfig.json',
+  line: null,
+  column: null,
+  message: "Use the SDK's module configuration in tsconfig.json.",
+  setting: 'extends',
+  extends: '@bifrost-modules/module-framework/tsconfig.module.json',
+  remove: ['lib'],
+}
+
+// Every kind of diagnostic and finding has a message, a category and whether it stops this build
+// in the JSON, whichever of them it came with, with what to do about it when there's something to
+// say, so an agent can filter on one field and print another without knowing each code. The words
+// are the text's own.
+const recorded: {
+  kind: string
+  report: Report
+  adds: Record<string, unknown>
+  whenAllowed?: Record<string, unknown>
+}[] = [
+  {
+    kind: 'BF-CAP-001',
+    report: { diagnostics: [search] },
+    adds: {
+      ...stops,
+      message: 'slack.search requires Slack 3. This module guarantees Slack 2.',
+      remedies: [guardSearch],
+    },
+  },
+  {
+    kind: 'BF-CAP-002',
+    report: { diagnostics: unmet({ slack: 4 }) },
+    adds: stops,
+  },
+  {
+    kind: 'BF-CAP-003',
+    report: { diagnostics: [strictOff] },
+    adds: {
+      ...stops,
+      message: 'Capability checks require strictNullChecks.',
+      remedies: ['Set "strictNullChecks": true in tsconfig.json.'],
+    },
+  },
+  {
+    kind: 'BF-CAP-004, which a build can be told to let through',
+    report: { diagnostics: [skipped('src/b.js', 'checkJs')] },
+    adds: {
+      ...stops,
+      message: 'Capability checks skipped for this file.',
+      remedies: ['Enable checkJs or add // @ts-check.'],
+    },
+    whenAllowed: { blocks: false },
+  },
+  { kind: 'BF-CAP-005', report: { diagnostics: [extra] }, adds: warns },
+  {
+    kind: 'BF-CAP-005 for a tsconfig on its own',
+    report: { diagnostics: [extendsNothing] },
+    adds: {
+      ...warns,
+      remedies: [
+        'Set "extends": "@bifrost-modules/module-framework/tsconfig.module.json".',
+        'Remove these overrides: lib.',
+      ],
+    },
+  },
+  {
+    kind: 'BF-CAP-006',
+    report: { diagnostics: [use(declared({ dependency: 'leaky-lib' }))] },
+    adds: stops,
+  },
+  { kind: "TypeScript's error", report: { diagnostics: [typeError] }, adds: stops },
+  {
+    kind: "TypeScript's suggestion",
+    report: { diagnostics: [{ ...typeError, category: 'suggestion' }] },
+    adds: { category: 'suggestion', blocks: false },
+  },
+  {
+    kind: "the bundler's warning",
+    report: { findings: [{ code: 'EVAL', level: 'warn', message: 'Use of eval.' }] },
+    adds: warns,
+  },
+  {
+    kind: "the bundler's error",
+    report: { findings: [{ code: 'PARSE_ERROR', level: 'error', message: 'Unexpected token.' }] },
+    adds: stops,
+  },
+  {
+    kind: "a refusal of the build's own",
+    report: { findings: [{ code: 'BF-INP-002', message: "a doesn't declare b as a dependency." }] },
+    adds: stops,
+  },
+  {
+    kind: 'a finding with nothing in its message',
+    report: { findings: [{ message: '' }] },
+    adds: { ...stops, message: 'No details were given.' },
+  },
+]
+
+test.each(recorded)('$kind says what it is and whether it stops the build in JSON', each => {
+  const { report, adds, whenAllowed = {} } = each
+  const [record] = [...(report.diagnostics ?? []), ...(report.findings ?? [])]
+  const first = (allowUnchecked: boolean) =>
+    machineReport(report, {}, { capabilities, allowUnchecked }).diagnostics[0]
+  assert.deepEqual(first(false), { ...record, ...adds })
+  assert.deepEqual(first(true), { ...record, ...adds, ...whenAllowed })
+  const [line = '', ...under] = text(report).split('\n')
+  assert.ok(line.endsWith(String(first(false)?.message)), line)
+  for (const remedy of first(false)?.remedies ?? []) assert.ok(under.includes(`  ${remedy}`))
+})
+
 // What the formatter makes of a real check of the compiler's fixture, with the catalogue's
 // titles: the unguarded search and the ordinary type error, in the order of their lines.
 test('aRealCheckReadsAsTheLayoutSays', async (t: TestContext) => {
@@ -479,6 +652,7 @@ test('aRealCheckReadsAsTheLayoutSays', async (t: TestContext) => {
     [
       'src/module.tsx:6:24 - BF-CAP-001: slack.search requires Slack 3. ' +
         'This module guarantees Slack 2.',
+      `  ${guardSearch}`,
       "src/module.tsx:9:14 - TS2322: Type 'string' is not assignable to type 'number'.",
     ].join('\n'),
   )

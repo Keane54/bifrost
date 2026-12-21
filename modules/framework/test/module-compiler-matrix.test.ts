@@ -110,6 +110,7 @@ test.each(cases)(
       introduced: since,
       source: minimum === 1 ? 'baseline' : 'requires',
       manifest: 'bifrost-module.json',
+      call: `bifrost.${operation}`,
       fixes: ['guard', 'raise-minimum'],
     }
     assert.deepEqual(found, past ? [expected] : [])

@@ -67,6 +67,7 @@ const search = (minimum: number): ModuleDiagnostic => ({
   introduced: 3,
   source: minimum === 1 ? 'baseline' : 'requires',
   manifest: 'bifrost-module.json',
+  call: 'bifrost.slack.search',
   fixes: ['guard', 'raise-minimum'],
 })
 const unrelated: ModuleDiagnostic = {
@@ -1773,6 +1774,7 @@ test('aFileTypeScriptDoesntCheckIsReportedAsUnchecked', async t => {
     introduced: 3,
     source: 'requires',
     manifest: 'bifrost-module.json',
+    call: 'bifrost.slack.search',
     fixes: ['guard', 'raise-minimum'],
   })
   const cases: [string, Record<string, string>, ModuleDiagnostic[]][] = [
