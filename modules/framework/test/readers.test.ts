@@ -200,8 +200,10 @@ const testers = ['vitest', '@vitest']
 
 // Only test loads Vitest. With every Vitest package refused, a module builds, is analysed as text
 // and as JSON, gets a fix preview and runs dev until Ctrl-C, each as it would with nothing refused.
-// test itself fails on the refusal, which reaches Vitest's own process through NODE_OPTIONS, and
-// passes without it, which shows the refusal is what stopped it.
+// test itself fails on the refusal as soon as it looks for the module's Vitest, in the command's
+// own process before Vitest starts, as the hook catches a resolve as well as a load, so a command
+// that only looked Vitest up would fail too. With nothing refused, test passes, which shows the
+// refusal is what stopped it.
 test('onlyTestLoadsVitest', { timeout: 120_000 }, async t => {
   const root = linkVitest(
     tempModule(t, {
@@ -245,15 +247,11 @@ test('onlyTestLoadsVitest', { timeout: 120_000 }, async t => {
   assert.deepEqual(await ended, { code: 0, signal: null })
   assert.equal(said.stderr, '')
 
-  const options = { NODE_OPTIONS: `--import=${refusing(testers)}` }
-  const tested = spawnSync(process.execPath, [cli, 'test'], {
-    cwd: root,
-    env: { ...shell, ...options },
-    encoding: 'utf8',
-    timeout: 60_000,
+  assert.deepEqual(without(testers, root, [cli, 'test']), {
+    status: 3,
+    stdout: '',
+    stderr: 'vitest was loaded\n',
   })
-  assert.notEqual(tested.status, 0)
-  assert.match(tested.stderr, /vitest was loaded/)
   const control = without([], root, [cli, 'test'])
   assert.equal(control.status, 0, `${control.stdout}${control.stderr}`)
 })
