@@ -40,6 +40,9 @@ export interface BundlerLog {
   readonly frame?: string
   readonly pos?: number
   readonly loc?: { readonly file?: string; readonly line: number; readonly column: number }
+  // Rolldown's help from under its frame, a line each, kept when the frame comes off a log about
+  // the module's own file (onSource), so it shows under the message as the finding's remedies.
+  readonly remedies?: readonly string[]
 }
 
 // What the bundler changed without new syntax, which a classic script would run differently from
@@ -227,7 +230,10 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
   }
   // The module's own files as Vite's transforms left them, each with the map back to what the
   // author wrote, so a log Rolldown places in that code can be put back in the file (onSource).
-  // The filter keeps every dependency's code on Rolldown's side, so the hook costs nothing there.
+  // The module's own files are the ones outside node_modules by their real path, as the type check
+  // counts them, so shared source in a workspace beside the module, or a package linked from one,
+  // is the author's own here too. The filter keeps every installed dependency's code on
+  // Rolldown's side, so the hook costs nothing there.
   const transformed = new Map<string, Transformed>()
   const sources: Plugin = {
     name: 'bifrost:sources',
@@ -407,7 +413,8 @@ interface Transformed {
 // comments have gone and the lines have moved, so its line and column go back through the
 // transform's map, or are left off when the map has nothing there, and its code frame, which
 // shows that code with its own line numbers, is left off the message and the fields, as the place
-// in front of the message says where it is. Any other log is as Rolldown gave it.
+// in front of the message says where it is. Rolldown's help from under the frame stays, as the
+// log's remedies. Any other log is as Rolldown gave it.
 function onSource(log: BundlerLog, transformed: ReadonlyMap<string, Transformed>): BundlerLog {
   const file = log.loc?.file ?? log.id
   const seen = file === undefined ? undefined : transformed.get(file)
@@ -421,9 +428,26 @@ function onSource(log: BundlerLog, transformed: ReadonlyMap<string, Transformed>
   if (written === seen.code) return log
   const { frame: _, pos: __, loc, ...rest } = log
   const place = sourcePlace(seen.map, loc.line - 1, loc.column)
-  const message = log.message.split('\n')[0] ?? ''
-  if (place === null) return { ...rest, id: file, message }
-  return { ...rest, loc: { file, line: place.line, column: place.column - 1 }, message }
+  const [message = '', ...framed] = log.message.split('\n')
+  const help = helpOf(framed)
+  const kept = { ...rest, message, ...(help.length === 0 ? {} : { remedies: help }) }
+  if (place === null) return { ...kept, id: file }
+  return { ...kept, loc: { file, line: place.line, column: place.column - 1 } }
+}
+
+// The help under a code frame, from its line starting Help: to the end of the frame or a blank
+// line in it, with the frame's gutter taken off each line, so the import path some of it lists
+// keeps its own indentation.
+function helpOf(framed: readonly string[]): string[] {
+  const inside = framed.map(line => /^\s*\u2502 ?(.*)$/.exec(line)?.[1]?.trimEnd())
+  const start = inside.findIndex(line => line?.startsWith('Help: '))
+  if (start === -1) return []
+  const help: string[] = []
+  for (const line of inside.slice(start)) {
+    if (line === undefined || line.trim() === '') break
+    help.push(line)
+  }
+  return help
 }
 
 const byCodePoint = (one: string, other: string) => (one < other ? -1 : one > other ? 1 : 0)
