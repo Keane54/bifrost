@@ -148,9 +148,9 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   assert.equal(existsSync(join(folder, 'pnpm-lock.yaml')), false)
 
   await run('pnpm', ['install', '--offline'], folder, env)
-  // The framework bundles with Vite, so the module installs no esbuild at all: pnpm finds no package
-  // of that name anywhere in the module's tree, and nothing it installed is esbuild or one of
-  // esbuild's platform packages.
+  // The framework bundles with Vite, so the module installs no esbuild at all: pnpm finds no
+  // package of that name anywhere in the module's tree, and nothing it installed is esbuild or one
+  // of esbuild's platform packages.
   assert.deepEqual(JSON.parse(await run('pnpm', ['why', 'esbuild', '--json'], folder, env)), [])
   const packages = readdirSync(join(folder, 'node_modules', '.pnpm'))
   const esbuild = packages.filter(name => /^(?:esbuild@|@esbuild\+)/.test(name))
