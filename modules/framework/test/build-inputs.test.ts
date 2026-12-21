@@ -1109,8 +1109,11 @@ test('theCheckStillShowsWhatsWrongInTheModuleAndWhatItDeclares', async t => {
     duplicates.map(({ code, message }) => ({ code, message })),
     [0, 1].map(() => ({ code: 'TS2300', message: "Duplicate identifier 'PropertyKey'." })),
   )
-  assert.match(String(duplicates[0]?.file), /\/lib\.es5\.d\.ts$/)
-  assert.equal(duplicates[1]?.file, 'src/globals.d.ts')
+  // TypeScript sorts them by full path, so which comes first depends on where the temporary folder
+  // is beside the checkout, and only the two places are held.
+  const places = duplicates.map(each => String(each.file))
+  assert.equal(places.filter(file => /\/lib\.es5\.d\.ts$/.test(file)).length, 1, places.join())
+  assert.equal(places.filter(file => file === 'src/globals.d.ts').length, 1, places.join())
 
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-base-')))
   t.onTestFinished(() => rmSync(base, { recursive: true, force: true }))
@@ -1291,6 +1294,80 @@ test('aBaseConfigInTheExtendsChainLeavesTheModulesErrorsToShowWhateverItsName', 
     { code: 'BF-INP-001', file: both.extended, message: typesHidden },
   ])
   assert.equal(JSON.stringify(source).includes('secretKeyName'), false)
+})
+
+// The configs judged are the ones TypeScript itself followed, so one it read can't be missed where
+// another reading of extends would find something else: ./x with a folder x beside x.json, which
+// TypeScript reads as x.json, here a link to a config outside, and a bare package name with no
+// main, which TypeScript reads as the package's tsconfig.json. Either way an unknown option's name,
+// or a paths or types value a settings diagnostic quotes, gives way to BF-INP-001 at that config,
+// in text and in --json. So does a file outside that TypeScript read but couldn't take as a
+// config.
+test('theConfigsJudgedAreTheOnesTypeScriptFollowed', async t => {
+  const moduleConfig = join(framework, 'tsconfig.module.json')
+  const options = { noEmit: true, allowImportingTsExtensions: true }
+  const code = "import { kind } from 'dep'\nconst n: number = kind\n__bifrostSend([n])\n"
+  const files = {
+    'node_modules/dep/index.js': "export const kind = 'k'\n",
+    'node_modules/dep/index.d.ts': 'export declare const kind: string\n',
+    'src/module.tsx': code,
+  }
+  const outside = (file: string, text: string) => {
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-base-')))
+    t.onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+    writeFileSync(join(elsewhere, file), text)
+    return join(elsewhere, file)
+  }
+  const linkedFolder = (compilerOptions: object) => {
+    const real = outside('real.json', JSON.stringify({ extends: moduleConfig, compilerOptions }))
+    const root = moduleWith(t, {
+      ...files,
+      'tsconfig.json': JSON.stringify({ extends: './x', include: ['src'] }),
+      'x/keep.txt': 'a folder of the same name\n',
+      'x.json': `->${real}`,
+    })
+    return { root, config: relative(root, real) }
+  }
+  const notJson = () => {
+    const credentials = outside('credentials', `[default]\n${name} = 1\n`)
+    const root = moduleWith(t, files)
+    const extended = relative(root, credentials)
+    writeFileSync(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({ extends: [moduleConfig, extended], compilerOptions: options }),
+    )
+    return { root, config: extended }
+  }
+  const cases = [
+    linkedFolder({ ...options, [name]: true }),
+    linkedFolder({ ...options, paths: { '*': [`${name}*x*`] }, types: [`${name}Types`] }),
+    notJson(),
+    {
+      root: moduleWith(t, {
+        ...files,
+        'tsconfig.json': JSON.stringify({ extends: 'stray', include: ['src'] }),
+        'node_modules/stray/package.json': JSON.stringify({ name: 'stray', version: '1.0.0' }),
+        'node_modules/stray/tsconfig.json': JSON.stringify({
+          extends: moduleConfig,
+          compilerOptions: { ...options, [name]: true },
+        }),
+      }),
+      config: 'node_modules/stray/tsconfig.json',
+    },
+  ]
+  for (const { root, config } of cases) {
+    const atConfig = { code: 'BF-INP-001', file: config, message: cantShowTypes }
+    const { human, machine } = buildCommand(root)
+    assert.deepEqual(human, {
+      status: 1,
+      stdout: '',
+      stderr: `Type check failed. dist unchanged.\n${config} - BF-INP-001: ${cantShowTypes}\n`,
+    })
+    assert.equal(machine.status, 1, machine.stderr)
+    assert.deepEqual(machine.document.diagnostics, [atConfig])
+    const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
+    assert.equal(shown.includes(name), false, shown)
+  }
 })
 
 // The security re-review's probe for the name rule this replaced: a JSON file beside the module

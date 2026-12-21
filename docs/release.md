@@ -143,8 +143,9 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    your approval before the job starts (see "Two gates before npm"). It holds no secret: npm's
    trusted publishing swaps the job's GitHub OIDC token for a short-lived publish token. It checks
    out nothing and installs nothing, checks that the runner's npm can use trusted publishing,
-   downloads the tarballs, checks each one against npm-pack's SHA-256 and publishes them with
-   provenance, the framework first and the scaffold once npm lists it (see "The npm packages").
+   downloads the tarballs, checks each one against npm-pack's SHA-256 and that npm's `latest` for
+   each package isn't newer than the release, and publishes them with provenance, the framework
+   first and the scaffold once npm lists it (see "The npm packages").
 
 `scripts/release/build-app.sh` builds the app in the build job. It adds the `BIFROST_CUTOVER`
 compile condition on the `xcodebuild` command line only, so the published app is allowed to start
@@ -323,10 +324,11 @@ npm's latest, and `pnpm create @bifrost-modules/module` makes a module with that
 which pins that release's framework, so the two always match. A module built with it keeps working
 on the newer app, as Bifrost keeps older modules running, but it can't use anything the newer app's
 framework adds until the packages are published. npm's version numbers then have a gap, such as
-1.2.0 followed by 1.4.0, and a version that's skipped stays skipped: publishing it later would move
-npm's `latest` tag back to it, so don't, and let the next release that publishes carry the change.
-Giving the packages versions of their own, apart from the app's, is a possible future change, and
-not something the workflow does today.
+1.2.0 followed by 1.4.0, and a version that's skipped stays skipped: once a newer one is out,
+npm-publish stops before publishing an older version rather than move npm's `latest` tag back, and
+npm refuses one published without a tag too, so let the next release that publishes carry the
+change. Giving the packages versions of their own, apart from the app's, is a possible future
+change, and not something the workflow does today.
 
 #### When npm publication is declined, interrupted or only partly done
 
@@ -348,7 +350,9 @@ not something the workflow does today.
 - **Too late to re-run.** The `npm-packages` artifact stays on the run for seven days. After that,
   or once a later version is on npm, leave the gap: the version stays missing from npm, and the
   next release that publishes carries its changes. Re-running an older run after a newer version is
-  out would move npm's `latest` tag back to the older one.
+  out doesn't move npm's `latest` tag back: npm-publish reads each package's `latest` first and
+  stops with nothing published when it's newer than the run's version, or when npm can't say what
+  it is.
 
 ## The bridge
 

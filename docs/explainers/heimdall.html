@@ -724,7 +724,8 @@ and can answer its calls from sample data, so an author never has to install the
   makes a working module with one panel, a storage call, a module job, sample data, a test and a release
   workflow. A pushed version tag runs the workflow, which checks the tag is the version, tests the module and
   attaches the manifest and <code>module.js</code> to that tag's GitHub release, checking GitHub's checksums.
-  Both packages go to npm with every Bifrost release, at its version.</p></div>
+  Both packages go to npm at Bifrost's version with a release that's set to publish them, once the maintainer
+  approves that.</p></div>
 </div>
 <p>The host for Bifrost Dev comes from <code>scripts/build-module-host.sh</code>, which builds it into
 <code>.build/module-host</code> and signs it ad hoc with the hardened runtime. Bifrost Dev finds it through the

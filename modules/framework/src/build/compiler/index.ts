@@ -410,8 +410,9 @@ export class ModuleCompiler {
   // so a plan that rests on the preview can be told apart from one made before such a config
   // changed. With files, where the preview read from, as a check gives it, so a caller can judge
   // the preview's diagnostics by what the preview itself read, a parent config the new settings
-  // extend among it. A preview of other requires reads the same files as the check, as only the
-  // client file's text, held in memory, changes.
+  // extend among it. A preview of other requires changes only the client file's text, held in
+  // memory, but its program reads the disk again, so its sources are its own program's, which
+  // can hold a file that's appeared since the check.
   async simulate(
     module: ModuleInput,
     changes: ProposedChanges,
@@ -428,11 +429,14 @@ export class ModuleCompiler {
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
       const proposed = proposedManifest(inputs.manifest, changes.requires)
+      let sources: readonly string[] | undefined
       const previewed = this.#analyse(CompilerSession, inputs, proposed, (session, fresh) => {
         if (fresh) session.baseline(this.#declarations(inputs.manifest).text)
-        return session.derive(this.#declarations(proposed).text)
+        const derived = session.derive(this.#declarations(proposed).text)
+        sources = derived.sourceFiles
+        return derived
       })
-      const read = files ? this.#read(inputs) : {}
+      const read = files ? this.#read(inputs, sources) : {}
       if (fingerprint === undefined) return { ...previewed, ...read }
       return { ...previewed, ...read, fingerprint: this.#fingerprint(inputs, fingerprint) }
     })
@@ -512,15 +516,21 @@ export class ModuleCompiler {
   }
 
   // Where the session's last check or preview read from, as files gives it, with the program's
-  // sources and its tsconfigs apart beside it.
-  #read(inputs: Inputs): Pick<Diagnostics, 'files' | 'missing' | 'sourceFiles' | 'configFiles'> {
+  // sources and its tsconfigs apart beside it: the baseline's sources, or the ones a derived
+  // program held when it's given them.
+  #read(
+    inputs: Inputs,
+    sources?: readonly string[],
+  ): Pick<Diagnostics, 'files' | 'missing' | 'sourceFiles' | 'configFiles'> {
     const session = this.#session
     if (session === undefined) throw new Error('Module compiler internal error: no session.')
+    const sourceFiles = sources === undefined ? session.sourceFiles() : [...sources]
+    const configFiles = session.configFiles()
     return {
-      files: [...session.files(), inputs.manifestPath],
+      files: [...new Set([...sourceFiles, ...configFiles]), inputs.manifestPath],
       missing: session.missing(),
-      sourceFiles: session.sourceFiles(),
-      configFiles: session.configFiles(),
+      sourceFiles,
+      configFiles,
     }
   }
 

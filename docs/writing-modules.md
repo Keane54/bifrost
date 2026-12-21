@@ -992,13 +992,14 @@ pnpm update @bifrost-modules/module-framework --latest
 ```
 
 That moves the module onto the newest framework, and then it's worth running `pnpm typecheck` and
-`pnpm test` and trying the module in Bifrost Dev. The framework's published with every Bifrost
-release, at Bifrost's version number, whether or not the framework itself changed, so the number
-tells you which Bifrost it came with, and a newer one doesn't mean you have to update. React and
-Vite are peer dependencies at exact versions, as the renderer's written against one React and the
-build bundles with Vite, and so is TypeScript, so the framework's build tools share your module's
-compiler. If the new framework pins different ones, pnpm says so and you update yours to match,
-with `pnpm add react@<version>`, `pnpm add -D vite@<version>` and
+`pnpm test` and trying the module in Bifrost Dev. The framework goes to npm at Bifrost's version
+number with a Bifrost release that's set to publish it, once the maintainer approves that, whether
+or not the framework itself changed. So the number tells you which Bifrost it came with, a newer
+one doesn't mean you have to update, and some Bifrost versions have no framework of their own.
+React and Vite are peer dependencies at exact versions, as the renderer's written against one React
+and the build bundles with Vite, and so is TypeScript, so the framework's build tools share your
+module's compiler. If the new framework pins different ones, pnpm says so and you update yours to
+match, with `pnpm add react@<version>`, `pnpm add -D vite@<version>` and
 `pnpm add -D typescript@<version>`. The scaffold pins Vitest too, for `bifrost-module test`, but it
 isn't a peer, so pnpm won't say when it falls behind, and it's worth moving it to the version a new
 scaffold pins with `pnpm add -D vitest@<version>` when you update.
@@ -1085,7 +1086,10 @@ runs the module's test on Node's runner, and needs no change. On the tree the pa
 it applies as it is, and on a later main `git apply --3way` merges it with any change main has made
 to those files since. If main changed the same lines, it stops and marks the conflicts in the files
 it names: resolve each one so main's change and the patch's both stay, `git add` the files and then
-commit, or stop there and leave the scaffold as it is.
+commit. To stop there instead, run `git reset --merge`, which takes the half-applied patch back out
+and leaves main's commits and any changes you hadn't staged alone, then `git switch main` and
+`git branch -D back-to-node-test`. Until the reset, `git switch main` is refused, as the conflicts
+are still in the index.
 
 Two docs still say tests run on Vitest: the scaffold's README, under `pnpm test`, and the paragraph
 on testing earlier in this guide, so change those to Node's test runner as well. Then, from the

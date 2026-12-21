@@ -5,11 +5,19 @@
 // temporary folder. Vitest runs this file as it is: pnpm exec vitest run
 // framework/test/build-check.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
 
 import { onTestFinished, test, vi } from 'vitest'
-import { blocks, inView } from '../src/build/check.ts'
+import { blocks, inView, keepCompiler } from '../src/build/check.ts'
 import type { ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import type { CheckError } from '../src/build/index.ts'
@@ -259,8 +267,9 @@ test('aFailingCloseLeavesWhatTheCheckFound', async () => {
   vi.spyOn(ModuleCompiler.prototype, 'check').mockImplementation(async function (
     this: ModuleCompiler,
     module,
+    options,
   ) {
-    const result = await checking.call(this, module)
+    const result = await checking.call(this, module, options)
     checked.add(this)
     return result
   })
@@ -304,4 +313,93 @@ test('theViewIsMadeOnlyForACheckThatFoundSomething', () => {
   const shown = inView(root, { diagnostics: [found], files: [] }, makeView)
   assert.deepEqual(shown, { diagnostics: [found], refusals: [] })
   assert.deepEqual(made, [realpathSync(root)])
+})
+
+// A module whose tsconfig extends a base config in a folder of its own beside it, with an option
+// TypeScript doesn't know, whose name its settings diagnostic quotes with no file, and the path of
+// that config from the module.
+function extendsAnOutsideConfig(): { root: string; config: string } {
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-base-')))
+  onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+  const config = JSON.parse(tsconfig)
+  const base = { extends: config.extends, compilerOptions: { ...config.compilerOptions, zzKey: 1 } }
+  writeFileSync(join(elsewhere, 'base.json'), JSON.stringify(base))
+  const root = realpathSync(tempModule(t))
+  const extended = relative(root, join(elsewhere, 'base.json'))
+  writeFileSync(join(root, 'tsconfig.json'), json({ extends: extended, include: ['src'] }))
+  return { root, config: extended }
+}
+
+// The compiler's check, with the source and config lists taken out of what it gives, and with
+// files the list of every file it read as well, as a compiler that gave none would.
+function withoutTheLists(files = false): void {
+  const checking = ModuleCompiler.prototype.check
+  vi.spyOn(ModuleCompiler.prototype, 'check').mockImplementation(async function (
+    this: ModuleCompiler,
+    module,
+    options,
+  ) {
+    const { sourceFiles: _, configFiles: __, ...rest } = await checking.call(this, module, options)
+    if (!files) return rest
+    const { files: ___, ...none } = rest
+    return none
+  })
+}
+
+const typesHidden =
+  'Type diagnostics hidden. The check read a file outside the module and its declared dependencies.'
+const cantShowTypes =
+  "Can't show type errors for this file. It's outside the module and its declared dependencies."
+
+// Without the compiler's source and config lists, a build's own check and a kept compiler's pass
+// on nothing in their place, so every file the check read is judged as a source, and a base config
+// outside the module hides everything rather than none of it.
+test('aCheckWithoutItsListsJudgesEveryFileItReadAsASource', async () => {
+  withoutTheLists()
+  const { root, config } = extendsAnOutsideConfig()
+  const error = await refused(root)
+  assert.deepEqual(error.diagnostics, [])
+  assert.deepEqual(error.findings, [{ code: 'BF-INP-001', file: config, message: typesHidden }])
+
+  const kept = await keepCompiler()
+  onTestFinished(() => kept.close())
+  const checked = await kept.check({ root })
+  assert.deepEqual([checked.sourceFiles, checked.configFiles], [undefined, undefined])
+  assert.deepEqual(inView(root, checked).refusals, [
+    { code: 'BF-INP-001', file: config, message: typesHidden },
+  ])
+})
+
+// With the sources but no config list, a diagnostic with no file, which only settings give, is
+// judged against every file the check read, so a config outside still keeps it from showing.
+test('aMissingConfigListKeepsASettingsDiagnosticFromShowing', () => {
+  const root = realpathSync(tempModule(t))
+  const outside = join(root, '..', 'elsewhere', 'base.json')
+  const makeView = () => ({ outside: (file: string) => (file === outside ? 'base.json' : null) })
+  const settings: ModuleDiagnostic = {
+    code: 'TS5023',
+    category: 'error',
+    file: null,
+    line: null,
+    column: null,
+    message: "Unknown compiler option 'zzKey'.",
+  }
+  const source = join(root, 'src', 'module.tsx')
+  const run = { diagnostics: [settings], files: [source, outside], sourceFiles: [source] }
+  assert.deepEqual(inView(root, run, makeView), {
+    diagnostics: [],
+    refusals: [{ code: 'BF-INP-001', file: 'base.json', message: cantShowTypes }],
+  })
+})
+
+// Nothing a check found can be judged without the files it read, so a build's own check and a kept
+// compiler's stop when the compiler doesn't say, rather than show all of it.
+test('aCheckThatDoesntSayWhatItReadStops', async () => {
+  withoutTheLists(true)
+  const { root } = extendsAnOutsideConfig()
+  const internal = "Module compiler internal error: a check didn't say what it read."
+  await assert.rejects(buildModule({ root }), { message: internal })
+  const kept = await keepCompiler()
+  onTestFinished(() => kept.close())
+  await assert.rejects(kept.check({ root }), { message: internal })
 })

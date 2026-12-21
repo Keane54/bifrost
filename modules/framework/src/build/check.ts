@@ -78,8 +78,9 @@ export interface Checked {
 
 // What the compiler found in the module and every file its program read, by full path, its
 // tsconfigs among them, and nothing about whether it stops a build or what of it can show, with
-// the program's sources and its tsconfigs apart when the caller has them. Without them every file
-// read is judged as a source.
+// the program's sources and its tsconfigs apart when the caller has them. A list that's missing
+// hides more, never less: without the sources every file read is judged as a source, and without
+// the tsconfigs every file read counts as one for a diagnostic with no file.
 export interface CheckRun {
   readonly diagnostics: readonly ModuleDiagnostic[]
   readonly files: readonly string[]
@@ -138,7 +139,7 @@ export function inView(folder: string, run: CheckRun, makeView = viewOf): Shown 
   const read = outside(run.sourceFiles ?? run.files)
   if (read.length > 0)
     return { diagnostics: [], refusals: read.map(refusal(typeDiagnosticsHidden)) }
-  const settings = run.sourceFiles === undefined ? [] : outside(run.configFiles ?? [])
+  const settings = outside(run.configFiles ?? run.files)
   const refused = new Set<string>()
   const diagnostics = run.diagnostics.filter(each => {
     const places = placesOf(each)
@@ -182,14 +183,23 @@ async function freshCheck(module: ModuleInput): Promise<CheckRun> {
   const compiler = await openCompiler()
   try {
     const checked = await compiler.check(module, { files: true })
-    const { diagnostics, files = [], sourceFiles = [], configFiles = [] } = checked
-    return { diagnostics, files, sourceFiles, configFiles }
+    const { diagnostics, files, sourceFiles, configFiles } = checked
+    return { diagnostics, files: filesRead(files), sourceFiles, configFiles }
   } finally {
     // A compiler that fails to close mustn't take the place of what the check found.
     try {
       compiler.close()
     } catch {}
   }
+}
+
+// The files a check read, which the compiler gives whenever it's asked for them, as it is here.
+// The source and config lists are passed on as they come, so one that's missing makes inView judge
+// more, but nothing can be judged without the files, so a check that didn't give them stops.
+function filesRead(files: readonly string[] | undefined): readonly string[] {
+  if (files === undefined)
+    throw new Error("Module compiler internal error: a check didn't say what it read.")
+  return files
 }
 
 async function openCompiler(): Promise<ModuleCompiler> {
@@ -223,14 +233,8 @@ export async function keepCompiler(): Promise<KeptCompiler> {
     async check(module) {
       try {
         const checked = await compiler.check(module, { files: true })
-        const {
-          diagnostics,
-          files = [],
-          missing = [],
-          sourceFiles = [],
-          configFiles = [],
-        } = checked
-        return { diagnostics, files, missing, sourceFiles, configFiles }
+        const { diagnostics, files, missing = [], sourceFiles, configFiles } = checked
+        return { diagnostics, files: filesRead(files), missing, sourceFiles, configFiles }
       } finally {
         try {
           compiler.close()

@@ -170,6 +170,7 @@ the renderer's written against one React and the build bundles with Vite, so a m
 same ones, and the scaffold pins them for you. TypeScript is a peer too, so the framework's build
 tools use the module's own compiler rather than installing a second one. Vitest isn't a peer, as
 only `bifrost-module test` runs it, from the module's own install, and the scaffold pins it beside
-the others. The framework's published with each Bifrost release at the same version number, and
-`pnpm update @bifrost-modules/module-framework --latest` moves a module onto the newest. If that
-release pins a different React, Vite or TypeScript, update those to match.
+the others. The framework goes to npm at Bifrost's version number with a Bifrost release that's set
+to publish it, once the maintainer approves that, so some Bifrost versions have no framework of
+their own, and `pnpm update @bifrost-modules/module-framework --latest` moves a module onto the
+newest. If that release pins a different React, Vite or TypeScript, update those to match.
