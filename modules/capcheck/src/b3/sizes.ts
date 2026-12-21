@@ -2,8 +2,8 @@
 // the bundle of a module that only takes bifrost, with today's framework for reference, the
 // bundle of the author examples, the lines of the candidate's types, and the lines of code in the
 // compiler's declarations for Slack 1. Sizes are bytes, raw / gzipped. It doesn't minify each
-// candidate's runtime files on their own, as B3's report did with esbuild, since the workspace has
-// no minifier to run on a file alone now that Vite bundles every module.
+// candidate's runtime files on their own, as B3's report did with esbuild, since the only minifier
+// the workspace has for a file alone is Rolldown's, which is still experimental.
 //
 // Usage: node src/b3/sizes.ts, once the framework's lib is built (pnpm build), as the row for
 // today's framework bundles it.
