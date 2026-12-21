@@ -222,20 +222,11 @@ jobs:
           xcodebuild -version
           echo "macOS SDK $(xcrun --sdk macosx --show-sdk-version)"
 
-      # Only this job and CI use this cache. The sign job and the publish job restore no cache,
-      # because a job that runs the code of the packages can change a cache.
-      - name: Cache the Swift packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .build/spm
-          key: >-
-            spm-${{ runner.os }}-${{ hashFiles(
-            'Bifrost.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved',
-            'Packages/Bifrost/Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
-
-      # GitHub sets CI=true, so the build skips the trust prompt of the package build plug-ins
-      # (build-app.sh).
+      # No cache, like every other job here: CI's checks job writes its Swift package cache after
+      # running npm code it resolved that minute, so a restored checkout could hold anything. The
+      # build fetches each package afresh at the revision Package.resolved pins (build-app.sh),
+      # which takes longer but only ever builds what the pins say. GitHub sets CI=true, so the
+      # build skips the trust prompt of the package build plug-ins.
       - name: Build the Release app
         env:
           APP_VERSION: ${{ needs.check.outputs.app_version }}
@@ -678,8 +669,8 @@ jobs:
 
       # Every copy in the repo is 0.0.0, so the packages get the release's version here, and the
       # scaffold pins the framework at it. npm's provenance check wants each package's repository
-      # to be the repo that publishes it, and the repo's files never name its owner, so it comes
-      # from GITHUB_REPOSITORY.
+      # to be the repo that publishes it, so it comes from GITHUB_REPOSITORY, which always names
+      # the repo this run belongs to, rather than from a name written into the packages.
       - name: Set the version and the repository
         run: |
           for package in modules/framework modules/create-module; do

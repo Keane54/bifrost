@@ -466,6 +466,33 @@ test('theReleaseJobsKeepTheirRoles', () => {
   assert.equal(workflow.match(/id-token: write/g)?.length, 1)
 })
 
+// No release job restores a cache, the build of the app that gets signed included. CI's checks
+// job writes its Swift package cache after running npm code it resolved that minute, so the build
+// fetches its packages afresh at the revisions Package.resolved pins, and only CI keeps a cache.
+// The build and sign jobs keep their roles: the build has no secret and a token that can only
+// read, and the sign job alone has the release environment's secrets, also with a read-only token.
+test('noReleaseJobRestoresACache', () => {
+  for (const name of jobs.keys()) {
+    const uses = steps(job(name)).flatMap(each => (each.uses ? [each.uses.split('@')[0]] : []))
+    assert.deepEqual(
+      uses.filter(each => each?.startsWith('actions/cache')),
+      [],
+      name,
+    )
+  }
+  assert.doesNotMatch(workflow, /restore-keys:|spm-\$\{\{/)
+  const ci = readFileSync(join(dirname(workflowPath), 'ci.yml'), 'utf8')
+  assert.match(ci, /uses: actions\/cache@[0-9a-f]{40} /)
+
+  const build = job('build')
+  assert.equal(jobKeys(build).has('environment'), false)
+  assert.deepEqual(under(build, 'permissions', 4), ['contents: read'])
+  assert.equal(namesSecrets(build), false)
+  const sign = job('sign')
+  assert.equal(jobKeys(sign).get('environment'), 'release')
+  assert.deepEqual(under(sign, 'permissions', 4), ['contents: read'])
+})
+
 test('everyActionIsPinnedToACommit', () => {
   const uses = workflow
     .split('\n')
