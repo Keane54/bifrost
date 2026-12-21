@@ -338,15 +338,23 @@ async function dev(
   }
   const session = await startDev({ root, allowUnchecked: command.allowUnchecked, report })
   await new Promise<void>(resolve => {
-    // Either signal stops the session, and both go back to Node's own handling at once, so a
-    // Ctrl-C after a TERM, or a second Ctrl-C, ends the process while it stops.
-    const stop = () => {
-      process.off('SIGINT', stop)
-      process.off('SIGTERM', stop)
-      resolve()
+    // The first signal stops the session and the second ends the process as it would any other, so
+    // a Ctrl-C after a TERM, or a second Ctrl-C, doesn't wait for a build. It keeps listening until
+    // the second, as two can be waiting by the time a busy session looks, and one that had stopped
+    // listening after the first would never see the other.
+    let stopping = false
+    const onSignal = (signal: NodeJS.Signals) => {
+      if (!stopping) {
+        stopping = true
+        resolve()
+        return
+      }
+      process.off('SIGINT', onSignal)
+      process.off('SIGTERM', onSignal)
+      process.kill(process.pid, signal)
     }
-    process.on('SIGINT', stop)
-    process.on('SIGTERM', stop)
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
   })
   await session.close()
   return exitCodes.done
