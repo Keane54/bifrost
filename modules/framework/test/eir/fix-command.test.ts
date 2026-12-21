@@ -1,18 +1,22 @@
 // bifrost-module fix as Node runs it, against the framework's own catalogue, where every
 // capability's newest revision is its baseline's, so a raise is either guaranteed already or more
 // than this SDK supports: what it prints and where, the JSON, and the exit codes for each, the
-// usages it doesn't take included. The plans and applies themselves are Eir's tests, on a catalogue
-// with room to raise. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/eir/fix-command.test.ts, from modules/.
+// usages it doesn't take included. A hook Node loads first puts the compiler fixture's catalogue in
+// its place for the two cases that need a raise to plan: a raise refused before the write, and an
+// apply it couldn't verify. The plans and applies themselves are Eir's tests, on that catalogue.
+// Vitest runs this file as it is: pnpm exec vitest run framework/test/eir/fix-command.test.ts,
+// from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { onTestFinished, test } from 'vitest'
 
 import { ManifestError } from '../../src/build/manifest.ts'
-import { typeDiagnosticsHidden } from '../../src/format.ts'
+import { typeDiagnosticsHidden, updatedUnverified } from '../../src/format.ts'
+import { project, tree } from '../module-compiler-fixture.ts'
 import { manifest, tempModule, usageLine } from '../temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', '..', 'src', 'cli.ts')
@@ -20,7 +24,16 @@ const t = { onTestFinished }
 const planId = 'a'.repeat(64)
 
 function command(root: string, ...args: string[]) {
-  const done = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' })
+  return commandWith([], root, ...args)
+}
+
+// The command with options for Node itself first, such as an --import.
+function commandWith(node: readonly string[], root: string, ...args: string[]) {
+  const done = spawnSync(process.execPath, [...node, cli, ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
   return { status: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
@@ -133,7 +146,9 @@ test('aRevisionTheModuleRequiresButThisSdkCantMeetIsRefused', () => {
 
 // A module whose check read a file outside it and its declared dependencies, here a stray file in
 // node_modules that no package there names, is refused before anything's written, so an apply
-// says nothing of a change it didn't make, in text or JSON, and every file keeps its bytes.
+// says nothing of a change it didn't make, in text or JSON, and every file keeps its bytes. This
+// holds the unchanged path, as the framework's catalogue has nothing to raise Slack to, and
+// aPlannedRaiseIsRefusedBeforeTheWriteWhenItsPreviewCantBeShown holds the planned one.
 test('anApplyRefusedBeforeTheWriteSaysNothingOfUpdatingAndWritesNothing', () => {
   const root = tempModule(t, {
     'node_modules/stray/types.d.ts': 'declare const stray: NoSuchType\n',
@@ -219,4 +234,117 @@ test.each([
     document: { schemaVersion: 1, outcome: 'usage', diagnostics: [{ message: usage }] },
     stderr: `${usage}\n`,
   })
+})
+
+// A file of the framework's by its URL, a module Node can load from its text alone, and the
+// refusal a check that read the declaration beside the module gives.
+const url = (path: string) => pathToFileURL(join(import.meta.dirname, path)).href
+const asModule = (text: string) => `data:text/javascript,${encodeURIComponent(text)}`
+const outsideFinding = {
+  code: 'BF-INP-001',
+  file: '../outside.d.ts',
+  message: typeDiagnosticsHidden,
+}
+
+// A module Node loads first that puts a stand-in for the framework's sdk.ts in front of everything
+// but the stand-in itself, which gives the compiler fixture's catalogue and SDK as the framework's,
+// so Slack goes up to 3 and the command has a raise to plan. With unverified, the command's own
+// judgement goes too, for one that refuses whatever a check found once the raised manifest is on
+// disk, as a check after the write that read a file outside would.
+function fixtureCatalogue(unverified = false): string[] {
+  const [sdk, check] = [url('../../src/build/compiler/sdk.ts'), url('../../src/build/check.ts')]
+  const sdkStandIn = asModule(`
+export { catalogueFrom } from '${sdk}'
+export { catalogue as frameworkCatalogue, sdk as frameworkSdk } from '${url('../module-compiler-fixture.ts')}'
+`)
+  const checkStandIn = asModule(`
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { inView as judged } from '${check}'
+export * from '${check}'
+export function inView(folder, run, makeView) {
+  const { requires } = JSON.parse(readFileSync(join(folder, 'bifrost-module.json'), 'utf8'))
+  if (requires?.slack !== 3) return judged(folder, run, makeView)
+  return { diagnostics: [], refusals: [${JSON.stringify(outsideFinding)}] }
+}
+`)
+  const hook = asModule(`
+import { registerHooks } from 'node:module'
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const resolved = nextResolve(specifier, context)
+    const from = context.parentURL
+    if (resolved.url === ${JSON.stringify(sdk)} && from !== ${JSON.stringify(sdkStandIn)}) {
+      return { url: ${JSON.stringify(sdkStandIn)}, shortCircuit: true }
+    }
+    if (${unverified} && resolved.url === ${JSON.stringify(check)} && from === ${JSON.stringify(pathToFileURL(cli).href)}) {
+      return { url: ${JSON.stringify(checkStandIn)}, shortCircuit: true }
+    }
+    return resolved
+  },
+})
+`)
+  return ['--import', hook]
+}
+
+// The compiler fixture's project, which requires Slack 2 and calls search, from Slack 3, declaring
+// the SDK and React it links as a module does, so its own check is in the module's view.
+function declared(files: Readonly<Record<string, string>> = {}): string {
+  const dependencies = { '@bifrost-modules/module-framework': '0.0.0', react: '0.0.0' }
+  const manifest = { name: 'fixture-module', private: true, type: 'module', dependencies }
+  return project(t, { files: { ...files, 'package.json': JSON.stringify(manifest) } })
+}
+
+// A raise the command plans is refused before anything's written when the preview read a file
+// outside the module and its declared dependencies, here a declaration beside the module that one
+// of its files refers to: a dry run and an apply exit 1 with only the refusal, in text and in
+// JSON, with no plan or change, and every file keeps its bytes.
+test('aPlannedRaiseIsRefusedBeforeTheWriteWhenItsPreviewCantBeShown', () => {
+  const reference = '/// <reference path="../../outside.d.ts" />\nexport {}\n'
+  const root = declared({ 'src/outside.ts': reference })
+  writeFileSync(join(root, '..', 'outside.d.ts'), 'declare const outside: NoSuchType\n')
+  const folder = tree(dirname(root))
+  const hook = fixtureCatalogue()
+  for (const how of ['--dry-run', '--apply']) {
+    assert.deepEqual(commandWith(hook, root, 'fix', '--require', 'slack@3', how), {
+      status: 1,
+      stdout: '',
+      stderr: `../outside.d.ts - BF-INP-001: ${typeDiagnosticsHidden}\n`,
+    })
+    const done = commandWith(hook, root, 'fix', '--require', 'slack@3', how, '--json')
+    assert.equal(done.status, 1, done.stderr)
+    const document = JSON.parse(done.stdout)
+    assert.deepEqual(
+      [document.outcome, document.refusal, document.diagnostics, 'planId' in document],
+      ['refused', 'outside-dependencies', [outsideFinding], false],
+    )
+    assert.equal('changes' in document, false)
+  }
+  assert.deepEqual(tree(dirname(root)), folder)
+})
+
+// An apply whose check after the write can't be shown has made its change, so it says so, and the
+// command still exits 1, in text and in JSON, as refusedBy has it, rather than 0 for an outcome
+// that isn't refused.
+test('anApplyItCouldntVerifyExits1', () => {
+  const hook = fixtureCatalogue(true)
+  const text = declared()
+  const human = commandWith(hook, text, 'fix', '--require', 'slack@3', '--apply')
+  assert.equal(human.status, 1, human.stderr)
+  assert.match(human.stdout, /^--- bifrost-module\.json\n/)
+  const line = `../outside.d.ts - BF-INP-001: ${typeDiagnosticsHidden}`
+  assert.equal(human.stderr, `${updatedUnverified(['bifrost-module.json'])}\n${line}\n`)
+  assert.equal(
+    JSON.parse(readFileSync(join(text, 'bifrost-module.json'), 'utf8')).requires.slack,
+    3,
+  )
+
+  const machine = declared()
+  const done = commandWith(hook, machine, 'fix', '--require', 'slack@3', '--apply', '--json')
+  assert.equal(done.status, 1, done.stderr)
+  const document = JSON.parse(done.stdout)
+  assert.deepEqual(
+    [document.outcome, document.verified, document.diagnostics],
+    ['applied', false, [outsideFinding]],
+  )
 })
