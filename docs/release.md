@@ -1,8 +1,8 @@
 # Releasing Bifrost
 
 A release of Bifrost is a signed, notarised build of the app, published on the Releases page of the
-Bifrost repo on GitHub together with the files that let installed copies update themselves, along
-with the two npm packages module authors build with. The Release workflow
+Bifrost repo on GitHub together with the files that let installed copies update themselves, and,
+when you ask for them, the two npm packages module authors build with. The Release workflow
 (`.github/workflows/release.yml`) builds it on GitHub runners, and a person starts it by hand. This
 page explains how a release runs, how the npm packages go out, how the first native release takes
 over from the Electron app (the bridge), how that handover is checked, and which steps are still
@@ -26,8 +26,10 @@ Later native releases carry the Electron feed and the ZIP as well. An Electron c
 off during the first native release looks at whichever release is newest when it next checks, so
 the Electron feed has to stay for as long as an Electron copy might still be out there.
 
-Each release also publishes the module framework, `@bifrost-modules/module-framework`, and the
-scaffold, `@bifrost-modules/create-module`, to npm at the app's version (see "The npm packages").
+A release can also publish the module framework, `@bifrost-modules/module-framework`, and the
+scaffold, `@bifrost-modules/create-module`, to npm at the app's version, but only when you tick
+"Publish module packages to npm" and then approve the `npm` environment's deployment (see "The npm
+packages").
 
 ## Versions
 
@@ -64,7 +66,9 @@ Start a release from Actions > Release > Run workflow on `main`, or with the Git
 gh workflow run release.yml -R Keane54/bifrost -f mode=dry-run -f summary="<text>"
 ```
 
-Use `-f mode=release` for a real release. The summary is required in both modes. It can have at
+Use `-f mode=release` for a real release, and add `-f publish_npm=true` to publish the module
+packages to npm as well, which is the form's "Publish module packages to npm" box and is off unless
+you tick it. The summary is required in both modes. It can have at
 most 600 characters, and no line can start with `#`, because the release notes use `#` for their
 headings. It goes at the top of the release notes, where the app's What's new dialog and Sparkle's
 update window both show it (`scripts/release/summary.sh` checks it).
@@ -134,12 +138,13 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    from its lockfile, writes the release's version into both packages, and builds and packs them
    with `modules/scripts/pack.ts`. The two tarballs go up as the `npm-packages` artifact, which
    stays on the run for seven days, and each one's SHA-256 goes out as a job output.
-7. **npm-publish** only runs in release mode, once the publish job has found the new tag on
-   GitHub, in the `npm` environment, which only allows `main`. It holds no secret: npm's trusted
-   publishing swaps the job's GitHub OIDC token for a short-lived publish token. It checks out
-   nothing and installs nothing, checks that the runner's npm can use trusted publishing, downloads
-   the tarballs, checks each one against npm-pack's SHA-256 and publishes them with provenance (see
-   "The npm packages").
+7. **npm-publish** only runs in release mode with `publish_npm` ticked, once the publish job has
+   found the new tag on GitHub, in the `npm` environment, which only allows `main` and waits for
+   your approval before the job starts (see "Two gates before npm"). It holds no secret: npm's
+   trusted publishing swaps the job's GitHub OIDC token for a short-lived publish token. It checks
+   out nothing and installs nothing, checks that the runner's npm can use trusted publishing,
+   downloads the tarballs, checks each one against npm-pack's SHA-256 and publishes them with
+   provenance, the framework first and the scaffold once npm lists it (see "The npm packages").
 
 `scripts/release/build-app.sh` builds the app in the build job. It adds the `BIFROST_CUTOVER`
 compile condition on the `xcodebuild` command line only, so the published app is allowed to start
@@ -214,8 +219,9 @@ message never reaches the shell as code.
 A dry run goes through the first three jobs and npm-pack, with the next version, or the last one
 when no release is due. Its notes are the full notes of the dry run, or only the summary when no
 release is due. It keeps the files and the two npm tarballs as downloads on the workflow run for
-seven days, and makes no tag, no release and nothing on npm. Start with a dry run before each
-release, and never skip it before the first native one or the first one that publishes to npm.
+seven days, and makes no tag, no release and nothing on npm, whatever `publish_npm` says. Start
+with a dry run before each release, and never skip it before the first native one or the first one
+that publishes to npm.
 
 Every action in the workflows is pinned to the commit SHA of a release, with the tag in a comment
 beside it, because a tag can be moved. To update an action, look up the commit of its new tag and
@@ -242,15 +248,15 @@ the copy in `.build/spm`.
 ### The npm packages
 
 Module authors build with two packages from `modules/`, the framework
-(`@bifrost-modules/module-framework`) and the scaffold (`@bifrost-modules/create-module`), and
-every release publishes both at the app's version, docs-only releases included. Every copy in the
-repo says 0.0.0, and the pack job writes the real version into both before it packs them, so a
-scaffold always pins the framework it was released with. `docs/writing-modules.md` is the guide
-for authors.
+(`@bifrost-modules/module-framework`) and the scaffold (`@bifrost-modules/create-module`), and a
+release that publishes them puts both out at the app's version, docs-only releases included. Every
+release builds and packs both, whether it publishes them or not. Every copy in the repo says 0.0.0,
+and the pack job writes the real version into both before it packs them, so a scaffold always pins
+the framework it was released with. `docs/writing-modules.md` is the guide for authors.
 
-npm's provenance check wants each package's `repository` to be the repo that publishes it, and the
-repo's files never name its owner, so the pack job writes `repository.url` from
-`GITHUB_REPOSITORY` as well. The tarballs it uploads are the only thing npm-publish gets, and
+npm's provenance check wants each package's `repository` to be the repo that publishes it, so the
+pack job writes `repository.url` from `GITHUB_REPOSITORY`, which always names the repo the run
+belongs to. The tarballs it uploads are the only thing npm-publish gets, and
 since any job in the run can replace an artifact, the pack job also writes each tarball's SHA-256
 as a job output, which no other job can change. npm-publish won't publish a tarball that doesn't
 match it.
@@ -258,16 +264,63 @@ match it.
 npm-publish needs npm 11.5.1 or later for trusted publishing and stops with a clear line if the
 runner's Node 26 has an older one, in which case pin a newer Node 26 in that job. It publishes the
 framework first, as the scaffold's modules depend on it, and skips a version npm already lists, so
-it never tries to put a second tarball under the same number. Its token only lasts the job, and
-npm's trusted publisher for each package names this workflow and the `npm` environment, so no other
-workflow or branch can publish.
+it never tries to put a second tarball under the same number. The scaffold only goes once npm lists
+the framework version it pins: npm can take a moment to list a version it's just taken, so the job
+asks again every 10 seconds for two minutes, and if npm still doesn't list it, or can't be reached,
+the job stops with the scaffold unpublished and says so. So a scaffold on npm always points at a
+framework that's there too. Its token only lasts the job, and npm's trusted publisher for each
+package names this workflow and the `npm` environment, so no other workflow or branch can publish.
 
-If npm-publish fails after semantic-release has pushed the tag, use "Re-run failed jobs" on the
-same run. That reruns only npm-publish, with the same artifact, and it skips whichever package went
-up before the failure. Starting the workflow again doesn't help, as a new run finds no commit that
-needs a release, so the build, sign, publish and both npm jobs all skip. The artifact stays for
-seven days, and if that's passed, the version stays missing from npm and the next release publishes
-the next one.
+#### Two gates before npm
+
+Nothing goes to npm unless two separate things say yes:
+
+1. **The `publish_npm` input.** The Run workflow form's "Publish module packages to npm" box (or
+   `-f publish_npm=true`) is off by default, and npm-publish only runs for a release with it
+   ticked. A dry run never publishes, whatever the box says. It's part of the workflow, so a change
+   to it goes through review like any other change to the repo.
+2. **Your approval of the `npm` environment.** The environment has you as its required reviewer,
+   so once npm-publish is due the run stops at it with "Waiting for review", and nothing of the job
+   runs, the OIDC token included, until you press Review deployments and approve it. Self-approval
+   is allowed, as the person who starts a release is the one who approves it, and Reject leaves npm
+   alone. The environment also allows administrators to bypass its rules, which is left on as
+   you're the repo's only administrator, so in practice the gate is your approval, which you can
+   also skip as that administrator.
+
+#### Skipping npm when the app and the packages share a version
+
+The app and both packages share the semantic-release version, so a release that doesn't publish to
+npm leaves the packages at the last version that was published. Module authors see that version as
+npm's latest, and `pnpm create @bifrost-modules/module` makes a module with that release's scaffold,
+which pins that release's framework, so the two always match. A module built with it keeps working
+on the newer app, as Bifrost keeps older modules running, but it can't use anything the newer app's
+framework adds until the packages are published. npm's version numbers then have a gap, such as
+1.2.0 followed by 1.4.0, and a version that's skipped stays skipped: publishing it later would move
+npm's `latest` tag back to it, so don't, and let the next release that publishes carry the change.
+Giving the packages versions of their own, apart from the app's, is a possible future change, and
+not something the workflow does today.
+
+#### When npm publication is declined, interrupted or only partly done
+
+- **Declined.** With the box unticked, npm-publish is skipped and the app ships alone. A skipped
+  job can't be re-run into publishing, as a re-run keeps the run's inputs, so those packages stay
+  unpublished and the next release with the box ticked publishes its own version. With the box
+  ticked but the deployment rejected, the job ends without running, and "Re-run failed jobs" on the
+  same run asks for your approval again, while the artifact lasts.
+- **Interrupted.** If npm-publish fails or is cancelled after semantic-release has pushed the tag,
+  use "Re-run failed jobs" on the same run. That reruns only npm-publish, which asks for your
+  approval again, uses the same artifact, checks the tarballs against npm-pack's checksums again,
+  skips whichever package went up before and publishes the rest. Starting the workflow again
+  doesn't help, as a new run finds no commit that needs a release, so the build, sign, publish and
+  both npm jobs all skip.
+- **Partly done after the app has shipped.** If the framework went up and the scaffold didn't, as
+  when npm took too long to list the framework, authors still get the previous scaffold, which pins
+  the previous framework, so nothing they make is broken, and re-running the job publishes the
+  scaffold. The other way round can't happen, as the scaffold waits for its framework.
+- **Too late to re-run.** The `npm-packages` artifact stays on the run for seven days. After that,
+  or once a later version is on npm, leave the gap: the version stays missing from npm, and the
+  next release that publishes carries its changes. Re-running an older run after a newer version is
+  out would move npm's `latest` tag back to the older one.
 
 ## The bridge
 
@@ -428,7 +481,9 @@ npm jobs:
 1. In the GitHub repo's Settings > Environments, add an environment called `npm` whose deployment
    branches are `main` only. Do this before any release run, as GitHub makes a missing environment
    with no rules the first time a job names it, and this rule is the only branch check trusted
-   publishing gets.
+   publishing gets. Under Required reviewers add yourself, and leave "Prevent self-review" off, so
+   the person who starts a release can approve it. "Allow administrators to bypass configured
+   protection rules" stays on, as you're the only administrator (see "Two gates before npm").
 2. Publish each package once by hand, as npm only lets you link a trusted publisher to a package
    that already exists. Publish the tarballs `pack-all` makes, as it clears each package's `lib/`
    before it builds, so nothing an older build left on your Mac goes up with them. From the repo
