@@ -9,7 +9,7 @@ import { readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { onTestFinished, test, vi } from 'vitest'
-import { blocks } from '../src/build/check.ts'
+import { blocks, inView } from '../src/build/check.ts'
 import type { ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import { ModuleCompiler } from '../src/build/compiler/index.ts'
 import type { CheckError } from '../src/build/index.ts'
@@ -276,4 +276,32 @@ test('aFailingCloseLeavesWhatTheCheckFound', async () => {
   const built = await buildModule({ root: tempModule(t) })
   assert.equal(built.validation, 'full')
   assert.ok(close.mock.calls.length >= 2)
+})
+
+// The view of what a check can show walks every package the module's types can come from, which a
+// dev rebuild would pay for each time, so a check that found nothing returns before it's made, as
+// there's nothing for it to judge. A check that found something still makes it, once.
+test('theViewIsMadeOnlyForACheckThatFoundSomething', () => {
+  const root = tempModule(t, { 'bifrost-module.json': json(manifest()) })
+  const made: string[] = []
+  const makeView = (folder: string) => {
+    made.push(folder)
+    return { outside: () => null }
+  }
+  assert.deepEqual(inView(root, { diagnostics: [], files: [] }, makeView), {
+    diagnostics: [],
+    refusals: [],
+  })
+  assert.deepEqual(made, [])
+  const found: ModuleDiagnostic = {
+    code: 'TS2322',
+    category: 'error',
+    file: 'src/module.tsx',
+    line: 1,
+    column: 7,
+    message: "Type 'number' is not assignable to type 'string'.",
+  }
+  const shown = inView(root, { diagnostics: [found], files: [] }, makeView)
+  assert.deepEqual(shown, { diagnostics: [found], refusals: [] })
+  assert.deepEqual(made, [realpathSync(root)])
 })
