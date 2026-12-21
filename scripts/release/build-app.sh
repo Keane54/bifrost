@@ -19,6 +19,11 @@
 # scripts/check_rules.py stays valid. A setting on the command line applies to each target. The
 # package targets get the condition too, but only the app target reads it.
 #
+# The build job restores no cache, so .build/spm starts empty and Xcode fetches every package
+# afresh at the revision the project's Package.resolved pins, rather than reusing checkouts another
+# job saved. The module host's SwiftPM build below does the same in .build/pkg-release, from
+# Packages/Bifrost/Package.resolved.
+#
 # Xcode asks a person one time to trust each build plug-in of a Swift package (SwiftTerm has one).
 # A runner cannot answer, so in CI (GitHub sets CI=true) the build skips that check, as
 # scripts/check.sh does.

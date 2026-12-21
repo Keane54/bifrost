@@ -7,10 +7,10 @@ import Testing
 // the test sandbox, the init records an issue and throws (TestSandbox), so no test writes a
 // real file outside the sandbox.
 //
-// The default folder is in TMPDIR when it's set, so a run can be given a temp folder of its own,
-// and in the user's temp folder otherwise, as Foundation's temporaryDirectory always gives that
-// one whatever TMPDIR says. A short folder is /tmp/bk-<8 hex characters>: a socket path in it
-// stays below the limit of 103 bytes.
+// The default folder goes in TMPDIR whenever that's an absolute path to a folder, so a run can be
+// given a temp folder of its own, wherever it is, and in the user's temp folder otherwise, as
+// Foundation's temporaryDirectory always gives that one whatever TMPDIR says. A short folder is
+// /tmp/bk-<8 hex characters>: a socket path in it stays below the limit of 103 bytes.
 package struct TemporaryFolder: Sendable {
     package struct Failure: Error {
         package var code: Int32
@@ -19,8 +19,12 @@ package struct TemporaryFolder: Sendable {
     package let path: String
 
     package init(short: Bool = false) throws {
+        try self.init(in: short ? "/tmp" : Self.parent, short: short)
+    }
+
+    // A new folder in parent, which the tests of where a folder goes give themselves.
+    package init(in parent: String, short: Bool = false) throws {
         try TestSandbox.require()
-        let parent = short ? "/tmp" : Self.parent
         let base = parent.hasSuffix("/") ? String(parent.dropLast()) : parent
         while true {
             let name =
@@ -39,30 +43,27 @@ package struct TemporaryFolder: Sendable {
     // Where a folder that isn't short goes: TMPDIR, and the user's temp folder otherwise.
     // SharedScript puts its one copy here too, as a hard link to it has to be on the same disk as
     // the test's folder.
-    //
-    // The user's temp folder comes as /var/folders/..., behind the link to /private/var, and tests
-    // lean on that: one checks a folder reached through a link is reported as it was given, and
-    // others compare a path Bifrost has standardised, which drops /private, with the folder's own.
-    // So TMPDIR is taken in the same linked form, /tmp/... for /private/tmp/..., and only when
-    // that form is behind a link, as macOS's temp folders are. Any other TMPDIR is left alone and
-    // the user's temp folder used.
     package static var parent: String {
-        if let given = ProcessInfo.processInfo.environment["TMPDIR"], given.hasPrefix("/") {
-            let linked = (given as NSString).standardizingPath
+        parent(for: ProcessInfo.processInfo.environment["TMPDIR"])
+    }
+
+    // Where a folder that isn't short goes for a TMPDIR of given, nil for none: given itself when
+    // it's an absolute path to a folder, and the user's temp folder otherwise. It's spelt as
+    // Bifrost standardises a path, /tmp/... for /private/tmp/..., which is the same folder, as
+    // tests compare a path Bifrost has standardised with the folder's own. TMPDIR can have no
+    // link in it at all, so a test that needs its folder reached through a link, as the user's
+    // temp folder is (/var/folders/... behind /private/var), makes the link itself.
+    package static func parent(for given: String?) -> String {
+        if let given, given.hasPrefix("/") {
+            let standard = (given as NSString).standardizingPath
             var isFolder: ObjCBool = false
-            if FileManager.default.fileExists(atPath: linked, isDirectory: &isFolder),
-                isFolder.boolValue, let real = realPath(of: linked), real != linked
+            if FileManager.default.fileExists(atPath: standard, isDirectory: &isFolder),
+                isFolder.boolValue
             {
-                return linked
+                return standard
             }
         }
         return FileManager.default.temporaryDirectory.path(percentEncoded: false)
-    }
-
-    private static func realPath(of path: String) -> String? {
-        guard let resolved = Darwin.realpath(path, nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
     }
 
     // The file URL of the folder.

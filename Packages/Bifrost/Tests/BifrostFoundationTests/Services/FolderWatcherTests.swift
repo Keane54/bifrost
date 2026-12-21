@@ -74,19 +74,28 @@ private final class Shared<Value: Sendable>: Sendable {
 // Watchers whose queue a failing test left stuck, kept so nothing ever stops them and waits.
 private let stuckWatchers = Mutex<[FolderWatcher]>([])
 
-// A dist folder in a temporary folder of its own.
+// A dist folder in a temporary folder of its own, or, when linked, reached through a link there,
+// as a folder in the user's temp folder is (/var/folders/... behind /private/var). The test's own
+// link is there whatever TMPDIR the run gives, which can have none.
 private struct Dist {
     let root: TemporaryFolder
+    let path: String
+    private let real: String
 
-    init() throws {
+    init(linked: Bool = false) throws {
         root = try TemporaryFolder()
-        try makeFolder(root.appending("dist"))
+        real = linked ? "real/dist" : "dist"
+        path = root.appending(linked ? "linked/dist" : "dist")
+        if linked {
+            try makeFolder(root.appending("real"))
+            try FileManager.default.createSymbolicLink(
+                atPath: root.appending("linked"), withDestinationPath: root.appending("real"))
+        }
+        try makeFolder(root.appending(real))
     }
 
-    var path: String { root.appending("dist") }
-
-    // The path FSEvents reports, /private/var/... rather than /var/....
-    var realPath: String { root.realPath + "/dist" }
+    // The path FSEvents reports, with every link resolved.
+    var realPath: String { root.realPath + "/" + real }
 
     func appending(_ name: String) -> String { "\(path)/\(name)" }
 
@@ -152,10 +161,10 @@ private func settle(_ watcher: FolderWatcher) async {
 @MainActor
 @Suite("Folder watcher", .testTimeLimit, .tags(.timing))
 struct FolderWatcherTests {
-    // The temporary folder sits behind /var, so FSEvents reports it as /private/var/..., and the
+    // The folder's reached through a link, so FSEvents reports it by its real path, and the
     // report still names the folder as it was given.
     @Test func aWriteToAWatchedNameIsReported() async throws {
-        let dist = try Dist()
+        let dist = try Dist(linked: true)
         defer { dist.remove() }
         #expect(dist.realPath != dist.path)
         try writeInPlace("one()", to: dist.appending(code))

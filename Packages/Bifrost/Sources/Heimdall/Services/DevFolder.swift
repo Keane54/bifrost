@@ -117,12 +117,14 @@ package enum DevFolder {
     // Reads the folder once, through one open folder: the publication record and the marker, then
     // the manifest, module.js and sample-data.json. A record that matches all three is a complete
     // publication, and its files are checked as a Load's are, held to the inventory when there's
-    // one. A folder with neither record nor marker is a legacy module, read and checked as Bifrost
-    // always has. Anything else holds no whole build: the marker, or a record that doesn't match,
-    // is a publication part way, and a record Bifrost can't use is malformed or unsupported, unless
-    // the marker says a writer is replacing it. A file the record names that's over Bifrost's cap,
-    // with nothing else different, can't be hashed but is no publication part way either, as the
-    // writer only ever renames whole files, so it's refused for its size as a Load would be.
+    // one. A folder with neither record nor marker, before its files are read and after, is a
+    // legacy module, read and checked as Bifrost always has, and one that gains either meanwhile
+    // is a publication part way. Anything else holds no whole build: the marker, or a record that
+    // doesn't match, is a publication part way, and a record Bifrost can't use is malformed or
+    // unsupported, unless the marker says a writer is replacing it. A file the record names that's
+    // over Bifrost's cap, with nothing else different, can't be hashed but is no publication part
+    // way either, as the writer only ever renames whole files, so it's refused for its size as a
+    // Load would be.
     @concurrent package static func read(
         _ folder: URL, limits: ModuleLimits, inventory: HostInventory?,
         install: InstallLimits = .standard
@@ -161,15 +163,17 @@ package enum DevFolder {
                 install: install))
     }
 
+    // afterManifest is for the tests, which pause a read there to change the folder under it.
     static func look(
         in folder: Int32, path: String, limits: ModuleLimits, inventory: HostInventory?,
-        install: InstallLimits
+        install: InstallLimits, afterManifest: () -> Void = {}
     ) -> Look {
         let record = readRecord(in: folder)
         let marked = isThere(PublicationRecord.markerName, in: folder)
         let manifest = readResult(
             ModuleFolder.manifestName, in: folder, limit: ModuleFolder.manifestBytes,
             missing: .noManifest, tooLarge: .manifest(.notJSON))
+        afterManifest()
         let code = readResult(
             ModuleFolder.codeName, in: folder, limit: limits.codeBytes, missing: .noCode,
             tooLarge: .codeTooLarge)
@@ -187,9 +191,19 @@ package enum DevFolder {
         case .some(.failure(let state)):
             return Look(state: marked ? .incomplete : state, build: nil)
         case nil:
-            if marked { return Look(state: .incomplete, build: nil) }
+            if marked || changedUnder(folder) { return Look(state: .incomplete, build: nil) }
             return check(manifest, code, sample, path, limits, inventory, verified: false)
         }
+    }
+
+    // True when the marker or a record has turned up since the read looked for them. A legacy
+    // folder has no record to hold its files against, so a first publication that starts while
+    // the files are read, or even finishes, could have given the read some of each build. The
+    // writer keeps its marker in from before it changes a file until its record's in, and never
+    // takes a record away, so with neither there now, nothing has changed the files since the
+    // read looked, and they're one build.
+    private static func changedUnder(_ folder: Int32) -> Bool {
+        readRecord(in: folder) != nil || isThere(PublicationRecord.markerName, in: folder)
     }
 
     // The manifest and module.js checked as a Load checks them, in the same order as
