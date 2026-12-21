@@ -162,7 +162,6 @@ stops without it.
 | `package.json` | The scripts and the pinned versions |
 | `biome.json` | The lint rules and layout `pnpm lint` checks the code against |
 | `tsconfig.json` | The type check, with only what the host gives a module |
-| `pnpm-workspace.yaml` | Tells pnpm not to run esbuild's install script, which isn't needed |
 | `.github/workflows/release.yml` | Releases the module when you push a version tag |
 | `.gitignore`, `README.md` | Keep `node_modules` and `dist` out of git, and say how to work on the module |
 
@@ -906,12 +905,12 @@ pnpm update @bifrost-modules/module-framework --latest
 That moves the module onto the newest framework, and then it's worth running `pnpm typecheck` and
 `pnpm test` and trying the module in Bifrost Dev. The framework's published with every Bifrost
 release, at Bifrost's version number, whether or not the framework itself changed, so the number
-tells you which Bifrost it came with, and a newer one doesn't mean you have to update. React,
-Vite and esbuild are peer dependencies at exact versions, as the renderer's written against one
-React and the build bundles with Vite, and so is TypeScript, so the framework's build tools share
-your module's compiler. If the new framework pins different ones, pnpm says so and you update yours
-to match, with `pnpm add react@<version>`, `pnpm add -D vite@<version>`,
-`pnpm add -D esbuild@<version>` and `pnpm add -D typescript@<version>`.
+tells you which Bifrost it came with, and a newer one doesn't mean you have to update. React and
+Vite are peer dependencies at exact versions, as the renderer's written against one React and the
+build bundles with Vite, and so is TypeScript, so the framework's build tools share your module's
+compiler. If the new framework pins different ones, pnpm says so and you update yours to match,
+with `pnpm add react@<version>`, `pnpm add -D vite@<version>` and
+`pnpm add -D typescript@<version>`.
 
 The manifest's `framework` number is something else: the version of the contract between a module
 and Bifrost, which only changes when a module built for one Bifrost can't run on another. Every

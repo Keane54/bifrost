@@ -1493,8 +1493,8 @@ function sameNode(a: Node | undefined, b: Node): boolean {
   return a !== undefined && a.pos === b.pos && a.end === b.end && a.kind === b.kind
 }
 
-// Whether a name is the process in process.env.NODE_ENV, which bundle() defines for esbuild to
-// replace, so that exact chain runs in Bifrost whatever process is.
+// Whether a name is the process in process.env.NODE_ENV, which the bundle step defines for Vite
+// to replace, so that exact chain runs in Bifrost whatever process is.
 function isNodeEnv(name: Node): boolean {
   if (!isIdentifier(name) || name.text !== 'process') return false
   const env = name.parent
