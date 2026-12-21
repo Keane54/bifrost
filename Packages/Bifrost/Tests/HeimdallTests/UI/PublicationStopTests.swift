@@ -40,12 +40,14 @@ struct PublishedBuild: Equatable, Sendable {
     // Keys the manifest gives before its own, such as one a later SDK writes that this Bifrost
     // doesn't know.
     var extra = ""
+    // The module's id, which another build in the same folder can change.
+    var id = "ideas"
 
     var manifest: String {
         let hash = ModuleCode.sha256(of: Data(code.utf8))
         let permissions = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
             .joined(separator: ",")
-        return #"{\#(extra)"codeSha256":"\#(hash)","framework":1,"id":"ideas","name":"Ideas","#
+        return #"{\#(extra)"codeSha256":"\#(hash)","framework":1,"id":"\#(id)","name":"Ideas","#
             + #""panels":[{"id":"main","title":"Ideas"}],"permissions":[\#(permissions)],"#
             + #""version":"\#(version)"}"#
     }

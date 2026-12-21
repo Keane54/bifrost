@@ -214,6 +214,95 @@ struct ModuleHubPublicationTests {
         #expect(core.desk.current == nil)
     }
 
+    // An Allow only ever answers the request it was shown, so a change while it waits can't take
+    // it for another one (the user's decision on development grants). Beside a newer build that
+    // asks for more (anApprovalPendingWhileAnotherBuildCompletes), a build with another id
+    // completes here: the Allow takes the build that was shown, for the module it was shown for,
+    // and the other id is a new module that asks for everything it wants, even what the first was
+    // just allowed. Its code never runs before the answer, nor after a Don't allow.
+    @Test func anApprovalPendingWhileABuildWithAnotherIDCompletes() async throws {
+        let (rig, watcher, folder) = try await publishedRig(sampleMode: false)
+        defer { rig.remove() }
+        let (hub, core) = (rig.hub, try rig.core)
+        let more = PublishedBuild(
+            code: "draw(2)", version: "1.0.1", usage: usageB, asks: [.readUsage, .notify])
+        let renamed = PublishedBuild(
+            code: "draw(3)", version: "1.0.2", usage: usageB, asks: [.readUsage, .notify],
+            id: "notes")
+        let renamedLine = FakeModuleHost.codeLine(renamed.code)
+        let watch = PublicationWatch(rig: rig, builds: [publishedA, more], sampleMode: false)
+        await watch.settle()
+        let writer = RecordPublish(folder: folder, watcher: watcher)
+        try writer.publish(more)
+        rig.clock.advance(by: .milliseconds(300))
+        #expect(await waitUntil { approval(core)?.new == [.notify] })
+
+        try writer.publish(renamed)
+        let first = try #require(core.desk.current)
+        core.desk.answer(true, item: first.id)
+        #expect(await waitUntil { watch.reloads == 1 })
+        // The run's usage.get is answered before a restart ends it, as in the test above.
+        #expect(await waitUntil { rig.runs == 2 && publishedAnswers(rig).count == 2 })
+        #expect(hub.entry("ideas")?.manifest.version.description == "1.0.1")
+        #expect(core.record("ideas").grants.allowed == [.notify, .readUsage])
+
+        rig.clock.advance(by: .milliseconds(300))
+        #expect(await waitUntil { approval(core)?.module == "notes" })
+        let asked = try #require(approval(core))
+        #expect(asked.kind == .load)
+        #expect(asked.new == [.notify, .readUsage])
+        #expect(core.record("notes").grants.allowed.isEmpty)
+        #expect(await watch.restart())
+        #expect(watch.lastCode == FakeModuleHost.codeLine(more.code))
+        #expect(!rig.received(renamedLine))
+
+        let second = try #require(core.desk.current)
+        core.desk.answer(false, item: second.id)
+        #expect(await waitUntil { hub.reloadingAfterChange.isEmpty })
+        #expect(hub.modules.map(\.id) == ["ideas"])
+        #expect(hub.problem(of: "ideas") == .moreNotAllowed)
+        #expect(core.record("notes").grants.allowed.isEmpty)
+        #expect(await watch.restart())
+        #expect(watch.lastCode == FakeModuleHost.codeLine(more.code))
+        #expect(!rig.received(renamedLine))
+        #expect(core.desk.current == nil)
+    }
+
+    // The same when the module moves to another folder while its Reload's approval waits: Remove
+    // takes that approval off the desk, so a click on it that lands later does nothing, and a Load
+    // of the id from the new folder asks for everything its build wants, with nothing of the old
+    // module's grants and nothing from the answer it never got.
+    @Test func anApprovalPendingWhenTheModuleMovesToAnotherFolder() async throws {
+        let (rig, watcher, folder) = try await publishedRig(sampleMode: false)
+        defer { rig.remove() }
+        let (hub, core) = (rig.hub, try rig.core)
+        let more = PublishedBuild(
+            code: "draw(2)", version: "1.0.1", usage: usageB, asks: [.readUsage, .notify])
+        try RecordPublish(folder: folder, watcher: watcher).publish(more)
+        rig.clock.advance(by: .milliseconds(300))
+        #expect(await waitUntil { approval(core)?.new == [.notify] })
+        let first = try #require(core.desk.current)
+
+        let moved = URL(filePath: rig.folder.appending("moved"), directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: false)
+        try RecordPublish(folder: moved, watcher: watcher).publish(more)
+        hub.remove("ideas")
+        #expect(await waitUntil { core.desk.current == nil })
+        core.desk.answer(true, item: first.id)
+        await hub.waitForWrites()
+        #expect(core.record("ideas").grants.allowed.isEmpty)
+
+        let load = Task { await hub.load(folder: moved) }
+        #expect(await waitUntil { approval(core)?.kind == .load })
+        #expect(approval(core)?.new == [.notify, .readUsage])
+        #expect(core.record("ideas").grants.allowed.isEmpty)
+        core.desk.answer(false, item: try #require(core.desk.current).id)
+        #expect(await ended(load) == .notAllowed)
+        #expect(hub.modules.isEmpty)
+        #expect(core.record("ideas").grants.allowed.isEmpty)
+        #expect(!rig.received(FakeModuleHost.codeLine(more.code)))
+    }
+
     // A complete build that Bifrost refuses, here with a key a later SDK wrote or a module.js over
     // the cap, shows on the row as the watch reads it, and a start meanwhile runs the build the
     // module has rather than stopping on the refusal.
