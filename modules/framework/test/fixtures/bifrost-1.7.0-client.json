@@ -1,0 +1,55 @@
+{
+  "bifrost": "1.7.0",
+  "commit": "882d2ecddc5afc5ec671e3202628d36cc3006394",
+  "from": {
+    "modules/framework/src/client/calls.ts": "e706e06cdc69ab2bbe2ce0920709683b21411cf2",
+    "modules/framework/src/blocks/schema.ts": "4e3ae5c83c98d10ccc48b3cfe0f673906f28a35e"
+  },
+  "limits": {
+    "storageKey": 64,
+    "storageBytes": 1048576,
+    "notifyTitle": 80,
+    "notifyBody": 300,
+    "jobPrompt": 8000,
+    "jobInput": 24000,
+    "discussTitle": 80,
+    "discussCards": 8,
+    "discussLabel": 40,
+    "discussText": 4000
+  },
+  "moduleLimits": {
+    "nodes": 5000,
+    "depth": 24,
+    "opsPerBatch": 20000,
+    "longText": 8000,
+    "shortText": 200,
+    "fieldMax": 10000,
+    "textBudget": 400000,
+    "codeBytes": 4194304
+  },
+  "calls": {
+    "llm.job": [
+      "input",
+      "json",
+      "prompt"
+    ],
+    "storage.get": [
+      "key"
+    ],
+    "storage.set": [
+      "key",
+      "value"
+    ],
+    "notify": [
+      "body",
+      "title"
+    ],
+    "sessions.list": [],
+    "usage.get": [],
+    "serviceStatus.get": [],
+    "discuss.request": [
+      "cards",
+      "title"
+    ]
+  }
+}
