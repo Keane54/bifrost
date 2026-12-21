@@ -6,12 +6,13 @@
 // framework/test/eir/fix-command.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { onTestFinished, test } from 'vitest'
 
 import { ManifestError } from '../../src/build/manifest.ts'
+import { typeDiagnosticsHidden } from '../../src/format.ts'
 import { manifest, tempModule, usageLine } from '../temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', '..', 'src', 'cli.ts')
@@ -22,6 +23,9 @@ function command(root: string, ...args: string[]) {
   const done = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' })
   return { status: done.status, stdout: done.stdout, stderr: done.stderr }
 }
+
+// A file's bytes, or nothing for a folder.
+const contentsOf = (path: string) => (statSync(path).isFile() ? readFileSync(path) : null)
 
 const json = (root: string, ...args: string[]) => {
   const done = command(root, ...args, '--json')
@@ -125,6 +129,32 @@ test('aRevisionTheModuleRequiresButThisSdkCantMeetIsRefused', () => {
     )
   }
   assert.equal(readFileSync(join(root, 'bifrost-module.json'), 'utf8'), before)
+})
+
+// A module whose check read a file outside it and its declared dependencies, here a stray file in
+// node_modules that no package there names, is refused before anything's written, so an apply
+// says nothing of a change it didn't make, in text or JSON, and every file keeps its bytes.
+test('anApplyRefusedBeforeTheWriteSaysNothingOfUpdatingAndWritesNothing', () => {
+  const root = tempModule(t, {
+    'node_modules/stray/types.d.ts': 'declare const stray: NoSuchType\n',
+    'src/stray.ts': '/// <reference path="../node_modules/stray/types.d.ts" />\nexport {}\n',
+  })
+  const files = readdirSync(root, { recursive: true }).map(String).sort()
+  const bytes = () => files.map(file => [file, contentsOf(join(root, file))])
+  const before = bytes()
+  const line = `node_modules/stray/types.d.ts - BF-INP-001: ${typeDiagnosticsHidden}\n`
+  assert.deepEqual(command(root, 'fix', '--require', 'slack@1', '--apply'), {
+    status: 1,
+    stdout: '',
+    stderr: line,
+  })
+  const done = json(root, 'fix', '--require', 'slack@1', '--apply')
+  assert.equal(done.status, 1)
+  assert.deepEqual(
+    [done.document.outcome, done.document.refusal, 'verified' in done.document],
+    ['refused', 'outside-dependencies', false],
+  )
+  assert.deepEqual(bytes(), before)
 })
 
 // A revision outside the range Bifrost takes, above any it takes or 0, is the manifest check's own

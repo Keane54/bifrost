@@ -30,7 +30,11 @@ const read = ['api', 'repos/{owner}/{repo}/releases/tags/v1.2.0']
 const files = ['bifrost-module.json', 'module.js']
 const flags = (...more: string[]) => ['--verify-tag', '--generate-notes', ...more]
 
-// A module at version (1.2.0 by default) with any other files given, and a fake gh.
+// A module at version (1.2.0 by default) with any other files given, a fake gh, and a temp
+// folder of the test's own for the release's private copies, as TMPDIR for as long as the test
+// runs, so what's left there is only ever this release's. The shared temp folder holds other
+// tests' folders that come and go while a test runs, release-workflow.test.ts's
+// bifrost-release-workflow-* among them, which share the copies' prefix.
 function setUp(
   t: TestContext,
   gh: FakeGhOptions = {},
@@ -38,13 +42,22 @@ function setUp(
   more: Record<string, string> = {},
 ) {
   const root = tempModule(t, { 'bifrost-module.json': json(manifest({ version })), ...more })
-  return { root, fake: fakeGh(t, gh) }
+  const fake = fakeGh(t, gh)
+  const temp = mkdtempSync(join(tmpdir(), 'release-test-'))
+  const shared = process.env.TMPDIR
+  process.env.TMPDIR = temp
+  t.onTestFinished(() => {
+    if (shared === undefined) Reflect.deleteProperty(process.env, 'TMPDIR')
+    else process.env.TMPDIR = shared
+    rmSync(temp, { recursive: true, force: true })
+  })
+  return { root, fake, temp }
 }
 
 const refusal = (message: string) => ({ name: 'ReleaseError', message })
 
-// The private copies' folders in the temp folder.
-const leftovers = (folder = tmpdir()) =>
+// The private copies' folders in a temp folder: the test's own from setUp, or a child's.
+const leftovers = (folder: string) =>
   readdirSync(folder).filter(name => name.startsWith('bifrost-release-'))
 
 // The fake's calls with each file gh was given by its name, as the folder of private copies the
@@ -69,8 +82,7 @@ test('aTagThatIsntTheVersionStopsBeforeAnyBuild', async t => {
 // private copies are made. attachRelease checks the tag before its first await, so the edit lands
 // straight after the call.
 test('aManifestEditedAfterTheEarlyTagCheckIsRefused', async t => {
-  const { root, fake } = setUp(t)
-  const before = leftovers()
+  const { root, fake, temp } = setUp(t)
   const releasing = attachRelease('v1.2.0', { root, gh: fake.gh })
   writeFileSync(join(root, 'bifrost-module.json'), json(manifest({ version: '1.2.1' })))
   await assert.rejects(
@@ -81,7 +93,7 @@ test('aManifestEditedAfterTheEarlyTagCheckIsRefused', async t => {
     ),
   )
   assert.deepEqual(fake.calls(), [])
-  assert.deepEqual(leftovers(), before)
+  assert.deepEqual(leftovers(temp), [])
 })
 
 // The fake gives each file GitHub's checksum of what went up, so the release passing means each

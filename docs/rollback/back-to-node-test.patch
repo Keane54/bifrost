@@ -1,12 +1,12 @@
-Going back to node:test in the scaffold from a clone of main, as docs/writing-modules.md explains.
+Going back to node:test in the scaffold, as docs/writing-modules.md explains.
 
-This is 11d9eda4's change to the scaffold's six files the other way round, the same change the
-guide's git checkout of them from 11d9eda4^ makes on feat/heimdall-integration. Apply it from the
-repo's root with git apply --3way, which also merges it onto a later main. git apply skips this
-text and starts at the first diff line.
+This puts the scaffold's six files back as they were before the scaffold moved onto Vitest: it's
+that change to them, the other way round. Apply it from the repo's root with git apply --3way,
+which also merges it onto a later main and stops on a conflict where main has changed the same
+lines. git apply skips this text and starts at the first diff line.
 
 It was made with
-  git diff --full-index <squashed tree> 11d9eda4^ -- <the six files>
+  git diff --full-index <the squashed tree> <the commit before the move> -- <the six files>
 
 diff --git a/modules/create-module/src/scaffold.ts b/modules/create-module/src/scaffold.ts
 index c07fe222f6cb8bb336e314321d3fdec459de0d16..e0b28a9c88ac1ed6ad0c672ab7749f14b133b1dc 100644

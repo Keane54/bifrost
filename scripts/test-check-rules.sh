@@ -139,6 +139,15 @@ put bad/long-line.txt App/Bifrost/Resources/live-mod/.claude-plugin/plugin.json
 put bad/long-line.txt App/Bifrost/Resources/bifrost-skills/skills/bifrost-x/SKILL.md
 expect_pass "the skipped files"
 
+# Only a patch file in docs/rollback/ skips the long-line rule. Another file in that folder, and a
+# patch file anywhere else, keep it.
+new_repo
+put bad/long-line.txt docs/rollback/notes.md
+expect_finding "another file in docs/rollback" docs/rollback/notes.md 2 long-line
+new_repo
+put bad/long-line.txt docs/other/back.patch
+expect_finding "a patch file outside docs/rollback" docs/other/back.patch 2 long-line
+
 # Another file next to the skipped release files keeps the long-line rule.
 new_repo
 put bad/long-line.txt releaserc.json
