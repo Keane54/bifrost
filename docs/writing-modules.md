@@ -966,16 +966,27 @@ pnpm dlx file:<create tarball> <folder> --framework file:<framework tarball>
 
 The framework bundles modules with Vite, and nothing in the workspace or in a new module installs
 esbuild. If the Vite build ever has to go, reverting the commits that made the move puts the esbuild
-build back. The hashes are the integration branch's, and `git log --grep` finds each commit by its
-subject wherever it's landed. Revert them newest first, in one go:
+build back. Those commits live on `feat/heimdall-integration`, which is kept after it's squashed
+onto main, and these steps need that branch: on main the whole move is one squashed commit, and
+none of the hashes here exist. From a checkout of `feat/heimdall-integration`, revert them newest
+first, in one go:
 
 ```sh
-git revert --no-edit 5a0a8e79 6b280ec0 40852d1c fca3d4be d69b8cb5 32f59a27 2bd6115d a2d06431 \
-  72d25b92
+section='/^### Going back to the esbuild build/,/^If that release/:docs/writing-modules.md'
+git revert --no-edit $(git log --format=%h --no-patch -L "$section" 974a58a2..) \
+  bc3f54f2 974526bd 2fded4c8 974a58a2 5a0a8e79 6b280ec0 40852d1c fca3d4be d69b8cb5 32f59a27 \
+  2bd6115d a2d06431 72d25b92
 ```
+
+The `git log` in it finds every commit since 974a58a2 that changed this section, newest first, as
+the newest of them is the one that wrote this list and can't give its own hash. The rest are these:
 
 | Commit | Subject |
 | --- | --- |
+| bc3f54f2 | fix(framework): keep the fixture-only options off the public build |
+| 974526bd | docs(capcheck): say the lab's missing columns wait on Rolldown's minifier |
+| 2fded4c8 | fix(create-module): keep a new module a pnpm workspace of its own |
+| 974a58a2 | docs: say how to go back to the esbuild build |
 | 5a0a8e79 | test(create-module): keep the esbuild proof's comment within 100 characters |
 | 6b280ec0 | docs: say the framework and the scaffold use Vite and not esbuild |
 | 40852d1c | build(framework): drop esbuild from the framework and the scaffold |
@@ -986,12 +997,14 @@ git revert --no-edit 5a0a8e79 6b280ec0 40852d1c fca3d4be d69b8cb5 32f59a27 2bd61
 | a2d06431 | fix(framework): build packages with no root export and keep licence notices |
 | 72d25b92 | feat(framework): build modules with Vite |
 
-The first seven took esbuild out, so reverting them puts it back as the framework's peer and in
-host-check, the capability lab and the scaffold, along with its lockfile entries and the
-`allowBuilds` line that tells pnpm to skip its install script, as pnpm 12 stops an install whose
-dependencies have a script it hasn't been told about. The last two are the switch to Vite and the
-fixes that followed it, and the fixes have to go first, as the switch won't revert cleanly while
-they're there. Then run `pnpm install --frozen-lockfile --prefer-offline` and `pnpm test` in
+Everything down to 2bd6115d is esbuild's removal and the fixes that followed it, so reverting it
+puts esbuild back as the framework's peer and in host-check, the capability lab and the scaffold,
+along with its lockfile entries and the `allowBuilds` line that tells pnpm to skip its install
+script, as pnpm 12 stops an install whose dependencies have a script it hasn't been told about. It
+takes this section out of the guide too. The last two are the switch to Vite and the fixes that
+followed it, and the fixes have to go first, as the switch won't revert cleanly while they're
+there. Anything else that has changed the same files since has to come out first, or the revert
+stops on a conflict. Then run `pnpm install --frozen-lockfile --prefer-offline` and `pnpm test` in
 `modules`.
 
 That leaves the Vite bundle step, the input rule and the syntax guard in the framework with nothing
