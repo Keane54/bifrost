@@ -1086,7 +1086,10 @@ runs the module's test on Node's runner, and needs no change. On the tree the pa
 it applies as it is, and on a later main `git apply --3way` merges it with any change main has made
 to those files since. If main changed the same lines, it stops and marks the conflicts in the files
 it names: resolve each one so main's change and the patch's both stay, `git add` the files and then
-commit, or stop there and leave the scaffold as it is.
+commit. To stop there instead, run `git reset --merge`, which takes the half-applied patch back out
+and leaves main's commits and any changes you hadn't staged alone, then `git switch main` and
+`git branch -D back-to-node-test`. Until the reset, `git switch main` is refused, as the conflicts
+are still in the index.
 
 Two docs still say tests run on Vitest: the scaffold's README, under `pnpm test`, and the paragraph
 on testing earlier in this guide, so change those to Node's test runner as well. Then, from the
