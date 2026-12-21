@@ -92,6 +92,12 @@ package final class ModuleHub {
     let timeline: Timeline
     let frames: FrameClock
     let log: @Sendable (String) -> Void
+    // What the Event log says once a folder's module is loaded, after its id, as its next builds
+    // reload from the folder with the grants it has, unasked unless they want more (the approved
+    // words, 2026-12-21).
+    static let grantsNote =
+        "New builds from this folder keep the permissions you grant. Bifrost will ask before "
+        + "giving the module more access."
     // The open of dev-modules.json, or nil in a build with no host.
     private let opening: Task<DevModuleStore, Never>?
     @ObservationIgnored private var store: DevModuleStore?
@@ -302,6 +308,7 @@ package final class ModuleHub {
             }
         }
         save(store.modules + [module], in: store)
+        log("\(id): \(Self.grantsNote)")
         setProblem(id, nil)
         kept[id] = build
         notePublication(id, build.verified ? .complete : .legacy)
@@ -423,6 +430,7 @@ package final class ModuleHub {
         kept[newID] = build
         refreshList()
         if newID != id {
+            log("\(newID): \(Self.grantsNote)")
             kept[id] = nil
             publications[id] = nil
             publications[newID] = build.verified ? .complete : .legacy
