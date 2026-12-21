@@ -760,8 +760,9 @@ while writing a module is the pause after a refused update, and Resume starts th
 finds the test files as Vitest does by default, such as `test/module.test.ts`, and runs them with
 the config the framework ships: each file in Node, with `test`, `expect` and `vi` imported from
 `vitest` rather than global, and stubbed env, stubbed globals and spies put back after every test.
-A `vitest.config.ts` of your own is left alone. The scaffold's test shows the shape: it bundles
-the module, runs it, presses Save and Summarise, and checks what Bifrost would show at each step.
+`bifrost-module test` doesn't read a `vitest.config.ts` of your own, so a setting there, such as
+`setupFiles`, does nothing. The scaffold's test shows the shape: it bundles the module, runs it,
+presses Save and Summarise, and checks what Bifrost would show at each step.
 
 ```ts
 const run = runModule(await bundle({ root }), {
@@ -1070,8 +1071,10 @@ go back to Node's own test runner, reverting the commit that made the move puts 
 template's test on `node:test`, `pnpm test` as `node --test 'test/*.test.ts'` after the build, no
 Vitest in a new module's `devDependencies`, the seed back to resolving without installing, and the
 docs and tests that go with them. Like the esbuild steps above, it needs a checkout of
-`feat/heimdall-integration`, as the hashes don't exist on main. Revert the commits that wrote this
-section first, newest first, then the move itself, in one go:
+`feat/heimdall-integration`, as the hashes don't exist on main. Any later commit that changed the
+same lines, other than the ones the steps below revert, such as a fix to the clean-machine test or
+to `scaffold.ts`, has to come out first, or a revert stops on a conflict. Revert the commits that
+wrote this section, newest first, then the move itself, in one go:
 
 ```sh
 section='/^### Going back to node:test in the scaffold/,/^3\. Run `pnpm remove vitest`/'
@@ -1080,32 +1083,37 @@ git revert --no-edit \
 ```
 
 The `git log` finds every commit since 11d9eda4 that changed this section, newest first, as the
-newest can't give its own hash. One of them also wrapped a line of create-module's README that the
-move had made too long, so it has to go before the move does. The move is this one:
+newest can't give its own hash. Some of them also changed lines the move wrote elsewhere, such as a
+line of create-module's README, a comment in the Minimum Node workflow and in the clean-machine
+test, and the guide's testing section, so they have to go before the move does. The move is this
+one:
 
 | Commit | Subject |
 | --- | --- |
 | 11d9eda4 | feat(create-module): scaffold modules on Vitest, with no config file |
 
+Then, in `modules`, run `pnpm install --frozen-lockfile --prefer-offline`, `pnpm seed-offline` with
+the network, as the seed has to fill pnpm's cache for the scaffold as it is now, and `pnpm test`.
+The workspace's lockfile doesn't change, as the workspace has always had Vitest.
+
 That leaves `bifrost-module test` and `bifrost-module analyze` in the framework, which is fine, as
 they're commands of their own that nothing else calls, so a module that doesn't use them is
-unaffected. To take them out too, revert these three as well, in this order:
+unaffected. To take them out too, revert these as well, in this order, and run the same three
+commands again:
 
 ```sh
-git revert --no-edit c308d6b1 6a660660 af139301
+git revert --no-edit 42873d33 4b0abb85 c308d6b1 6a660660 af139301
 ```
 
 | Commit | Subject |
 | --- | --- |
+| 42873d33 | test(framework): say test trips the Vitest refusal in its own process |
+| 4b0abb85 | fix(framework): refuse every form Vitest reads test's kept options by |
 | c308d6b1 | docs(framework): say test runs the module's own Vitest without leaning on the scaffold |
 | 6a660660 | feat(framework): add bifrost-module test, which runs Vitest with the config the SDK ships |
 | af139301 | feat(framework): add bifrost-module analyze, with each package's estimated bytes |
 
-The first only rewords the README's line about test, which the second adds. Anything else that has
-changed the same lines since has to come out first, or the revert stops on a conflict. Then run
-`pnpm install --frozen-lockfile --prefer-offline`, `pnpm seed-offline` with the network and
-`pnpm test` in `modules`. The workspace's lockfile doesn't change either way, as the workspace has
-always had Vitest.
+The first three are fixes to what the fourth adds, so they go first.
 
 A module scaffolded while the scaffold used Vitest pins Vitest and runs `bifrost-module test`, and
 it keeps working for as long as it stays on the framework version it pins, as its lockfile holds

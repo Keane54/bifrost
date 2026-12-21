@@ -87,15 +87,15 @@ Run it in a module's folder, usually through the module's own scripts:
   `--allow-unchecked` too. dev keeps the SDK it started with, so after you update the framework,
   TypeScript or Vite, stop it and start it again.
 - `bifrost-module test` runs the module's tests with Vitest, through Vitest's own `vitest run` and
-  a config the framework ships, so the module needs no `vitest.config.ts`, and one it has is left
-  alone. That config is the build's own base, with each test file run in Node, `test`, `expect`
-  and `vi` imported from `vitest` rather than global, and stubbed env, stubbed globals and spies
-  put back after every test. Anything after `test` goes to Vitest, such as a file name to run only
-  that file, `-t <name>` or `--watch`, apart from `--config`, `--configLoader`, `--root`, `--dir`
-  and `--project` in any form Vitest reads them (`-r`, `--r` and `-p` among them), which would
-  swap the framework's config or the module's folder for another. It runs the Vitest in the
-  module's own `devDependencies`, it's the only command that loads Vitest, and it exits with
-  Vitest's own status.
+  a config the framework ships, so the module needs no `vitest.config.ts`, and the command doesn't
+  read one it has. That config is the build's own base, with each test file run in Node, `test`,
+  `expect` and `vi` imported from `vitest` rather than global, and stubbed env, stubbed globals
+  and spies put back after every test. Anything after `test` goes to Vitest, such as a file name
+  to run only that file, `-t <name>` or `--watch`, apart from `--config`, `--configLoader`,
+  `--root`, `--dir` and `--project` in any form Vitest reads them (`-r`, `--r` and `-p` among
+  them), which would swap the framework's config or the module's folder for another. It runs the
+  Vitest in the module's own `devDependencies`, it's the only command that loads Vitest, and it
+  exits with Vitest's own status.
 - `bifrost-module analyze` bundles the module as `build` does, without the type check, and writes
   nothing. It prints `module.js`'s real size against Bifrost's 4 MiB limit, then an estimate of
   how many of those bytes each package accounts for, the module's own code among them, largest

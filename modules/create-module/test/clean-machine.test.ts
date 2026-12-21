@@ -429,7 +429,10 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   const estimated = [...estimates.values()].reduce((sum, each) => sum + each, 0)
   assert.equal(estimated + analysis.unattributed.estimatedBytes, analysis.bytes)
 
-  // dev builds the module, builds it again after an edit, and Ctrl-C stops it, all offline too.
+  // dev builds the module, builds it again after an edit, and Ctrl-C stops it, all offline too. In
+  // the Minimum Node job this is dev's one run on Linux, where its file and folder watches are
+  // inotify. Either finds the edit, and if both missed it, dev's one-second poll of every watched
+  // file's lstat, which is the same on every system, would find it a second later.
   await devBuildsAndRebuilds(folder, env)
 })
 
