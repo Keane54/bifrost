@@ -789,6 +789,41 @@ jobs:
             fi
           done
 
+      # npm moves latest to whatever it publishes without a tag. It refuses a version below the
+      # highest it has, but only when it can read the package's versions, and it looks past
+      # deprecated and prerelease ones, so an old run re-run after a newer release is out stops
+      # here instead. Each package's latest has to be this release's version or older, or npm has
+      # to say it has no such package yet, for a first publish. Anything else, an npm that can't
+      # be reached included, stops the job with nothing published.
+      - name: Check npm's latest is no newer than this release
+        run: |
+          for package in module-framework create-module; do
+            name="@bifrost-modules/$package"
+            errors="$RUNNER_TEMP/npm-latest-$package.log"
+            if latest=$(npm view "$name" dist-tags.latest --userconfig /dev/null 2> "$errors"); then
+              case "$latest" in
+                "" | *[!0-9.]*)
+                  message="npm didn't give a version as $name's latest, so nothing was"
+                  echo "::error::$message published."
+                  exit 1
+                  ;;
+              esac
+              newest=$(printf '%s\n' "$latest" "$APP_VERSION" | sort -V | tail -n 1)
+              if [ "$newest" != "$APP_VERSION" ]; then
+                message="npm's latest $name is $latest, which is newer than $APP_VERSION, so"
+                echo "::error::$message nothing was published."
+                exit 1
+              fi
+              echo "npm's latest $name is $latest, so $APP_VERSION can go up."
+            elif grep -q 'code E404' "$errors"; then
+              echo "$name isn't on npm yet, so $APP_VERSION is its first version."
+            else
+              cat "$errors"
+              echo "::error::npm couldn't say which $name is latest, so nothing was published."
+              exit 1
+            fi
+          done
+
       # The framework goes first, as the scaffold's modules depend on it. A version npm already
       # lists is skipped, so "Re-run failed jobs" after a publish that stopped halfway finishes
       # the job. The check reads npm with no config, so setup-node's placeholder token can't get

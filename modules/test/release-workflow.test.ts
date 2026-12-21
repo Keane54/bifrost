@@ -445,6 +445,7 @@ test('theReleaseJobsKeepTheirRoles', () => {
       'Check npm can use trusted publishing',
       'Download the packages',
       'Check the packages are the ones npm-pack made',
+      "Check npm's latest is no newer than this release",
       'Publish the packages',
     ],
   )
@@ -551,11 +552,19 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
 // --version with the version given. view answers with the version for a package listed before the
 // step, or one the step published once npm has been asked about it lag more times (none when it's
 // left out, and never for a lag of -1), as the registry can take a moment to list what it's just
-// taken. sleep is a stand-in that logs and returns at once.
+// taken. Asked for a package's dist-tags.latest, it gives what latest says for it: a version or any
+// other text, or E404 or an ECONN code, which it gives as npm's error and fails with. sleep is a
+// stand-in that logs and returns at once.
 function runPublishStep(
   t: TestContext,
   name: string,
-  options: { npmVersion?: string; listed?: string[]; tarballs?: string[]; lag?: number },
+  options: {
+    npmVersion?: string
+    listed?: string[]
+    tarballs?: string[]
+    lag?: number
+    latest?: Readonly<Record<string, string>>
+  },
 ) {
   const root = tempFolder(t)
   const bin = join(root, 'bin')
@@ -569,6 +578,13 @@ function runPublishStep(
       'case "$1" in',
       '  --version) echo "$FAKE_NPM_VERSION" ;;',
       '  view)',
+      '    if [ "$3" = dist-tags.latest ]; then',
+      '      answer=$(printf "%s\\n" $FAKE_NPM_LATEST | sed -n "s|^$2=||p")',
+      '      case "$answer" in',
+      '        E404 | ECONN*) echo "npm error code $answer" >&2; exit 1 ;;',
+      '      esac',
+      '      echo "$answer"; exit 0',
+      '    fi',
       '    count="$NPM_STATE/$(echo "$2" | tr / _)"',
       '    version=$(echo "$2" | sed "s/.*@//")',
       '    case " $LISTED " in *" $2 "*) echo "$version"; exit 0 ;; esac',
@@ -612,6 +628,9 @@ function runPublishStep(
       LISTED: (options.listed ?? []).join(' '),
       NPM_STATE: state,
       FAKE_NPM_LAG: String(options.lag ?? 0),
+      FAKE_NPM_LATEST: Object.entries(options.latest ?? {})
+        .map(([name, answer]) => `${name}=${answer}`)
+        .join(' '),
     },
   })
   const calls = readFileSync(log, 'utf8')
@@ -677,6 +696,66 @@ test('aRerunPublishesOnlyWhatNpmHasntGot', t => {
     missing.stdout,
     /The npm-packages artifact has no bifrost-modules-create-module-1\.4\.0\.tgz\./,
   )
+})
+
+// npm moves latest to whatever it publishes without a tag, so before anything goes up each
+// package's latest has to be the release's version or older, compared as versions, or npm has to
+// say it hasn't got the package, for a first publish. A newer latest stops the job with nothing
+// published, and so does anything npm says that isn't a version or "not found", an npm that can't
+// be reached and a prerelease included.
+test('aLatestNewerThanTheReleaseStopsThePublish', t => {
+  const step = "Check npm's latest is no newer than this release"
+  const framework = '@bifrost-modules/module-framework'
+  const create = '@bifrost-modules/create-module'
+  const asked = (name: string) => `view ${name} dist-tags.latest --userconfig /dev/null`
+  const run = (frameworkLatest: string, createLatest: string) =>
+    runPublishStep(t, step, { latest: { [framework]: frameworkLatest, [create]: createLatest } })
+
+  for (const [older, other] of [
+    ['1.3.0', '1.3.0'],
+    ['1.3.10', '0.0.1'],
+    ['1.4.0', '1.3.0'],
+  ] as const) {
+    const done = run(older, other)
+    assert.equal(done.status, 0, done.stdout)
+    assert.deepEqual(done.calls, [asked(framework), asked(create)])
+    assert.equal(
+      done.stdout,
+      `npm's latest ${framework} is ${older}, so 1.4.0 can go up.\n` +
+        `npm's latest ${create} is ${other}, so 1.4.0 can go up.\n`,
+    )
+  }
+
+  const first = run('E404', 'E404')
+  assert.equal(first.status, 0, first.stdout)
+  assert.equal(
+    first.stdout,
+    `${framework} isn't on npm yet, so 1.4.0 is its first version.\n` +
+      `${create} isn't on npm yet, so 1.4.0 is its first version.\n`,
+  )
+
+  const stopped = (done: ReturnType<typeof run>, line: string) => {
+    assert.equal(done.status, 1, done.stdout)
+    assert.equal(done.stdout.split('\n').at(-2), `::error::${line}`)
+    assert.ok(!done.calls.some(call => call.startsWith('publish')), `${done.calls}`)
+  }
+  const newer = (name: string, latest: string) =>
+    `npm's latest ${name} is ${latest}, which is newer than 1.4.0, so nothing was published.`
+  stopped(run('1.10.0', '1.3.0'), newer(framework, '1.10.0'))
+  assert.deepEqual(run('1.10.0', '1.3.0').calls, [asked(framework)])
+  stopped(run('1.3.0', '1.4.1'), newer(create, '1.4.1'))
+  stopped(run('E404', '2.0.0'), newer(create, '2.0.0'))
+
+  const unknown = (name: string) =>
+    `npm couldn't say which ${name} is latest, so nothing was published.`
+  const unreachable = run('ECONNREFUSED', '1.3.0')
+  stopped(unreachable, unknown(framework))
+  assert.match(unreachable.stdout, /^npm error code ECONNREFUSED$/m)
+  const notVersion = (name: string) =>
+    `npm didn't give a version as ${name}'s latest, so nothing was published.`
+  for (const answer of ['', '1.5.0-beta.1', 'latest']) {
+    stopped(run(answer, '1.3.0'), notVersion(framework))
+  }
 })
 
 // The scaffold pins the framework at its own version, the release's, so it only goes to npm once
