@@ -5,7 +5,13 @@
     "Packages/Bifrost/Sources/Heimdall/Model/ModuleManifest.swift":
       "7d642070b3ab440f9273298eac1e507f8141f06a",
     "Packages/Bifrost/Sources/Heimdall/Model/Permissions.swift":
-      "a0b68a04762d1b1cd1410b41dbe4506f5166da7c"
+      "a0b68a04762d1b1cd1410b41dbe4506f5166da7c",
+    "Packages/Bifrost/Sources/Heimdall/Model/Blocks.swift":
+      "8be86ba2a310ddaec23b6966de9731530a5bf4b2",
+    "Packages/Bifrost/Sources/BifrostSessions/Model/ModelChoice.swift":
+      "0b80c84ddf87acaaa5edbfbbc8de28dce518d062",
+    "Packages/Bifrost/Sources/Heimdall/Model/CallLimits.swift":
+      "8df8038e046e5e27023fd4f717be555b661df00e"
   },
   "keys": {
     "top": [
@@ -30,5 +36,31 @@
     "llm-jobs",
     "llm-jobs-auto",
     "discuss"
-  ]
+  ],
+  "icons": [
+    "check",
+    "x",
+    "copy",
+    "plus",
+    "info",
+    "list",
+    "eye",
+    "activity",
+    "gauge",
+    "puzzle",
+    "message-square",
+    "chevron-right"
+  ],
+  "models": ["opus", "sonnet", "haiku"],
+  "ranges": {
+    "frameworks": { "min": 1, "max": 1 },
+    "idLength": { "min": 2, "max": 40 },
+    "nameLength": { "min": 1, "max": 40 },
+    "panelCount": { "min": 1, "max": 8 },
+    "panelIDLength": { "min": 1, "max": 30 },
+    "reasonLength": { "min": 1, "max": 200 },
+    "dailyCaps": { "min": 1, "max": 500 },
+    "hashLength": { "min": 64, "max": 64 },
+    "permissionCount": { "min": 0, "max": 7 }
+  }
 }
