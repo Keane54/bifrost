@@ -190,6 +190,17 @@ package enum ModuleCall: Sendable, Equatable {
         return .failure(.unknownCall)
     }
 
+    // The permission the call needs, or nil for one that needs none, by its spec, so serve can't
+    // miss a call.
+    package var permission: ModulePermission? {
+        switch self {
+        case .storage(let call): StorageCall.permission(of: call.name)
+        case .notes(let call): NotesCall.permission(of: call.name)
+        case .slack(let call): SlackCall.permission(of: call.name)
+        case .board(let call): BoardCall.permission(of: call.name)
+        }
+    }
+
     // The chosen target the call reads, which the router checks the user chose for the module
     // before anything else happens to the call.
     package var target: CallTarget? {
@@ -221,10 +232,28 @@ package enum ModuleCall: Sendable, Equatable {
         }
     }
 
-    // Hands the call to its capability's service and encodes the answer. Nothing awaits before
-    // the service starts, so it runs in the same main-actor turn as the router's last check.
+    // Hands the call to its capability's service and encodes the answer, for a module that's on and
+    // allowed to make it. Nothing awaits before the service starts, so it runs in the same
+    // main-actor turn as this check. A service can wait, and the user can turn the module or the
+    // permission off meanwhile, so an answer that needed the permission is checked once more and
+    // dropped rather than handed over. A null says nothing, and what the call did is done, so that
+    // one goes through.
     @MainActor
     package func serve(with services: CapabilityServices, module: CallingModule) async
+        -> Result<WireValue, CallRefusal>
+    {
+        guard module.isOn() else { return .failure(.moduleOff) }
+        if let permission, !module.allows(permission) { return .failure(.notAllowed) }
+        let answer = await dispatch(services, module)
+        if let permission, case .success(let value) = answer, value != .null {
+            guard module.isOn() else { return .failure(.moduleOff) }
+            guard module.allows(permission) else { return .failure(.notAllowed) }
+        }
+        return answer
+    }
+
+    @MainActor
+    private func dispatch(_ services: CapabilityServices, _ module: CallingModule) async
         -> Result<WireValue, CallRefusal>
     {
         switch self {
@@ -242,7 +271,8 @@ package enum ModuleCall: Sendable, Equatable {
 
 // Every capability's service, which the router hands each call to: the core's services for a real
 // run, or a sample run's samples, which hold no link to a real one. A spec with no calls, such as
-// links.json, still has its service here, so each set says what it holds for every capability.
+// links.json, still has its service here, so each set says what it holds for every capability. Only
+// a spec with no permissions either, such as ui.json, has none.
 package struct CapabilityServices: Sendable {
     package let storage: any StorageCalls
     package let notes: any NotesCalls
@@ -258,21 +288,36 @@ package struct CapabilityServices: Sendable {
         self.slack = slack
         self.board = board
     }
+
+    // Every service in core.json's order, so each lifecycle event reaches them all.
+    package var all: [any CapabilityService] {
+        [storage, notes, slack, board]
+    }
 }
 
 // What this build implements for modules, which every code line hands the module: each capability
 // at the revision wire.lock.json gives it, with each call's wire name and the arg keys its parse
-// takes. catalogue.json holds the same inventory.
+// takes, and the limits a module sizes what it sends by. catalogue.json holds the same inventory.
 extension HostInventory {
     package static let current = HostInventory(capabilities: [
         "storage": Capability(
-            revision: 1, calls: ["storage.get": ["key"], "storage.set": ["key", "value"]]),
+            revision: 1,
+            calls: ["storage.get": ["key"], "storage.set": ["key", "value"]],
+            limits: ["storageBytes": 1_048_576, "storageKey": 64]),
         "notes": Capability(
             revision: 2,
             calls: [
                 "notes.list": ["limit"],
                 "notes.write": ["body", "cards", "parent", "title", "topic"],
                 "notes.tidy": ["json", "prompt", "state", "topic"],
+            ],
+            limits: [
+                "noteTitle": 80,
+                "noteBody": 300,
+                "notePrompt": 8_000,
+                "noteLabel": 40,
+                "noteList": 50,
+                "noteListDefault": 30,
             ]),
         "slack": Capability(
             revision: 1,
@@ -281,7 +326,8 @@ extension HostInventory {
                 "slack.history": ["channel", "limit"],
                 "slack.thread": ["channel", "ts"],
                 "slack.user": ["id"],
-            ]),
+            ],
+            limits: ["slackHistory": 50, "slackHistoryDefault": 30]),
         "board": Capability(revision: 1, calls: ["board.cards": ["filter"], "board.size": []]),
     ])
 }

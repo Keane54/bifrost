@@ -1863,16 +1863,16 @@ test('aMissingOrBrokenLockIsAnError', () => {
   delete whole.lockVersion
   writeFileSync(path, JSON.stringify(whole))
   fails(
-    'wire.lock.json: lockVersion: needs to be 2, the only form of the lock this generator ' +
+    'wire.lock.json: lockVersion: needs to be 2 or 3, the forms of the lock this generator ' +
       'reads',
   )
   whole.lockVersion = 1
   writeFileSync(path, JSON.stringify(whole))
   fails(
-    'wire.lock.json: lockVersion: needs to be 2, the only form of the lock this generator ' +
+    'wire.lock.json: lockVersion: needs to be 2 or 3, the forms of the lock this generator ' +
       'reads',
   )
-  whole.lockVersion = 2
+  whole.lockVersion = 3
   delete whole.core
   writeFileSync(path, JSON.stringify(whole))
   fails('wire.lock.json: core: needs to be an object')

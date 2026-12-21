@@ -7,12 +7,12 @@
 import { tsBaseline } from './emit-baseline.ts'
 import { catalogueText, tsCatalogue } from './emit-catalogue.ts'
 import { docsPath, filledDocs } from './emit-docs.ts'
-import { swiftCapabilities, swiftCapability, swiftExamples } from './emit-swift.ts'
+import { swiftCapabilities, swiftCapability, swiftExamples, swiftUI } from './emit-swift.ts'
 import { tsClient, tsClientIndex, tsTesting, tsTestingIndex } from './emit-ts.ts'
 import { lineMost } from './layout.ts'
 import type { Lock } from './lock.ts'
 import type { Baseline } from './model.ts'
-import { aboveBaseline, laterArgs, lockBaseline, models } from './model.ts'
+import { aboveBaseline, hasService, laterArgs, lockBaseline, models } from './model.ts'
 import type { Releases } from './releases.ts'
 import { framework } from './releases.ts'
 import type { Specs } from './spec.ts'
@@ -60,7 +60,13 @@ export function outputs(
   const [model, tests, client, testing] = generatedFolders.map(each => each.folder)
   for (const capability of models(specs)) {
     const name = capability.spec.capability
-    files.set(`${model}/${capability.pascal}.generated.swift`, swiftCapability(capability))
+    if (hasService(capability.spec)) {
+      files.set(`${model}/${capability.pascal}.generated.swift`, swiftCapability(capability))
+      files.set(`${testing}/${name}.ts`, tsTesting(capability))
+    }
+    if (Object.keys(capability.spec.blocks).length > 0) {
+      files.set(`${tests}/UI.generated.swift`, swiftUI(capability.spec))
+    }
     const above = aboveBaseline(capability, lock, baseline)
     const later = laterArgs(capability, lock, baseline)
     // withOptions only names and gates a call's { } group, so a later arg by position would be
@@ -76,7 +82,6 @@ export function outputs(
       )
     }
     files.set(`${client}/${name}.ts`, tsClient(capability, above, later))
-    files.set(`${testing}/${name}.ts`, tsTesting(capability))
   }
   files.set(`${model}/Capabilities.generated.swift`, swiftCapabilities(specs, lock))
   files.set(`${client}/index.ts`, tsClientIndex(specs))

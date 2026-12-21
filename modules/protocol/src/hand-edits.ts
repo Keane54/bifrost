@@ -2,7 +2,7 @@
 // generator can't tell what's already been done, so it names them for as long as the change adds
 // the call. README.md's "What a new call costs" says what goes in each.
 import type { Lock } from './lock.ts'
-import { pascal } from './model.ts'
+import { hasService, pascal } from './model.ts'
 import type { EntryPlan } from './plan.ts'
 import type { Specs } from './spec.ts'
 
@@ -10,7 +10,7 @@ const services = 'Packages/Bifrost/Sources/Heimdall/Services'
 const framework = 'modules/framework/src'
 
 // A line for each file, after what it's for, or no lines when the plan adds no call and no
-// capability. lock is the plan's, which has the revision that brought each call.
+// capability with a service. lock is the plan's, which has the revision that brought each call.
 export function handEdits(specs: Specs, lock: Lock, entries: readonly EntryPlan[]): string[] {
   const lines: string[] = []
   for (const spec of specs.specs) {
@@ -19,6 +19,7 @@ export function handEdits(specs: Specs, lock: Lock, entries: readonly EntryPlan[
     const from = entries.find(each => each.name === capability)?.from ?? 0
     const introduced = lock.capabilities[capability]?.introduced.calls ?? {}
     const calls = Object.entries(spec.calls).filter(([wire]) => (introduced[wire] ?? 0) > from)
+    if (!hasService(spec)) continue
     if (!isNew && calls.length === 0) continue
 
     const swift = `${services}/Capabilities/${pascal(capability)}`

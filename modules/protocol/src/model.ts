@@ -100,6 +100,26 @@ export function capabilityModel(spec: Spec, core: Core): CapabilityModel {
   }
 }
 
+// Whether a capability has a service in Swift. One with no calls and no permissions, such as ui,
+// has nothing for a service to answer or a user to take away, and its limits are Heimdall's own
+// (ModuleLimits) rather than caps on a call (CallLimits).
+export const hasService = (spec: Spec) =>
+  Object.keys(spec.calls).length > 0 || Object.keys(spec.permissions).length > 0
+
+// The most UTF-16 units of a value an open enum gives, as the samples of both sides read one, where
+// any string on one line from 1 to it is a value.
+export const openEnumMost = 40
+
+// The limits a module sizes what it sends by, which the inventory hands it.
+export const clientLimits = (spec: Spec): [string, Limit][] =>
+  Object.entries(spec.limits).filter(([, limit]) => limit.client === true)
+
+// A limit as the client has it: a range as its highest and a time in milliseconds.
+export function clientValue(limit: Limit): number {
+  if ('value' in limit) return limit.value
+  return 'range' in limit ? limit.range[1] : limit.seconds * 1_000
+}
+
 export function models(specs: Specs): CapabilityModel[] {
   return specs.specs.map(spec => capabilityModel(spec, specs.core))
 }
@@ -145,14 +165,22 @@ export const inventorySchema = 1
 
 export interface InventoryModel {
   schema: number
-  capabilities: { [name: string]: { revision: number; calls: { [wire: string]: string[] } } }
+  capabilities: {
+    [name: string]: {
+      revision: number
+      calls: { [wire: string]: string[] }
+      limits: { [name: string]: number }
+    }
+  }
 }
 
-// What a build made from these specs implements for modules, which its code line hands every
-// module as __bifrostEnvironment.inventory: each capability in core.json's order at the revision
-// the lock gives it, with each call's wire name and the arg keys Bifrost takes for it, sorted as
-// the line sorts them. HostInventory.current in Swift, the catalogue and the harness all hold this
-// one value, made from the same models as ModuleCall's names.
+// What a build made from these specs implements for modules, which its code line hands every module
+// as __bifrostEnvironment.inventory: each capability in core.json's order at the revision the lock
+// gives it, with each call's wire name and the arg keys Bifrost takes for it, sorted as the line
+// sorts them, and each limit a module sizes what it sends by, in the units the client uses. An SDK
+// from before the limits skips them, so they leave the schema as it was. HostInventory.current in
+// Swift, the catalogue and the harness all hold this one value, made from the same models as
+// ModuleCall's names.
 export function inventory(specs: Specs, lock: Lock): InventoryModel {
   const capabilities: InventoryModel['capabilities'] = {}
   for (const model of models(specs)) {
@@ -161,6 +189,9 @@ export function inventory(specs: Specs, lock: Lock): InventoryModel {
       revision: lock.capabilities[name].revision,
       calls: Object.fromEntries(
         model.calls.map(call => [call.wire, call.args.map(arg => arg.name).sort()]),
+      ),
+      limits: Object.fromEntries(
+        clientLimits(model.spec).map(([limit, value]) => [limit, clientValue(value)]),
       ),
     }
   }
@@ -180,15 +211,11 @@ export function lockBaseline(lock: Lock): Baseline {
   )
 }
 
-// The inventory as the baseline had it, which the SDK assumes for a host that sends none: each
-// capability the baseline has, at its baseline revision, with only the calls and arg keys that
-// revision already had, in the inventory's own order.
-export function baselineInventory(
-  specs: Specs,
-  lock: Lock,
-  baseline: Baseline,
-): InventoryModel['capabilities'] {
-  const capabilities: InventoryModel['capabilities'] = {}
+// The calls as the baseline had them, which the SDK assumes for a host that sends no inventory:
+// each capability the baseline has, at its baseline revision, with only the calls and arg keys that
+// revision already had, in the inventory's own order. Its limits are baselineLimits.
+export function baselineInventory(specs: Specs, lock: Lock, baseline: Baseline): Baselines {
+  const capabilities: Baselines = {}
   for (const model of models(specs)) {
     const name = model.spec.capability
     const revision = baseline[name]
@@ -205,6 +232,29 @@ export function baselineInventory(
     capabilities[name] = { revision, calls }
   }
   return capabilities
+}
+
+interface Baselines {
+  [name: string]: { revision: number; calls: { [wire: string]: string[] } }
+}
+
+// Each limit a client can read, with its capability and its value at the baseline's revision, or
+// none for one that came after the baseline. Nothing has been released yet, so the value the spec
+// has is the baseline's.
+export function baselineLimits(
+  specs: Specs,
+  lock: Lock,
+  baseline: Baseline,
+): { name: string; capability: string; value?: number }[] {
+  return specs.specs.flatMap(spec => {
+    const { capability } = spec
+    const { limits } = lock.capabilities[capability].introduced
+    return clientLimits(spec).map(([name, limit]) =>
+      limits[name] > (baseline[capability] ?? 0)
+        ? { name, capability }
+        : { name, capability, value: clientValue(limit) },
+    )
+  })
 }
 
 // The wire names of a capability's calls that came after the baseline, which a client only hands

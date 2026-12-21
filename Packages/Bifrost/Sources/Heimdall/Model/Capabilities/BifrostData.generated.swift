@@ -138,7 +138,7 @@ package struct Session: Sendable, Equatable {
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["name", "state", "folder", "branch"]),
             let name = wireString(fields["name"]),
-            let state = wireString(fields["state"], in: BifrostDataEnums.sessionState),
+            let state = callText(fields["state"], 1...40),
             let folder = wireString(fields["folder"]),
             let branch = nullable(fields["branch"], wireString)
         else { return nil }
@@ -203,7 +203,7 @@ package struct UsageSummary: Sendable, Equatable {
     // file gives it in place of a real answer: exactly its keys, each of its shape, or nil.
     package init?(wire: WireValue) {
         guard let fields = exactFields(wire, ["source", "updatedAt", "fiveHour", "sevenDay"]),
-            let source = wireString(fields["source"], in: BifrostDataEnums.usageSource),
+            let source = callText(fields["source"], 1...40),
             let updatedAt = wireTime(fields["updatedAt"]),
             let fiveHour = nullable(fields["fiveHour"], UsageWindow.init(wire:)),
             let sevenDay = nullable(fields["sevenDay"], UsageWindow.init(wire:))

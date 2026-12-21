@@ -4,7 +4,7 @@
 // The SDK's catalogue for tooling: each call bifrost hands a module, by its path, with its
 // wire name, its capability, the revision of that capability that brought it, each of its
 // args with the revision that brought that, and the permission it needs, then each
-// capability's title, revision and permissions, one with no calls included, the host
+// capability's title, revision, permissions and limits, one with no calls included, the host
 // inventory a build made from these specs hands every module, and the release table.
 // catalogue.json beside it holds the same for tools that don't read TypeScript.
 export interface CatalogueArg {
@@ -29,17 +29,23 @@ export interface CatalogueCapability {
   readonly revision: number
   readonly permissions: { readonly [id: string]: { readonly since: number } }
   readonly calls: readonly string[]
+  // Each limit a module can size what it sends by, with every value it has had, oldest first, and
+  // the revision that brought each, in the units of the inventory.
+  readonly limits: {
+    readonly [name: string]: readonly { readonly since: number; readonly value: number }[]
+  }
 }
 
 // What a build of Bifrost implements, as its code line hands every module: each
 // capability's revision, with each call's wire name and the arg keys Bifrost takes for it,
-// sorted. HostInventory.current is this one in Swift.
+// sorted, and its limits. HostInventory.current is this one in Swift.
 export interface CatalogueInventory {
   readonly schema: 1
   readonly capabilities: {
     readonly [name: string]: {
       readonly revision: number
       readonly calls: { readonly [wire: string]: readonly string[] }
+      readonly limits: { readonly [name: string]: number }
     }
   }
 }
@@ -71,34 +77,47 @@ export const catalogue = {
       revision: 1,
       permissions: {},
       calls: ['bifrost.storage.get', 'bifrost.storage.set'],
+      limits: {
+        storageBytes: [{ since: 1, value: 1048576 }],
+        storageKey: [{ since: 1, value: 64 }],
+      },
     },
     notify: {
       title: 'Notifications',
       revision: 1,
       permissions: { notify: { since: 1 } },
       calls: ['bifrost.notify'],
+      limits: { notifyTitle: [{ since: 1, value: 80 }], notifyBody: [{ since: 1, value: 300 }] },
     },
     'bifrost-data': {
       title: 'Bifrost Data',
-      revision: 1,
+      revision: 2,
       permissions: {
         'read-sessions': { since: 1 },
         'read-usage': { since: 1 },
         'read-service-status': { since: 1 },
       },
       calls: ['bifrost.sessions', 'bifrost.usage', 'bifrost.serviceStatus'],
+      limits: {},
     },
     jobs: {
       title: 'Jobs',
       revision: 2,
       permissions: { 'llm-jobs': { since: 1 }, 'llm-jobs-auto': { since: 1 } },
       calls: ['bifrost.job'],
+      limits: { jobPrompt: [{ since: 1, value: 8000 }], jobInput: [{ since: 1, value: 24000 }] },
     },
     discuss: {
       title: 'Discuss',
       revision: 1,
       permissions: { discuss: { since: 1 } },
       calls: ['bifrost.discuss'],
+      limits: {
+        discussTitle: [{ since: 1, value: 80 }],
+        discussCards: [{ since: 1, value: 8 }],
+        discussLabel: [{ since: 1, value: 40 }],
+        discussText: [{ since: 1, value: 4000 }],
+      },
     },
     slack: {
       title: 'Slack',
@@ -110,8 +129,34 @@ export const catalogue = {
         'bifrost.slack.thread',
         'bifrost.slack.user',
       ],
+      limits: {
+        slackHistory: [{ since: 1, value: 50 }],
+        slackHistoryDefault: [{ since: 1, value: 30 }],
+      },
     },
-    links: { title: 'Links', revision: 1, permissions: { 'open-links': { since: 1 } }, calls: [] },
+    links: {
+      title: 'Links',
+      revision: 1,
+      permissions: { 'open-links': { since: 1 } },
+      calls: [],
+      limits: {},
+    },
+    ui: {
+      title: 'Blocks',
+      revision: 1,
+      permissions: {},
+      calls: [],
+      limits: {
+        nodes: [{ since: 1, value: 5000 }],
+        depth: [{ since: 1, value: 24 }],
+        opsPerBatch: [{ since: 1, value: 20000 }],
+        longText: [{ since: 1, value: 8000 }],
+        shortText: [{ since: 1, value: 200 }],
+        fieldMax: [{ since: 1, value: 10000 }],
+        textBudget: [{ since: 1, value: 400000 }],
+        codeBytes: [{ since: 1, value: 4194304 }],
+      },
+    },
   },
   calls: {
     'bifrost.storage.get': {
@@ -221,14 +266,31 @@ export const catalogue = {
   inventory: {
     schema: 1,
     capabilities: {
-      storage: { revision: 1, calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] } },
-      notify: { revision: 1, calls: { notify: ['body', 'title'] } },
-      'bifrost-data': {
+      storage: {
         revision: 1,
-        calls: { 'sessions.list': [], 'usage.get': [], 'serviceStatus.get': [] },
+        calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] },
+        limits: { storageBytes: 1048576, storageKey: 64 },
       },
-      jobs: { revision: 2, calls: { 'llm.job': ['input', 'json', 'prompt'] } },
-      discuss: { revision: 1, calls: { 'discuss.request': ['cards', 'title'] } },
+      notify: {
+        revision: 1,
+        calls: { notify: ['body', 'title'] },
+        limits: { notifyTitle: 80, notifyBody: 300 },
+      },
+      'bifrost-data': {
+        revision: 2,
+        calls: { 'sessions.list': [], 'usage.get': [], 'serviceStatus.get': [] },
+        limits: {},
+      },
+      jobs: {
+        revision: 2,
+        calls: { 'llm.job': ['input', 'json', 'prompt'] },
+        limits: { jobPrompt: 8000, jobInput: 24000 },
+      },
+      discuss: {
+        revision: 1,
+        calls: { 'discuss.request': ['cards', 'title'] },
+        limits: { discussTitle: 80, discussCards: 8, discussLabel: 40, discussText: 4000 },
+      },
       slack: {
         revision: 1,
         calls: {
@@ -237,12 +299,36 @@ export const catalogue = {
           'slack.thread': ['channel', 'ts'],
           'slack.user': ['id'],
         },
+        limits: { slackHistory: 50, slackHistoryDefault: 30 },
       },
-      links: { revision: 1, calls: {} },
+      links: { revision: 1, calls: {}, limits: {} },
+      ui: {
+        revision: 1,
+        calls: {},
+        limits: {
+          nodes: 5000,
+          depth: 24,
+          opsPerBatch: 20000,
+          longText: 8000,
+          shortText: 200,
+          fieldMax: 10000,
+          textBudget: 400000,
+          codeBytes: 4194304,
+        },
+      },
     },
   },
   baselines: {
-    '1': { storage: 1, notify: 1, 'bifrost-data': 1, jobs: 2, discuss: 1, slack: 1, links: 1 },
+    '1': {
+      storage: 1,
+      notify: 1,
+      'bifrost-data': 2,
+      jobs: 2,
+      discuss: 1,
+      slack: 1,
+      links: 1,
+      ui: 1,
+    },
   },
   releases: [],
 } as const satisfies Catalogue

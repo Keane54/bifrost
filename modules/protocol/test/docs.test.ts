@@ -172,11 +172,12 @@ test('theTablesMatchTodaysText', () => {
   const shipped = {
     storage: 1,
     notify: 1,
-    'bifrost-data': 1,
+    'bifrost-data': 2,
     jobs: 2,
     discuss: 1,
     slack: 1,
     links: 1,
+    ui: 1,
   }
   const baseline = new Map<string, number>(Object.entries(shipped))
   const columns = specs.specs.map(spec => spec.capability)

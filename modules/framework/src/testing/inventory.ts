@@ -14,7 +14,7 @@ import { catalogue } from '../client/generated/catalogue.ts'
 export type Revisions<Name extends string = string> = { readonly [name in Name]?: number }
 
 // The inventory a Bifrost with these revisions of the catalogue's capabilities would hand a module:
-// each capability at the revision given, with every call and arg key that revision had, so
+// each capability at the revision given, with every call, arg key and limit that revision had, so
 // inventoryAt({ storage: 1, slack: 1 }) plays a Bifrost that has only those two. The catalogue only
 // knows what its own capabilities had up to their current revisions, so it throws for a name or a
 // revision outside them.
@@ -46,10 +46,19 @@ export function inventoryFrom(
     }
     given.set(name, revision)
   }
-  const capabilities = new Map<string, { revision: number; calls: Record<string, string[]> }>()
-  for (const name of known.keys()) {
+  const capabilities = new Map<
+    string,
+    { revision: number; calls: Record<string, string[]>; limits: Record<string, number> }
+  >()
+  for (const [name, capability] of known) {
     const revision = given.get(name)
-    if (revision !== undefined) capabilities.set(name, { revision, calls: {} })
+    if (revision === undefined) continue
+    const limits: Record<string, number> = {}
+    for (const [limit, values] of Object.entries(capability.limits)) {
+      const value = values.findLast(each => each.since <= revision)?.value
+      if (value !== undefined) limits[limit] = value
+    }
+    capabilities.set(name, { revision, calls: {}, limits })
   }
   for (const call of Object.values(source.calls)) {
     const capability = capabilities.get(call.capability)

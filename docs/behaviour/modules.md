@@ -226,9 +226,9 @@ host has no row, or while a release after the first of them has no lock to read 
 
 <!-- generated:releases -->
 
-| Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Framework 1 baseline | - | 1 | 1 | 1 | 2 | 1 | 1 | 1 |
+| Bifrost | core | storage | notify | bifrost-data | jobs | discuss | slack | links | ui |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Framework 1 baseline | - | 1 | 1 | 2 | 2 | 1 | 1 | 1 | 1 |
 
 <!-- /generated:releases -->
 

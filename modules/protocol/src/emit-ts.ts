@@ -9,11 +9,15 @@ import { aOrAn, comment, fit, grouped } from './layout.ts'
 import type { ArgModel, CallModel, CapabilityModel, Form, LaterArg, TypeModel } from './model.ts'
 import {
   camel as camelName,
+  clientLimits,
   clientOrder,
+  clientValue,
   hasKeptText,
+  hasService,
   isOptional,
   models,
   oneOfName,
+  openEnumMost,
   pascal,
   permissionList,
   refusalList,
@@ -233,7 +237,15 @@ export function tsClient(
 
   for (const type of types) lines.push('', ...interfaceLines(type))
   for (const [name, values] of Object.entries(spec.enums)) {
-    lines.push('', ...fit(`export type ${name} = ${values.map(tsString).join(' | ')}`, '', 'ts'))
+    const open = spec.openEnums.includes(name)
+    // string & {} takes any string and still leaves an editor the known values to offer.
+    const each = [...values.map(tsString), ...(open ? ['(string & {})'] : [])]
+    const doc = "It can gain values, so handle one that isn't here."
+    lines.push(
+      '',
+      ...(open ? comment([doc], '') : []),
+      ...fit(`export type ${name} = ${each.join(' | ')}`, '', 'ts'),
+    )
   }
   for (const call of calls.filter(each => each.answer.kind === 'oneOf')) {
     if (call.answer.kind !== 'oneOf') continue
@@ -244,15 +256,18 @@ export function tsClient(
     )
   }
 
-  const client = Object.entries(spec.limits).filter(([, limit]) => limit.client === true)
+  const client = clientLimits(spec)
   lines.push(
     '',
     ...comment(
       [
-        `The caps Bifrost keeps on what ${spec.capability}.json's calls send ` +
-          '(CallLimits.standard), for a module to size what it sends: a range as its highest, a ' +
-          'time in milliseconds and text in UTF-16 units. A call past one is refused rather than ' +
-          'cut.',
+        hasService(spec)
+          ? `The caps Bifrost keeps on what ${spec.capability}.json's calls send ` +
+            '(CallLimits.standard), for a module to size what it sends: a range as its highest, ' +
+            'a time in milliseconds and text in UTF-16 units. A call past one is refused ' +
+            'rather than cut.'
+          : 'The caps Bifrost keeps on what a module draws (ModuleLimits.standard), with text in ' +
+            'UTF-16 units.',
       ],
       '',
     ),
@@ -264,7 +279,7 @@ export function tsClient(
       `export const ${camel}Limits = Object.freeze({`,
       ...client.flatMap(([name, limit]) => [
         ...comment(limit.doc ?? [], '  '),
-        `  ${name}: ${clientLimit(limit)},`,
+        `  ${name}: ${grouped(clientValue(limit))},`,
       ]),
       '})',
     )
@@ -439,12 +454,6 @@ function targetLines(id: string, target: Target): string[] {
   ]
 }
 
-function clientLimit(limit: Limit): string {
-  if ('value' in limit) return grouped(limit.value)
-  if ('range' in limit) return grouped(limit.range[1])
-  return grouped(limit.seconds * 1_000)
-}
-
 // One call on the factory's object, its property line at indent at. A call with later options is
 // handed out through withOptions as its type, named later, which closes over its own wire name and
 // support, so there's no registry, and takes its { } group as that type's Options.
@@ -536,9 +545,10 @@ export function tsClientIndex(specs: Specs): string {
     '',
     ...comment(
       [
-        "The caps Bifrost keeps on what a call sends (CallLimits.standard), every spec's " +
-          'together, for a module to size what it sends: a range as its highest, a time in ' +
-          'milliseconds and text in UTF-16 units. A call past one is refused rather than cut.',
+        "The caps this build's Bifrost keeps on what a call sends (CallLimits.standard) and on " +
+          "what a module draws (ModuleLimits.standard), every spec's together: a range as its " +
+          'highest, a time in milliseconds and text in UTF-16 units. A call past one is refused ' +
+          'rather than cut.',
       ],
       '',
     ),
@@ -661,7 +671,7 @@ export function tsTestingIndex(specs: Specs): string {
     'export const callLimits = Object.freeze({',
     ...[
       ...Object.entries(specs.core.limits),
-      ...specs.specs.flatMap(spec => Object.entries(spec.limits)),
+      ...specs.specs.filter(hasService).flatMap(spec => Object.entries(spec.limits)),
     ].map(([name, limit]) => `  ${name}: ${testingLimit(limit)},`),
     '})',
     '',
@@ -939,6 +949,11 @@ class TestingTS {
           .charAt(0)
           .toUpperCase()}${form.name.slice(1)})`
       case 'enum': {
+        if (this.model.spec.openEnums.includes(form.name)) {
+          use('text')
+          use('callText')
+          return `text(${value}, 1, ${openEnumMost}, [])`
+        }
         use('oneOf')
         const values = this.model.spec.enums[form.name].map(tsString).join(', ')
         return `oneOf(${value}, [${values}] as const)`

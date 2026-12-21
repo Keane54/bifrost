@@ -1,8 +1,12 @@
 {
   "inventory": {
     "capabilities": {
-      "jobs": { "calls": { "llm.job": ["input", "json", "prompt"] }, "revision": 2 },
-      "links": { "calls": {}, "revision": 1 },
+      "jobs": {
+        "calls": { "llm.job": ["input", "json", "prompt"] },
+        "limits": { "jobInput": 24000, "jobPrompt": 8000 },
+        "revision": 2
+      },
+      "links": { "calls": {}, "limits": {}, "revision": 1 },
       "slack": {
         "calls": {
           "slack.channels": [],
@@ -10,10 +14,12 @@
           "slack.thread": ["channel", "ts"],
           "slack.user": ["id"]
         },
+        "limits": { "slackHistory": 50 },
         "revision": 2
       },
       "storage": {
         "calls": { "storage.get": ["key"], "storage.set": ["key", "value"] },
+        "limits": { "storageBytes": 1048576, "storageKey": 64 },
         "revision": 1
       }
     },

@@ -4,7 +4,7 @@
 // The SDK's catalogue for tooling: each call bifrost hands a module, by its path, with its
 // wire name, its capability, the revision of that capability that brought it, each of its
 // args with the revision that brought that, and the permission it needs, then each
-// capability's title, revision and permissions, one with no calls included, the host
+// capability's title, revision, permissions and limits, one with no calls included, the host
 // inventory a build made from these specs hands every module, and the release table.
 // catalogue.json beside it holds the same for tools that don't read TypeScript.
 export interface CatalogueArg {
@@ -29,17 +29,23 @@ export interface CatalogueCapability {
   readonly revision: number
   readonly permissions: { readonly [id: string]: { readonly since: number } }
   readonly calls: readonly string[]
+  // Each limit a module can size what it sends by, with every value it has had, oldest first, and
+  // the revision that brought each, in the units of the inventory.
+  readonly limits: {
+    readonly [name: string]: readonly { readonly since: number; readonly value: number }[]
+  }
 }
 
 // What a build of Bifrost implements, as its code line hands every module: each
 // capability's revision, with each call's wire name and the arg keys Bifrost takes for it,
-// sorted. HostInventory.current is this one in Swift.
+// sorted, and its limits. HostInventory.current is this one in Swift.
 export interface CatalogueInventory {
   readonly schema: 1
   readonly capabilities: {
     readonly [name: string]: {
       readonly revision: number
       readonly calls: { readonly [wire: string]: readonly string[] }
+      readonly limits: { readonly [name: string]: number }
     }
   }
 }
@@ -71,12 +77,24 @@ export const catalogue = {
       revision: 1,
       permissions: {},
       calls: ['bifrost.storage.get', 'bifrost.storage.set'],
+      limits: {
+        storageBytes: [{ since: 1, value: 1048576 }],
+        storageKey: [{ since: 1, value: 64 }],
+      },
     },
     notes: {
       title: 'notes',
       revision: 2,
       permissions: { 'notes-read': { since: 1 }, 'notes-tidy': { since: 1 } },
       calls: ['bifrost.notes.list', 'bifrost.notes.write', 'bifrost.notes.tidy'],
+      limits: {
+        noteTitle: [{ since: 1, value: 80 }],
+        noteBody: [{ since: 1, value: 300 }],
+        notePrompt: [{ since: 1, value: 8000 }],
+        noteLabel: [{ since: 1, value: 40 }],
+        noteList: [{ since: 2, value: 50 }],
+        noteListDefault: [{ since: 2, value: 30 }],
+      },
     },
     slack: {
       title: 'Slack',
@@ -88,12 +106,17 @@ export const catalogue = {
         'bifrost.slack.thread',
         'bifrost.slack.user',
       ],
+      limits: {
+        slackHistory: [{ since: 1, value: 50 }],
+        slackHistoryDefault: [{ since: 1, value: 30 }],
+      },
     },
     board: {
       title: 'board',
       revision: 1,
       permissions: { 'board-read': { since: 1 } },
       calls: ['bifrost.cards', 'bifrost.size'],
+      limits: {},
     },
   },
   calls: {
@@ -198,13 +221,25 @@ export const catalogue = {
   inventory: {
     schema: 1,
     capabilities: {
-      storage: { revision: 1, calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] } },
+      storage: {
+        revision: 1,
+        calls: { 'storage.get': ['key'], 'storage.set': ['key', 'value'] },
+        limits: { storageBytes: 1048576, storageKey: 64 },
+      },
       notes: {
         revision: 2,
         calls: {
           'notes.list': ['limit'],
           'notes.write': ['body', 'cards', 'parent', 'title', 'topic'],
           'notes.tidy': ['json', 'prompt', 'state', 'topic'],
+        },
+        limits: {
+          noteTitle: 80,
+          noteBody: 300,
+          notePrompt: 8000,
+          noteLabel: 40,
+          noteList: 50,
+          noteListDefault: 30,
         },
       },
       slack: {
@@ -215,8 +250,9 @@ export const catalogue = {
           'slack.thread': ['channel', 'ts'],
           'slack.user': ['id'],
         },
+        limits: { slackHistory: 50, slackHistoryDefault: 30 },
       },
-      board: { revision: 1, calls: { 'board.cards': ['filter'], 'board.size': [] } },
+      board: { revision: 1, calls: { 'board.cards': ['filter'], 'board.size': [] }, limits: {} },
     },
   },
   baselines: { '1': { storage: 1, notes: 1, slack: 1, board: 1 } },

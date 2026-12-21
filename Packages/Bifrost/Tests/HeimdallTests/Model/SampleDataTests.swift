@@ -117,9 +117,10 @@ struct SampleDataTests {
             (#"{"version":1,"calls":[]}"#, .badAnswer("calls"), ""),
             (#"{"version":1,"storage":[]}"#, .badAnswer("storage"), ""),
             (#"{"version":1,"storage":{"Count":1}}"#, .badAnswer("storage.Count"), ""),
+            // A state can be one this build doesn't know, but never empty.
             (
                 calls(
-                    #""sessions.list":[{"branch":null,"folder":"/","name":"n","state":"busy"}]"#
+                    #""sessions.list":[{"branch":null,"folder":"/","name":"n","state":""}]"#
                 ),
                 .badAnswer("sessions.list"),
                 "sample-data.json has an answer that isn't the shape the real call gives: "
