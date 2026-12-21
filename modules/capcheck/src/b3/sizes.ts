@@ -14,7 +14,7 @@ import { gzipSync } from 'node:zlib'
 
 import { clientDeclarations } from '../../../framework/src/build/compiler/declarations.ts'
 import { bundle } from '../../../framework/src/build/index.ts'
-import { bundleTarget } from '../../../framework/src/build/module-build.ts'
+import { esbuildTarget } from '../../../framework/test/esbuild.ts'
 import type { Candidate } from './emit.ts'
 import { candidates, compilerCatalogue, model } from './emit.ts'
 import { buildSdk, exampleFiles, moduleProject, removeWorkspace, workspace } from './workspace.ts'
@@ -71,7 +71,7 @@ function typeLines(text: string): number {
   return count
 }
 const minified = (code: string) =>
-  transformSync(code, { minify: true, format: 'esm', target: bundleTarget }).code
+  transformSync(code, { minify: true, format: 'esm', target: esbuildTarget }).code
 
 const root = workspace()
 try {

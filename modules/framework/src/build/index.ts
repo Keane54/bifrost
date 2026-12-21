@@ -2,7 +2,7 @@
 // bundle makes the one script Bifrost's host runs, and buildModule checks the module's files the
 // way Bifrost will and writes the folder Bifrost loads, module.js with its manifest beside it,
 // naming it by its SHA-256, and the sample data when there is one. Only those two load
-// module-build.ts, and esbuild with it, when they run, so the readers and checks here, and anything
+// module-build.ts, and Vite with it, when they run, so the readers and checks here, and anything
 // that imports them to look at a module without building it, never load the bundler.
 
 import type { BuildModuleOptions, Built, BundleOptions } from './module-build.ts'
@@ -23,24 +23,34 @@ export { checkSampleData, readSampleData, SampleDataError } from './sample-data.
 export type { Version } from './version.ts'
 export { checkTag, parseVersion } from './version.ts'
 
-// The module's code as one script the host runs as it is: an IIFE for ES2025, the newest edition
-// esbuild 0.28.2 takes, with React's production build inside and nothing it would need to load
-// later. esbuild's warnings and errors are printed as esbuild prints them, with where each one is,
-// less the one about ES2026 (see report in module-build.ts), and a failed bundle throws.
+// The module's code as one script the host runs as it is: an IIFE for ES2026, built with Vite in
+// library mode, with React's production build inside and nothing it would need to load later. A
+// file outside the module's declared dependencies, or code macOS 26.0's JavaScriptCore can't run,
+// is refused, and a refused bundle throws a BuildError with a finding for each thing it found,
+// and those findings, as the formatter renders them, as its message.
+// What the bundler says that doesn't stop it, such as a warning about the module's tsconfig, is
+// printed to stderr in the formatter's layout.
 export async function bundle(options: BundleOptions): Promise<string> {
-  const { bundleWithInputs } = await import('./module-build.ts')
-  return (await bundleWithInputs(options)).code
+  const { bundleChecked } = await import('./module-build.ts')
+  const { code, findings } = await bundleChecked({ root: options.root, entry: options.entry })
+  if (findings.length > 0) {
+    const { formatText } = await import('../format.ts')
+    process.stderr.write(`${formatText({ findings })}\n`)
+  }
+  return code
 }
 
-// Checks the manifest and the sample data, type checks the module, bundles the code, checks the
-// out folder holds none of the files the code was bundled from, and only then publishes exactly
-// module.js, bifrost-module.json with codeSha256, and sample-data.json when there's one, with the
-// record Bifrost checks them against, so a build that's refused leaves the last one as it was and
-// Bifrost never takes a build that's only part way in. A type error, a capability call
-// the manifest doesn't guarantee or a file the check can't look at throws a CheckError with the
-// diagnostics, unless allowUnchecked lets the last of those through.
+// Checks the manifest and the sample data, type checks the module, bundles the code, refusing what
+// the bundle shouldn't hold or JavaScriptCore can't run, and only then publishes exactly module.js,
+// bifrost-module.json with codeSha256, and sample-data.json when there's one, with the record
+// Bifrost checks them against, so a build that's refused leaves the last one as it was and Bifrost
+// never takes a build that's only part way in. A type error, a capability call the manifest
+// doesn't guarantee or a file the check can't look at throws a CheckError with the diagnostics,
+// unless allowUnchecked lets the last of those through, and a bundle it refuses throws a BuildError
+// with the findings.
 export async function buildModule(options: BuildModuleOptions): Promise<Built> {
   const { buildModuleWithInputs } = await import('./module-build.ts')
-  const { out, codeSha256, bytes, validation, diagnostics } = await buildModuleWithInputs(options)
-  return { out, codeSha256, bytes, validation, diagnostics }
+  const built = await buildModuleWithInputs(options)
+  const { out, codeSha256, bytes, validation, diagnostics, findings } = built
+  return { out, codeSha256, bytes, validation, diagnostics, findings }
 }

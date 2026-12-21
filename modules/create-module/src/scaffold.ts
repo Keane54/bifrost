@@ -404,6 +404,7 @@ function packageJSON(id: string, framework: string) {
       '@types/react': versions['@types/react'],
       esbuild: versions.esbuild,
       typescript: versions.typescript,
+      vite: versions.vite,
     },
   }
 }

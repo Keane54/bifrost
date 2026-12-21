@@ -1,0 +1,360 @@
+// The input rule and the guard through real builds: a module with something outside the rule is
+// refused by the public bundle and build with each finding's code and approved text, the command
+// renders them, a virtual module can't pass as the bundler's own, the findings come out in one
+// order however many builds run at once, and the same module builds to the same bytes in separate
+// processes. The rule on hand-made records is inputs.test.ts's, the corpus syntax-corpus.test.ts's,
+// and the positive cases with real packages are host-check's bundle test, the same-bundle fixture
+// and create-module's clean-machine module. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/build-inputs.test.ts, from modules/.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { Plugin } from 'vite'
+import type { TestContext } from 'vitest'
+import { test } from 'vitest'
+
+import type { BuildError } from '../src/build/index.ts'
+import { buildModule, bundle } from '../src/build/index.ts'
+import { bundleChecked } from '../src/build/module-build.ts'
+import type { Finding } from '../src/format.ts'
+import { formatText } from '../src/format.ts'
+import { tempModule } from './temp-module.ts'
+
+const framework = join(import.meta.dirname, '..')
+const modules = join(framework, '..')
+
+// What a refused bundle found, or a failure when it wasn't refused.
+async function refusedWith(pending: Promise<unknown>): Promise<BuildError> {
+  return pending.then(
+    () => assert.fail('it went ahead'),
+    (thrown: unknown) => thrown as BuildError,
+  )
+}
+
+const brief = (findings: readonly Finding[]) =>
+  findings.map(({ code, file, message }) => ({ code, file, message }))
+
+// A temp module with a package.json, a dependency of its own and the files given, with a link
+// for each value that starts with ->, to the path after it from the link's own folder.
+function moduleWith(t: TestContext, files: Record<string, string>): string {
+  const links = Object.entries(files).filter(([, text]) => text.startsWith('->'))
+  const root = tempModule(t, {
+    'package.json': JSON.stringify({ name: 'notes', dependencies: { dep: '1.0.0' } }),
+    'node_modules/dep/package.json': JSON.stringify({
+      name: 'dep',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+    }),
+    ...Object.fromEntries(Object.entries(files).filter(([, text]) => !text.startsWith('->'))),
+  })
+  for (const [name, target] of links) {
+    mkdirSync(dirname(join(root, name)), { recursive: true })
+    symlinkSync(target.slice(2), join(root, name))
+  }
+  return realpathSync(root)
+}
+
+test('aBundleOutsideTheRuleIsRefusedWithEachFindingsText', async t => {
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-elsewhere-')))
+  t.onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+  writeFileSync(join(elsewhere, 'outside.ts'), 'export const outside = 1\n')
+  const root = moduleWith(t, {
+    'node_modules/dep/index.js': "import fs from 'fs'\nexport const kind = typeof fs\n",
+    'node_modules/devtool/package.json': JSON.stringify({ name: 'devtool', main: 'index.js' }),
+    'node_modules/devtool/index.js': 'export const tool = 1\n',
+    'src/module.tsx': [
+      "import { kind } from 'dep'",
+      "import { tool } from 'devtool'",
+      `import { outside } from '${join(elsewhere, 'outside.ts')}'`,
+      "import * as path from 'node:path'",
+      'console.log(kind, tool, outside, path)',
+      '',
+    ].join('\n'),
+  })
+  const json = { name: 'notes', dependencies: { dep: '1.0.0' }, devDependencies: { devtool: '1' } }
+  writeFileSync(join(root, 'package.json'), JSON.stringify(json))
+  const shown = relative(root, join(elsewhere, 'outside.ts'))
+  const error = await refusedWith(bundle({ root }))
+  assert.equal(error.name, 'BuildError')
+  assert.deepEqual(brief(error.findings), [
+    {
+      code: 'BF-INP-001',
+      file: 'src/module.tsx',
+      message: `Can't bundle ${shown}. It's outside the module's dependencies.`,
+    },
+    {
+      code: 'BF-INP-004',
+      file: 'src/module.tsx',
+      message: "Can't bundle devtool/index.js. It's a development dependency.",
+    },
+    {
+      code: 'BF-INP-007',
+      file: 'node_modules/dep/index.js',
+      message: "node_modules/dep/index.js imports fs. Bifrost modules can't use Node.js APIs.",
+    },
+    {
+      code: 'BF-INP-007',
+      file: 'src/module.tsx',
+      message: "src/module.tsx imports node:path. Bifrost modules can't use Node.js APIs.",
+    },
+  ])
+})
+
+// The build refuses the same way, with the head line naming the folder it left as it was, and the
+// command renders each finding in the one layout, and puts it in the JSON with its fields.
+test('theBuildAndTheCommandShowEachFinding', async t => {
+  const root = moduleWith(t, {
+    'node_modules/dep/index.js': "import fs from 'fs'\nexport const kind = typeof fs\n",
+    'node_modules/dep/index.d.ts': 'export declare const kind: string\n',
+    'src/module.tsx': "import { kind } from 'dep'\n__bifrostSend([kind])\n",
+    'dist/old.js': 'the last build',
+  })
+  const error = await refusedWith(buildModule({ root }))
+  assert.equal(error.message, 'Build failed. dist unchanged.')
+  const cli = join(framework, 'src', 'cli.ts')
+  const human = spawnSync(process.execPath, [cli, 'build'], { cwd: root, encoding: 'utf8' })
+  assert.deepEqual([human.status, human.stdout], [1, ''])
+  const line =
+    'node_modules/dep/index.js - BF-INP-007: node_modules/dep/index.js imports fs. ' +
+    "Bifrost modules can't use Node.js APIs."
+  assert.equal(human.stderr, `Build failed. dist unchanged.\n${line}\n`)
+  const machine = spawnSync(process.execPath, [cli, 'build', '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  assert.equal(machine.status, 1)
+  assert.deepEqual(JSON.parse(machine.stdout), {
+    schemaVersion: 1,
+    outcome: 'refused',
+    diagnostics: [
+      {
+        code: 'BF-INP-007',
+        file: 'node_modules/dep/index.js',
+        message: "node_modules/dep/index.js imports fs. Bifrost modules can't use Node.js APIs.",
+        builtin: 'fs',
+      },
+    ],
+  })
+})
+
+// A virtual module a plugin makes can't pass as the bundler's own by taking an id like one of its
+// helpers: only the closed list's ids pass, and anything else without an owner is outside.
+test('aVirtualModuleCantPassAsTheBundlersOwn', async t => {
+  const root = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = 1\n',
+    'src/module.tsx':
+      "import { a } from 'virtual:a'\nimport { b } from 'virtual:b'\nconsole.log(a, b)\n",
+  })
+  const posing: Record<string, string> = {
+    'virtual:a': '\0vite/preload-helper.js',
+    'virtual:b': '\0@oxc-project+runtime@0.163.0/helpers/esm/evil.js',
+  }
+  const plugin: Plugin = {
+    name: 'posing',
+    enforce: 'pre',
+    resolveId: id => posing[id] ?? null,
+    load: id => (Object.values(posing).includes(id) ? 'export const a = 1, b = 2\n' : null),
+  }
+  const error = await refusedWith(bundleChecked({ root, fixture: { plugins: [plugin] } }))
+  assert.deepEqual(brief(error.findings), [
+    {
+      code: 'BF-INP-001',
+      file: 'src/module.tsx',
+      message:
+        "Can't bundle @oxc-project+runtime@0.163.0/helpers/esm/evil.js. " +
+        "It's outside the module's dependencies.",
+    },
+    {
+      code: 'BF-INP-001',
+      file: 'src/module.tsx',
+      message: "Can't bundle vite/preload-helper.js. It's outside the module's dependencies.",
+    },
+  ])
+})
+
+// A module that imports the framework's test harness, which brings in Node's modules and the
+// framework's Node-side code, refused the same way however many builds run at once, as Rolldown
+// reads modules in parallel and its own order moves when the machine is busy.
+test('theFindingsComeInOneOrderHoweverBusyTheBuild', async t => {
+  const root = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = 1\n',
+    'src/module.tsx': [
+      "import { runModule } from '@bifrost-modules/module-framework/testing'",
+      "import { Panel, render } from '@bifrost-modules/module-framework'",
+      'console.log(runModule, Panel, render)',
+      '',
+    ].join('\n'),
+  })
+  const json = {
+    name: 'notes',
+    dependencies: { '@bifrost-modules/module-framework': '1', react: '1' },
+  }
+  writeFileSync(join(root, 'package.json'), JSON.stringify(json))
+  mkdirSync(join(root, 'node_modules', '@bifrost-modules'), { recursive: true })
+  symlinkSync(framework, join(root, 'node_modules', '@bifrost-modules', 'module-framework'))
+  symlinkSync(join(framework, 'node_modules', 'react'), join(root, 'node_modules', 'react'))
+  const findings = async () => (await refusedWith(bundle({ root }))).findings
+  const first = await findings()
+  assert.ok(first.length > 10, `${first.length} findings`)
+  const codes = new Set(first.map(each => each.code))
+  assert.ok(codes.has('BF-INP-005') && codes.has('BF-INP-007'), [...codes].join(', '))
+  for (let round = 0; round < 3; round += 1) {
+    const all = await Promise.all(Array.from({ length: 8 }, findings))
+    for (const each of all) assert.deepEqual(each, first)
+  }
+})
+
+// The same module bundles to the same bytes in separate processes, host-check's real module among
+// them, which is what lets codeSha256 name a build.
+test('aModuleBuildsToTheSameBytesInSeparateProcesses', () => {
+  const entry = pathToFileURL(join(framework, 'src', 'build', 'index.ts')).href
+  const script = [
+    `const { bundle } = await import(${JSON.stringify(entry)})`,
+    "const { createHash } = await import('node:crypto')",
+    "const code = await bundle({ root: process.argv[1], entry: 'src/app.tsx' })",
+    "console.log(createHash('sha256').update(code).digest('hex'))",
+  ].join('\n')
+  const hostCheck = join(modules, 'host-check')
+  const hashes = Array.from({ length: 3 }, () => {
+    const done = spawnSync(process.execPath, ['--input-type=module', '--eval', script, hostCheck], {
+      encoding: 'utf8',
+    })
+    assert.equal(done.status, 0, done.stderr)
+    return done.stdout.trim()
+  })
+  assert.match(hashes[0] ?? '', /^[0-9a-f]{64}$/)
+  assert.deepEqual(new Set(hashes).size, 1)
+})
+
+// A package whose exports have no root, as @babel/runtime's haven't, so Rolldown's resolver
+// throws for its bare name, is found through its package.json when that's exported, and through
+// the node_modules folders above the importer when it isn't, imported by a dependency in a pnpm
+// layout and by the module's own source.
+test('aPackageWithNoRootExportBuilds', async t => {
+  const store = 'node_modules/.pnpm'
+  const runtime = (name: string, exported: boolean) => ({
+    [`${store}/${name}@1/node_modules/${name}/package.json`]: JSON.stringify({
+      name,
+      version: '1.0.0',
+      type: 'module',
+      exports: {
+        './helpers/*': './helpers/*.js',
+        ...(exported ? { './package.json': './package.json' } : {}),
+      },
+    }),
+    [`${store}/${name}@1/node_modules/${name}/helpers/extends.js`]:
+      'export default function extend(a, b) { return Object.assign(a, b) }\n',
+  })
+  const root = moduleWith(t, {
+    ...runtime('runtime-a', true),
+    ...runtime('runtime-b', false),
+    'node_modules/lib': `->../${store}/lib@1/node_modules/lib`,
+    'node_modules/runtime-b': `->../${store}/runtime-b@1/node_modules/runtime-b`,
+    [`${store}/lib@1/node_modules/lib/package.json`]: JSON.stringify({
+      name: 'lib',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+      dependencies: { 'runtime-a': '1', 'runtime-b': '1' },
+    }),
+    [`${store}/lib@1/node_modules/lib/index.js`]: [
+      "import a from 'runtime-a/helpers/extends'",
+      "import b from 'runtime-b/helpers/extends'",
+      'export const kind = a({}, b({}, { k: 1 })).k',
+      '',
+    ].join('\n'),
+    [`${store}/lib@1/node_modules/runtime-a`]: '->../../runtime-a@1/node_modules/runtime-a',
+    [`${store}/lib@1/node_modules/runtime-b`]: '->../../runtime-b@1/node_modules/runtime-b',
+    'src/module.tsx': [
+      "import { kind } from 'lib'",
+      "import extend from 'runtime-b/helpers/extends'",
+      '__bifrostSend([kind, extend({}, {})])',
+      '',
+    ].join('\n'),
+  })
+  const json = { name: 'notes', dependencies: { lib: '1.0.0', 'runtime-b': '1' } }
+  writeFileSync(join(root, 'package.json'), JSON.stringify(json))
+  const { inputs } = await bundleChecked({ root })
+  assert.deepEqual(
+    Object.entries(inputs)
+      .map(([file, owner]) => `${file} ${owner?.package ?? 'own'}`)
+      .sort(),
+    [
+      'node_modules/.pnpm/lib@1/node_modules/lib/index.js lib',
+      'node_modules/.pnpm/runtime-a@1/node_modules/runtime-a/helpers/extends.js runtime-a',
+      'node_modules/.pnpm/runtime-b@1/node_modules/runtime-b/helpers/extends.js runtime-b',
+      'src/module.tsx own',
+    ],
+  )
+})
+
+// What the rule allows and refuses beyond the module's own imports: a built-in a dependency maps
+// to false in its browser field builds, an import that doesn't resolve is refused at the file that
+// imports it, and a stylesheet is refused by its own code, with no words until they're approved.
+test('theRulesEdgesThroughARealBuild', async t => {
+  const browser = moduleWith(t, {
+    'node_modules/dep/package.json': JSON.stringify({
+      name: 'dep',
+      type: 'module',
+      main: 'index.js',
+      browser: { fs: false },
+    }),
+    'node_modules/dep/index.js': "import fs from 'fs'\nexport const kind = typeof fs\n",
+    'src/module.tsx': "import { kind } from 'dep'\n__bifrostSend([kind])\n",
+  })
+  assert.deepEqual((await bundleChecked({ root: browser })).findings, [])
+
+  const unresolved = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = 1\n',
+    'src/module.tsx': "import { x } from 'not-installed'\n__bifrostSend([x])\n",
+  })
+  const missing = await refusedWith(bundle({ root: unresolved }))
+  assert.deepEqual(brief(missing.findings.filter(each => each.code === 'BF-INP-001')), [
+    {
+      code: 'BF-INP-001',
+      file: 'src/module.tsx',
+      message: "Can't bundle not-installed. It's outside the module's dependencies.",
+    },
+  ])
+
+  const styled = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = 1\n',
+    'src/module.tsx': "import './panel.css'\n__bifrostSend([1])\n",
+    'src/panel.css': 'p { color: red }\n',
+  })
+  const style = await refusedWith(bundle({ root: styled }))
+  assert.deepEqual(style.findings, [
+    { code: 'BF-INP-008', file: 'src/module.tsx', message: '', input: 'src/panel.css' },
+  ])
+  // bundle() has no folder to name, so its message is the findings as the formatter renders them.
+  assert.equal(style.message, 'src/module.tsx - BF-INP-008')
+  assert.equal(missing.message, formatText({ findings: missing.findings }))
+})
+
+// The bundler's own helpers pass on the closed list: an import() of a template literal, and a
+// legacy decorator in a file with no import or export.
+test('theBundlersOwnHelpersPass', async t => {
+  const template = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = 1\n',
+    'src/module.tsx':
+      'const n = (globalThis as { n?: string }).n ?? "a"\n' +
+      'import(`./parts/\u0024{n}.ts`).then(m => __bifrostSend([m.v]))\n',
+    'src/parts/a.ts': 'export const v = 1\n',
+  })
+  assert.doesNotMatch(await bundle({ root: template }), /import\(/)
+  const decorated = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = 1\n',
+    'tsconfig.json': JSON.stringify({ compilerOptions: { experimentalDecorators: true } }),
+    'src/module.tsx': [
+      'function dec(t: unknown, k: string, d: PropertyDescriptor) { return d }',
+      'class A { @dec m() { return 2 } }',
+      '__bifrostSend([new A().m()])',
+      '',
+    ].join('\n'),
+  })
+  assert.match(await bundle({ root: decorated }), /Reflect\.decorate/)
+})

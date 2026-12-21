@@ -168,14 +168,14 @@ stops without it.
 
 `package.json` has five scripts. `pnpm build` runs `bifrost-module build`, which checks the
 manifest and the sample data the way Bifrost will, type checks the module, bundles `src/module.tsx`
-into one script and writes `dist`: `module.js`, the manifest with `codeSha256` (the SHA-256 of
-`module.js`) added, and a copy of `sample-data.json`. `dist` is the folder Bifrost loads. The type
-check reads your `tsconfig.json`, and anything it finds wrong stops the build with `dist` left as
-it was, so a module that doesn't type check never reaches Bifrost (see "What the build checks").
-The build only rewrites the files that changed, and it writes `bifrost-publication.json` last, a
-record of the SHA-256 of each of the three files, so Bifrost can tell a build that's finished from
-one that's still being written and never loads half of one. Two builds into the same `dist` take
-turns, as the second waits for the first to finish.
+into one script with Vite and writes `dist`: `module.js`, the manifest with `codeSha256` (the
+SHA-256 of `module.js`) added, and a copy of `sample-data.json`. `dist` is the folder Bifrost
+loads. The type check reads your `tsconfig.json`, and anything it finds wrong stops the build with
+`dist` left as it was, so a module that doesn't type check never reaches Bifrost (see "What the
+build checks"). The build only rewrites the files that changed, and it writes
+`bifrost-publication.json` last, a record of the SHA-256 of each of the three files, so Bifrost can
+tell a build that's finished from one that's still being written and never loads half of one. Two
+builds into the same `dist` take turns, as the second waits for the first to finish.
 `pnpm test` builds and then runs every `test/*.test.ts` with Node, and `pnpm typecheck` runs `tsc`.
 `pnpm lint` runs Biome over the module's TypeScript with the rules in `biome.json`, which are
 Biome's recommended ones with a non-null assertion (`value!`) or an explicit `any` as an error
@@ -240,6 +240,25 @@ It judges a `!` or a cast where it's written, so one you keep in a const and onl
 guard, as in `const search = bifrost.slack.search as Search` and then `if (search) search(q)`,
 still stops the build: guard the call itself rather than the const. Whatever gets through, Bifrost
 still refuses a call the host doesn't have when the module runs.
+
+The bundle has checks of its own. Everything in it has to come from the module's own files or a
+package it declares in `dependencies` or `optionalDependencies`, and from what those packages
+declare in turn, judged by where each file really is once links are followed. So a file outside
+the module, a package you only have in `devDependencies`, a build or test tool, or a package that
+only resolves because something else installed it, is refused with the file and the package
+named, and so is one of Node's modules, such as `fs`, as Bifrost modules can't use Node.js APIs,
+unless the package that imports it maps it to `false` in its `browser` field, which says it does
+without it and gets an empty module instead. A stylesheet is refused too, as there's no page for
+it to style. Then `module.js` itself, as it'll be written, has to be code that JavaScriptCore on
+macOS 26.0 parses, so decorators, auto-accessors, `using` and `await using` declarations,
+`import.defer()`, `import.source()` and an `import()` the build couldn't resolve are each refused,
+at their place in your code or with the dependency they came from. `import.meta` is refused too,
+apart from what Vite replaces as it builds: `import.meta.env`, where `MODE` reads "production",
+`PROD` true, `DEV` false, `BASE_URL` "/" and anything else undefined, `import.meta.hot`, which is
+undefined, and `import.meta.glob`, which becomes ordinary imports the checks above judge. Regular
+expressions are checked with Node's own, which catches one that no engine takes but not every
+difference between the two. Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001,
+in the output and in `--json`, and none of them touches `dist`.
 
 ## Building blocks
 
@@ -887,10 +906,11 @@ pnpm update @bifrost-modules/module-framework --latest
 That moves the module onto the newest framework, and then it's worth running `pnpm typecheck` and
 `pnpm test` and trying the module in Bifrost Dev. The framework's published with every Bifrost
 release, at Bifrost's version number, whether or not the framework itself changed, so the number
-tells you which Bifrost it came with, and a newer one doesn't mean you have to update. React and
-esbuild are peer dependencies at exact versions, as the renderer's written against one React, and
-so is TypeScript, so the framework's build tools share your module's compiler. If the new framework
-pins different ones, pnpm says so and you update yours to match, with `pnpm add react@<version>`,
+tells you which Bifrost it came with, and a newer one doesn't mean you have to update. React,
+Vite and esbuild are peer dependencies at exact versions, as the renderer's written against one
+React and the build bundles with Vite, and so is TypeScript, so the framework's build tools share
+your module's compiler. If the new framework pins different ones, pnpm says so and you update yours
+to match, with `pnpm add react@<version>`, `pnpm add -D vite@<version>`,
 `pnpm add -D esbuild@<version>` and `pnpm add -D typescript@<version>`.
 
 The manifest's `framework` number is something else: the version of the contract between a module

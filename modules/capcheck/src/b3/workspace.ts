@@ -2,7 +2,8 @@
 // with the fixture's generated files and the candidate's in place of the real ones, and module
 // projects that install it, as an author's module installs the framework. React, its reconciler
 // and React's types are linked in from this workspace's install, so the SDK builds, a module
-// typechecks and esbuild bundles exactly as they would for a real module.
+// typechecks and the build bundles exactly as they would for a real module, with the SDK and each
+// module declaring what the framework and a scaffolded module declare.
 import { spawnSync } from 'node:child_process'
 import {
   cpSync,
@@ -57,6 +58,14 @@ export function workspace(): string {
     symlinkSync(realpathSync(target), join(root, 'node_modules', name))
   }
   return root
+}
+
+// What the framework's package.json declares, which the lab's SDK declares the same way.
+function frameworkPackage(): {
+  dependencies: Record<string, string>
+  peerDependencies: Record<string, string>
+} {
+  return JSON.parse(readFileSync(join(framework, 'package.json'), 'utf8'))
 }
 
 export function removeWorkspace(root: string): void {
@@ -131,7 +140,15 @@ export function buildSdk(root: string, candidate: Candidate): string {
   }
   writeFileSync(join(out, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, 2)}\n`)
   const exports = { '.': { types: './lib/index.d.ts', default: './lib/index.js' } }
-  const manifest = { name: sdkSpecifier, version: '0.0.0', type: 'module', exports }
+  const { dependencies, peerDependencies } = frameworkPackage()
+  const manifest = {
+    name: sdkSpecifier,
+    version: '0.0.0',
+    type: 'module',
+    exports,
+    dependencies,
+    peerDependencies: { react: peerDependencies.react },
+  }
   writeFileSync(join(out, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
   const built = spawnSync(tsc, ['-p', 'tsconfig.json', '--pretty', 'false'], {
     cwd: out,
@@ -165,6 +182,13 @@ export function moduleProject(
     writeFileSync(join(folder, path), text)
   }
   writeManifest(folder, options.requires)
+  const react = frameworkPackage().peerDependencies.react
+  const own = {
+    name: 'b3-example',
+    private: true,
+    dependencies: { [sdkSpecifier]: '0.0.0', react },
+  }
+  writeFileSync(join(folder, 'package.json'), `${JSON.stringify(own, null, 2)}\n`)
   // The module runtime's settings come from the framework's module config, as a scaffolded
   // module's do, so the compiler's check against that config has nothing to say about the lab.
   const tsconfig = {

@@ -21,14 +21,17 @@ import { basename, dirname, join, relative } from 'node:path'
 import { test } from 'vitest'
 
 import type { Baseline } from '../../protocol/src/model.ts'
-import { bundle } from '../src/build/index.ts'
+import { bundleChecked } from '../src/build/module-build.ts'
+import { checkSyntax } from '../src/build/syntax.ts'
+import { parser } from '../src/build/vite.ts'
 import type { Shown } from '../src/testing/index.ts'
 import { inventoryAt, runModule, sampleAnswers } from '../src/testing/index.ts'
 import {
   builtFiles,
-  bundleAgainst,
+  bundleTextAgainst,
   clientFiles,
   fixture,
+  fixtureOnly,
   repo,
   sameBundle,
   source,
@@ -48,6 +51,21 @@ test('theSameBundleFixtureIsUpToDate', async () => {
     // Compared as a whole rather than diffed, as module.js is one long line.
     assert.ok(readFileSync(path, 'utf8') === made[name], stale)
   }
+})
+
+// module.js keeps the licence notices of what it bundles, React's, the reconciler's and the
+// scheduler's, as their MIT licence asks of every copy, and JavaScriptCore 26.0 still parses it.
+test('theFixtureKeepsItsDependenciesLicenceNotices', async () => {
+  const code = readFileSync(join(fixture, 'module.js'), 'utf8')
+  const notices = [...code.matchAll(/\* @license React\n\* (\S+)\n/g)].map(([, file]) => file)
+  assert.deepEqual(notices.sort(), [
+    'react-jsx-runtime.production.js',
+    'react-reconciler-constants.production.js',
+    'react-reconciler.production.js',
+    'react.production.js',
+    'scheduler.production.js',
+  ])
+  assert.deepEqual(checkSyntax(code, await parser()), [])
 })
 
 // The fixture's client differs from the committed one only where its baseline does: the baseline
@@ -73,10 +91,10 @@ test('theFixturesClientDiffersOnlyInItsBaseline', () => {
 })
 
 // Against the release table's baseline, the same build is the framework's own bundle of the
-// module, byte for byte, so the fixture is the framework's build with only the generated files
-// changed.
+// module, byte for byte, with nothing but the fixture's declarations, so the fixture is the
+// framework's build with only the generated files changed.
 test('theFixtureIsTheFrameworksOwnBuildApartFromItsBaseline', async () => {
-  const own = await bundle({ root: source })
+  const { code: own } = await bundleChecked({ root: source, ...fixtureOnly })
   assert.ok(
     (await sameBundle())['module.js'] === own,
     "same-bundle.ts no longer bundles the module as the framework's bundle() does",
@@ -253,7 +271,7 @@ const slackHooks = `
 // isn't allowed each call goes out once and not-allowed comes back as it is, and where it's
 // allowed each one reads as it always has.
 test('theSlackHooksReportAMissingSlackWithoutACall', async () => {
-  const code = await bundleAgainst(testBaseline, { code: slackHooks })
+  const code = await bundleTextAgainst(testBaseline, slackHooks)
   const sample = JSON.parse(readFileSync(join(source, 'sample-data.json'), 'utf8'))
   const answer = sampleAnswers({
     ...sample,

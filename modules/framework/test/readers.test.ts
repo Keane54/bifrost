@@ -2,9 +2,9 @@
 // manifest.ts, which loads without the bundler, so a check or a fix preview takes exactly the
 // manifests a build takes and refuses the rest with the build's own refusal. These hold the two to
 // each other on the same bytes, and hold the build entry's readers, the compiler and the
-// command's paths that don't build to never loading esbuild, which only bundle and buildModule
-// need. Vitest runs this file as it is: pnpm exec vitest run framework/test/readers.test.ts, from
-// modules/.
+// command's paths that don't build to never loading a bundler, which only bundle and buildModule
+// need, and then only Vite. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/readers.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
@@ -115,22 +115,26 @@ test.each(notJSON)(
   },
 )
 
-// A module Node loads first, through --import, that refuses esbuild wherever it's imported from,
-// so a run that loads it fails saying so.
-const refuseEsbuild = `data:text/javascript,${encodeURIComponent(`
+// A module Node loads first, through --import, that refuses the packages given wherever they're
+// imported from, so a run that loads one fails saying which.
+const refusing = (names: readonly string[]) =>
+  `data:text/javascript,${encodeURIComponent(`
 import { registerHooks } from 'node:module'
+const names = ${JSON.stringify(names)}
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const resolved = nextResolve(specifier, context)
-    if (resolved.url.includes('/node_modules/esbuild/')) throw new Error('esbuild was loaded')
+    const name = names.find(each => resolved.url.includes('/node_modules/' + each + '/'))
+    if (name !== undefined) throw new Error(name + ' was loaded')
     return resolved
   },
 })
 `)}`
 
-// Runs Node itself, as Vitest's loader isn't what an author's tools run on, with esbuild refused.
-function withoutEsbuild(cwd: string, args: readonly string[]) {
-  const done = spawnSync(process.execPath, ['--import', refuseEsbuild, ...args], {
+// Runs Node itself, as Vitest's loader isn't what an author's tools run on, with the packages
+// given refused.
+function without(names: readonly string[], cwd: string, args: readonly string[]) {
+  const done = spawnSync(process.execPath, ['--import', refusing(names), ...args], {
     cwd,
     encoding: 'utf8',
   })
@@ -139,12 +143,14 @@ function withoutEsbuild(cwd: string, args: readonly string[]) {
 
 const src = join(import.meta.dirname, '..', 'src')
 const url = (path: string) => JSON.stringify(pathToFileURL(join(src, path)).href)
+const bundlers = ['vite', 'rolldown', 'esbuild']
 
-// The build entry's readers and the module compiler read a module with esbuild refused, and only
-// bundle reaches it, which shows the refusal works. The command's usage and a release with a tag
-// that isn't the version never get as far as a build, so they don't load it either, and nor does
-// fix, which goes through Eir and the compiler, while build does.
-test('onlyBundlingLoadsEsbuild', t => {
+// The build entry's readers and the module compiler read a module with every bundler refused, and
+// only bundle reaches one, Vite, which shows the refusal works. The command's usage and a release
+// with a tag that isn't the version never get as far as a build, so they don't load one either,
+// and nor does fix, which goes through Eir and the compiler, while build does. A build never loads
+// esbuild at all: with only esbuild refused, it builds.
+test('onlyBundlingLoadsTheBundler', t => {
   const root = tempModule(t, { 'sample-data.json': '{"version": 1}' })
   const read = `
     const build = await import(${url('build/index.ts')})
@@ -152,26 +158,32 @@ test('onlyBundlingLoadsEsbuild', t => {
     console.log(build.readManifest('.').id, build.readSampleData('.').length)
     await build.bundle({ root: '.' })
   `
-  const reading = withoutEsbuild(root, ['--input-type=module', '--eval', read])
+  const reading = without(bundlers, root, ['--input-type=module', '--eval', read])
   assert.equal(reading.stdout, 'demo-module 14\n', reading.stderr)
   assert.notEqual(reading.status, 0)
-  assert.match(reading.stderr, /esbuild was loaded/)
+  assert.match(reading.stderr, /vite was loaded/)
 
   const cli = join(src, 'cli.ts')
   const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>\n'
-  assert.deepEqual(withoutEsbuild(root, [cli]), { status: 2, stdout: '', stderr: usage })
-  const release = withoutEsbuild(root, [cli, 'release', 'v9.9.9'])
+  assert.deepEqual(without(bundlers, root, [cli]), { status: 2, stdout: '', stderr: usage })
+  const release = without(bundlers, root, [cli, 'release', 'v9.9.9'])
   assert.equal(release.status, 1)
   assert.match(release.stderr, /^The tag v9\.9\.9 doesn't match the manifest's version, 1\.2\.0, /)
   for (const how of ['--dry-run', '--apply']) {
-    const fixed = withoutEsbuild(root, [cli, 'fix', '--require', 'slack@1', how, '--json'])
+    const fixed = without(bundlers, root, [cli, 'fix', '--require', 'slack@1', how, '--json'])
     assert.equal(fixed.status, 0, fixed.stderr)
     assert.equal(JSON.parse(fixed.stdout).outcome, 'unchanged')
   }
-  // A failure of the tools' own, as esbuild failing to load is here, exits 3.
-  assert.deepEqual(withoutEsbuild(root, [cli, 'build']), {
+  // A failure of the tools' own, as the bundler failing to load is here, exits 3.
+  assert.deepEqual(without(bundlers, root, [cli, 'build']), {
     status: 3,
     stdout: '',
-    stderr: 'esbuild was loaded\n',
+    stderr: 'vite was loaded\n',
   })
+  const built = without(['esbuild'], root, [cli, 'build'])
+  assert.equal(built.status, 0, built.stderr)
+  assert.match(
+    built.stdout,
+    /^Built dist: module\.js is \d+ bytes, with codeSha256 [0-9a-f]{64}\.\n$/,
+  )
 })

@@ -349,11 +349,11 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000
   }
 
   await run('pnpm', ['test'], folder, env)
-  // esbuild reads the module's tsconfig too, extends and all, and only warns if it can't follow
-  // it, so the build has to say nothing about it.
+  // The bundler reads the module's tsconfig too, extends and all, and only warns if it can't
+  // follow it, so the build has to say nothing about it.
   const building = await attempt('pnpm', ['build'], folder, env)
   assert.ok(building.ok, building.output)
-  assert.doesNotMatch(building.output, /\[WARNING\]|tsconfig/i)
+  assert.doesNotMatch(building.output, /\[WARNING\]|TSCONFIG_ERROR|tsconfig/i)
   const dist = join(folder, 'dist')
   const files = readdirSync(dist).sort()
   assert.deepEqual(files, [

@@ -1,0 +1,393 @@
+// The input rule: what goes into module.js is the module's own source and the packages it declares
+// for run time, however deep, judged by which package owns each file once links are followed,
+// whatever layout the package manager chose. It works on the bundler's record of what it read,
+// every module and the modules that import it, and the Node built-ins it stood in for, and asks the
+// bundler's own resolver where a declared name leads, through the one function the build passes
+// in, so the only resolving done here is finding a file's package.json.
+//
+// For each module the bundle read, in the order of their ids:
+// - A file inside the module's folder and outside its node_modules is the module's own, and one of
+//   those in the out folder is refused.
+// - Any other file belongs to the nearest folder above it whose package.json has a name, and one
+//   with no such folder is outside the module's dependencies.
+// - Build and test tools, and the framework's Node-side code, never belong in module.js, whatever
+//   a package.json says about them.
+// - Each importer from another package has to declare the package: the module in dependencies or
+//   optionalDependencies, any other package in those, peerDependencies or bundledDependencies. A
+//   name the module only has in devDependencies is a development dependency.
+// - The declared name has to lead, from the importer, to that same package's folder, so a folder
+//   that calls itself react can't stand in for the real one. A package with no root export is
+//   found through its package.json, or failing that the node_modules folders above the importer.
+// - A module the bundler made itself passes only when it's on the closed list of the bundler's
+//   own helpers. A Node built-in is refused, naming the importer and the built-in, unless the
+//   importing package maps it to false in its browser field, and so is a stylesheet; their
+//   stand-ins pass only for the imports the record says they stand in for.
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+
+import type { Finding } from '../format.ts'
+
+// One module the bundler read, by its id, with every module that imports it, statically or not.
+// external is true for one it left out of the bundle, as it does an import it couldn't resolve.
+export interface RecordedModule {
+  readonly id: string
+  readonly importers: readonly string[]
+  readonly external: boolean
+}
+
+// A name a module imported, with the module: a Node built-in Vite gave its empty stand-in for, a
+// name that asks for that stand-in itself, or a stylesheet, which the bundler stood in for.
+export interface BuiltinImport {
+  readonly importer: string
+  readonly name: string
+}
+
+export interface InputRecord {
+  readonly modules: readonly RecordedModule[]
+  readonly builtins: readonly BuiltinImport[]
+  readonly standIns: readonly BuiltinImport[]
+  readonly stylesheets: readonly BuiltinImport[]
+}
+
+// Where a name leads from an importer, as the bundler's resolver finds it: the file's path, or
+// null when it doesn't resolve or resolves to something outside the bundle.
+export type Resolve = (name: string, importer: string) => Promise<string | null>
+
+// What a package.json declares, as far as the rule reads it.
+export interface Declarations {
+  readonly name?: string
+  readonly version?: string
+  readonly dependencies?: Readonly<Record<string, string>>
+  readonly optionalDependencies?: Readonly<Record<string, string>>
+  readonly peerDependencies?: Readonly<Record<string, string>>
+  readonly devDependencies?: Readonly<Record<string, string>>
+  readonly bundledDependencies?: readonly string[] | boolean
+  // A package's browser field, which can map a module it imports to false, an empty module.
+  readonly browser?: string | Readonly<Record<string, string | false>>
+  readonly bundleDependencies?: readonly string[] | boolean
+}
+
+export interface InputRuleOptions {
+  // The module's folder.
+  readonly root: string
+  // The out folder, when the build has one.
+  readonly out?: string
+  // What the module declares when its folder has no package.json of its own. Only the
+  // workspace's own fixtures pass it, never the public build.
+  readonly declared?: Declarations
+}
+
+// The package a file belongs to, or the module itself.
+export interface Owner {
+  readonly name: string
+  readonly version: string | null
+  readonly dir: string
+  readonly module: boolean
+}
+
+export interface Judged {
+  // What the rule refuses, as findings.
+  readonly findings: readonly Finding[]
+  // The owner of every file the bundle read, by the file's path as the bundler gave it.
+  readonly owners: ReadonlyMap<string, Owner>
+}
+
+// The codes the rule refuses with.
+export const inputCodes = Object.freeze({
+  outside: 'BF-INP-001',
+  undeclared: 'BF-INP-002',
+  otherCopy: 'BF-INP-003',
+  development: 'BF-INP-004',
+  tool: 'BF-INP-005',
+  outFolder: 'BF-INP-006',
+  builtin: 'BF-INP-007',
+  // A stylesheet, which module.js has no use for, as the host has no page to style. Its words
+  // aren't approved yet, so its message is empty and its fields say which file.
+  stylesheet: 'BF-INP-008',
+})
+
+// The bundler's own helpers, by id, which the bundle may read without an owner: Rolldown's
+// runtime, its helper for an import() of a template literal, which it resolves to the files the
+// template can name, and the helpers of the Oxc runtime Rolldown carries that lower TypeScript's
+// legacy decorators, which a module's tsconfig can ask for with experimentalDecorators, in their
+// ES module form and the CommonJS one a file with no import or export gets. Their ids name the Oxc
+// runtime's version, so a Vite that brings another refuses them until the list follows. Library
+// mode leaves out Vite's browser preload helper, so it's not here, and nothing else without an
+// owner passes.
+const oxcHelpers = ['decorate', 'decorateMetadata', 'decorateParam'].flatMap(name => [
+  `\0@oxc-project+runtime@0.163.0/helpers/esm/${name}.js`,
+  `\0@oxc-project+runtime@0.163.0/helpers/${name}.js`,
+])
+export const bundlerHelpers: readonly string[] = Object.freeze([
+  '\0rolldown/runtime.js',
+  '\0rolldown_dynamic_import_helper.js',
+  ...oxcHelpers,
+])
+
+// The ids the bundler stands in under: Vite's for every Node built-in in a browser build, which is
+// that id alone in production and that id with the built-in's name after a colon otherwise, and
+// the Vite layer's for a stylesheet. Each passes only for the imports the record says it stands
+// in for.
+export const standInIds = Object.freeze({
+  builtin: '__vite-browser-external',
+  stylesheet: '\0bifrost:stylesheet',
+})
+const builtinStandIn = standInIds.builtin
+
+// Bundlers, test runners, compilers and their parts, which never belong in module.js.
+const toolNames = [
+  'vite',
+  'vitest',
+  'rolldown',
+  'esbuild',
+  'typescript',
+  'react-refresh',
+  'lightningcss(?:-.+)?',
+  'postcss',
+  '@vitest/.+',
+  '@rolldown/.+',
+  '@esbuild/.+',
+  '@vitejs/.+',
+  '@oxc-project/.+',
+  '@types/.+',
+  '@biomejs/.+',
+]
+const tools = new RegExp(`^(?:${toolNames.join('|')})$`)
+const framework = '@bifrost-modules/module-framework'
+// The framework's code that runs in Node: the build, the test harness, the release and Eir, the
+// command and the formatter.
+const frameworkTools = /^(?:lib|src)\/(?:(?:build|testing|release|eir)\/|(?:cli|format)\.[jt]s$)/
+
+export async function checkInputs(
+  record: InputRecord,
+  options: InputRuleOptions,
+  resolve: Resolve,
+): Promise<Judged> {
+  const root = realPath(options.root) ?? options.root
+  const out = options.out === undefined ? null : realPath(options.out)
+  const own = readPackage(root) ?? options.declared ?? {}
+  const self: Owner = {
+    name: own.name ?? '',
+    version: own.version ?? null,
+    dir: root,
+    module: true,
+  }
+  const packages = new Map<string, Declarations | null>([[root, own]])
+  const owners = new Map<string, Owner>()
+  const found = new Map<string, Finding>()
+  const shown = (path: string) => relative(root, path).split(sep).join('/')
+  // One finding for each text, so a package an importing package doesn't declare is named once
+  // however many of its files it reads, and one for each place and file when there's no text yet.
+  const refuse = (finding: Finding) => {
+    const { code, file, message, input } = finding
+    const key = message === '' ? `${code}\n${file}\n${input}` : `${code}\n${message}`
+    if (!found.has(key)) found.set(key, finding)
+  }
+
+  // The nearest folder above a file whose package.json has a name, cached by folder.
+  const named = new Map<string, Owner | null>()
+  const packageOf = (file: string): Owner | null => {
+    const seen: string[] = []
+    let dir = dirname(file)
+    let owner: Owner | null | undefined
+    for (;;) {
+      owner = named.get(dir)
+      if (owner !== undefined) break
+      seen.push(dir)
+      const json = readPackage(dir)
+      packages.set(dir, json)
+      if (json?.name !== undefined) {
+        owner = { name: json.name, version: json.version ?? null, dir, module: false }
+        break
+      }
+      if (dirname(dir) === dir) {
+        owner = null
+        break
+      }
+      dir = dirname(dir)
+    }
+    for (const each of seen) named.set(each, owner)
+    return owner
+  }
+  const ownerOf = (file: string): Owner | null =>
+    inside(root, file) && !inside(join(root, 'node_modules'), file) ? self : packageOf(file)
+
+  // The file a module id names, with any query left off, or null for one that isn't a file.
+  const fileOf = (id: string): string | null => {
+    const path = id.split('?')[0] ?? id
+    return isAbsolute(path) ? realPath(path) : null
+  }
+  const judged = new Map<string, Owner | null>()
+  const ownerOfId = (id: string): Owner | null => {
+    if (!judged.has(id)) {
+      const file = fileOf(id)
+      judged.set(id, file === null ? null : ownerOf(file))
+    }
+    return judged.get(id) ?? null
+  }
+
+  // Where a package's name leads from a file of another, cached by the importing package.
+  const located = new Map<string, string | null>()
+  const leadsTo = async (name: string, importer: string, from: Owner): Promise<string | null> => {
+    const key = `${from.dir}\n${name}`
+    if (!located.has(key)) {
+      const real =
+        realPath((await resolve(name, importer)) ?? '') ??
+        realPath((await resolve(`${name}/package.json`, importer)) ?? '') ??
+        realPath(installed(name, importer) ?? '')
+      located.set(key, real === null ? null : (ownerOf(real)?.dir ?? null))
+    }
+    return located.get(key) ?? null
+  }
+
+  // A stand-in passes only for imports the record says it stands in for: Vite's for a built-in
+  // the importer imported, by name when the id has one, and the stylesheet one for a stylesheet.
+  const standsIn = (id: string, importers: readonly string[]): boolean => {
+    const named = id.startsWith(`${builtinStandIn}:`) ? id.slice(builtinStandIn.length + 1) : null
+    const accounted = (list: readonly BuiltinImport[]) =>
+      importers.length > 0 &&
+      importers.every(importer =>
+        list.some(each => each.importer === importer && (named === null || each.name === named)),
+      )
+    if (id === standInIds.stylesheet) return accounted(record.stylesheets)
+    return (id === builtinStandIn || named !== null) && accounted(record.builtins)
+  }
+
+  for (const { id, importers, external } of [...record.modules].sort(byId)) {
+    const first = [...importers].sort(compare).find(each => fileOf(each) !== null)
+    const at = first === undefined ? null : shown(fileOf(first) ?? first)
+    if (bundlerHelpers.includes(id) || standsIn(id, importers)) continue
+    const file = external ? null : fileOf(id)
+    const owner = file === null ? null : ownerOf(file)
+    if (file === null || owner === null) {
+      const input = file === null ? id.replace('\0', '') : shown(file)
+      const message = `Can't bundle ${input}. It's outside the module's dependencies.`
+      refuse({ code: inputCodes.outside, file: at ?? input, message, input })
+      continue
+    }
+    owners.set(id.split('?')[0] ?? id, owner)
+    const input = shown(file)
+    const where = at ?? input
+    if (owner.module && out !== null && inside(out, file)) {
+      const message = `Can't bundle ${input}. It's in the output folder.`
+      refuse({ code: inputCodes.outFolder, file: where, message, input })
+      continue
+    }
+    const inPackage = relative(owner.dir, file).split(sep).join('/')
+    if (!owner.module && (tools.test(owner.name) || isFrameworkTool(owner, inPackage))) {
+      const message = `Can't bundle ${owner.name}/${inPackage}. It's a build or test tool.`
+      refuse({ code: inputCodes.tool, file: where, message, package: owner.name, input })
+      continue
+    }
+    for (const importer of [...importers].sort(compare)) {
+      const from = ownerOfId(importer)
+      const importerFile = fileOf(importer)
+      if (from === null || importerFile === null || from.dir === owner.dir) continue
+      const declarations = packages.get(from.dir) ?? {}
+      const fields = { file: shown(importerFile), package: owner.name, input }
+      if (!declares(declarations, owner.name, from.module)) {
+        if (from.module && Object.hasOwn(declarations.devDependencies ?? {}, owner.name)) {
+          const message = `Can't bundle ${owner.name}/${inPackage}. It's a development dependency.`
+          refuse({ code: inputCodes.development, ...fields, message })
+        } else {
+          const importing = from.name === '' ? shown(importerFile) : from.name
+          const message = `${importing} doesn't declare ${owner.name} as a dependency.`
+          refuse({ code: inputCodes.undeclared, ...fields, importer: importing, message })
+        }
+        continue
+      }
+      if ((await leadsTo(owner.name, importer, from)) !== owner.dir) {
+        const message = `${input} resolves to a different copy of ${owner.name}.`
+        refuse({ code: inputCodes.otherCopy, ...fields, message })
+      }
+    }
+  }
+  const importingFile = (importer: string) => {
+    const file = fileOf(importer)
+    return file === null ? importer.replace('\0', '') : shown(file)
+  }
+  for (const { importer, name } of [...record.builtins].sort(byImporter)) {
+    // A built-in the importing package maps to false in its browser field is one it says it does
+    // without in a browser build, and the bundler gives it an empty module, so no Node API runs.
+    if (mapsToFalse(ownerOfId(importer), packages, name)) continue
+    const importing = importingFile(importer)
+    const message = `${importing} imports ${name}. Bifrost modules can't use Node.js APIs.`
+    refuse({ code: inputCodes.builtin, file: importing, message, builtin: name })
+  }
+  for (const { importer, name } of [...record.standIns].sort(byImporter)) {
+    const input = name.replace('\0', '')
+    const message = `Can't bundle ${input}. It's outside the module's dependencies.`
+    refuse({ code: inputCodes.outside, file: importingFile(importer), message, input })
+  }
+  for (const { importer, name } of [...record.stylesheets].sort(byImporter)) {
+    const file = fileOf(name)
+    const input = file === null ? name.replace('\0', '') : shown(file)
+    refuse({ code: inputCodes.stylesheet, file: importingFile(importer), message: '', input })
+  }
+  return { findings: [...found.values()], owners }
+}
+
+// Whether a package.json declares a name: the module's dependencies and optionalDependencies, and
+// for any other package those, its peerDependencies and its bundledDependencies too.
+function declares(json: Declarations, name: string, module: boolean): boolean {
+  const lists = [json.dependencies, json.optionalDependencies]
+  if (!module) lists.push(json.peerDependencies)
+  if (lists.some(list => list !== undefined && Object.hasOwn(list, name))) return true
+  if (module) return false
+  return [json.bundledDependencies, json.bundleDependencies].some(
+    list => Array.isArray(list) && list.includes(name),
+  )
+}
+
+// Whether the importing package's browser field maps the built-in, as it was written or without
+// node:, to false.
+function mapsToFalse(
+  owner: Owner | null,
+  packages: ReadonlyMap<string, Declarations | null>,
+  name: string,
+): boolean {
+  const browser = owner === null ? undefined : packages.get(owner.dir)?.browser
+  if (typeof browser !== 'object' || browser === null) return false
+  const bare = name.startsWith('node:') ? name.slice('node:'.length) : name
+  return browser[name] === false || browser[bare] === false
+}
+
+function isFrameworkTool(owner: Owner, inPackage: string): boolean {
+  return owner.name === framework && frameworkTools.test(inPackage)
+}
+
+// The folder of a package a file would get from the node_modules folders above it, as Node looks.
+function installed(name: string, importer: string): string | null {
+  for (let dir = dirname(importer); ; dir = dirname(dir)) {
+    const json = join(dir, 'node_modules', name, 'package.json')
+    if (existsSync(json)) return json
+    if (dirname(dir) === dir) return null
+  }
+}
+
+function readPackage(dir: string): Declarations | null {
+  try {
+    const json: unknown = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+    return typeof json === 'object' && json !== null && !Array.isArray(json)
+      ? (json as Declarations)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function realPath(path: string): string | null {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return null
+  }
+}
+
+const inside = (dir: string, path: string) => path === dir || path.startsWith(dir + sep)
+
+// By code point, as the formatter orders, so the order never depends on the locale.
+const byId = (one: RecordedModule, other: RecordedModule) => compare(one.id, other.id)
+const byImporter = (one: BuiltinImport, other: BuiltinImport) =>
+  compare(one.importer, other.importer) || compare(one.name, other.name)
+const compare = (one: string, other: string) => (one < other ? -1 : one > other ? 1 : 0)

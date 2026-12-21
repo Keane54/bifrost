@@ -11,14 +11,17 @@
 //
 //   node modules/framework/test/same-bundle.ts
 //
-// The bundle is made with the framework build's own esbuild options, and same-bundle.test.ts
-// holds it to the framework's bundle() for the release table's baseline, so the only difference
-// is the generated files.
+// The bundle goes through the framework's own build path, with its input rule and syntax guard,
+// and same-bundle.test.ts holds it to that build for the release table's baseline, so the only
+// difference is the generated files. The fixture has no package.json and reaches the framework by
+// a relative path, so it says what it would declare and where its declared framework is, as
+// pnpm's link would, through options the command never passes; the rule itself is the same.
 import { Buffer } from 'node:buffer'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import type { Plugin } from 'esbuild'
 import { build } from 'esbuild'
+import type { Plugin as VitePlugin } from 'vite'
 
 import { loadSpecs } from '../../protocol/src/check.ts'
 import { readLock } from '../../protocol/src/lock.ts'
@@ -26,7 +29,9 @@ import type { Baseline } from '../../protocol/src/model.ts'
 import { generatedFolders, outputs } from '../../protocol/src/outputs.ts'
 import { loadReleases } from '../../protocol/src/releases.ts'
 import { checkSampleData, readManifest, sha256 } from '../src/build/index.ts'
-import { bundleTarget, isBuildFailure, report } from '../src/build/module-build.ts'
+import type { FixtureOptions } from '../src/build/module-build.ts'
+import { bundleChecked } from '../src/build/module-build.ts'
+import { esbuildTarget, isBuildFailure, report } from './esbuild.ts'
 
 export const repo = realpathSync(join(import.meta.dirname, '..', '..', '..'))
 const protocol = join(repo, 'modules', 'protocol')
@@ -80,8 +85,49 @@ export function clientFiles(baseline?: Baseline): Map<string, string> {
   )
 }
 
+// What the fixture would declare in a package.json of its own, and where its declared framework
+// is, which only the workspace's fixtures pass.
+const framework = join(repo, 'modules', 'framework')
+export const fixtureOnly: FixtureOptions = {
+  declared: {
+    dependencies: { react: '19.3.1', '@bifrost-modules/module-framework': 'workspace:*' },
+  },
+  fixture: { alias: { '@bifrost-modules/module-framework': join(framework, 'src', 'index.ts') } },
+}
+
+// The fixture's module through the framework's own build path, with its client made against the
+// baseline given, or against the release table's when it's left out. The bundle has to have taken
+// the baseline and the Slack calls from the generator's files, or it isn't the client these tests
+// are about.
+export async function bundleAgainst(baseline: Baseline | undefined): Promise<string> {
+  const files = clientFiles(baseline)
+  const served = new Set<string>()
+  const generated: VitePlugin = {
+    name: 'same-bundle-generated-client',
+    enforce: 'pre',
+    load(id) {
+      const path = id.split('?')[0] ?? id
+      if (!/[\\/]framework[\\/]src[\\/]client[\\/]generated[\\/]/.test(path)) return null
+      const text = files.get(path)
+      if (text === undefined) this.error(`The generator made no ${relative(repo, path)}`)
+      served.add(relative(repo, path))
+      return text
+    },
+  }
+  const plugins = [generated]
+  const options = { ...fixtureOnly, fixture: { ...fixtureOnly.fixture, plugins } }
+  const { code } = await bundleChecked({ root: source, entry: 'src/module.tsx', ...options })
+  for (const name of ['baseline.ts', 'slack.ts']) {
+    if (!served.has(`${clientFolder}/${name}`)) {
+      throw new Error(`The bundle didn't load ${name} from the generator's files`)
+    }
+  }
+  return code
+}
+
 // Loads each of the client's generated files from files rather than from disk, and records which
-// it served. A generated file the generator didn't make fails the build.
+// it served, for the esbuild bundle of a module given as text. A generated file the generator
+// didn't make fails the build.
 function generatedFrom(files: ReadonlyMap<string, string>, served: Set<string>): Plugin {
   return {
     name: 'same-bundle-generated-client',
@@ -98,34 +144,26 @@ function generatedFrom(files: ReadonlyMap<string, string>, served: Set<string>):
   }
 }
 
-// Where a bundle starts: a module's folder and its entry, or a module's code as text, whose imports
-// resolve from this folder as the framework's other test bundles' do.
-export type Entry = { root: string; entry: string } | { code: string }
-
-// The module bundled with its client made against the baseline given, or against the release
-// table's when it's left out. The esbuild options are the framework build's own (bundleWithInputs
-// in src/build/module-build.ts), and so is what it prints, everything esbuild says less its
-// ES2026 target warning. The bundle has to have taken the baseline and the Slack calls from the
-// generator's files, or it isn't the client these tests are about.
-export async function bundleAgainst(baseline: Baseline | undefined, entry: Entry): Promise<string> {
+// A module's code as text bundled with its client made against the baseline given, its imports
+// resolving from this folder as the framework's other test bundles' do. It's esbuild's bundle, as
+// the test modules' own still are (esbuild.ts), with what esbuild says printed less its ES2026
+// target warning.
+export async function bundleTextAgainst(
+  baseline: Baseline | undefined,
+  code: string,
+): Promise<string> {
   const served = new Set<string>()
-  const start =
-    'code' in entry
-      ? {
-          stdin: {
-            contents: entry.code,
-            loader: 'tsx' as const,
-            resolveDir: import.meta.dirname,
-            sourcefile: 'module.tsx',
-          },
-        }
-      : { absWorkingDir: entry.root, entryPoints: [entry.entry] }
   const result = await build({
-    ...start,
+    stdin: {
+      contents: code,
+      loader: 'tsx' as const,
+      resolveDir: import.meta.dirname,
+      sourcefile: 'module.tsx',
+    },
     write: false,
     bundle: true,
     format: 'iife',
-    target: bundleTarget,
+    target: esbuildTarget,
     jsx: 'automatic',
     minify: true,
     define: { 'process.env.NODE_ENV': '"production"' },
@@ -150,7 +188,7 @@ export async function bundleAgainst(baseline: Baseline | undefined, entry: Entry
 // the release table's when it's left out. The manifest and sample data go through the same checks
 // buildModule gives them.
 export async function sameBundle(baseline?: Baseline): Promise<BuiltFiles> {
-  const code = await bundleAgainst(baseline, { root: source, entry: 'src/module.tsx' })
+  const code = await bundleAgainst(baseline)
   const manifest = readManifest(source)
   const sample = readFileSync(join(source, 'sample-data.json'), 'utf8')
   checkSampleData(JSON.parse(sample))

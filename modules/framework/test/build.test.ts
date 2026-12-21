@@ -13,13 +13,14 @@ import { pathToFileURL } from 'node:url'
 import { test } from 'vitest'
 
 import type { Built } from '../src/build/index.ts'
-import { buildModule, bundle, checkManifest, sha256 } from '../src/build/index.ts'
+import { type BuildError, buildModule, bundle, checkManifest, sha256 } from '../src/build/index.ts'
 import { manifestRefusals } from '../src/build/manifest.ts'
-import { buildModuleWithInputs, bundleTarget } from '../src/build/module-build.ts'
+import { buildModuleWithInputs, bundleChecked, bundleTarget } from '../src/build/module-build.ts'
 import type { SampleRefusal } from '../src/build/sample-data.ts'
 import { sampleRefusals, sampleRules } from '../src/build/sample-data.ts'
+import { checkSyntax } from '../src/build/syntax.ts'
+import { parser } from '../src/build/vite.ts'
 import { runModule } from '../src/testing/index.ts'
-import { bundle as bundleTestModule } from './bundle.ts'
 import { findLet, readCaseTexts, readFields, readSwift, SwiftFields } from './swift-source.ts'
 import { manifest, code as moduleCode, tempModule } from './temp-module.ts'
 
@@ -58,8 +59,10 @@ test('theBuildWritesTheHashOfItsOwnCode', async t => {
     },
   })
 
-  // One script the host runs as it is, which draws the module's panel.
-  assert.ok(code.toString().startsWith('(()=>{'), 'module.js is an IIFE')
+  // One classic script the host runs as it is, which JavaScriptCore 26.0 parses and which draws
+  // the module's panel.
+  assert.deepEqual(checkSyntax(code.toString(), await parser()), [])
+  assert.doesNotMatch(code.toString(), /\bimport\b|\bexport\b/)
   const run = runModule(code.toString(), { manifest: written })
   await run.settle()
   assert.deepEqual(run.refusals, [])
@@ -69,26 +72,21 @@ test('theBuildWritesTheHashOfItsOwnCode', async t => {
   assert.equal((await buildModule({ root })).codeSha256, built.codeSha256)
 })
 
-// The real build lists every file esbuild read, with how many bytes of module.js came from each,
-// so a test can tell whose code a module carries. A file that only brings types adds nothing. It's
-// internal, through buildModuleWithInputs, which buildModule wraps.
-test('theBuildSaysHowMuchOfModuleJsEachFileGave', async t => {
+// The real build lists every file the bundle read, with the package that owns it, null for the
+// module's own, so a test can tell whose code a module carries, a file that only brings types
+// included. It's internal, through buildModuleWithInputs, which buildModule wraps.
+test('theBuildSaysWhoOwnsEachFileItRead', async t => {
   const root = tempModule(t, {
     'src/module.tsx': `import './logs.ts'\nimport './types.ts'\n${moduleCode}`,
     'src/logs.ts': "console.log('started')\n",
     'src/types.ts': 'export type Panel = { id: string }\n',
   })
   const built = await buildModuleWithInputs({ root })
-  assert.deepEqual(Object.keys(built.inputs).sort(), [
-    'src/logs.ts',
-    'src/module.tsx',
-    'src/types.ts',
-  ])
-  assert.ok((built.inputs['src/module.tsx'] ?? 0) > 0)
-  assert.ok((built.inputs['src/logs.ts'] ?? 0) > 0)
-  assert.equal(built.inputs['src/types.ts'], 0)
-  const total = Object.values(built.inputs).reduce((sum, bytes) => sum + bytes, 0)
-  assert.ok(total > 0 && total <= built.bytes, `${total} of ${built.bytes}`)
+  assert.deepEqual(built.inputs, {
+    'src/logs.ts': null,
+    'src/module.tsx': null,
+    'src/types.ts': null,
+  })
 })
 
 // The public build gives the folder, the hash, the size and what the type check let through, and
@@ -100,6 +98,7 @@ const publicKeys: Record<keyof Built, true> = {
   bytes: true,
   validation: true,
   diagnostics: true,
+  findings: true,
 }
 
 test('thePublicBuildGivesTheFolderTheHashTheSizeAndWhatTheCheckLetThrough', async t => {
@@ -107,6 +106,7 @@ test('thePublicBuildGivesTheFolderTheHashTheSizeAndWhatTheCheckLetThrough', asyn
   assert.deepEqual(Object.keys(built).sort(), Object.keys(publicKeys).sort())
   assert.equal(built.validation, 'full')
   assert.deepEqual(built.diagnostics, [])
+  assert.deepEqual(built.findings, [])
 })
 
 // Anything else in dist goes once the build's record is in (publish.ts), so dist ends up holding
@@ -213,7 +213,7 @@ test('theBuildChecksTheDiskForAnOutFolder', async t => {
 })
 
 // The build bundles before it empties the out folder, so a folder the code imports from is
-// refused with the file it uses, and nothing in it is lost.
+// refused with the file it uses, by the input rule, and nothing in it is lost.
 test('theBuildRefusesAnOutFolderTheCodeImportsFrom', async t => {
   const root = tempModule(t, {
     'src/module.tsx': "import { panel } from '../lib/panel.ts'\n__bifrostSend([panel])\n",
@@ -223,12 +223,18 @@ test('theBuildRefusesAnOutFolderTheCodeImportsFrom', async t => {
   // LIB is lib on a disk that ignores case, as a Mac's does by default.
   const outs = ['lib', './lib/', ...(existsSync(join(root, 'LIB')) ? ['LIB'] : [])]
   for (const out of outs) {
+    const folder = out === 'LIB' ? 'LIB' : 'lib'
     await assert.rejects(buildModule({ root, out }), {
       name: 'BuildError',
-      message:
-        `The out folder can't be ${out}, as the module's code uses lib/panel.ts from it and the ` +
-        'build empties it first, so use a folder of its own at the top of the module, such as ' +
-        'dist.',
+      message: `Build failed. ${folder} unchanged.`,
+      findings: [
+        {
+          code: 'BF-INP-006',
+          file: 'src/module.tsx',
+          message: "Can't bundle lib/panel.ts. It's in the output folder.",
+          input: 'lib/panel.ts',
+        },
+      ],
     })
   }
   assert.deepEqual(listing(join(root, 'lib')), ['panel.ts'])
@@ -258,10 +264,19 @@ test('aBundleOverFourMiBIsRefused', async t => {
     () => assert.fail('the build went ahead'),
     (thrown: unknown) => thrown as Error,
   )
-  const found = /^module\.js is (\d+) bytes, and Bifrost takes up to 4 MiB\.$/.exec(error.message)
-  assert.ok(found !== null, error.message)
-  assert.ok(Number(found[1]) > 4 * 1_048_576)
   assert.equal(error.name, 'BuildError')
+  assert.equal(error.message, 'Build failed. dist unchanged.')
+  // The limit is on module.js's real bytes, which the finding gives with the limit.
+  const [limit, ...others] = (error as BuildError).findings
+  assert.deepEqual(others, [])
+  assert.equal(limit?.code, 'BF-LIM-001')
+  const found = /^module\.js is (\d+) bytes\. Bifrost allows up to 4 MiB\.$/.exec(
+    limit?.message ?? '',
+  )
+  assert.ok(found !== null, limit?.message)
+  assert.ok(Number(found[1]) > 4 * 1_048_576)
+  assert.equal(limit?.bytes, Number(found[1]))
+  assert.equal(limit?.limit, 4 * 1_048_576)
   // A refused build leaves the last one as it was.
   assert.deepEqual(listing(join(root, 'dist')), ['old.js'])
 })
@@ -483,47 +498,69 @@ test('theCommandBuildsAndSaysHowToUseIt', async t => {
   assert.match(tag.stderr, /^The tag v9\.9\.9 doesn't match the manifest's version, 1\.2\.0, /)
 })
 
-// Bundles the module in a Node process of its own, which prints what esbuild has to say as a build
-// does, with no type check in front of it to refuse a tsconfig first.
-function bundledApart(root: string) {
-  const entry = pathToFileURL(join(import.meta.dirname, '..', 'src', 'build', 'index.ts')).href
-  const script = `await (await import(${JSON.stringify(entry)})).bundle({ root: '.' })`
-  const done = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
-    cwd: root,
-    encoding: 'utf8',
-  })
-  return { status: done.status, stderr: done.stderr }
-}
-
-// esbuild 0.28.2 doesn't know ES2026, and warns whenever it reads a tsconfig whose target is, as a
-// module's is through the framework's module config. That one warning is left out, and anything
-// else esbuild has to say, about a tsconfig or the module's code, still reaches the author.
-test('theBundleLeavesOutOnlyEsbuildsWarningAboutAnES2026Target', t => {
+// What the bundler says about a module comes back with the bundle: nothing for a tsconfig whose
+// target is ES2026 or later, a warning, under Rolldown's own code, for one whose extends is
+// missing, which doesn't stop the bundle, and an error at its place for code that doesn't parse,
+// which does.
+test('theBundlerSaysWhatItFindsInTheModule', async t => {
   const config = (compilerOptions: object, more: object = {}) => ({
     'tsconfig.json': json({ compilerOptions, ...more }),
   })
-  const quiet = bundledApart(tempModule(t, config({ target: 'ES2026' })))
-  assert.deepEqual([quiet.status, quiet.stderr], [0, ''])
-
-  const later = bundledApart(tempModule(t, config({ target: 'ES2027' })))
-  assert.equal(later.status, 0, later.stderr)
-  assert.match(later.stderr, /\[WARNING\] Unrecognized target environment "ES2027"/)
-
+  for (const target of ['ES2026', 'ES2027']) {
+    const quiet = await bundleChecked({ root: tempModule(t, config({ target })) })
+    assert.deepEqual(quiet.findings, [], target)
+  }
   const base = config({ target: 'ES2026' }, { extends: './missing.json' })
-  const missing = bundledApart(tempModule(t, base))
-  assert.equal(missing.status, 0, missing.stderr)
-  assert.match(missing.stderr, /\[WARNING\] Cannot find base config file "\.\/missing\.json"/)
-  assert.doesNotMatch(missing.stderr, /ES2026/)
+  const missingRoot = tempModule(t, base)
+  const missing = await bundleChecked({ root: missingRoot })
+  assert.equal(missing.findings.length, 1)
+  const [warning] = missing.findings
+  assert.equal(warning?.code, 'TSCONFIG_ERROR')
+  assert.equal(warning?.level, 'warn')
+  assert.equal(warning?.file, 'src/module.tsx')
+  assert.match(
+    warning?.message ?? '',
+    /^Failed to load tsconfig '.*missing\.json': Tsconfig not found$/,
+  )
+  // The public bundle prints it, as it has nowhere else to give it.
+  const entry = pathToFileURL(join(import.meta.dirname, '..', 'src', 'build', 'index.ts')).href
+  const script = `await (await import(${JSON.stringify(entry)})).bundle({ root: '.' })`
+  const apart = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
+    cwd: missingRoot,
+    encoding: 'utf8',
+  })
+  assert.equal(apart.status, 0, apart.stderr)
+  assert.match(apart.stderr, /^src\/module\.tsx - TSCONFIG_ERROR: Failed to load tsconfig /)
 
-  const broken = bundledApart(tempModule(t, { 'src/module.tsx': 'export const = 1\n' }))
-  assert.equal(broken.status, 1)
-  assert.match(broken.stderr, /\[ERROR\][\s\S]*src\/module\.tsx:1:\d+/)
+  const broken = bundleChecked({ root: tempModule(t, { 'src/module.tsx': 'export const = 1\n' }) })
+  const error = await broken.then(
+    () => assert.fail('the bundle went ahead'),
+    (thrown: unknown) => thrown as BuildError,
+  )
+  assert.equal(error.name, 'BuildError')
+  const [refusal] = error.findings
+  assert.deepEqual(
+    { ...refusal, message: undefined, frame: undefined, id: undefined },
+    {
+      code: 'PLUGIN_ERROR',
+      level: 'error',
+      plugin: 'builtin:vite-transform',
+      file: 'src/module.tsx',
+      line: 1,
+      column: 14,
+      pos: 13,
+      message: undefined,
+      frame: undefined,
+      id: undefined,
+    },
+  )
+  assert.match(refusal?.message ?? '', /^Unexpected token\n/)
 })
 
-// esbuild follows a module's extends through the framework's package exports, as tsc does, and
+// The bundler follows a module's extends through the framework's package exports, as tsc does, and
 // takes how class fields behave from the target there: ES2022 and later keep a field a field,
-// where an older target would turn it into an assignment in the constructor. So the build reads
-// the module config, and the quiet ES2026 above isn't esbuild ignoring it.
+// where an older target turns it into an assignment in the constructor. So the build reads the
+// module config, and the quiet ES2026 above isn't the bundler ignoring it.
 test('theBuildReadsTheModuleConfigTheModuleExtends', async t => {
   const config = JSON.parse(
     readFileSync(join(import.meta.dirname, '..', 'tsconfig.module.json'), 'utf8'),
@@ -547,28 +584,37 @@ test('theBuildReadsTheModuleConfigTheModuleExtends', async t => {
   assert.match(older, /this\.value=1/)
 })
 
-// The bundle is for ES2025, the newest edition esbuild 0.28.2 takes. Its output shows the edition
-// is at least ES2024, as a regexp with the v flag stays a literal where es2022 turns it into new
-// RegExp, and short of esnext, as a using declaration is lowered, which matters as the host has no
-// explicit resource management. esbuild knows nothing ES2025 changes, so its output at es2024 is
-// the same, and only the target itself, which the test modules' own bundle shares, can say 2025.
-test('theBundleIsForES2025', async t => {
-  assert.equal(bundleTarget, 'es2025')
-  const source = [
-    'const letters = /[\\p{L}--[a-z]]/v',
+// The bundle is for ES2026. Its output shows the edition is at least ES2024, as a regexp with the
+// v flag stays a literal where es2022 turns it into new RegExp, and beyond ES2025, as a using
+// declaration is kept rather than lowered to a helper that needs Symbol.dispose, which the host
+// hasn't got. JavaScriptCore on macOS 26.0 can't parse it either, so the guard refuses it, at its
+// place in the module's source.
+test('theBundleIsForES2026', async t => {
+  assert.equal(bundleTarget, 'es2026')
+  const letters = 'const letters = /[\\p{L}--[a-z]]/v\n__bifrostSend([letters.flags])\n'
+  const code = await bundle({ root: tempModule(t, { 'src/module.tsx': letters }) })
+  assert.match(code, /\/\[\\p\{L\}--\[a-z\]\]\/v/)
+  assert.doesNotMatch(code, /new RegExp/)
+  const held = [
     'function held(value: Disposable) {',
     '  using kept = value',
     '  return kept === value',
     '}',
-    '__bifrostSend([letters.flags, held({ [Symbol.dispose]() {} })])',
+    '__bifrostSend([held({ [Symbol.dispose]() {} })])',
     '',
   ].join('\n')
-  for (const code of [
-    await bundle({ root: tempModule(t, { 'src/module.tsx': source }) }),
-    await bundleTestModule(source),
-  ]) {
-    assert.match(code, /\/\[\\p\{L\}--\[a-z\]\]\/v/)
-    assert.doesNotMatch(code, /new RegExp/)
-    assert.doesNotMatch(code, /\busing\s+[\w$]+\s*=/)
-  }
+  await assert.rejects(bundle({ root: tempModule(t, { 'src/module.tsx': held }) }), {
+    name: 'BuildError',
+    findings: [
+      {
+        code: 'BF-SYN-001',
+        file: 'src/module.tsx',
+        line: 2,
+        column: 3,
+        message: "macOS 26.0 can't run 'using' declarations in module.js.",
+        node: 'VariableDeclaration',
+        form: "'using' declarations",
+      },
+    ],
+  })
 })

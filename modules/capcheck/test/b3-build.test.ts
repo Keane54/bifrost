@@ -141,7 +141,7 @@ for (const candidate of candidates) {
     cpSync(folder, applied, { recursive: true })
     writeManifest(applied, { slack: 2 })
     assert.deepEqual(await compiler.check({ root: applied }), preview)
-    // The build: esbuild's bundle, the build's own step, takes it, and the manifest keeps the
+    // The build: the build's own bundle step takes it, and the manifest keeps the
     // requires the apply wrote. The whole build type checks the module against the real
     // framework's catalogue, which has no lab Slack 2, so it refuses the module with BF-CAP-002
     // rather than publish it, as it would refuse any module that needs a newer SDK than its own.
