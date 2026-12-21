@@ -141,6 +141,13 @@ private func panelsLine(_ ids: [String]) -> String {
 
 private let refreshLine = #"{"name":"refresh","type":"signal","value":null}"#
 
+// An event whose line is exactly the host's cap.
+private func eventAtTheCap(_ handler: Int) throws -> ModuleEvent {
+    let bare = try HostMessage.event(handler: handler, value: .string(""), seq: nil).encoded()
+    let fill = String(repeating: "a", count: HostLimits.lineBytes - bare.count)
+    return ModuleEvent(handler: handler, value: .string(fill))
+}
+
 // Numbers the lists of aNewerListIsNeverOvertaken as they're set. The number and the set happen
 // under one lock, so a higher number is always set later.
 private final class ListOrder: Sendable {
@@ -642,13 +649,20 @@ struct ModuleRuntimeTests {
         defer { rig.folder.remove() }
         let run = rig.start()
         #expect(await waitUntil { rig.fake.hasCode })
-        // Each event is most of a line, so a few of them fill the pipe and then the outbox.
-        let big = WireValue.string(String(repeating: "a", count: 60_000))
+        // Each event's line is the host's cap, so with its line feed it's a byte more than an
+        // unread pipe holds (64 KB on macOS): while the host reads nothing, the pump can never
+        // finish the first, and the outbox's two places then stay full, three events in all. A
+        // send can be refused sooner, while the pump has yet to take the first, or before the
+        // runtime takes events at all, a moment after the host has the code line, so the fill
+        // waits for all three, and the list set after them is owed for certain.
+        let events = try (1...4).map(eventAtTheCap)
         var sent = 0
-        while sent < 50, rig.runtime.send(ModuleEvent(handler: sent + 1, value: big)) {
-            sent += 1
-        }
-        #expect(sent < 50)
+        #expect(
+            await waitUntil {
+                while sent < 3, rig.runtime.send(events[sent]) { sent += 1 }
+                return sent == 3
+            })
+        #expect(!rig.runtime.send(events[3]))
         rig.runtime.setPanels(["main"])
         #expect(rig.make("go"))
         #expect(await waitUntil { (try? rig.fake.received().count) == 1 + sent })
