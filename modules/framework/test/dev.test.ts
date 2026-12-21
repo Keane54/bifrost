@@ -1,0 +1,344 @@
+// Tests the dev command's session (src/dev/dev.ts) and its check worker (src/dev/check-worker.ts)
+// in this process, on modules in temporary folders: each build is the build command's own, with
+// the same bytes, the same refusals and the folder left as it was; a build a newer edit overtakes
+// publishes nothing and exactly one more follows; the session holds the out folder's lock for its
+// life and never waits on it, while another writer waits or refuses; a failed write keeps the last
+// build and the session goes on; nothing in the out folder starts a build; each build starts from
+// the session's own environment; and the worker finds what the build's check finds while this
+// thread stays free. The command's own output is cli.test.ts's. Vitest runs this file as it is:
+// pnpm exec vitest run framework/test/dev.test.ts, from modules/.
+import assert from 'node:assert/strict'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { onTestFinished, test, vi } from 'vitest'
+
+import { checkModule } from '../src/build/check.ts'
+import { ModuleCompiler } from '../src/build/compiler/index.ts'
+import { buildModule } from '../src/build/index.ts'
+import { publicationNames, publish, publishCodes } from '../src/build/publish.ts'
+import { CheckWorker } from '../src/dev/check-worker.ts'
+import type { DevEvent, DevOptions, DevSession } from '../src/dev/dev.ts'
+import { startDev } from '../src/dev/dev.ts'
+import { tempModule } from './temp-module.ts'
+
+const t = { onTestFinished }
+
+// The module's code with a label of its own, so each edit's build can be told apart.
+const labelled = (label: string) =>
+  `const panel: [string, number, string, object] = ['create', 1, 'Panel', { id: '${label}' }]\n` +
+  "__bifrostSend([panel, ['append', 0, 1]])\n"
+
+const typeError = "const count: number = 'one'\n__bifrostSend([count])\n"
+
+interface Running {
+  readonly session: DevSession
+  readonly events: DevEvent[]
+  // The next event after the ones already seen, once it comes.
+  next(): Promise<DevEvent>
+}
+
+async function dev(root: string, options: Partial<DevOptions> = {}): Promise<Running> {
+  const events: DevEvent[] = []
+  let seen = 0
+  const session = await startDev({ root, report: event => void events.push(event), ...options })
+  t.onTestFinished(() => session.close())
+  const next = async () => {
+    const end = Date.now() + 20_000
+    while (events.length <= seen) {
+      if (Date.now() > end) assert.fail(`no event after ${seen}`)
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    const event = events[seen] as DevEvent
+    seen += 1
+    return event
+  }
+  return { session, events, next }
+}
+
+const read = (root: string, name: string) => readFileSync(join(root, 'dist', name))
+
+// Saves the module's code as an editor's safe save does, so the watcher sees one change, never a
+// file cut short on its way to the new text.
+function save(root: string, text: string) {
+  const temporary = join(root, 'src', `.module.tsx.${process.pid}`)
+  writeFileSync(temporary, text)
+  renameSync(temporary, join(root, 'src', 'module.tsx'))
+}
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+function built(event: DevEvent) {
+  assert.equal(event.outcome, 'built', event.outcome === 'stopped' ? String(event.error) : '')
+  return (event as Extract<DevEvent, { outcome: 'built' }>).built
+}
+
+function stopped(event: DevEvent): Error {
+  assert.equal(event.outcome, 'stopped')
+  return (event as Extract<DevEvent, { outcome: 'stopped' }>).error as Error
+}
+
+// A session's build publishes exactly what the build command publishes for the same module, and
+// the edit after it is published the same way.
+test('eachBuildPublishesWhatTheBuildCommandWould', async () => {
+  const files = { 'src/module.tsx': labelled('main') }
+  const root = tempModule(t, files)
+  const running = await dev(root)
+  const first = built(await running.next())
+  const other = tempModule(t, files)
+  const reference = await buildModule({ root: other })
+  assert.equal(first.codeSha256, reference.codeSha256)
+  for (const name of [publicationNames.code, publicationNames.manifest, publicationNames.record]) {
+    assert.deepEqual(read(root, name), read(other, name), name)
+  }
+  assert.deepEqual(first.changed, ['module.js', 'bifrost-module.json'])
+
+  save(root, labelled('edited'))
+  const second = built(await running.next())
+  writeFileSync(join(other, 'src', 'module.tsx'), labelled('edited'))
+  assert.equal(second.codeSha256, (await buildModule({ root: other })).codeSha256)
+  assert.match(read(root, publicationNames.code).toString(), /edited/)
+})
+
+// A type error stops the build with the build's own refusal and leaves the folder exactly as it
+// was, and the edit that fixes it is published.
+test('aTypeErrorLeavesTheFolderAsItWas', async () => {
+  const root = tempModule(t, { 'src/module.tsx': labelled('main') })
+  const running = await dev(root)
+  built(await running.next())
+  const before = readdirSync(join(root, 'dist')).map(name => [name, read(root, name)])
+  save(root, typeError)
+  const error = stopped(await running.next())
+  assert.equal(error.name, 'CheckError')
+  assert.equal(error.message, 'Type check failed. dist unchanged.')
+  assert.deepEqual(
+    readdirSync(join(root, 'dist')).map(name => [name, read(root, name)]),
+    before,
+  )
+  save(root, labelled('fixed'))
+  built(await running.next())
+  assert.match(read(root, publicationNames.code).toString(), /fixed/)
+})
+
+// The check runs beside the bundle in a session, and its refusal still comes first, as a build's
+// does, when the bundle step would refuse the same edit too.
+test('aTypeErrorComesAheadOfABundleRefusalAsInABuild', async () => {
+  const both =
+    "import { x } from 'not-installed'\nconst count: number = 'one'\n__bifrostSend([x])\n"
+  const root = tempModule(t, { 'src/module.tsx': labelled('main') })
+  const running = await dev(root)
+  built(await running.next())
+  save(root, both)
+  const error = stopped(await running.next())
+  assert.equal(error.name, 'CheckError')
+  const other = tempModule(t, { 'src/module.tsx': both })
+  await assert.rejects(buildModule({ root: other }), { name: 'CheckError', message: error.message })
+})
+
+// A write that fails gives the publication's own refusal and leaves the folder reading as
+// unfinished, so Bifrost carries on with the last build it verified, and the session goes on to
+// publish the next edit once the write can work.
+test('aFailedWriteKeepsTheLastBuildAndTheSessionGoesOn', async () => {
+  const root = tempModule(t, { 'src/module.tsx': labelled('main') })
+  const running = await dev(root)
+  built(await running.next())
+  const record = read(root, publicationNames.record)
+  // A folder where module.js goes can't be renamed over.
+  rmSync(join(root, 'dist', publicationNames.code))
+  mkdirSync(join(root, 'dist', publicationNames.code, 'inside'), { recursive: true })
+  save(root, labelled('blocked'))
+  const error = stopped(await running.next())
+  assert.equal(error.name, 'PublishError')
+  assert.match(error.message, /^Couldn't update dist: \S/)
+  assert.equal((error as Error & { code: string }).code, publishCodes.writeFailed)
+  assert.deepEqual(read(root, publicationNames.record), record)
+  assert.ok(readdirSync(join(root, 'dist')).includes(publicationNames.marker))
+
+  rmSync(join(root, 'dist', publicationNames.code), { recursive: true })
+  save(root, labelled('unblocked'))
+  built(await running.next())
+  assert.match(read(root, publicationNames.code).toString(), /unblocked/)
+  assert.ok(!readdirSync(join(root, 'dist')).includes(publicationNames.marker))
+})
+
+// Edits made while a build runs make it outdated: it publishes nothing, and exactly one more build
+// follows, of the last edit, however many came.
+test('aBuildANewerEditOvertakesPublishesNothingAndExactlyOneMoreFollows', async () => {
+  const root = tempModule(t, { 'src/module.tsx': labelled('main') })
+  let release = () => {}
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+  let reached = (_generation: number) => {}
+  const holding = new Promise<number>(resolve => {
+    reached = resolve
+  })
+  // The build after the first, held once its check is done.
+  let holds = 1
+  const running = await dev(root, {
+    hold: async generation => {
+      if (generation === 1 || holds === 0) return
+      holds -= 1
+      reached(generation)
+      await held
+    },
+  })
+  built(await running.next())
+  const record = read(root, publicationNames.record)
+  save(root, labelled('first'))
+  const generation = await holding
+  for (const label of ['second', 'third', 'fourth']) {
+    save(root, labelled(label))
+    await pause(30)
+  }
+  release()
+  const overtaken = await running.next()
+  assert.equal(overtaken.outcome, 'outdated')
+  assert.equal(overtaken.generation, generation)
+  assert.deepEqual(read(root, publicationNames.record), record, 'the outdated build published')
+  const last = built(await running.next())
+  assert.match(read(root, publicationNames.code).toString(), /fourth/)
+  assert.ok(last.changed.includes('module.js'))
+  await pause(500)
+  assert.deepEqual(
+    running.events.map(event => event.outcome),
+    ['built', 'outdated', 'built'],
+  )
+})
+
+// The session takes the out folder's lock once and holds it until it stops: build after build goes
+// in without waiting on it, and any other writer waits and refuses while it's held.
+test('theSessionHoldsTheLockForItsLifeAndNeverWaitsOnIt', async () => {
+  const root = tempModule(t, { 'src/module.tsx': labelled('main') })
+  const running = await dev(root, { lockWait: 5000 })
+  const lockFile = join(root, 'dist', publicationNames.lock)
+  const holder = { pid: process.pid, startedAt: new Date(performance.timeOrigin).toISOString() }
+  built(await running.next())
+  for (const label of ['one', 'two', 'three']) {
+    save(root, labelled(label))
+    const each = built(await running.next())
+    assert.ok(each.timings.publish < 2500, `publishing took ${each.timings.publish} ms`)
+    assert.deepEqual(JSON.parse(readFileSync(lockFile, 'utf8')), holder)
+  }
+  const code = read(root, publicationNames.code)
+  const other = { code: Buffer.from('other'), manifest: Buffer.from('{}\n'), sample: null }
+  await assert.rejects(publish(join(root, 'dist'), other, { lockWait: 300 }), {
+    code: publishCodes.locked,
+  })
+  assert.deepEqual(read(root, publicationNames.code), code)
+  await running.session.close()
+  assert.ok(!readdirSync(join(root, 'dist')).includes(publicationNames.lock))
+})
+
+// A publication into the out folder, by the session or anything else, is never an edit.
+test('aChangeInTheOutFolderStartsNoBuild', async () => {
+  const root = tempModule(t, { 'src/module.tsx': labelled('main') })
+  const running = await dev(root, { watch: { pollInterval: 50 } })
+  built(await running.next())
+  writeFileSync(join(root, 'dist', 'module.js'), 'rewritten by hand')
+  writeFileSync(join(root, 'dist', 'extra.txt'), 'more')
+  await pause(500)
+  assert.equal(running.events.length, 1)
+})
+
+// Vite sets NODE_ENV in the process it builds in, and the session puts it back after each build,
+// so the next build, and anything else in the process, sees the environment the session started
+// with.
+test('eachBuildStartsFromTheSessionsOwnEnvironment', async () => {
+  vi.stubEnv('NODE_ENV', undefined)
+  const root = tempModule(t, { 'src/module.tsx': labelled('main') })
+  const running = await dev(root)
+  built(await running.next())
+  assert.equal(process.env.NODE_ENV, undefined)
+  save(root, labelled('edited'))
+  built(await running.next())
+  assert.equal(process.env.NODE_ENV, undefined)
+})
+
+// MARK: The check worker
+
+// The worker runs the build's own check, so it finds exactly what a fresh compiler finds, and an
+// error the check throws there comes back with its name and message.
+test('theWorkerFindsExactlyWhatTheBuildsCheckFinds', async () => {
+  const worker = new CheckWorker(process.env)
+  t.onTestFinished(() => worker.close())
+  const root = tempModule(t, {
+    'src/module.tsx': typeError,
+    'src/extra.ts': 'export const x: number = 1\n',
+  })
+  const module = { root }
+  const compiler = new ModuleCompiler(await frameworkCompilerOptions())
+  t.onTestFinished(() => compiler.close())
+  const fresh = (await compiler.check(module)).diagnostics
+  assert.ok(fresh.length > 0)
+  assert.deepEqual(await worker.diagnose(module), fresh)
+  // A second check in the same worker finds the same, from a fresh project.
+  assert.deepEqual(await worker.diagnose(module), fresh)
+  await assert.rejects(
+    checkModule(module, { folder: 'dist', allowUnchecked: false }, worker.diagnose),
+    {
+      name: 'CheckError',
+      message: 'Type check failed. dist unchanged.',
+    },
+  )
+
+  const noConfig = tempModule(t)
+  rmSync(join(noConfig, 'tsconfig.json'))
+  const there = await worker.diagnose({ root: noConfig }).then(
+    () => assert.fail('the check went ahead'),
+    (thrown: unknown) => thrown as Error,
+  )
+  const here = await compiler.check({ root: noConfig }).then(
+    () => assert.fail('the check went ahead'),
+    (thrown: unknown) => thrown as Error,
+  )
+  assert.deepEqual([there.name, there.message], [here.name, here.message])
+})
+
+async function frameworkCompilerOptions() {
+  const { frameworkCatalogue, frameworkSdk } = await import('../src/build/compiler/index.ts')
+  return { catalogue: frameworkCatalogue, sdk: frameworkSdk }
+}
+
+// The longest this thread goes without running a timer while the work runs.
+async function longestStall(work: () => Promise<unknown>): Promise<{ stall: number; ms: number }> {
+  let last = performance.now()
+  let stall = 0
+  const ticker = setInterval(() => {
+    const now = performance.now()
+    stall = Math.max(stall, now - last)
+    last = now
+  }, 2)
+  const started = performance.now()
+  try {
+    await work()
+  } finally {
+    clearInterval(ticker)
+  }
+  return { stall: Math.max(stall, performance.now() - last), ms: performance.now() - started }
+}
+
+// Enough typed code that a check takes long enough to tell whether it holds this thread.
+const bulk = Array.from(
+  { length: 3000 },
+  (_, n) =>
+    `export function f${n}(value: { readonly n: number; readonly s: string }): ` +
+    `[number, string] {\n  return [value.n + ${n}, value.s]\n}\n`,
+).join('')
+
+// A check in the worker leaves this thread free to run the bundle and the watcher, where the same
+// check here holds it for most of its length, which shows the measure can see a stall.
+test('thisThreadStaysFreeWhileTheWorkerChecks', async () => {
+  const worker = new CheckWorker(process.env)
+  t.onTestFinished(() => worker.close())
+  const root = tempModule(t, { 'src/module.tsx': typeError, 'src/bulk.ts': bulk })
+  await worker.diagnose({ root })
+  const here = await longestStall(() =>
+    checkModule({ root }, { folder: 'dist', allowUnchecked: false }).catch(() => {}),
+  )
+  const there = await longestStall(() => worker.diagnose({ root }))
+  const shown =
+    `here a ${here.stall} ms stall in ${here.ms} ms, ` +
+    `the worker a ${there.stall} ms stall in ${there.ms} ms`
+  assert.ok(here.stall > here.ms / 2, shown)
+  assert.ok(there.stall < here.stall / 4, shown)
+})

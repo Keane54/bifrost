@@ -192,7 +192,15 @@ test('everyFrameworkSourceEntryIsInExactlyOneProgram', () => {
     assert.ok(inModule.length === 0 || inNode.length === 0, `src/${entry} is split between them`)
     if (inNode.length > 0) nodeEntries.push(entry)
   }
-  assert.deepEqual(nodeEntries, ['build', 'cli.ts', 'eir', 'format.ts', 'release', 'testing'])
+  assert.deepEqual(nodeEntries, [
+    'build',
+    'cli.ts',
+    'dev',
+    'eir',
+    'format.ts',
+    'release',
+    'testing',
+  ])
   // pnpm typecheck checks the Node code only through the tests' tsconfig, so it takes in all of it.
   const tests = rootFiles(join(framework, 'test', 'tsconfig.json'))
   assert.deepEqual(
