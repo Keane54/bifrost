@@ -26,7 +26,16 @@ import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import type { Diagnostics, JsonObjectLayout } from '../src/build/compiler/index.ts'
 import { ModuleCompiler, proposedManifest } from '../src/build/compiler/index.ts'
 import { readManifest } from '../src/build/manifest.ts'
-import { catalogue, edit, project, sdk, tree } from './module-compiler-fixture.ts'
+import {
+  catalogue,
+  changingAfterRead,
+  edit,
+  helperTypes,
+  project,
+  sdk,
+  tree,
+  withDependency,
+} from './module-compiler-fixture.ts'
 
 const t = { onTestFinished }
 
@@ -449,3 +458,103 @@ test('aPreviewGathersWhatItReadOnlyWhenAskedForIt', async () => {
     returned: ['files'],
   })
 })
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+const [baselineOf, deriveOf] = [
+  CompilerSession.prototype.baseline,
+  CompilerSession.prototype.derive,
+]
+
+// A fingerprint holds the text of each dependency the compiler checked, as it does the module's
+// own code, so a dependency changed on disk the moment after the compiler read it, here an
+// installed package's types, isn't taken for what was checked: a check's fingerprint has the text
+// it checked, and so does a preview's built on that check's program. The change itself, which
+// leaves what the check finds as it was, still gives a new fingerprint.
+test('aFingerprintHoldsTheDependencyTextTheCompilerChecked', async () => {
+  const hold = changingAfterRead()
+  vi.spyOn(CompilerSession, 'open').mockImplementation(hold.open)
+  const { root, types } = withDependency(t)
+  const named = 'node_modules/sample-helper/index.d.ts'
+  const inputOf = (found: Diagnostics) =>
+    found.fingerprint?.inputs.find(each => each.name === named)?.sha256
+  const options = { fingerprint: true }
+
+  hold.change(types, helperTypes.commented)
+  const checked = await compiler().check({ root }, options)
+  assert.equal(hold.waiting(), 0)
+  assert.equal(inputOf(checked), sha256(helperTypes.valid))
+
+  const service = compiler()
+  const again = await service.check({ root }, options)
+  assert.deepEqual(again.diagnostics, checked.diagnostics)
+  assert.notEqual(again.fingerprint?.digest, checked.fingerprint?.digest)
+
+  hold.change(types, helperTypes.invalid)
+  const previewed = await service.simulate({ root }, { requires: { slack: 3 } }, options)
+  assert.equal(hold.waiting(), 0)
+  assert.equal(inputOf(previewed), sha256(helperTypes.commented))
+  assert.equal(
+    previewed.diagnostics.some(each => each.file === 'src/uses.ts'),
+    false,
+  )
+})
+
+// The settings a program was made with were read when its session loaded, and its fingerprint
+// takes in the tsconfigs as they are later, so a tsconfig changed in between, an inherited one or
+// the module's own, mustn't leave the fingerprint describing settings the program never had: it
+// can't match the fingerprint of a fresh check or preview with the new settings, which finds
+// something else. Here noUnusedLocals goes on just after the settings are read, for a check, and
+// for a preview built on a check's program.
+test.each([
+  { which: 'an inherited config', file: 'base.json' },
+  { which: 'the module tsconfig', file: 'tsconfig.json' },
+])(
+  'a fingerprint never describes settings the program didnt have, changing $which',
+  async ({ file }) => {
+    const root = project(t, { files: { 'src/unused.ts': 'const unused = 1\nexport {}\n' } })
+    const own = join(root, 'tsconfig.json')
+    const config = JSON.parse(readFileSync(own, 'utf8'))
+    const parent = { extends: config.extends, compilerOptions: { noUnusedLocals: false } }
+    writeFileSync(join(root, 'base.json'), JSON.stringify(parent))
+    const tsconfig = { ...config, extends: './base.json' }
+    writeFileSync(own, JSON.stringify(tsconfig))
+    const unusedOn = () => {
+      const text =
+        file === 'base.json'
+          ? { ...parent, compilerOptions: { noUnusedLocals: true } }
+          : { ...tsconfig, compilerOptions: { ...tsconfig.compilerOptions, noUnusedLocals: true } }
+      writeFileSync(join(root, file), JSON.stringify(text))
+    }
+    const options = { fingerprint: true }
+    const unused = (found: Diagnostics) => found.diagnostics.some(each => each.code === 'TS6133')
+    const raise = { requires: { slack: 3 } }
+
+    vi.spyOn(CompilerSession.prototype, 'baseline').mockImplementationOnce(function (
+      this: CompilerSession,
+      declarations,
+    ) {
+      unusedOn()
+      return baselineOf.call(this, declarations)
+    })
+    const checked = await compiler().check({ root }, options)
+    const fresh = await compiler().check({ root }, options)
+    assert.deepEqual([unused(checked), unused(fresh)], [false, true])
+    assert.notEqual(checked.fingerprint?.digest, fresh.fingerprint?.digest)
+
+    writeFileSync(join(root, 'base.json'), JSON.stringify(parent))
+    writeFileSync(own, JSON.stringify(tsconfig))
+    const service = compiler()
+    await service.check({ root }, options)
+    vi.spyOn(CompilerSession.prototype, 'derive').mockImplementationOnce(function (
+      this: CompilerSession,
+      ...args
+    ) {
+      unusedOn()
+      return deriveOf.apply(this, args)
+    })
+    const previewed = await service.simulate({ root }, raise, options)
+    const freshPreview = await compiler().simulate({ root }, raise, options)
+    assert.deepEqual([unused(previewed), unused(freshPreview)], [false, true])
+    assert.notEqual(previewed.fingerprint?.digest, freshPreview.fingerprint?.digest)
+  },
+)

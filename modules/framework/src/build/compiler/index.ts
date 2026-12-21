@@ -400,9 +400,12 @@ export class ModuleCompiler {
         return session.diagnostics()
       })
       if (options.fingerprint !== true && options.files !== true) return checked
+      // The fingerprint first, as the tsconfigs it opens for their texts give the files' config
+      // list too, so the two don't open them twice.
+      const fingerprint =
+        options.fingerprint === true ? { fingerprint: this.#fingerprint(inputs, typescript) } : {}
       const files = options.files === true ? this.#read(inputs) : {}
-      if (options.fingerprint !== true) return { ...checked, ...files }
-      return { ...checked, ...files, fingerprint: this.#fingerprint(inputs, typescript) }
+      return { ...checked, ...files, ...fingerprint }
     })
   }
 
@@ -498,9 +501,10 @@ export class ModuleCompiler {
           },
           overlay,
         )
+        const fingerprint =
+          typescript === undefined ? {} : { fingerprint: this.#fingerprint(inputs, typescript) }
         const read = files ? this.#read(inputs) : {}
-        if (typescript === undefined) return { ...previewed, ...read }
-        return { ...previewed, ...read, fingerprint: this.#fingerprint(inputs, typescript) }
+        return { ...previewed, ...read, ...fingerprint }
       })
     } finally {
       this.close()
@@ -772,12 +776,12 @@ function sha256(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-// The inputs in code point order of their names, and of their hashes for two of one name, as a
-// program can hold two copies of a package, and the digest of the lot.
 // A preview whose program's answer, or what it was asked to keep of what that program read, didn't
 // come back, which can't happen while simulate asks derive for it.
 const unkept = "Module compiler internal error: a preview didn't keep what it read."
 
+// The inputs in code point order of their names, and of their hashes for two of one name, as a
+// program can hold two copies of a package, and the digest of the lot.
 function fingerprintOf(read: readonly Input[], typescript: string): Fingerprint {
   const inputs = [...read].sort(
     (one, other) => byCodePoint(one.name, other.name) || byCodePoint(one.sha256, other.sha256),

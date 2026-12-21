@@ -2,9 +2,11 @@
 // Eir's own reads and writes, which this file wraps so a test can step in: a manifest saved after
 // the check but before Eir reads it, which the plan can't rest on, a module file saved after Eir's
 // write but before its check afterwards, which the check finds and the result says wasn't what the
-// preview showed, and a helper saved between the check and the preview, which only the preview
-// reads, so a plan resting on it goes stale when it changes. Vitest runs this file as it is: pnpm
-// exec vitest run framework/test/eir/races.test.ts, from modules/.
+// preview showed, a helper saved between the check and the preview, which only the preview reads,
+// so a plan resting on it goes stale when it changes, and a dependency or a tsconfig changed under
+// the compiler, between what it checked and the fingerprint, which mustn't let a stale plan through.
+// Vitest runs this file as it is: pnpm exec vitest run framework/test/eir/races.test.ts, from
+// modules/.
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -14,7 +16,15 @@ import { onTestFinished, test, vi } from 'vitest'
 import { CompilerSession } from '../../src/build/compiler/adapter.ts'
 import { ModuleCompiler } from '../../src/build/compiler/index.ts'
 import { apply, plan } from '../../src/eir/index.ts'
-import { catalogue, project, sdk, tree } from '../module-compiler-fixture.ts'
+import {
+  catalogue,
+  changingAfterRead,
+  helperTypes,
+  project,
+  sdk,
+  tree,
+  withDependency,
+} from '../module-compiler-fixture.ts'
 
 // What a test does just before Eir reads a file, and just after it writes one.
 const during = vi.hoisted(() => ({
@@ -127,4 +137,106 @@ test('aHelperOnlyThePreviewReadThatChangesMakesThePlanStale', async () => {
   assert.deepEqual(others(), before)
   // One baseline for each run's check, which its preview built on.
   assert.equal(baselines.mock.calls.length, 2)
+})
+
+// Every file's path, size and content hash, without its time, as a file put back as it was has the
+// same bytes but a new time.
+const contents = (root: string) =>
+  tree(root).map(line =>
+    line
+      .split(' ')
+      .filter((_, at) => at !== 2)
+      .join(' '),
+  )
+
+// A plan rests on the text the compiler checked of every dependency, so an installed package's
+// types changed under the compiler, the moment after it read them and before the fingerprint, can't
+// carry an old plan through. Here the types give the module an error when the apply's preview reads
+// them, and go back to the planned text on disk straight after, and once the same happens to the
+// apply's own check. Each apply is refused as stale with nothing written, every file keeping its
+// bytes.
+test.each(['preview', 'check'])(
+  'a dependency changed under the %s makes the plan stale',
+  async under => {
+    const hold = changingAfterRead()
+    vi.spyOn(CompilerSession, 'open').mockImplementation(hold.open)
+    const { root, types } = withDependency({ onTestFinished })
+    const planned = await plan({ root }, raise, options)
+    assert.equal(planned.outcome, 'planned')
+    const manifest = readFileSync(join(root, 'bifrost-module.json'))
+    const before = contents(root)
+    const [simulate, derive] = [ModuleCompiler.prototype.simulate, CompilerSession.prototype.derive]
+    if (under === 'check') {
+      writeFileSync(types, helperTypes.invalid)
+      hold.change(types, helperTypes.valid)
+    } else {
+      vi.spyOn(ModuleCompiler.prototype, 'simulate').mockImplementationOnce(function (
+        this: ModuleCompiler,
+        ...args
+      ) {
+        writeFileSync(types, helperTypes.invalid)
+        return simulate.apply(this, args)
+      })
+      vi.spyOn(CompilerSession.prototype, 'derive').mockImplementationOnce(function (
+        this: CompilerSession,
+        ...args
+      ) {
+        hold.change(types, helperTypes.valid)
+        return derive.apply(this, args)
+      })
+    }
+    const result = await apply({ root }, raise, { ...options, plan: String(planned.planId) })
+    assert.equal(hold.waiting(), 0)
+    assert.deepEqual([result.outcome, result.refusal], ['refused', 'stale-plan'])
+    if (under === 'preview') {
+      assert.ok(result.diagnostics.some(each => each.file === 'src/uses.ts'))
+    }
+    assert.ok(readFileSync(join(root, 'bifrost-module.json')).equals(manifest))
+    assert.deepEqual(contents(root), before)
+  },
+)
+
+// The same for a tsconfig: the settings the apply's preview was made with come from an inherited
+// config with noUnusedLocals on, which goes back off on disk before the preview's fingerprint, so
+// the preview finds an unused name the plan's didn't. The apply is refused as stale with nothing
+// written.
+test('aSettingChangedUnderThePreviewMakesThePlanStale', async () => {
+  const root = project(
+    { onTestFinished },
+    { files: { 'src/unused.ts': 'const unused = 1\nexport {}\n' } },
+  )
+  const own = join(root, 'tsconfig.json')
+  const config = JSON.parse(readFileSync(own, 'utf8'))
+  const parent = join(root, 'base.json')
+  const save = (noUnusedLocals: boolean) =>
+    writeFileSync(
+      parent,
+      JSON.stringify({ extends: config.extends, compilerOptions: { noUnusedLocals } }),
+    )
+  save(false)
+  writeFileSync(own, JSON.stringify({ ...config, extends: './base.json' }))
+  const planned = await plan({ root }, raise, options)
+  assert.equal(planned.outcome, 'planned')
+  const manifest = readFileSync(join(root, 'bifrost-module.json'))
+  const before = contents(root)
+  const [simulate, derive] = [ModuleCompiler.prototype.simulate, CompilerSession.prototype.derive]
+  vi.spyOn(ModuleCompiler.prototype, 'simulate').mockImplementationOnce(function (
+    this: ModuleCompiler,
+    ...args
+  ) {
+    save(true)
+    return simulate.apply(this, args)
+  })
+  vi.spyOn(CompilerSession.prototype, 'derive').mockImplementationOnce(function (
+    this: CompilerSession,
+    ...args
+  ) {
+    save(false)
+    return derive.apply(this, args)
+  })
+  const result = await apply({ root }, raise, { ...options, plan: String(planned.planId) })
+  assert.deepEqual([result.outcome, result.refusal], ['refused', 'stale-plan'])
+  assert.ok(result.diagnostics.some(each => each.code === 'TS6133'))
+  assert.ok(readFileSync(join(root, 'bifrost-module.json')).equals(manifest))
+  assert.deepEqual(contents(root), before)
 })
