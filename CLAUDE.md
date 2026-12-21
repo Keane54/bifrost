@@ -20,10 +20,10 @@ AppKit way, never as a copy of the TypeScript code.
   proves what real Node does (a child process, the CLI, a package's exports, the compiler, or code a
   generator writes) runs Node itself with `spawnSync(process.execPath, ...)`, asks
   `import.meta.resolve`, or has its project hand the files to Node with `server.deps.external`. A
-  child that runs Vitest leaves the `VITEST` variables out of its environment, and a test that runs
-  `scripts/pack.ts`, which clears and rebuilds `lib/`, goes in the `workspace:packages` or
-  `create-module` project, which run one file at a time after every other project;
-  test/vitest-config.test.ts lists those tests.
+  child that runs Vitest leaves the `VITEST` variables out of its environment. No test runs
+  `scripts/pack.ts`, which clears and rebuilds `lib/`: test/pack-first.ts packs both packages once,
+  before any test starts, and a test that needs them takes them with `inject('packed')` in a project
+  that names that global set-up, as test/vitest-config.test.ts checks.
 - Type tests are `*.test-d.ts` or `*.test-d.tsx` files that tsc checks in a `<package>:types`
   project rather than Node runs. Put every check, `@ts-expect-error` lines included, inside a named
   `test`, as an error outside one fails only the file. A type project's tsconfig extends the one its

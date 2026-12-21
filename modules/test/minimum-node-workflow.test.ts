@@ -163,6 +163,7 @@ test('theJobRunsOnEveryChangeToWhatTheModuleToolsRunOn', () => {
     'modules/framework/test/fixtures/recording-hook.ts',
     'modules/scripts/pack.ts',
     'modules/scripts/seed-offline.ts',
+    'modules/test/pack-first.ts',
     'modules/test/workflow.ts',
     'modules/vitest.config.ts',
     'modules/vitest.setup.ts',
@@ -248,9 +249,8 @@ function globPattern(glob: string): RegExp {
 
 // Runs the command check as GitHub runs a step, with the PATH's node first, or a stand-in for it.
 // The checkout the step sees is a stand-in too, whose modules/framework/lib/cli.js only imports
-// the framework's src/cli.ts, as pnpm test's packages test rebuilds the real lib/ at the same time,
-// with the framework's module config and package.json beside it, which the smoke module's tsconfig
-// extends.
+// the framework's src/cli.ts, so the step never depends on a build of the real lib/, with the
+// framework's module config and package.json beside it, which the smoke module's tsconfig extends.
 function runCheck(t: TestContext, node?: string) {
   const temp = tempFolder(t)
   const bin = join(temp, 'bin')

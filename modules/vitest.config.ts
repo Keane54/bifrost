@@ -81,18 +81,18 @@ const projects = [
   {
     test: {
       // pack.ts clears the framework's lib/ and builds it again, and host-check's tests and the
-      // framework's SDK tests read it, so a test that runs pack.ts is in this project or
-      // create-module's, which run one file at a time, each in a group of its own after every other
-      // project. test/vitest-config.test.ts holds the packing tests to that.
+      // framework's SDK tests read it, so no test runs it: test/pack-first.ts packs both packages
+      // once, before any test starts, and the tests that read them take them from there, in this
+      // project or create-module's, which name it. A project of its own keeps the packing out of a
+      // run of the workspace's other tests. test/vitest-config.test.ts holds the tests to that.
       name: 'workspace:packages',
       root: '.',
       include: ['test/packages.test.ts'],
-      // The set-up builds and packs both packages in about 3 s on a quiet machine, so a minute only
+      globalSetup: ['test/pack-first.ts'],
+      // The set-up unpacks both tarballs, in under a second on a quiet machine, so a minute only
       // stops a hang.
       testTimeout: 60_000,
       hookTimeout: 60_000,
-      fileParallelism: false,
-      sequence: { groupOrder: 1 },
     },
   },
   {
@@ -100,13 +100,12 @@ const projects = [
       name: 'create-module',
       root: 'create-module',
       ...packageTests,
+      // The clean-machine test installs a module from both packages as npm gets them, which
+      // test/pack-first.ts packs before any test starts.
+      globalSetup: ['../test/pack-first.ts'],
       // The scaffold and workflow tests take under a second on a quiet machine, and many times
       // that under load, so 30 s only stops a hang. The clean-machine tests set their own.
       testTimeout: 30_000,
-      // The clean-machine test packs both packages, as the packages test does, and installs a
-      // module offline, so the files run one at a time, in a group after the packages test's.
-      fileParallelism: false,
-      sequence: { groupOrder: 2 },
     },
   },
   {

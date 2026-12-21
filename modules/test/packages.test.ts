@@ -1,40 +1,21 @@
-// What npm gets. Both packages are packed once, as npm publish would take them, and each tarball's
-// file list and package.json are checked. The framework ships only its build, README and module
-// config, and the scaffold its build, README and template. Neither has a licence file (the
-// packages are UNLICENSED), a test outside the template or a workspace: range, and the scaffold
-// depends on nothing at all.
+// What npm gets. test/pack-first.ts packs both packages once for the run, as npm publish would
+// take them, and each tarball's file list and package.json are checked. The framework ships only
+// its build, README and module config, and the scaffold its build, README and template. Neither has
+// a licence file (the packages are UNLICENSED), a test outside the template or a workspace: range,
+// and the scaffold depends on nothing at all.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 
-import { afterAll, beforeAll, test } from 'vitest'
+import { afterAll, beforeAll, inject, test } from 'vitest'
 
+import { closedEnvironment, leftOver } from './pack-first.ts'
 import { frameworkPeerTools, toolsIn, viteLayer } from './test-tools.ts'
 
 const workspace = join(import.meta.dirname, '..')
-const closed = 'http://127.0.0.1:9'
-
-// pack.ts only builds and packs, which needs no network, so pnpm's proxy points at a closed port
-// with no retries in case anything reaches for it. The settings pnpm hands a script it runs are
-// left out, so a run through pnpm test packs the same as one through vitest on its own.
-const env: NodeJS.ProcessEnv = {
-  ...Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !/^(npm_|pnpm_config_|no_proxy$)/i.test(key)),
-  ),
-  pnpm_config_proxy: closed,
-  pnpm_config_https_proxy: closed,
-  pnpm_config_fetch_retries: '0',
-}
+const env = closedEnvironment()
 
 interface Packed {
   files: string[]
@@ -66,23 +47,11 @@ function read(tarball: string, name: string): Packed {
   }
 }
 
-// A file an older build left in each package's lib/, which pack.ts has to clear before it packs.
-const leftOver = join('lib', 'left-over', 'old.js')
-
+// pack-first.ts leaves a file in each package's lib/ before it packs, as an older build would,
+// which pack.ts has to clear.
 beforeAll(() => {
-  for (const name of ['framework', 'create-module']) {
-    mkdirSync(join(workspace, name, 'lib', 'left-over'), { recursive: true })
-    writeFileSync(join(workspace, name, leftOver), 'export const old = true\n')
-  }
   out = mkdtempSync(join(tmpdir(), 'bifrost-packages-'))
-  const script = join(workspace, 'scripts', 'pack.ts')
-  const paths = execFileSync(process.execPath, [script, '--out', out], {
-    cwd: workspace,
-    env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: 16 * 1024 * 1024,
-  })
+  const paths = inject('packed').printed
   const [framework, create, ...more] = paths.trim().split('\n')
   assert.deepEqual(more, [])
   assert.ok(framework?.endsWith('bifrost-modules-module-framework-0.0.0.tgz'), paths)

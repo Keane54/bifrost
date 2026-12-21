@@ -35,7 +35,9 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import type { TestContext } from 'vitest'
-import { afterAll, beforeAll, describe, onTestFinished, test } from 'vitest'
+import { afterAll, beforeAll, describe, inject, onTestFinished, test } from 'vitest'
+
+import type { Tarballs } from '../../test/pack-first.ts'
 
 import { scaffold } from '../src/scaffold.ts'
 import { FRAMEWORK, packageManager, versions } from '../src/versions.ts'
@@ -130,16 +132,13 @@ async function run(
   return done.stdout
 }
 
-// The framework and the scaffold packed into <root>/npm, as npm would get them.
-async function packBoth(
-  root: string,
-  env: NodeJS.ProcessEnv,
-): Promise<{ framework: string; create: string }> {
-  const pack = ['scripts/pack.ts', '--out', join(root, 'npm')]
-  const packed = await run(process.execPath, pack, workspace, env)
-  const [framework = '', create = '', ...more] = packed.trim().split('\n')
-  assert.ok(framework.endsWith('module-framework-0.0.0.tgz') && more.length === 0, packed)
-  assert.ok(create.endsWith('create-module-0.0.0.tgz'), packed)
+// The framework and the scaffold as npm would get them, which test/pack-first.ts packs once for
+// the run, before any test starts.
+function packedPackages(): Pick<Tarballs, 'framework' | 'create'> {
+  const { framework, create, printed } = inject('packed')
+  const more = printed.trim().split('\n').slice(2)
+  assert.ok(framework.endsWith('module-framework-0.0.0.tgz') && more.length === 0, printed)
+  assert.ok(create.endsWith('create-module-0.0.0.tgz'), printed)
   return { framework, create }
 }
 
@@ -161,7 +160,7 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   const env = environment(root)
 
   const folder = join(root, 'hello-module')
-  await scaffoldFrom(await packBoth(root, env), root, folder, env)
+  await scaffoldFrom(packedPackages(), root, folder, env)
   assert.ok(existsSync(join(folder, '.gitignore')))
   assert.ok(existsSync(join(folder, '.github', 'workflows', 'release.yml')))
   assert.equal(existsSync(join(folder, 'pnpm-lock.yaml')), false)
@@ -540,7 +539,7 @@ describe('inside another workspace', () => {
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
     env = environment(root)
-    packed = await packBoth(root, env)
+    packed = packedPackages()
   }, 120_000)
   afterAll(() => rmSync(root, { recursive: true, force: true }))
 
@@ -583,7 +582,7 @@ describe('every packed entry point', () => {
     root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
     env = environment(root)
     folder = join(root, 'entry-points')
-    await scaffoldFrom(await packBoth(root, env), root, folder, env)
+    await scaffoldFrom(packedPackages(), root, folder, env)
     await run('pnpm', ['install', '--offline'], folder, env)
     writeFileSync(
       join(folder, 'src', 'capability-check.ts'),
