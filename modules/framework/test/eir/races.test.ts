@@ -240,3 +240,51 @@ test('aSettingChangedUnderThePreviewMakesThePlanStale', async () => {
   assert.ok(readFileSync(join(root, 'bifrost-module.json')).equals(manifest))
   assert.deepEqual(contents(root), before)
 })
+
+// A fingerprint with a tsconfig the compiler couldn't vouch for is never planned on, so two runs
+// that each have a setting changed under their preview, and so each carry the changed mark, can't
+// match. Here the plan's preview has noUnusedParameters on, which finds nothing more, and the
+// apply's has noUnusedLocals on, which finds an unused name, each back off before the fingerprint.
+// The dry run gives no plan id, and the apply is refused too, nothing written.
+test('settingsChangedUnderBothPreviewsGiveNoPlan', async () => {
+  const root = project(
+    { onTestFinished },
+    { files: { 'src/unused.ts': 'const unused = 1\nexport {}\n' } },
+  )
+  const own = join(root, 'tsconfig.json')
+  const config = JSON.parse(readFileSync(own, 'utf8'))
+  const parent = join(root, 'base.json')
+  const save = (compilerOptions: object) =>
+    writeFileSync(parent, JSON.stringify({ extends: config.extends, compilerOptions }))
+  save({})
+  writeFileSync(own, JSON.stringify({ ...config, extends: './base.json' }))
+  const manifest = readFileSync(join(root, 'bifrost-module.json'))
+  const before = contents(root)
+  const [simulate, derive] = [ModuleCompiler.prototype.simulate, CompilerSession.prototype.derive]
+  const underThePreview = (compilerOptions: object) => {
+    vi.spyOn(ModuleCompiler.prototype, 'simulate').mockImplementationOnce(function (
+      this: ModuleCompiler,
+      ...args
+    ) {
+      save(compilerOptions)
+      return simulate.apply(this, args)
+    })
+    vi.spyOn(CompilerSession.prototype, 'derive').mockImplementationOnce(function (
+      this: CompilerSession,
+      ...args
+    ) {
+      save({})
+      return derive.apply(this, args)
+    })
+  }
+  underThePreview({ noUnusedParameters: true })
+  const planned = await plan({ root }, raise, options)
+  assert.deepEqual([planned.outcome, planned.refusal], ['refused', 'changed'])
+  underThePreview({ noUnusedLocals: true })
+  const planId = typeof planned.planId === 'string' ? { plan: planned.planId } : {}
+  const result = await apply({ root }, raise, { ...options, ...planId })
+  assert.equal(result.outcome, 'refused')
+  assert.ok(result.diagnostics.some(each => each.code === 'TS6133'))
+  assert.ok(readFileSync(join(root, 'bifrost-module.json')).equals(manifest))
+  assert.deepEqual(contents(root), before)
+})

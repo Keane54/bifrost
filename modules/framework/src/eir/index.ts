@@ -22,7 +22,12 @@ import type {
   ProposedChanges,
   SdkBinding,
 } from '../build/compiler/index.ts'
-import { frameworkCatalogue, frameworkSdk, ModuleCompiler } from '../build/compiler/index.ts'
+import {
+  changedInput,
+  frameworkCatalogue,
+  frameworkSdk,
+  ModuleCompiler,
+} from '../build/compiler/index.ts'
 import { readManifest } from '../build/manifest.ts'
 import type { Read } from './files.ts'
 import { compareAndSwap, encode, sha256 } from './files.ts'
@@ -42,7 +47,8 @@ export type Request =
   | { readonly remedy: 'extend-module-config' }
 
 // Why Eir didn't make a change it was asked for: the plan it was given isn't the one the module
-// gives now; a file changed after Eir read it, so the write would have lost an edit; the preview
+// gives now; a file changed after Eir read it, so the write would have lost an edit, or a tsconfig
+// changed while the compiler read the settings, so nothing can vouch for the check; the preview
 // shows this SDK can't meet the change, or still has what the change was for; the change would be
 // to a file outside the module; or the check it rests on read a file outside the module and its
 // declared dependencies, so what it found can't be shown, and nothing can vouch for the change.
@@ -200,6 +206,13 @@ async function run(
       const judged = options.shown(read)
       return judged.findings.length === 0 ? { diagnostics: judged.diagnostics } : judged
     }
+    // A tsconfig the compiler couldn't vouch for, as it changed while the check read the settings,
+    // is a file that changed under Eir, so nothing is planned or written on it.
+    const unsteady = unvouched(look.checked, how)
+    if (unsteady !== undefined) {
+      const { refusal, details } = unsteady
+      return refused({ request, hints: [] }, refusal, shown(look.checked), details)
+    }
     let shared: { readonly request: Request; readonly hints: readonly Hint[] }
     let proposal: Proposal
     try {
@@ -228,6 +241,11 @@ async function run(
     const previewed = shown(preview)
     if (previewed.findings !== undefined) {
       return refused(shared, 'outside-dependencies', previewed, proposal.details)
+    }
+    const unsettled = unvouched(preview, how)
+    if (unsettled !== undefined) {
+      const { refusal, details } = unsettled
+      return refused(shared, refusal, previewed, { ...proposal.details, ...details })
     }
     const refusal = refusalOf(request, preview)
     if (refusal !== undefined) return refused(shared, refusal, previewed, proposal.details)
@@ -290,6 +308,19 @@ async function run(
 
 // The words a build's own check stops with when the compiler doesn't say what it read.
 const unread = "Module compiler internal error: a check didn't say what it read."
+
+// Why a check or a preview can't be planned on when the compiler marked one of its inputs as
+// changed, a tsconfig that changed between its reading the settings and the fingerprint: as stale
+// when a plan was given, as no plan's id can rest on it, and otherwise as changed, naming it.
+function unvouched(
+  checked: Diagnostics,
+  how: { readonly plan?: string },
+): { readonly refusal: Refusal; readonly details: Readonly<Record<string, unknown>> } | undefined {
+  const file = checked.fingerprint?.inputs.find(each => each.sha256 === changedInput)?.name
+  if (file === undefined) return undefined
+  if (how.plan !== undefined) return { refusal: 'stale-plan', details: { plan: how.plan } }
+  return { refusal: 'changed', details: { file } }
+}
 
 function propose(look: Look, request: Request): Promise<Proposal> {
   switch (request.remedy) {

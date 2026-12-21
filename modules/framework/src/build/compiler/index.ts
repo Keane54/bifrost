@@ -776,6 +776,11 @@ function sha256(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+// The SHA-256 a fingerprint's input has in place of a hash when the compiler couldn't vouch for it:
+// a tsconfig that changed between the session reading the settings and the fingerprint. No plan
+// can rest on a fingerprint with one, and Eir refuses it.
+export const changedInput = 'changed'
+
 // A preview whose program's answer, or what it was asked to keep of what that program read, didn't
 // come back, which can't happen while simulate asks derive for it.
 const unkept = 'Module compiler error: incomplete preview data.'
