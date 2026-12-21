@@ -1070,14 +1070,18 @@ go back to Node's own test runner, reverting the commit that made the move puts 
 template's test on `node:test`, `pnpm test` as `node --test 'test/*.test.ts'` after the build, no
 Vitest in a new module's `devDependencies`, the seed back to resolving without installing, and the
 docs and tests that go with them. Like the esbuild steps above, it needs a checkout of
-`feat/heimdall-integration`, as the hashes don't exist on main. Revert this section's own commit
-first, which the `git log` finds, as it can't give its own hash, then the move itself:
+`feat/heimdall-integration`, as the hashes don't exist on main. Revert the commits that wrote this
+section first, newest first, then the move itself, in one go:
 
 ```sh
+section='/^### Going back to node:test in the scaffold/,/^3\. Run `pnpm remove vitest`/'
 git revert --no-edit \
-  $(git log --format=%h -S'### Going back to node:test in the scaffold' 11d9eda4.. -- docs) \
-  11d9eda4
+  $(git log --format=%h --no-patch -L "$section:docs/writing-modules.md" 11d9eda4..) 11d9eda4
 ```
+
+The `git log` finds every commit since 11d9eda4 that changed this section, as the newest of them
+can't give its own hash, and the newest also wrapped a line of create-module's README that the move
+had made too long, so it has to go before the move does. The move is this one:
 
 | Commit | Subject |
 | --- | --- |
