@@ -12,6 +12,7 @@ import { byCodePoint, parseManifest } from '../build/manifest.ts'
 import { applyEdits, encode } from './files.ts'
 import type { Remedy, Request } from './index.ts'
 import { insertMember, memberOf, replaceValue } from './json-edits.ts'
+import { outsideModule } from './look.ts'
 import { canonical } from './plan-id.ts'
 
 export const raiseMinimum: Remedy<Request & { readonly remedy: 'raise-minimum' }> = {
@@ -32,6 +33,12 @@ export const raiseMinimum: Remedy<Request & { readonly remedy: 'raise-minimum' }
           ...(permission === undefined ? {} : { permission }),
         },
       }
+    }
+    // A manifest that's a link to a file outside the module, or into its node_modules, belongs to
+    // more than the module, as a tsconfig there does, so it's never written through.
+    const real = look.realNameOf(look.manifestFile)
+    if (outsideModule(real)) {
+      return { kind: 'refused', refusal: 'outside-module', details: { file: real } }
     }
     const { read, manifest } = look.manifest()
     const requires = { [capability]: revision }

@@ -10,6 +10,7 @@ import type { Diagnostics, ModuleDiagnostic } from '../build/compiler/index.ts'
 import { applyEdits } from './files.ts'
 import type { Remedy, Request } from './index.ts'
 import { appendElement, insertMember, memberOf, removeMembers, replaceValue } from './json-edits.ts'
+import { outsideModule } from './look.ts'
 
 type Extends = Extract<ModuleDiagnostic, { code: 'BF-CAP-005' }>
 
@@ -25,7 +26,7 @@ export const moduleConfig: Remedy<Request & { readonly remedy: 'extend-module-co
       return { kind: 'unchanged', details: { reason: 'extends-module-config' } }
     }
     const { file, extends: config, remove = [] } = found
-    if (file.startsWith('../') || file.split('/').includes('node_modules')) {
+    if (outsideModule(file)) {
       return { kind: 'refused', refusal: 'outside-module', details: { file } }
     }
     const read = look.read(file)

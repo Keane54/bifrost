@@ -1,14 +1,22 @@
 // Carrying out a plan through Eir: an apply writes exactly the change a dry run previewed and
 // checks the module again, a second apply finds nothing to do, a plan's id is the same for the same
 // module in any folder and after a touch, and a plan that no longer matches the module, as after an
-// edit since the dry run, is refused before anything's written. A manifest saved with a byte order
-// mark and its keys in an odd order keeps both. Each case is the compiler fixture's project, which
+// edit since the dry run, is refused before anything's written, as is a manifest that's a link to
+// a file outside the module. A manifest saved with a byte order mark and its keys in an odd order
+// keeps both. Each case is the compiler fixture's project, which
 // requires Slack 2 and calls search, from Slack 3. Vitest runs this file as it is: pnpm exec vitest
 // run framework/test/eir/apply.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
-import { readFileSync, utimesSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 
 import { onTestFinished, test } from 'vitest'
 
@@ -115,6 +123,30 @@ test('aManifestGivenByItsFullPathIsWrittenThere', async () => {
     ['bifrost-module.json'],
   )
   assert.match(manifestOf(root).toString('utf8'), /"requires": \{ "slack": 3 \}/)
+})
+
+// A manifest that's a link to a file beside the module, or one in its node_modules, belongs to
+// more than the module, so it's refused rather than written through, as a tsconfig outside the
+// module is, and the file the link points at is left as it was.
+test.each([
+  { where: 'beside the module', target: '../shared/bifrost-module.json' },
+  { where: 'in node_modules', target: 'node_modules/shared/bifrost-module.json' },
+])('aLinkedManifest $where is never written through', async ({ target }) => {
+  const root = project(t)
+  const shared = join(root, target)
+  mkdirSync(dirname(shared), { recursive: true })
+  renameSync(join(root, 'bifrost-module.json'), shared)
+  symlinkSync(relative(root, shared), join(root, 'bifrost-module.json'))
+  const before = tree(dirname(root))
+  for (const result of [
+    await plan({ root }, raise, options),
+    await apply({ root }, raise, options),
+  ]) {
+    assert.equal(result.outcome, 'refused', JSON.stringify(result))
+    assert.equal(result.refusal, 'outside-module')
+    assert.equal(result.file, target)
+  }
+  assert.deepEqual(tree(dirname(root)), before)
 })
 
 // A manifest saved with a byte order mark and its keys in an odd order keeps both, and only the

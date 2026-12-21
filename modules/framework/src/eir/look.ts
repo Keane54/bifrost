@@ -2,6 +2,7 @@
 // now, with a fingerprint of everything the check read, and the files a remedy changes, each read
 // once after the check and held to what the check read, so a plan can't rest on a file that moved
 // on in between.
+import { realpathSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 
 import type {
@@ -80,6 +81,17 @@ export class Look {
     return resolve(this.module.root, file)
   }
 
+  // Where a file really is once links are followed, from the module's own folder, with / between
+  // folders, as the compiler names a file, or its name as given when it isn't there.
+  realNameOf(file: string): string {
+    try {
+      const real = relative(realpathSync(resolve(this.module.root)), realpathSync(this.pathOf(file)))
+      return real.split(sep).join('/')
+    } catch {
+      return this.nameOf(file)
+    }
+  }
+
   // A file by its name from the module's folder, read once, which has to be the content the check
   // read when the check read it.
   read(file: string): Read {
@@ -98,4 +110,10 @@ export class Look {
     const read = this.read(this.manifestFile)
     return { read, manifest: parseManifest(read.bytes) }
   }
+}
+
+// Whether a file, named from the module's folder once links are followed, belongs to more than the
+// module: one outside its folder, or one in its node_modules. Eir never edits one.
+export function outsideModule(name: string): boolean {
+  return name === '..' || name.startsWith('../') || name.split('/').includes('node_modules')
 }
