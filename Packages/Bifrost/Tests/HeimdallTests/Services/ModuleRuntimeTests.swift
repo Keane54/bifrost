@@ -1041,30 +1041,97 @@ private let environmentProbe = Data(
     }));
     """.utf8)
 
+// A module whose first line says how plain toLocaleString() and Intl come out, with no locale
+// given, beside the same calls given the locale __bifrostEnvironment holds, or null for a locale
+// JavaScript turns down.
+private let localeProbe = Data(
+    """
+    const day = new Date(Date.UTC(2026, 11, 21, 15, 5));
+    const seen = (locale) => {
+      try {
+        return {
+          date: day.toLocaleDateString(locale), number: (1234567.891).toLocaleString(locale),
+          whole: day.toLocaleString(locale),
+          month: new Intl.DateTimeFormat(locale, { month: 'long' }).format(day),
+        };
+      } catch {
+        return null;
+      }
+    };
+    const { locale } = __bifrostEnvironment;
+    const [plain, given] = [seen(undefined), seen(locale)];
+    console.log('locale ' + JSON.stringify({ locale, plain, given }));
+    """.utf8)
+
+// A user's locale, and the day, the number and the month a module should show for it.
+private struct LocaleCase: Sendable, CustomTestStringConvertible {
+    let locale: String
+    let date: String
+    let number: String
+    let month: String
+
+    var testDescription: String { locale }
+
+    static let all = [
+        LocaleCase(
+            locale: "en-GB", date: "21/12/2026", number: "1,234,567.891", month: "December"),
+        LocaleCase(
+            locale: "de-DE", date: "21.12.2026", number: "1.234.567,891", month: "Dezember"),
+        LocaleCase(
+            locale: "en-US", date: "12/21/2026", number: "1,234,567.891", month: "December"),
+    ]
+}
+
 @MainActor
 @Suite(
     "Module runtime in the real host", .serialized, .testTimeLimit, .tags(.realProcess),
     .enabled(if: RealModuleHost.path != nil, "Needs a built host outside the test sandbox"))
 struct ModuleRuntimeRealHostTests {
-    // What the probe's first line saw in the real host, sent the inventory given.
-    private func firstLine(inventory: HostInventory?) async throws -> [String: WireValue] {
+    // The code running as a module in the real host, with every line it logged.
+    private struct Started {
+        let runtime: ModuleRuntime
+        let log: Recorder<String>
+        let run: Task<RuntimeEnd, Never>
+
+        // Stops the module, which has to have run until now.
+        func stop(sourceLocation: SourceLocation = #_sourceLocation) async {
+            await runtime.stop()
+            #expect(await ended(run) == .stopped, sourceLocation: sourceLocation)
+        }
+    }
+
+    private func start(
+        _ code: Data, locale: String = "en-GB", inventory: HostInventory? = .current
+    ) throws -> Started {
         let log = Recorder<String>()
         let host = try RealModuleHost.require()
         let runtime = ModuleRuntime(
-            manifest: manifest, code: moduleCode(environmentProbe), hostPath: host,
-            environment: HostEnvironment(locale: "en-GB", timeZone: "Europe/London"),
+            manifest: manifest, code: moduleCode(code), hostPath: host,
+            environment: HostEnvironment(locale: locale, timeZone: "Europe/London"),
             inventory: inventory, limits: .standard, relay: ScreenRelay(wake: {}),
             clock: ManualClock(), log: { log.record($0) })
-        let run = Task { await runtime.run() }
-        let prefix = "environment "
+        return Started(runtime: runtime, log: log, run: Task { await runtime.run() })
+    }
+
+    // What a probe's line saw in the real host: the JSON after the prefix, once the module has
+    // logged it. The module gets the locale and the inventory given.
+    private func line(
+        _ prefix: String, from probe: Data, locale: String = "en-GB",
+        inventory: HostInventory? = .current
+    ) async throws -> [String: WireValue] {
+        let module = try start(probe, locale: locale, inventory: inventory)
+        let log = module.log
         #expect(await waitUntil { log.values.contains { $0.hasPrefix(prefix) } })
-        await runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await module.stop()
         let line = try #require(log.values.first { $0.hasPrefix(prefix) }, "\(log.values)")
         let json = Data(line.dropFirst(prefix.count).utf8)
         guard case .object(let fields) = try JSONDecoder().decode(WireValue.self, from: json)
         else { throw Unreadable() }
         return fields
+    }
+
+    private func firstLine(inventory: HostInventory?) async throws -> [String: WireValue] {
+        try await line("environment ", from: environmentProbe, inventory: inventory)
     }
 
     private struct Unreadable: Error {}
@@ -1083,5 +1150,30 @@ struct ModuleRuntimeRealHostTests {
         #expect(older["keys"] == .array([.string("locale"), .string("timeZone")]))
         #expect(older["frozen"] == .bool(true))
         #expect(older["inventory"] == .null)
+    }
+
+    // Plain toLocaleString() and Intl come out in the user's locale, the same as when a module
+    // passes the locale itself. The host's self-test has to pass before any of this runs.
+    @Test(arguments: LocaleCase.all)
+    fileprivate func plainDatesAndNumbersFollowTheUsersLocale(_ user: LocaleCase) async throws {
+        let seen = try await line("locale ", from: localeProbe, locale: user.locale)
+        #expect(seen["locale"] == .string(user.locale))
+        guard case .object(let plain)? = seen["plain"] else { throw Unreadable() }
+        #expect(plain["date"] == .string(user.date))
+        #expect(plain["number"] == .string(user.number))
+        #expect(plain["month"] == .string(user.month))
+        #expect(seen["plain"] == seen["given"])
+    }
+
+    // A locale that's empty, odd or unknown never stops a module starting. Dates and numbers then
+    // come out in US English, as JavaScriptCore has them with no locale to go by, and the module
+    // still gets the text as Bifrost sent it.
+    @Test(arguments: ["", "not a locale!", "zz-ZZ", "e\u{301}n-GB", "x-private"])
+    func aLocaleTheHostCantUseStillStartsTheModule(_ locale: String) async throws {
+        let seen = try await line("locale ", from: localeProbe, locale: locale)
+        #expect(seen["locale"] == .string(locale))
+        guard case .object(let plain)? = seen["plain"] else { throw Unreadable() }
+        #expect(plain["date"] == .string("12/21/2026"))
+        #expect(plain["number"] == .string("1,234,567.891"))
     }
 }
