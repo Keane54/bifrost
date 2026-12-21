@@ -2,7 +2,8 @@
 // as the command judges it: what the check found gives way to BF-INP-001, and Eir refuses rather
 // than plan or write on what it can't show. The unchanged path and a plan are refused, an apply is
 // refused before anything's written, and an apply whose check after the write can't be shown
-// reports the change it made as not verified. A valid request with nothing outside goes as before.
+// reports the change it made as not verified. A valid request with nothing outside goes as before,
+// and a check that doesn't say what it read stops Eir rather than pass as one that read nothing.
 // Each case is the compiler fixture's project, which requires Slack 2 and calls search, from Slack
 // 3. Vitest runs this file as it is: pnpm exec vitest run framework/test/eir/outside.test.ts, from
 // modules/.
@@ -10,9 +11,11 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { onTestFinished, test } from 'vitest'
+import { onTestFinished, test, vi } from 'vitest'
 
 import { inView } from '../../src/build/check.ts'
+import type { Diagnostics } from '../../src/build/compiler/index.ts'
+import { ModuleCompiler } from '../../src/build/compiler/index.ts'
 import { readManifest } from '../../src/build/manifest.ts'
 import type { CheckRead } from '../../src/eir/index.ts'
 import { apply, plan, refusedBy } from '../../src/eir/index.ts'
@@ -123,4 +126,37 @@ test('withNothingOutsideEachPathGoesAsBefore', async () => {
   assert.equal(applied.outcome, 'applied')
   assert.equal('verified' in applied, false)
   assert.equal(refusedBy(applied), false)
+})
+
+// Without the files a check read there's nothing to judge its diagnostics by, so when the compiler
+// leaves the lists out of its check and its preview, Eir stops with the compiler's internal error,
+// a dry run and an apply alike, rather than hand the command an empty list that shows everything,
+// and nothing's written.
+test('aCheckThatDoesntSayWhatItReadStopsEir', async () => {
+  const withoutLists = (diagnostics: Diagnostics) => {
+    const { files: _, sourceFiles: __, configFiles: ___, ...rest } = diagnostics
+    return rest
+  }
+  const [checking, simulating] = [ModuleCompiler.prototype.check, ModuleCompiler.prototype.simulate]
+  vi.spyOn(ModuleCompiler.prototype, 'check').mockImplementation(async function (
+    this: ModuleCompiler,
+    ...args
+  ) {
+    return withoutLists(await checking.apply(this, args))
+  })
+  vi.spyOn(ModuleCompiler.prototype, 'simulate').mockImplementation(async function (
+    this: ModuleCompiler,
+    ...args
+  ) {
+    return withoutLists(await simulating.apply(this, args))
+  })
+  const root = outsideModule()
+  const before = manifestOf(root)
+  const folder = tree(dirname(root))
+  const internal = "Module compiler internal error: a check didn't say what it read."
+  await assert.rejects(plan({ root }, guaranteed, judged(root)), { message: internal })
+  await assert.rejects(plan({ root }, raise, judged(root)), { message: internal })
+  await assert.rejects(apply({ root }, raise, judged(root)), { message: internal })
+  assert.ok(manifestOf(root).equals(before))
+  assert.deepEqual(tree(dirname(root)), folder)
 })
