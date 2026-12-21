@@ -1,6 +1,7 @@
 # Makes this folder a pnpm workspace of its own, so the module's lockfile and node_modules stay
 # here even when it sits inside another workspace.
 #
-# There's no minimumReleaseAge here, as the pnpm that package.json pins already waits a day (1440
-# minutes) before it takes a newly published version of anything, which is the same policy the
-# framework's own workspace has. Set it here if you'd like a longer wait.
+# pnpm waits a day (1440 minutes) before it takes a newly published version of anything, with no
+# package left out of the wait, which is the same policy the framework's own workspace has. Raise
+# it here if you'd like a longer wait.
+minimumReleaseAge: 1440

@@ -37,6 +37,7 @@ import { promisify } from 'node:util'
 import type { TestContext } from 'vitest'
 import { afterAll, beforeAll, describe, onTestFinished, test } from 'vitest'
 
+import { scaffold } from '../src/scaffold.ts'
 import { FRAMEWORK, packageManager, versions } from '../src/versions.ts'
 
 const workspace = join(import.meta.dirname, '..', '..')
@@ -510,6 +511,21 @@ test('theClosedProxyFailsFastWithoutTheSeedOrOffline', { timeout: 60_000 }, asyn
     assert.ok(seconds < 10, `pnpm ${args.join(' ')} took ${seconds.toFixed(1)} s to fail`)
   }
   assert.equal(existsSync(join(project, 'node_modules', 'react')), false)
+})
+
+// The pnpm a module pins waits a day before it takes a newly published version of anything, as
+// the module's own pnpm-workspace.yaml says rather than pnpm's default, and nothing is exempt from
+// the wait. It's read from a module made from the scaffold's source, with no install, so it needs
+// neither the network nor the seeded cache, which the offline installs above and below rely on.
+test('aScaffoldedModulesPinnedPnpmWaitsADayForEveryPackage', async t => {
+  const root = tempRoot(t)
+  const env = environment(root)
+  const { folder } = await scaffold({ folder: join(root, 'hello-module'), framework: '1.0.0' })
+  assert.equal((await run('pnpm', ['--version'], folder, env)).trim(), versions.pnpm)
+  const setting = async (name: string) =>
+    (await run('pnpm', ['config', 'get', name], folder, env)).trim()
+  assert.equal(await setting('minimumReleaseAge'), '1440')
+  assert.equal(await setting('minimumReleaseAgeExclude'), 'undefined')
 })
 
 // A module made inside another pnpm workspace, as in a monorepo, is still a workspace of its own,
