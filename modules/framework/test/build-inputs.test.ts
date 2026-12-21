@@ -652,7 +652,7 @@ const hiddenForms: { form: string; index: string; codes: string[] | 'builds' }[]
   },
   {
     form: 'an import() of a template behind the trick',
-    index: "const x = 'secret'\n" + trick('import(\\`<out>/\u0024{x}.txt?raw\\`)'),
+    index: `const x = 'secret'\n${trick('import(\\`<out>/\u0024{x}.txt?raw\\`)')}`,
     codes: 'builds',
   },
   {
