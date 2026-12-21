@@ -99,10 +99,10 @@ Run it in a module's folder, usually through the module's own scripts:
 - `bifrost-module analyze` bundles the module as `build` does, without the type check, and writes
   nothing. It prints `module.js`'s real size against Bifrost's 4 MiB limit, then an estimate of
   how many of those bytes each package accounts for, the module's own code among them, largest
-  first, with the bytes no package accounts for, such as the bundler's wrapper, on the last line
-  under a dash. Only the real size is exact. The estimates come from the bundle's source map,
-  which credits code the minifier merged to whichever source came just before it, so they say
-  roughly where the bytes come from, and they always add up to the real size. `--json` gives the
+  first, and last the bytes no package accounts for, such as the bundler's wrapper. Only the real
+  size is exact. The estimates come from the bundle's source map, which credits code the minifier
+  merged to whichever source came just before it, so they say roughly where the bytes come from,
+  and they always add up to the real size. `--json` gives the
   same as data: `bytes`, `limit`, each package's `estimatedBytes` and the `unattributed` ones. A
   module over the limit is still analysed, and exits 0.
 - `bifrost-module release <tag>` checks the tag is the manifest's version, builds, and attaches
@@ -120,12 +120,15 @@ Run it in a module's folder, usually through the module's own scripts:
   it previewed.
 
 What the check found goes to stderr, so stdout keeps the one line that says what was built, or the
-diff. The command exits 0 when it built, released, analysed, planned or applied a fix, or found
-nothing to fix, or when Ctrl-C stops dev, 1 when it refused, 2 for a usage it doesn't take and 3
-when the tools themselves went wrong rather than the module, such as TypeScript or Vitest missing,
-apart from test, which exits with Vitest's own status once Vitest is running. With `--json`,
-stdout holds one JSON document whatever happens, a usage it doesn't take included, apart from dev,
-which gives a line of it for each build.
+diff. Each finding reads `<file>:<line>:<column> - <code>: <message>`, with what to do about it
+indented underneath, and Bifrost's own checks have stable codes, such as BF-CAP-001 for a call
+the manifest doesn't guarantee or BF-INP-002 for a package the module doesn't declare, which the
+module guide lists. The command exits 0 when it built, released, analysed, planned or applied a
+fix, or found nothing to fix, or when Ctrl-C stops dev, 1 when it refused, 2 for a usage it
+doesn't take and 3 when the tools themselves went wrong rather than the module, such as
+TypeScript or Vitest missing, apart from test, which exits with Vitest's own status once Vitest is
+running. With `--json`, stdout holds one JSON document whatever happens, a usage it doesn't take
+included, apart from dev, which gives a line of it for each build.
 
 ## Testing a module
 

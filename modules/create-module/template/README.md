@@ -19,7 +19,17 @@ says what it is and which permissions it asks for.
   handle the missing case or name the type instead. It never changes a file.
 - `pnpm format` rewrites the code into the layout Biome expects, which fixes what `pnpm lint`
   says about formatting.
-- `pnpm build` writes `dist`, the folder Bifrost loads.
+- `pnpm build` writes `dist`, the folder Bifrost loads, once the module type checks and bundles.
+  What stops it is named with its file, place and a code, such as BF-CAP-001, which the module
+  guide explains.
+- `pnpm exec bifrost-module dev` builds the module and then again each time you save, until you
+  stop it with Ctrl-C, so Bifrost reloads it as you work.
+- `pnpm exec bifrost-module analyze` shows how big `module.js` is against Bifrost's 4 MiB limit
+  and roughly which package each part of it comes from.
+- `pnpm exec bifrost-module fix --require <capability>@<revision> --dry-run` shows the change to
+  `bifrost-module.json` that would let the module call something from a later Bifrost without
+  testing for it, and `--apply` in place of `--dry-run` makes it. These three and
+  `bifrost-module build` take `--json` for a script or an agent.
 
 ## Trying it in Bifrost
 
