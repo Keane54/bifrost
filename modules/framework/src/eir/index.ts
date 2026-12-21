@@ -43,9 +43,16 @@ export type Request =
 
 // Why Eir didn't make a change it was asked for: the plan it was given isn't the one the module
 // gives now; a file changed after Eir read it, so the write would have lost an edit; the preview
-// shows this SDK can't meet the change, or still has what the change was for; or the change would
-// be to a file outside the module.
-export type Refusal = 'stale-plan' | 'changed' | 'unsupported' | 'unresolved' | 'outside-module'
+// shows this SDK can't meet the change, or still has what the change was for; the change would be
+// to a file outside the module; or the check it rests on read a file outside the module and its
+// declared dependencies, so what it found can't be shown, and nothing can vouch for the change.
+export type Refusal =
+  | 'stale-plan'
+  | 'changed'
+  | 'unsupported'
+  | 'unresolved'
+  | 'outside-module'
+  | 'outside-dependencies'
 
 // A file a plan changes, with its text before and after.
 export interface Change {
@@ -66,6 +73,10 @@ export type Result = (
       readonly changes: readonly Change[]
       // Whether the check after the write found what the preview did.
       readonly previewed: boolean
+      // false when the check after the write read a file outside the module and its declared
+      // dependencies, so the change was made but what the check found can't be shown to vouch for
+      // it, and left out when it could be.
+      readonly verified?: false
     }
   | { readonly outcome: 'unchanged' }
   | { readonly outcome: 'refused'; readonly refusal: Refusal }
@@ -109,8 +120,8 @@ export interface Options {
   // The catalogue and SDK the module is judged against, the framework's own unless they're given.
   readonly catalogue?: Catalogue
   readonly sdk?: SdkBinding
-  // What of a check's diagnostics can show, given every file the check read, as the command judges
-  // them the way a build judges its own check. Every diagnostic shows when it's left out.
+  // What of a check's diagnostics can show, given what the check read, as the command judges them
+  // the way a build judges its own check. Every diagnostic shows when it's left out.
   readonly shown?: Shown
 }
 
@@ -121,10 +132,25 @@ export interface Finding {
   readonly [field: string]: unknown
 }
 
-export type Shown = (
-  diagnostics: readonly ModuleDiagnostic[],
-  files: readonly string[],
-) => { readonly diagnostics: readonly ModuleDiagnostic[]; readonly findings: readonly Finding[] }
+// A check or a preview, with every file it read and, apart, its sources and its tsconfigs, as the
+// compiler gives them.
+export interface CheckRead {
+  readonly diagnostics: readonly ModuleDiagnostic[]
+  readonly files: readonly string[]
+  readonly sourceFiles?: readonly string[]
+  readonly configFiles?: readonly string[]
+}
+
+export type Shown = (read: CheckRead) => {
+  readonly diagnostics: readonly ModuleDiagnostic[]
+  readonly findings: readonly Finding[]
+}
+
+// Whether a result is a refusal for the command to exit 1 with: one Eir refused outright, or an
+// apply whose check after the write couldn't be shown.
+export function refusedBy(result: Result): boolean {
+  return result.outcome === 'refused' || (result.outcome === 'applied' && result.verified === false)
+}
 
 // The plan for a request: what would change, previewed, with its id, or why nothing would.
 // Nothing is written.
@@ -157,12 +183,17 @@ async function run(
   const compiler = new ModuleCompiler({ catalogue, sdk })
   try {
     const look = await Look.take(compiler, catalogue, module)
-    // A preview reads the same files as the check before it, and the only tsconfig a remedy
-    // changes reaches no further than the framework's config and TypeScript's libs, so a preview's
-    // diagnostics are judged with what the first look read.
-    const read = look.checked.files ?? []
-    const shown = (diagnostics: readonly ModuleDiagnostic[], files = read): ShownFields => {
-      const judged = options.shown?.(diagnostics, files)
+    // Each check's diagnostics are judged by what that check read, a preview's by what the preview
+    // read, a parent config new settings extend among it.
+    const shown = (checked: Diagnostics): ShownFields => {
+      const { diagnostics, files = [], sourceFiles, configFiles } = checked
+      const read: CheckRead = {
+        diagnostics,
+        files,
+        ...(sourceFiles === undefined ? {} : { sourceFiles }),
+        ...(configFiles === undefined ? {} : { configFiles }),
+      }
+      const judged = options.shown?.(read)
       if (judged === undefined || judged.findings.length === 0) {
         return { diagnostics: judged?.diagnostics ?? diagnostics }
       }
@@ -176,23 +207,29 @@ async function run(
     } catch (error) {
       if (!(error instanceof Changed)) throw error
       const nothing = { request, hints: [] }
-      return refused(nothing, 'changed', shown(look.checked.diagnostics), { file: error.file })
+      return refused(nothing, 'changed', shown(look.checked), { file: error.file })
     }
     if (proposal.kind === 'unchanged') {
-      return {
-        outcome: 'unchanged',
-        ...shared,
-        ...proposal.details,
-        ...shown(look.checked.diagnostics),
+      const found = shown(look.checked)
+      if (found.findings !== undefined) {
+        return refused(shared, 'outside-dependencies', found, proposal.details)
       }
+      return { outcome: 'unchanged', ...shared, ...proposal.details, ...found }
     }
     if (proposal.kind === 'refused') {
-      return refused(shared, proposal.refusal, shown(look.checked.diagnostics), proposal.details)
+      return refused(shared, proposal.refusal, shown(look.checked), proposal.details)
     }
-    const preview = await compiler.simulate(module, proposal.changes, { fingerprint: true })
+    const preview = await compiler.simulate(module, proposal.changes, {
+      fingerprint: true,
+      files: true,
+    })
+    // Nothing is planned or written on a preview whose findings can't be shown.
+    const previewed = shown(preview)
+    if (previewed.findings !== undefined) {
+      return refused(shared, 'outside-dependencies', previewed, proposal.details)
+    }
     const refusal = refusalOf(request, preview)
-    if (refusal !== undefined)
-      return refused(shared, refusal, shown(preview.diagnostics), proposal.details)
+    if (refusal !== undefined) return refused(shared, refusal, previewed, proposal.details)
     const changes = proposal.edits.map(({ file, read, after }) => ({
       file,
       before: read.text,
@@ -219,27 +256,31 @@ async function run(
         changes,
         ...shared,
         ...proposal.details,
-        ...shown(preview.diagnostics),
+        ...previewed,
       }
     }
     if (how.plan !== undefined && how.plan !== planId) {
-      return refused(shared, 'stale-plan', shown(preview.diagnostics), { plan: how.plan })
+      return refused(shared, 'stale-plan', previewed, { plan: how.plan })
     }
     for (const { file, read, after } of proposal.edits) {
       if (!compareAndSwap(look.pathOf(file), read.sha256, encode(after, read))) {
-        return refused(shared, 'changed', shown(preview.diagnostics), { file })
+        return refused(shared, 'changed', previewed, { file })
       }
     }
+    // The change is written by now, so a check after it that can't be shown still reports the
+    // change, as not verified.
     const checked = await compiler.check(module, { files: true })
+    const found = shown(checked)
     return {
       outcome: 'applied',
       planId,
       changes,
       previewed: canonical(checked.diagnostics) === canonical(preview.diagnostics),
+      ...(found.findings === undefined ? {} : { verified: false as const }),
       ...shared,
       ...proposal.details,
       hints: hintsFor(checked, readManifest(module.root, look.manifestFile)),
-      ...shown(checked.diagnostics, checked.files ?? []),
+      ...found,
     }
   } finally {
     compiler.close()

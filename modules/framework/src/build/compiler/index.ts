@@ -309,6 +309,12 @@ export interface Diagnostics {
   // The local imports in the module's own files that resolved to nothing, when files was asked
   // for, each as the full path it names, which can be without an extension.
   readonly missing?: readonly string[]
+  // What files holds, the manifest apart, as two lists, when files was asked for: the files the
+  // program held as its sources, and the tsconfigs its settings came from, the project's own, what
+  // it extends at any depth and each project it references, each by its full path. A file read as
+  // both, such as a JSON module the code imports that's also named in an extends, is in both.
+  readonly sourceFiles?: readonly string[]
+  readonly configFiles?: readonly string[]
 }
 
 export interface ModuleCompilerOptions {
@@ -393,12 +399,7 @@ export class ModuleCompiler {
         return session.diagnostics()
       })
       if (options.fingerprint !== true && options.files !== true) return checked
-      const session = this.#session
-      if (session === undefined) throw new Error('Module compiler internal error: no session.')
-      const files =
-        options.files === true
-          ? { files: [...session.files(), inputs.manifestPath], missing: session.missing() }
-          : {}
+      const files = options.files === true ? this.#read(inputs) : {}
       if (options.fingerprint !== true) return { ...checked, ...files }
       return { ...checked, ...files, fingerprint: this.#fingerprint(inputs, typescript) }
     })
@@ -407,18 +408,22 @@ export class ModuleCompiler {
   // The module with the changes, previewed, and with fingerprint, what the preview read, which
   // for other settings takes in every config they bring in that the module's own check never read,
   // so a plan that rests on the preview can be told apart from one made before such a config
-  // changed. A preview of other requires reads the same files as the check, as only the client
-  // file's text, held in memory, changes.
+  // changed. With files, where the preview read from, as a check gives it, so a caller can judge
+  // the preview's diagnostics by what the preview itself read, a parent config the new settings
+  // extend among it. A preview of other requires reads the same files as the check, as only the
+  // client file's text, held in memory, changes.
   async simulate(
     module: ModuleInput,
     changes: ProposedChanges,
-    options: Pick<CheckOptions, 'fingerprint'> = {},
+    options: Pick<CheckOptions, 'fingerprint' | 'files'> = {},
   ): Promise<Diagnostics> {
     const { CompilerSession, typescript } = await adapter()
     const fingerprint = options.fingerprint === true ? typescript : undefined
+    const files = options.files === true
     const { tsconfig } = changes
     if (tsconfig !== undefined) {
-      return this.#reconfigured(CompilerSession, module, { ...changes, tsconfig }, fingerprint)
+      const reconfigured = { ...changes, tsconfig }
+      return this.#reconfigured(CompilerSession, module, reconfigured, fingerprint, files)
     }
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
@@ -427,8 +432,9 @@ export class ModuleCompiler {
         if (fresh) session.baseline(this.#declarations(inputs.manifest).text)
         return session.derive(this.#declarations(proposed).text)
       })
-      if (fingerprint === undefined) return previewed
-      return { ...previewed, fingerprint: this.#fingerprint(inputs, fingerprint) }
+      const read = files ? this.#read(inputs) : {}
+      if (fingerprint === undefined) return { ...previewed, ...read }
+      return { ...previewed, ...read, fingerprint: this.#fingerprint(inputs, fingerprint) }
     })
   }
 
@@ -459,6 +465,7 @@ export class ModuleCompiler {
       readonly tsconfig: { readonly file: string; readonly text: string }
     },
     typescript?: string,
+    files = false,
   ): Diagnostics {
     this.close()
     try {
@@ -483,8 +490,9 @@ export class ModuleCompiler {
           },
           overlay,
         )
-        if (typescript === undefined) return previewed
-        return { ...previewed, fingerprint: this.#fingerprint(inputs, typescript) }
+        const read = files ? this.#read(inputs) : {}
+        if (typescript === undefined) return { ...previewed, ...read }
+        return { ...previewed, ...read, fingerprint: this.#fingerprint(inputs, typescript) }
       })
     } finally {
       this.close()
@@ -501,6 +509,19 @@ export class ModuleCompiler {
 
   [Symbol.dispose](): void {
     this.close()
+  }
+
+  // Where the session's last check or preview read from, as files gives it, with the program's
+  // sources and its tsconfigs apart beside it.
+  #read(inputs: Inputs): Pick<Diagnostics, 'files' | 'missing' | 'sourceFiles' | 'configFiles'> {
+    const session = this.#session
+    if (session === undefined) throw new Error('Module compiler internal error: no session.')
+    return {
+      files: [...session.files(), inputs.manifestPath],
+      missing: session.missing(),
+      sourceFiles: session.sourceFiles(),
+      configFiles: session.configFiles(),
+    }
   }
 
   // What the session's last check or preview read, the manifest's bytes among it, as a fingerprint.

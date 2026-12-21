@@ -815,12 +815,5 @@ test('theTypeCheckSeesTheModuleWhatItDeclaresAndItsTools', t => {
     '../outside/secret.ts': 'outside/secret.ts',
     '../other/index.d.ts': 'other/index.d.ts',
   }
-  for (const [shown, file] of Object.entries(hidden)) {
-    assert.deepEqual(view.outside(at(file)), {
-      code: inputCodes.outside,
-      file: shown,
-      message: `Can't bundle ${shown}. It's outside the module's dependencies.`,
-      input: shown,
-    })
-  }
+  for (const [shown, file] of Object.entries(hidden)) assert.equal(view.outside(at(file)), shown)
 })
