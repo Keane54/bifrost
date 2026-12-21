@@ -1054,7 +1054,7 @@ them there, newest first, in one go:
 git switch -c back-to-esbuild feat/heimdall-integration
 git revert --no-edit -m 1 $(git log --format=%h --merges --first-parent 382a9c4e..)
 git revert --no-edit -m 1 382a9c4e 91e14360 ec4e6a57 572512b9 23b7d696
-git cherry-pick 3c07019e
+git cherry-pick 3c07019e 06fd1e82 4268b2a5
 ```
 
 The first revert takes out every join that came after D2's, newest first, as those lanes changed
@@ -1065,8 +1065,9 @@ worker imports, keeps the build machine's environment out of `import.meta.env`, 
 publication marker and Eir writing through links, stops the Swift tests leaving folders behind,
 refuses `new URL(..., import.meta.url)` from its text, widens the Minimum Node job's paths and
 brings the docs up to date. Any of their commits that doesn't depend on what the joins below take
-can be cherry-picked back afterwards, as 3c07019e is in the last line. D2's join and those before
-it then come out in reverse order, and each takes everything its lane brought:
+can be cherry-picked back afterwards, and the last line does that for 06fd1e82 and 4268b2a5, the two
+link fixes, as well as 3c07019e. D2's join and those before it then come out in reverse order, and
+each takes everything its lane brought:
 
 | Join | Lane | What it takes with it |
 | --- | --- | --- |
@@ -1078,13 +1079,18 @@ it then come out in reverse order, and each takes everything its lane brought:
 
 So going back to esbuild costs `bifrost-module dev`, `test` and `analyze` and all of D2's work as
 well as the Vite build, as they're all built on it, and a new module's tests go back to Node's own
-runner. What's left is the tree as it was at 3bbfd540, V1b's join and the last one before Vite,
-so V1's rule that Bifrost only takes a whole build and its folder watcher stay. The last line puts
-back the one commit of V2a's lane that has nothing to do with Vite: at 3bbfd540 the workspace's
-check that old-clients.sh runs every real-host suite failed on V1b's Build timing suite, which
-only runs when it's asked for, and 3c07019e made the check leave such suites out. Only joins come
-out first, so check `git log --oneline --no-merges --first-parent 382a9c4e..` for a commit made
-straight onto the branch since D2's join, and revert that first too.
+runner. It also takes the input rule and the syntax guard, which only the Vite step calls, and with
+them every protection they give: the esbuild build checks nothing of what goes into `module.js`, so
+a file outside the module's dependencies, a package it doesn't declare, a build tool, one of Node's
+modules, a worker or a `new URL(..., import.meta.url)` goes in unrefused, and nothing holds
+`module.js` to what JavaScriptCore on macOS 26.0 runs. Only go back to esbuild with that in mind.
+What's left is the tree as it was at 3bbfd540, V1b's join and the last one before Vite, so V1's rule
+that Bifrost only takes a whole build and its folder watcher stay. 3c07019e, on the last line, is
+the one commit of V2a's lane that has nothing to do with Vite: at 3bbfd540 the workspace's check
+that old-clients.sh runs every real-host suite failed on V1b's Build timing suite, which only runs
+when it's asked for, and 3c07019e made the check leave such suites out. Only joins come out first,
+so check `git log --oneline --no-merges --first-parent 382a9c4e..` for a commit made straight onto
+the branch since D2's join, and revert that first too.
 
 Then put the workspace back on esbuild and check it, from the repo's root:
 
@@ -1135,27 +1141,30 @@ esbuild's install script can run, and writes `esbuild: set this to true or false
 ### Going back to node:test in the scaffold
 
 A new module runs its tests with Vitest through `bifrost-module test`. If the scaffold ever has to
-go back to Node's own test runner, reverting two joins on `feat/heimdall-integration` does it, so
-it needs that branch kept after the squash as well:
+go back to Node's own test runner, put the scaffold's own files back as they were before it moved.
+That's a change forward rather than a revert, so the framework, the Vite build and every fix since
+stay as they are, the input rule's and the guard's among them:
 
 ```sh
 git switch -c back-to-node-test feat/heimdall-integration
-git revert --no-edit -m 1 $(git log --format=%h --merges --first-parent 382a9c4e..)
-git revert --no-edit -m 1 382a9c4e 91e14360
+files='modules/create-module/src/scaffold.ts modules/create-module/src/versions.ts
+  modules/create-module/template/test/module.test.ts modules/create-module/template/tsconfig.json
+  modules/create-module/test/scaffold.test.ts modules/scripts/seed-offline.ts'
+git log --oneline 11d9eda4.. -- $files
+git checkout 11d9eda4^ -- $files
+git commit -m "feat(create-module): scaffold modules on node:test again"
 ```
 
-The first revert takes out every join since D2's, newest first, as in the esbuild steps, with the
-same cost and the same way to put back what doesn't depend on the two joins below, and then:
-
-| Join | Lane | What it takes with it |
-| --- | --- | --- |
-| 382a9c4e | D2 | All of D2's work, as in the table above, as it's built on V3b |
-| 91e14360 | V3b | `bifrost-module test` and `bifrost-module analyze`, and a new module's tests on Vitest: the template's test goes back on `node:test`, `pnpm test` back to `node --test 'test/*.test.ts'` after the build, Vitest out of a new module's `devDependencies` and the seed back to resolving without installing |
-
-So it costs `bifrost-module test` and `analyze` and all of D2, the fix to where the bundler's
-findings point among it, and keeps the Vite build and `bifrost-module dev`. What's left is the tree
-as it was at ec4e6a57, V3a's join, and the same check for commits made straight onto the branch
-applies before the joins come out.
+11d9eda4 is the commit that moved the scaffold onto Vitest, and it was the last to change any of
+those six files, so this puts back exactly what it replaced: the template's test on `node:test`,
+`pnpm test` as `bifrost-module build && node --test 'test/*.test.ts'`, Vitest out of a new
+module's `devDependencies` and versions.ts, and the seed back to resolving the scaffold without
+installing it. The clean-machine test reads the Vitest pin from the module it scaffolds, so with
+no pin it runs the module's test on Node's runner, and needs no change. The `git log` line has to
+print nothing, as a commit it lists has changed one of those files since, and that commit's change
+would have to be made again by hand after the checkout. Two docs still say tests run on Vitest:
+the scaffold's README, under `pnpm test`, and the paragraph on testing earlier in this guide, so
+change those to Node's test runner as well.
 
 Then, from the repo's root:
 
@@ -1166,14 +1175,13 @@ pnpm --dir modules test
 ```
 
 The workspace's lockfile doesn't change, as the workspace has always had Vitest, and the seed needs
-the network, as it has to fill pnpm's cache for the scaffold as it is now. Neither lane touched the
+the network, as it has to fill pnpm's cache for the scaffold as it is now. Nothing here touches the
 module client, so the SameBundle fixture stays as it is and needs no rebuild.
 
 A module scaffolded from this branch pins Vitest and runs `bifrost-module test`, and it keeps
-working for as long as it stays on the framework version it pins, as its lockfile holds that
-framework and Vitest. Once its author moves it onto a framework release made after this rollback,
-which has no `bifrost-module test`, `pnpm test` stops with the command's usage, and three changes
-put Node's test runner back:
+working on any framework release that still has that command, which this way back keeps. On a
+framework release that hasn't got it, as after going back to esbuild, `pnpm test` stops with the
+command's usage, and three changes put Node's test runner back:
 
 1. In `package.json`, set the test script back to
    `"test": "bifrost-module build && node --test 'test/*.test.ts'"`.
