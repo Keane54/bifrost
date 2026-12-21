@@ -26,7 +26,11 @@ import {
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import type { FileSystemCallbacks } from 'typescript/fs'
+import { serverFS } from 'typescript/fs'
+import { API } from 'typescript/sync'
 
+import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import type { Catalogue, SdkBinding } from '../src/build/compiler/index.ts'
 
 const fixture = join(import.meta.dirname, 'module-compiler')
@@ -209,4 +213,73 @@ export function tree(folder: string): string[] {
       const hash = createHash('sha256').update(readFileSync(full)).digest('hex')
       return `${path} ${stat.size} ${stat.mtimeMs} ${hash}`
     })
+}
+
+// The fixture's project with an installed dependency, sample-helper, whose types give the value
+// src/uses.ts takes as a string, declared in the module's package.json with the SDK and React, and
+// the full path of that declaration file, for a test to change.
+export const helperTypes = {
+  valid: 'export declare const value: string\n',
+  commented: '// The value the module shows.\nexport declare const value: string\n',
+  invalid: 'export declare const value: number\n',
+}
+
+export function withDependency(t: { onTestFinished(cleanup: () => void): void }): {
+  readonly root: string
+  readonly types: string
+} {
+  const dependencies = {
+    'sample-helper': '1.0.0',
+    '@bifrost-modules/module-framework': '0.0.0',
+    react: '0.0.0',
+  }
+  const root = project(t, {
+    files: {
+      'package.json': JSON.stringify({ name: 'fixture-module', type: 'module', dependencies }),
+      'src/uses.ts': "import { value } from 'sample-helper'\nexport const shown: string = value\n",
+      'node_modules/sample-helper/package.json': JSON.stringify({
+        name: 'sample-helper',
+        version: '1.0.0',
+        types: 'index.d.ts',
+      }),
+      'node_modules/sample-helper/index.d.ts': helperTypes.valid,
+    },
+  })
+  return { root, types: join(root, 'node_modules', 'sample-helper', 'index.d.ts') }
+}
+
+// Compiler sessions that read the disk through a hook, which can change a file the moment after
+// the compiler has read it, as an edit landing between a check and its fingerprint would: the
+// compiler keeps the text it read and the disk has the new one. Each change happens once, on the
+// next read of its file. A test puts open in CompilerSession.open's place, and waiting says how
+// many changes haven't happened yet.
+export function changingAfterRead() {
+  const changes = new Map<string, string>()
+  const readFile = (name: string) => {
+    const next = changes.get(name)
+    if (next === undefined) return serverFS.useOS
+    changes.delete(name)
+    const text = readFileSync(name, 'utf8')
+    writeFileSync(name, next)
+    return text
+  }
+  const fs: FileSystemCallbacks = {
+    directoryExists: serverFS.useOS,
+    fileExists: serverFS.useOS,
+    getAccessibleEntries: serverFS.useOS,
+    realpath: serverFS.useOS,
+    stat: serverFS.useOS,
+    readFile,
+    writeFile: serverFS.error,
+    removeFile: serverFS.error,
+  }
+  return {
+    // The session's constructor is private, so this goes round it to hand the compiler these reads.
+    open: (root: string, overlay?: unknown): CompilerSession => {
+      if (overlay !== undefined) throw new Error('The hook has no overlay for a tsconfig preview.')
+      return Reflect.construct(CompilerSession, [new API({ cwd: root, fs }), root])
+    },
+    change: (file: string, text: string) => void changes.set(file, text),
+    waiting: () => changes.size,
+  }
 }

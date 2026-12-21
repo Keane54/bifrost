@@ -341,10 +341,11 @@ export class CompilerSession {
 
   // What a program read: every file it holds and every tsconfig its settings came from, each by a
   // name that doesn't depend on where the module is and the SHA-256 of its content, never its time.
-  // The module's own code is hashed as the program holds it, so an edit that lands while the check
-  // runs isn't taken for what was checked, and anything else as it is on disk. TypeScript's own
-  // libraries go by their file names, as the same compiler's are the same files whichever
-  // platform's package holds them.
+  // Every file the program holds is hashed as the program holds it, the module's own code and its
+  // dependencies alike, and each tsconfig as #configInputs gives it, so an edit that lands between
+  // the check and its fingerprint isn't taken for what was checked. TypeScript's own libraries go
+  // by their file names, as the same compiler's are the same files whichever platform's package
+  // holds them.
   #inputsOf(program: Program): Input[] {
     const { root } = this.#require().files
     const packages = new PackageLookup()
@@ -358,15 +359,13 @@ export class CompilerSession {
     const found: Input[] = []
     for (const name of names) {
       const library = libraries !== undefined && named.includes(name) && dirname(name) === libraries
-      const own = isModuleCode(root, name) ? program.getSourceFile(name)?.text : undefined
+      const checked = program.getSourceFile(name)?.text
       found.push({
         name: library ? `typescript/lib/${basename(name)}` : inputName(root, name, packages),
-        sha256: contentHash(own ?? name, own !== undefined),
+        sha256: contentHash(checked ?? name, checked !== undefined),
       })
     }
-    for (const file of this.#configFiles()) {
-      found.push({ name: inputName(root, file, packages), sha256: contentHash(file, false) })
-    }
+    found.push(...this.#configInputs(root, packages))
     return found
   }
 
@@ -982,6 +981,30 @@ export class CompilerSession {
     return scan
   }
 
+  // Every tsconfig the settings came from, by its real path, as #openConfigs finds them.
+  #configFiles(): readonly string[] {
+    const baseline = this.#requireBaseline()
+    baseline.configFiles ??= this.#openConfigs(false).files
+    return baseline.configFiles
+  }
+
+  // The tsconfigs as a fingerprint's inputs, each with the SHA-256 of its text as TypeScript parsed
+  // it when its project opened, so a tsconfig is never read again from the disk for it. The
+  // settings the program was made with were parsed earlier, when the session loaded, so the texts
+  // only describe them when the opened project that checks the entry parsed to exactly those
+  // settings. Otherwise a tsconfig changed in between, and each one's input is marked changed,
+  // which no fingerprint from a steady project has, so nothing can rest on this one.
+  #configInputs(root: string, packages: PackageLookup): Input[] {
+    const { files, texts, settled } = this.#openConfigs(true)
+    const baseline = this.#requireBaseline()
+    baseline.configFiles ??= files
+    return files.map(file => {
+      const text = texts.get(file)
+      const sha256 = !settled ? 'changed' : text === undefined ? 'gone' : contentHash(text, true)
+      return { name: inputName(root, file, packages), sha256 }
+    })
+  }
+
   // Every tsconfig the settings came from, by its real path: the module's own, the project's that
   // checks the entry, each project they reference, and every file any of them extends, at any
   // depth. The extends are as TypeScript itself followed them, from the config list of a project
@@ -989,11 +1012,16 @@ export class CompilerSession {
   // package's own tsconfig can't be read one way here and another by the compiler. The projects
   // open in a snapshot made from the baseline's, which reuses the files it already parsed, and
   // which goes once they're read, so no later check sees them. A tsconfig the compiler won't give
-  // a built project for stops the check rather than leave its configs out.
-  #configFiles(): readonly string[] {
-    const { files, tsconfig, referenced } = this.#require()
+  // a built project for stops the check rather than leave its configs out. With texts, each one's
+  // text as its project's parse read it comes too, and whether the project that checks the entry
+  // parsed to the settings the session loaded.
+  #openConfigs(texts: boolean): {
+    readonly files: readonly string[]
+    readonly texts: ReadonlyMap<string, string | undefined>
+    readonly settled: boolean
+  } {
+    const { files, tsconfig, config, referenced } = this.#require()
     const baseline = this.#requireBaseline()
-    if (baseline.configFiles !== undefined) return baseline.configFiles
     const roots = [
       ...new Set([
         files.tsconfig,
@@ -1003,18 +1031,22 @@ export class CompilerSession {
     ]
     const opened = baseline.snapshot.update({ openProjects: roots })
     try {
-      const found = new Set<string>()
+      const found = new Map<string, string | undefined>()
+      let settled = true
       for (const root of roots) {
         const project = opened.getConfiguredProject(root)
         if (project === undefined || project.dirty) {
           throw new Error("Module compiler internal error: a tsconfig's project wasn't opened.")
         }
-        for (const file of [root, ...project.program.getConfigFileNames()]) {
-          found.add(realPath(file))
+        const { program } = project
+        if (texts && root === tsconfig) settled = sameSettings(project.parsedCommandLine, config)
+        for (const file of [root, ...program.getConfigFileNames()]) {
+          const real = realPath(file)
+          if (found.has(real)) continue
+          found.set(real, texts ? program.getConfigSourceFile(file)?.text : undefined)
         }
       }
-      baseline.configFiles = [...found]
-      return baseline.configFiles
+      return { files: [...found.keys()], texts: found, settled }
     } finally {
       opened.dispose()
     }
@@ -1541,6 +1573,14 @@ function apiOf(
   const container = checker.getTypeAtLocation(access.expression).getSymbol()
   const api = container === undefined ? undefined : jsName(container.name, name.text, globals)
   return api === undefined ? undefined : { api }
+}
+
+// Whether two parses of a tsconfig give the same settings and files, whichever order the files
+// come in, as a project opened on it can list them in another order than a plain parse does.
+function sameSettings(one: ParsedCommandLine, other: ParsedCommandLine): boolean {
+  const settled = (config: ParsedCommandLine) =>
+    JSON.stringify({ ...config, fileNames: [...config.fileNames].sort() })
+  return settled(one) === settled(other)
 }
 
 // What a tsconfig's extends names, one file or a list of them.
