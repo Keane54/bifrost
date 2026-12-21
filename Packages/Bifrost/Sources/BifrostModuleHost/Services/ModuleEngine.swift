@@ -42,16 +42,6 @@ final class ModuleEngine {
         // they found, so it goes in before the context starts.
         setenv("TZ", load.timeZone, 1)
         tzset()
-        // JavaScriptCore takes its default locale from the user's languages, which the sandbox
-        // keeps out, so the user's goes in as one the host was started with, and plain
-        // toLocaleString() and Intl follow it. WebKit looks the language up in an older list of
-        // macOS's own, so one that isn't there with its region, such as en-NZ, gets another
-        // region's formats. A locale it can't use leaves the default, US English, and never stops
-        // the module.
-        if let language = HostLocale.language(of: load.locale) {
-            UserDefaults.standard.setVolatileDomain(
-                ["AppleLanguages": [language]], forName: UserDefaults.argumentDomain)
-        }
         guard let context = JSContext() else { HostExitCode.engineFailed.end() }
         self.context = context
         context.exceptionHandler = { _, exception in
@@ -161,10 +151,10 @@ final class ModuleEngine {
     // console that sends log lines, __bifrostSend for the batches, __bifrostCall for calls to
     // Bifrost and a frozen __bifrostEnvironment with the locale, the time zone and, when the code
     // line has one, the inventory, frozen all the way down so the module can't change what the SDK
-    // reads. The module sets __bifrostOnEvent itself, and the host calls it with the handler,
-    // value and seq of each event, and __bifrostOnSignal, which the host calls with each signal's
-    // name and value. The native functions come in as arguments, so the module can't reach them
-    // directly.
+    // reads. The built-ins that take a locale use the user's by default. The module sets
+    // __bifrostOnEvent itself, and the host calls it with the handler, value and seq of each
+    // event, and __bifrostOnSignal, which the host calls with each signal's name and value. The
+    // native functions come in as arguments, so the module can't reach them directly.
     private static let prelude = """
         (function (startTimer, sendBatch, sendLog, sendCall, locale, timeZone, inventory) {
           'use strict';
@@ -209,6 +199,58 @@ final class ModuleEngine {
           const environment = { locale, timeZone };
           if (typeof inventory === 'string') environment.inventory = freeze(JSON.parse(inventory));
           globalThis.__bifrostEnvironment = Object.freeze(environment);
+          // JavaScriptCore's own default is US English in here, so each built-in that takes a
+          // locale gets the user's when the module gives it none. One the module does give goes on
+          // as it is, an empty list included. A Proxy leaves everything else about the built-in
+          // alone, and its handler has no prototype, so nothing a module puts on Object.prototype
+          // becomes a trap. A plain number or sort goes to a formatter made on its first use and
+          // kept, as JavaScriptCore keeps its own, since one for each call is many times slower.
+          const { apply, construct } = Reflect;
+          const localise = (owner, name, { at = 0, kind, once } = {}) => {
+            const fill = (args) => {
+              if (args[at] === undefined) args[at] = locale;
+              return args;
+            };
+            const value = new Proxy(owner[name], {
+              __proto__: null,
+              apply: (target, self, args) =>
+                typeof self === kind && args[at] === undefined && args[at + 1] === undefined
+                  ? once(self, args[0])
+                  : apply(target, self, fill(args)),
+              construct: (target, args, made) => construct(target, fill(args), made),
+            });
+            Object.defineProperty(owner, name, { value });
+            return value;
+          };
+          const localiseAll = () => {
+            const { NumberFormat, Collator } = Intl;
+            let format;
+            let compare;
+            const numbers = (value) => (format ??= new NumberFormat(locale).format)(value);
+            const strings = (a, b) => (compare ??= new Collator(locale).compare)(a, b);
+            for (const name of Object.getOwnPropertyNames(Intl)) {
+              if (typeof Intl[name].supportedLocalesOf !== 'function') continue;
+              const value = localise(Intl, name);
+              Object.defineProperty(value.prototype, 'constructor', { value });
+            }
+            for (const name of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
+              localise(Date.prototype, name);
+            }
+            localise(Number.prototype, 'toLocaleString', { kind: 'number', once: numbers });
+            localise(BigInt.prototype, 'toLocaleString');
+            localise(Array.prototype, 'toLocaleString');
+            localise(Object.getPrototypeOf(Uint8Array.prototype), 'toLocaleString');
+            const sort = { at: 1, kind: 'string', once: strings };
+            localise(String.prototype, 'localeCompare', sort);
+            localise(String.prototype, 'toLocaleLowerCase');
+            localise(String.prototype, 'toLocaleUpperCase');
+          };
+          // With a locale JavaScriptCore doesn't take, its own default stays and the module starts.
+          let known = false;
+          try {
+            known = Intl.DateTimeFormat.supportedLocalesOf(locale).length > 0;
+          } catch {}
+          if (known) localiseAll();
           // Each waiting call keeps its promise's resolve and reject here until its result comes.
           const calls = new Map();
           const refusal = (code, message) => Object.assign(new Error(message), { code });

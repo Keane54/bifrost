@@ -65,17 +65,16 @@ as `fetch` or `Math.sumPrecise`, is an error, whether the dependency has code or
 doesn't look for packages that patch globals. If you want your own implementation of something,
 define it in your own code, or import it by name from the package that has it and call that.
 
-Dates and numbers follow the user without you passing anything: local time is theirs, and plain
-`toLocaleString()`, `localeCompare` and `Intl` use their language and region. JavaScriptCore doesn't
-know every pairing of the two, though, and swaps in another region for one it doesn't, so English in
-New Zealand or Germany comes out in US format. When a date has to be right for them as well, pass
-the exact locale, which the host sets on `__bifrostEnvironment` with the time zone. The framework
-doesn't type that global, so declare it in the file that reads it:
+Dates, numbers and sorting follow the user without you passing anything: local time is theirs, and
+plain `toLocaleString()`, `localeCompare` and `Intl` use their language and region. Leave the locale
+out or pass `undefined` for that, as in `toLocaleTimeString(undefined, { hour: '2-digit' })`. A
+locale you do pass is used as it is, and an empty list, `[]`, gives US English in Bifrost. If you
+need to know the user's locale, to pick a translation say, the host sets it on
+`__bifrostEnvironment` with the time zone. The framework doesn't type that global, so declare it in
+the file that reads it:
 
 ```ts
 declare const __bifrostEnvironment: { readonly locale: string; readonly timeZone: string }
-
-const day = new Date().toLocaleDateString(__bifrostEnvironment.locale)
 ```
 
 ### Compatibility reference
@@ -914,11 +913,9 @@ holds the text its Load turns the manifest down with.
 
 The harness runs your module as the host does, but a few things can't be the same:
 
-- Local time and the locale plain `toLocaleString()` and `Intl` use are the test process's own, as
-  one Node process has one of each, so `timeZone` and `locale` only reach `__bifrostEnvironment`.
-  Run the test with `TZ` or `LC_ALL` set, such as `TZ=Asia/Tokyo LC_ALL=de_DE pnpm test`, to try
-  others. Node also knows more pairings of language and region than JavaScriptCore does, so English
-  in New Zealand comes out right in a test and in US format in Bifrost.
+- Local time is the test process's own, as one Node process has one time zone, so `timeZone` only
+  reaches `__bifrostEnvironment`. Run the test with `TZ` set, such as `TZ=Asia/Tokyo pnpm test`, to
+  try another one.
 - A promise your module rejects and never handles fails the test, where Bifrost would only drop it,
   so catch what your calls can refuse, as the hooks do.
 - Jobs answer at once, as they do with Use sample data on, where a real one waits for Refresh, and

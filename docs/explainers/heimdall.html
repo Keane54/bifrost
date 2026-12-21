@@ -233,10 +233,10 @@ still says hello with the real outcomes, so Bifrost knows which probe got throug
 <div class="grid2">
   <div class="card go"><h3>The code line</h3><p>The code goes to the host once, as one line of up to 8 MiB that
   also carries your locale and time zone, because the host has an empty environment and its sandbox keeps
-  preferences out, and the host inventory, what this build implements. The host sets <code>TZ</code> and
-  your language before its context starts, so dates come out in your time and your format, and gives the
-  module all three on a frozen <code>__bifrostEnvironment</code>, the inventory frozen all the way down. After
-  that, a line to the host can be at most 64 KiB and a line from it at most 1 MiB.</p></div>
+  preferences out, and the host inventory, what this build implements. The host sets <code>TZ</code> before its
+  context starts and gives the built-ins that take a locale yours by default, so dates come out in your time
+  and your format, and it gives the module all three on a frozen <code>__bifrostEnvironment</code>, the
+  inventory frozen all the way down. After that, a line to the host can be at most 64 KiB and a line from it at most 1 MiB.</p></div>
   <div class="card go"><h3>The globals</h3><p>The module gets <code>setTimeout</code>,
   <code>clearTimeout</code>, <code>queueMicrotask</code>, a <code>console</code> that sends log lines,
   <code>__bifrostSend</code> for its screen changes and <code>__bifrostCall</code> for calls to Bifrost, which
