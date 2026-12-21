@@ -23,7 +23,8 @@ import type { TestContext } from 'vitest'
 import { test } from 'vitest'
 
 import type { Declarations, InputRecord, Resolve } from '../src/build/inputs.ts'
-import { bundlerHelpers, checkInputs, inputCodes } from '../src/build/inputs.ts'
+import { bundlerHelpers, checkInputs, inputCodes, standInIds } from '../src/build/inputs.ts'
+import { nameResolver } from '../src/build/vite.ts'
 
 // A new folder with the files given, a link for each value that starts with ->, and the module in
 // its notes folder, which the rule judges from. Paths come back real, as the bundler gives them.
@@ -43,13 +44,14 @@ type At = (name: string) => string
 
 const pkg = (fields: Declarations & Record<string, unknown>) => JSON.stringify(fields)
 
-// Looks a name up as Node does: the nearest node_modules folder with the package, then its root
-// export, its main or index.js, or package.json when that's asked for and its exports allow it.
-const resolver =
-  (aliases: Record<string, string> = {}): Resolve =>
-  async (name, importer) => {
+// Looks a name up as Rolldown's resolver does, through the Vite layer's own adapter: the nearest
+// node_modules folder with the package, then its root export, its main or index.js, or
+// package.json when that's asked for. Like Rolldown's, it throws for a subpath the package's
+// exports don't have, its root included, rather than giving null.
+const resolver = (aliases: Record<string, string> = {}): Resolve =>
+  nameResolver(async (name, importer) => {
     const alias = aliases[name]
-    if (alias !== undefined) return alias
+    if (alias !== undefined) return { id: alias, external: false }
     const parts = name.split('/')
     const scoped = name.startsWith('@')
     const packageName = parts.slice(0, scoped ? 2 : 1).join('/')
@@ -59,22 +61,31 @@ const resolver =
       if (!existsSync(join(folder, 'package.json'))) continue
       const json = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'))
       const exports = json.exports as Record<string, string> | undefined
-      if (subpath === 'package.json') {
-        return exports === undefined || exports['./package.json'] ? join(folder, subpath) : null
+      const key = subpath === '' ? '.' : `./${subpath}`
+      const target =
+        exports === undefined
+          ? subpath === ''
+            ? (json.main ?? 'index.js')
+            : subpath
+          : exports[key]
+      if (target === undefined) {
+        throw new Error(`Errored while resolving "${packageName}": "${key}" is not exported`)
       }
-      const main = exports === undefined ? (json.main ?? 'index.js') : exports['.']
-      return main === undefined ? null : join(folder, main)
+      return { id: join(folder, target), external: false }
     }
     return null
-  }
+  })
 
 // A record of modules, each with the modules that import it.
 const record = (
   modules: [string, ...string[]][],
-  builtins: InputRecord['builtins'] = [],
+  more: Partial<Omit<InputRecord, 'modules'>> = {},
 ): InputRecord => ({
   modules: modules.map(([id, ...importers]) => ({ id, importers, external: false })),
-  builtins,
+  builtins: [],
+  standIns: [],
+  stylesheets: [],
+  ...more,
 })
 
 const refusals = async (
@@ -348,6 +359,8 @@ test('aNodeBuiltInAndAnUnresolvedImportAreRefused', async t => {
       { importer: depA, name: 'fs' },
       { importer: module, name: 'node:path' },
     ],
+    standIns: [],
+    stylesheets: [],
   }
   assert.deepEqual(await refusals(root, input), [
     {
@@ -425,6 +438,8 @@ test('theFindingsDontDependOnTheRecordsOrder', async t => {
     const shuffled: InputRecord = {
       modules: shuffle(base.modules).map(each => ({ ...each, importers: shuffle(each.importers) })),
       builtins: [],
+      standIns: [],
+      stylesheets: [],
     }
     assert.deepEqual(await refusals(root, shuffled), expected)
   }
@@ -438,3 +453,93 @@ function shuffle<T>(items: readonly T[]): T[] {
   }
   return copy
 }
+
+// A built-in the importing package maps to false in its browser field is one it says it does
+// without in a browser build, so the empty module the bundler gives it passes, written either
+// way. One without that mapping is still refused.
+test('aBuiltInThePackageMapsToFalseInItsBrowserFieldPasses', async t => {
+  const { root, at } = layout(t, {
+    ...installed,
+    'notes/node_modules/.pnpm/dep-a@1/node_modules/dep-a/package.json': pkg({
+      name: 'dep-a',
+      dependencies: { 'dep-b': '1' },
+      browser: { fs: false, './node.js': './browser.js' },
+    }),
+  })
+  const depA = at('notes/node_modules/dep-a/index.js')
+  const module = at('notes/src/module.tsx')
+  const input = installedRecord(at, [standInIds.builtin, depA, module])
+  const builtins = [
+    { importer: depA, name: 'fs' },
+    { importer: depA, name: 'node:fs' },
+    { importer: module, name: 'fs' },
+  ]
+  assert.deepEqual(
+    (await refusals(root, { ...input, builtins })).map(each => each.message),
+    ["src/module.tsx imports fs. Bifrost modules can't use Node.js APIs."],
+  )
+})
+
+// Vite's stand-in for a built-in passes only for the built-ins the record says it stands in for,
+// by name when its id has one, and a name that asks for the stand-in itself is refused, so nothing
+// without an owner gets in under its id. The same goes for the stand-in for a stylesheet.
+test('aStandInPassesOnlyForWhatItStandsInFor', async t => {
+  const { root, at } = layout(t, installed)
+  const module = at('notes/src/module.tsx')
+  const outside = (name: string) => `Can't bundle ${name}. It's outside the module's dependencies.`
+  const cases: [InputRecord, string[]][] = [
+    [installedRecord(at, [standInIds.builtin, module]), [outside(standInIds.builtin)]],
+    [
+      record([[module], [`${standInIds.builtin}:fs`, module]], {
+        builtins: [{ importer: module, name: 'path' }],
+      }),
+      [
+        outside(`${standInIds.builtin}:fs`),
+        "src/module.tsx imports path. Bifrost modules can't use Node.js APIs.",
+      ],
+    ],
+    [
+      record([[module], [`${standInIds.builtin}:anything`, module]], {
+        standIns: [{ importer: module, name: `${standInIds.builtin}:anything` }],
+      }),
+      [outside(`${standInIds.builtin}:anything`)],
+    ],
+    [record([[module], [standInIds.stylesheet, module]]), [outside('bifrost:stylesheet')]],
+  ]
+  for (const [input, messages] of cases) {
+    assert.deepEqual(
+      (await refusals(root, input)).map(each => each.message),
+      messages,
+    )
+  }
+})
+
+// A stylesheet is refused by its own code, at the file that imports it, naming the stylesheet,
+// with no words until they're approved.
+test('aStylesheetIsRefusedByItsOwnCode', async t => {
+  const { root, at } = layout(t, { ...installed, 'notes/src/a.css': '', 'notes/src/b.scss': '' })
+  const module = at('notes/src/module.tsx')
+  const panel = at('notes/src/panel.ts')
+  const input = record([[module], [panel, module], [standInIds.stylesheet, module, panel]], {
+    stylesheets: [
+      { importer: module, name: at('notes/src/a.css') },
+      { importer: panel, name: at('notes/src/b.scss') },
+    ],
+  })
+  assert.deepEqual(await refusals(root, input), [
+    { code: inputCodes.stylesheet, file: 'src/module.tsx', message: '', input: 'src/a.css' },
+    { code: inputCodes.stylesheet, file: 'src/panel.ts', message: '', input: 'src/b.scss' },
+  ])
+})
+
+// Every helper on the closed list passes with no owner: Rolldown's runtime and its helper for an
+// import() of a template literal, and Oxc's legacy decorator helpers in both their forms.
+test('everyHelperOnTheClosedListPasses', async t => {
+  const { root, at } = layout(t, installed)
+  const module = at('notes/src/module.tsx')
+  assert.equal(bundlerHelpers.length, 8)
+  assert.ok(bundlerHelpers.includes('\0rolldown_dynamic_import_helper.js'))
+  assert.ok(bundlerHelpers.includes('\0@oxc-project+runtime@0.163.0/helpers/decorate.js'))
+  const input = record([[module], ...bundlerHelpers.map(id => [id, module] as [string, string])])
+  assert.deepEqual(await refusals(root, input), [])
+})

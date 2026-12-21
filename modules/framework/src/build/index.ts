@@ -26,7 +26,8 @@ export { checkTag, parseVersion } from './version.ts'
 // The module's code as one script the host runs as it is: an IIFE for ES2026, built with Vite in
 // library mode, with React's production build inside and nothing it would need to load later. A
 // file outside the module's declared dependencies, or code macOS 26.0's JavaScriptCore can't run,
-// is refused, and a refused bundle throws a BuildError with a finding for each thing it found.
+// is refused, and a refused bundle throws a BuildError with a finding for each thing it found,
+// and those findings, as the formatter renders them, as its message.
 // What the bundler says that doesn't stop it, such as a warning about the module's tsconfig, is
 // printed to stderr in the formatter's layout.
 export async function bundle(options: BundleOptions): Promise<string> {

@@ -1844,7 +1844,7 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
 // bifrost-module command calls it: not the build, not the compiler and nothing a module bundles.
 //
 // The same goes for the bundler: only the Vite layer, build/vite.ts, imports Vite, Rolldown or
-// Vitest, so changing bundler means changing that one file.
+// Vitest, or their scoped packages and Oxc's, so changing bundler means changing that one file.
 test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
   const production = ['framework/src', 'create-module/src', 'protocol', 'host-check', 'scripts']
   const files = production.flatMap(folder =>
@@ -1865,7 +1865,10 @@ test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
       .map(file => relative(modules, file).split(sep).join('/'))
       .sort()
   assert.deepEqual(importers(typescript), ['framework/src/build/compiler/adapter.ts'])
-  const bundler = new RegExp(`${by}['"](?:vite|vitest|rolldown)(?:/[^'"]*)?['"]`)
+  const bundler = new RegExp(
+    `${by}['"](?:vite|vitest|rolldown|@rolldown/[^'"/]+|@vitest/[^'"/]+|@oxc-project/[^'"/]+)` +
+      `(?:/[^'"]*)?['"]`,
+  )
   assert.deepEqual(importers(bundler), ['framework/src/build/vite.ts'])
   const formatter = 'framework/src/format.ts'
   const eir = 'framework/src/eir/'

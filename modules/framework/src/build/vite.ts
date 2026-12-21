@@ -15,6 +15,7 @@ import { resolve } from 'node:path'
 import type { InlineConfig, Logger, Plugin, Rollup } from 'vite'
 
 import type { BuiltinImport, InputRecord, RecordedModule, Resolve } from './inputs.ts'
+import { standInIds } from './inputs.ts'
 import type { Parse, SourceMap } from './syntax.ts'
 
 // The edition module.js is for. Vite 8.4.4, Rolldown 1.5.1 and Oxc all take ES2026, and the guard
@@ -86,16 +87,24 @@ export async function parser(): Promise<Parse> {
 }
 
 // The stand-in Vite gives a Node built-in in a browser build, and the warning it gives with it.
-const builtinStandIn = '__vite-browser-external'
+const builtinStandIn = standInIds.builtin
 const externalized = (each: BuiltinImport) =>
   `Module "${each.name}" has been externalized for browser compatibility, imported by ` +
   `"${each.importer}".`
+
+// A stylesheet, by its extension, which Vite would compile into a CSS file beside module.js that
+// Bifrost never loads. The plugin takes each one out of Vite's hands, as an empty module under
+// the rule's stand-in id, so the input rule can refuse it by name rather than Vite failing on it
+// in its own words.
+const styleLanguages = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)$/
 
 export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bundled<T>> {
   const { mergeConfig, build } = await vite()
   const root = resolve(request.root)
   const logs: BundlerLog[] = []
   const builtins: BuiltinImport[] = []
+  const standIns: BuiltinImport[] = []
+  const stylesheets: BuiltinImport[] = []
   // What the plugin's hooks found, kept in one place as they run inside the build.
   const found: { record?: InputRecord; inspected?: T; failure?: { error: unknown } } = {}
 
@@ -105,27 +114,57 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
     enforce: 'pre',
     // A Node built-in Vite stands in for is noted with its importer, as the stand-in's id names
     // neither. Only a name that is a built-in is looked at, and the hook answers nothing, so the
-    // name then resolves exactly as it would without it and module.js comes out the same.
+    // name then resolves exactly as it would without it and module.js comes out the same. A name
+    // that asks for the stand-in itself is noted too, and a stylesheet is noted and stood in for.
     async resolveId(source, importer, options) {
-      if (importer === undefined || !isBuiltin(source)) return null
+      if (importer === undefined) return null
+      if (source.startsWith(builtinStandIn)) standIns.push({ importer, name: source })
+      if (styleLanguages.test(source.split('?')[0] ?? source)) {
+        const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
+        stylesheets.push({ importer, name: resolved?.id.split('?')[0] ?? source })
+        return { id: standInIds.stylesheet, moduleSideEffects: false }
+      }
+      if (!isBuiltin(source)) return null
       const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
       if (resolved?.id.startsWith(builtinStandIn)) builtins.push({ importer, name: source })
       return null
     },
+    load(id) {
+      return id === standInIds.stylesheet ? 'export default undefined\n' : null
+    },
     async buildEnd(error) {
       if (error !== undefined) return
-      const modules: RecordedModule[] = [...this.getModuleIds()].map(id => {
+      const ids = [...this.getModuleIds()]
+      // Each module's importers, from both ends of each import, as Rolldown gives a module it
+      // left out of the bundle no importers of its own, only the importer's importedIds.
+      const importersOf = new Map<string, Set<string>>(ids.map(id => [id, new Set<string>()]))
+      for (const id of ids) {
         const info = this.getModuleInfo(id)
-        const importers = new Set([...(info?.importers ?? []), ...(info?.dynamicImporters ?? [])])
-        return { id, importers: [...importers].sort(byCodePoint), external: info?.code == null }
-      })
-      const sorted = modules.sort((one, other) => byCodePoint(one.id, other.id))
-      const record = { modules: sorted, builtins: [...builtins].sort(byImport) }
-      found.record = record
-      const resolveName: Resolve = async (name, importer) => {
-        const found = await this.resolve(name, importer, { skipSelf: true })
-        return found === null || found.external !== false ? null : (found.id.split('?')[0] ?? null)
+        for (const each of [...(info?.importers ?? []), ...(info?.dynamicImporters ?? [])]) {
+          importersOf.get(id)?.add(each)
+        }
+        for (const each of [
+          ...(info?.importedIds ?? []),
+          ...(info?.dynamicallyImportedIds ?? []),
+        ]) {
+          importersOf.get(each)?.add(id)
+        }
       }
+      const modules: RecordedModule[] = ids.map(id => ({
+        id,
+        importers: [...(importersOf.get(id) ?? [])].sort(byCodePoint),
+        external: this.getModuleInfo(id)?.code == null,
+      }))
+      const record = {
+        modules: modules.sort((one, other) => byCodePoint(one.id, other.id)),
+        builtins: [...builtins].sort(byImport),
+        standIns: [...standIns].sort(byImport),
+        stylesheets: [...stylesheets].sort(byImport),
+      }
+      found.record = record
+      const resolveName = nameResolver((name, importer) =>
+        this.resolve(name, importer, { skipSelf: true }),
+      )
       try {
         found.inspected = await request.inspect(record, resolveName)
       } catch (error) {
@@ -181,6 +220,9 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
         onLog(level, log) {
           if (level === 'warn') logs.push(plain('warn', log))
         },
+        // Licence notices stay in module.js, as React's MIT licence asks of every copy, and the
+        // guard never sees a comment.
+        output: { comments: { legal: true } },
       },
     },
   }
@@ -233,6 +275,18 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
 }
 
 const nothing = { code: null, map: null, inspected: null, changes: [] } as const
+
+// The input rule's resolver over Rolldown's: the file a name leads to, or null. Rolldown's throws,
+// rather than giving null, for a package whose exports have no root, such as @babel/runtime, so
+// a name that doesn't resolve either way is null, and the rule looks elsewhere for the package.
+export function nameResolver(
+  resolveId: (name: string, importer: string) => Promise<{ id: string; external: unknown } | null>,
+): Resolve {
+  return async (name, importer) => {
+    const found = await resolveId(name, importer).catch(() => null)
+    return found === null || found.external !== false ? null : (found.id.split('?')[0] ?? null)
+  }
+}
 
 // Which change a warning is, by Rolldown's code, or undefined for any other warning.
 function changedForm(log: BundlerLog): SemanticChange['form'] | undefined {

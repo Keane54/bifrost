@@ -246,14 +246,19 @@ package it declares in `dependencies` or `optionalDependencies`, and from what t
 declare in turn, judged by where each file really is once links are followed. So a file outside
 the module, a package you only have in `devDependencies`, a build or test tool, or a package that
 only resolves because something else installed it, is refused with the file and the package
-named, and so is one of Node's modules, such as `fs`, as Bifrost modules can't use Node.js APIs.
-Then `module.js` itself, as it'll be written, has to be code that JavaScriptCore on macOS 26.0
-parses, so decorators, auto-accessors, `using` and `await using` declarations, `import.meta`,
+named, and so is one of Node's modules, such as `fs`, as Bifrost modules can't use Node.js APIs,
+unless the package that imports it maps it to `false` in its `browser` field, which says it does
+without it and gets an empty module instead. A stylesheet is refused too, as there's no page for
+it to style. Then `module.js` itself, as it'll be written, has to be code that JavaScriptCore on
+macOS 26.0 parses, so decorators, auto-accessors, `using` and `await using` declarations,
 `import.defer()`, `import.source()` and an `import()` the build couldn't resolve are each refused,
-at their place in your code or with the dependency they came from. Regular expressions are checked
-with Node's own, which catches one that no engine takes but not every difference between the two.
-Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001, in the output and in
-`--json`, and none of them touches `dist`.
+at their place in your code or with the dependency they came from. `import.meta` is refused too,
+apart from what Vite replaces as it builds: `import.meta.env`, where `MODE` reads "production",
+`PROD` true, `DEV` false, `BASE_URL` "/" and anything else undefined, `import.meta.hot`, which is
+undefined, and `import.meta.glob`, which becomes ordinary imports the checks above judge. Regular
+expressions are checked with Node's own, which catches one that no engine takes but not every
+difference between the two. Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001,
+in the output and in `--json`, and none of them touches `dist`.
 
 ## Building blocks
 

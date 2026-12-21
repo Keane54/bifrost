@@ -11,6 +11,7 @@ import type { TestContext } from 'vitest'
 import { test } from 'vitest'
 
 import type { InputRecord } from '../src/build/inputs.ts'
+import { checkSyntax } from '../src/build/syntax.ts'
 import type { BundleRequest, FixtureOverlay } from '../src/build/vite.ts'
 import { bundleTarget, bundleWithVite, parser } from '../src/build/vite.ts'
 
@@ -79,6 +80,8 @@ test('aModuleIsOneIifeWithItsMapBesideIt', async t => {
       { id: join(root, 'src', 'module.ts'), importers: [], external: false },
     ],
     builtins: [],
+    standIns: [],
+    stylesheets: [],
   })
   assert.deepEqual(bundled.inspected, bundled.record)
 })
@@ -229,4 +232,100 @@ test('aBuildInATestWorkerIsAProductionBuild', async t => {
   })
   const bundled = await bundle(root)
   assert.equal(bundled.code, 'console.log(`production`,!1,!0,`production`);')
+})
+
+// Licence notices stay in module.js, as the licences of the packages a module bundles, React's
+// among them, ask of every copy, and the guard still passes the code, as it never sees a comment.
+test('aDependencysLicenceNoticeStaysInModuleJs', async t => {
+  const root = folder(t, {
+    'package.json': JSON.stringify({ name: 'm', dependencies: { dep: '1' } }),
+    'src/module.ts': "import { k } from 'dep'\nconsole.log(k())\n",
+    ...dep('dep', '/** @license Dep 1.0\n * Released under MIT.\n */\nexport const k = () => 1\n'),
+  })
+  const code = (await bundle(root)).code ?? ''
+  assert.ok(code.includes('/** @license Dep 1.0\n* Released under MIT.\n*/'), code)
+  assert.deepEqual(checkSyntax(code, await parser()), [])
+})
+
+// An import the bundler couldn't resolve is a module with no importers of its own in Rolldown's
+// record, so its importer comes from the other end of the import.
+test('anUnresolvedImportKeepsItsImporter', async t => {
+  const root = folder(t, { 'src/module.ts': "import { x } from 'not-installed'\nconsole.log(x)\n" })
+  const record = (await bundle(root)).record
+  assert.deepEqual(
+    record?.modules.find(each => each.id === 'not-installed'),
+    { id: 'not-installed', importers: [join(root, 'src', 'module.ts')], external: true },
+  )
+})
+
+// A stylesheet never reaches Vite's CSS pipeline: it's noted with its importer and stood in for by
+// an empty module, so the rule can refuse it by name, and Vite has nothing to fail on.
+test('aStylesheetIsNotedAndStoodInFor', async t => {
+  const root = folder(t, {
+    'src/module.ts': "import './a.css'\nimport text from './b.scss?inline'\nconsole.log(text)\n",
+    'src/a.css': 'body { color: red }\n',
+    'src/b.scss': 'p { color: blue }\n',
+  })
+  const bundled = await bundle(root)
+  assert.ok(bundled.code !== null)
+  assert.deepEqual(bundled.logs, [])
+  assert.deepEqual(bundled.record?.stylesheets, [
+    { importer: join(root, 'src', 'module.ts'), name: join(root, 'src', 'a.css') },
+    { importer: join(root, 'src', 'module.ts'), name: join(root, 'src', 'b.scss') },
+  ])
+  assert.ok(bundled.record?.modules.some(each => each.id === '\0bifrost:stylesheet'))
+})
+
+// Two of the bundler's own helpers: Rolldown's for an import() of a template literal, which it
+// resolves to every file the template can name, leaving no import() behind, and Oxc's CommonJS
+// helper for a legacy decorator in a file with no import or export.
+test('theBundlersHelpersComeUnderTheirOwnIds', async t => {
+  const template = folder(t, {
+    'src/module.ts':
+      'const n = globalThis.n ?? "a"\nimport(`./parts/\u0024{n}.ts`).then(m => console.log(m.v))\n',
+    'src/parts/a.ts': 'export const v = 1\n',
+    'src/parts/b.ts': 'export const v = 2\n',
+  })
+  const imported = await bundle(template)
+  assert.ok(
+    imported.record?.modules.some(each => each.id === '\0rolldown_dynamic_import_helper.js'),
+  )
+  assert.doesNotMatch(imported.code ?? '', /import\(/)
+  const decorated = folder(t, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { experimentalDecorators: true } }),
+    'src/module.ts': [
+      'function dec(t: unknown, k: string, d: PropertyDescriptor) { return d }',
+      'class A { @dec m() { return 2 } }',
+      'console.log(new A().m())',
+      '',
+    ].join('\n'),
+  })
+  const ids = (await bundle(decorated)).record?.modules.map(each => each.id)
+  assert.ok(ids?.includes('\0@oxc-project+runtime@0.163.0/helpers/decorate.js'), String(ids))
+})
+
+// What Vite does with import.meta before Rolldown sees it, as the guide says: import.meta.env is
+// replaced, MODE with production and anything Bifrost doesn't set with undefined, import.meta.hot
+// is undefined, and import.meta.glob becomes ordinary imports, which the input rule judges. Any
+// other use reaches Rolldown, which empties it and says so, and the build refuses it.
+test('viteReplacesImportMetaEnvAndTheRestIsAChange', async t => {
+  const root = folder(t, {
+    'src/module.ts': [
+      'const parts = import.meta.glob("./parts/*.ts", { eager: true })',
+      'console.log(import.meta.env.MODE, import.meta.env.FOO, typeof import.meta.hot, parts)',
+      'console.log(import.meta.env.BASE_URL)',
+      '',
+    ].join('\n'),
+    'src/parts/a.ts': 'export const v = 1\n',
+  })
+  const replaced = await bundle(root)
+  assert.deepEqual(replaced.changes, [])
+  assert.match(replaced.code ?? '', /console\.log\(`production`,void 0,`undefined`,/)
+  assert.match(replaced.code ?? '', /console\.log\(`\/`\)/)
+  assert.ok(replaced.record?.modules.some(each => each.id === join(root, 'src', 'parts', 'a.ts')))
+  const other = folder(t, { 'src/module.ts': 'console.log(import.meta.url)\n' })
+  assert.deepEqual(
+    (await bundle(other)).changes.map(each => [each.form, each.log.code]),
+    [['meta', 'EMPTY_IMPORT_META']],
+  )
 })

@@ -16,7 +16,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { moduleLimits } from '../blocks/schema.ts'
 import type { Finding } from '../format.ts'
-import { buildFailed } from '../format.ts'
+import { buildFailed, formatText } from '../format.ts'
 import type { Validation } from './check.ts'
 import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
@@ -69,7 +69,9 @@ export interface OwnedBy {
 
 // The bundle step: Vite's bundle, then the input rule on what it read and the guard on what it
 // made, with what Vite said that changes how the code runs refused as well. A refusal throws a
-// BuildError with every finding, the bundler's warnings among them, under the heading given.
+// BuildError with every finding, the bundler's warnings among them, under the heading given, or
+// with no heading, as bundle() has no folder to name, the findings themselves as the formatter
+// renders them.
 export async function bundleChecked(
   options: BundleOptions & FixtureOptions & { readonly out?: string; readonly heading?: string },
 ): Promise<CheckedBundle> {
@@ -89,10 +91,13 @@ export async function bundleChecked(
   })
   const shown = (path: string) => fromModule(root, path)
   const refuse = (findings: readonly Finding[]): never => {
-    throw new BuildError(options.heading ?? '', findings)
+    throw new BuildError(options.heading ?? formatText({ findings }), findings)
   }
+  // Rolldown can refuse the bundle after the input rule has run, as when it writes the chunk, so
+  // what the rule found goes with Rolldown's errors.
   if (bundled.code === null || bundled.inspected === null) {
-    return refuse(bundled.logs.map(log => logFinding(log, shown)))
+    const judged = bundled.inspected?.findings ?? []
+    return refuse([...judged, ...bundled.logs.map(log => logFinding(log, shown))])
   }
   const { code, map, inspected, changes, logs } = bundled
   const owners = inspected.owners

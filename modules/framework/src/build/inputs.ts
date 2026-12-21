@@ -19,8 +19,9 @@
 //   that calls itself react can't stand in for the real one. A package with no root export is
 //   found through its package.json, or failing that the node_modules folders above the importer.
 // - A module the bundler made itself passes only when it's on the closed list of the bundler's
-//   own helpers, and the stand-in Vite gives a Node built-in is refused, naming the importer and
-//   the built-in.
+//   own helpers. A Node built-in is refused, naming the importer and the built-in, unless the
+//   importing package maps it to false in its browser field, and so is a stylesheet; their
+//   stand-ins pass only for the imports the record says they stand in for.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
@@ -34,7 +35,8 @@ export interface RecordedModule {
   readonly external: boolean
 }
 
-// A Node built-in a module imported, which Vite gave its empty stand-in for.
+// A name a module imported, with the module: a Node built-in Vite gave its empty stand-in for, a
+// name that asks for that stand-in itself, or a stylesheet, which the bundler stood in for.
 export interface BuiltinImport {
   readonly importer: string
   readonly name: string
@@ -43,6 +45,8 @@ export interface BuiltinImport {
 export interface InputRecord {
   readonly modules: readonly RecordedModule[]
   readonly builtins: readonly BuiltinImport[]
+  readonly standIns: readonly BuiltinImport[]
+  readonly stylesheets: readonly BuiltinImport[]
 }
 
 // Where a name leads from an importer, as the bundler's resolver finds it: the file's path, or
@@ -58,6 +62,8 @@ export interface Declarations {
   readonly peerDependencies?: Readonly<Record<string, string>>
   readonly devDependencies?: Readonly<Record<string, string>>
   readonly bundledDependencies?: readonly string[] | boolean
+  // A package's browser field, which can map a module it imports to false, an empty module.
+  readonly browser?: string | Readonly<Record<string, string | false>>
   readonly bundleDependencies?: readonly string[] | boolean
 }
 
@@ -95,24 +101,38 @@ export const inputCodes = Object.freeze({
   tool: 'BF-INP-005',
   outFolder: 'BF-INP-006',
   builtin: 'BF-INP-007',
+  // A stylesheet, which module.js has no use for, as the host has no page to style. Its words
+  // aren't approved yet, so its message is empty and its fields say which file.
+  stylesheet: 'BF-INP-008',
 })
 
 // The bundler's own helpers, by id, which the bundle may read without an owner: Rolldown's
-// runtime, and the helpers of the Oxc runtime Rolldown carries that lower TypeScript's legacy
-// decorators, which a module's tsconfig can ask for with experimentalDecorators. Their ids name
-// the Oxc runtime's version, so a Vite that brings another refuses them until the list follows.
-// Library mode leaves out Vite's browser preload helper, so it's not here, and nothing else
-// without an owner passes.
-const oxcHelper = (name: string) => `\0@oxc-project+runtime@0.163.0/helpers/esm/${name}.js`
+// runtime, its helper for an import() of a template literal, which it resolves to the files the
+// template can name, and the helpers of the Oxc runtime Rolldown carries that lower TypeScript's
+// legacy decorators, which a module's tsconfig can ask for with experimentalDecorators, in their
+// ES module form and the CommonJS one a file with no import or export gets. Their ids name the Oxc
+// runtime's version, so a Vite that brings another refuses them until the list follows. Library
+// mode leaves out Vite's browser preload helper, so it's not here, and nothing else without an
+// owner passes.
+const oxcHelpers = ['decorate', 'decorateMetadata', 'decorateParam'].flatMap(name => [
+  `\0@oxc-project+runtime@0.163.0/helpers/esm/${name}.js`,
+  `\0@oxc-project+runtime@0.163.0/helpers/${name}.js`,
+])
 export const bundlerHelpers: readonly string[] = Object.freeze([
   '\0rolldown/runtime.js',
-  oxcHelper('decorate'),
-  oxcHelper('decorateMetadata'),
-  oxcHelper('decorateParam'),
+  '\0rolldown_dynamic_import_helper.js',
+  ...oxcHelpers,
 ])
 
-// The id Vite gives every Node built-in it stands in for in a browser build.
-const builtinStandIn = '__vite-browser-external'
+// The ids the bundler stands in under: Vite's for every Node built-in in a browser build, which is
+// that id alone in production and that id with the built-in's name after a colon otherwise, and
+// the Vite layer's for a stylesheet. Each passes only for the imports the record says it stands
+// in for.
+export const standInIds = Object.freeze({
+  builtin: '__vite-browser-external',
+  stylesheet: '\0bifrost:stylesheet',
+})
+const builtinStandIn = standInIds.builtin
 
 // Bundlers, test runners, compilers and their parts, which never belong in module.js.
 const toolNames = [
@@ -156,8 +176,11 @@ export async function checkInputs(
   const owners = new Map<string, Owner>()
   const found = new Map<string, Finding>()
   const shown = (path: string) => relative(root, path).split(sep).join('/')
+  // One finding for each text, so a package an importing package doesn't declare is named once
+  // however many of its files it reads, and one for each place and file when there's no text yet.
   const refuse = (finding: Finding) => {
-    const key = `${finding.code}\n${finding.message}`
+    const { code, file, message, input } = finding
+    const key = message === '' ? `${code}\n${file}\n${input}` : `${code}\n${message}`
     if (!found.has(key)) found.set(key, finding)
   }
 
@@ -217,10 +240,23 @@ export async function checkInputs(
     return located.get(key) ?? null
   }
 
+  // A stand-in passes only for imports the record says it stands in for: Vite's for a built-in
+  // the importer imported, by name when the id has one, and the stylesheet one for a stylesheet.
+  const standsIn = (id: string, importers: readonly string[]): boolean => {
+    const named = id.startsWith(`${builtinStandIn}:`) ? id.slice(builtinStandIn.length + 1) : null
+    const accounted = (list: readonly BuiltinImport[]) =>
+      importers.length > 0 &&
+      importers.every(importer =>
+        list.some(each => each.importer === importer && (named === null || each.name === named)),
+      )
+    if (id === standInIds.stylesheet) return accounted(record.stylesheets)
+    return (id === builtinStandIn || named !== null) && accounted(record.builtins)
+  }
+
   for (const { id, importers, external } of [...record.modules].sort(byId)) {
     const first = [...importers].sort(compare).find(each => fileOf(each) !== null)
     const at = first === undefined ? null : shown(fileOf(first) ?? first)
-    if (id.startsWith(builtinStandIn) || bundlerHelpers.includes(id)) continue
+    if (bundlerHelpers.includes(id) || standsIn(id, importers)) continue
     const file = external ? null : fileOf(id)
     const owner = file === null ? null : ownerOf(file)
     if (file === null || owner === null) {
@@ -266,11 +302,27 @@ export async function checkInputs(
       }
     }
   }
-  for (const { importer, name } of [...record.builtins].sort(byImporter)) {
+  const importingFile = (importer: string) => {
     const file = fileOf(importer)
-    const importing = file === null ? importer.replace('\0', '') : shown(file)
+    return file === null ? importer.replace('\0', '') : shown(file)
+  }
+  for (const { importer, name } of [...record.builtins].sort(byImporter)) {
+    // A built-in the importing package maps to false in its browser field is one it says it does
+    // without in a browser build, and the bundler gives it an empty module, so no Node API runs.
+    if (mapsToFalse(ownerOfId(importer), packages, name)) continue
+    const importing = importingFile(importer)
     const message = `${importing} imports ${name}. Bifrost modules can't use Node.js APIs.`
     refuse({ code: inputCodes.builtin, file: importing, message, builtin: name })
+  }
+  for (const { importer, name } of [...record.standIns].sort(byImporter)) {
+    const input = name.replace('\0', '')
+    const message = `Can't bundle ${input}. It's outside the module's dependencies.`
+    refuse({ code: inputCodes.outside, file: importingFile(importer), message, input })
+  }
+  for (const { importer, name } of [...record.stylesheets].sort(byImporter)) {
+    const file = fileOf(name)
+    const input = file === null ? name.replace('\0', '') : shown(file)
+    refuse({ code: inputCodes.stylesheet, file: importingFile(importer), message: '', input })
   }
   return { findings: [...found.values()], owners }
 }
@@ -285,6 +337,19 @@ function declares(json: Declarations, name: string, module: boolean): boolean {
   return [json.bundledDependencies, json.bundleDependencies].some(
     list => Array.isArray(list) && list.includes(name),
   )
+}
+
+// Whether the importing package's browser field maps the built-in, as it was written or without
+// node:, to false.
+function mapsToFalse(
+  owner: Owner | null,
+  packages: ReadonlyMap<string, Declarations | null>,
+  name: string,
+): boolean {
+  const browser = owner === null ? undefined : packages.get(owner.dir)?.browser
+  if (typeof browser !== 'object' || browser === null) return false
+  const bare = name.startsWith('node:') ? name.slice('node:'.length) : name
+  return browser[name] === false || browser[bare] === false
 }
 
 function isFrameworkTool(owner: Owner, inPackage: string): boolean {

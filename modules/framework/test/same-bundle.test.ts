@@ -22,6 +22,8 @@ import { test } from 'vitest'
 
 import type { Baseline } from '../../protocol/src/model.ts'
 import { bundleChecked } from '../src/build/module-build.ts'
+import { checkSyntax } from '../src/build/syntax.ts'
+import { parser } from '../src/build/vite.ts'
 import type { Shown } from '../src/testing/index.ts'
 import { inventoryAt, runModule, sampleAnswers } from '../src/testing/index.ts'
 import {
@@ -49,6 +51,21 @@ test('theSameBundleFixtureIsUpToDate', async () => {
     // Compared as a whole rather than diffed, as module.js is one long line.
     assert.ok(readFileSync(path, 'utf8') === made[name], stale)
   }
+})
+
+// module.js keeps the licence notices of what it bundles, React's, the reconciler's and the
+// scheduler's, as their MIT licence asks of every copy, and JavaScriptCore 26.0 still parses it.
+test('theFixtureKeepsItsDependenciesLicenceNotices', async () => {
+  const code = readFileSync(join(fixture, 'module.js'), 'utf8')
+  const notices = [...code.matchAll(/\* @license React\n\* (\S+)\n/g)].map(([, file]) => file)
+  assert.deepEqual(notices.sort(), [
+    'react-jsx-runtime.production.js',
+    'react-reconciler-constants.production.js',
+    'react-reconciler.production.js',
+    'react.production.js',
+    'scheduler.production.js',
+  ])
+  assert.deepEqual(checkSyntax(code, await parser()), [])
 })
 
 // The fixture's client differs from the committed one only where its baseline does: the baseline
