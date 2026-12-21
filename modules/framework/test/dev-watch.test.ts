@@ -27,7 +27,7 @@ import { join, relative } from 'node:path'
 import { onTestFinished, test } from 'vitest'
 
 import type { ModuleWatcher, WatchOptions, WatchSet } from '../src/dev/watch.ts'
-import { watchModule } from '../src/dev/watch.ts'
+import { changedSince, watchModule } from '../src/dev/watch.ts'
 
 const t = { onTestFinished }
 
@@ -352,6 +352,23 @@ test('aFileThatJoinsIsReportedOnlyWhenItChangedSinceTheBuildBegan', async () => 
   writeInPlace(shared, 'changed\n')
   assert.ok(await until(() => reports.length === 2))
   assert.deepEqual(reports[1], ['shared.ts'])
+})
+
+// A volume with whole-second times (HFS+) gives an edit in the same second as the build's start a
+// change time before the start, and one with two-second times (FAT) can give one from the second
+// before, so a time with no part of a second counts when it isn't before the start rounded down to
+// an even second. A file that may have changed after the start always counts, which at worst is one
+// more build, while one from before that stays out. A time to the nanosecond, as APFS keeps, counts
+// from the millisecond the build began, as it always has.
+test('aWholeSecondChangeTimeInTheBuildsSecondCounts', () => {
+  const ns = (milliseconds: number) => BigInt(milliseconds) * 1_000_000n
+  // 295 ms into an even second.
+  const start = 1_797_855_078_295
+  assert.equal(changedSince(ns(1_797_855_078_000), start), true)
+  assert.equal(changedSince(ns(1_797_855_078_000), start + 1_000), true)
+  assert.equal(changedSince(ns(1_797_855_076_000), start), false)
+  assert.equal(changedSince(ns(1_797_855_078_294) + 999_999n, start), false)
+  assert.equal(changedSince(ns(1_797_855_078_295) + 123_456n, start), true)
 })
 
 test('aFileTheSetNoLongerHasIsDroppedWithoutAReport', async () => {

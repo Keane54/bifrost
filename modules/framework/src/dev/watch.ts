@@ -106,6 +106,19 @@ function lookAt(path: string) {
   }
 }
 
+// True when a file's change time says it may have changed since the build's start, since, in
+// milliseconds. A volume with whole-second times (HFS+) gives an edit in the start's own second a
+// time before the start, and one with two-second times (FAT) one from the second before, so a time
+// with no part of a second counts from the start rounded down to an even second. That can only
+// ever give one build more, never miss an edit, and a file that joined never joins again. A time
+// with a part of a second, as APFS keeps, counts from the start's millisecond.
+export function changedSince(ctimeNs: bigint, since: number): boolean {
+  const start = BigInt(Math.floor(since))
+  const ctime = ctimeNs / 1_000_000n
+  if (ctimeNs % 1_000_000_000n !== 0n) return ctime >= start
+  return ctime >= start - (start % 2_000n)
+}
+
 // A folder's own identity, through a link if it's one, or null when it isn't a folder.
 function folderIdentity(path: string): string | null {
   try {
@@ -336,9 +349,10 @@ export function watchModule(
       // A missing path counts as changed since then when one of its stand-ins does.
       const since = joined[1]
       if (since === undefined) continue
-      const after = BigInt(Math.floor(since))
       const found = (lookedFor.get(path) ?? [path]).map(each => lookAt(each))
-      if (found.some(each => each !== null && each.ctimeMs >= after)) changed.push(path)
+      if (found.some(each => each !== null && changedSince(each.ctimeNs, since))) {
+        changed.push(path)
+      }
     }
     for (const path of snapshot.keys()) if (!now.has(path)) changed.push(path)
     snapshot.clear()
