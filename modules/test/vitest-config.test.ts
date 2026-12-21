@@ -162,8 +162,9 @@ test('everyTestFileInATestFolderIsFound', async () => {
 // pack.ts clears the framework's lib/ and builds it again, and host-check's tests and the
 // framework's SDK tests read lib/, so no test runs it: test/pack-first.ts packs both packages once,
 // as a global set-up, which Vitest finishes before any test starts, and a test that reads them
-// takes them from it with Vitest's inject, in a project that names that set-up. A test that ran
-// pack.ts itself would build its path, as these two did before, so that's what the check looks for.
+// takes them from it with Vitest's inject, in a project that names that set-up. The check looks for
+// a test that builds pack.ts's path, or has pnpm run pack-all or build, which rebuilds lib/ too. A
+// module's own pnpm build is fine, and the clean-machine test runs it in the module's folder.
 const readers = ['create-module/test/clean-machine.test.ts', 'test/packages.test.ts']
 const packSetUp = join(workspace, 'test', 'pack-first.ts')
 
@@ -171,8 +172,13 @@ test('onlyTheGlobalSetUpRunsPackTs', async () => {
   await withSearch((_, found) => {
     const files = found.filter(each => !isTypeProject(each.project))
     const code = (each: TestSpecification) => readFileSync(each.moduleId, 'utf8')
-    const runsPack = /'scripts\/pack\.ts'|'scripts', 'pack\.ts'/
-    assert.deepEqual(files.filter(each => runsPack.test(code(each))).map(fileOf), [])
+    const rebuildsLib = [
+      /'scripts\/pack\.ts'|'scripts', 'pack\.ts'/,
+      /'pnpm',\s*\[[^\]]*'(?:pack-all|build)'[^\]]*\](?!,\s*folder\b)/,
+      /\(\s*['"`]pnpm [^'"`]*\b(?:pack-all|build)\b/,
+    ]
+    const running = files.filter(each => rebuildsLib.some(way => way.test(code(each))))
+    assert.deepEqual(running.map(fileOf), [])
     const reading = files.filter(each => /\binject\(\s*'packed'\s*\)/.test(code(each)))
     assert.deepEqual(reading.map(fileOf).sort(), readers)
     for (const each of reading) {
