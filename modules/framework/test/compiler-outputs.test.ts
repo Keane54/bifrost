@@ -558,3 +558,56 @@ test.each([
     assert.notEqual(previewed.fingerprint?.digest, freshPreview.fingerprint?.digest)
   },
 )
+
+// A referenced project's tsconfig is read again by a preview's program, which builds on the
+// check's, so a save to it between the two gives the preview the new setting, and its fingerprint
+// is that setting's, the same as a fresh preview's, never the check's. A check keeps the text its
+// own program was built from, even with the save landing before its fingerprint.
+test('aReferencedTsconfigSavedAfterTheCheckIsThePreviewsOwn', async () => {
+  const root = project(t, {
+    files: {
+      'ref/a.ts': 'export const a = 1\n',
+      'src/uses.ts': "import { a } from '../ref/a.ts'\nexport const b = a\n",
+    },
+  })
+  const own = join(root, 'tsconfig.json')
+  const config = JSON.parse(readFileSync(own, 'utf8'))
+  writeFileSync(own, JSON.stringify({ ...config, references: [{ path: './ref' }] }))
+  const save = (composite: boolean) =>
+    writeFileSync(
+      join(root, 'ref', 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { composite, declaration: true }, files: ['a.ts'] }),
+    )
+  const options = { files: true, fingerprint: true }
+  const raise = { requires: { slack: 3 } }
+  const codes = (found: Diagnostics) => found.diagnostics.map(each => each.code)
+
+  save(false)
+  const steadyOff = await compiler().check({ root }, options)
+  const service = compiler()
+  vi.spyOn(CompilerSession.prototype, 'diagnostics').mockImplementationOnce(function (
+    this: CompilerSession,
+  ) {
+    save(true)
+    return diagnosticsOf.call(this)
+  })
+  const held = await service.check({ root }, options)
+  assert.deepEqual(
+    [codes(held), held.fingerprint?.digest],
+    [codes(steadyOff), steadyOff.fingerprint?.digest],
+  )
+
+  save(false)
+  const reused = compiler()
+  await reused.check({ root }, options)
+  save(true)
+  const previewed = await reused.simulate({ root }, raise, options)
+  const steadyOn = await compiler().simulate({ root }, raise, options)
+  assert.notDeepEqual(codes(steadyOn), codes(steadyOff))
+  assert.deepEqual(
+    [codes(previewed), previewed.fingerprint?.digest],
+    [codes(steadyOn), steadyOn.fingerprint?.digest],
+  )
+})
+
+const diagnosticsOf = CompilerSession.prototype.diagnostics

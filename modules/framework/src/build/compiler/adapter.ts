@@ -336,7 +336,8 @@ export class CompilerSession {
 
   // What the baseline's check read, as #inputsOf gives it.
   inputs(): Input[] {
-    return this.#inputsOf(this.#requireBaseline().program)
+    const { program, snapshot } = this.#requireBaseline()
+    return this.#inputsOf(program, snapshot)
   }
 
   // What a program read: every file it holds and every tsconfig its settings came from, each by a
@@ -345,8 +346,8 @@ export class CompilerSession {
   // dependencies alike, and each tsconfig as #configInputs gives it, so an edit that lands between
   // the check and its fingerprint isn't taken for what was checked. TypeScript's own libraries go
   // by their file names, as the same compiler's are the same files whichever platform's package
-  // holds them.
-  #inputsOf(program: Program): Input[] {
+  // holds them. The snapshot is the program's own, which the tsconfigs open in.
+  #inputsOf(program: Program, snapshot: Snapshot): Input[] {
     const { root } = this.#require().files
     const packages = new PackageLookup()
     const names = program.getSourceFileNames()
@@ -365,7 +366,7 @@ export class CompilerSession {
         sha256: contentHash(checked ?? name, checked !== undefined),
       })
     }
-    found.push(...this.#configInputs(root, packages))
+    found.push(...this.#configInputs(root, packages, snapshot))
     return found
   }
 
@@ -509,7 +510,7 @@ export class CompilerSession {
         ...(wanted.files === true
           ? { sourceFiles: [...program.getSourceFileNames()], missing: this.#missingOf(program) }
           : {}),
-        ...(wanted.inputs === true ? { inputs: this.#inputsOf(program) } : {}),
+        ...(wanted.inputs === true ? { inputs: this.#inputsOf(program, derived) } : {}),
       }
     } finally {
       derived.dispose()
@@ -984,7 +985,7 @@ export class CompilerSession {
   // Every tsconfig the settings came from, by its real path, as #openConfigs finds them.
   #configFiles(): readonly string[] {
     const baseline = this.#requireBaseline()
-    baseline.configFiles ??= this.#openConfigs(false).files
+    baseline.configFiles ??= this.#openConfigs(false, baseline.snapshot).files
     return baseline.configFiles
   }
 
@@ -993,11 +994,13 @@ export class CompilerSession {
   // settings the program was made with were parsed earlier, when the session loaded, so the texts
   // only describe them when the opened project that checks the entry parsed to exactly those
   // settings. Otherwise a tsconfig changed in between, and each one's input is marked changed,
-  // which no fingerprint from a steady project has, so nothing can rest on this one.
-  #configInputs(root: string, packages: PackageLookup): Input[] {
-    const { files, texts, settled } = this.#openConfigs(true)
+  // which Eir refuses (the marker compiler/index.ts exports as changedInput). The projects open in
+  // the program's own snapshot, as a derived program reads a referenced project's tsconfig again,
+  // and only the baseline's keeps its list for the files.
+  #configInputs(root: string, packages: PackageLookup, snapshot: Snapshot): Input[] {
+    const { files, texts, settled } = this.#openConfigs(true, snapshot)
     const baseline = this.#requireBaseline()
-    baseline.configFiles ??= files
+    if (snapshot === baseline.snapshot) baseline.configFiles ??= files
     return files.map(file => {
       const text = texts.get(file)
       const sha256 = !settled ? 'changed' : text === undefined ? 'gone' : contentHash(text, true)
@@ -1010,18 +1013,21 @@ export class CompilerSession {
   // depth. The extends are as TypeScript itself followed them, from the config list of a project
   // opened on each of those tsconfigs, so a folder beside a file of the same name, a link, or a
   // package's own tsconfig can't be read one way here and another by the compiler. The projects
-  // open in a snapshot made from the baseline's, which reuses the files it already parsed, and
-  // which goes once they're read, so no later check sees them. A tsconfig the compiler won't give
+  // open in a snapshot made from the one given, the baseline's or a derived program's, which
+  // reuses the files it already parsed, and which goes once they're read, so no later check sees
+  // them. A tsconfig the compiler won't give
   // a built project for stops the check rather than leave its configs out. With texts, each one's
   // text as its project's parse read it comes too, and whether the project that checks the entry
   // parsed to the settings the session loaded.
-  #openConfigs(texts: boolean): {
+  #openConfigs(
+    texts: boolean,
+    snapshot: Snapshot,
+  ): {
     readonly files: readonly string[]
     readonly texts: ReadonlyMap<string, string | undefined>
     readonly settled: boolean
   } {
     const { files, tsconfig, config, referenced } = this.#require()
-    const baseline = this.#requireBaseline()
     const roots = [
       ...new Set([
         files.tsconfig,
@@ -1029,7 +1035,7 @@ export class CompilerSession {
         ...[...referenced.values()].flatMap(({ project, from }) => [project, from]),
       ]),
     ]
-    const opened = baseline.snapshot.update({ openProjects: roots })
+    const opened = snapshot.update({ openProjects: roots })
     try {
       const found = new Map<string, string | undefined>()
       let settled = true
