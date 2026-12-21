@@ -91,8 +91,10 @@ publishes to npm runs nothing but GitHub's own actions and npm itself.
    from the check job, checks its Sparkle settings, and uploads the unsigned app and its version as
    a workflow artifact. The app goes into a `ditto` ZIP first, because an artifact doesn't keep the
    symbolic links and file modes inside `Sparkle.framework`. CI keeps its builds and package
-   checkouts between runs to save time, but this job restores no cache, so it fetches every package
-   afresh at the revision `Package.resolved` pins and always builds the app from scratch.
+   checkouts between runs to save time, but this job restores no cache and always builds the app
+   from scratch. It fetches every package afresh at the revision `Package.resolved` pins, as long as
+   the project and `Package.resolved` are in step, as Xcode resolves again rather than failing when
+   they disagree.
 3. **Sign** runs on a fresh `macos-26` runner in the `release` environment, which holds the signing
    secrets and only allows `main`. Its token can only read, and it runs nothing but GitHub's own
    actions, Apple's tools and the repo's scripts. It checks that `main` hasn't moved, downloads the
