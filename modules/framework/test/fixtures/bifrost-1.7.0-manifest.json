@@ -1,0 +1,34 @@
+{
+  "bifrost": "1.7.0",
+  "commit": "882d2ecddc5afc5ec671e3202628d36cc3006394",
+  "from": {
+    "Packages/Bifrost/Sources/Heimdall/Model/ModuleManifest.swift":
+      "7d642070b3ab440f9273298eac1e507f8141f06a",
+    "Packages/Bifrost/Sources/Heimdall/Model/Permissions.swift":
+      "a0b68a04762d1b1cd1410b41dbe4506f5166da7c"
+  },
+  "keys": {
+    "top": [
+      "id",
+      "name",
+      "version",
+      "framework",
+      "codeSha256",
+      "panels",
+      "permissions",
+      "suggests"
+    ],
+    "panel": ["id", "title", "icon"],
+    "permission": ["id", "reason"],
+    "suggests": ["model", "dailyCap"]
+  },
+  "permissions": [
+    "notify",
+    "read-sessions",
+    "read-usage",
+    "read-service-status",
+    "llm-jobs",
+    "llm-jobs-auto",
+    "discuss"
+  ]
+}
