@@ -778,7 +778,7 @@ function sha256(bytes: Uint8Array | string): string {
 
 // A preview whose program's answer, or what it was asked to keep of what that program read, didn't
 // come back, which can't happen while simulate asks derive for it.
-const unkept = "Module compiler internal error: a preview didn't keep what it read."
+const unkept = 'Module compiler error: incomplete preview data.'
 
 // The inputs in code point order of their names, and of their hashes for two of one name, as a
 // program can hold two copies of a package, and the digest of the lot.
