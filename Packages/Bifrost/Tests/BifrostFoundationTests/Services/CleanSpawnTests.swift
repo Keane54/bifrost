@@ -104,10 +104,18 @@ struct CleanSpawnTests {
         #expect(try await channel.nextLine(limit: lineLimit) == Array("spun".utf8))
         let usage = try #require(resourceUsage(of: channel.pid))
         #expect(usage.ri_cpu_time_qos_background > 0)
-        #expect(usage.ri_cpu_time_qos_utility == 0)
-        #expect(usage.ri_cpu_time_qos_default == 0)
-        #expect(usage.ri_cpu_time_qos_user_initiated == 0)
-        #expect(usage.ri_cpu_time_qos_user_interactive == 0)
+        // The kernel can charge the child's first few microseconds at this process's own QoS
+        // before the spawn's takes hold, which a plain C program spawning the same way shows too:
+        // 97 to 276 units in 3 of 600 children against about 864,000 at background for a 20 ms
+        // spin, and 75 here once. So each other bucket may hold up to a hundredth of the
+        // background time rather than nothing, which is hundreds of times what the start has been
+        // seen to charge and still a hundred times below a child that ignored its QoS, whose time
+        // would all be at the clamp.
+        let stray = usage.ri_cpu_time_qos_background / 100
+        #expect(usage.ri_cpu_time_qos_utility <= stray)
+        #expect(usage.ri_cpu_time_qos_default <= stray)
+        #expect(usage.ri_cpu_time_qos_user_initiated <= stray)
+        #expect(usage.ri_cpu_time_qos_user_interactive <= stray)
         channel.closeOutbox()
         #expect(await channel.exit() == .exited(0))
     }
