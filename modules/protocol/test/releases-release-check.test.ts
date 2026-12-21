@@ -1,6 +1,6 @@
 // Tests the Release workflow's check that every release with the module host has its row in the
-// release table, releases.json, and the table as the catalogue, the docs and its reader take it. The
-// cases make their repos with releases-repo.ts. Vitest runs this file as it is:
+// release table, releases.json, and the table as the catalogue, the docs and its reader take it.
+// The cases make their repos with releases-repo.ts. Vitest runs this file as it is:
 // pnpm exec vitest run protocol/test/releases-release-check.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

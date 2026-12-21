@@ -156,8 +156,8 @@ const coveredSource = [
 
 // CI's runners are small, so CI keeps two workers. On a Mac the tests spend most of their time on
 // child processes, git and the compiler, so more workers help until the machine is busy: on a
-// 10-core Mac six were as quick as eight and used less memory. So it's the cores less four, from two
-// up to eight. VITEST_MAX_WORKERS or --maxWorkers picks another number either way.
+// 10-core Mac six were as quick as eight and used less memory. So it's the cores less four, from
+// two up to eight. VITEST_MAX_WORKERS or --maxWorkers picks another number either way.
 const onCI = !['', '0', 'false'].includes(process.env.CI ?? '')
 const maxWorkers = onCI ? 2 : Math.min(8, Math.max(2, availableParallelism() - 4))
 

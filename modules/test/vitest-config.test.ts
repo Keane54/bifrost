@@ -161,9 +161,9 @@ test('everyTestFileInATestFolderIsFound', async () => {
 
 // pack.ts clears the framework's lib/ and builds it again, and host-check's tests and the
 // framework's SDK tests read lib/, so no test runs it: test/pack-first.ts packs both packages once,
-// as a global set-up, which Vitest finishes before any test starts, and a test that reads them takes
-// them from it with Vitest's inject, in a project that names that set-up. A test that ran pack.ts
-// itself would build its path, as these two did before, so that's what the check looks for.
+// as a global set-up, which Vitest finishes before any test starts, and a test that reads them
+// takes them from it with Vitest's inject, in a project that names that set-up. A test that ran
+// pack.ts itself would build its path, as these two did before, so that's what the check looks for.
 const readers = ['create-module/test/clean-machine.test.ts', 'test/packages.test.ts']
 const packSetUp = join(workspace, 'test', 'pack-first.ts')
 
