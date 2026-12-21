@@ -13,13 +13,14 @@
 // waits for 20 ms of quiet before it starts one. A build whose check's worker stopped under it is
 // built once more with a new worker, rather than wait for the next edit.
 //
-// After each build the watcher takes in what that build read: the files the type check read,
-// leaving out anything in node_modules, as an install shows up in the lockfile and
-// node_modules/.modules.yaml, and the bundle's input record, with the top folders of the module's
-// own files among them as source folders. That's as well as src, the manifest, the sample data and
-// the config files it always watches, and never the out folder. A refused build only ever adds to
-// what's watched, as the files it read are the ones its fix will be in, and a build that went ahead
-// sets it afresh.
+// Before each of a build's checks, and after it, the watcher takes in what that build read: the
+// files the type check read, leaving out anything in node_modules, as an install shows up in the
+// lockfile and node_modules/.modules.yaml, and the bundle's input record, with the top folders of
+// the module's own files among them as source folders. That's as well as src, the manifest, the
+// sample data and the config files it always watches, and never the out folder. A file that joins
+// counts as changed when it changed after the build began, so the build that read it is outdated
+// before it can publish. A refused build only ever adds to what's watched, as the files it read are
+// the ones its fix will be in, and a build that went ahead sets it afresh.
 //
 // Each build starts from the environment the session started with. Vite sets NODE_ENV to
 // production in the process it builds in, so the session puts it back after every build rather
@@ -138,9 +139,12 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
     const stamp = { generation, seenAt: seen, startedAt }
     const reads = new Set<string>()
     // Looking again before each of the build's checks finds a change kqueue hasn't told of yet, so
-    // the build stops rather than publish what it read before the change.
+    // the build stops rather than publish what it read before the change. What the build has read
+    // so far joins the watch first, with a change since the build began counting, so a file it
+    // read for the first time, such as a helper a new import brings in, stops it too when it
+    // changed after the build began, rather than only start another build once this one's out.
     const current = () => {
-      watcher.look()
+      watcher.watch(watchSet(root, out, always, new Set([...read, ...reads])), startedAt)
       return !closed && generation === wanted
     }
     const diagnose = async (module: Parameters<CheckWorker['check']>[0]) => {

@@ -2,12 +2,13 @@
 // in this process, on modules in temporary folders: each build is the build command's own, with
 // the same bytes, the same refusals and the folder left as it was; a build a newer edit overtakes
 // publishes nothing and exactly one more follows, even when only the session's own look finds the
-// edit; an edit outside src that the check read is built, after a refused build too; the session
-// holds the out folder's lock for its life and never waits on it, while another writer waits or
-// refuses; a failed write keeps the last build and the session goes on; nothing in the out folder
-// starts a build; each build starts from the session's own environment; and the worker finds what
-// the build's check finds while this thread stays free. The command's own output, and a worker
-// that stops, are cli.test.ts's. Vitest runs this file as it is: pnpm exec vitest run
+// edit; a file a build reads for the first time and that changes while it runs stops it before it
+// publishes; an edit outside src that the check read is built, after a refused build too; the
+// session holds the out folder's lock for its life and never waits on it, while another writer
+// waits or refuses; a failed write keeps the last build and the session goes on; nothing in the out
+// folder starts a build; each build starts from the session's own environment; and the worker finds
+// what the build's check finds while this thread stays free. The command's own output, and a
+// worker that stops, are cli.test.ts's. Vitest runs this file as it is: pnpm exec vitest run
 // framework/test/dev.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -257,6 +258,68 @@ test('aChangeToAFileOnlyTheCheckReadsIsBuilt', async () => {
   const error = stopped(await running.next())
   assert.equal(error.name, 'CheckError')
   await assert.rejects(buildModule({ root }), { name: 'CheckError' })
+})
+
+// A file the build reads for the first time, and that's edited while the build runs, makes it
+// outdated before it publishes, as the watch set the session had when the build began didn't have
+// the file: at start-up nothing goes into dist, and for an import a later edit brings in, the last
+// build stays as it was. The build after it is refused for the edit, and the fix is built once.
+const usesLabels = "import { label } from '../shared/labels.ts'\n__bifrostSend([label])\n"
+const labels = (value: string) => `export const label: string = ${value}\n`
+
+test('aHelperEditedWhileTheFirstBuildRunsPublishesNothing', async () => {
+  const root = tempModule(t, {
+    'src/module.tsx': usesLabels,
+    'shared/labels.ts': labels("'one'"),
+  })
+  const running = await dev(root, {
+    hold: async generation => {
+      if (generation === 1) save(root, labels('23'), 'shared/labels.ts')
+    },
+  })
+  assert.equal((await running.next()).outcome, 'outdated')
+  assert.equal(stopped(await running.next()).name, 'CheckError')
+  assert.ok(!readdirSync(join(root, 'dist')).includes(publicationNames.code))
+  save(root, labels("'two'"), 'shared/labels.ts')
+  built(await running.next())
+  assert.match(read(root, publicationNames.code).toString(), /two/)
+  await pause(500)
+  assert.deepEqual(
+    running.events.map(event => event.outcome),
+    ['outdated', 'stopped', 'built'],
+  )
+})
+
+test('aHelperALaterImportBringsInIsCheckedBeforeTheBuildPublishes', async () => {
+  const root = tempModule(t, {
+    'src/module.tsx': labelled('main'),
+    'shared/labels.ts': labels("'one'"),
+  })
+  let edited = false
+  const running = await dev(root, {
+    hold: async generation => {
+      if (generation === 1 || edited) return
+      edited = true
+      save(root, labels('23'), 'shared/labels.ts')
+    },
+  })
+  built(await running.next())
+  const before = readdirSync(join(root, 'dist')).map(name => [name, read(root, name)])
+  save(root, usesLabels)
+  assert.equal((await running.next()).outcome, 'outdated')
+  assert.equal(stopped(await running.next()).name, 'CheckError')
+  assert.deepEqual(
+    readdirSync(join(root, 'dist')).map(name => [name, read(root, name)]),
+    before,
+  )
+  save(root, labels("'two'"), 'shared/labels.ts')
+  built(await running.next())
+  assert.match(read(root, publicationNames.code).toString(), /two/)
+  await pause(500)
+  assert.deepEqual(
+    running.events.map(event => event.outcome),
+    ['built', 'outdated', 'stopped', 'built'],
+  )
 })
 
 // Edits made while a build runs make it outdated: it publishes nothing, and exactly one more build
