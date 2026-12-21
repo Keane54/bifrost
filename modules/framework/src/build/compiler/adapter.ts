@@ -278,6 +278,8 @@ interface Baseline {
   // Every file the program read, with its size and time, or for the module's own files the hash
   // of the text the program holds, to tell whether the project on disk has moved on.
   readonly stamps: string
+  // Every tsconfig the settings came from, by its real path, once something has asked for them.
+  configFiles?: readonly string[]
 }
 
 // One compiler process and at most one project's baseline. Nothing here is shared between
@@ -373,8 +375,7 @@ export class CompilerSession {
   }
 
   configFiles(): string[] {
-    this.#requireBaseline()
-    return this.#configFiles()
+    return [...this.#configFiles()]
   }
 
   // The local imports the baseline's program looked for and didn't find, so a caller that watches
@@ -953,32 +954,42 @@ export class CompilerSession {
     return scan
   }
 
-  // Every tsconfig the settings came from: the module's own, the project's that checks the entry,
-  // each project they reference, and every file any of them extends, at any depth.
-  #configFiles(): string[] {
+  // Every tsconfig the settings came from, by its real path: the module's own, the project's that
+  // checks the entry, each project they reference, and every file any of them extends, at any
+  // depth. The extends are as TypeScript itself followed them, from the config list of a project
+  // opened on each of those tsconfigs, so a folder beside a file of the same name, a link, or a
+  // package's own tsconfig can't be read one way here and another by the compiler. The projects
+  // open in a snapshot made from the baseline's, which reuses the files it already parsed, and
+  // which goes once they're read, so no later check sees them. A tsconfig the compiler won't give
+  // a built project for stops the check rather than leave its configs out.
+  #configFiles(): readonly string[] {
     const { files, tsconfig, referenced } = this.#require()
-    const pending = [
-      files.tsconfig,
-      tsconfig,
-      ...[...referenced.values()].flatMap(({ project, from }) => [project, from]),
+    const baseline = this.#requireBaseline()
+    if (baseline.configFiles !== undefined) return baseline.configFiles
+    const roots = [
+      ...new Set([
+        files.tsconfig,
+        tsconfig,
+        ...[...referenced.values()].flatMap(({ project, from }) => [project, from]),
+      ]),
     ]
-    const seen = new Set<string>()
-    for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
-      const real = realPath(file)
-      if (seen.has(real)) continue
-      seen.add(real)
-      let config: unknown
-      try {
-        config = this.#api.readConfigFile(file).config
-      } catch {
-        continue
+    const opened = baseline.snapshot.update({ openProjects: roots })
+    try {
+      const found = new Set<string>()
+      for (const root of roots) {
+        const project = opened.getConfiguredProject(root)
+        if (project === undefined || project.dirty) {
+          throw new Error("Module compiler internal error: a tsconfig's project wasn't opened.")
+        }
+        for (const file of [root, ...project.program.getConfigFileNames()]) {
+          found.add(realPath(file))
+        }
       }
-      for (const each of extendsOf(config)) {
-        const next = extended(file, each)
-        if (next !== undefined) pending.push(next)
-      }
+      baseline.configFiles = [...found]
+      return baseline.configFiles
+    } finally {
+      opened.dispose()
     }
-    return [...seen]
   }
 
   // Nothing when the tsconfig the check uses, or one it extends at any depth, is the SDK's own

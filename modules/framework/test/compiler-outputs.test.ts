@@ -6,7 +6,7 @@
 // file on disk. Each case is the compiler fixture's project. Vitest runs this file as it is: pnpm
 // exec vitest run framework/test/compiler-outputs.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -134,6 +134,21 @@ test.each([
   const root = project(t)
   const before = await fingerprinted(root)
   change(root)
+  assert.notEqual((await fingerprinted(root)).digest, before.digest)
+})
+
+// The configs in the fingerprint are the ones TypeScript followed, so with ./x in extends and a
+// folder x beside x.json, it's x.json that counts, as that's the file TypeScript read.
+test('aConfigBesideAFolderOfItsNameIsInTheFingerprint', async () => {
+  const root = project(t)
+  const own = join(root, 'tsconfig.json')
+  const config = JSON.parse(readFileSync(own, 'utf8'))
+  mkdirSync(join(root, 'x'))
+  writeFileSync(join(root, 'x.json'), JSON.stringify({ extends: config.extends }))
+  writeFileSync(own, JSON.stringify({ ...config, extends: './x' }))
+  const before = await fingerprinted(root)
+  assert.ok(before.inputs.some(each => each.name === 'x.json'))
+  writeFileSync(join(root, 'x.json'), `${JSON.stringify({ extends: config.extends })}\n`)
   assert.notEqual((await fingerprinted(root)).digest, before.digest)
 })
 
