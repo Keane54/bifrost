@@ -39,3 +39,46 @@ AppKit way, never as a copy of the TypeScript code.
   where that can't hide a defect, and work out what each case expects from something other than the
   code under test, such as comparing two revisions; where the code under test reads the same source,
   write the cases by hand.
+
+## The module system
+
+Each part, and the one rule to keep to in it:
+
+- `modules/protocol`: a JSON spec for each capability, and the generator. A call changes in its
+  spec, never in a `*.generated.swift` file or a `generated` folder.
+- `modules/framework`: what an author installs. `src/client`, `src/blocks` and `src/renderer` go
+  into every built module, so they have to work on every Bifrost it supports.
+  - `src/build` checks and bundles a module, and only a finished build ever reaches `dist`.
+  - `src/build/compiler` is ModuleCompiler, the one type check every author's tool goes through.
+    Only its `adapter.ts` imports TypeScript.
+  - `src/dev` rebuilds on each save, with the same checks and publication as `build`.
+  - `src/eir` is Eir, the remedies behind `bifrost-module fix`. It never applies a stale plan.
+  - `src/testing` is the harness, which has to refuse whatever Bifrost would.
+- `modules/create-module`: the scaffold, which pins every version exactly.
+- `modules/host-check` has the test modules, built as an author's are, `modules/test` and
+  `modules/scripts` the workspace's tests and packing, `modules/capcheck` the compiler's benchmark.
+- `Packages/Bifrost/Sources/Heimdall`: the Swift host, the only check that counts at run time.
+- `Packages/Bifrost/Sources/BifrostModuleHost*`: the process a module runs in, which puts its
+  sandbox on and proves it before it reads any input.
+
+What to run for a change, with the `pnpm` ones from `modules/` after a `pnpm build`:
+
+- Swift: the README's `run-sandboxed.sh` command with `--filter BlocksTests`, say, as a suite's
+  type is named after the file it tests.
+- The module host or `ModuleRuntime.swift`: `scripts/build-module-host.sh`, then
+  `scripts/module-host-check/old-clients.sh`, the only tests here that run the real host.
+- Blocks, limits, or the manifest, sample data, link or host protocol rules in Swift:
+  `pnpm exec vitest run --project framework schema manifest build.test testing clean cuts`. They
+  read the Swift as text, so if tidying it fails one, teach `test/swift-source.ts` the new form.
+- A spec: `node modules/protocol/generate.ts`, then `pnpm exec vitest run --project protocol` and
+  the Swift suites with `--filter 'CapabilityExamples|HostInventory|CallTests'`.
+
+Where to start on something new:
+
+- A call: its spec, then its service in `Heimdall/Services/Capabilities`. A new secret also goes in
+  `TokenMask.swift` and `scripts/check_forbidden.py`, and a new outside service in `PRIVACY.md`.
+- A block: by hand in both languages for now, in `Heimdall/Model/Blocks.swift`, a view in
+  `Heimdall/UI/Blocks` and the framework's `src/blocks`.
+- A diagnostic: `src/build/compiler/index.ts` for the type check or `src/build/inputs.ts` for the
+  bundle, then its words in `src/format.ts` and its row in `docs/writing-modules.md`.
+- A remedy: a file in `src/eir`, its request in `src/eir/index.ts` and its flag in `src/cli.ts`.
