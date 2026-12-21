@@ -960,3 +960,72 @@ scaffold that isn't a release has no version of its own to pin:
 ```sh
 pnpm dlx file:<create tarball> <folder> --framework file:<framework tarball>
 ```
+
+### Going back to the esbuild build
+
+The framework bundles modules with Vite, and nothing in the workspace or in a new module installs
+esbuild. If the Vite build ever has to go, reverting the commits that made the move puts the esbuild
+build back. The hashes are the integration branch's, and `git log --grep` finds each commit by its
+subject wherever it's landed. Revert them newest first, in one go:
+
+```sh
+git revert --no-edit 5a0a8e79 6b280ec0 40852d1c fca3d4be d69b8cb5 32f59a27 2bd6115d a2d06431 \
+  72d25b92
+```
+
+| Commit | Subject |
+| --- | --- |
+| 5a0a8e79 | test(create-module): keep the esbuild proof's comment within 100 characters |
+| 6b280ec0 | docs: say the framework and the scaffold use Vite and not esbuild |
+| 40852d1c | build(framework): drop esbuild from the framework and the scaffold |
+| fca3d4be | build(host-check): drop the esbuild dev dependency |
+| d69b8cb5 | chore(capcheck): measure the B3 sizes without esbuild |
+| 32f59a27 | refactor(framework): take out the command's esbuild failure branch |
+| 2bd6115d | test(framework): bundle test modules through the build's Vite path |
+| a2d06431 | fix(framework): build packages with no root export and keep licence notices |
+| 72d25b92 | feat(framework): build modules with Vite |
+
+The first seven took esbuild out, so reverting them puts it back as the framework's peer and in
+host-check, the capability lab and the scaffold, along with its lockfile entries and the
+`allowBuilds` line that tells pnpm to skip its install script, as pnpm 12 stops an install whose
+dependencies have a script it hasn't been told about. The last two are the switch to Vite and the
+fixes that followed it, and the fixes have to go first, as the switch won't revert cleanly while
+they're there. Then run `pnpm install --frozen-lockfile --prefer-offline` and `pnpm test` in
+`modules`.
+
+That leaves the Vite bundle step, the input rule and the syntax guard in the framework with nothing
+calling them, and Vite still the framework's peer, so every module would keep installing it. To take
+Vite out of what a module installs as well, also revert de721364 (feat(framework): add the Vite
+bundle step beside the esbuild one). The input rule and the syntax guard import no bundler, so
+they can stay.
+
+Reverting 72d25b92 also puts back the SameBundle fixture esbuild built, and `same-bundle.ts`
+builds it with esbuild again. To rebuild it, from the repo's root:
+
+```sh
+node modules/framework/test/same-bundle.ts
+```
+
+That writes the same bytes as the committed fixture unless the client has changed since, in which
+case commit what it writes. `pnpm exec vitest run framework/test/same-bundle.test.ts`, from
+`modules`, checks the fixture is what `same-bundle.ts` makes, and the Swift tests run it as it's
+committed (`Packages/Bifrost/Tests/HeimdallTests/Fixtures/SameBundle/README.md` has the details).
+
+A module scaffolded while the framework built with Vite pins Vite and no esbuild, and it keeps
+building with Vite for as long as it stays on the framework version it pins, as its lockfile holds
+that framework and Vite. Once its author moves it onto a release that builds with esbuild again,
+pnpm installs esbuild as the framework's peer and then stops, as it hasn't been told whether
+esbuild's install script can run, and it writes `esbuild: set this to true or false` under
+`allowBuilds` in `pnpm-workspace.yaml`. Setting that to `false`, as the scaffold had it, and adding
+esbuild at the version the framework names puts the module right:
+
+```yaml
+allowBuilds:
+  esbuild: false
+```
+
+```sh
+pnpm add -D esbuild@<version>
+```
+
+If that release no longer names Vite as a peer, `pnpm remove vite` takes it out of the module too.
