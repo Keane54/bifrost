@@ -591,37 +591,63 @@ test('devInJsonSaysTheToolsFailedWhenTypeScriptIsMissing', async () => {
 
 // A module Node loads first, through --import, that runs in the check's worker too and changes
 // what it does with the replies it sends: it stops the worker as it's about to send its stopAt-th
-// reply, as a crash in the compiler would, or with null, drops every reply, as a check that never
-// ends would.
+// reply, as a crash in the compiler would, or with null, says checking on stderr and drops every
+// reply, as a check that never ends would.
 const workerHook = (stopAt: number | null) =>
   `data:text/javascript,${encodeURIComponent(`
+import { writeSync } from 'node:fs'
 import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 if (!isMainThread && workerData?.role === 'bifrost-module-check') {
   const send = parentPort.postMessage.bind(parentPort)
   let replies = 0
   parentPort.postMessage = (...message) => {
     replies += 1
-    if (${stopAt === null}) return
+    if (${stopAt === null}) return void writeSync(2, 'checking\\n')
     if (replies === ${stopAt ?? 0}) process.exit(9)
     return send(...message)
   }
 }
 `)}`
 
+// A module Node loads first, which runs the code given in dev's own thread once dev is listening
+// for both signals, in a turn of its own.
+const signalHook = (code: string) =>
+  `data:text/javascript,${encodeURIComponent(`
+import { writeSync } from 'node:fs'
+import { isMainThread } from 'node:worker_threads'
+const heard = name => {
+  if (name !== 'SIGTERM') return
+  process.off('newListener', heard)
+  setImmediate(() => { ${code} })
+}
+if (isMainThread) process.on('newListener', heard)
+`)}`
+
 // dev in JSON with Node's own options first, as devCommand without them.
 function devWith(node: readonly string[], root: string) {
   const child = spawn(process.execPath, [...node, cli, 'dev', '--json'], { cwd: root })
   t.onTestFinished(() => void child.kill('SIGKILL'))
-  const output = { stdout: '' }
+  const output = { stdout: '', stderr: '' }
   child.stdout.on('data', data => {
     output.stdout += String(data)
+  })
+  child.stderr.on('data', data => {
+    output.stderr += String(data)
   })
   const ended = new Promise<{ code: number | null; signal: string | null }>(resolve => {
     child.on('exit', (code, signal) => resolve({ code, signal }))
   })
   const reports = () => lines(output.stdout).map(line => JSON.parse(line))
-  return { child, reports, ended }
+  const says = (line: string) => until(() => lines(output.stderr).includes(line))
+  return { child, reports, says, ended }
 }
+
+// How dev ended, or that it's still running after 10 seconds.
+const endedSoon = (ended: Promise<{ code: number | null; signal: string | null }>) =>
+  Promise.race([
+    ended,
+    new Promise<string>(resolve => setTimeout(() => resolve('still running'), 10_000)),
+  ])
 
 // A check worker that stops under a build has that build tried again with a new worker, so the
 // edit is built rather than lost until the next save, and the worker after it goes on too. Here
@@ -664,21 +690,38 @@ test('devReportsABuildWhoseWorkersBothStop', async () => {
   assert.deepEqual(await running.ended, { code: 0, signal: null })
 })
 
-// Either signal stops dev and hands both back to Node, so a Ctrl-C after a TERM ends it at once
-// while it waits for a build to stop, here one whose check never comes back.
+// Either signal stops dev, and the next one of either ends it at once while it waits for a build to
+// stop, here one whose check never comes back. Until dev listens for them a signal ends it there
+// and then, as it would any program, so the TERM waits for dev to be listening and the check to be
+// under way, and the Ctrl-C for dev to have taken the TERM, when it still holds its lock for the
+// build.
 test('aCtrlCAfterATermEndsDevAtOnce', async () => {
   const root = tempModule(t)
-  const running = devWith(['--import', workerHook(null)], root)
-  await new Promise(resolve => setTimeout(resolve, 1500))
+  const saysWhen = `
+    process.on('SIGTERM', () => setImmediate(() => writeSync(2, 'took the TERM\\n')))
+    writeSync(2, 'listening\\n')`
+  const hooks = ['--import', workerHook(null), '--import', signalHook(saysWhen)]
+  const running = devWith(hooks, root)
+  await Promise.all([running.says('listening'), running.says('checking')])
   running.child.kill('SIGTERM')
-  await new Promise(resolve => setTimeout(resolve, 500))
+  await running.says('took the TERM')
   assert.equal(running.child.exitCode, null, 'dev stopped before its build did')
+  assert.ok(existsSync(join(root, 'dist', '.bifrost-publish.lock')), 'dev let its lock go')
   running.child.kill('SIGINT')
-  const ended = await Promise.race([
-    running.ended,
-    new Promise(resolve => setTimeout(() => resolve('still running'), 10_000)),
-  ])
-  assert.deepEqual(ended, { code: null, signal: 'SIGINT' })
+  assert.deepEqual(await endedSoon(running.ended), { code: null, signal: 'SIGINT' })
+})
+
+// Two signals that both come while dev is busy, as it can be for a while on a loaded Mac, are both
+// waiting when it next looks, and the second still ends it. dev sends itself the two here, in one
+// turn, so it can't have looked in between. Which of them it takes first is up to the system.
+test('twoSignalsWhileDevIsBusyEndItAtOnce', async () => {
+  const root = tempModule(t)
+  const both = "process.kill(process.pid, 'SIGTERM'); process.kill(process.pid, 'SIGINT')"
+  const hooks = ['--import', workerHook(null), '--import', signalHook(both)]
+  const ended = await endedSoon(devWith(hooks, root).ended)
+  assert.ok(typeof ended === 'object', String(ended))
+  assert.equal(ended.code, null)
+  assert.ok(ended.signal === 'SIGINT' || ended.signal === 'SIGTERM', String(ended.signal))
 })
 
 test.each([

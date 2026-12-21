@@ -219,6 +219,46 @@ test('theFindingsComeInOneOrderHoweverBusyTheBuild', async t => {
   }
 })
 
+// Rolldown can warn that plugins took a while once a build runs past about 3 seconds, which says
+// how busy the Mac was and nothing about the module, so the build leaves that one check off. The
+// plugin here holds one build up for longer than that, and the same build with the check back on
+// gets the warning, so the test can't pass because Rolldown moved the limit. The module's own
+// warnings are the same however long it took.
+test('aSlowBuildFindsWhatAQuickOneDoes', async t => {
+  const root = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = 1\n',
+    'src/module.tsx': [
+      "import * as dep from 'dep'",
+      "console.log(eval('1'), dep.missing)",
+      '',
+    ].join('\n'),
+  })
+  const slow: Plugin = {
+    name: 'slow',
+    enforce: 'pre',
+    async transform(_code, id) {
+      if (id.endsWith('/module.tsx')) await new Promise(resolve => setTimeout(resolve, 3500))
+      return null
+    },
+  }
+  const checkOn: Plugin = {
+    name: 'check-on',
+    config: () => ({ build: { rolldownOptions: { checks: { bundlerTimings: true } } } }),
+  }
+  const findings = async (...plugins: Plugin[]) =>
+    (await bundleFixture({ root }, { fixture: { plugins } })).findings
+  const [quick, held, warned] = await Promise.all([
+    findings(),
+    findings(slow),
+    findings(slow, checkOn),
+  ])
+  const codes = quick.map(each => each.code)
+  assert.ok(codes.includes('EVAL') && codes.includes('IMPORT_IS_UNDEFINED'), codes.join(', '))
+  assert.deepEqual(held, quick)
+  const extra = warned.map(each => each.code).filter(code => !codes.includes(code))
+  assert.deepEqual(extra, ['PLUGIN_TIMINGS'])
+})
+
 // The same module bundles to the same bytes in separate processes, host-check's real module among
 // them, which is what lets codeSha256 name a build.
 test('aModuleBuildsToTheSameBytesInSeparateProcesses', () => {
