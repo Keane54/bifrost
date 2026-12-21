@@ -1,11 +1,10 @@
-// bifrost-module fix as Node runs it, against the framework's own catalogue, where every
-// capability's newest revision is its baseline's, so a raise is either guaranteed already or more
-// than this SDK supports: what it prints and where, the JSON, and the exit codes for each, the
-// usages it doesn't take included. A hook Node loads first puts the compiler fixture's catalogue in
-// its place for the two cases that need a raise to plan: a raise refused before the write, and an
-// apply it couldn't verify. The plans and applies themselves are Eir's tests, on that catalogue.
-// Vitest runs this file as it is: pnpm exec vitest run framework/test/eir/fix-command.test.ts,
-// from modules/.
+// bifrost-module fix as Node runs it, against the framework's own catalogue, with raises that are
+// either in its baseline already or more than this SDK supports: what it prints and where, the
+// JSON, and the exit codes for each, the usages it doesn't take included. A hook Node loads first
+// puts the compiler fixture's catalogue in its place for the two cases that need a raise to plan: a
+// raise refused before the write, and an apply it couldn't verify. The plans and applies themselves
+// are Eir's tests, on that catalogue. Vitest runs this file as it is: pnpm exec vitest run
+// framework/test/eir/fix-command.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -15,6 +14,7 @@ import { pathToFileURL } from 'node:url'
 import { onTestFinished, test } from 'vitest'
 
 import { ManifestError } from '../../src/build/manifest.ts'
+import { catalogue } from '../../src/client/generated/catalogue.ts'
 import { typeDiagnosticsHidden, updatedUnverified } from '../../src/format.ts'
 import { project, tree } from '../module-compiler-fixture.ts'
 import { manifest, stops, tempModule, usageLine } from '../temp-module.ts'
@@ -78,22 +78,27 @@ test.each([
   assert.equal(readFileSync(join(root, 'bifrost-module.json'), 'utf8'), manifest)
 })
 
+// The Slack revision after the newest this SDK has.
+const newest = catalogue.capabilities.slack.revision
+const tooNew = newest + 1
+const tooNewLine =
+  'bifrost-module.json - BF-CAP-002: ' +
+  `requires.slack exceeds SDK support (${tooNew} requested, ${newest} supported).`
+
 // More than this SDK supports, or a capability it doesn't know, is refused with the preview's
 // BF-CAP-002 and exits 1, and an apply writes nothing.
 test.each([
   {
     how: 'a revision above the newest',
-    require: 'slack@2',
-    line:
-      'bifrost-module.json - BF-CAP-002: ' +
-      'requires.slack exceeds SDK support (2 requested, 1 supported).',
+    require: `slack@${tooNew}`,
+    line: tooNewLine,
   },
   {
     how: "a capability this SDK doesn't know",
     require: 'teams@1',
     line:
       "bifrost-module.json - BF-CAP-002: requires.teams isn't a capability. " +
-      'Known: storage, notify, bifrost-data, jobs, discuss, slack, links.',
+      `Known: ${Object.keys(catalogue.capabilities).join(', ')}.`,
   },
 ])('$how is refused with BF-CAP-002 and exits 1', ({ require, line }) => {
   const root = tempModule(t)
@@ -119,20 +124,16 @@ test.each([
 // A revision this SDK can't meet is refused with BF-CAP-002 when the module already requires it
 // too, never called guaranteed, and an apply writes nothing.
 test('aRevisionTheModuleRequiresButThisSdkCantMeetIsRefused', () => {
-  const root = tempModule(t, {
-    'bifrost-module.json': `${JSON.stringify(manifest({ requires: { slack: 2 } }), null, 2)}\n`,
-  })
+  const requiring = JSON.stringify(manifest({ requires: { slack: tooNew } }), null, 2)
+  const root = tempModule(t, { 'bifrost-module.json': `${requiring}\n` })
   const before = readFileSync(join(root, 'bifrost-module.json'), 'utf8')
-  const line =
-    'bifrost-module.json - BF-CAP-002: ' +
-    'requires.slack exceeds SDK support (2 requested, 1 supported).'
   for (const how of ['--dry-run', '--apply']) {
-    assert.deepEqual(command(root, 'fix', '--require', 'slack@2', how), {
+    assert.deepEqual(command(root, 'fix', '--require', `slack@${tooNew}`, how), {
       status: 1,
       stdout: '',
-      stderr: `${line}\n`,
+      stderr: `${tooNewLine}\n`,
     })
-    const done = json(root, 'fix', '--require', 'slack@2', how)
+    const done = json(root, 'fix', '--require', `slack@${tooNew}`, how)
     assert.equal(done.status, 1)
     assert.equal(done.document.outcome, 'refused')
     assert.equal(done.document.refusal, 'unsupported')
@@ -145,9 +146,9 @@ test('aRevisionTheModuleRequiresButThisSdkCantMeetIsRefused', () => {
 })
 
 // A module whose check read a file outside it and its declared dependencies, here a stray file in
-// node_modules that no package there names, is refused before anything's written, so an apply
-// says nothing of a change it didn't make, in text or JSON, and every file keeps its bytes. This
-// holds the unchanged path, as the framework's catalogue has nothing to raise Slack to, and
+// node_modules that no package there names, is refused before anything's written, so an apply says
+// nothing of a change it didn't make, in text or JSON, and every file keeps its bytes. This holds
+// the unchanged path, as every Bifrost has Slack 1 already, and
 // aPlannedRaiseIsRefusedBeforeTheWriteWhenItsPreviewCantBeShown holds the planned one.
 test('anApplyRefusedBeforeTheWriteSaysNothingOfUpdatingAndWritesNothing', () => {
   const root = tempModule(t, {

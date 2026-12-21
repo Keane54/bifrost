@@ -22,19 +22,20 @@ export type {
   Session,
   SessionState,
   Usage,
+  UsageSource,
   UsageWindow,
 } from './generated/bifrost-data.ts'
 // A card the user can copy from when Bifrost shows a Discuss request, which discuss.json
 // describes. It never goes with their prompt.
 export type { DiscussCard } from './generated/discuss.ts'
-// A job's answer, which jobs.json describes.
-export type { JobAnswer } from './generated/jobs.ts'
+// A job's answer, which jobs.json describes: a text job's or a JSON job's.
+export type { JobAnswer, JobJSON, JobText } from './generated/jobs.ts'
 // What the Slack calls give, which slack.json describes: a public channel the user chose, one
 // message, whose text is in Slack's own markup for slackText to read, and a page of them. A page
 // can hold fewer messages than were asked for, as Bifrost keeps each answer under the host's size
 // cap, and pending can last a minute or more, as every Bifrost in a workspace shares Slack's
-// budget.
-export type { SlackChannel, SlackMessage, SlackPage } from './generated/slack.ts'
+// budget. A user is who wrote a message, by name.
+export type { SlackChannel, SlackMessage, SlackPage, SlackUser } from './generated/slack.ts'
 
 // Any value a call can carry, as JSON.
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }

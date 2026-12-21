@@ -11,10 +11,15 @@ import { pathToFileURL } from 'node:url'
 
 import { describe, test, vi } from 'vitest'
 
+import { loadSpecs } from '../../protocol/src/check.ts'
 import { checkRequires, ManifestError } from '../src/build/manifest.ts'
 import { limits } from '../src/client/calls.ts'
 import { baseline } from '../src/client/generated/baseline.ts'
-import type { Catalogue, CatalogueInventory } from '../src/client/generated/catalogue.ts'
+import type {
+  Catalogue,
+  CatalogueCall,
+  CatalogueInventory,
+} from '../src/client/generated/catalogue.ts'
 import { catalogue } from '../src/client/generated/catalogue.ts'
 import { discussCards, maxMarksPerCharacter } from '../src/testing/call-args.ts'
 import { linkUnits, webLink } from '../src/testing/check-batch.ts'
@@ -1298,27 +1303,35 @@ const outcomes = `
   }
 `
 
-// Every operation on the real bifrost, the hand-written ones such as bifrost.job included, each
-// called with args every revision of it takes.
+// Every operation on the real bifrost, the hand-written ones such as bifrost.job included. Each is
+// called with the args it can't leave out, which every revision of it takes, and their values come
+// from an example in its spec that Bifrost answers, so a new call is tried without a line here.
+const { specs } = loadSpecs(join(repo, 'modules', 'protocol'))
+const answered = specs.flatMap(spec => spec.examples.filter(example => 'answer' in example))
 const realOperations = `
   import { bifrost } from '../src/index.ts'
-  const channel = 'C0123ABCD'
   const made = {
-    'bifrost.storage.get': call => call('note'),
-    'bifrost.storage.set': call => call('note', 'kept'),
-    'bifrost.notify': call => call('Done'),
-    'bifrost.sessions': call => call(),
-    'bifrost.usage': call => call(),
-    'bifrost.serviceStatus': call => call(),
-    'bifrost.job': call => call({ prompt: 'Sum it up' }),
-    'bifrost.discuss': call => call('Which one?'),
-    'bifrost.slack.channels': call => call(),
-    'bifrost.slack.history': call => call(channel),
-    'bifrost.slack.thread': call => call(channel, '1765101600.000100'),
-    'bifrost.slack.user': call => call('U0123ABCD'),
+    ${Object.entries(catalogue.calls)
+      .map(([path, call]) => `'${path}': call => call(${neededArgs(call)})`)
+      .join(',\n    ')}
   }
   ${outcomes}
 `
+
+// The source of the args a call can't leave out, by position and then in its { } group.
+function neededArgs({ wire, args }: CatalogueCall): string {
+  // A long string is written as a $repeat, which only the examples' own test spells out.
+  const example = answered.find(
+    ({ call, args }) => call === wire && !JSON.stringify(args).includes('$repeat'),
+  )
+  assert.ok(example !== undefined, `${wire} has no answered example with its args written out`)
+  const values = example.args as Record<string, Json>
+  const needed = args.filter(arg => !arg.optional)
+  const placed = needed.filter(arg => !arg.options).map(arg => values[arg.name])
+  const grouped = needed.filter(arg => arg.options).map(arg => [arg.name, values[arg.name]])
+  const group = grouped.length === 0 ? [] : [Object.fromEntries(grouped)]
+  return [...placed, ...group].map(value => JSON.stringify(value)).join(', ')
+}
 
 // The fixture's notes, made the way calls.ts makes the real calls, against the fixture's baseline.
 const fixtureNotes = `
@@ -1379,8 +1392,10 @@ test('inventoryAtIsWhatABifrostWithThoseRevisionsSends', () => {
       'Invalid revision for slack. Expected a whole number of 1 or more. ' + `Got ${revision}.`
     assert.throws(() => inventoryAt({ slack: revision }), { message })
   }
-  const later = { message: "Can't simulate slack revision 2. This SDK supports up to revision 1." }
-  assert.throws(() => inventoryAt({ slack: 2 }), later)
+  const newest = catalogue.capabilities.slack.revision
+  const message =
+    `Can't simulate slack revision ${newest + 1}. ` + `This SDK supports up to revision ${newest}.`
+  assert.throws(() => inventoryAt({ slack: newest + 1 }), { message })
 })
 
 // The Bifrost a run plays answers only what its inventory lists. Its router reads the name first,
@@ -1482,8 +1497,9 @@ test('aModuleWhoseRequiresIsntMetNeverStarts', async () => {
     assert.throws(() => run.edit(go, 'text'), thrown)
     assert.throws(() => run.signal('refresh', null), thrown)
   }
-  const refused = runModule(code, { manifest: requiring({ slack: 2, storage: 1 }) })
-  const line = 'finder 1.5.0 incompatible. Requires slack@2 (available: 1).'
+  const newest = catalogue.capabilities.slack.revision
+  const refused = runModule(code, { manifest: requiring({ slack: newest + 1, storage: 1 }) })
+  const line = `finder 1.5.0 incompatible. Requires slack@${newest + 1} (available: ${newest}).`
   await neverStarted(refused, line)
   const older = runModule(code, {
     manifest: requiring({ slack: 1 }),
@@ -1525,7 +1541,7 @@ test('aModuleWhoseRequiresIsntMetNeverStarts', async () => {
     const run = () => runModule(code, { manifest: requiring(requires) })
     assert.throws(run, { name, message, refusal: which }, JSON.stringify(requires))
   }
-  const nameless = { ...manifest, requires: { slack: 2 } }
+  const nameless = { ...manifest, requires: { slack: newest + 1 } }
   const named = { message: 'The manifest needs an id and version for the Event log.' }
   assert.throws(() => runModule(code, { manifest: nameless }), named)
 })

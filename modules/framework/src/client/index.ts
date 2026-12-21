@@ -7,7 +7,9 @@ export type {
   DiscussCard,
   Incident,
   JobAnswer,
+  JobJSON,
   JobRequest,
+  JobText,
   Json,
   RefusalCode,
   ServiceLevel,
@@ -18,7 +20,9 @@ export type {
   SlackMessage,
   SlackPage,
   SlackRef,
+  SlackUser,
   Usage,
+  UsageSource,
   UsageWindow,
 } from './calls.ts'
 export { useDiscuss, useModuleJob, useNotify, useRefresh, useStorage } from './hooks.ts'

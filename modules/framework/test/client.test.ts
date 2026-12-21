@@ -10,6 +10,8 @@ import type { TestContext } from 'vitest'
 import { describe, test, vi } from 'vitest'
 
 import { call, member } from '../src/client/calls.ts'
+import { baseline } from '../src/client/generated/baseline.ts'
+import { catalogue } from '../src/client/generated/catalogue.ts'
 import { orAbsent } from '../src/client/hooks.ts'
 import type { SlackPage } from '../src/client/index.ts'
 import {
@@ -1452,7 +1454,9 @@ test('theRealClientReadsTheInventoryWhenItStarts', async () => {
   assert.deepEqual(Object.keys(bifrost.host), ['revision'])
   assert.ok(Object.isFrozen(bifrost.host))
   // This process has no __bifrostEnvironment, so it's the baseline, which has slack.
-  assert.equal(bifrost.host.revision('slack'), 1)
+  const assumed = { slack: baseline.slack?.revision, storage: baseline.storage?.revision }
+  assert.ok(assumed.slack !== undefined && assumed.storage !== undefined)
+  assert.equal(bifrost.host.revision('slack'), assumed.slack)
   const code = await bundle(`
     import { bifrost } from '../src/index.ts'
     const revision = name => bifrost.host.revision(name) ?? null
@@ -1461,25 +1465,26 @@ test('theRealClientReadsTheInventoryWhenItStarts', async () => {
     }))
   `)
   const storageOnly = { storage: { revision: 3, calls: { 'storage.get': ['key'] } } }
-  const cases: [RunOptions['inventory'], { slack: number | null; storage: number | null }][] = [
-    ['none', { slack: 1, storage: 1 }],
-    [hostInventory, { slack: 1, storage: 1 }],
-    [
-      { schema: 1, capabilities: storageOnly },
-      { slack: null, storage: 3 },
-    ],
-    [
-      { schema: 2, capabilities: storageOnly },
-      { slack: 1, storage: 1 },
-    ],
+  // A Slack call is there when the baseline has it or the inventory lists it.
+  const slackNames = (listed: object = {}) =>
+    Object.entries(catalogue.calls)
+      .filter(([, { capability }]) => capability === 'slack')
+      .filter(([, { wire }]) => wire in listed || wire in (baseline.slack?.calls ?? {}))
+      .map(([path]) => path.slice('bifrost.slack.'.length))
+  const { slack, storage } = hostInventory.capabilities
+  const current = { slack: slack.revision, storage: storage.revision }
+  const cases: [RunOptions['inventory'], object, string[]][] = [
+    ['none', assumed, slackNames()],
+    [hostInventory, current, slackNames(slack.calls)],
+    [{ schema: 1, capabilities: storageOnly }, { slack: null, storage: 3 }, slackNames()],
+    [{ schema: 2, capabilities: storageOnly }, assumed, slackNames()],
   ]
-  const slackCalls = ['channels', 'history', 'thread', 'user']
-  for (const [inventory, revisions] of cases) {
+  for (const [inventory, revisions, calls] of cases) {
     const run = runModule(code, { manifest: { panels: [{ id: 'main' }] }, inventory })
     await run.settle()
     assert.deepEqual(
       run.logs.map(line => JSON.parse(line) as unknown),
-      [{ ...revisions, calls: slackCalls }],
+      [{ ...revisions, calls }],
       JSON.stringify(inventory),
     )
   }

@@ -21,6 +21,7 @@ import { join } from 'node:path'
 import type { TestContext } from 'vitest'
 import { onTestFinished, test } from 'vitest'
 
+import { loadSpecs } from '../../protocol/src/check.ts'
 import type { Catalogue, ModuleDiagnostic } from '../src/build/compiler/index.ts'
 import {
   catalogueFrom,
@@ -157,14 +158,19 @@ function unguarded(
   }
 }
 
+// The revision of a capability the framework baseline has, which is 0 for one that came after it.
+function baselineOf(name: string): number {
+  const baseline: Readonly<Record<string, number>> = generated.baselines['1']
+  return baseline[name] ?? 0
+}
+
 test('theGeneratedCatalogueIsTheCompilersWithNothingCopied', () => {
-  const baseline = generated.baselines['1']
   assert.deepEqual(
     frameworkCatalogue.capabilities,
     Object.entries(generated.capabilities).map(([name, { title, revision }]) => ({
       name,
       title,
-      baseline: baseline[name as keyof typeof baseline],
+      baseline: baselineOf(name),
       latest: revision,
     })),
   )
@@ -202,15 +208,28 @@ test('theGeneratedCatalogueIsTheCompilersWithNothingCopied', () => {
   )
 })
 
+// Every type and enum a spec names, which are what its calls answer with and take, can be imported
+// from the framework, so an author can name what a call gave them. client/calls.ts and
+// client/index.ts export each by hand, and leaving one out breaks nothing else.
+test('everyTypeASpecNamesIsExportedToAuthors', async t => {
+  const specs = loadSpecs(join(framework, '..', 'protocol')).specs
+  const names = specs.flatMap(spec => Object.keys({ ...spec.enums, ...spec.types })).sort()
+  assert.ok(names.includes('SlackPage') && names.includes('SessionState'))
+  const from = `from '${frameworkSdk.specifier}'`
+  const code = names.map(name => `export type { ${name} } ${from}\n`).join('')
+  const result = await compiler(t).check({ root: sdkProject(t, { code }) })
+  assert.deepEqual(result.diagnostics, [])
+})
+
 // At the release table's baseline every call on the real client is direct, the SDK's own globals
 // are its own rather than extra declarations, and nothing else comes back.
 test('atTheBaselineTheRealClientsCallsAreDirectAndItsGlobalsAreAllowed', async t => {
   const root = sdkProject(t, { code: calls.join('\n') })
-  const baseline = generated.baselines['1']
+  const names = Object.keys(generated.capabilities)
   const result = await compiler(t).check({ root })
   assert.deepEqual(result, {
-    minimums: baseline,
-    sources: Object.fromEntries(Object.keys(baseline).map(name => [name, 'baseline'])),
+    minimums: Object.fromEntries(names.map(name => [name, baselineOf(name)])),
+    sources: Object.fromEntries(names.map(name => [name, 'baseline'])),
     diagnostics: [],
   })
 })
@@ -269,7 +288,9 @@ test('aPreviewThatRequiresSlack1ClearsTheCallAndMatchesTheSavedChange', async t 
 // A requires entry the real SDK can't meet: a Slack revision above the one it has, and a
 // capability it doesn't know, the same from a check and a preview.
 test('aRequirementTheRealSdkCantMeetIsBfCap002', async t => {
-  const requires = { slack: 2, github: 1 }
+  const supported = generated.capabilities.slack.revision
+  const requested = supported + 1
+  const requires = { slack: requested, github: 1 }
   const root = sdkProject(t, { code: slackOnly.join('\n') })
   const preview = await compiler(t).simulate({ root }, { requires })
   const shared = { code: 'BF-CAP-002', category: 'error', file: 'bifrost-module.json' } as const
@@ -280,7 +301,7 @@ test('aRequirementTheRealSdkCantMeetIsBfCap002', async t => {
       column: null,
       message:
         "requires.github isn't a capability. " +
-        'Known: storage, notify, bifrost-data, jobs, discuss, slack, links.',
+        `Known: ${Object.keys(generated.capabilities).join(', ')}.`,
       capability: 'github',
       requested: 1,
       supported: null,
@@ -289,10 +310,11 @@ test('aRequirementTheRealSdkCantMeetIsBfCap002', async t => {
       ...shared,
       line: null,
       column: null,
-      message: 'requires.slack exceeds SDK support (2 requested, 1 supported).',
+      message:
+        'requires.slack exceeds SDK support ' + `(${requested} requested, ${supported} supported).`,
       capability: 'slack',
-      requested: 2,
-      supported: 1,
+      requested,
+      supported,
     },
   ])
   const saved = sdkProject(t, { code: slackOnly.join('\n'), requires })
