@@ -592,7 +592,8 @@ test('eachModuleHoldingANewUrlIsRefusedAtItsOwnPlace', async t => {
   const root = moduleWith(t, {
     'node_modules/dep/index.js': "export const kind = `new URL('./a.txt', import.meta.url)`\n",
     'src/module.tsx':
-      "import { kind } from 'dep'\n__bifrostSend([kind, \"new URL('./b.txt', import.meta.url)\"])\n",
+      "import { kind } from 'dep'\n" +
+      '__bifrostSend([kind, "new URL(\'./b.txt\', import.meta.url)"])\n',
   })
   const error = await refusedWith(bundle({ root }))
   assert.deepEqual(error.findings, [
