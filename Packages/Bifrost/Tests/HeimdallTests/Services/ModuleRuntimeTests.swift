@@ -56,6 +56,19 @@ private final class GatedCalls: CallRouter {
     }
 }
 
+// A router that records the name of each call and holds them all, however many there are, until the
+// test opens the gate.
+private final class HeldCalls: CallRouter {
+    let calls = Recorder<String>()
+    let gate = TestGate()
+
+    func answer(name: String, args: WireValue) async -> CallOutcome {
+        calls.record(name)
+        await gate.pass()
+        return .value(.null)
+    }
+}
+
 // A router that records the name of each call and answers it with null.
 private struct RecordedCalls: CallRouter {
     let calls = Recorder<String>()
@@ -1063,6 +1076,40 @@ private let localeProbe = Data(
     console.log('locale ' + JSON.stringify({ locale, plain, given }));
     """.utf8)
 
+// A module with one text field and a button. It logs each event with its seq, and answers an edit
+// by giving the field the text in capitals with the seq it came with as valueSeq.
+private let fieldEcho = Data(
+    """
+    globalThis.__bifrostOnEvent = (handler, value, seq) => {
+      if (handler === 1) {
+        __bifrostSend([['update', 2, { value: value.toUpperCase(), valueSeq: seq ?? null }]]);
+      }
+      console.log(`${handler} ${JSON.stringify(value)} ${seq}`);
+    };
+    __bifrostSend([
+      ['create', 1, 'Panel', { id: 'main' }],
+      ['create', 2, 'TextField', { label: 'Name', value: '', onChange: { $fn: 1 } }],
+      ['create', 3, 'Button', { label: 'Clear', onPress: { $fn: 2 } }],
+      ['append', 1, 2], ['append', 1, 3], ['append', 0, 1],
+    ]);
+    console.log('drawn');
+    """.utf8)
+
+// A module that makes 33 calls at once, logs each one that's refused as it happens, and says how
+// many went each way once they've all settled.
+private let callFlood = Data(
+    """
+    let refused = 0;
+    const calls = Array.from({ length: 33 }, (_, index) =>
+      __bifrostCall('storage.get', { key: 'k' }).catch((error) => {
+        refused += 1;
+        console.log(`refused ${index + 1} ${error.code}`);
+      }));
+    Promise.all(calls).then(() => {
+      console.log(`settled ${calls.length - refused} answered, ${refused} refused`);
+    });
+    """.utf8)
+
 // A user's locale, and the day, the number and the month a module should show for it.
 private struct LocaleCase: Sendable, CustomTestStringConvertible {
     let locale: String
@@ -1101,7 +1148,8 @@ struct ModuleRuntimeRealHostTests {
     }
 
     private func start(
-        _ code: Data, locale: String = "en-GB", inventory: HostInventory? = .current
+        _ code: Data, locale: String = "en-GB", inventory: HostInventory? = .current,
+        router: any CallRouter = UnavailableCalls()
     ) throws -> Started {
         let log = Recorder<String>()
         let host = try RealModuleHost.require()
@@ -1109,7 +1157,7 @@ struct ModuleRuntimeRealHostTests {
             manifest: manifest, code: moduleCode(code), hostPath: host,
             environment: HostEnvironment(locale: locale, timeZone: "Europe/London"),
             inventory: inventory, limits: .standard, relay: ScreenRelay(wake: {}),
-            clock: ManualClock(), log: { log.record($0) })
+            router: router, clock: ManualClock(), log: { log.record($0) })
         return Started(runtime: runtime, log: log, run: Task { await runtime.run() })
     }
 
@@ -1175,5 +1223,40 @@ struct ModuleRuntimeRealHostTests {
         guard case .object(let plain)? = seen["plain"] else { throw Unreadable() }
         #expect(plain["date"] == .string("12/21/2026"))
         #expect(plain["number"] == .string("1,234,567.891"))
+    }
+
+    // A field edit's seq reaches the module with its text, and comes back as the field's valueSeq,
+    // which is how Bifrost tells the module's answer to the last edit from an older one. An event
+    // that isn't an edit, such as a press, has no seq.
+    @Test func aFieldEditsSeqComesBackAsTheFieldsValueSeq() async throws {
+        let module = try start(fieldEcho)
+        let log = module.log
+        await waitUntil { log.values.contains("drawn") }
+        #expect(module.runtime.send(ModuleEvent(handler: 1, value: .string("al"), seq: 7)))
+        #expect(module.runtime.send(ModuleEvent(handler: 1, value: .string("ali"), seq: 8)))
+        #expect(module.runtime.send(ModuleEvent(handler: 2, value: .null)))
+        await waitUntil { log.values.count >= 4 }
+        #expect(log.values == ["drawn", #"1 "al" 7"#, #"1 "ali" 8"#, "2 null undefined"])
+        let fields = await module.runtime.attach().snapshot.ops.compactMap { op in
+            if case .create(_, .textField, let props) = op { props } else { nil }
+        }
+        #expect(fields.map { $0["value"] } == [.string("ALI")])
+        #expect(fields.map { $0["valueSeq"] } == [.number(8)])
+        await module.stop()
+    }
+
+    // A module can have 32 calls waiting at once. The host turns the 33rd down itself with
+    // too-many-calls, so Bifrost never sees it, and the 32 still get their answers.
+    @Test func theThirtyThirdCallInFlightIsTurnedDown() async throws {
+        let router = HeldCalls()
+        defer { router.gate.openAll() }
+        let module = try start(callFlood, router: router)
+        let log = module.log
+        await router.gate.waitUntilHolding(32)
+        router.gate.openAll()
+        await waitUntil { log.values.contains { $0.hasPrefix("settled") } }
+        #expect(log.values == ["refused 33 too-many-calls", "settled 32 answered, 1 refused"])
+        #expect(router.calls.values == Array(repeating: "storage.get", count: 32))
+        await module.stop()
     }
 }
