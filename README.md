@@ -94,7 +94,7 @@ The workspace's tests run on Vitest. From `modules/`, once `pnpm build` has buil
     pnpm exec vitest run host-check/test/checks.test.ts                       # one file
     pnpm exec vitest run --project host-check                                 # one package
     pnpm exec vitest run --reporter=json --outputFile=.build/vitest.json      # results as JSON
-    pnpm test:changed           # the tests your uncommitted changes reach, or pass a branch
+    pnpm test:changed           # the tests that import what you changed, or pass a branch
     pnpm test:types             # the type tests, which tsc checks
     pnpm test:coverage          # V8 coverage, in modules/coverage as text, HTML and JSON
 
@@ -106,6 +106,18 @@ V8 can't see code that runs bundled in a vm or in a child process, and they wait
 accounted for. A coverage run with `--project` reports nothing, as Vitest 5.1.2 reads the include
 list from the project's own folder, so narrow one with file paths instead. `pnpm test:watch` and
 `pnpm test:ui` are there when you want them.
+
+For a small change, check as you go with the narrowest of these that reaches what you changed, and
+run the whole suite once at the end: the file you're working on while you work on it, which takes
+seconds, then its package's project, then `pnpm test` before you hand the work on, merge or
+release. Pick the project rather than `test:changed` to see a change through, as `test:changed`
+and `vitest related` only follow imports. They miss a test that runs your code in a child process,
+such as the framework's command, the generator, `pack.ts` or a scaffolded module, and one that
+reads a file rather than importing it, such as a fixture, a template or a capability spec, while a
+package's project holds all of them.
+
+Vitest runs two workers on CI and, locally, the Mac's cores less four, from two up to eight. Set
+`VITEST_MAX_WORKERS` or pass `--maxWorkers` to pick another number for a run.
 
 Run any other test through the test sandbox, which keeps tests away from your real Claude Code
 files, the network and the Keychain:
