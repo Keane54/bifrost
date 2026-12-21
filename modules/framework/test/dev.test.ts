@@ -160,6 +160,22 @@ test('aFailedWriteKeepsTheLastBuildAndTheSessionGoesOn', async () => {
   assert.ok(!readdirSync(join(root, 'dist')).includes(publicationNames.marker))
 })
 
+// A save the watcher hears of many times, as a write in place is (cut short, then written) and
+// every poll after it, gives one build.
+test('oneSaveToldOfManyTimesGivesOneBuild', async () => {
+  const root = tempModule(t, { 'src/module.tsx': labelled('main') })
+  const running = await dev(root, { watch: { pollInterval: 50 } })
+  built(await running.next())
+  writeFileSync(join(root, 'src', 'module.tsx'), labelled('in place'))
+  built(await running.next())
+  await pause(600)
+  assert.deepEqual(
+    running.events.map(event => event.outcome),
+    ['built', 'built'],
+  )
+  assert.match(read(root, publicationNames.code).toString(), /in place/)
+})
+
 // Edits made while a build runs make it outdated: it publishes nothing, and exactly one more build
 // follows, of the last edit, however many came.
 test('aBuildANewerEditOvertakesPublishesNothingAndExactlyOneMoreFollows', async () => {
