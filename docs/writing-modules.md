@@ -252,7 +252,9 @@ named, and so is one of Node's modules, such as `fs`, as Bifrost modules can't u
 unless the package that imports it maps it to `false` in its `browser` field, which says it does
 without it and gets an empty module instead. A stylesheet is refused too, as there's no page for
 it to style, and so is a worker, such as a `?worker` import, as Bifrost has no way to start one.
-Then `module.js` itself, as it'll be written, has to be code that JavaScriptCore on
+So is `new URL('<path>', import.meta.url)` anywhere in a file's text, even in a string or a
+comment, as Vite would read the file it names straight into the code where the checks above can't
+judge it. Then `module.js` itself, as it'll be written, has to be code that JavaScriptCore on
 macOS 26.0 parses, so decorators, auto-accessors, `using` and `await using` declarations,
 `import.defer()`, `import.source()` and an `import()` the build couldn't resolve are each refused,
 at their place in your code or with the dependency they came from. `import.meta` is refused too,
@@ -291,7 +293,7 @@ same from one release to the next, so they're the thing to search for or branch 
 | BF-CAP-004 | A file the type check couldn't look at, which `--allow-unchecked` lets through |
 | BF-CAP-005 | Types that declare APIs Bifrost may not have, brought in by a dependency, a file of the module's own or its own `lib` or `types` setting, or a tsconfig that doesn't extend the framework's module settings, which is a warning |
 | BF-CAP-006 | An API the module runtime hasn't got, either not yet on the oldest macOS Bifrost runs on or never, such as `fetch` (see "Compatibility reference") |
-| BF-INP-001 to 009 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules, a stylesheet or a worker |
+| BF-INP-001 to 010 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules, a stylesheet, a worker or a file named in `new URL(..., import.meta.url)` |
 | BF-SYN-001 to 004 | Code in `module.js` that JavaScriptCore on macOS 26.0 can't run: a form it hasn't got, a regular expression, other syntax it doesn't know, or `module.js` not parsing as a script |
 | BF-LIM-001 | `module.js` over 4 MiB |
 | BF-PUB-001, BF-PUB-002 | `dist` couldn't be written, as another build or `bifrost-module dev` holds it, or a write failed |
@@ -1061,10 +1063,10 @@ changed its lines. That's PF's lane, which wrote these two sections as they are 
 fake module host and CLI across the Swift tests, and the final review's fix round, which refuses
 worker imports, keeps the build machine's environment out of `import.meta.env`, stops the
 publication marker and Eir writing through links, stops the Swift tests leaving folders behind,
-widens the Minimum Node job's paths and brings the docs up to date. Any of their commits that
-doesn't depend on what the joins below take can be cherry-picked back afterwards, as 3c07019e is
-in the last line. D2's join and those before it then come out in reverse order, and each takes
-everything its lane brought:
+refuses `new URL(..., import.meta.url)` from its text, widens the Minimum Node job's paths and
+brings the docs up to date. Any of their commits that doesn't depend on what the joins below take
+can be cherry-picked back afterwards, as 3c07019e is in the last line. D2's join and those before
+it then come out in reverse order, and each takes everything its lane brought:
 
 | Join | Lane | What it takes with it |
 | --- | --- | --- |

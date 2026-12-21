@@ -89,6 +89,7 @@ const record = (
   standIns: [],
   stylesheets: [],
   workers: [],
+  assetUrls: [],
   ...more,
 })
 
@@ -366,6 +367,7 @@ test('aNodeBuiltInAndAnUnresolvedImportAreRefused', async t => {
     standIns: [],
     stylesheets: [],
     workers: [],
+    assetUrls: [],
   }
   assert.deepEqual(await refusals(root, input), [
     {
@@ -499,6 +501,7 @@ test('theFindingsDontDependOnTheRecordsOrder', async t => {
       standIns: [],
       stylesheets: [],
       workers: [],
+      assetUrls: [],
     }
     assert.deepEqual(await refusals(root, shuffled), expected)
   }

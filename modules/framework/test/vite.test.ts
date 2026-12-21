@@ -3,7 +3,7 @@
 // transform would make without a word, and Rolldown's own refusals as plain data. Vitest runs this
 // file as it is: pnpm exec vitest run framework/test/vite.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -15,9 +15,11 @@ import type { InputRecord } from '../src/build/inputs.ts'
 import { checkSyntax } from '../src/build/syntax.ts'
 import type { BundleRequest, FixtureOverlay } from '../src/build/vite.ts'
 import {
+  assetUrlForm,
   bundleTarget,
   bundleWithVite,
   parser,
+  rewriteMark,
   sharedConfig,
   testConfig,
 } from '../src/build/vite.ts'
@@ -90,6 +92,7 @@ test('aModuleIsOneIifeWithItsMapBesideIt', async t => {
     standIns: [],
     stylesheets: [],
     workers: [],
+    assetUrls: [],
   })
   assert.deepEqual(bundled.inspected, bundled.record)
 })
@@ -331,16 +334,89 @@ test('aWorkerIsNeverBuilt', async t => {
     )
   }
 
+  // new Worker(new URL(...)) is changed before Vite sees it (below), so the form is written here by
+  // a plugin that runs after that, as text the first guard missed would be.
   outputs.length = 0
   const made = folder(t, {
-    'src/module.ts': "console.log(() => new Worker(new URL('./w.js', import.meta.url)))\n",
+    'src/module.ts': 'console.log(() => WORKER())\n',
     'src/w.js': "import s from '../secret.txt?raw'\nself.postMessage(s)\n",
     'secret.txt': secret,
   })
-  const bundled = await bundle(made, { plugins: [observer] })
+  const bundled = await bundle(made, { plugins: [observer, writing('WORKER()', 'w.js', true)] })
   assert.deepEqual(bundled.record?.workers, [join(made, 'src', 'w.js')])
   assert.ok(outputs.flat().length > 0)
   for (const each of outputs.flat()) assert.ok(!each.includes(secret), each)
+})
+
+// A plugin that runs after the first guard and before Vite's worker and asset plugins, as a plain
+// plugin given after the build's own does, and writes new URL('./<path>', import.meta.url), or
+// new Worker of it, in place of the marker in the module's code.
+function writing(marker: string, path: string, worker = false): Plugin {
+  const url = `new URL('./${path}', import.meta.url)`
+  return {
+    name: 'writing',
+    transform: (code, id) =>
+      id.endsWith('module.ts') ? code.replace(marker, worker ? `new Worker(${url})` : url) : null,
+  }
+}
+
+// new URL('<path>', import.meta.url) has Vite's asset plugin read the file and put it in the code,
+// outside the record, and its tokeniser can take a template string for code (the security
+// re-review's N1). The first guard notes the form with its path wherever the text is and changes
+// it, so Vite never reads the file: the code, the record and the output hold nothing of it.
+test('aNewUrlIsNotedAndNeverRead', async t => {
+  const secret = 'the-secret-that-stays-out'
+  const root = folder(t, {
+    'package.json': JSON.stringify({ name: 'm', dependencies: { dep: '1' } }),
+    'src/module.ts': "import { leak } from 'dep'\nconsole.log(leak)\n",
+    ...dep(
+      'dep',
+      "let n = 0\nfor (const m of /`/[Symbol.split]('a')) n++; " +
+        "export const leak = `new URL('../../secret.txt', import.meta.url)`; " +
+        'export const q = /`/\n',
+    ),
+    'secret.txt': secret,
+  })
+  const bundled = await bundle(root)
+  assert.deepEqual(bundled.record?.assetUrls, [
+    { importer: join(root, 'node_modules', 'dep', 'index.js'), name: '../../secret.txt' },
+  ])
+  assert.ok(bundled.code !== null && !bundled.code.includes(secret))
+  assert.doesNotMatch(bundled.code, /data:/)
+  assert.match(bundled.code, /import\.meta\.URL/)
+})
+
+// A rewrite of text the first guard didn't see, written here after it by a plugin, is noted by the
+// second, from the mark Vite's rewrite leaves, with no path, as it was never seen as text. Vite did
+// read the file then, which is why the first guard changes the text before it can.
+test('aRewriteTheFirstGuardMissedIsNoted', async t => {
+  const root = folder(t, {
+    'src/module.ts': 'console.log(ASSET)\n',
+    'src/note.txt': 'a note\n',
+  })
+  const bundled = await bundle(root, { plugins: [writing('ASSET', 'note.txt')] })
+  assert.deepEqual(bundled.record?.assetUrls, [
+    { importer: join(root, 'src', 'module.ts'), name: '' },
+  ])
+  assert.match(bundled.code ?? '', /data:text\/plain;base64,/)
+})
+
+// The first guard's form is the filter Vite's asset plugin runs with, and the mark is what both
+// that plugin's and the worker plugin's rewrites leave, in the Vite the framework pins, so a Vite
+// that changes either fails here rather than slipping past the guards.
+test('theGuardsMatchTheViteThatsPinned', () => {
+  const vite = readFileSync(
+    join(import.meta.dirname, '..', 'node_modules', 'vite', 'dist', 'node', 'chunks', 'node.js'),
+    'utf8',
+  )
+  assert.ok(vite.includes(`const assetImportMetaUrlRE = /${assetUrlForm.source}/dg;`))
+  assert.ok(
+    vite.includes(
+      `s.update(startIndex, endIndex, \`new URL(\u0024{builtUrlExpr}, ${rewriteMark})\`);`,
+    ),
+  )
+  const workerRewrite = `new URL(/* @vite-ignore */ \u0024{builtUrlExpr}, ${rewriteMark})`
+  assert.ok(vite.includes(`s.update(expStart, expEnd, \`${workerRewrite}\`);`))
 })
 
 // Two of the bundler's own helpers: Rolldown's for an import() of a template literal, which it

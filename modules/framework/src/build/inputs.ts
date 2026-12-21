@@ -26,6 +26,9 @@
 //   stand-ins pass only for the imports the record says they stand in for.
 // - A worker is refused, whether it came as an import with a worker query or as a bundle of its
 //   own that Vite began, as the host has no Worker to start it with.
+// - A module whose text holds new URL('<path>', import.meta.url) is refused, wherever the text
+//   is, as Vite reads the file that names outside the record and puts it in the code, and so is
+//   one whose code Vite was seen to rewrite that way.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
@@ -54,6 +57,10 @@ export interface InputRecord {
   // The entry of each worker bundle Vite began on its own, such as for new Worker(new URL(...)),
   // whose build read nothing, as the guard in it answers every import with an empty module.
   readonly workers: readonly string[]
+  // Each module whose text holds the new URL('<path>', import.meta.url) form Vite's asset plugin
+  // rewrites, with the path as it's written, or with an empty name when the form wasn't seen but
+  // Vite's rewrite of it was.
+  readonly assetUrls: readonly BuiltinImport[]
 }
 
 // Where a name leads from an importer, as the bundler's resolver finds it: the file's path, or
@@ -115,6 +122,10 @@ export const inputCodes = Object.freeze({
   // message is empty, file is where it's imported, or the worker itself when Vite began it from
   // a URL, and input is the worker's file.
   worker: 'BF-INP-009',
+  // new URL('<path>', import.meta.url), which has Vite read the file the path names outside what
+  // the rule judges. No words yet either: file is the module whose text holds it, and input the
+  // path as written, or that module again when only Vite's rewrite of it was seen.
+  assetUrl: 'BF-INP-010',
 })
 
 // The queries that make Vite build a file as a worker of its own, in whatever order the query has
@@ -364,6 +375,10 @@ export async function checkInputs(
   for (const entry of [...record.workers].sort(compare)) {
     const input = importingFile(entry)
     refuse({ code: inputCodes.worker, file: input, message: '', input })
+  }
+  for (const { importer, name } of [...record.assetUrls].sort(byImporter)) {
+    const file = importingFile(importer)
+    refuse({ code: inputCodes.assetUrl, file, message: '', input: name === '' ? file : name })
   }
   return { findings: [...found.values()], owners }
 }
