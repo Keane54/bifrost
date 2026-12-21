@@ -1054,189 +1054,22 @@ pnpm dlx file:<create tarball> <folder> --framework file:<framework tarball>
 
 ### Going back to the esbuild build
 
-The framework bundles modules with Vite, and nothing in the workspace or in a new module installs
-esbuild. If the Vite build ever has to go, reverting the joins that brought it onto
-`feat/heimdall-integration`, and the joins built on it since, puts the esbuild build back. That's
-the first choice for as long as the branch is there, for this section and the next, so keep it
-after it's squashed onto main: on main the whole branch is one commit, so none of these hashes
-exist there. A clone of main without the branch can use the patches in `docs/rollback` instead,
-further down, which make the same change. With the branch, make one of your own from it, revert
-the joins there, newest first, in one go, and bring back what doesn't need Vite:
-
-```sh
-git switch -c back-to-esbuild feat/heimdall-integration
-git revert --no-edit -m 1 $(git log --format=%h --merges --first-parent 382a9c4e..)
-git revert --no-edit -m 1 382a9c4e 91e14360 ec4e6a57 572512b9 23b7d696
-git cherry-pick 3c07019e 06fd1e82 4268b2a5 252575a5 861285b0 f1778361 f9fe6373 afcd554f \
-  c7f72265 426cf8e3 b795b651 710c77d4 864c8b88 9ea53cf9 8a553a62 a15b5328 b843ac1d cbff5a63 \
-  bd1905a3 69b796b5 ef295c77 49875848 f315239c
-git show feat/heimdall-integration:docs/rollback/esbuild-ports.patch | git apply --3way
-git commit -m "fix(framework): port the fixes the cherry-picks can't take onto the esbuild build"
-```
-
-The first revert takes out every join that came after D2's, newest first, as those lanes changed
-lines the joins below brought, and a join's revert stops on a conflict when a later commit has
-changed its lines. These are the joins it found when these steps were last tried, and it takes any
-made since as well:
-
-| Join | Lane | What it brought |
-| --- | --- | --- |
-| 92577450 and any after it | R2C | The patches in `docs/rollback`, these two sections as they are now, and the release doc's lines on the build job's cache |
-| 6f9e537e | R2E | The legacy read's second look taking the marker before the record, the release's private copies going when a signal ends it, the pins wording in the release workflow, dev counting a whole-second change time from the start of its second, the type check's view made only when the check found something, and two Swift test fixes |
-| 882af00e | R2D | BF-INP-010's approved words, and the type check's view, which keeps what's in a file outside the module and the packages it declares out of the type check's findings |
-| 0d47fa17 | R2B | The reader's second look that keeps a first publication into a legacy folder from handing Bifrost two builds at once, the Swift tests taking any TMPDIR and one bound on a child's stray QoS time, the tests that an Allow only answers the request it was shown, and the Release workflow's build job restoring no cache |
-| 16a91a90 | R2A | The release uploading the bytes the build made, dev checking what a build read before it publishes and building again once a missing local import is there, Eir's plan ID covering what its preview read and its check of a revision before calling it guaranteed, the Minimum Node job's usage check, BF-INP-009's approved words and `minimumReleaseAge` in the scaffold |
-| 98faa010 | N2 | The fix that keeps what's in a file outside the module's dependencies out of the bundler's findings |
-| b934be65 | FRF | The final review's fix round: worker imports refused, the build machine's environment kept out of `import.meta.env`, the publication marker and Eir never writing through links, the Swift tests no longer leaving folders behind, `new URL(..., import.meta.url)` refused from its text, the Minimum Node job's paths and the docs brought up to date |
-| 09debada | PF | One fake module host and CLI shared across the Swift tests, and the first version of these two sections |
-
-What of theirs works without Vite comes back afterwards. The cherry-picks on the fourth line are
-the commits that apply cleanly to the esbuild build, in the order they were made: the link fixes,
-the release build restoring no cache and its doc lines, the reader's second look in both its fixes,
-Eir's check of a revision, and the Swift and TypeScript test fixes. `esbuild-ports.patch` then
-ports the four that don't apply as they are, which the patch's own first lines describe: the
-release uploading the bytes the build made, with its private copies going when a signal ends it, a
-plan ID covering what its preview read, and `minimumReleaseAge` in the scaffold. What doesn't come
-back is built on what the joins below take: the input rule's refusals and their words (worker
-imports, `new URL(..., import.meta.url)`, a module's own files out of its dependencies' reach, the
-dev command among the tools), the fix to Vite's `import.meta.env`, dev's fixes and its watcher
-test, the type check's view, the judging of the bundler's findings, the Minimum Node job's paths,
-whose test is held to D2's packed entry point fixture, and its usage check, which is mostly the
-tests of `test` and `analyze`, a refactor of the build's default file names, and the docs for
-those. D2's join and those before it then come out in reverse order, and each takes everything its
-lane brought:
-
-| Join | Lane | What it takes with it |
-| --- | --- | --- |
-| 382a9c4e | D2 | The tests that follow one module through every entry point into the shared compiler, in the workspace and through the packed command, the record of what Bifrost 1.7.0's manifest check took, the fix that puts the bundler's findings and Rolldown's help back where they are in the module's own source, and the guide and READMEs brought up to the workflow that ships, the table of codes among them |
-| 91e14360 | V3b | `bifrost-module test` and `bifrost-module analyze`, and a new module's tests on Vitest, with the seed's full install of the scaffold and the Minimum Node job's notes on both |
-| ec4e6a57 | V3a | `bifrost-module dev`, with the lock a long-lived writer holds, dev's watcher, its timing run through the hub, and Rolldown's warnings made readable in what a build shows |
-| 572512b9 | V2b | esbuild's removal, so esbuild is back as the framework's peer and in host-check, the capability lab, the scaffold and the lockfile, with the `allowBuilds` lines that tell pnpm to skip its install script, along with the fix that keeps the fixture-only options off the public build |
-| 23b7d696 | V2a | The Vite build itself: the Vite bundle step and Vite as the framework's peer, the input rule for what goes into module.js and the syntax guard for macOS 26.0's JavaScriptCore, which only the Vite step calls, the syntax corpus test, and the SameBundle fixture as Vite built it |
-
-So going back to esbuild costs `bifrost-module dev`, `test` and `analyze` and all of D2's work as
-well as the Vite build, as they're all built on it, and a new module's tests go back to Node's own
-runner. It also takes the input rule and the syntax guard, which only the Vite step calls, and with
-them every protection they give: the esbuild build checks nothing of what goes into `module.js`, so
-a file outside the module's dependencies, a package it doesn't declare, a build tool or one of
-Node's modules goes in unrefused. Worker imports and `new URL(..., import.meta.url)` are Vite's to
-follow, and esbuild reads no file for either, but nothing refuses them, and nothing holds
-`module.js` to what JavaScriptCore on macOS 26.0 runs.
-
-Two of those gaps show what's in a file outside the module, so anyone who'll build an untrusted
-module with the esbuild build needs to know them. A file outside the module's dependencies that
-esbuild can't parse, such as a key file a dependency imports, shows in the build's findings, in
-text and in `--json`, with the line esbuild stopped on, as the fix that judged the bundler's
-findings was Rolldown's and Vite's. And the type check shows its findings in a file outside the
-module, text and all, such as a name TypeScript couldn't find in a `.ts` beside the module that a
-dependency's types re-export, as the type check's view is built on the input rule's ownership
-code. Neither cherry-picks back: closing them on the esbuild build means porting them by hand.
-Only go back to esbuild with all of that in mind.
-
-What's left is the tree as it was at 3bbfd540, V1b's join and the last one before Vite, so V1's rule
-that Bifrost only takes a whole build and its folder watcher stay, with the fixes above on top.
-3c07019e, the first cherry-pick, is the one commit of V2a's lane that has nothing to do with Vite:
-at 3bbfd540 the workspace's check that old-clients.sh runs every real-host suite failed on V1b's
-Build timing suite, which only runs when it's asked for, and 3c07019e made the check leave such
-suites out. Only joins come out first, so check
-`git log --oneline --no-merges --first-parent 382a9c4e..` for a commit made straight onto the
-branch since D2's join, and revert that first too.
-
-Without `feat/heimdall-integration`, in a clone of main, `docs/rollback/back-to-esbuild.patch`
-makes the same change as the reverts and the cherry-picks. It's the difference between the tree
-that was squashed onto main and the tree those steps give, so on that tree it gives exactly what
-they give, and `esbuild-ports.patch` goes on top as it does above. On a later main,
-`git apply --3way` merges each with whatever main has changed since, and stops on a conflict where
-main has changed the same lines, as a revert would: fix the files it names and `git add` them, then
-carry on with the next line. The patches can't take themselves out, so the folder goes on its own:
-
-```sh
-git switch -c back-to-esbuild main
-git apply --3way docs/rollback/back-to-esbuild.patch
-git apply --3way docs/rollback/esbuild-ports.patch
-git rm -rq docs/rollback
-git commit -m "revert(framework): bundle modules with esbuild again"
-```
-
-Either way, put the workspace back on esbuild and check it, from the repo's root:
-
-```sh
-pnpm --dir modules install --frozen-lockfile --prefer-offline
-pnpm --dir modules seed-offline
-node modules/framework/test/same-bundle.ts
-git status --short
-pnpm --dir modules test
-```
-
-The install puts esbuild back from the restored lockfile. The seed needs the network, as it fills
-pnpm's cache with what a scaffolded module installs now, for the clean-machine test. Reverting
-V2a's join, or the patch, put back the SameBundle fixture as esbuild built it, and `same-bundle.ts`
-builds it again with esbuild, so `git status` should show nothing, and if it shows the fixture,
-the client has changed since and what it wrote is the one to commit. `pnpm test` runs the
-workspace's whole suite, the fixture's check and the clean-machine test among it, and
-`scripts/check.sh` also runs the fixture in the real module host, in its old-clients step.
-
-The commits on your branch are the whole rollback. If you made it from the integration branch,
-take them onto main by cherry-picking them onto a branch from main with
-`git cherry-pick feat/heimdall-integration..back-to-esbuild`, which applies as long as main hasn't
-changed the same lines since the squash. The same goes for the next section's branch. A branch
-made with the patch already starts from main.
-
-A module scaffolded from this branch pins the framework, Vite and Vitest, and it keeps building,
-testing and analysing with them for as long as it stays on the framework version it pins, as its
-lockfile holds all three. Moving it onto a framework release made after this rollback changes two
-things. pnpm installs esbuild as the framework's peer and then stops, as it hasn't been told whether
-esbuild's install script can run, and writes `esbuild: set this to true or false` under
-`allowBuilds` in the module's `pnpm-workspace.yaml`. And `bifrost-module test` has gone, so
-`pnpm test` stops with the command's usage. To put the module right:
-
-1. Set the `allowBuilds` line to `false`, as the scaffold had it, and add esbuild at the version
-   the framework names:
-
-   ```yaml
-   allowBuilds:
-     esbuild: false
-   ```
-
-   ```sh
-   pnpm add -D esbuild@<version>
-   ```
-
-2. Run `pnpm remove vite`, as the framework no longer names Vite as a peer.
-3. Move its tests back to Node's test runner, with the three steps at the end of the next section.
+Going back to the esbuild build isn't supported from main. The input rule that refuses what a
+module mustn't bundle, the syntax guard that holds `module.js` to what JavaScriptCore on
+macOS 26.0 runs, and the two fixes that keep what's in a file outside the module out of the
+bundler's findings and out of the type check's are all built on the Vite build, so going back would
+give every one of them up: a module's build would take in files, workers and
+`new URL(..., import.meta.url)` it refuses today, and its findings could show what's in a file
+outside the module.
 
 ### Going back to node:test in the scaffold
 
 A new module runs its tests with Vitest through `bifrost-module test`. If the scaffold ever has to
 go back to Node's own test runner, put the scaffold's own files back as they were before it moved.
 That's a change forward rather than a revert, so the framework, the Vite build and every fix since
-stay as they are, the input rule's and the guard's among them:
-
-```sh
-git switch -c back-to-node-test feat/heimdall-integration
-set -- modules/create-module/src/scaffold.ts modules/create-module/src/versions.ts \
-  modules/create-module/template/test/module.test.ts modules/create-module/template/tsconfig.json \
-  modules/create-module/test/scaffold.test.ts modules/scripts/seed-offline.ts
-git log --oneline 11d9eda4.. -- "$@"
-git checkout 11d9eda4^ -- "$@"
-git commit -m "feat(create-module): scaffold modules on node:test again"
-```
-
-11d9eda4 is the commit that moved the scaffold onto Vitest, and it was the last to change any of
-those six files, so this puts back exactly what it replaced: the template's test on `node:test`,
-`pnpm test` as `bifrost-module build && node --test 'test/*.test.ts'`, Vitest out of a new
-module's `devDependencies` and versions.ts, and the seed back to resolving the scaffold without
-installing it. The clean-machine test reads the Vitest pin from the module it scaffolds, so with
-no pin it runs the module's test on Node's runner, and needs no change. The `git log` line has to
-print nothing, as a commit it lists has changed one of those files since, and that commit's change
-would have to be made again by hand after the checkout. `set --` holds the six paths so the lines
-work the same in zsh, macOS's own shell, which wouldn't split a plain variable into them.
-
-Without `feat/heimdall-integration`, in a clone of main, `docs/rollback/back-to-node-test.patch`
-puts the same six files back. It's 11d9eda4's change to them the other way round, so on the tree
-that was squashed onto main it gives exactly what the checkout gives, and on a later main
-`git apply --3way` merges it with any change main has made to those files since, stopping on a
-conflict where it changed the same lines:
+stay as they are, the input rule's and the guard's among them.
+`docs/rollback/back-to-node-test.patch` holds that change for the six files the move touched, the
+other way round, so from the repo's root on a branch of main:
 
 ```sh
 git switch -c back-to-node-test main
@@ -1244,9 +1077,19 @@ git apply --3way docs/rollback/back-to-node-test.patch
 git commit -m "feat(create-module): scaffold modules on node:test again"
 ```
 
-Either way, two docs still say tests run on Vitest: the scaffold's README, under `pnpm test`, and
-the paragraph on testing earlier in this guide, so change those to Node's test runner as well.
-Then, from the repo's root:
+It puts back the template's test on `node:test`, `pnpm test` as
+`bifrost-module build && node --test 'test/*.test.ts'`, Vitest out of a new module's
+`devDependencies` and versions.ts, and the seed back to resolving the scaffold without installing
+it. The clean-machine test reads the Vitest pin from the module it scaffolds, so with no pin it
+runs the module's test on Node's runner, and needs no change. On the tree the patch was made from
+it applies as it is, and on a later main `git apply --3way` merges it with any change main has made
+to those files since. If main changed the same lines, it stops and marks the conflicts in the files
+it names: resolve each one so main's change and the patch's both stay, `git add` the files and then
+commit, or stop there and leave the scaffold as it is.
+
+Two docs still say tests run on Vitest: the scaffold's README, under `pnpm test`, and the paragraph
+on testing earlier in this guide, so change those to Node's test runner as well. Then, from the
+repo's root:
 
 ```sh
 pnpm --dir modules install --frozen-lockfile --prefer-offline
@@ -1258,10 +1101,9 @@ The workspace's lockfile doesn't change, as the workspace has always had Vitest,
 the network, as it has to fill pnpm's cache for the scaffold as it is now. Nothing here touches the
 module client, so the SameBundle fixture stays as it is and needs no rebuild.
 
-A module scaffolded from this branch pins Vitest and runs `bifrost-module test`, and it keeps
-working on any framework release that still has that command, which this way back keeps. On a
-framework release that hasn't got it, as after going back to esbuild, `pnpm test` stops with the
-command's usage, and three changes put Node's test runner back:
+A module scaffolded before the change pins Vitest and runs `bifrost-module test`, and it keeps
+working, as the framework still has that command. To move one onto Node's test runner as well, as
+a new module would be, make three changes:
 
 1. In `package.json`, set the test script back to
    `"test": "bifrost-module build && node --test 'test/*.test.ts'"`.
