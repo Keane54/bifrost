@@ -19,9 +19,12 @@
 // the module's own files among them as source folders. That's as well as src, the manifest, the
 // sample data and the config files it always watches, and never the out folder. A local import the
 // check looked for and didn't find is watched for too, so making it is enough to build again. A
-// file that joins counts as changed when it changed after the build began, so the build that read
-// it is outdated before it can publish. A refused build only ever adds to what's watched, as the
-// files it read are the ones its fix will be in, and a build that went ahead sets it afresh.
+// file that joins counts as changed when it changed after the build began, or when it's gone, so
+// the build that read it is outdated before it can publish. That rests on every file the session
+// adds after it starts being one a build read, never one that was always missing, such as the
+// sample data, which it watches from the start. A refused build only ever adds to what's watched,
+// as the files it read are the ones its fix will be in, and a build that went ahead sets it
+// afresh.
 //
 // Each build starts from the environment the session started with. Vite sets NODE_ENV to
 // production in the process it builds in, so the session puts it back after every build rather
@@ -55,11 +58,13 @@ export interface DevOptions {
   readonly report: (event: DevEvent) => void
   // For the tests: which watch sources run and how often the poll looks, how long the session waits
   // for another writer's lock, how long a burst of changes has to be quiet, and a pause a build
-  // takes once its check is done, so a test can change a file while it runs.
+  // takes once its check is done, so a test can change a file while it runs. The pause is given a
+  // promise that settles once the build's bundle has read what it reads, for a test that changes a
+  // file the bundle reads too, which never settles when the bundle is refused.
   readonly watch?: WatchOptions
   readonly lockWait?: number
   readonly quiet?: number
-  readonly hold?: (generation: number) => Promise<void>
+  readonly hold?: (generation: number, bundled: Promise<void>) => Promise<void>
 }
 
 // One build's outcome. generation counts the session's builds as they were asked for, the first at
@@ -142,11 +147,16 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
     const stamp = { generation, seenAt: seen, startedAt }
     const reads = new Set<string>()
     const missing = new Set<string>()
+    let bundledAll = () => {}
+    const bundledRead = new Promise<void>(resolve => {
+      bundledAll = resolve
+    })
     // Looking again before each of the build's checks finds a change kqueue hasn't told of yet, so
     // the build stops rather than publish what it read before the change. What the build has read
     // so far joins the watch first, with a change since the build began counting, so a file it
     // read for the first time, such as a helper a new import brings in, stops it too when it
-    // changed after the build began, rather than only start another build once this one's out.
+    // changed or went after the build began, rather than only start another build once this one's
+    // out.
     const current = () => {
       const now = watchSet(root, out, always, union(read, reads), union(lookedFor, missing))
       watcher.watch(now, startedAt)
@@ -158,11 +168,12 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
         if (!file.split(sep).includes('node_modules')) reads.add(file)
       }
       for (const path of checked.missing) missing.add(path)
-      await options.hold?.(generation)
+      await options.hold?.(generation, bundledRead)
       return checked
     }
     const bundled = (inputs: Readonly<Record<string, unknown>>) => {
       for (const path of Object.keys(inputs)) reads.add(resolve(root, path))
+      bundledAll()
     }
     try {
       const built = await buildModuleWithInputs(build, { diagnose, lock, current, bundled })

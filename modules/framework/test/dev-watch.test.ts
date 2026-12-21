@@ -9,7 +9,8 @@
 // could have a look fall between them. Vitest runs this file as it is: pnpm exec vitest run
 // framework/test/dev-watch.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import {
+import { EventEmitter } from 'node:events'
+import fs, {
   closeSync,
   mkdirSync,
   mkdtempSync,
@@ -21,10 +22,11 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 
-import { onTestFinished, test } from 'vitest'
+import { onTestFinished, test, vi } from 'vitest'
 
 import type { ModuleWatcher, WatchOptions, WatchSet } from '../src/dev/watch.ts'
 import { changedSince, watchModule } from '../src/dev/watch.ts'
@@ -444,4 +446,256 @@ test('closingStopsEveryReport', async () => {
   await pause(300)
   assert.deepEqual(reports, [])
   assert.deepEqual(watcher.kqueueWatched(), [])
+})
+
+// MARK: A watch the system refuses
+
+// A file watch, an FSEvents stream or the watch on the folder above a missing path that the system
+// refuses, as it does with EMFILE once descriptors run out, either by an error after the watch is
+// made or by throwing at once. Each stands in for fs.watch through Node's own export, so the
+// watcher's code is the real one, and time is Vitest's, so each retry's moment is exact. Nothing
+// here uses up any real descriptor or loads the machine.
+interface FakeWatch {
+  attempts: number
+  failing: boolean
+  readonly made: (EventEmitter & { path: string; closed: boolean; close(): void })[]
+}
+
+function refusedWatch(how: 'an error' | 'a throw'): FakeWatch {
+  const real = fs.watch
+  const fake: FakeWatch = { attempts: 0, failing: true, made: [] }
+  const refusal = () =>
+    Object.assign(new Error('EMFILE: too many open files, watch'), { code: 'EMFILE' })
+  const watch = (path: string, _options: unknown, listener: () => void) => {
+    fake.attempts += 1
+    if (fake.failing && how === 'a throw') throw refusal()
+    const watcher = Object.assign(new EventEmitter(), {
+      path,
+      closed: false,
+      close() {
+        watcher.closed = true
+      },
+    })
+    watcher.on('change', listener)
+    fake.made.push(watcher)
+    if (fake.failing) {
+      queueMicrotask(() => {
+        if (!watcher.closed) watcher.emit('error', refusal())
+      })
+    }
+    return watcher
+  }
+  fs.watch = watch as unknown as typeof fs.watch
+  syncBuiltinESMExports()
+  onTestFinished(() => {
+    fs.watch = real
+    syncBuiltinESMExports()
+  })
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'Date'],
+  })
+  return fake
+}
+
+// The three kinds of watch, each with only its own source on and the poll held back.
+const watchModes = [
+  {
+    mode: 'a source folder',
+    set: (root: string): WatchSet => ({ files: [], folders: [join(root, 'src')], never: [] }),
+    sources: { kqueue: false, fsevents: true, poll: false },
+    edit: (root: string) => writeFileSync(join(root, 'src', 'extra.ts'), 'extra\n'),
+    reported: 'src/extra.ts',
+  },
+  {
+    mode: 'the folder above a missing path',
+    set: (root: string): WatchSet => ({
+      files: [],
+      folders: [],
+      never: [],
+      missing: [join(root, 'shared', 'labels.ts')],
+    }),
+    sources: { kqueue: false, fsevents: true, poll: false },
+    edit: (root: string) => {
+      mkdirSync(join(root, 'shared'))
+      writeFileSync(join(root, 'shared', 'labels.ts'), 'labels\n')
+    },
+    reported: 'shared/labels.ts',
+  },
+  {
+    mode: 'a file',
+    set: (root: string): WatchSet => ({
+      files: [join(root, 'src', 'module.tsx')],
+      folders: [],
+      never: [],
+    }),
+    sources: { kqueue: true, fsevents: false, poll: false },
+    edit: (root: string) => writeInPlace(join(root, 'src', 'module.tsx'), 'edited\n'),
+    reported: 'src/module.tsx',
+  },
+] as const
+
+const refusals = ['an error', 'a throw'] as const
+const eachRefusal = watchModes.flatMap(each => refusals.map(how => ({ ...each, how })))
+
+// Runs what's due in the next ms of Vitest's time, and one millisecond more, as Vitest puts an
+// immediate a timer asks for, as a hint's look is, a millisecond after that timer.
+const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms + 1)
+
+// A watch the system keeps refusing is tried once, then again only on its own schedule, 1 s after
+// the first refusal, 2 s after the second and 4 s after the third, never more often, however many
+// hints come between, and the watcher looks only when something asks it to.
+test.for(eachRefusal)(
+  'aRefusedWatchOfAFolderOrFileIsTriedAgainOnlyOnItsSchedule ($mode, $how)',
+  async ({ set, sources, how }) => {
+    const root = module()
+    const fake = refusedWatch(how)
+    const watcher = watchModule(set(root), () => {}, { sources })
+    t.onTestFinished(() => watcher.close())
+    await advance(0)
+    assert.equal(fake.attempts, 1)
+    for (let hint = 0; hint < 10; hint += 1) watcher.hint()
+    await advance(0)
+    assert.equal(fake.attempts, 1, 'a hint tried the refused watch again at once')
+    const looks = watcher.counts.looks
+    assert.ok(looks <= 3, `${looks} looks`)
+    const schedule: number[] = []
+    for (let second = 1; second <= 8; second += 1) {
+      await advance(1000)
+      schedule.push(fake.attempts)
+    }
+    // After 1 s, 3 s and 7 s.
+    assert.deepEqual(schedule, [2, 2, 3, 3, 3, 3, 4, 4])
+    assert.ok(watcher.counts.looks - looks <= 8, `${watcher.counts.looks - looks} looks`)
+  },
+)
+
+// While a watch is refused the poll still finds an edit, at its own interval, and once the system
+// takes the watch again it tells of the next edit at once, and the refusals before count for
+// nothing: a refusal after that waits 1 s again.
+test.for(eachRefusal)(
+  'editsAreFoundWhileAWatchIsRefusedAndOnceItsBack ($mode, $how)',
+  async ({ set, sources, how, edit, reported }) => {
+    const root = module()
+    const fake = refusedWatch(how)
+    const reports: string[][] = []
+    const watcher = watchModule(
+      set(root),
+      paths => reports.push(paths.map(path => relative(root, path))),
+      { sources: { ...sources, poll: true } },
+    )
+    t.onTestFinished(() => watcher.close())
+    await advance(0)
+    edit(root)
+    await advance(1000)
+    assert.deepEqual(reports, [[reported]])
+    fake.failing = false
+    const before = fake.attempts
+    await advance(3000)
+    assert.equal(fake.attempts, before + 1)
+    const live = fake.made.filter(each => !each.closed)
+    assert.equal(live.length, 1)
+    // A change the system tells of is looked for at once, before the next poll.
+    if (reported === 'src/module.tsx') writeInPlace(join(root, 'src', 'module.tsx'), 'again!!\n')
+    else writeFileSync(join(root, ...reported.split('/')), 'again\n')
+    live[0]?.emit('change', 'change', 'file')
+    await advance(0)
+    assert.equal(reports.length, 2)
+    // It's been up for longer than its last wait, so a refusal now is a first one again.
+    await advance(5000)
+    const after = fake.attempts
+    fake.failing = true
+    live[0]?.emit('error', Object.assign(new Error('watch failed'), { code: 'EMFILE' }))
+    await advance(990)
+    assert.equal(fake.attempts, after)
+    await advance(20)
+    assert.equal(fake.attempts, after + 1)
+  },
+)
+
+// A source folder whose stream the system refused is followed once it's replaced: the stream on
+// the new folder comes at the next try, and tells of a file in it.
+test('aRefusedFolderWatchComesBackOnAReplacedFolder', async () => {
+  const root = module()
+  const fake = refusedWatch('an error')
+  const reports: string[][] = []
+  const src = join(root, 'src')
+  const watcher = watchModule(
+    { files: [], folders: [src], never: [] },
+    paths => reports.push(paths.map(path => relative(root, path))),
+    { sources: { kqueue: false, fsevents: true, poll: false } },
+  )
+  t.onTestFinished(() => watcher.close())
+  await advance(0)
+  rmSync(src, { recursive: true })
+  mkdirSync(src)
+  writeFileSync(join(src, 'module.tsx'), 'new\n')
+  fake.failing = false
+  await advance(1000)
+  assert.equal(fake.attempts, 2)
+  assert.deepEqual(reports.flat().sort(), ['src/module.tsx', 'src/other.ts'])
+  const [stream] = fake.made.filter(each => !each.closed)
+  assert.equal(stream?.path, src)
+  writeFileSync(join(src, 'more.ts'), 'more\n')
+  stream?.emit('change', 'rename', 'more.ts')
+  await advance(0)
+  assert.deepEqual(reports.at(-1), ['src/more.ts'])
+})
+
+// An error from a watch that's already been replaced, as a file's is after a safe save moves its
+// watch to the new file, or a folder's after the folder was replaced, says nothing about the watch
+// there now: it's no refusal and asks for no look.
+test.for([
+  {
+    mode: 'a file',
+    set: (root: string): WatchSet => ({
+      files: [join(root, 'src', 'module.tsx')],
+      folders: [],
+      never: [],
+    }),
+    sources: { kqueue: true, fsevents: false, poll: false },
+    replace: (root: string) => safeSave(join(root, 'src', 'module.tsx'), 'two\n'),
+  },
+  {
+    mode: 'a source folder',
+    set: (root: string): WatchSet => ({ files: [], folders: [join(root, 'src')], never: [] }),
+    sources: { kqueue: false, fsevents: true, poll: false },
+    replace: (root: string) => {
+      rmSync(join(root, 'src'), { recursive: true })
+      mkdirSync(join(root, 'src'))
+    },
+  },
+])('aLateErrorFromAReplacedWatchChangesNothing ($mode)', async ({ set, sources, replace }) => {
+  const root = module()
+  const fake = refusedWatch('an error')
+  fake.failing = false
+  const watcher = watchModule(set(root), () => {}, { sources })
+  t.onTestFinished(() => watcher.close())
+  await advance(0)
+  const [first] = fake.made
+  replace(root)
+  watcher.hint()
+  await advance(0)
+  assert.equal(fake.attempts, 2)
+  assert.equal(first?.closed, true)
+  const hints = watcher.counts.hints
+  first?.emit('error', Object.assign(new Error('late'), { code: 'EMFILE' }))
+  await advance(60_000)
+  assert.equal(fake.attempts, 2)
+  assert.equal(watcher.counts.hints, hints)
+  assert.equal(fake.made.filter(each => !each.closed).length, 1)
+})
+
+// Closing the watcher with a retry waiting drops the retry and every watch it made.
+test.for(eachRefusal)('closingDropsAWaitingRetry ($mode, $how)', async ({ set, sources, how }) => {
+  const root = module()
+  const fake = refusedWatch(how)
+  fake.failing = true
+  const watcher = watchModule(set(root), () => {}, { sources })
+  await advance(0)
+  assert.equal(fake.attempts, 1)
+  watcher.close()
+  assert.equal(vi.getTimerCount(), 0)
+  await advance(60_000)
+  assert.equal(fake.attempts, 1)
+  assert.ok(fake.made.every(each => each.closed))
 })

@@ -11,7 +11,15 @@
 // worker that stops, are cli.test.ts's. Vitest runs this file as it is: pnpm exec vitest run
 // framework/test/dev.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 
 import { onTestFinished, test, vi } from 'vitest'
@@ -349,6 +357,101 @@ test.for([
     ['stopped', 'built'],
   )
 })
+
+// A helper a build reads for the first time and that's gone by the time it would publish makes the
+// build outdated, as a gone file is a change too, never a path that was always missing: at
+// start-up nothing goes into dist, and for an import a later edit brings in, the last build stays
+// as it was. The build after it is refused for the missing import, and nothing more happens until
+// the helper comes back, which is built once. A type-only import is read by the check alone and
+// is gone straight after it; a value import is read by the bundle as well, so it goes only once
+// the bundle has read it, which the hold waits for rather than for any time.
+const helpers = [
+  {
+    kind: 'a type-only import',
+    uses:
+      "import type { Label } from '../shared/labels.ts'\nconst label: Label = 'one'\n" +
+      '__bifrostSend([label])\n',
+    helper: 'export type Label = string\n',
+    afterTheBundle: false,
+  },
+  {
+    kind: 'a value import',
+    uses: usesLabels,
+    helper: labels("'one'"),
+    afterTheBundle: true,
+  },
+]
+
+// The hold for the build that first reads the helper: it takes the helper away once the check has
+// read it, and for a value import once the bundle has read it too.
+const takeAway =
+  (path: string, afterTheBundle: boolean, first: (generation: number) => boolean) =>
+  async (generation: number, bundled?: Promise<void>) => {
+    if (!first(generation)) return
+    if (afterTheBundle) await bundled
+    unlinkSync(path)
+  }
+
+test.for(helpers)(
+  'aHelperGoneBeforeTheFirstBuildPublishesPublishesNothing ($kind)',
+  async ({ uses, helper, afterTheBundle }) => {
+    const root = tempModule(t, { 'src/module.tsx': uses, 'shared/labels.ts': helper })
+    const path = join(root, 'shared', 'labels.ts')
+    const running = await dev(root, {
+      hold: takeAway(path, afterTheBundle, generation => generation === 1),
+    })
+    assert.equal((await running.next()).outcome, 'outdated')
+    const error = stopped(await running.next()) as Error & { diagnostics: { code: string }[] }
+    assert.deepEqual(
+      error.diagnostics.map(each => each.code),
+      ['TS2307'],
+    )
+    assert.ok(!readdirSync(join(root, 'dist')).includes(publicationNames.code))
+    await pause(500)
+    assert.equal(running.events.length, 2)
+    writeFileSync(path, helper)
+    built(await running.next())
+    await pause(500)
+    assert.deepEqual(
+      running.events.map(event => event.outcome),
+      ['outdated', 'stopped', 'built'],
+    )
+  },
+)
+
+test.for(helpers)(
+  'aHelperALaterImportBringsInThatsGoneBeforeItPublishesPublishesNothing ($kind)',
+  async ({ uses, helper, afterTheBundle }) => {
+    const root = tempModule(t, { 'src/module.tsx': labelled('main'), 'shared/labels.ts': helper })
+    const path = join(root, 'shared', 'labels.ts')
+    let taken = false
+    const running = await dev(root, {
+      hold: takeAway(path, afterTheBundle, generation => {
+        if (generation === 1 || taken) return false
+        taken = true
+        return true
+      }),
+    })
+    built(await running.next())
+    const before = readdirSync(join(root, 'dist')).map(name => [name, read(root, name)])
+    save(root, uses)
+    assert.equal((await running.next()).outcome, 'outdated')
+    assert.equal(stopped(await running.next()).name, 'CheckError')
+    assert.deepEqual(
+      readdirSync(join(root, 'dist')).map(name => [name, read(root, name)]),
+      before,
+    )
+    await pause(500)
+    assert.equal(running.events.length, 3)
+    writeFileSync(path, helper)
+    built(await running.next())
+    await pause(500)
+    assert.deepEqual(
+      running.events.map(event => event.outcome),
+      ['built', 'outdated', 'stopped', 'built'],
+    )
+  },
+)
 
 // Edits made while a build runs make it outdated: it publishes nothing, and exactly one more build
 // follows, of the last edit, however many came.
