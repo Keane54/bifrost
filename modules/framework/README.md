@@ -86,6 +86,15 @@ Run it in a module's folder, usually through the module's own scripts:
   type check, the bundle and the publication took, or why it stopped. It takes
   `--allow-unchecked` too. dev keeps the SDK it started with, so after you update the framework,
   TypeScript or Vite, stop it and start it again.
+- `bifrost-module test` runs the module's tests with Vitest, through Vitest's own `vitest run` and
+  a config the framework ships, so the module needs no `vitest.config.ts`, and one it has is left
+  alone. That config is the build's own base, with each test file run in Node, `test`, `expect`
+  and `vi` imported from `vitest` rather than global, and stubbed env, stubbed globals and spies
+  put back after every test. Anything after `test` goes to Vitest, such as a file name to run only
+  that file, `-t <name>` or `--watch`, apart from `--config`, `--configLoader`, `--root`, `--dir`
+  and `--project`, which would swap the framework's config or the module's folder for another. It
+  runs the module's own Vitest, which the scaffold pins, it's the only command that loads Vitest,
+  and it exits with Vitest's own status.
 - `bifrost-module analyze` bundles the module as `build` does, without the type check, and writes
   nothing. It prints `module.js`'s real size against Bifrost's 4 MiB limit, then an estimate of
   how many of those bytes each package accounts for, the module's own code among them, largest
@@ -112,9 +121,10 @@ Run it in a module's folder, usually through the module's own scripts:
 What the check found goes to stderr, so stdout keeps the one line that says what was built, or the
 diff. The command exits 0 when it built, released, analysed, planned or applied a fix, or found
 nothing to fix, or when Ctrl-C stops dev, 1 when it refused, 2 for a usage it doesn't take and 3
-when the tools themselves went wrong rather than the module, such as TypeScript missing. With
-`--json`, stdout holds one JSON document whatever happens, a usage it doesn't take included, apart
-from dev, which gives a line of it for each build.
+when the tools themselves went wrong rather than the module, such as TypeScript or Vitest missing,
+apart from test, which exits with Vitest's own status once Vitest is running. With `--json`,
+stdout holds one JSON document whatever happens, a usage it doesn't take included, apart from dev,
+which gives a line of it for each build.
 
 ## Testing a module
 

@@ -13,7 +13,13 @@ import { test } from 'vitest'
 import type { InputRecord } from '../src/build/inputs.ts'
 import { checkSyntax } from '../src/build/syntax.ts'
 import type { BundleRequest, FixtureOverlay } from '../src/build/vite.ts'
-import { bundleTarget, bundleWithVite, parser } from '../src/build/vite.ts'
+import {
+  bundleTarget,
+  bundleWithVite,
+  parser,
+  sharedConfig,
+  testConfig,
+} from '../src/build/vite.ts'
 
 // A module in a new folder with the files given, and its real path, as the bundler gives paths.
 function folder(t: TestContext, files: Record<string, string>): string {
@@ -328,4 +334,28 @@ test('viteReplacesImportMetaEnvAndTheRestIsAChange', async t => {
     (await bundle(other)).changes.map(each => [each.form, each.log.code]),
     [['meta', 'EMPTY_IMPORT_META']],
   )
+})
+
+// bifrost-module test gives Vitest the base the build is built on, with the test settings on top
+// and none of the build's production ones, as plain data, so vite.ts imports nothing of Vitest's.
+test('theTestConfigIsTheBuildsBaseWithTheTestSettings', async () => {
+  const root = join(tmpdir(), 'a-module')
+  const base = {
+    root,
+    envDir: false,
+    publicDir: false,
+    clearScreen: false,
+    oxc: { jsx: { runtime: 'automatic' } },
+  }
+  assert.deepEqual(sharedConfig(root), base)
+  assert.deepEqual(await testConfig(root), {
+    ...base,
+    test: {
+      environment: 'node',
+      globals: false,
+      restoreMocks: true,
+      unstubGlobals: true,
+      unstubEnvs: true,
+    },
+  })
 })

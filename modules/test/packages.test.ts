@@ -193,6 +193,11 @@ test('thePackedFrameworkHoldsOnlyItsBuild', () => {
   ])
   const exports = framework.manifest.exports as Record<string, unknown>
   assert.equal(exports['./tsconfig.module.json'], './tsconfig.module.json')
+  // The Vitest config bifrost-module test names is in the build, importing only the Vite layer's
+  // base, so a module needs no config file and the framework itself imports nothing of Vitest's.
+  const config = framework.lib['testing/vitest.config.js'] ?? ''
+  const imported = [...config.matchAll(/\bfrom\s*['"]([^'"]+)['"]/g)].map(match => match[1])
+  assert.deepEqual(imported, ['../build/vite.js'])
 })
 
 test('thePackedScaffoldHoldsItsBuildAndEveryTemplateFile', () => {

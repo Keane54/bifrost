@@ -13,6 +13,13 @@
 // it, what each build found goes to stderr as build shows it, and a build that went ahead says
 // nothing else until the words for it are approved.
 //
+// test runs the module's tests with Vitest's own command, `vitest run`, and the config the SDK
+// ships, so the module needs no config file of its own. What comes after test goes on to Vitest,
+// such as a file name to run or --watch, apart from what would swap the SDK's config or folder for
+// another (--config, --configLoader, --root, --dir, --project and their short forms) and --json,
+// which are a usage it doesn't take. It exits with Vitest's own status. Only test loads Vitest, in
+// a process of its own, so no other command ever does.
+//
 // analyze bundles the module as build does, without the type check, and writes nothing. It shows
 // module.js's real size against Bifrost's limit, then an estimate of how many of those bytes each
 // package accounts for, from the bundle's hidden source map, with the bytes the map gives no
@@ -28,10 +35,12 @@
 // or when Ctrl-C stopped dev, 1 when it refused, as for a build the type check stopped, a manifest
 // Bifrost wouldn't take or a fix whose plan is stale, 2 for a usage it doesn't take, with the usage
 // on stderr, and 3 when something went wrong in the tools themselves rather than in the module,
-// such as TypeScript missing or a bug. With --json anywhere in the args, stdout holds one JSON
-// document whatever happens, a usage it doesn't take included, apart from dev, which gives a line
-// of it for each build.
-// Each command loads its own code only when it runs, so only building and analyze load the bundler.
+// such as TypeScript or Vitest missing or a bug, apart from test, whose status is Vitest's once
+// Vitest is running. With --json anywhere in the args, stdout holds one JSON document whatever
+// happens, a usage it doesn't take included, apart from dev, which gives a line of it for each
+// build.
+// Each command loads its own code only when it runs, so only building and analyze load the bundler,
+// and only test loads Vitest.
 import { realpathSync } from 'node:fs'
 import { relative } from 'node:path'
 
@@ -50,6 +59,7 @@ type Command =
       readonly json: boolean
       readonly allowUnchecked: boolean
     }
+  | { readonly name: 'test'; readonly json: false; readonly args: readonly string[] }
   | { readonly name: 'analyze'; readonly json: boolean }
   | {
       readonly name: 'fix'
@@ -62,10 +72,11 @@ type Command =
 
 // The command the args ask for, or undefined for a usage it doesn't take: build or dev with --json
 // and --allow-unchecked, each once at most, release with one tag and --allow-unchecked, analyze
-// with --json at most once, or fix.
+// with --json at most once, test, or fix.
 function parse(args: readonly string[]): Command | undefined {
   const [name, ...rest] = args
   if (name === 'fix') return parseFix(rest)
+  if (name === 'test') return parseTest(rest)
   if (name === 'analyze') {
     if (rest.length === 0 || (rest.length === 1 && rest[0] === '--json')) {
       return { name, json: rest.length === 1 }
@@ -87,6 +98,19 @@ function parse(args: readonly string[]): Command | undefined {
     return { name, tag, json, allowUnchecked }
   }
   return undefined
+}
+
+// test with whatever Vitest takes after it, apart from the options that would swap the SDK's config
+// or the module's folder for another, as long or short options, with or without a value or no-,
+// and --json, which the command keeps for its own JSON. What comes after a -- is Vitest's alone.
+function parseTest(args: readonly string[]): Command | undefined {
+  const end = args.indexOf('--')
+  const options = end === -1 ? args : args.slice(0, end)
+  const taken =
+    /^--(?:no-)?(?:config|config-?loader|configLoader|root|dir|project|json)(?:[=.].*)?$/
+  const short = /^-[A-Za-z]*[cr]/
+  const swaps = (arg: string) => taken.test(arg) || (!arg.startsWith('--') && short.test(arg))
+  return options.some(swaps) ? undefined : { name: 'test', json: false, args }
 }
 
 // fix with --require <capability>@<revision> and one of --dry-run or --apply, --plan <planId> only
@@ -166,6 +190,10 @@ async function main(command: Command): Promise<number> {
   if (command.name === 'fix') return fix(command, root)
   if (command.name === 'dev') return dev(command, root)
   if (command.name === 'analyze') return analyze(command, root)
+  if (command.name === 'test') {
+    const { runTests } = await import('./testing/run-tests.ts')
+    return runTests(root, command.args)
+  }
   if (command.name === 'build') {
     const { buildModule } = await import('./build/index.ts')
     const built = await buildModule({ root, allowUnchecked: command.allowUnchecked })
