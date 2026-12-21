@@ -28,8 +28,10 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     package let name: String
     package let framework: Int
     package let panels: [ModulePanel]
-    // What the module asks for, in the manifest's order, and what it suggests for its jobs.
+    // What the module asks for that this Bifrost knows, in the manifest's order, what it asks for
+    // that only a later one does, and what it suggests for its jobs.
     package let permissions: [PermissionRequest]
+    package let unknownPermissions: [UnknownPermission]
     package let suggests: JobSuggestion?
     // The lowest revision of each capability the module can't do without, or nil when it runs on
     // every host of its framework. HostInventory.unmet says which of them this build can't meet.
@@ -47,6 +49,8 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     private static let panelCount = 1...8
     private static let panelIDLength = 1...30
     private static let reasonLength = 1...200
+    // The most permissions a manifest can ask for, comfortably more than there are.
+    private static let permissionsMost = 32
     private static let dailyCaps = CallLimits.standard.dailyCapRange
     private static let hashLength = 64
     // The revisions a requires entry can name, and the most entries it can have, comfortably more
@@ -61,7 +65,7 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         "requires",
     ]
     private static let panelKeys: Set<String> = ["id", "title", "icon"]
-    private static let permissionKeys: Set<String> = ["id", "reason", "hosts"]
+    private static let permissionKeys: Set<String> = ["id", "reason", "hosts", "optional"]
     private static let suggestsKeys: Set<String> = ["model", "dailyCap"]
     // The names Bifrost's own parts go by, which no module can take as its id or name, so a
     // notification or a heading can't pass for one of Bifrost's.
@@ -90,14 +94,16 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
 
     package init(
         id: String, name: String, framework: Int, panels: [ModulePanel],
-        permissions: [PermissionRequest] = [], suggests: JobSuggestion? = nil,
-        requires: [String: Int]? = nil, version: ModuleVersion = .zero, codeSha256: String? = nil
+        permissions: [PermissionRequest] = [], unknownPermissions: [UnknownPermission] = [],
+        suggests: JobSuggestion? = nil, requires: [String: Int]? = nil,
+        version: ModuleVersion = .zero, codeSha256: String? = nil
     ) {
         self.id = id
         self.name = name
         self.framework = framework
         self.panels = panels
         self.permissions = permissions
+        self.unknownPermissions = unknownPermissions
         self.suggests = suggests
         self.requires = requires
         self.version = version
@@ -113,12 +119,30 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         name = try container.decode(String.self, forKey: .name)
         framework = try container.decode(Int.self, forKey: .framework)
         panels = try container.decode([ModulePanel].self, forKey: .panels)
-        permissions =
-            try container.decodeIfPresent([PermissionRequest].self, forKey: .permissions) ?? []
+        let asked =
+            try container.decodeIfPresent([StoredPermission].self, forKey: .permissions) ?? []
+        permissions = asked.compactMap(\.known)
+        unknownPermissions = asked.compactMap(\.unknown)
         suggests = try container.decodeIfPresent(JobSuggestion.self, forKey: .suggests)
         requires = try container.decodeIfPresent([String: Int].self, forKey: .requires)
         version = try container.decodeIfPresent(ModuleVersion.self, forKey: .version) ?? .zero
         codeSha256 = try container.decodeIfPresent(String.self, forKey: .codeSha256)
+    }
+
+    // The permissions this Bifrost doesn't know go after the ones it does, each as it came.
+    package func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(framework, forKey: .framework)
+        try container.encode(panels, forKey: .panels)
+        var asked = container.nestedUnkeyedContainer(forKey: .permissions)
+        for request in permissions { try asked.encode(request) }
+        for request in unknownPermissions { try asked.encode(request) }
+        try container.encodeIfPresent(suggests, forKey: .suggests)
+        try container.encodeIfPresent(requires, forKey: .requires)
+        try container.encode(version, forKey: .version)
+        try container.encodeIfPresent(codeSha256, forKey: .codeSha256)
     }
 
     // The highest tier the module asks for, and Standard when it asks for nothing.
@@ -154,7 +178,7 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
                 throw ManifestRefusal.reservedName(builtIn)
             }
             let panels = try Self.panels(fields["panels"])
-            let permissions = try Self.permissions(fields["permissions"])
+            let (permissions, unknown) = try Self.permissions(fields["permissions"])
             let suggests = try Self.suggests(fields["suggests"])
             let requires = try Self.requires(fields["requires"])
             let version = try Self.version(fields["version"])
@@ -162,15 +186,17 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
             return .success(
                 ModuleManifest(
                     id: id, name: name, framework: framework, panels: panels,
-                    permissions: permissions, suggests: suggests, requires: requires,
-                    version: version, codeSha256: codeSha256))
+                    permissions: permissions, unknownPermissions: unknown, suggests: suggests,
+                    requires: requires, version: version, codeSha256: codeSha256))
         } catch {
             return .failure(error)
         }
     }
 
-    // The top level, each panel, each permission and suggests hold only their own keys. A level
-    // whose value has the wrong shape is left for its own check to refuse. When a level has more
+    // The top level, each panel, each permission and suggests hold only their own keys, apart from
+    // a permission this Bifrost doesn't know, whose keys are for the later one that does, as hosts
+    // is for open-links. A level whose value has the wrong shape is left for its own check to
+    // refuse. When a level has more
     // than one unknown key, the first in sorted order is named, so the refusal doesn't change
     // from one read to the next.
     private static func checkKeys(_ fields: [String: WireValue]) throws(ManifestRefusal) {
@@ -183,7 +209,9 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         }
         if case .array(let items)? = fields["permissions"] {
             for (index, item) in items.enumerated() {
-                guard case .object(let entry) = item else { continue }
+                guard case .object(let entry) = item, UnknownPermission(item) == nil else {
+                    continue
+                }
                 try refuseUnknownKey(
                     in: entry, known: permissionKeys, path: "permissions[\(index)].")
             }
@@ -302,37 +330,62 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
         return name
     }
 
-    // A missing list asks for nothing. The list holds each permission once at most, so a longer
-    // one is refused before any entry is read. An unknown id is named, cleaned, so the author
-    // hears which one this version can't give, and llm-jobs-auto can't come without llm-jobs.
-    // Only open-links can name hosts.
+    // A missing list asks for nothing. The list holds each permission once at most and 32 in all,
+    // which goes before any entry, and optional is only ever true. An unknown id is named,
+    // cleaned, so the author hears which one this version can't give, unless the entry is well
+    // formed and optional, when the module does without it. llm-jobs-auto can't come without
+    // llm-jobs, and a module that can't run without llm-jobs-auto can't run without llm-jobs
+    // either. Only open-links can name hosts.
     private static func permissions(_ value: WireValue?) throws(ManifestRefusal)
-        -> [PermissionRequest]
+        -> ([PermissionRequest], [UnknownPermission])
     {
-        guard let value else { return [] }
-        guard case .array(let items) = value, items.count <= ModulePermission.allCases.count else {
+        guard let value else { return ([], []) }
+        guard case .array(let items) = value, items.count <= permissionsMost else {
             throw .badPermissions
         }
         var found: [PermissionRequest] = []
+        var unknown: [UnknownPermission] = []
         for item in items {
             guard case .object(let fields) = item, case .string(let id)? = fields["id"] else {
                 throw .badPermissions
             }
-            guard let permission = ModulePermission(rawValue: id) else {
+            let permission = ModulePermission(rawValue: id)
+            if permission == nil, !UnknownPermission.isWellFormed(id) {
                 throw .unknownPermission(printableID(id))
             }
             guard !found.contains(where: { $0.permission == permission }),
+                !unknown.contains(where: { $0.id == id }), isReason(fields["reason"]),
                 case .string(let reason)? = fields["reason"],
-                reasonLength.contains(reason.utf16.count), !hasUnsafeCharacter(reason),
-                !isBlank(reason), !hasStackedMarks(reason),
-                !reason.unicodeScalars.contains(where: quotes.contains)
+                fields["optional"] == nil || fields["optional"] == .bool(true)
             else { throw .badPermissions }
+            guard let permission else {
+                guard let later = UnknownPermission(item), later.optional else {
+                    throw .unknownPermission(id)
+                }
+                unknown.append(later)
+                continue
+            }
             let hosts = try Self.hosts(fields["hosts"], on: permission)
-            found.append(PermissionRequest(permission: permission, reason: reason, hosts: hosts))
+            found.append(
+                PermissionRequest(
+                    permission: permission, reason: reason, hosts: hosts,
+                    optional: fields["optional"] != nil))
         }
-        let asked = Set(found.map(\.permission))
-        if asked.contains(.jobsAuto), !asked.contains(.jobs) { throw .badPermissions }
-        return found
+        if let auto = found.first(where: { $0.permission == .jobsAuto }) {
+            guard let jobs = found.first(where: { $0.permission == .jobs }),
+                auto.optional || !jobs.optional
+            else { throw .badPermissions }
+        }
+        return (found, unknown)
+    }
+
+    // The author's reason, 1 to 200 characters on one line, with nothing in it that could hide or
+    // pass for Bifrost's own words.
+    private static func isReason(_ value: WireValue?) -> Bool {
+        guard case .string(let reason)? = value else { return false }
+        return reasonLength.contains(reason.utf16.count) && !hasUnsafeCharacter(reason)
+            && !isBlank(reason) && !hasStackedMarks(reason)
+            && !reason.unicodeScalars.contains(where: quotes.contains)
     }
 
     // Left out, open-links names no host and every link asks. Given, it's 1 to 10 patterns that
@@ -477,13 +530,32 @@ package struct ModuleManifest: Codable, Sendable, Equatable {
     }
 
     // IDs are lower-case ASCII letters, digits and hyphens, so a byte check is enough.
-    private static func isIDByte(_ byte: UInt8) -> Bool {
+    static func isIDByte(_ byte: UInt8) -> Bool {
         isLowerLetter(byte) || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
             || byte == UInt8(ascii: "-")
     }
 
     private static func isLowerLetter(_ byte: UInt8) -> Bool {
         (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
+    }
+}
+
+// One entry of a stored manifest's permissions, which is one this Bifrost knows or one it doesn't.
+private struct StoredPermission: Decodable {
+    var known: PermissionRequest?
+    var unknown: UnknownPermission?
+
+    private enum Key: String, CodingKey {
+        case id
+    }
+
+    init(from decoder: any Decoder) throws {
+        let id = try decoder.container(keyedBy: Key.self).decode(String.self, forKey: .id)
+        if ModulePermission(rawValue: id) == nil {
+            unknown = try UnknownPermission(from: decoder)
+        } else {
+            known = try PermissionRequest(from: decoder)
+        }
     }
 }
 

@@ -1,3 +1,4 @@
+import BifrostModuleHostCore
 import BifrostSessions
 
 // ModulePermission's cases, tiers and titles come from the specs, in Capabilities.generated.swift.
@@ -29,23 +30,29 @@ package enum ModuleTier: String, CaseIterable, Sendable, Comparable {
 
 // One permission the manifest asks for, with the author's reason, which the approval shows under
 // its title, and for open-links the hosts whose links open straight away, which is empty for
-// every other permission and for an open-links whose every link asks. The keys are the
-// manifest's, and the encode leaves out an empty hosts list, so the dev modules store writes what
-// Load reads back.
+// every other permission and for an open-links whose every link asks. An optional one is for a
+// module that runs without it, so a Bifrost that doesn't have it still takes the module, but it
+// needs the user's Allow like any other. The keys are the manifest's, and the encode leaves out
+// an empty hosts list and an optional that's off, so the dev modules store writes what Load
+// reads back.
 package struct PermissionRequest: Codable, Sendable, Equatable {
     package let permission: ModulePermission
     package let reason: String
     package let hosts: [String]
+    package let optional: Bool
 
     private enum CodingKeys: String, CodingKey {
         case permission = "id"
-        case reason, hosts
+        case reason, hosts, optional
     }
 
-    package init(permission: ModulePermission, reason: String, hosts: [String] = []) {
+    package init(
+        permission: ModulePermission, reason: String, hosts: [String] = [], optional: Bool = false
+    ) {
         self.permission = permission
         self.reason = reason
         self.hosts = hosts
+        self.optional = optional
     }
 
     package init(from decoder: any Decoder) throws {
@@ -53,6 +60,7 @@ package struct PermissionRequest: Codable, Sendable, Equatable {
         permission = try container.decode(ModulePermission.self, forKey: .permission)
         reason = try container.decode(String.self, forKey: .reason)
         hosts = try container.decodeIfPresent([String].self, forKey: .hosts) ?? []
+        optional = try container.decodeIfPresent(Bool.self, forKey: .optional) ?? false
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -60,6 +68,49 @@ package struct PermissionRequest: Codable, Sendable, Equatable {
         try container.encode(permission, forKey: .permission)
         try container.encode(reason, forKey: .reason)
         if !hosts.isEmpty { try container.encode(hosts, forKey: .hosts) }
+        if optional { try container.encode(true, forKey: .optional) }
+    }
+}
+
+// A permission the manifest asks for that this Bifrost doesn't know, as a later one added it. The
+// entry is kept as it came, since its other keys are the later Bifrost's business, so a save
+// gives it back whole. It can't be granted here: an optional one the module does without, and one
+// that isn't stops the module running (HostInventory.incompatibility).
+package struct UnknownPermission: Codable, Sendable, Equatable {
+    package let id: String
+    package let optional: Bool
+    package let raw: WireValue
+
+    // Nil unless the entry has a well-formed id this Bifrost doesn't know and optional is true
+    // or left out.
+    package init?(_ raw: WireValue) {
+        guard case .object(let fields) = raw, case .string(let id)? = fields["id"],
+            Self.isWellFormed(id), ModulePermission(rawValue: id) == nil
+        else { return nil }
+        switch fields["optional"] {
+        case nil: optional = false
+        case .bool(true)?: optional = true
+        default: return nil
+        }
+        self.id = id
+        self.raw = raw
+    }
+
+    package init(from decoder: any Decoder) throws {
+        guard let known = Self(try WireValue(from: decoder)) else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "Not a permission."))
+        }
+        self = known
+    }
+
+    package func encode(to encoder: any Encoder) throws {
+        try raw.encode(to: encoder)
+    }
+
+    // 1 to 40 lower-case ASCII letters, digits and hyphens, the shape every permission's id has.
+    package static func isWellFormed(_ id: String) -> Bool {
+        (1...40).contains(id.utf8.count) && id.utf8.allSatisfy(ModuleManifest.isIDByte)
     }
 }
 
