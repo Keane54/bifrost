@@ -139,606 +139,6 @@ index 86907fe198d38d2f1b69a455c89d6882c90c0efb..22b32101ffe3a76a8b4d9c9f5024b604
  *.tsbuildinfo
  
  # The design, the plans and the phase records stay on the machine that writes them.
-diff --git a/Packages/Bifrost/Sources/BifrostTestSupport/SharedScript.swift b/Packages/Bifrost/Sources/BifrostTestSupport/SharedScript.swift
-deleted file mode 100644
-index 01285e5344b44138bbd9341588e4419178e4d039..0000000000000000000000000000000000000000
---- a/Packages/Bifrost/Sources/BifrostTestSupport/SharedScript.swift
-+++ /dev/null
-@@ -1,63 +0,0 @@
--import BifrostFoundation
--import Darwin
--import Foundation
--
--// One copy of a fake program's script for the whole test run, which each test links into its own
--// folder rather than writing its own.
--//
--// The Mac's endpoint scanner checks a script the first time it starts, one at a time, and the
--// script can't run until it has. With a new fake host and fake CLI written for every rig, the 250
--// or so a full run starts in its first ten seconds queued for up to 45 s. A shared script is
--// checked once, at its warm start here, and a hard link to it is the same file to the scanner, so
--// the links start at once. A link's own path is the script's $0, which is how it finds the test's
--// folder.
--//
--// Its folder is named like one TemporaryFolder.remove() has renamed, so scripts/run-sandboxed.sh
--// removes it once the run ends.
--package final class SharedScript: Sendable {
--    package struct Failure: Error {
--        package var step: String
--        package var code: Int32
--    }
--
--    // The one copy.
--    package let path: String
--
--    // Writes the script under the name and starts it once with warm, which it must take as "do
--    // nothing and exit 0", and waits for it, so this blocks for as long as the scanner takes.
--    package init(_ name: String, text: String, warm: [String]) throws {
--        try TestSandbox.require()
--        let parent = TemporaryFolder.parent
--        let base = parent.hasSuffix("/") ? String(parent.dropLast()) : parent
--        let gone = "\(TemporaryFolder.goneMark)\(UUID().uuidString)"
--        let folder = "\(base)/bifrost-test-\(UUID().uuidString)\(gone)"
--        guard mkdir(folder, 0o700) == 0 else { throw Failure(step: "mkdir", code: errno) }
--        path = "\(folder)/\(name)"
--        try text.write(toFile: path, atomically: true, encoding: .utf8)
--        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
--        try Self.start(path, warm)
--    }
--
--    // Links the script in at the path, in place of whatever was there.
--    package func link(at target: String) throws {
--        if unlink(target) != 0, errno != ENOENT { throw Failure(step: "unlink", code: errno) }
--        guard Darwin.link(path, target) == 0 else { throw Failure(step: "link", code: errno) }
--    }
--
--    // CleanSpawn gives the script nothing of the test process but its pipes, which go once it's
--    // been reaped.
--    private static func start(_ path: String, _ arguments: [String]) throws {
--        let child: SpawnedChild
--        do {
--            child = try CleanSpawn.start(path, arguments: arguments)
--        } catch {
--            throw Failure(step: error.step, code: error.code)
--        }
--        defer { for end in [child.stdin, child.stdout, child.stderr] { close(end) } }
--        var status: Int32 = 0
--        while waitpid(child.pid, &status, 0) < 0 {
--            guard errno == EINTR else { throw Failure(step: "waitpid", code: errno) }
--        }
--        guard status == 0 else { throw Failure(step: "warm run", code: status) }
--    }
--}
-diff --git a/Packages/Bifrost/Sources/BifrostTestSupport/TemporaryFolder.swift b/Packages/Bifrost/Sources/BifrostTestSupport/TemporaryFolder.swift
-index 85b478dc3d8f05b93be590840b44f30d47c93add..6eb93f7f770d95adaf1ca80cdaa8ec4baa072721 100644
---- a/Packages/Bifrost/Sources/BifrostTestSupport/TemporaryFolder.swift
-+++ b/Packages/Bifrost/Sources/BifrostTestSupport/TemporaryFolder.swift
-@@ -1,16 +1,13 @@
- import Dispatch
- import Foundation
--import Testing
- 
- // A new empty folder for one test, with mode 0700. The test removes it with remove(), for
- // example in a defer: the path is free at once, and the content goes in the background. Outside
- // the test sandbox, the init records an issue and throws (TestSandbox), so no test writes a
- // real file outside the sandbox.
- //
--// The default folder goes in TMPDIR whenever that's an absolute path to a folder, so a run can be
--// given a temp folder of its own, wherever it is, and in the user's temp folder otherwise, as
--// Foundation's temporaryDirectory always gives that one whatever TMPDIR says. A short folder is
--// /tmp/bk-<8 hex characters>: a socket path in it stays below the limit of 103 bytes.
-+// The default folder is in the temp folder of the user. A short folder is /tmp/bk-<8 hex
-+// characters>: a socket path in it stays below the limit of 103 bytes.
- package struct TemporaryFolder: Sendable {
-     package struct Failure: Error {
-         package var code: Int32
-@@ -19,12 +16,9 @@ package struct TemporaryFolder: Sendable {
-     package let path: String
- 
-     package init(short: Bool = false) throws {
--        try self.init(in: short ? "/tmp" : Self.parent, short: short)
--    }
--
--    // A new folder in parent, which the tests of where a folder goes give themselves.
--    package init(in parent: String, short: Bool = false) throws {
-         try TestSandbox.require()
-+        let parent =
-+            short ? "/tmp" : FileManager.default.temporaryDirectory.path(percentEncoded: false)
-         let base = parent.hasSuffix("/") ? String(parent.dropLast()) : parent
-         while true {
-             let name =
-@@ -40,32 +34,6 @@ package struct TemporaryFolder: Sendable {
-         }
-     }
- 
--    // Where a folder that isn't short goes: TMPDIR, and the user's temp folder otherwise.
--    // SharedScript puts its one copy here too, as a hard link to it has to be on the same disk as
--    // the test's folder.
--    package static var parent: String {
--        parent(for: ProcessInfo.processInfo.environment["TMPDIR"])
--    }
--
--    // Where a folder that isn't short goes for a TMPDIR of given, nil for none: given itself when
--    // it's an absolute path to a folder, and the user's temp folder otherwise. It's spelt as
--    // Bifrost standardises a path, /tmp/... for /private/tmp/..., which is the same folder, as
--    // tests compare a path Bifrost has standardised with the folder's own. TMPDIR can have no
--    // link in it at all, so a test that needs its folder reached through a link, as the user's
--    // temp folder is (/var/folders/... behind /private/var), makes the link itself.
--    package static func parent(for given: String?) -> String {
--        if let given, given.hasPrefix("/") {
--            let standard = (given as NSString).standardizingPath
--            var isFolder: ObjCBool = false
--            if FileManager.default.fileExists(atPath: standard, isDirectory: &isFolder),
--                isFolder.boolValue
--            {
--                return standard
--            }
--        }
--        return FileManager.default.temporaryDirectory.path(percentEncoded: false)
--    }
--
-     // The file URL of the folder.
-     package var url: URL { URL(filePath: path, directoryHint: .isDirectory) }
- 
-@@ -97,21 +65,6 @@ package struct TemporaryFolder: Sendable {
-         Self.removals.async { Self.removeContent(gone) }
-     }
- 
--    // Removes the folder as remove() does, but only once the test's body has ended and wait has
--    // too, for a folder whose stores may still be saving into it, such as a rig's. A save that
--    // lands after the rename makes the folder's whole path again, which nothing would remove, so
--    // the rig waits for its stores' last saves as a quit does. It needs the waitsForCleanup trait
--    // on the test's suite (TestCleanup).
--    package func remove(
--        sourceLocation: SourceLocation = #_sourceLocation,
--        after wait: @escaping @Sendable () async -> Void
--    ) {
--        TestCleanup.afterTest(sourceLocation: sourceLocation) {
--            await wait()
--            remove()
--        }
--    }
--
-     // The queue of the removals of the renamed folders.
-     private static let removals = DispatchQueue(label: "bifrost.test.removals", qos: .utility)
- 
-diff --git a/Packages/Bifrost/Sources/BifrostTestSupport/TestCleanup.swift b/Packages/Bifrost/Sources/BifrostTestSupport/TestCleanup.swift
-deleted file mode 100644
-index 74ac29020819c8c788a6f4481e6d34ee58e54d07..0000000000000000000000000000000000000000
---- a/Packages/Bifrost/Sources/BifrostTestSupport/TestCleanup.swift
-+++ /dev/null
-@@ -1,74 +0,0 @@
--import Synchronization
--import Testing
--
--// Work a test's teardown hands over for once the test's body has ended, for what a defer can't
--// wait for, as Swift doesn't let a defer await. A rig's folder is the case it's for: it mustn't go
--// until the stores the rig made have finished their last saves, as a quit waits for them, because
--// a save that lands after the folder's been renamed away makes the folder's whole path again, and
--// nothing ever removes that. In a suite with the waitsForCleanup trait, the work runs as the
--// test's scope ends, in the order it was handed over, so it's done before the test counts as
--// finished. Handed over anywhere else, nothing would wait for it, so that's an issue, and the
--// work runs as a task of its own.
--package enum TestCleanup {
--    @TaskLocal fileprivate static var scope: Scope?
--
--    package static func afterTest(
--        sourceLocation: SourceLocation = #_sourceLocation,
--        _ work: @escaping @Sendable () async -> Void
--    ) {
--        guard let scope else {
--            Issue.record(
--                "This needs the waitsForCleanup trait on its suite, or nothing waits for it.",
--                sourceLocation: sourceLocation)
--            Task { await work() }
--            return
--        }
--        scope.add(work)
--    }
--
--    fileprivate final class Scope: Sendable {
--        private let works = Mutex<[@Sendable () async -> Void]>([])
--
--        func add(_ work: @escaping @Sendable () async -> Void) {
--            works.withLock { $0.append(work) }
--        }
--
--        // Runs the work in the order it came, and any handed over while it runs.
--        func run() async {
--            while let work = works.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) {
--                await work()
--            }
--        }
--    }
--}
--
--// Runs the work each test of the suite handed to TestCleanup once its body has ended, whether
--// it passed or threw. It scopes the test and each of its cases, so a parameterized test's cleanup
--// runs as each case ends.
--package struct WaitsForCleanup: SuiteTrait, TestTrait, TestScoping {
--    package var isRecursive: Bool { true }
--
--    package func scopeProvider(for test: Test, testCase: Test.Case?) -> Self? {
--        test.isSuite ? nil : self
--    }
--
--    package func provideScope(
--        for test: Test, testCase: Test.Case?,
--        performing function: @concurrent @Sendable () async throws -> Void
--    ) async throws {
--        let scope = TestCleanup.Scope()
--        try await TestCleanup.$scope.withValue(scope) {
--            do {
--                try await function()
--            } catch {
--                await scope.run()
--                throw error
--            }
--            await scope.run()
--        }
--    }
--}
--
--extension Trait where Self == WaitsForCleanup {
--    package static var waitsForCleanup: Self { WaitsForCleanup() }
--}
-diff --git a/Packages/Bifrost/Sources/Heimdall/Services/DevFolder.swift b/Packages/Bifrost/Sources/Heimdall/Services/DevFolder.swift
-index 7351df7cbb4348fb0328a23fba6fffcf2483f101..61990e96d63e1f1a4211f956ea4a8711233557b4 100644
---- a/Packages/Bifrost/Sources/Heimdall/Services/DevFolder.swift
-+++ b/Packages/Bifrost/Sources/Heimdall/Services/DevFolder.swift
-@@ -117,14 +117,12 @@ package enum DevFolder {
-     // Reads the folder once, through one open folder: the publication record and the marker, then
-     // the manifest, module.js and sample-data.json. A record that matches all three is a complete
-     // publication, and its files are checked as a Load's are, held to the inventory when there's
--    // one. A folder with neither record nor marker, before its files are read and after, is a
--    // legacy module, read and checked as Bifrost always has, and one that gains either meanwhile
--    // is a publication part way. Anything else holds no whole build: the marker, or a record that
--    // doesn't match, is a publication part way, and a record Bifrost can't use is malformed or
--    // unsupported, unless the marker says a writer is replacing it. A file the record names that's
--    // over Bifrost's cap, with nothing else different, can't be hashed but is no publication part
--    // way either, as the writer only ever renames whole files, so it's refused for its size as a
--    // Load would be.
-+    // one. A folder with neither record nor marker is a legacy module, read and checked as Bifrost
-+    // always has. Anything else holds no whole build: the marker, or a record that doesn't match,
-+    // is a publication part way, and a record Bifrost can't use is malformed or unsupported, unless
-+    // the marker says a writer is replacing it. A file the record names that's over Bifrost's cap,
-+    // with nothing else different, can't be hashed but is no publication part way either, as the
-+    // writer only ever renames whole files, so it's refused for its size as a Load would be.
-     @concurrent package static func read(
-         _ folder: URL, limits: ModuleLimits, inventory: HostInventory?,
-         install: InstallLimits = .standard
-@@ -163,17 +161,15 @@ package enum DevFolder {
-                 install: install))
-     }
- 
--    // afterManifest is for the tests, which pause a read there to change the folder under it.
-     static func look(
-         in folder: Int32, path: String, limits: ModuleLimits, inventory: HostInventory?,
--        install: InstallLimits, afterManifest: () -> Void = {}
-+        install: InstallLimits
-     ) -> Look {
-         let record = readRecord(in: folder)
-         let marked = isThere(PublicationRecord.markerName, in: folder)
-         let manifest = readResult(
-             ModuleFolder.manifestName, in: folder, limit: ModuleFolder.manifestBytes,
-             missing: .noManifest, tooLarge: .manifest(.notJSON))
--        afterManifest()
-         let code = readResult(
-             ModuleFolder.codeName, in: folder, limit: limits.codeBytes, missing: .noCode,
-             tooLarge: .codeTooLarge)
-@@ -191,21 +187,11 @@ package enum DevFolder {
-         case .some(.failure(let state)):
-             return Look(state: marked ? .incomplete : state, build: nil)
-         case nil:
--            if marked || changedUnder(folder) { return Look(state: .incomplete, build: nil) }
-+            if marked { return Look(state: .incomplete, build: nil) }
-             return check(manifest, code, sample, path, limits, inventory, verified: false)
-         }
-     }
- 
--    // True when the marker or a record has turned up since the read looked for them. A legacy
--    // folder has no record to hold its files against, so a first publication that starts while
--    // the files are read, or even finishes, could have given the read some of each build. The
--    // writer keeps its marker in from before it changes a file until its record's in, and never
--    // takes a record away, so with neither there now, nothing has changed the files since the
--    // read looked, and they're one build.
--    private static func changedUnder(_ folder: Int32) -> Bool {
--        readRecord(in: folder) != nil || isThere(PublicationRecord.markerName, in: folder)
--    }
--
-     // The manifest and module.js checked as a Load checks them, in the same order as
-     // ModuleFolder.read, so a legacy folder is refused for what it always was.
-     private static func check(
-diff --git a/Packages/Bifrost/Tests/BifrostAppTests/UI/ShellHeimdallTests.swift b/Packages/Bifrost/Tests/BifrostAppTests/UI/ShellHeimdallTests.swift
-index 8b4c5454cb9948aada201547eac1d854b0d162ec..ad879e348762118ba5ea3dcee418f42994579d60 100644
---- a/Packages/Bifrost/Tests/BifrostAppTests/UI/ShellHeimdallTests.swift
-+++ b/Packages/Bifrost/Tests/BifrostAppTests/UI/ShellHeimdallTests.swift
-@@ -156,13 +156,11 @@ private final class Bed {
-         return (try? JSONDecoder().decode(SlackConnectionFile.self, from: data))?.connection
-     }
- 
--    // Takes the folder away once the test has ended, after any core a test made on it has
--    // finished its stores' last saves, as each one hands that wait over first.
--    func remove() { folder.remove {} }
-+    func remove() { folder.remove() }
- }
- 
- @MainActor
--@Suite("The shell and Heimdall", .serialized, .testTimeLimit, .waitsForCleanup)
-+@Suite("The shell and Heimdall", .serialized, .testTimeLimit)
- struct ShellHeimdallTests {
-     // Each way a Connect can end without a connection has its own line under the button, as the
-     // plan's texts give them, a code from Slack goes into its line as it is, and an account that
-@@ -312,14 +310,12 @@ struct ShellHeimdallTests {
-     // manifest's own while it's off, as an Allow would give those.
-     @Test func theSlackAndLinkRowsSayWhatTheyReach() async throws {
-         let folder = try TemporaryFolder()
-+        defer { folder.remove() }
-         let core = HeimdallCore(
-             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
-             jobsRoot: folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
-             links: .none, clock: ManualClock(), log: { _ in })
--        defer {
--            core.stopAll()
--            folder.remove { await core.waitForWrites() }
--        }
-+        defer { core.stopAll() }
-         await core.waitForOpen()
-         func finder(_ hosts: [String]) -> ModuleEntry {
-             let manifest = ModuleManifest(
-@@ -392,10 +388,7 @@ struct ShellHeimdallTests {
-             jobsRoot: bed.folder.url.appending(path: "jobs/test", directoryHint: .isDirectory),
-             links: .none, slack: SlackParts(account: bed.account, reader: reader),
-             clock: ManualClock(), log: { _ in })
--        defer {
--            core.stopAll()
--            TestCleanup.afterTest { await core.waitForWrites() }
--        }
-+        defer { core.stopAll() }
-         let manifest = ModuleManifest(
-             id: "finder", name: "Finder", framework: 1,
-             panels: [ModulePanel(id: "main", title: "Finder")],
-diff --git a/Packages/Bifrost/Tests/BifrostFoundationTests/Services/CleanSpawnTests.swift b/Packages/Bifrost/Tests/BifrostFoundationTests/Services/CleanSpawnTests.swift
-index cadf57be4b520a8551a7de881f9c58a7355d550b..08013772ffb04467bbdfc4186044e1eb1e9d679e 100644
---- a/Packages/Bifrost/Tests/BifrostFoundationTests/Services/CleanSpawnTests.swift
-+++ b/Packages/Bifrost/Tests/BifrostFoundationTests/Services/CleanSpawnTests.swift
-@@ -34,58 +34,6 @@ func resourceUsage(of pid: pid_t) -> rusage_info_v4? {
-     return code == 0 ? info : nil
- }
- 
--// A child spawned at the QoS that spins for 200 ms, says so, then waits on stdin, so its CPU time
--// is all in by then, and its usage at that point.
--private func spunChild(qos: qos_class_t) async throws -> rusage_info_v4 {
--    let script =
--        #"use Time::HiRes qw(time); $| = 1; my $end = time + 0.2; 1 while time < $end; "#
--        + #"print "spun\n"; <STDIN>;"#
--    let child = try CleanSpawn.start("/usr/bin/perl", arguments: ["-e", script], qos: qos)
--    let channel = ProcessChannel(child, outboxLines: 4, stderrTail: 8192)
--    #expect(try await channel.nextLine(limit: lineLimit) == Array("spun".utf8))
--    let usage = try #require(resourceUsage(of: channel.pid))
--    channel.closeOutbox()
--    #expect(await channel.exit() == .exited(0))
--    return usage
--}
--
--// Mach time, which the usage's buckets count in, for the nanoseconds.
--private func ticks(nanoseconds: UInt64) -> UInt64 {
--    var info = mach_timebase_info_data_t()
--    mach_timebase_info(&info)
--    return nanoseconds * UInt64(info.denom) / UInt64(info.numer)
--}
--
--// The child's CPU time at every QoS but background.
--private func strayTime(_ usage: rusage_info_v4) -> UInt64 {
--    usage.ri_cpu_time_qos_default + usage.ri_cpu_time_qos_maintenance
--        + usage.ri_cpu_time_qos_utility + usage.ri_cpu_time_qos_legacy
--        + usage.ri_cpu_time_qos_user_initiated + usage.ri_cpu_time_qos_user_interactive
--}
--
--// The kernel can charge a child's first few microseconds at this process's own QoS before the
--// spawn's takes hold, which a plain C program spawning the same way shows too: 97 to 276 ticks in
--// 3 of 600 children, and here at most 75 in 3 of 200 children, all at the clamp's utility. A tick
--// is 125/3 ns on Apple silicon, so the most seen is about 11.5 microseconds. So the time at every
--// other QoS together may come to 1 ms, about 87 times that, while a child that stayed at another
--// QoS would put all of its 200 ms spin there, or the 65 ms or more one has had at background on a
--// loaded Mac.
--private let strayAllowance = ticks(nanoseconds: 1_000_000)
--
--// True when the child's time went to background, apart from what its start can charge elsewhere.
--private func ranAtBackground(_ usage: rusage_info_v4) -> Bool {
--    usage.ri_cpu_time_qos_background > 0 && strayTime(usage) <= strayAllowance
--}
--
--// Each bucket, for a message.
--private func buckets(_ usage: rusage_info_v4) -> String {
--    "background \(usage.ri_cpu_time_qos_background), utility \(usage.ri_cpu_time_qos_utility), "
--        + "default \(usage.ri_cpu_time_qos_default), "
--        + "user-initiated \(usage.ri_cpu_time_qos_user_initiated), "
--        + "user-interactive \(usage.ri_cpu_time_qos_user_interactive), "
--        + "maintenance \(usage.ri_cpu_time_qos_maintenance), legacy \(usage.ri_cpu_time_qos_legacy)"
--}
--
- @Suite("clean spawn", .testTimeLimit, .tags(.realProcess))
- struct CleanSpawnTests {
-     // The tests start real programs.
-@@ -147,34 +95,21 @@ struct CleanSpawnTests {
-     // would still run at utility. It runs at background here, below the clamp, so only the
-     // attribute can put its time there.
-     @Test func aChildRunsAtTheQoSItIsGiven() async throws {
--        let usage = try await spunChild(qos: QOS_CLASS_BACKGROUND)
--        #expect(ranAtBackground(usage), "\(buckets(usage))")
--    }
--
--    // A child left at the wrong QoS for its whole run fails the check: spawned at utility, the
--    // clamp's own level, its time goes there and none of it to background.
--    @Test func aChildAtTheWrongQoSFailsTheCheck() async throws {
--        let usage = try await spunChild(qos: QOS_CLASS_UTILITY)
--        #expect(!ranAtBackground(usage), "\(buckets(usage))")
--    }
--
--    // The allowance is on the total of every other bucket, so time spread over several of them
--    // can't pass because each part would on its own.
--    @Test func strayTimeHasOneBoundInTotal() {
--        var usage = rusage_info_v4()
--        usage.ri_cpu_time_qos_background = ticks(nanoseconds: 200_000_000)
--        usage.ri_cpu_time_qos_utility = ticks(nanoseconds: 12_000)
--        #expect(ranAtBackground(usage))
--        let others = [
--            \rusage_info_v4.ri_cpu_time_qos_utility, \.ri_cpu_time_qos_default,
--            \.ri_cpu_time_qos_user_initiated, \.ri_cpu_time_qos_user_interactive,
--        ]
--        // Each under a hundredth of the background time, which four separate bounds let through.
--        for bucket in others { usage[keyPath: bucket] = ticks(nanoseconds: 1_500_000) }
--        #expect(!ranAtBackground(usage))
--        // Each under the allowance on its own.
--        for bucket in others { usage[keyPath: bucket] = ticks(nanoseconds: 300_000) }
--        #expect(!ranAtBackground(usage))
-+        let script =
-+            #"use Time::HiRes qw(time); $| = 1; my $end = time + 0.2; 1 while time < $end; "#
-+            + #"print "spun\n"; <STDIN>;"#
-+        let child = try CleanSpawn.start(
-+            "/usr/bin/perl", arguments: ["-e", script], qos: QOS_CLASS_BACKGROUND)
-+        let channel = ProcessChannel(child, outboxLines: 4, stderrTail: 8192)
-+        #expect(try await channel.nextLine(limit: lineLimit) == Array("spun".utf8))
-+        let usage = try #require(resourceUsage(of: channel.pid))
-+        #expect(usage.ri_cpu_time_qos_background > 0)
-+        #expect(usage.ri_cpu_time_qos_utility == 0)
-+        #expect(usage.ri_cpu_time_qos_default == 0)
-+        #expect(usage.ri_cpu_time_qos_user_initiated == 0)
-+        #expect(usage.ri_cpu_time_qos_user_interactive == 0)
-+        channel.closeOutbox()
-+        #expect(await channel.exit() == .exited(0))
-     }
- 
-     @Test func aMissingProgramThrows() {
-diff --git a/Packages/Bifrost/Tests/BifrostFoundationTests/Services/FolderWatcherTests.swift b/Packages/Bifrost/Tests/BifrostFoundationTests/Services/FolderWatcherTests.swift
-index 9e7616be17cadb2b2031f76596f6b510e6d85576..683995942d566049f94ea10f8e56e59b5095e594 100644
---- a/Packages/Bifrost/Tests/BifrostFoundationTests/Services/FolderWatcherTests.swift
-+++ b/Packages/Bifrost/Tests/BifrostFoundationTests/Services/FolderWatcherTests.swift
-@@ -74,28 +74,19 @@ private final class Shared<Value: Sendable>: Sendable {
- // Watchers whose queue a failing test left stuck, kept so nothing ever stops them and waits.
- private let stuckWatchers = Mutex<[FolderWatcher]>([])
- 
--// A dist folder in a temporary folder of its own, or, when linked, reached through a link there,
--// as a folder in the user's temp folder is (/var/folders/... behind /private/var). The test's own
--// link is there whatever TMPDIR the run gives, which can have none.
-+// A dist folder in a temporary folder of its own.
- private struct Dist {
-     let root: TemporaryFolder
--    let path: String
--    private let real: String
- 
--    init(linked: Bool = false) throws {
-+    init() throws {
-         root = try TemporaryFolder()
--        real = linked ? "real/dist" : "dist"
--        path = root.appending(linked ? "linked/dist" : "dist")
--        if linked {
--            try makeFolder(root.appending("real"))
--            try FileManager.default.createSymbolicLink(
--                atPath: root.appending("linked"), withDestinationPath: root.appending("real"))
--        }
--        try makeFolder(root.appending(real))
-+        try makeFolder(root.appending("dist"))
-     }
- 
--    // The path FSEvents reports, with every link resolved.
--    var realPath: String { root.realPath + "/" + real }
-+    var path: String { root.appending("dist") }
-+
-+    // The path FSEvents reports, /private/var/... rather than /var/....
-+    var realPath: String { root.realPath + "/dist" }
- 
-     func appending(_ name: String) -> String { "\(path)/\(name)" }
- 
-@@ -161,10 +152,10 @@ private func settle(_ watcher: FolderWatcher) async {
- @MainActor
- @Suite("Folder watcher", .testTimeLimit, .tags(.timing))
- struct FolderWatcherTests {
--    // The folder's reached through a link, so FSEvents reports it by its real path, and the
-+    // The temporary folder sits behind /var, so FSEvents reports it as /private/var/..., and the
-     // report still names the folder as it was given.
-     @Test func aWriteToAWatchedNameIsReported() async throws {
--        let dist = try Dist(linked: true)
-+        let dist = try Dist()
-         defer { dist.remove() }
-         #expect(dist.realPath != dist.path)
-         try writeInPlace("one()", to: dist.appending(code))
-diff --git a/Packages/Bifrost/Tests/BifrostFoundationTests/Services/TemporaryFolderTests.swift b/Packages/Bifrost/Tests/BifrostFoundationTests/Services/TemporaryFolderTests.swift
-index f26d6f147285e25dfdecf4ad3fc4a5ca3a8eec62..e865b1c29e8be7133366e0cc0a878c00cdd61b8f 100644
---- a/Packages/Bifrost/Tests/BifrostFoundationTests/Services/TemporaryFolderTests.swift
-+++ b/Packages/Bifrost/Tests/BifrostFoundationTests/Services/TemporaryFolderTests.swift
-@@ -4,30 +4,6 @@ import Testing
- 
- // The temporary folder of a test (TemporaryFolder in BifrostTestSupport). remove() frees the path
- // at once with a rename, and removes the content in the background.
--
--// The path with every link in it resolved, or the path itself when it can't be.
--private func realPath(of path: String) -> String {
--    guard let resolved = realpath(path, nil) else { return path }
--    defer { free(resolved) }
--    return String(cString: resolved)
--}
--
--private func parentPath(of path: String) -> String {
--    (path as NSString).deletingLastPathComponent
--}
--
--// The user's temp folder as macOS gives it, the one a folder goes in without a usable TMPDIR.
--private func userTempFolder() -> String {
--    var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
--    let length = buffer.withUnsafeMutableBufferPointer { bytes in
--        bytes.withMemoryRebound(to: CChar.self) {
--            confstr(_CS_DARWIN_USER_TEMP_DIR, $0.baseAddress, $0.count)
--        }
--    }
--    guard length > 0 else { return "" }
--    return String(decoding: buffer.prefix(length - 1), as: UTF8.self)
--}
--
- @Suite("the temporary folder of a test", .testTimeLimit)
- struct TemporaryFolderTests {
-     @Test func removeFreesThePathAtOnceAndThenRemovesTheContent() async throws {
-@@ -48,40 +24,6 @@ struct TemporaryFolderTests {
-             })
-     }
- 
--    // A run can give its tests a folder of its own with TMPDIR, and each folder goes in it, however
--    // it's written and whether or not a link leads to it. With no TMPDIR, or one that isn't a
--    // folder, it's the user's temp folder. The real paths are compared, as finding nothing left in
--    // TMPDIR after a run can't tell a run that cleaned up there from one that wrote somewhere else.
--    @Test func aFolderGoesInTheRunsTMPDIR() throws {
--        let folder = try TemporaryFolder()
--        defer { folder.remove() }
--        var isFolder: ObjCBool = false
--        let expected =
--            if let given = ProcessInfo.processInfo.environment["TMPDIR"], given.hasPrefix("/"),
--                FileManager.default.fileExists(atPath: given, isDirectory: &isFolder),
--                isFolder.boolValue
--            {
--                given
--            } else {
--                userTempFolder()
--            }
--        #expect(realPath(of: parentPath(of: folder.path)) == realPath(of: expected))
--    }
--
--    // Whatever the run's own TMPDIR, a TMPDIR of a folder by its real path, with no link anywhere
--    // in it, and of a folder in /tmp spelt either way, each gets the folder it names, the /tmp
--    // ones spelt /tmp/..., the way Bifrost standardises a path.
--    @Test(arguments: ["no link", "/tmp", "/private/tmp"])
--    func eachTMPDIRGetsTheFolderItNames(_ spelling: String) throws {
--        let base = try spelling == "no link" ? TemporaryFolder() : TemporaryFolder(short: true)
--        defer { base.remove() }
--        let name = (base.path as NSString).lastPathComponent
--        let given = spelling == "no link" ? base.realPath : "\(spelling)/\(name)"
--        let folder = try TemporaryFolder(in: TemporaryFolder.parent(for: given))
--        #expect(realPath(of: parentPath(of: folder.path)) == base.realPath, "\(given)")
--        if spelling != "no link" { #expect(parentPath(of: folder.path) == "/tmp/\(name)") }
--    }
--
-     // A second remove, or a remove of a folder that is gone, does nothing.
-     @Test func aRemoveOfAFolderThatIsGoneDoesNothing() throws {
-         let folder = try TemporaryFolder(short: true)
 diff --git a/Packages/Bifrost/Tests/HeimdallTests/Fixtures/SameBundle/README.md b/Packages/Bifrost/Tests/HeimdallTests/Fixtures/SameBundle/README.md
 index cedd57f7eed07945fff7afe81ee9babd957f010c..53fb428c1ccd768f90272ad605848a54baa16e45 100644
 --- a/Packages/Bifrost/Tests/HeimdallTests/Fixtures/SameBundle/README.md
@@ -901,636 +301,6 @@ index 1a7b37f6a08aaa2e10c0e55eac17a35b92012023..85d1674f52c2d109888ec72b903786b6
  */
 -var Cn=o((e=>{var t=Symbol.for(`react.transitional.element`);function n(e,n,r){var i=null;if(r!==void 0&&(i=``+r),n.key!==void 0&&(i=``+n.key),`key`in n)for(var a in r={},n)a!==`key`&&(r[a]=n[a]);else r=n;return n=r.ref,{$$typeof:t,type:e,key:i,ref:n===void 0?null:n,props:r}}e.jsx=n,e.jsxs=n})),wn=o(((e,t)=>{t.exports=Cn()}))(),Tn=`C0123ABCD`,En=`release`,er=`read-messages`;function tr(e,t){console.log(`same-bundle ${JSON.stringify({step:e,...t})}`)}function nr(e){return e.flatMap(e=>{let t=e?.text;return typeof t==`string`&&t.toLowerCase().includes(En)?[t]:[]})}function rr(e){return e===0?`Slack unavailable. No saved messages to search.`:e===1?`Slack unavailable. Searched 1 saved message.`:`Slack unavailable. Searched ${e} saved messages.`}async function ir(){let e=ot.slack.history,t;if(tr(`client`,{history:typeof e==`function`,listed:`history`in ot.slack,revision:ot.host.revision(`slack`)??null}),e===void 0){let e=await ot.storage.get(er),t=Array.isArray(e)?e:[];return tr(`fallback`,{count:t.length}),{scope:rr(t.length),matches:t.length===0?null:nr(t)}}try{t=(await e(Tn,{limit:10})).messages}catch(e){let t=e instanceof et?e.code:null;return tr(`read`,{ok:!1,code:t,callError:e instanceof et}),{scope:`Couldn't read the channel: ${t??`no code`}.`,matches:null}}return tr(`read`,{ok:!0,count:t.length}),await ot.storage.set(er,t),{scope:`Searched the newest ${t.length} messages in the channel.`,matches:nr(t)}}var ar=null,or=new Set,sr=null;function cr(e){return or.add(e),()=>{or.delete(e)}}function lr(e){ar=e;let t=new Promise(e=>{sr=e});for(let e of or)e();return Promise.race([t,new Promise(e=>setTimeout(e,1e3))])}function ur(e){return e.length===0?`None of them mention ${En}.`:e.length===1?`One of them mentions ${En}.`:`${e.length} of them mention ${En}.`}function dr(){let e=d.useSyncExternalStore(cr,()=>ar);return d.useLayoutEffect(()=>{sr?.(),sr=null}),e===null?wn.jsx(h,{children:`Searching for ${En}.`}):wn.jsxs(m,{gap:8,children:[wn.jsx(h,{children:e.scope}),e.matches!==null&&wn.jsx(h,{children:ur(e.matches)}),e.matches?.map(e=>wn.jsx(h,{children:e},e))]})}(function(e){if(dn)throw Error(`render can only be called once`);dn=!0,un().render(e)})(wn.jsx(function({panels:e}){let t=xn(),n=t===null?null:new Set(t);return Object.keys(e).filter(e=>n===null||n.has(e)).map(t=>yn(p,{key:t,id:t},yn(Sn,{draw:e[t]})))},{panels:{main:()=>wn.jsx(dr,{})}})),async function(){try{await lr(await ir())}catch(e){tr(`failed`,{message:e instanceof Error?e.message:String(e)})}tr(`done`,{})}()})();
 \ No newline at end of file
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/BifrostDataServiceTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/BifrostDataServiceTests.swift
-index b091c49f5ddc144e1d20b3875995347548469a1b..cc41827b2751299722bae5a4775bf2136b888505 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/BifrostDataServiceTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/BifrostDataServiceTests.swift
-@@ -101,7 +101,7 @@ private func session(_ name: String, at time: Int, id: String? = nil) -> Session
- }
- 
- @MainActor
--@Suite("Bifrost data service", .testTimeLimit, .waitsForCleanup)
-+@Suite("Bifrost data service", .testTimeLimit)
- struct BifrostDataServiceTests {
-     // A session Discuss started never shows, whether it's known by the short id it launched with
-     // or by its row id, and the rest come newest first.
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/DiscussServiceTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/DiscussServiceTests.swift
-index ab1bfb742936d128cb6d49b8f8cd7b18dad7de35..f9133484b24caf7bc8dcd9f59c6d2932db0d5a43 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/DiscussServiceTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/DiscussServiceTests.swift
-@@ -90,7 +90,7 @@ private func card(_ label: String, _ text: String) -> WireValue {
- }
- 
- @MainActor
--@Suite("Discuss service", .testTimeLimit, .waitsForCleanup)
-+@Suite("Discuss service", .testTimeLimit)
- struct DiscussServiceTests {
-     // A DiscussButton's cards are read by discuss.json's generated check, the one the call's
-     // parse uses, so a button can only hold and open cards a call could send: each value is taken
-@@ -171,14 +171,12 @@ struct DiscussServiceTests {
-     // anything it waits for, as the core drops every desk item of a module it forgets.
-     @Test func aRemoveDropsTheRequestAtOnce() async throws {
-         let folder = try TemporaryFolder()
-+        defer { folder.remove() }
-         let core = HeimdallCore(
-             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
-             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
-             links: LinkCalls().links, clock: ManualClock(), log: { _ in })
--        defer {
--            core.stopAll()
--            folder.remove { await core.waitForWrites() }
--        }
-+        defer { core.stopAll() }
-         let module = ideasEntry()
-         core.listed = { $0 == module.id ? module : nil }
-         let approval = Task { await core.approve(module, kind: .load) }
-@@ -206,14 +204,12 @@ struct DiscussServiceTests {
-     // DiscussButton after it shows nothing, as the service reads the grant again.
-     @Test func turningDiscussOffDropsTheRequest() async throws {
-         let folder = try TemporaryFolder()
-+        defer { folder.remove() }
-         let core = HeimdallCore(
-             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
-             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
-             links: LinkCalls().links, clock: ManualClock(), log: { _ in })
--        defer {
--            core.stopAll()
--            folder.remove { await core.waitForWrites() }
--        }
-+        defer { core.stopAll() }
-         let module = ideasEntry()
-         core.listed = { $0 == module.id ? module : nil }
-         let approval = Task { await core.approve(module, kind: .load) }
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/JobsServiceTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/JobsServiceTests.swift
-index ece2d41103d866e16d076d4bd4d8672a6f658a53..0c2084fffc92e8d2109a50fdc73c7cdac1e3b8e0 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/JobsServiceTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/JobsServiceTests.swift
-@@ -174,7 +174,7 @@ private func text(_ text: String) -> Result<WireValue, CallRefusal> {
- }
- 
- @MainActor
--@Suite("Jobs service", .testTimeLimit, .waitsForCleanup)
-+@Suite("Jobs service", .testTimeLimit)
- struct JobsServiceTests {
-     // A text job gives the CLI's text and a JSON job its one value, as the module gets them.
-     @Test func aJobsAnswerComesBackAsTheModuleGetsIt() async throws {
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/LinksServiceTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/LinksServiceTests.swift
-index 220e53a85c8cacc9e5f7b1bc524f35ad6a048f34..f68472e1358e3ac72dac6b0bce85d9de8603b796 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/LinksServiceTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/LinksServiceTests.swift
-@@ -77,7 +77,7 @@ private func linkLines(_ lines: Recorder<String>) -> [String] {
- }
- 
- @MainActor
--@Suite("Links service", .testTimeLimit, .waitsForCleanup)
-+@Suite("Links service", .testTimeLimit)
- struct LinksServiceTests {
-     // A press after the module's switch went off, while its link may still be drawn on, opens
-     // nothing, asks nothing and writes no line, whether it's a web link to an allowed host, to any
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/NotifyServiceTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/NotifyServiceTests.swift
-index 02bc8e99808851a3579b104b1bf77d868a83c1be..c37b9901cbcfa5c0d91ee98364f2097b922e1402 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/NotifyServiceTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/NotifyServiceTests.swift
-@@ -40,7 +40,7 @@ private func notify(
- }
- 
- @MainActor
--@Suite("Notify service", .testTimeLimit, .waitsForCleanup)
-+@Suite("Notify service", .testTimeLimit)
- struct NotifyServiceTests {
-     @Test func aNotificationGoesOutWithTheModulesName() async {
-         let links = LinkCalls()
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/SlackServiceTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/SlackServiceTests.swift
-index d94eb9a8a1b9e2a3b57b12823d6b15166046fe87..897315a20dd0a68d73f23771c1c6b8f2934d3164 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/SlackServiceTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/SlackServiceTests.swift
-@@ -189,14 +189,13 @@ private func stamps(_ outcome: CallOutcome) -> [String] {
- }
- 
- @MainActor
--@Suite("Slack service", .testTimeLimit, .waitsForCleanup)
-+@Suite("Slack service", .testTimeLimit)
- struct SlackServiceTests {
-     // A Disconnect, once the reader has dropped what it held, tells every service of the core
-     // that each module whose record holds slack-read has lost it, and only those.
-     @Test func aDisconnectTellsEachModuleThatHeldSlackRead() async throws {
-         let folder = try TemporaryFolder()
--        let cores = Recorder<HeimdallCore>()
--        defer { folder.remove { for each in cores.values { await each.waitForWrites() } } }
-+        defer { folder.remove() }
-         let clock = ManualClock()
-         let account = try await connectedAccount(in: folder, clock: clock)
-         let reader = SlackReader(
-@@ -208,7 +207,6 @@ struct SlackServiceTests {
-             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
-             links: LinkCalls().links, slack: SlackParts(account: account, reader: reader),
-             clock: clock, log: { _ in })
--        cores.record(core)
-         defer { core.stopAll() }
-         let hearing = LossHearing()
-         core.lifecycle.append(hearing)
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/StorageServiceTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/StorageServiceTests.swift
-index c8f12b84ccbe60f871bdf428ce67a8e81095d088..f75ec18e426791c6cfc2d2ae248476ab8a62224b 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/StorageServiceTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/Capabilities/StorageServiceTests.swift
-@@ -89,7 +89,7 @@ private func storedValues(_ path: String) throws -> [String: WireValue]? {
- }
- 
- @MainActor
--@Suite("Storage service", .testTimeLimit, .waitsForCleanup)
-+@Suite("Storage service", .testTimeLimit)
- struct StorageServiceTests {
-     // A forget closes the storage the module had, so a set that still holds it is refused, and
-     // deletes its folder, so the module's next get starts from nothing.
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/CapabilityServicesTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/CapabilityServicesTests.swift
-index 47178587b7116f1ce4fede092617265a7f7279c2..663d520ea686581a5ae14b3f2b3b3aa5bac1ef2d 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/CapabilityServicesTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/CapabilityServicesTests.swift
-@@ -14,7 +14,7 @@ private let channel = "C0123ABCD"
- private let sample = SampleData(slackChannels: [SlackChannel(id: channel, name: "team-chat")])
- 
- @MainActor
--@Suite("Capability services", .waitsForCleanup)
-+@Suite("Capability services")
- struct CapabilityServicesTests {
-     // Field by field, each service a sample run gets is that capability's sample, and every field
-     // there is holds a sample, so a capability added later can't slip a real service into the
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/FakeModuleHost.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/FakeModuleHost.swift
-index 8321dd6dfe1f8d9f03f31702639fe673dd5ab694..467b6b8f861f014c14b8932f69f3cc3b73dfe7e6 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/FakeModuleHost.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/FakeModuleHost.swift
-@@ -5,18 +5,12 @@ import Foundation
- @testable import Heimdall
- 
- // A stand-in for the module host that speaks the current protocol, as the test sandbox can't run
--// the real one. It's a perl script: it writes its pid to a started marker, checks its descriptors
--// the way the host's self-test does, says hello, then records every line it reads to
--// received.jsonl, answers pings, and runs afterCode (perl) once the code line arrives, which it
--// knows by its type, as the line's sorted keys end with it. A ping is answered before it's
--// recorded, so once a test sees it its pong is on the way. The static helpers give the perl for
--// the usual afterCode steps.
--//
--// Every fake shares the one script (SharedScript), linked into the test's folder as
--// fake-module-host, so the Mac's endpoint scanner checks it once rather than once a test. The
--// script takes its folder from the path it was started through, and the test's own settings and
--// afterCode from fake-module-host.pl beside it. afterCode runs through a string eval inside the
--// read loop, so it sees $folder, $received and STDIN just as code written there would.
-+// the real one. It's a perl script in the test's folder: it writes its pid to a started marker,
-+// checks its descriptors the way the host's self-test does, says hello, then records every line it
-+// reads to received.jsonl, answers pings, and runs afterCode (perl) once the code line arrives,
-+// which it knows by its type, as the line's sorted keys end with it. A
-+// ping is answered before it's recorded, so once a test sees it its pong is on the way. The static
-+// helpers give the perl for the usual afterCode steps.
- struct FakeModuleHost {
-     let folder: TemporaryFolder
-     let path: String
-@@ -28,80 +22,60 @@ struct FakeModuleHost {
-     ) throws {
-         self.folder = folder
-         path = folder.appending("fake-module-host")
--        let settings = """
--            our %setup = (
--                protocol => \(version), read => '\(selfTestPassed ? "denied" : "allowed")',
--                hello => \(sendsHello ? 1 : 0), pings => \(answersPings ? 1 : 0),
--                after => \(Self.quoted(afterCode)));
--            1;
--
--            """
--        try settings.write(
--            toFile: folder.appending("fake-module-host.pl"), atomically: true, encoding: .utf8)
--        try Self.script.get().link(at: path)
--    }
--
--    // The script every fake links to, written and started once in the run. With --warm it exits
--    // before it does anything else.
--    private static let script = Result {
--        try SharedScript("fake-module-host", text: sharedScript, warm: ["--warm"])
--    }
--
--    private static let sharedScript = #"""
--        #!/usr/bin/perl
--        use strict;
--        use warnings;
--
--        exit 0 if "@ARGV" eq '--warm';
--        my ($folder) = $0 =~ m{^(.*)/[^/]+$};
--
--        # The descriptors go first, before this script opens any of its own. /dev/fd lists the
--        # open ones, its own listing aside, and perl may still hold the script itself. A stat
--        # through /dev/fd gives the device of /dev, so the script is matched on its inode, size
--        # and modification time instead.
--        my $fds = 'closed';
--        my @script = stat($0);
--        opendir(my $list, '/dev/fd') or die "/dev/fd: $!";
--        my $own = fileno($list);
--        for my $fd (grep { /^\d+$/ && $_ >= 3 && $_ != $own } readdir($list)) {
--            my @info = stat("/dev/fd/$fd");
--            next unless @info;
--            next if @script && $info[1] == $script[1] && $info[7] == $script[7]
--                && $info[9] == $script[9];
--            $fds = 'open';
--        }
--        closedir($list);
--
--        our %setup;
--        do "$folder/fake-module-host.pl" or die "fake-module-host.pl: " . ($@ || $!);
--
--        open(my $started, '>', "$folder/started") or die "started: $!";
--        print $started "$$\n";
--        close($started);
--
--        $| = 1;
--        print '{"protocol":' . $setup{protocol} . ',"selfTest":{"fds":"' . $fds
--            . '","lookup":"denied","read":"' . $setup{read}
--            . '","socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}', "\n"
--            if $setup{hello};
--
--        open(my $received, '>>', "$folder/received.jsonl") or die "received: $!";
--        select((select($received), $| = 1)[0]);
--        my $ran = 0;
--        while (my $line = <STDIN>) {
--            if ($setup{pings} && $line =~ /^\{"id":(\d+),"type":"ping"\}$/) {
--                print "{\"id\":$1,\"type\":\"pong\"}\n";
-+        let hello =
-+            #"{"protocol":\#(version),"selfTest":{"fds":"' . $fds . '","lookup":"denied","#
-+            + #""read":"\#(selfTestPassed ? "denied" : "allowed")","#
-+            + #""socket":"denied","spawn":"denied","write":"denied"},"type":"hello"}"#
-+        let script = #"""
-+            #!/usr/bin/perl
-+            use strict;
-+            use warnings;
-+
-+            my $folder = \#(Self.quoted(folder.path));
-+
-+            # The descriptors go first, before this script opens any of its own. /dev/fd lists the
-+            # open ones, its own listing aside, and perl may still hold the script itself. A stat
-+            # through /dev/fd gives the device of /dev, so the script is matched on its inode, size
-+            # and modification time instead.
-+            my $fds = 'closed';
-+            my @script = stat($0);
-+            opendir(my $list, '/dev/fd') or die "/dev/fd: $!";
-+            my $own = fileno($list);
-+            for my $fd (grep { /^\d+$/ && $_ >= 3 && $_ != $own } readdir($list)) {
-+                my @info = stat("/dev/fd/$fd");
-+                next unless @info;
-+                next if @script && $info[1] == $script[1] && $info[7] == $script[7]
-+                    && $info[9] == $script[9];
-+                $fds = 'open';
-             }
--            print $received $line;
--            if (!$ran && $line =~ /,"type":"code"\}$/) {
--                $ran = 1;
--                eval $setup{after};
--                die $@ if $@;
-+            closedir($list);
-+
-+            open(my $started, '>', "$folder/started") or die "started: $!";
-+            print $started "$$\n";
-+            close($started);
-+
-+            $| = 1;
-+            print '\#(hello)', "\n" if \#(sendsHello ? 1 : 0);
-+
-+            open(my $received, '>>', "$folder/received.jsonl") or die "received: $!";
-+            select((select($received), $| = 1)[0]);
-+            my $ran = 0;
-+            while (my $line = <STDIN>) {
-+                if (\#(answersPings ? 1 : 0) && $line =~ /^\{"id":(\d+),"type":"ping"\}$/) {
-+                    print "{\"id\":$1,\"type\":\"pong\"}\n";
-+                }
-+                print $received $line;
-+                if (!$ran && $line =~ /,"type":"code"\}$/) {
-+                    $ran = 1;
-+            \#(afterCode)
-+                }
-             }
--        }
--        exit 0;
-+            exit 0;
- 
--        """#
-+            """#
-+        try script.write(toFile: path, atomically: true, encoding: .utf8)
-+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
-+    }
- 
-     // True once the fake has started.
-     var started: Bool { fileExists(folder.appending("started")) }
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreClearTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreClearTests.swift
-index d9000a7322b2e089360ed010ef9d88e4e054d2b7..17c44367e05e00feb42d75598483032428875687 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreClearTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreClearTests.swift
-@@ -76,12 +76,9 @@ private final class ClearCore {
-         await core.waitForOpen()
-     }
- 
--    // Stops the core and the reader, and takes the folder away once the core's stores have
--    // saved, as a quit waits for them.
-     func stop() async {
-         core.stopAll()
-         await reader.stop()
--        await core.waitForWrites()
-         folder.remove()
-     }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreLifecycleTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreLifecycleTests.swift
-index 798a277a48c7481f62d916d6813b8a057a150a3a..b8490540b39680c0d15e49f18573ff87c2d8a0c0 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreLifecycleTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreLifecycleTests.swift
-@@ -31,14 +31,12 @@ extension HeimdallCoreTests {
-     // quit stops each service before waitForWrites flushes it.
-     @Test func eachServiceHearsEachLifecycleEvent() async throws {
-         let folder = try TemporaryFolder()
-+        defer { folder.remove() }
-         let core = HeimdallCore(
-             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
-             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
-             links: LinkCalls().links, clock: ManualClock(), log: { _ in })
--        defer {
--            core.stopAll()
--            folder.remove { await core.waitForWrites() }
--        }
-+        defer { core.stopAll() }
-         let hearing = HearingService()
-         core.lifecycle.append(hearing)
-         #expect(
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreServicesTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreServicesTests.swift
-index eddd73dc81067a61f6e759c4f2b7b7e21194c11b..b5407aa05caf6b01fcc96feab801aac8efb754aa 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreServicesTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreServicesTests.swift
-@@ -41,11 +41,9 @@ private struct ServicesRig {
-             links: links.links, clock: ManualClock(), log: { _ in })
-     }
- 
--    // Stops the core, then takes the folder away once its stores have saved, as a quit waits.
-     func remove() {
-         core.stopAll()
--        let core = core
--        folder.remove { await core.waitForWrites() }
-+        folder.remove()
-     }
- 
-     func module(asks: [ModulePermission]) -> ModuleEntry {
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreTests.swift
-index 7d540228a76aabd9bb06dc3b564d1fe9dd60a274..2b58166b77299394cf5af313f921ced9de3cafb4 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/HeimdallCoreTests.swift
-@@ -99,9 +99,7 @@ final class SecretList: Sendable {
- 
- // A stand-in for the CLI of module jobs. It adds its arguments to claude-args, one a line, reads
- // its stdin, writes its pid to claude-pid, then prints a result, or sleeps as itself until it's
--// killed. Every fake shares the one script (SharedScript), linked into the test's folder as
--// bin/claude, so the Mac's endpoint scanner checks it once rather than once a test. It takes its
--// folder from the path it was started through, and sleeps when claude-sleeps is there.
-+// killed.
- struct FakeJobClaude {
-     let path: String
-     let runner: ClaudeRunner
-@@ -114,8 +112,20 @@ struct FakeJobClaude {
-                 atPath: folder.appending(name), withIntermediateDirectories: true)
-         }
-         path = folder.appending("bin/claude")
--        if sleeps { try Data().write(to: URL(filePath: folder.appending("claude-sleeps"))) }
--        try Self.script.get().link(at: path)
-+        let tail =
-+            sleeps
-+            ? "exec /bin/sleep 60"
-+            : #"printf '%s' '{"type":"result","is_error":false,"result":"hi"}'"#
-+        let script = """
-+            #!/bin/sh
-+            printf '%s\\n' "$@" >> '\(folder.appending("claude-args"))'
-+            /bin/cat > /dev/null
-+            echo $$ > '\(folder.appending("claude-pid"))'
-+            \(tail)
-+
-+            """
-+        try script.write(toFile: path, atomically: true, encoding: .utf8)
-+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
-         runner = ClaudeRunner(
-             path: path,
-             baseEnvironment: ["PATH": "/usr/bin:/bin", "HOME": folder.appending("home")],
-@@ -134,24 +144,6 @@ struct FakeJobClaude {
-         FileManager.default.contents(atPath: folder.appending("claude-pid"))
-             .flatMap { pid_t(String(decoding: $0, as: UTF8.self).trimmed()) }
-     }
--
--    // The script every fake links to, written and started once in the run. A job's arguments
--    // start with -p, so --warm only ever comes from that first start.
--    private static let script = Result {
--        try SharedScript(
--            "claude",
--            text: """
--                #!/bin/sh
--                [ "$1" = --warm ] && exit 0
--                folder=${0%/bin/claude}
--                printf '%s\\n' "$@" >> "$folder/claude-args"
--                /bin/cat > /dev/null
--                echo $$ > "$folder/claude-pid"
--                [ -e "$folder/claude-sleeps" ] && exec /bin/sleep 60
--                printf '%s' '{"type":"result","is_error":false,"result":"hi"}'
--
--                """, warm: ["--warm"])
--    }
- }
- 
- // A core on real stores in a test folder of its own, which the capability services' tests use
-@@ -165,8 +157,6 @@ struct CoreRig {
-     let lines = Recorder<String>()
-     let claude: FakeJobClaude
-     let core: HeimdallCore
--    // The other cores the rig made, whose stores save into its folder too.
--    let others = Recorder<HeimdallCore>()
-     // A folder a Discuss session can start in.
-     let work: URL
- 
-@@ -196,19 +186,14 @@ struct CoreRig {
-     // Another core on the same folders, as Bifrost would make at its next launch. The test
-     // stops it.
-     func anotherCore() -> HeimdallCore {
--        let made = HeimdallCore(
-+        HeimdallCore(
-             supportFolder: Self.support(of: folder), jobsRoot: Self.jobsRoot(of: folder),
-             links: links.links, clock: clock, log: { _ in })
--        others.record(made)
--        return made
-     }
- 
--    // Stops the core, then takes the folder away once every core the rig made has finished its
--    // stores' last saves, as a quit waits for them, so none lands after it's gone.
-     func remove() {
-         core.stopAll()
--        let cores = [core] + others.values
--        folder.remove { for each in cores { await each.waitForWrites() } }
-+        folder.remove()
-     }
- 
-     // hosts go on open-links when the module asks for it.
-@@ -299,12 +284,10 @@ struct CoreRig {
- 
-     // A core of its own on Slack's parts, in folders of its own. The test stops it.
-     func slackCore(_ parts: SlackParts) -> HeimdallCore {
--        let made = HeimdallCore(
-+        HeimdallCore(
-             supportFolder: folder.url.appending(path: "connected", directoryHint: .isDirectory),
-             jobsRoot: folder.url.appending(path: "jobs/connected", directoryHint: .isDirectory),
-             links: links.links, slack: parts, clock: clock, log: { _ in })
--        others.record(made)
--        return made
-     }
- 
-     // Slack's fake, whose channel list holds general and random.
-@@ -392,7 +375,6 @@ struct SlackBed {
-             jobsRoot: rig.folder.url.appending(path: "jobs/\(name)", directoryHint: .isDirectory),
-             links: rig.links.links, slack: SlackParts(account: account, reader: reader),
-             clock: rig.clock, log: { lines.record($0) })
--        rig.others.record(core)
-         let (updates, connections) = (updates, connections)
-         core.slackService.onUpdate = { channels, connection in
-             updates.record(channels)
-@@ -421,7 +403,7 @@ struct SlackBed {
- }
- 
- @MainActor
--@Suite("Heimdall's core", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Heimdall's core", .testTimeLimit, .tags(.realProcess))
- struct HeimdallCoreTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/InstalledModulesTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/InstalledModulesTests.swift
-index 8bc2aaf7d6aa15e3568cbd67756c060921df420b..c78e473212e79e236a7f3bde2e1fbc0c452a4f19 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/InstalledModulesTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/InstalledModulesTests.swift
-@@ -97,17 +97,10 @@ final class InstallRig {
-         installed.changed = { [unowned self] in self.changes.append($0) }
-     }
- 
--    // Stops the checks and the core, and once installed.json and the core's stores have saved, as
--    // a quit waits for them, takes away the folder the rig owns. A rig on a hub's folder waits the
--    // same way, ahead of the hub's rig, which takes that folder away.
-     func remove() {
-         installed.stopAll()
-         core.stopAll()
--        let (installed, owned) = (installed, owned)
--        TestCleanup.afterTest {
--            await installed.waitForWrites()
--            owned?.remove()
--        }
-+        owned?.remove()
-     }
- 
-     // A rig on the same support folder and core with another inventory and a fresh code host, as
-@@ -203,7 +196,7 @@ func prepared(
- }
- 
- @MainActor
--@Suite("Installed modules", .testTimeLimit, .waitsForCleanup)
-+@Suite("Installed modules", .testTimeLimit)
- struct InstalledModulesTests {
-     // The approval names the version and source before anything's written, and on Install the
-     // version folder goes in, the record names it with the tag's commit, the module gets what
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/InstalledUpdatesTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/InstalledUpdatesTests.swift
-index 9302609c6504d3f0faaf4925a814bc5d4f63e3b8..0cbe3314ccd400f5b9898797f7f1cc7a820ec6e7 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/InstalledUpdatesTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/InstalledUpdatesTests.swift
-@@ -95,7 +95,7 @@ private func rewrite(_ folder: URL, with bytes: (manifest: Data, code: Data)) th
- private let movedCommit = String(repeating: "cd", count: 20)
- 
- @MainActor
--@Suite("Installed module updates", .testTimeLimit, .waitsForCleanup)
-+@Suite("Installed module updates", .testTimeLimit)
- struct InstalledUpdatesTests {
-     // MARK: Checks
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/OldClientRun.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/OldClientRun.swift
-index c93dcf59df9f144d92c9b13f17405ce0ee469d0f..2be2e3f4c600ec78e0f8e192e13bf46571b31b1d 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/OldClientRun.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/OldClientRun.swift
-@@ -159,30 +159,6 @@ struct DisconnectedRoute: CallRouter {
-     }
- }
- 
--// Heimdall's router with every slack.history answer's newest message given this ts in place of
--// its own, and every other answer as the router gave it.
--struct NewestTs: CallRouter {
--    let ts: String
--    let router: HeimdallRouter
--
--    init(_ ts: String, router: HeimdallRouter) {
--        self.ts = ts
--        self.router = router
--    }
--
--    func answer(name: String, args: WireValue) async -> CallOutcome {
--        let outcome = await router.answer(name: name, args: args)
--        guard name == "slack.history", case .value(.object(var page)) = outcome,
--            case .array(var messages)? = page["messages"],
--            case .object(var newest)? = messages.first
--        else { return outcome }
--        newest["ts"] = .string(ts)
--        messages[0] = .object(newest)
--        page["messages"] = .array(messages)
--        return .value(.object(page))
--    }
--}
--
- // What one run of an old client gave: what the module reported for each step, every line of the
- // run's log, the lines the sample services logged, the panel as Heimdall's shadow tree holds it,
- // and how the run ended once the test stopped it.
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/OldClientTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/OldClientTests.swift
-index 3f53e1b051651ac5902cc74663ab05a4867bdb83..42d5f746c7ddc95cd434e19a6147d353196b4419 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/OldClientTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/OldClientTests.swift
-@@ -109,27 +109,6 @@ struct OldClientTests {
-         Self.checkSlackClient(run)
-     }
- 
--    // A SourceLink the block checks refuse pauses the old client's run, with the log line that
--    // names the refusal. The Slack client links to the newest message it read, so a history whose
--    // newest ts isn't one of Slack's leads it to draw a slack prop the checks refuse. Bifrost's
--    // own services only ever answer with Slack's ts, so a router that hands the client that
--    // history stands in for the data, which the pinned client draws as it is. The web link it
--    // drew before stays on the panel, and the refused one never reaches it.
--    @Test func aSourceLinkTheBlockChecksRefusePausesTheRun() async throws {
--        let run = try await OldClientRun.run(.slackClient, host: RealModuleHost.require()) {
--            NewestTs("1765103100", router: $0)
--        }
--        guard case .paused(.badProp(let node, "slack"))? = run.end else {
--            Issue.record("the run ended \(String(describing: run.end)) with log \(run.log)")
--            return
--        }
--        let line = "Paused because Bifrost refused a change it sent: bad-prop slack on \(node)."
--        #expect(run.log.contains(line), "\(run.log)")
--        #expect(run.reports["done"] == nil)
--        let links = [#"{"label":"About this check","href":"https://example.com/"}"#]
--        #expect(run.sourceLinks.map { compactJSON($0) } == links.map { compactJSON(wire($0)) })
--    }
--
-     // The same checks over a router with one route cut turn exactly that route's checks red, so
-     // none of them would pass against a router that lost a call.
-     @Test(arguments: Disconnection.all)
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/Services/SameBundleTests.swift b/Packages/Bifrost/Tests/HeimdallTests/Services/SameBundleTests.swift
-index 5f85548be5783a7780806dbd5358a70000c45cf0..82793dbc423c151f9382262deb2fc7eda74b97d5 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/Services/SameBundleTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/Services/SameBundleTests.swift
-@@ -86,7 +86,7 @@ struct RequiresAbove: Sendable, CustomTestStringConvertible {
- }
- 
- @MainActor
--@Suite("Same bundle fixture", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Same bundle fixture", .testTimeLimit, .tags(.realProcess))
- struct SameBundleFixtureTests {
-     init() throws { try TestSandbox.require() }
- 
-@@ -331,8 +331,7 @@ struct SameBundleRun: Sendable {
- 
- @MainActor
- @Suite(
--    "Same bundle in the real host", .serialized, .testTimeLimit, .waitsForCleanup,
--    .tags(.realProcess),
-+    "Same bundle in the real host", .serialized, .testTimeLimit, .tags(.realProcess),
-     .enabled(
-         if: RealModuleHost.path != nil,
-         "Needs a built host outside the test sandbox (scripts/module-host-check/old-clients.sh)"))
 diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/BuildTimingTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/BuildTimingTests.swift
 index ace866351614c45cacea75e786127895161e9d52..979418223c28ea94fdde0e3e5360e2359f189caf 100644
 --- a/Packages/Bifrost/Tests/HeimdallTests/UI/BuildTimingTests.swift
@@ -1954,611 +724,8 @@ index ace866351614c45cacea75e786127895161e9d52..979418223c28ea94fdde0e3e5360e235
 +        }
      }
  }
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/DiscussBlockTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/DiscussBlockTests.swift
-index 1e167c919e4d36fa9780ca735ece0df63f1c7682..bb7a8b4cc5e4be8ac2f54c47b656b45eaafa2451 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/DiscussBlockTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/DiscussBlockTests.swift
-@@ -71,9 +71,7 @@ private func discussShown(_ core: HeimdallCore) -> DiscussAsk? {
- }
- 
- @MainActor
--@Suite(
--    "DiscussButton block", .serialized, .testTimeLimit, .waitsForCleanup,
--    .tags(.window, .realProcess))
-+@Suite("DiscussButton block", .serialized, .testTimeLimit, .tags(.window, .realProcess))
- struct DiscussBlockTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubClearTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubClearTests.swift
-index 61dcff5a24d18430152daefe30e2b41bffaa9f33..2168d77d03ede4401feab24e361070cc365c105f 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubClearTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubClearTests.swift
-@@ -98,7 +98,7 @@ extension HubRig {
- }
- 
- @MainActor
--@Suite("Module hub, clearing data", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Module hub, clearing data", .testTimeLimit, .tags(.realProcess))
- struct ModuleHubClearTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubFolderWatchTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubFolderWatchTests.swift
-index b8d8eb608e5ae256583b98b9a14b3218a3017f3f..3bd2e610ffdc3a7f1b750c3e4fa3bfeede7fc0a4 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubFolderWatchTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubFolderWatchTests.swift
-@@ -43,9 +43,7 @@ private final class ReportingWatcher: FolderWatching {
- }
- 
- @MainActor
--@Suite(
--    "Module hub, the real folder watcher", .testTimeLimit, .waitsForCleanup,
--    .tags(.realProcess, .timing))
-+@Suite("Module hub, the real folder watcher", .testTimeLimit, .tags(.realProcess, .timing))
- struct ModuleHubFolderWatchTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubHealthTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubHealthTests.swift
-index a2ae6a8700182172e277c64d1840374cd2172ec6..0f907e8171e927e7e2f54c07044d1971aa0bd643 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubHealthTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubHealthTests.swift
-@@ -47,18 +47,16 @@ private struct HealthRig {
-         hub.panelOpened(ideasPanel)
-     }
- 
--    // Stops the hub, and takes the folder away once its stores have saved, as a quit waits.
-     func remove() {
-         hub.stopAll()
--        let hub = hub
--        folder.remove { await hub.waitForWrites() }
-+        folder.remove()
-     }
- }
- 
- private let ideasPanel = PanelID.module(id: "ideas", panel: "main")
- 
- @MainActor
--@Suite("Module hub health", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Module hub health", .testTimeLimit, .tags(.realProcess))
- struct ModuleHubHealthTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubInstalledTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubInstalledTests.swift
-index 46a3b5ee982bb778134a15108f28c13127b1aca5..117cc58e13753e3a3f67080ebcdd4a99f60c1319 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubInstalledTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubInstalledTests.swift
-@@ -78,7 +78,7 @@ extension HubRig {
- }
- 
- @MainActor
--@Suite("Module hub, installed modules", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Module hub, installed modules", .testTimeLimit, .tags(.realProcess))
- struct ModuleHubInstalledTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubProcessesTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubProcessesTests.swift
-index f782bcb25815fbd998c0d300a981151f7fd9b172..09fd7d516d1e877e1e51297b70b236b048ad3a2b 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubProcessesTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubProcessesTests.swift
-@@ -14,7 +14,7 @@ private let ideasPanel = PanelID.module(id: "ideas", panel: "main")
- private let notesPanel = PanelID.module(id: "notes", panel: "main")
- 
- @MainActor
--@Suite("Module hub processes", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Module hub processes", .testTimeLimit, .tags(.realProcess))
- struct ModuleHubProcessesTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubPublicationTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubPublicationTests.swift
-index 653af56a2dddefb336fe533cd89bf88f26751ad2..9a499d323e08ccb786aa336027538df30acdf9e1 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubPublicationTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubPublicationTests.swift
-@@ -92,7 +92,7 @@ private func approval(_ core: HeimdallCore) -> ApprovalRequest? {
- let firstPublicationStops: [PublishStep] = [.marked, .staged, .code, .sample, .manifest, .committed]
- 
- @MainActor
--@Suite("Module hub, publication cases", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Module hub, publication cases", .testTimeLimit, .tags(.realProcess))
- struct ModuleHubPublicationTests {
-     init() throws { try TestSandbox.require() }
- 
-@@ -181,9 +181,7 @@ struct ModuleHubPublicationTests {
-         let first = try #require(core.desk.current)
-         core.desk.answer(true, item: first.id)
-         #expect(await waitUntil { watch.reloads == 1 })
--        // The run's usage.get has to be answered before a restart ends it, or publishedAnswers
--        // stops at the gap that leaves and the restart's wait can never be met.
--        #expect(await waitUntil { rig.runs == 3 && publishedAnswers(rig).count == 3 })
-+        #expect(await waitUntil { rig.runs == 3 })
-         #expect(watch.lastCode == FakeModuleHost.codeLine(more.code))
-         #expect(rig.hub.entry("ideas")?.manifest.version.description == "1.0.1")
-         #expect(rig.hub.notice(of: "ideas") == nil)
-@@ -214,95 +212,6 @@ struct ModuleHubPublicationTests {
-         #expect(core.desk.current == nil)
-     }
- 
--    // An Allow only ever answers the request it was shown, so a change while it waits can't take
--    // it for another one (the user's decision on development grants). Beside a newer build that
--    // asks for more (anApprovalPendingWhileAnotherBuildCompletes), a build with another id
--    // completes here: the Allow takes the build that was shown, for the module it was shown for,
--    // and the other id is a new module that asks for everything it wants, even what the first was
--    // just allowed. Its code never runs before the answer, nor after a Don't allow.
--    @Test func anApprovalPendingWhileABuildWithAnotherIDCompletes() async throws {
--        let (rig, watcher, folder) = try await publishedRig(sampleMode: false)
--        defer { rig.remove() }
--        let (hub, core) = (rig.hub, try rig.core)
--        let more = PublishedBuild(
--            code: "draw(2)", version: "1.0.1", usage: usageB, asks: [.readUsage, .notify])
--        let renamed = PublishedBuild(
--            code: "draw(3)", version: "1.0.2", usage: usageB, asks: [.readUsage, .notify],
--            id: "notes")
--        let renamedLine = FakeModuleHost.codeLine(renamed.code)
--        let watch = PublicationWatch(rig: rig, builds: [publishedA, more], sampleMode: false)
--        await watch.settle()
--        let writer = RecordPublish(folder: folder, watcher: watcher)
--        try writer.publish(more)
--        rig.clock.advance(by: .milliseconds(300))
--        #expect(await waitUntil { approval(core)?.new == [.notify] })
--
--        try writer.publish(renamed)
--        let first = try #require(core.desk.current)
--        core.desk.answer(true, item: first.id)
--        #expect(await waitUntil { watch.reloads == 1 })
--        // The run's usage.get is answered before a restart ends it, as in the test above.
--        #expect(await waitUntil { rig.runs == 2 && publishedAnswers(rig).count == 2 })
--        #expect(hub.entry("ideas")?.manifest.version.description == "1.0.1")
--        #expect(core.record("ideas").grants.allowed == [.notify, .readUsage])
--
--        rig.clock.advance(by: .milliseconds(300))
--        #expect(await waitUntil { approval(core)?.module == "notes" })
--        let asked = try #require(approval(core))
--        #expect(asked.kind == .load)
--        #expect(asked.new == [.notify, .readUsage])
--        #expect(core.record("notes").grants.allowed.isEmpty)
--        #expect(await watch.restart())
--        #expect(watch.lastCode == FakeModuleHost.codeLine(more.code))
--        #expect(!rig.received(renamedLine))
--
--        let second = try #require(core.desk.current)
--        core.desk.answer(false, item: second.id)
--        #expect(await waitUntil { hub.reloadingAfterChange.isEmpty })
--        #expect(hub.modules.map(\.id) == ["ideas"])
--        #expect(hub.problem(of: "ideas") == .moreNotAllowed)
--        #expect(core.record("notes").grants.allowed.isEmpty)
--        #expect(await watch.restart())
--        #expect(watch.lastCode == FakeModuleHost.codeLine(more.code))
--        #expect(!rig.received(renamedLine))
--        #expect(core.desk.current == nil)
--    }
--
--    // The same when the module moves to another folder while its Reload's approval waits: Remove
--    // takes that approval off the desk, so a click on it that lands later does nothing, and a Load
--    // of the id from the new folder asks for everything its build wants, with nothing of the old
--    // module's grants and nothing from the answer it never got.
--    @Test func anApprovalPendingWhenTheModuleMovesToAnotherFolder() async throws {
--        let (rig, watcher, folder) = try await publishedRig(sampleMode: false)
--        defer { rig.remove() }
--        let (hub, core) = (rig.hub, try rig.core)
--        let more = PublishedBuild(
--            code: "draw(2)", version: "1.0.1", usage: usageB, asks: [.readUsage, .notify])
--        try RecordPublish(folder: folder, watcher: watcher).publish(more)
--        rig.clock.advance(by: .milliseconds(300))
--        #expect(await waitUntil { approval(core)?.new == [.notify] })
--        let first = try #require(core.desk.current)
--
--        let moved = URL(filePath: rig.folder.appending("moved"), directoryHint: .isDirectory)
--        try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: false)
--        try RecordPublish(folder: moved, watcher: watcher).publish(more)
--        hub.remove("ideas")
--        #expect(await waitUntil { core.desk.current == nil })
--        core.desk.answer(true, item: first.id)
--        await hub.waitForWrites()
--        #expect(core.record("ideas").grants.allowed.isEmpty)
--
--        let load = Task { await hub.load(folder: moved) }
--        #expect(await waitUntil { approval(core)?.kind == .load })
--        #expect(approval(core)?.new == [.notify, .readUsage])
--        #expect(core.record("ideas").grants.allowed.isEmpty)
--        core.desk.answer(false, item: try #require(core.desk.current).id)
--        #expect(await ended(load) == .notAllowed)
--        #expect(hub.modules.isEmpty)
--        #expect(core.record("ideas").grants.allowed.isEmpty)
--        #expect(!rig.received(FakeModuleHost.codeLine(more.code)))
--    }
--
-     // A complete build that Bifrost refuses, here with a key a later SDK wrote or a module.js over
-     // the cap, shows on the row as the watch reads it, and a start meanwhile runs the build the
-     // module has rather than stopping on the refusal.
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubSampleTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubSampleTests.swift
-index c81b9d7163c17e448ee6548f0a44013a35aa8fc5..64cbdd4cd5473674ab39422a477b4fad59a915d5 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubSampleTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubSampleTests.swift
-@@ -92,7 +92,7 @@ extension HubRig {
- }
- 
- @MainActor
--@Suite("Module hub, sample data", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Module hub, sample data", .testTimeLimit, .tags(.realProcess))
- struct ModuleHubSampleTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubSignalTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubSignalTests.swift
-index 52ee7c57735eec2075a6ca7d5f7bf8ca9e43b116..71fa9a9467e766809293ee0ed23c12ba7c02b8ce 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubSignalTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubSignalTests.swift
-@@ -130,7 +130,7 @@ extension HubRig {
- }
- 
- @MainActor
--@Suite("Module hub, signals", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Module hub, signals", .testTimeLimit, .tags(.realProcess))
- struct ModuleHubSignalTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubTests.swift
-index 79d98691b9007547d69e20dff2308f8d040e8867..323b53319c60a091c70283e38555e321385b0768 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubTests.swift
-@@ -48,8 +48,6 @@ struct HubRig {
-     let slackAccount: SlackAccount?
-     let slackWeb: FakeSlackWeb?
-     let hub: ModuleHub
--    // The hubs anotherHub made, whose stores save into the same folder.
--    let others = Recorder<ModuleHub>()
- 
-     init(
-         afterCode: String = "", developerMode: Bool = true, told: Bool = true, host: Bool = true,
-@@ -184,15 +182,13 @@ struct HubRig {
-     ) -> ModuleHub {
-         let core =
-             installs ? Self.makeCore(folder: folder, clock: clock, links: links, log: log) : nil
--        let made = Self.makeHub(
-+        return Self.makeHub(
-             fake: fake, folder: folder, clock: clock, ticker: ManualTicker(), calls: calls,
-             log: log, told: told, core: core,
-             installed: core.map {
-                 Self.makeInstalled(
-                     folder: folder, core: $0, clock: clock, log: log, inventory: inventory)
-             }, inventory: inventory)
--        others.record(made)
--        return made
-     }
- 
-     // True once dev-modules.json holds the module, so a hub opened after this lists it.
-@@ -214,12 +210,10 @@ struct HubRig {
-         return await ended(load)
-     }
- 
--    // Kills whatever still runs, then takes the folder away once every hub the rig made has
--    // finished its stores' last saves, as a quit waits for them, so none lands after it's gone.
-+    // Kills whatever still runs, then takes the folder away.
-     func remove() {
-         hub.stopAll()
--        let hubs = [hub] + others.values
--        folder.remove { for each in hubs { await each.waitForWrites() } }
-+        folder.remove()
-     }
- 
-     // MARK: Module folders
-@@ -403,7 +397,7 @@ private let sidePanel = PanelID.module(id: "ideas", panel: "side")
- private let twoPanels = [("main", "Ideas"), ("side", "Side")]
- 
- @MainActor
--@Suite("Module hub", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Module hub", .testTimeLimit, .tags(.realProcess))
- struct ModuleHubTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubWatchTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubWatchTests.swift
-index 092d9502a29017e2910b843337f550eb05b527b2..8793e295f1a0f8067725f2b2842287dd4892d7e5 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubWatchTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModuleHubWatchTests.swift
-@@ -72,9 +72,7 @@ extension HubRig {
- }
- 
- @MainActor
--@Suite(
--    "Module hub, reloading after a change", .testTimeLimit, .waitsForCleanup,
--    .tags(.realProcess))
-+@Suite("Module hub, reloading after a change", .testTimeLimit, .tags(.realProcess))
- struct ModuleHubWatchTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/ModulePanelsTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/ModulePanelsTests.swift
-index 61d4b92d523b4ef4c8e089ce445d97c9c5165e4a..ea84552f1ecc4ed276586810b7a1b9fec8d1eb8b 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/ModulePanelsTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/ModulePanelsTests.swift
-@@ -63,7 +63,7 @@ private func firstView<T: NSView>(_ type: T.Type, in root: NSView) -> T? {
- }
- 
- @MainActor
--@Suite("Module panels", .testTimeLimit, .waitsForCleanup, .tags(.window, .realProcess))
-+@Suite("Module panels", .testTimeLimit, .tags(.window, .realProcess))
- struct ModulePanelsTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationReadTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationReadTests.swift
-deleted file mode 100644
-index 75274500df991579a186322a830e3d0615c292d3..0000000000000000000000000000000000000000
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationReadTests.swift
-+++ /dev/null
-@@ -1,218 +0,0 @@
--import BifrostFoundation
--import BifrostTestSupport
--import Darwin
--import Foundation
--import Testing
--
--@testable import Heimdall
--
--// One read of a dev module's folder while the real SDK writer (publish-stop.ts, as
--// PublicationWriterTests runs it) publishes into it. The read pauses once it has looked at the
--// record and the marker and read the manifest, the writer runs, and then the read goes on to
--// module.js and sample-data.json. Whatever the writer did meanwhile, the read has to give the build
--// that was there, the new build, or nothing at all, which a publication part way gives and which
--// leaves the hub on the build it last took. It never gives files from two builds, and never a
--// refusal of a mix of them.
--//
--// A legacy folder is the case that needs it: a first publication into a folder with no record has
--// nothing for the read to hold the files against, so only the marker and the record coming in tell
--// the read the files have changed under it.
--
--// A read that waits, after the manifest, for the writer to run, and its writer: one that finishes,
--// or one killed just after a step, as a crash would leave it.
--struct PausedReadRow: Sendable, CustomTestStringConvertible {
--    let change: PublishedChange
--    let fromLegacy: Bool
--    let stop: PublishStep?
--
--    var testDescription: String {
--        let from = fromLegacy ? "from a legacy folder" : "over a recorded build"
--        return "\(from), \(change.rawValue), \(stop.map { "stopped after \($0.name)" } ?? "whole")"
--    }
--}
--
--// The steps of a publication of the change, as the writer names them, apart from cleaned, which
--// comes after the record.
--private func stops(for change: PublishedChange) -> [PublishStep] {
--    let changed = RecordPublish.files.filter {
--        publishedA.bytes(of: $0) != change.build.bytes(of: $0)
--    }
--    return [PublishStep.marked, .staged, .code, .sample, .manifest, .committed].filter {
--        $0.file.map(changed.contains) ?? true
--    }
--}
--
--private let changes: [PublishedChange] = [.everything, .notCode, .sampleOnly]
--
--let pausedReadRows: [PausedReadRow] = changes.flatMap { change in
--    [true, false].flatMap { fromLegacy in
--        ([nil] + stops(for: change)).map {
--            PausedReadRow(change: change, fromLegacy: fromLegacy, stop: $0)
--        }
--    }
--}
--
--// A first publication into a legacy folder that was killed just after a step, and the one that
--// recovers it.
--struct RecoveryRow: Sendable, CustomTestStringConvertible {
--    let change: PublishedChange
--    let stop: PublishStep
--
--    var testDescription: String { "\(change.rawValue), stopped after \(stop.name)" }
--}
--
--let recoveryRows: [RecoveryRow] = changes.flatMap { change in
--    stops(for: change).map { RecoveryRow(change: change, stop: $0) }
--}
--
--// Where each file a read gave came from, for a message.
--private func origin(_ bytes: Data?, _ name: String, _ builds: [PublishedBuild]) -> String {
--    let index = builds.firstIndex { $0.bytes(of: name) == bytes }
--    return "\(name) from \(index.map { "build \($0 + 1)" } ?? "neither build")"
--}
--
--// Nil when the read gave one of the builds whole, or nothing at all as a publication part way,
--// and otherwise what it gave.
--private func problem(with look: DevFolder.Look, _ builds: [PublishedBuild]) -> String? {
--    switch look.build {
--    case nil:
--        return look.state == .incomplete ? nil : "no build, read as \(look.state)"
--    case .failure(let refusal)?:
--        return "refused with \(refusal), read as \(look.state)"
--    case .success(let build)?:
--        let read: [String: Data?] = [
--            ModuleFolder.codeName: build.files.code,
--            ModuleFolder.manifestName: build.files.manifestBytes,
--            SampleData.fileName: (try? build.sample.get()) ?? nil,
--        ]
--        let whole = builds.contains { each in
--            read.allSatisfy { each.bytes(of: $0.key) == $0.value }
--        }
--        if whole { return nil }
--        let parts = RecordPublish.files.map { origin(read[$0] ?? nil, $0, builds) }
--        return "a mix, read as \(look.state): \(parts.joined(separator: ", "))"
--    }
--}
--
--// The bytes of the folder's file, nil when there's none.
--private func bytes(_ name: String, in folder: URL) -> Data? {
--    FileManager.default.contents(atPath: folder.appending(path: name).path(percentEncoded: false))
--}
--
--// One read of the folder that stops after the manifest while change runs, and then reads the rest.
--@MainActor
--private func readPaused(
--    _ folder: URL, while change: () async throws -> Void
--) async throws -> DevFolder.Look {
--    let gate = TestGate()
--    let path = ModuleFolder.path(of: folder)
--    let descriptor = try ModuleFolder.openFolder(path)
--    let reading = Task {
--        await BlockingExecutor.run {
--            DevFolder.look(
--                in: descriptor, path: path, limits: .standard, inventory: nil, install: .standard,
--                afterManifest: { gate.passBlocking() })
--        }
--    }
--    var failure: (any Error)?
--    if await gate.waitUntilHolding(1) {
--        do { try await change() } catch { failure = error }
--    }
--    gate.openAll()
--    let look = await reading.value
--    close(descriptor)
--    if let failure { throw failure }
--    return look
--}
--
--// Each of these starts Node at least twice, so only four run at a time (PublicationWriterTests).
--private let readCases = RunLimit(4)
--
--@MainActor
--@Suite(
--    "A dev folder read while the real writer publishes", .testTimeLimit, .tags(.realProcess),
--    .enabled(
--        if: RealWriter.node != nil || ProcessInfo.processInfo.environment["CI"] != nil,
--        "Node isn't on the PATH, and the real writer runs in it."))
--struct PublicationReadTests {
--    init() throws { try TestSandbox.require() }
--
--    @Test(arguments: pausedReadRows)
--    func aReadPausedAfterTheManifestNeverMixesTwoBuilds(_ row: PausedReadRow) async throws {
--        let node = try #require(RealWriter.node, "Node isn't on the PATH.")
--        await readCases.enter()
--        defer { readCases.leave() }
--        let parent = try TemporaryFolder()
--        defer { parent.remove() }
--        let folder = URL(filePath: parent.appending("dist"), directoryHint: .isDirectory)
--        let scratch = URL(filePath: parent.appending("inputs"), directoryHint: .isDirectory)
--        if row.fromLegacy {
--            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
--            for name in RecordPublish.files {
--                try publishedA.bytes(of: name)?.write(to: folder.appending(path: name))
--            }
--        } else {
--            let first = try RealWriter(
--                node: node, into: folder, build: publishedA, scratch: scratch, flags: [])
--            #expect(await first.ended() == (0, false))
--        }
--        let builds = [publishedA, row.change.build]
--
--        let look = try await readPaused(folder) {
--            let flags = row.stop.map { ["--stop", $0.name] } ?? []
--            let writer = try RealWriter(
--                node: node, into: folder, build: row.change.build, scratch: scratch,
--                flags: flags)
--            #expect(await writer.ended() == (row.stop == nil ? (0, false) : (9, true)))
--        }
--        let found = problem(with: look, builds)
--        #expect(found == nil, "\(found ?? "")")
--    }
--
--    // A first publication killed part way leaves the marker with a part of the new build, and the
--    // next one recovers it. A read across each of the recovery's steps, from before it to after
--    // it, gives either build whole or nothing, and the folder ends holding the new build whole.
--    @Test(arguments: recoveryRows)
--    func aReadAcrossEachStepOfARecoveryNeverMixesTwoBuilds(_ row: RecoveryRow) async throws {
--        let node = try #require(RealWriter.node, "Node isn't on the PATH.")
--        await readCases.enter()
--        defer { readCases.leave() }
--        let parent = try TemporaryFolder()
--        defer { parent.remove() }
--        let folder = URL(filePath: parent.appending("dist"), directoryHint: .isDirectory)
--        let scratch = URL(filePath: parent.appending("inputs"), directoryHint: .isDirectory)
--        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
--        for name in RecordPublish.files {
--            try publishedA.bytes(of: name)?.write(to: folder.appending(path: name))
--        }
--        let newBuild = row.change.build
--        let builds = [publishedA, newBuild]
--        let killed = try RealWriter(
--            node: node, into: folder, build: newBuild, scratch: scratch,
--            flags: ["--stop", row.stop.name])
--        #expect(await killed.ended() == (9, true))
--
--        let recovery = try RealWriter(
--            node: node, into: folder, build: newBuild, scratch: scratch, flags: ["--pause"])
--        var seen = 0
--        var steps: [String] = []
--        while let line = await recovery.line(after: seen), !line.hasPrefix("published") {
--            seen += 1
--            steps.append(line)
--            let look = try await readPaused(folder) {
--                recovery.go()
--                _ = await recovery.line(after: seen)
--            }
--            let found = problem(with: look, builds)
--            #expect(found == nil, "across the step after \(line): \(found ?? "")")
--        }
--        #expect(await recovery.ended() == (0, false))
--        #expect(steps.first == "locked" && steps.last == "cleaned", "\(steps)")
--        let last = DevFolder.look(
--            folder, limits: .standard, inventory: nil, install: .standard)
--        let snapshot = try last.get()
--        #expect(snapshot.state == .complete)
--        #expect(problem(with: snapshot, [newBuild]) == nil)
--        #expect(bytes(PublicationRecord.markerName, in: folder) == nil)
--    }
--}
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationStopTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationStopTests.swift
-index 9e3c8a7da9ee87d112a44f076b5c9d4cab00d323..93494798a28eb6bc13d86fb0f527e195e9fdf2fe 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationStopTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationStopTests.swift
-@@ -40,14 +40,12 @@ struct PublishedBuild: Equatable, Sendable {
-     // Keys the manifest gives before its own, such as one a later SDK writes that this Bifrost
-     // doesn't know.
-     var extra = ""
--    // The module's id, which another build in the same folder can change.
--    var id = "ideas"
- 
-     var manifest: String {
-         let hash = ModuleCode.sha256(of: Data(code.utf8))
-         let permissions = asks.map { #"{"id":"\#($0.rawValue)","reason":"To try it."}"# }
-             .joined(separator: ",")
--        return #"{\#(extra)"codeSha256":"\#(hash)","framework":1,"id":"\#(id)","name":"Ideas","#
-+        return #"{\#(extra)"codeSha256":"\#(hash)","framework":1,"id":"ideas","name":"Ideas","#
-             + #""panels":[{"id":"main","title":"Ideas"}],"permissions":[\#(permissions)],"#
-             + #""version":"\#(version)"}"#
-     }
-@@ -364,7 +362,7 @@ func publishedRig(sampleMode: Bool, first: PublishedBuild = publishedA) async th
- }
- 
- @MainActor
--@Suite("Module hub, a stopped publication", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
-+@Suite("Module hub, a stopped publication", .testTimeLimit, .tags(.realProcess))
- struct PublicationStopTests {
-     init() throws { try TestSandbox.require() }
- 
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationWriterTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationWriterTests.swift
-index 00bf7fc5aa0c1c5ade907da74027be897d56fad6..8c866be6b807aa3512741a2de67796ee0409efe1 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationWriterTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/PublicationWriterTests.swift
-@@ -162,7 +162,7 @@ private let writerCases = RunLimit(4)
- // while a Mac with no Node on its PATH skips it and says why.
- @MainActor
- @Suite(
--    "Module hub, the real writer", .testTimeLimit, .waitsForCleanup, .tags(.realProcess),
-+    "Module hub, the real writer", .testTimeLimit, .tags(.realProcess),
-     .enabled(
-         if: RealWriter.node != nil || ProcessInfo.processInfo.environment["CI"] != nil,
-         "Node isn't on the PATH, and the real writer runs in it."))
-diff --git a/Packages/Bifrost/Tests/HeimdallTests/UI/SourceLinkBlockTests.swift b/Packages/Bifrost/Tests/HeimdallTests/UI/SourceLinkBlockTests.swift
-index 3df9338971a37268f12d2a46ff371835735da7b5..539b2b1eb81dbcba68b2000bad4e7bbb2dd1fbc5 100644
---- a/Packages/Bifrost/Tests/HeimdallTests/UI/SourceLinkBlockTests.swift
-+++ b/Packages/Bifrost/Tests/HeimdallTests/UI/SourceLinkBlockTests.swift
-@@ -103,9 +103,7 @@ extension HubRig {
- }
- 
- @MainActor
--@Suite(
--    "SourceLink block", .serialized, .testTimeLimit, .waitsForCleanup,
--    .tags(.window, .realProcess))
-+@Suite("SourceLink block", .serialized, .testTimeLimit, .tags(.window, .realProcess))
- struct SourceLinkBlockTests {
-     init() throws { try TestSandbox.require() }
- 
 diff --git a/docs/writing-modules.md b/docs/writing-modules.md
-index 1c13f9dcd9460bb66e5ddfd5422aa48ed9b0ab13..e87e70386065a09c05cf2ffa5773c72a90ce2e34 100644
+index b35120f1e4075bdb551bf96d8deb8118b0587995..e87e70386065a09c05cf2ffa5773c72a90ce2e34 100644
 --- a/docs/writing-modules.md
 +++ b/docs/writing-modules.md
 @@ -8,10 +8,10 @@ draws the panels itself, so a module looks and behaves like the rest of the app
@@ -2787,7 +954,7 @@ index 1c13f9dcd9460bb66e5ddfd5422aa48ed9b0ab13..e87e70386065a09c05cf2ffa5773c72a
  
  The manifest's `framework` number is something else: the version of the contract between a module
  and Bifrost, which only changes when a module built for one Bifrost can't run on another. Every
-@@ -1051,197 +941,3 @@ scaffold that isn't a release has no version of its own to pin:
+@@ -1051,221 +941,3 @@ scaffold that isn't a release has no version of its own to pin:
  ```sh
  pnpm dlx file:<create tarball> <folder> --framework file:<framework tarball>
  ```
@@ -2799,15 +966,19 @@ index 1c13f9dcd9460bb66e5ddfd5422aa48ed9b0ab13..e87e70386065a09c05cf2ffa5773c72a
 -`feat/heimdall-integration`, and the joins built on it since, puts the esbuild build back. That's
 -the first choice for as long as the branch is there, for this section and the next, so keep it
 -after it's squashed onto main: on main the whole branch is one commit, so none of these hashes
--exist there. A clone of main without the branch can use the patch in `docs/rollback` instead,
--further down, which makes the same change. With the branch, make one of your own from it and
--revert the joins there, newest first, in one go:
+-exist there. A clone of main without the branch can use the patches in `docs/rollback` instead,
+-further down, which make the same change. With the branch, make one of your own from it, revert
+-the joins there, newest first, in one go, and bring back what doesn't need Vite:
 -
 -```sh
 -git switch -c back-to-esbuild feat/heimdall-integration
 -git revert --no-edit -m 1 $(git log --format=%h --merges --first-parent 382a9c4e..)
 -git revert --no-edit -m 1 382a9c4e 91e14360 ec4e6a57 572512b9 23b7d696
--git cherry-pick 3c07019e 06fd1e82 4268b2a5 252575a5 861285b0
+-git cherry-pick 3c07019e 06fd1e82 4268b2a5 252575a5 861285b0 f1778361 f9fe6373 afcd554f \
+-  c7f72265 426cf8e3 b795b651 710c77d4 864c8b88 9ea53cf9 8a553a62 a15b5328 b843ac1d cbff5a63 \
+-  bd1905a3 69b796b5 ef295c77 49875848 f315239c
+-git show feat/heimdall-integration:docs/rollback/esbuild-ports.patch | git apply --3way
+-git commit -m "fix(framework): port the fixes the cherry-picks can't take onto the esbuild build"
 -```
 -
 -The first revert takes out every join that came after D2's, newest first, as those lanes changed
@@ -2815,21 +986,32 @@ index 1c13f9dcd9460bb66e5ddfd5422aa48ed9b0ab13..e87e70386065a09c05cf2ffa5773c72a
 -changed its lines. These are the joins it found when these steps were last tried, and it takes any
 -made since as well:
 -
--| Join | Lane | What it takes with it |
+-| Join | Lane | What it brought |
 -| --- | --- | --- |
--| After 882af00e | R2C | The patches in `docs/rollback`, these two sections as they are now, and the release doc's line on the build job's cache, which the last line picks back |
+-| 92577450 and any after it | R2C | The patches in `docs/rollback`, these two sections as they are now, and the release doc's lines on the build job's cache |
+-| 6f9e537e | R2E | The legacy read's second look taking the marker before the record, the release's private copies going when a signal ends it, the pins wording in the release workflow, dev counting a whole-second change time from the start of its second, the type check's view made only when the check found something, and two Swift test fixes |
 -| 882af00e | R2D | BF-INP-010's approved words, and the type check's view, which keeps what's in a file outside the module and the packages it declares out of the type check's findings |
--| 0d47fa17 | R2B | The reader's second look that keeps a first publication into a legacy folder from handing Bifrost two builds at once, with the writer keeping its marker through a recovery (9ea53cf9), the Swift tests taking any TMPDIR and one bound on a child's stray QoS time, the tests that an Allow only answers the request it was shown, and the Release workflow's build job restoring no cache (252575a5, which the last line picks back) |
+-| 0d47fa17 | R2B | The reader's second look that keeps a first publication into a legacy folder from handing Bifrost two builds at once, the Swift tests taking any TMPDIR and one bound on a child's stray QoS time, the tests that an Allow only answers the request it was shown, and the Release workflow's build job restoring no cache |
 -| 16a91a90 | R2A | The release uploading the bytes the build made, dev checking what a build read before it publishes and building again once a missing local import is there, Eir's plan ID covering what its preview read and its check of a revision before calling it guaranteed, the Minimum Node job's usage check, BF-INP-009's approved words and `minimumReleaseAge` in the scaffold |
 -| 98faa010 | N2 | The fix that keeps what's in a file outside the module's dependencies out of the bundler's findings |
--| b934be65 | FRF | The final review's fix round: worker imports refused, the build machine's environment kept out of `import.meta.env`, the publication marker and Eir never writing through links (06fd1e82 and 4268b2a5, which the last line picks back), the Swift tests no longer leaving folders behind, `new URL(..., import.meta.url)` refused from its text, the Minimum Node job's paths and the docs brought up to date |
+-| b934be65 | FRF | The final review's fix round: worker imports refused, the build machine's environment kept out of `import.meta.env`, the publication marker and Eir never writing through links, the Swift tests no longer leaving folders behind, `new URL(..., import.meta.url)` refused from its text, the Minimum Node job's paths and the docs brought up to date |
 -| 09debada | PF | One fake module host and CLI shared across the Swift tests, and the first version of these two sections |
 -
--Any of their commits that doesn't depend on what the joins below take can be cherry-picked back
--afterwards, and the last line does that for 06fd1e82 and 4268b2a5, the two link fixes, and for
--252575a5 and 861285b0, so the release build still restores no cache and the release doc still says
--so, as well as 3c07019e. D2's join and those before it then come out in reverse order, and each
--takes everything its lane brought:
+-What of theirs works without Vite comes back afterwards. The cherry-picks on the fourth line are
+-the commits that apply cleanly to the esbuild build, in the order they were made: the link fixes,
+-the release build restoring no cache and its doc lines, the reader's second look in both its fixes,
+-Eir's check of a revision, and the Swift and TypeScript test fixes. `esbuild-ports.patch` then
+-ports the four that don't apply as they are, which the patch's own first lines describe: the
+-release uploading the bytes the build made, with its private copies going when a signal ends it, a
+-plan ID covering what its preview read, and `minimumReleaseAge` in the scaffold. What doesn't come
+-back is built on what the joins below take: the input rule's refusals and their words (worker
+-imports, `new URL(..., import.meta.url)`, a module's own files out of its dependencies' reach, the
+-dev command among the tools), the fix to Vite's `import.meta.env`, dev's fixes and its watcher
+-test, the type check's view, the judging of the bundler's findings, the Minimum Node job's paths,
+-whose test is held to D2's packed entry point fixture, and its usage check, which is mostly the
+-tests of `test` and `analyze`, a refactor of the build's default file names, and the docs for
+-those. D2's join and those before it then come out in reverse order, and each takes everything its
+-lane brought:
 -
 -| Join | Lane | What it takes with it |
 -| --- | --- | --- |
@@ -2844,32 +1026,41 @@ index 1c13f9dcd9460bb66e5ddfd5422aa48ed9b0ab13..e87e70386065a09c05cf2ffa5773c72a
 -runner. It also takes the input rule and the syntax guard, which only the Vite step calls, and with
 -them every protection they give: the esbuild build checks nothing of what goes into `module.js`, so
 -a file outside the module's dependencies, a package it doesn't declare, a build tool or one of
--Node's modules goes in unrefused, and a file outside that esbuild can't parse shows in the build's
--findings with the line it stopped on. Worker imports and `new URL(..., import.meta.url)` are Vite's
--to follow, and esbuild reads no file for either, but nothing refuses them. Nothing holds
--`module.js` to what JavaScriptCore on macOS 26.0 runs, and the type check shows its findings in a
--file outside the module again, text and all. The later fixes in the first table go too, the
--release upload, dev's checks and Eir's among them, and so does the reader's second look: 9ea53cf9
--cherry-picks cleanly onto the result, though `pnpm test` only covers its TypeScript half, so run the
--Swift suites before keeping it. Only go back to esbuild with that in mind.
+-Node's modules goes in unrefused. Worker imports and `new URL(..., import.meta.url)` are Vite's to
+-follow, and esbuild reads no file for either, but nothing refuses them, and nothing holds
+-`module.js` to what JavaScriptCore on macOS 26.0 runs.
+-
+-Two of those gaps show what's in a file outside the module, so anyone who'll build an untrusted
+-module with the esbuild build needs to know them. A file outside the module's dependencies that
+-esbuild can't parse, such as a key file a dependency imports, shows in the build's findings, in
+-text and in `--json`, with the line esbuild stopped on, as the fix that judged the bundler's
+-findings was Rolldown's and Vite's. And the type check shows its findings in a file outside the
+-module, text and all, such as a name TypeScript couldn't find in a `.ts` beside the module that a
+-dependency's types re-export, as the type check's view is built on the input rule's ownership
+-code. Neither cherry-picks back: closing them on the esbuild build means porting them by hand.
+-Only go back to esbuild with all of that in mind.
+-
 -What's left is the tree as it was at 3bbfd540, V1b's join and the last one before Vite, so V1's rule
--that Bifrost only takes a whole build and its folder watcher stay. 3c07019e, on the last line, is
--the one commit of V2a's lane that has nothing to do with Vite: at 3bbfd540 the workspace's check
--that old-clients.sh runs every real-host suite failed on V1b's Build timing suite, which only runs
--when it's asked for, and 3c07019e made the check leave such suites out. Only joins come out first,
--so check `git log --oneline --no-merges --first-parent 382a9c4e..` for a commit made straight onto
--the branch since D2's join, and revert that first too.
+-that Bifrost only takes a whole build and its folder watcher stay, with the fixes above on top.
+-3c07019e, the first cherry-pick, is the one commit of V2a's lane that has nothing to do with Vite:
+-at 3bbfd540 the workspace's check that old-clients.sh runs every real-host suite failed on V1b's
+-Build timing suite, which only runs when it's asked for, and 3c07019e made the check leave such
+-suites out. Only joins come out first, so check
+-`git log --oneline --no-merges --first-parent 382a9c4e..` for a commit made straight onto the
+-branch since D2's join, and revert that first too.
 -
 -Without `feat/heimdall-integration`, in a clone of main, `docs/rollback/back-to-esbuild.patch`
--makes the same change. It's the difference between the tree that was squashed onto main and the
--tree the steps above give, so on that tree it gives exactly what they give. On a later main,
--`git apply --3way` merges it with whatever main has changed since, and stops on a conflict where
+-makes the same change as the reverts and the cherry-picks. It's the difference between the tree
+-that was squashed onto main and the tree those steps give, so on that tree it gives exactly what
+-they give, and `esbuild-ports.patch` goes on top as it does above. On a later main,
+-`git apply --3way` merges each with whatever main has changed since, and stops on a conflict where
 -main has changed the same lines, as a revert would: fix the files it names and `git add` them, then
--carry on with the last two lines. The patch can't take itself out, so the folder goes on its own:
+-carry on with the next line. The patches can't take themselves out, so the folder goes on its own:
 -
 -```sh
 -git switch -c back-to-esbuild main
 -git apply --3way docs/rollback/back-to-esbuild.patch
+-git apply --3way docs/rollback/esbuild-ports.patch
 -git rm -rq docs/rollback
 -git commit -m "revert(framework): bundle modules with esbuild again"
 -```
@@ -4010,7 +2201,7 @@ index 069d9c13c4c03d0f06e92ad5d26f8389f662877a..b54b095b941d05bae430b6694eb8b409
    }
  }
 diff --git a/modules/framework/src/build/check.ts b/modules/framework/src/build/check.ts
-index bd3b2025eddf989bd3a17ae347e65517e27e1eac..a556834a054549d01d5f809419ecf1cfabffe1c1 100644
+index 9ec8e0c4863d10d22673a3e9852c54e811f0cc90..a556834a054549d01d5f809419ecf1cfabffe1c1 100644
 --- a/modules/framework/src/build/check.ts
 +++ b/modules/framework/src/build/check.ts
 @@ -5,54 +5,23 @@
@@ -4072,7 +2263,7 @@ index bd3b2025eddf989bd3a17ae347e65517e27e1eac..a556834a054549d01d5f809419ecf1cf
    }
  }
  
-@@ -74,105 +43,21 @@ export interface Checked {
+@@ -74,110 +43,21 @@ export interface Checked {
    readonly validation: Validation
  }
  
@@ -4120,10 +2311,13 @@ index bd3b2025eddf989bd3a17ae347e65517e27e1eac..a556834a054549d01d5f809419ecf1cf
 -  return { diagnostics, validation: unchecked ? 'partial' : 'full' }
 -}
 -
--// What of a check of the module in the folder can show (see the top of this file).
--export function inView(folder: string, run: CheckRun): Shown {
+-// What of a check of the module in the folder can show (see the top of this file). A check that
+-// found nothing has nothing to judge, so it returns before the view's walk of the packages, which
+-// every dev rebuild would otherwise pay for. makeView is for the tests.
+-export function inView(folder: string, run: CheckRun, makeView = viewOf): Shown {
+-  if (run.diagnostics.length === 0) return { diagnostics: [], refusals: [] }
 -  const root = realpathSync(resolve(folder))
--  const view = typeView({ root, framework, typescript: typescriptFolder() })
+-  const view = makeView(root)
 -  const outside = (files: readonly string[]) => {
 -    const found = new Map<string, Finding>()
 -    for (const file of files) {
@@ -4132,7 +2326,6 @@ index bd3b2025eddf989bd3a17ae347e65517e27e1eac..a556834a054549d01d5f809419ecf1cf
 -    }
 -    return [...found.values()]
 -  }
--  if (run.diagnostics.length === 0) return { diagnostics: [], refusals: [] }
 -  const read = outside(run.files.filter(file => !isConfig(file)))
 -  if (read.length > 0) return { diagnostics: [], refusals: read }
 -  const refusals: Finding[] = []
@@ -4150,6 +2343,9 @@ index bd3b2025eddf989bd3a17ae347e65517e27e1eac..a556834a054549d01d5f809419ecf1cf
 -  const declared = 'declaration' in each ? each.declaration?.file : undefined
 -  return [each.file, declared].flatMap(file => (typeof file === 'string' ? [file] : []))
 -}
+-
+-// The view of the module in the folder, a walk of every package its types can come from.
+-const viewOf = (root: string) => typeView({ root, framework, typescript: typescriptFolder() })
 -
 -// A tsconfig, by its name, as the compiler hands over the files a check read, its sources and its
 -// tsconfigs, in one list. A config under any other name, such as base.json, is judged as a source,
@@ -4187,7 +2383,7 @@ index bd3b2025eddf989bd3a17ae347e65517e27e1eac..a556834a054549d01d5f809419ecf1cf
    } finally {
      // A compiler that fails to close mustn't take the place of what the check found.
      try {
-@@ -180,44 +65,3 @@ async function freshCheck(module: ModuleInput): Promise<CheckRun> {
+@@ -185,44 +65,3 @@ async function freshCheck(module: ModuleInput): Promise<CheckRun> {
      } catch {}
    }
  }
@@ -5844,10 +4040,10 @@ index 34a3a3416a418b67357437527f9e3f5828c0dcf2..38a81880c96c754cc41413f4c609b0e7
  // look through it.
  function lookAt(path: string, follow = false) {
 diff --git a/modules/framework/src/build/publish.ts b/modules/framework/src/build/publish.ts
-index 8700839d4d8eda0f74142f81fd61151e158e8afa..e4751f8a0166e707d778b7a6e01386c6b29b065f 100644
+index f4b0683976eda824ba273dfd8318986f245693ca..f658b5ab1debab5dc507d4763fd08f97b929962e 100644
 --- a/modules/framework/src/build/publish.ts
 +++ b/modules/framework/src/build/publish.ts
-@@ -5,23 +5,19 @@
+@@ -5,14 +5,13 @@
  // and that rename is the commit, so a folder whose files match its record is one build, whatever
  // order its files arrived in.
  //
@@ -5869,17 +4065,7 @@ index 8700839d4d8eda0f74142f81fd61151e158e8afa..e4751f8a0166e707d778b7a6e01386c6
  //
  // The marker is what keeps a part-written folder from reading as a legacy module, one an older SDK
  // built with no record. A folder with a record that doesn't match its files already reads as
- // unfinished, but a first publication into an empty folder, or into one an older SDK wrote, has no
- // record to mismatch, and moving an old record aside would leave exactly that. So the marker goes
--// in first, and Bifrost reads a folder that has it, and no record that matches, as unfinished. It
--// stays in from then until the record is, across an interrupted publication and the one that
--// recovers it, and Bifrost looks for it and the record again once it has read a legacy folder's
--// files, so a publication that starts meanwhile can't hand it some of each build.
-+// in first, and Bifrost reads a folder that has it, and no record that matches, as unfinished.
- import { Buffer } from 'node:buffer'
- import { spawnSync } from 'node:child_process'
- import { randomUUID } from 'node:crypto'
-@@ -80,9 +76,6 @@ export interface PublishOptions {
+@@ -82,9 +81,6 @@ export interface PublishOptions {
    // How long to wait for another writer's lock before refusing, in milliseconds, 10 seconds when
    // it's left out.
    readonly lockWait?: number
@@ -5889,7 +4075,7 @@ index 8700839d4d8eda0f74142f81fd61151e158e8afa..e4751f8a0166e707d778b7a6e01386c6
    // Called after each step, for the workspace's tests, which pause or stop a publication there.
    readonly afterStep?: (step: PublishStep) => void | Promise<void>
  }
-@@ -139,14 +132,9 @@ export async function publish(
+@@ -141,14 +137,9 @@ export async function publish(
    const step = async (name: PublishStep) => {
      await options.afterStep?.(name)
    }
@@ -5906,41 +4092,7 @@ index 8700839d4d8eda0f74142f81fd61151e158e8afa..e4751f8a0166e707d778b7a6e01386c6
    })
    try {
      await step('locked')
-@@ -162,19 +150,13 @@ export async function publish(
-     ]
-     const changed = wanted.filter(([name, bytes]) => !holds(out, name, bytes)).map(([name]) => name)
-     if (changed.length > 0 || !holds(out, publicationNames.record, record)) {
--      // The marker stays in from here until the record's in, with no moment without it, so a
--      // folder an interrupted publication left with part of a build never reads as a legacy
--      // module while this one recovers it. A plain file or a folder with its name already marks
--      // the folder and is left as it is, as nothing's ever written into the marker. Anything else
--      // there, such as a link, which a module's repo can carry and a write would follow, is
--      // replaced by a new empty file in one rename, which never follows it.
-+      // Whatever has the marker's name goes first, as a link there, which a module's repo can
-+      // carry, would have the write land wherever it points, and the marker is then made new, so
-+      // it's never anything but a file of its own.
-       const marker = join(out, publicationNames.marker)
-       await writing(folder, () => {
--        const found = lookAt(marker)
--        if (found?.isFile() || found?.isDirectory()) return
--        const fresh = `${marker}.${process.pid}.${randomUUID()}`
--        writeFileSync(fresh, '', { flag: 'wx' })
--        renameSync(fresh, marker)
-+        rmSync(marker, { recursive: true, force: true })
-+        writeFileSync(marker, '', { flag: 'wx' })
-       })
-       await step('marked')
-       await writing(folder, () => {
-@@ -209,7 +191,7 @@ export async function publish(
-         if (name === publicationNames.marker || name === publicationNames.staging) continue
-         rmSync(join(out, name), { recursive: true, force: true })
-       }
--      rmSync(join(out, publicationNames.marker), { recursive: true, force: true })
-+      rmSync(join(out, publicationNames.marker), { force: true })
-       rmSync(staging, { recursive: true, force: true })
-     })
-     await step('cleaned')
-@@ -278,40 +260,6 @@ interface Lock {
+@@ -280,40 +271,6 @@ interface Lock {
    release(): void
  }
  
@@ -7833,10 +5985,10 @@ index b3a18275a815b12e2219b4dbea9d61fe6313a47b..00000000000000000000000000000000
 -}
 diff --git a/modules/framework/src/dev/watch.ts b/modules/framework/src/dev/watch.ts
 deleted file mode 100644
-index 6919c3efe4badc9ea244f6ae718a4618d94f4700..0000000000000000000000000000000000000000
+index 7e355dace78fdcaf257a6d73df793ed4121c2f7c..0000000000000000000000000000000000000000
 --- a/modules/framework/src/dev/watch.ts
 +++ /dev/null
-@@ -1,406 +0,0 @@
+@@ -1,420 +0,0 @@
 -// What the dev command watches, and how it decides what changed: the same rules as Bifrost's own
 -// reconciler behind FolderWatcher, written again for Node. Every event, from any source, only says
 -// "look", and a look compares each watched file's lstat with the last snapshot of it (device,
@@ -7943,6 +6095,19 @@ index 6919c3efe4badc9ea244f6ae718a4618d94f4700..00000000000000000000000000000000
 -  } catch {
 -    return null
 -  }
+-}
+-
+-// True when a file's change time says it may have changed since the build's start, since, in
+-// milliseconds. A volume with whole-second times (HFS+) gives an edit in the start's own second a
+-// time before the start, and one with two-second times (FAT) one from the second before, so a time
+-// with no part of a second counts from the start rounded down to an even second. That can only
+-// ever give one build more, never miss an edit, and a file that joined never joins again. A time
+-// with a part of a second, as APFS keeps, counts from the start's millisecond.
+-export function changedSince(ctimeNs: bigint, since: number): boolean {
+-  const start = BigInt(Math.floor(since))
+-  const ctime = ctimeNs / 1_000_000n
+-  if (ctimeNs % 1_000_000_000n !== 0n) return ctime >= start
+-  return ctime >= start - (start % 2_000n)
 -}
 -
 -// A folder's own identity, through a link if it's one, or null when it isn't a folder.
@@ -8175,9 +6340,10 @@ index 6919c3efe4badc9ea244f6ae718a4618d94f4700..00000000000000000000000000000000
 -      // A missing path counts as changed since then when one of its stand-ins does.
 -      const since = joined[1]
 -      if (since === undefined) continue
--      const after = BigInt(Math.floor(since))
 -      const found = (lookedFor.get(path) ?? [path]).map(each => lookAt(each))
--      if (found.some(each => each !== null && each.ctimeMs >= after)) changed.push(path)
+-      if (found.some(each => each !== null && changedSince(each.ctimeNs, since))) {
+-        changed.push(path)
+-      }
 -    }
 -    for (const path of snapshot.keys()) if (!now.has(path)) changed.push(path)
 -    snapshot.clear()
@@ -8485,57 +6651,6 @@ index 663f62a8e028d3be014f82c69f3ec058270c992b..f55707caa45dbbcc53e2d1545785465a
    readonly request: Request
    readonly changes: readonly {
      readonly file: string
-diff --git a/modules/framework/src/eir/raise-minimum.ts b/modules/framework/src/eir/raise-minimum.ts
-index 2f61137057b037363fa3a70d82bb1ba6d9306df9..b1a60bd131aec3f679d69a3a51d8c820634b983d 100644
---- a/modules/framework/src/eir/raise-minimum.ts
-+++ b/modules/framework/src/eir/raise-minimum.ts
-@@ -2,16 +2,13 @@
- // manifest's requires entry for it set to the revision, by changing that entry's value or adding
- // one, with every other byte of the manifest as it was. It's only ever what the author asked for,
- // and never a change that does nothing: when the module's minimum is already that revision or
--// above, whatever set it, the baseline, a permission or requires, there's nothing to change. Only
--// a revision the build would take and this SDK supports can be already guaranteed, though: one
--// outside the range Bifrost takes fails the build's own manifest check first, 0 among them, and
--// one this SDK can't meet goes on to the preview, whose own BF-CAP-002 refuses it, even when the
--// module already requires it. The manifest written is exactly the one the preview checks,
--// proposedManifest's. With the catalogue's history of Bifrost releases, it names the releases the
--// raised minimum leaves behind.
-+// above, whatever set it, the baseline, a permission or requires, there's nothing to change. The
-+// manifest written is exactly the one the preview checks, proposedManifest's, and a revision this
-+// SDK can't meet is refused from the preview's own BF-CAP-002. With the catalogue's history of
-+// Bifrost releases, it names the releases the raised minimum leaves behind.
- import type { Catalogue, Diagnostics, JsonObjectLayout } from '../build/compiler/index.ts'
- import { proposedManifest } from '../build/compiler/index.ts'
--import { byCodePoint, checkRequires, parseManifest } from '../build/manifest.ts'
-+import { byCodePoint, parseManifest } from '../build/manifest.ts'
- import { applyEdits, encode } from './files.ts'
- import type { Remedy, Request } from './index.ts'
- import { insertMember, memberOf, replaceValue } from './json-edits.ts'
-@@ -22,13 +19,8 @@ export const raiseMinimum: Remedy<Request & { readonly remedy: 'raise-minimum' }
-   async propose(look, request) {
-     const { capability, revision } = request
-     const { checked } = look
--    // The build's own check of the entry asked for, which refuses a revision outside the range
--    // Bifrost takes before anything else is worked out.
--    checkRequires({ [capability]: revision })
-     const minimum = checked.minimums[capability]
--    const known = look.catalogue.capabilities.find(each => each.name === capability)
--    const supported = known !== undefined && revision <= known.latest
--    if (supported && minimum !== undefined && revision <= minimum) {
-+    if (minimum !== undefined && revision <= minimum) {
-       const permission = checked.permissions?.[capability]
-       return {
-         kind: 'unchanged',
-@@ -50,7 +42,8 @@ export const raiseMinimum: Remedy<Request & { readonly remedy: 'raise-minimum' }
-     }
-     const { read, manifest } = look.manifest()
-     const requires = { [capability]: revision }
--    // The build's own check of the manifest the preview checks.
-+    // The build's own check of the manifest the preview checks, which refuses a revision outside
-+    // the range Bifrost takes before anything else is worked out.
-     const proposed = proposedManifest(manifest, requires)
-     const layout = await look.compiler.layout(read.text)
-     if (layout === undefined) throw new Error('Eir internal error: the manifest has no layout.')
 diff --git a/modules/framework/src/format.ts b/modules/framework/src/format.ts
 index 9cc64a40be37bfcf389e99e440264ad878d40ef1..a266a4b5b23e36b86aaed8781a952bcd19639064 100644
 --- a/modules/framework/src/format.ts
@@ -8642,10 +6757,10 @@ index 9cc64a40be37bfcf389e99e440264ad878d40ef1..a266a4b5b23e36b86aaed8781a952bcd
  }
  
 diff --git a/modules/framework/src/release/index.ts b/modules/framework/src/release/index.ts
-index dcc7edd0c854c3b55fe823367ecb6dba36afdbea..dc9fbee86aa1d12ca094271e7525d3d14115f4b7 100644
+index cfb4d849b96edb3af1929e2d17e0d9056e7740f3..dc9fbee86aa1d12ca094271e7525d3d14115f4b7 100644
 --- a/modules/framework/src/release/index.ts
 +++ b/modules/framework/src/release/index.ts
-@@ -4,18 +4,12 @@
+@@ -4,19 +4,12 @@
  // a release that hasn't got them, and then checks GitHub's checksum of each against the file it
  // built. gh runs with its arguments as a list and no shell, in the module's folder, so it finds
  // the repo there.
@@ -8653,7 +6768,8 @@ index dcc7edd0c854c3b55fe823367ecb6dba36afdbea..dc9fbee86aa1d12ca094271e7525d3d1
 -// What goes up is the bytes the build published, kept in memory, never the files in dist, as
 -// another build can replace those while this one waits on GitHub. They go up as copies in a
 -// private folder of their own, under the names Bifrost installs from, which goes once gh is done,
--// and the out folder's lock is never held while gh runs.
+-// or when a signal ends the release meanwhile, and the out folder's lock is never held while gh
+-// runs.
  import { execFile } from 'node:child_process'
 -import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 -import { tmpdir } from 'node:os'
@@ -8667,7 +6783,7 @@ index dcc7edd0c854c3b55fe823367ecb6dba36afdbea..dc9fbee86aa1d12ca094271e7525d3d1
  import { checkTag, parseVersion } from '../build/version.ts'
  
  export interface ReleaseOptions {
-@@ -51,10 +45,9 @@ interface Release {
+@@ -52,10 +45,9 @@ interface Release {
  }
  
  // Checks the manifest and that the tag is its version before anything else, so a wrong tag
@@ -8681,7 +6797,7 @@ index dcc7edd0c854c3b55fe823367ecb6dba36afdbea..dc9fbee86aa1d12ca094271e7525d3d1
  export async function attachRelease(tag: string, options: ReleaseOptions): Promise<Built> {
    const root = resolve(options.root)
    const gh = options.gh ?? 'gh'
-@@ -62,19 +55,25 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
+@@ -63,19 +55,25 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
      read: options.timeouts?.read ?? 30_000,
      write: options.timeouts?.write ?? 120_000,
    }
@@ -8718,12 +6834,27 @@ index dcc7edd0c854c3b55fe823367ecb6dba36afdbea..dc9fbee86aa1d12ca094271e7525d3d1
      const there = FILES.find(file => existing.assets.some(asset => asset.name === file))
      if (there !== undefined) {
        throw new ReleaseError(
-@@ -82,25 +81,8 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
+@@ -83,41 +81,8 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
            "it's seen, so make a new version instead.",
        )
      }
 -  }
 -  const copies = mkdtempSync(join(tmpdir(), 'bifrost-release-'))
+-  // A signal that ends the release while gh runs, a Ctrl-C or a cancelled CI job, skips the
+-  // finally, so a handler takes the copies away too. It's only there while they are, and once
+-  // it's gone it ends the process as the signal would have, unless something else listens for it.
+-  const removeCopies = () => rmSync(copies, { recursive: true, force: true })
+-  const onSignal = (signal: NodeJS.Signals) => {
+-    stopListening()
+-    removeCopies()
+-    if (process.listenerCount(signal) === 0) process.kill(process.pid, signal)
+-  }
+-  const stopListening = () => {
+-    process.off('SIGINT', onSignal)
+-    process.off('SIGTERM', onSignal)
+-  }
+-  process.on('SIGINT', onSignal)
+-  process.on('SIGTERM', onSignal)
 -  try {
 -    const paths = FILES.map(file => {
 -      const path = join(copies, file)
@@ -8740,13 +6871,14 @@ index dcc7edd0c854c3b55fe823367ecb6dba36afdbea..dc9fbee86aa1d12ca094271e7525d3d1
 -      await run(gh, upload, root, `upload to the release ${tag}`, limits.write)
 -    }
 -  } finally {
--    rmSync(copies, { recursive: true, force: true })
+-    stopListening()
+-    removeCopies()
 +    const upload = ['release', 'upload', tag, ...paths]
 +    await run(gh, upload, root, `upload to the release ${tag}`, limits.write)
    }
  
    const after = await readRelease(gh, root, tag, limits.read)
-@@ -118,17 +100,7 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
+@@ -135,17 +100,7 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
        )
      }
    })
@@ -9066,70 +7198,51 @@ index 89d7ac31bb067b9976ee9e21cd6f452cb25e3ad7..00000000000000000000000000000000
 -  assert.equal(done.status, 2)
 -  assert.match(done.stderr, usageLine)
 -})
-diff --git a/modules/framework/test/baselines.test.ts b/modules/framework/test/baselines.test.ts
-index 59867681843f4ad0f2893eca9cd8abb55a0292e7..52551cd7ec8befa5180792ef1cc377726d4bf801 100644
---- a/modules/framework/test/baselines.test.ts
-+++ b/modules/framework/test/baselines.test.ts
-@@ -5,8 +5,7 @@
- // runs in a folder of its own, with that client in place of the one the source was written against
- // and the client's own imports beside it, so it's tsc's verdict on exactly that pair. Then the same
- // guards run against each client: a name the baseline has always gets the call, whatever the
--// inventory says. Every check extends the SDK's module config, as an author's tsconfig does.
--// Vitest runs this file as it is:
-+// inventory says. Vitest runs this file as it is:
- // pnpm exec vitest run framework/test/baselines.test.ts, from modules/.
- import assert from 'node:assert/strict'
- import { spawnSync } from 'node:child_process'
-@@ -27,9 +26,6 @@ import { slackCalls as slackAt3 } from './fixtures/generated/slack-at3.ts'
+diff --git a/modules/framework/test/build-check.test.ts b/modules/framework/test/build-check.test.ts
+index 79426d8d939d62b617e79010f138c01918c5a676..c424e49565f2e3231eed4a250707c431f9330701 100644
+--- a/modules/framework/test/build-check.test.ts
++++ b/modules/framework/test/build-check.test.ts
+@@ -9,7 +9,7 @@ import { readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+ import { join } from 'node:path'
  
- const fixtures = join(import.meta.dirname, 'fixtures')
- const options = join(import.meta.dirname, '..', 'src', 'client', 'options.ts')
--// The SDK's module config, with the target and the closed list of libraries every module's
--// tsconfig extends, so each check is the program an author's module gets.
--const moduleConfig = join(import.meta.dirname, '..', 'tsconfig.module.json')
- const tsc = join(import.meta.dirname, '..', '..', 'node_modules', '.bin', 'tsc')
- const scratch = mkdtempSync(join(tmpdir(), 'bifrost-baselines-'))
- afterAll(() => rmSync(scratch, { recursive: true, force: true }))
-@@ -63,6 +59,9 @@ function typeErrors(given: string, exact: boolean, source = author): string[] {
-   const compilerOptions = {
-     strict: true,
-     noEmit: true,
-+    target: 'es2022',
-+    lib: ['es2022'],
-+    types: [],
-     module: 'nodenext',
-     allowImportingTsExtensions: true,
-     verbatimModuleSyntax: true,
-@@ -70,7 +69,7 @@ function typeErrors(given: string, exact: boolean, source = author): string[] {
-   }
-   writeFileSync(
-     join(folder, 'tsconfig.json'),
--    JSON.stringify({ extends: moduleConfig, compilerOptions, files: ['author.ts'] }),
-+    JSON.stringify({ compilerOptions, files: ['author.ts'] }),
-   )
-   const done = spawnSync(tsc, ['-p', 'tsconfig.json', '--pretty', 'false'], {
-     cwd: folder,
-@@ -89,20 +88,6 @@ for (const [baseline, given] of clients) {
-   }
- }
- 
--// The checks run in the program an author's module gets: an API from a later edition than ES2022
--// that the module config takes, such as toSorted or Error.isError, compiles, and fetch, which
--// the module runtime hasn't got and the config leaves out, doesn't.
--test('theChecksAreTheProgramAModuleGets', () => {
--  const later = 'export const later = [Error.isError(1), [2, 1].toSorted()]\n'
--  assert.deepEqual(typeErrors('slack.ts', false, later), [])
--  const errors = typeErrors(
--    'slack.ts',
--    false,
--    "export const page = fetch('https://example.com/')\n",
--  )
--  assert.match(errors.join('\n'), /error TS2304: Cannot find name 'fetch'/)
--})
+ import { onTestFinished, test, vi } from 'vitest'
+-import { blocks, inView } from '../src/build/check.ts'
++import { blocks } from '../src/build/check.ts'
+ import type { ModuleDiagnostic } from '../src/build/compiler/index.ts'
+ import { ModuleCompiler } from '../src/build/compiler/index.ts'
+ import type { CheckError } from '../src/build/index.ts'
+@@ -277,31 +277,3 @@ test('aFailingCloseLeavesWhatTheCheckFound', async () => {
+   assert.equal(built.validation, 'full')
+   assert.ok(close.mock.calls.length >= 2)
+ })
 -
- // The checks above see what they should: since passed directly to the slack 2 client, whose
- // baseline doesn't have it, is refused in each mode, and the same line is fine against the slack
- // 3 client, whose baseline does. TypeScript names the gate undefined or never, depending on the
+-// The view of what a check can show walks every package the module's types can come from, which a
+-// dev rebuild would pay for each time, so a check that found nothing returns before it's made, as
+-// there's nothing for it to judge. A check that found something still makes it, once.
+-test('theViewIsMadeOnlyForACheckThatFoundSomething', () => {
+-  const root = tempModule(t, { 'bifrost-module.json': json(manifest()) })
+-  const made: string[] = []
+-  const makeView = (folder: string) => {
+-    made.push(folder)
+-    return { outside: () => null }
+-  }
+-  assert.deepEqual(inView(root, { diagnostics: [], files: [] }, makeView), {
+-    diagnostics: [],
+-    refusals: [],
+-  })
+-  assert.deepEqual(made, [])
+-  const found: ModuleDiagnostic = {
+-    code: 'TS2322',
+-    category: 'error',
+-    file: 'src/module.tsx',
+-    line: 1,
+-    column: 7,
+-    message: "Type 'number' is not assignable to type 'string'.",
+-  }
+-  const shown = inView(root, { diagnostics: [found], files: [] }, makeView)
+-  assert.deepEqual(shown, { diagnostics: [found], refusals: [] })
+-  assert.deepEqual(made, [realpathSync(root)])
+-})
 diff --git a/modules/framework/test/build-inputs.test.ts b/modules/framework/test/build-inputs.test.ts
 deleted file mode 100644
 index ce8c78f6232c00ba5421c0e53c230ff078abca19..0000000000000000000000000000000000000000
@@ -11447,10 +9560,10 @@ index 9289c8a725e3154de66f483a31c8f20908d0dc64..5c8d25b17f13c5a1309e4fb7ba338c43
    const other = project(t)
 diff --git a/modules/framework/test/dev-watch.test.ts b/modules/framework/test/dev-watch.test.ts
 deleted file mode 100644
-index 60d3dfd15d0214242fbe482b3e4e3dce3b86ecb9..0000000000000000000000000000000000000000
+index 345432bf11f7a94cf2c63e8ab6ebb00bcaafdc85..0000000000000000000000000000000000000000
 --- a/modules/framework/test/dev-watch.test.ts
 +++ /dev/null
-@@ -1,430 +0,0 @@
+@@ -1,447 +0,0 @@
 -// Tests the dev command's watcher (src/dev/watch.ts) on a real file system, with no stand-in for
 -// any source: a safe save, a write in place, a new source file the poll finds, a deleted file, a
 -// config change, one change told of many times giving one report, a change or hints during a look
@@ -11480,7 +9593,7 @@ index 60d3dfd15d0214242fbe482b3e4e3dce3b86ecb9..00000000000000000000000000000000
 -import { onTestFinished, test } from 'vitest'
 -
 -import type { ModuleWatcher, WatchOptions, WatchSet } from '../src/dev/watch.ts'
--import { watchModule } from '../src/dev/watch.ts'
+-import { changedSince, watchModule } from '../src/dev/watch.ts'
 -
 -const t = { onTestFinished }
 -
@@ -11805,6 +9918,23 @@ index 60d3dfd15d0214242fbe482b3e4e3dce3b86ecb9..00000000000000000000000000000000
 -  writeInPlace(shared, 'changed\n')
 -  assert.ok(await until(() => reports.length === 2))
 -  assert.deepEqual(reports[1], ['shared.ts'])
+-})
+-
+-// A volume with whole-second times (HFS+) gives an edit in the same second as the build's start a
+-// change time before the start, and one with two-second times (FAT) can give one from the second
+-// before, so a time with no part of a second counts when it isn't before the start rounded down to
+-// an even second. A file that may have changed after the start always counts, which at worst is one
+-// more build, while one from before that stays out. A time to the nanosecond, as APFS keeps, counts
+-// from the millisecond the build began, as it always has.
+-test('aWholeSecondChangeTimeInTheBuildsSecondCounts', () => {
+-  const ns = (milliseconds: number) => BigInt(milliseconds) * 1_000_000n
+-  // 295 ms into an even second.
+-  const start = 1_797_855_078_295
+-  assert.equal(changedSince(ns(1_797_855_078_000), start), true)
+-  assert.equal(changedSince(ns(1_797_855_078_000), start + 1_000), true)
+-  assert.equal(changedSince(ns(1_797_855_076_000), start), false)
+-  assert.equal(changedSince(ns(1_797_855_078_294) + 999_999n, start), false)
+-  assert.equal(changedSince(ns(1_797_855_078_295) + 123_456n, start), true)
 -})
 -
 -test('aFileTheSetNoLongerHasIsDroppedWithoutAReport', async () => {
@@ -12422,7 +10552,7 @@ index 8c95b2c2d07fc088672719d22055f1f8d01461a2..00000000000000000000000000000000
 -  assert.ok(there.stall < here.stall / 4, shown)
 -})
 diff --git a/modules/framework/test/eir/fix-command.test.ts b/modules/framework/test/eir/fix-command.test.ts
-index 097929eba4f70b0cef54f23f9ca6de5c14521d15..0df2fec0ee2b9c3c4823df477bc637c83f532347 100644
+index 097929eba4f70b0cef54f23f9ca6de5c14521d15..5c39dfa862d4823b58509d283b41068a24338998 100644
 --- a/modules/framework/test/eir/fix-command.test.ts
 +++ b/modules/framework/test/eir/fix-command.test.ts
 @@ -12,10 +12,11 @@ import { join } from 'node:path'
@@ -12430,7 +10560,7 @@ index 097929eba4f70b0cef54f23f9ca6de5c14521d15..0df2fec0ee2b9c3c4823df477bc637c8
  
  import { ManifestError } from '../../src/build/manifest.ts'
 -import { manifest, tempModule, usageLine } from '../temp-module.ts'
-+import { tempModule } from '../temp-module.ts'
++import { manifest, tempModule } from '../temp-module.ts'
  
  const cli = join(import.meta.dirname, '..', '..', 'src', 'cli.ts')
  const t = { onTestFinished }
@@ -12438,84 +10568,7 @@ index 097929eba4f70b0cef54f23f9ca6de5c14521d15..0df2fec0ee2b9c3c4823df477bc637c8
  const planId = 'a'.repeat(64)
  
  function command(root: string, ...args: string[]) {
-@@ -99,60 +100,24 @@ test.each([
-   assert.equal(readFileSync(join(root, 'bifrost-module.json'), 'utf8'), manifest)
- })
- 
--// A revision this SDK can't meet is refused with BF-CAP-002 when the module already requires it
--// too, never called guaranteed, and an apply writes nothing.
--test('aRevisionTheModuleRequiresButThisSdkCantMeetIsRefused', () => {
--  const root = tempModule(t, {
--    'bifrost-module.json': `${JSON.stringify(manifest({ requires: { slack: 2 } }), null, 2)}\n`,
--  })
--  const before = readFileSync(join(root, 'bifrost-module.json'), 'utf8')
--  const line =
--    'bifrost-module.json - BF-CAP-002: ' +
--    'requires.slack exceeds SDK support (2 requested, 1 supported).'
--  for (const how of ['--dry-run', '--apply']) {
--    assert.deepEqual(command(root, 'fix', '--require', 'slack@2', how), {
--      status: 1,
--      stdout: '',
--      stderr: `${line}\n`,
--    })
--    const done = json(root, 'fix', '--require', 'slack@2', how)
--    assert.equal(done.status, 1)
--    assert.equal(done.document.outcome, 'refused')
--    assert.equal(done.document.refusal, 'unsupported')
--    assert.deepEqual(
--      done.document.diagnostics.map((each: { code: string }) => each.code),
--      ['BF-CAP-002'],
--    )
--  }
--  assert.equal(readFileSync(join(root, 'bifrost-module.json'), 'utf8'), before)
--})
--
--// A revision outside the range Bifrost takes, above any it takes or 0, is the manifest check's own
--// refusal, in its own words, for a dry run and an apply alike.
--test.each([
--  { how: 'above any Bifrost takes', require: 'slack@10000' },
--  { how: '0', require: 'slack@0' },
--])('a revision $how is the manifest checks refusal', ({ require }) => {
-+// A revision above any Bifrost takes is the manifest check's own refusal, in its own words.
-+test('aRevisionBifrostWouldRefuseIsTheManifestChecksRefusal', () => {
-   const root = tempModule(t)
--  const before = readFileSync(join(root, 'bifrost-module.json'), 'utf8')
-   const { message } = new ManifestError('badRequiresRevision', 'requires.slack')
--  for (const how of ['--dry-run', '--apply']) {
--    assert.deepEqual(command(root, 'fix', '--require', require, how), {
--      status: 1,
--      stdout: '',
--      stderr: `${message}\n`,
--    })
--    assert.deepEqual(json(root, 'fix', '--require', require, how), {
--      status: 1,
--      document: {
--        schemaVersion: 1,
--        outcome: 'refused',
--        diagnostics: [{ file: 'bifrost-module.json', message, refusal: 'badRequiresRevision' }],
--      },
--      stderr: '',
--    })
--  }
--  assert.equal(readFileSync(join(root, 'bifrost-module.json'), 'utf8'), before)
-+  assert.deepEqual(command(root, 'fix', '--require', 'slack@10000', '--dry-run'), {
-+    status: 1,
-+    stdout: '',
-+    stderr: `${message}\n`,
-+  })
-+  assert.deepEqual(json(root, 'fix', '--require', 'slack@10000', '--dry-run'), {
-+    status: 1,
-+    document: {
-+      schemaVersion: 1,
-+      outcome: 'refused',
-+      diagnostics: [{ file: 'bifrost-module.json', message, refusal: 'badRequiresRevision' }],
-+    },
-+    stderr: '',
-+  })
- })
- 
- test.each([
-@@ -180,10 +145,7 @@ test.each([
+@@ -180,10 +181,7 @@ test.each([
    { wrong: 'an argument left over', args: ['fix', '--require', 'slack@3', '--dry-run', 'now'] },
  ])('fix with $wrong is a usage it doesnt take', ({ args }) => {
    const root = tempModule(t)
@@ -12601,75 +10654,6 @@ index 629e712ed3e2d43859e1149b9391f40902e2995a..316bab1fe56a627554e4f8671ae52994
 -test('anotherPreviewIsAnotherPlan', () => {
 -  assert.notEqual(idWith(undefined, 'e'.repeat(64)), idWith())
 -})
-diff --git a/modules/framework/test/eir/raise-minimum.test.ts b/modules/framework/test/eir/raise-minimum.test.ts
-index 51229f7c5c91a4c49245f445035b7d6762772c36..4528ca97e6b17fdd28b5d974efa49ccaeb7589c2 100644
---- a/modules/framework/test/eir/raise-minimum.test.ts
-+++ b/modules/framework/test/eir/raise-minimum.test.ts
-@@ -12,7 +12,7 @@ import { onTestFinished, test } from 'vitest'
- import type { Catalogue } from '../../src/build/compiler/index.ts'
- import { ManifestError } from '../../src/build/manifest.ts'
- import type { Result } from '../../src/eir/index.ts'
--import { apply, plan } from '../../src/eir/index.ts'
-+import { plan } from '../../src/eir/index.ts'
- import { excluded } from '../../src/eir/raise-minimum.ts'
- import { catalogue, catalogueWith, project, sdk, tree } from '../module-compiler-fixture.ts'
- 
-@@ -183,44 +183,18 @@ test.each([
-   )
- })
- 
--// A revision outside the range Bifrost takes, above any it takes or 0, fails the build's own
--// manifest check, with its refusal, before anything else is worked out, even when the module's
--// minimum is already above it, and a plan or an apply writes nothing.
--test.each([
--  { how: 'above any Bifrost takes', revision: 10_000 },
--  { how: '0, below a minimum the module has', revision: 0 },
--])('a revision $how fails the manifest check', async ({ revision }) => {
-+// A revision above any Bifrost takes fails the build's own manifest check, with its refusal, before
-+// anything else is worked out. One at or below the minimum is already guaranteed, 0 included.
-+test('aRevisionBifrostWouldRefuseFailsTheManifestCheck', async () => {
-   const root = project(t)
--  const folder = tree(join(root, '..'))
--  for (const run of [plan, apply]) {
--    await assert.rejects(
--      run({ root }, raise('slack', revision), { catalogue, sdk }),
--      (error: unknown) => {
--        assert.ok(error instanceof ManifestError)
--        assert.equal(error.refusal, 'badRequiresRevision')
--        return true
--      },
--    )
--  }
--  assert.deepEqual(tree(join(root, '..')), folder)
--})
--
--// A revision this SDK can't meet is refused with the preview's BF-CAP-002 even when the module
--// already requires it, so Eir never calls it guaranteed, and an apply writes nothing.
--test('aRevisionTheModuleRequiresButThisSdkCantMeetIsRefused', async () => {
--  const root = project(t, { slack: 4 })
--  const folder = tree(join(root, '..'))
--  for (const run of [plan, apply]) {
--    const result = await run({ root }, raise('slack', 4), { catalogue, sdk })
--    assert.equal(result.outcome, 'refused', JSON.stringify(result))
--    assert.equal(result.refusal, 'unsupported')
--    const unmet = result.diagnostics.filter(each => each.code === 'BF-CAP-002')
--    assert.deepEqual(
--      unmet.map(each => [each.capability, each.requested, each.supported]),
--      [['slack', 4, 3]],
--    )
--  }
--  assert.deepEqual(tree(join(root, '..')), folder)
-+  await assert.rejects(
-+    plan({ root }, raise('slack', 10_000), { catalogue, sdk }),
-+    (error: unknown) => {
-+      assert.ok(error instanceof ManifestError)
-+      assert.equal(error.refusal, 'badRequiresRevision')
-+      return true
-+    },
-+  )
- })
- 
- // The releases a raise leaves behind come from the catalogue's history: each that runs the module
 diff --git a/modules/framework/test/entry-points.test.ts b/modules/framework/test/entry-points.test.ts
 deleted file mode 100644
 index 355218847d83247fc12f9008875d554894f20236..0000000000000000000000000000000000000000
@@ -14406,7 +12390,7 @@ index 7249aa3552e7fb9d0457e116c44473310165afa6..7458bedf4aa1382ef50e1546a5a6d598
  say(`published ${published.changed.join(' ')}`.trimEnd())
  process.exit(0)
 diff --git a/modules/framework/test/publish.test.ts b/modules/framework/test/publish.test.ts
-index d747cf7e7991a5f03c46b32523baa3caae7a9d73..777b07fa8d2067a6a51bc310b36813509b2fb465 100644
+index d747cf7e7991a5f03c46b32523baa3caae7a9d73..e1a6081f848be98bab0b6597c5227923091a0b95 100644
 --- a/modules/framework/test/publish.test.ts
 +++ b/modules/framework/test/publish.test.ts
 @@ -30,7 +30,6 @@ import { onTestFinished, test } from 'vitest'
@@ -14417,71 +12401,7 @@ index d747cf7e7991a5f03c46b32523baa3caae7a9d73..777b07fa8d2067a6a51bc310b3681350
    PublishError,
    publicationNames,
    publicationRecord,
-@@ -339,63 +338,6 @@ test.each(['a file', 'a folder'])('aMarkerLinkedTo %s is never written through',
-   assert.deepEqual(listing(out), withSample)
- })
- 
--// A first publication that stops part way leaves its marker beside part of the new build, and the
--// next one keeps that very file until its record's in, so the folder never has neither the marker
--// nor a record while it holds a mix, which Bifrost would read as a legacy module. The test writes
--// into the marker, so a new one can be told apart on any file system, even one that gives it the
--// old one's inode.
--test.each(['module.js', 'sample-data.json', 'bifrost-module.json'] as const)(
--  'theMarkerAFirstPublicationLeftAfter %s staysUntilTheRecord',
--  async at => {
--    const out = folder({ onTestFinished })
--    legacy(out, buildA)
--    await stoppedAt(out, buildB, at)
--    const marker = join(out, names.marker)
--    writeFileSync(marker, 'left')
--    const { ino } = lstatSync(marker)
--    const kept: [PublishStep, boolean][] = []
--    await publish(out, buildB, {
--      afterStep: step => {
--        const same = existsSync(marker) && lstatSync(marker).ino === ino
--        kept.push([step, same && readFileSync(marker, 'utf8') === 'left'])
--      },
--    })
--    assert.deepEqual(kept.at(-1), ['cleaned', false])
--    const before = kept.slice(0, -1)
--    assert.deepEqual(
--      before.slice(0, 3).map(([step]) => step),
--      ['locked', 'recovered', 'marked'],
--    )
--    assert.equal(before.at(-1)?.[0], 'committed')
--    assert.deepEqual(
--      before.filter(([, same]) => !same),
--      [],
--    )
--    assert.equal(holding(out, buildB), buildB)
--    assert.deepEqual(listing(out), withSample)
--  },
--)
--
--// A folder with the marker's name, which a module's repo could carry, already marks the folder,
--// and nothing is ever written into it, so it stays the marker until the record's in and then goes
--// with whatever it holds.
--test('aFolderWithTheMarkersNameIsTheMarkerUntilTheRecord', async t => {
--  const out = folder(t)
--  const marker = join(out, names.marker)
--  mkdirSync(marker, { recursive: true })
--  writeFileSync(join(marker, 'inside.txt'), 'kept until the record\n')
--  const { ino } = lstatSync(marker)
--  const seen: [PublishStep, boolean][] = []
--  await publish(out, buildA, {
--    afterStep: step => void seen.push([step, existsSync(marker) && lstatSync(marker).ino === ino]),
--  })
--  assert.deepEqual(
--    seen.filter(([, same]) => !same).map(([step]) => step),
--    ['cleaned'],
--  )
--  assert.deepEqual(listing(out), withSample)
--})
--
- test('aWriteThatFailsSaysCouldntUpdateAndLeavesTheFolderUnfinished', async t => {
-   const out = folder(t)
-   await publish(out, buildA)
-@@ -629,112 +571,3 @@ test.each(['module.js', 'sample-data.json', 'bifrost-module.json'] as const)(
+@@ -629,112 +628,3 @@ test.each(['module.js', 'sample-data.json', 'bifrost-module.json'] as const)(
      assert.deepEqual(listing(out), withSample)
    },
  )
@@ -14791,14 +12711,24 @@ index 63be02e910c0f593fea7d56d82ce36c055ec20ef..30c35bd62667f6839c4ef4b39d2a82d1
 -  assert.equal(control.status, 0, `${control.stdout}${control.stderr}`)
  })
 diff --git a/modules/framework/test/release.test.ts b/modules/framework/test/release.test.ts
-index 3268d37806b39ef2e367c5cf363ddc9bc3dba2ae..7cd6711e6b6c591b393bbfbd20a7d0f1e0eaa086 100644
+index 3cefae8767bfad77e966a71690b6791382fe6bf8..7cd6711e6b6c591b393bbfbd20a7d0f1e0eaa086 100644
 --- a/modules/framework/test/release.test.ts
 +++ b/modules/framework/test/release.test.ts
-@@ -2,22 +2,21 @@
+@@ -2,32 +2,21 @@
  // reaches the network or a real repo. Vitest runs this file as it is:
  // pnpm exec vitest run framework/test/release.test.ts, from modules/.
  import assert from 'node:assert/strict'
--import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+-import { spawn } from 'node:child_process'
+-import {
+-  existsSync,
+-  mkdirSync,
+-  mkdtempSync,
+-  readdirSync,
+-  readFileSync,
+-  rmSync,
+-  writeFileSync,
+-} from 'node:fs'
+-import { tmpdir } from 'node:os'
 -import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 +import { readdirSync } from 'node:fs'
 +import { join } from 'node:path'
@@ -14822,10 +12752,14 @@ index 3268d37806b39ef2e367c5cf363ddc9bc3dba2ae..7cd6711e6b6c591b393bbfbd20a7d0f1
  const flags = (...more: string[]) => ['--verify-tag', '--generate-notes', ...more]
  
  // A module at version (1.2.0 by default) with any other files given, and a fake gh.
-@@ -33,11 +32,6 @@ function setUp(
+@@ -43,15 +32,6 @@ function setUp(
  
  const refusal = (message: string) => ({ name: 'ReleaseError', message })
  
+-// The private copies' folders in the temp folder.
+-const leftovers = (folder = tmpdir()) =>
+-  readdirSync(folder).filter(name => name.startsWith('bifrost-release-'))
+-
 -// The fake's calls with each file gh was given by its name, as the folder of private copies the
 -// release gives gh is a new one every time (thePrivateCopiesGoWhenTheReleaseIsDone looks at it).
 -const shown = (fake: FakeGh) =>
@@ -14834,7 +12768,33 @@ index 3268d37806b39ef2e367c5cf363ddc9bc3dba2ae..7cd6711e6b6c591b393bbfbd20a7d0f1
  test('aTagThatIsntTheVersionStopsBeforeAnyBuild', async t => {
    const { root, fake } = setUp(t, {}, '1.2.0', { 'dist/old.js': 'the last build' })
    for (const tag of ['v1.2.1', 'V1.2.0', 'release-1.2.0', 'v1.2']) {
-@@ -56,13 +50,13 @@ test('aNewReleaseGetsExactlyTheTwoFiles', async t => {
+@@ -64,39 +44,19 @@ test('aTagThatIsntTheVersionStopsBeforeAnyBuild', async t => {
+   assert.deepEqual(readdirSync(join(root, 'dist')), ['old.js'])
+ })
+ 
+-// The manifest can change after the early check of the tag and before the build reads it, and the
+-// tag is checked again against the manifest the build published, so nothing goes to gh and no
+-// private copies are made. attachRelease checks the tag before its first await, so the edit lands
+-// straight after the call.
+-test('aManifestEditedAfterTheEarlyTagCheckIsRefused', async t => {
+-  const { root, fake } = setUp(t)
+-  const before = leftovers()
+-  const releasing = attachRelease('v1.2.0', { root, gh: fake.gh })
+-  writeFileSync(join(root, 'bifrost-module.json'), json(manifest({ version: '1.2.1' })))
+-  await assert.rejects(
+-    releasing,
+-    refusal(
+-      "The tag v1.2.0 doesn't match the manifest's version, 1.2.1, so nothing was released. " +
+-        'Tag the commit v1.2.1, or change the version and tag again.',
+-    ),
+-  )
+-  assert.deepEqual(fake.calls(), [])
+-  assert.deepEqual(leftovers(), before)
+-})
+-
+ // The fake gives each file GitHub's checksum of what went up, so the release passing means each
+ // one matched the file that was built.
+ test('aNewReleaseGetsExactlyTheTwoFiles', async t => {
    const { root, fake } = setUp(t)
    await attachRelease('v1.2.0', { root, gh: fake.gh })
    const create = ['release', 'create', 'v1.2.0', ...files, '--verify-tag', '--generate-notes']
@@ -14850,7 +12810,7 @@ index 3268d37806b39ef2e367c5cf363ddc9bc3dba2ae..7cd6711e6b6c591b393bbfbd20a7d0f1
  })
  
  test('aStaleFileInDistNeverGoesUp', async t => {
-@@ -81,7 +75,7 @@ test('aStaleFileInDistNeverGoesUp', async t => {
+@@ -115,7 +75,7 @@ test('aStaleFileInDistNeverGoesUp', async t => {
    // Even a module with sample data releases only the two files Bifrost installs from.
    const sampled = setUp(t, {}, '1.2.0', { 'sample-data.json': '{"version": 1}' })
    await attachRelease('v1.2.0', { root: sampled.root, gh: sampled.fake.gh })
@@ -14859,7 +12819,7 @@ index 3268d37806b39ef2e367c5cf363ddc9bc3dba2ae..7cd6711e6b6c591b393bbfbd20a7d0f1
  })
  
  test('aReleaseThatAlreadyHasAFileIsRefused', async t => {
-@@ -104,7 +98,7 @@ test('anEmptyExistingReleaseGetsTheFilesUploaded', async t => {
+@@ -138,7 +98,7 @@ test('anEmptyExistingReleaseGetsTheFilesUploaded', async t => {
    for (const assets of [[], [{ name: 'notes.txt', digest: null }]]) {
      const { root, fake } = setUp(t, { release: { assets } })
      await attachRelease('v1.2.0', { root, gh: fake.gh })
@@ -14868,7 +12828,7 @@ index 3268d37806b39ef2e367c5cf363ddc9bc3dba2ae..7cd6711e6b6c591b393bbfbd20a7d0f1
      assert.ok(!fake.calls().flat().includes('--clobber'))
    }
  })
-@@ -113,7 +107,7 @@ test('aPrereleaseVersionIsMarkedPrerelease', async t => {
+@@ -147,7 +107,7 @@ test('aPrereleaseVersionIsMarkedPrerelease', async t => {
    const { root, fake } = setUp(t, {}, '1.0.0-beta.1')
    await attachRelease('v1.0.0-beta.1', { root, gh: fake.gh })
    const create = ['release', 'create', 'v1.0.0-beta.1', ...files, ...flags('--prerelease')]
@@ -14877,7 +12837,7 @@ index 3268d37806b39ef2e367c5cf363ddc9bc3dba2ae..7cd6711e6b6c591b393bbfbd20a7d0f1
  })
  
  test('aDigestThatDoesntMatchFailsTheRelease', async t => {
-@@ -211,65 +205,3 @@ test('aGhThatIgnoresSigtermIsStillStopped', { timeout: 10_000 }, async t => {
+@@ -245,104 +205,3 @@ test('aGhThatIgnoresSigtermIsStillStopped', { timeout: 10_000 }, async t => {
    )
    assert.ok(Date.now() - started < 5_000, 'gh outlived its limit')
  })
@@ -14943,6 +12903,45 @@ index 3268d37806b39ef2e367c5cf363ddc9bc3dba2ae..7cd6711e6b6c591b393bbfbd20a7d0f1
 -    assert.ok(!existsSync(dirname(path)), `${dirname(path)} is still there`)
 -  }
 -})
+-
+-// A release that a signal ends while gh runs, a Ctrl-C or a cancelled CI job, takes its private
+-// copies away too, and still ends as the signal would have. It runs in a Node of its own, with a
+-// temp folder of its own, so the test can signal it and see what's left there.
+-test.for(['SIGINT', 'SIGTERM'] as const)(
+-  'thePrivateCopiesGoWhenASignalEndsTheRelease (%s)',
+-  async (signal, t) => {
+-    const { root, fake } = setUp(t, { pause: 'release create' })
+-    const temp = mkdtempSync(join(tmpdir(), 'release-signal-'))
+-    t.onTestFinished(() => rmSync(temp, { recursive: true, force: true }))
+-    const release = join(import.meta.dirname, '..', 'src', 'release', 'index.ts')
+-    const driver = join(temp, 'release.ts')
+-    writeFileSync(
+-      driver,
+-      `import { attachRelease } from ${JSON.stringify(release)}\n` +
+-        "await attachRelease('v1.2.0', { root: process.argv[2], gh: process.argv[3] })\n",
+-    )
+-    const copies = join(temp, 'tmp')
+-    mkdirSync(copies)
+-    const child = spawn(process.execPath, [driver, root, fake.gh], {
+-      env: { ...process.env, TMPDIR: copies },
+-      stdio: 'ignore',
+-    })
+-    const ended = new Promise<NodeJS.Signals | null>(done =>
+-      child.once('exit', (_, by) => done(by)),
+-    )
+-    await fake.paused()
+-    assert.equal(leftovers(copies).length, 1)
+-    child.kill(signal)
+-    assert.equal(await ended, signal)
+-    assert.deepEqual(leftovers(copies), [])
+-    // The paused gh goes on once it's let go, so it's gone before its folder is.
+-    fake.resume()
+-    const until = Date.now() + 20_000
+-    while (fake.release() === null && Date.now() < until) {
+-      await new Promise(resolve => setTimeout(resolve, 20))
+-    }
+-  },
+-)
 diff --git a/modules/framework/test/same-bundle.test.ts b/modules/framework/test/same-bundle.test.ts
 index 5a0e25048b5809a5efec08e8dfff9907570ab0f2..389e1626310bea74fd7cb5aa3d0cbe56dc63e380 100644
 --- a/modules/framework/test/same-bundle.test.ts

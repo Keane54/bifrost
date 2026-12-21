@@ -1,0 +1,796 @@
+The fixes that don't depend on the bundler but don't cherry-pick cleanly onto the esbuild build,
+ported by hand, for the last step of going back to esbuild in docs/writing-modules.md, on either
+path:
+
+- a8f61b2a, the release uploads the bytes the build made: buildModuleWithInputs hands back what
+  it published, as the esbuild build's result has none of the Vite build's fields around it
+- 6d3d7232, the release's private copies go when a signal ends it, which needs a8f61b2a
+- 1aa3496a, a migration plan's id covers the configs its preview brings in: the check's
+  fingerprint goes through the shared #fingerprint, as the esbuild build's check has no files
+  option
+- cd179e34, the scaffold sets minimumReleaseAge itself, under the esbuild template's allowBuilds,
+  with its test in the esbuild clean-machine file
+
+It was made with
+  git diff --full-index <the tree after the guide's cherry-picks> <that tree with the ports>
+and is applied with git apply --3way from the repo's root. git apply skips this text and starts at
+the first diff line.
+
+diff --git a/modules/create-module/template/pnpm-workspace.yaml b/modules/create-module/template/pnpm-workspace.yaml
+index 56e87d5e5b081c0aaa6b299f01d84f87ce8bdd1d..f15a3b31b53110c718a60ecd960461dab6aaf42d 100644
+--- a/modules/create-module/template/pnpm-workspace.yaml
++++ b/modules/create-module/template/pnpm-workspace.yaml
+@@ -2,3 +2,8 @@
+ # package, so it doesn't need to run.
+ allowBuilds:
+   esbuild: false
++
++# pnpm waits a day (1440 minutes) before it takes a newly published version of anything, with no
++# package left out of the wait, which is the same policy the framework's own workspace has. Raise
++# it here if you'd like a longer wait.
++minimumReleaseAge: 1440
+diff --git a/modules/create-module/test/clean-machine.test.ts b/modules/create-module/test/clean-machine.test.ts
+index b17ceb8a9bc0f41ebd74a0fd200af281c26b8bf3..b8a29b7276415f41ac0ff37609b24e2490e0be8f 100644
+--- a/modules/create-module/test/clean-machine.test.ts
++++ b/modules/create-module/test/clean-machine.test.ts
+@@ -36,6 +36,7 @@ import { promisify } from 'node:util'
+ import type { TestContext } from 'vitest'
+ import { test } from 'vitest'
+ 
++import { scaffold } from '../src/scaffold.ts'
+ import { FRAMEWORK, versions } from '../src/versions.ts'
+ 
+ const workspace = join(import.meta.dirname, '..', '..')
+@@ -404,3 +405,18 @@ test('theClosedProxyFailsFastWithoutTheSeedOrOffline', { timeout: 60_000 }, asyn
+   }
+   assert.equal(existsSync(join(project, 'node_modules', 'react')), false)
+ })
++
++// The pnpm a module pins waits a day before it takes a newly published version of anything, as
++// the module's own pnpm-workspace.yaml says rather than pnpm's default, and nothing is exempt from
++// the wait. It's read from a module made from the scaffold's source, with no install, so it needs
++// neither the network nor the seeded cache, which the offline installs above rely on.
++test('aScaffoldedModulesPinnedPnpmWaitsADayForEveryPackage', async t => {
++  const root = tempRoot(t)
++  const env = environment(root)
++  const { folder } = await scaffold({ folder: join(root, 'hello-module'), framework: '1.0.0' })
++  assert.equal((await run('pnpm', ['--version'], folder, env)).trim(), versions.pnpm)
++  const setting = async (name: string) =>
++    (await run('pnpm', ['config', 'get', name], folder, env)).trim()
++  assert.equal(await setting('minimumReleaseAge'), '1440')
++  assert.equal(await setting('minimumReleaseAgeExclude'), 'undefined')
++})
+diff --git a/modules/framework/src/build/compiler/index.ts b/modules/framework/src/build/compiler/index.ts
+index 6bc45eb20d4fe499fb6df70965991f6e4338e20b..6d45bb240134efa3d0e8679fd72a9ea7427beb5e 100644
+--- a/modules/framework/src/build/compiler/index.ts
++++ b/modules/framework/src/build/compiler/index.ts
+@@ -382,26 +382,35 @@ export class ModuleCompiler {
+         return session.diagnostics()
+       })
+       if (options.fingerprint !== true) return checked
+-      const session = this.#session
+-      if (session === undefined) throw new Error('Module compiler internal error: no session.')
+-      const read = [...session.inputs(), { name: inputs.name, sha256: inputs.manifestSha256 }]
+-      return { ...checked, fingerprint: fingerprintOf(read, typescript) }
++      return { ...checked, fingerprint: this.#fingerprint(inputs, typescript) }
+     })
+   }
+ 
+-  async simulate(module: ModuleInput, changes: ProposedChanges): Promise<Diagnostics> {
+-    const { CompilerSession } = await adapter()
++  // The module with the changes, previewed, and with fingerprint, what the preview read, which
++  // for other settings takes in every config they bring in that the module's own check never read,
++  // so a plan that rests on the preview can be told apart from one made before such a config
++  // changed. A preview of other requires reads the same files as the check, as only the client
++  // file's text, held in memory, changes.
++  async simulate(
++    module: ModuleInput,
++    changes: ProposedChanges,
++    options: Pick<CheckOptions, 'fingerprint'> = {},
++  ): Promise<Diagnostics> {
++    const { CompilerSession, typescript } = await adapter()
++    const fingerprint = options.fingerprint === true ? typescript : undefined
+     const { tsconfig } = changes
+     if (tsconfig !== undefined) {
+-      return this.#reconfigured(CompilerSession, module, { ...changes, tsconfig })
++      return this.#reconfigured(CompilerSession, module, { ...changes, tsconfig }, fingerprint)
+     }
+     return this.#guarded(() => {
+       const inputs = this.#inputs(module)
+       const proposed = proposedManifest(inputs.manifest, changes.requires)
+-      return this.#analyse(CompilerSession, inputs, proposed, (session, fresh) => {
++      const previewed = this.#analyse(CompilerSession, inputs, proposed, (session, fresh) => {
+         if (fresh) session.baseline(this.#declarations(inputs.manifest).text)
+         return session.derive(this.#declarations(proposed).text)
+       })
++      if (fingerprint === undefined) return previewed
++      return { ...previewed, fingerprint: this.#fingerprint(inputs, fingerprint) }
+     })
+   }
+ 
+@@ -423,13 +432,15 @@ export class ModuleCompiler {
+ 
+   // A preview with other settings: a fresh compiler that reads the tsconfig given in place of the
+   // file on disk, with the manifest the change proposes, closed again afterwards, as nothing
+-  // derived from settings that aren't saved can be kept.
++  // derived from settings that aren't saved can be kept. Given the TypeScript's version, it adds a
++  // fingerprint of what the preview read, the configs the new settings extend among it.
+   #reconfigured(
+     open: Adapter['CompilerSession'],
+     module: ModuleInput,
+     changes: ProposedChanges & {
+       readonly tsconfig: { readonly file: string; readonly text: string }
+     },
++    typescript?: string,
+   ): Diagnostics {
+     this.close()
+     try {
+@@ -444,7 +455,7 @@ export class ModuleCompiler {
+         const overlay: Overlay = { file: realpathSync(path), text: changes.tsconfig.text }
+         const proposed = proposedManifest(inputs.manifest, changes.requires)
+         const declarations = this.#declarations(proposed).text
+-        return this.#analyse(
++        const previewed = this.#analyse(
+           open,
+           inputs,
+           proposed,
+@@ -454,6 +465,8 @@ export class ModuleCompiler {
+           },
+           overlay,
+         )
++        if (typescript === undefined) return previewed
++        return { ...previewed, fingerprint: this.#fingerprint(inputs, typescript) }
+       })
+     } finally {
+       this.close()
+@@ -472,6 +485,14 @@ export class ModuleCompiler {
+     this.close()
+   }
+ 
++  // What the session's last check or preview read, the manifest's bytes among it, as a fingerprint.
++  #fingerprint(inputs: Inputs, typescript: string): Fingerprint {
++    const session = this.#session
++    if (session === undefined) throw new Error('Module compiler internal error: no session.')
++    const read = [...session.inputs(), { name: inputs.name, sha256: inputs.manifestSha256 }]
++    return fingerprintOf(read, typescript)
++  }
++
+   // Runs one call, releasing everything if it fails, so a failed call can't leave a half-made
+   // baseline for the next one, and throws what made it fail.
+   #guarded<T>(work: () => T): T {
+diff --git a/modules/framework/src/build/module-build.ts b/modules/framework/src/build/module-build.ts
+index 38a81880c96c754cc41413f4c609b0e7784293a1..efcfdfbbea34a54dfdaef3f246e75f199e5b35f4 100644
+--- a/modules/framework/src/build/module-build.ts
++++ b/modules/framework/src/build/module-build.ts
+@@ -15,6 +15,7 @@ import { checkModule } from './check.ts'
+ import type { ModuleDiagnostic } from './compiler/index.ts'
+ import { BuildError, sha256 } from './files.ts'
+ import { readManifest } from './manifest.ts'
++import type { PublicationFiles } from './publish.ts'
+ import { publish } from './publish.ts'
+ import { readSampleData } from './sample-data.ts'
+ 
+@@ -117,11 +118,13 @@ export interface Built {
+   diagnostics: readonly ModuleDiagnostic[]
+ }
+ 
+-// What buildModuleWithInputs gives the workspace's tests on top: every file esbuild read to make
+-// module.js, as a path from the module's folder with / between folders, and how many bytes of
+-// module.js came from it, 0 for one that added nothing.
++// What buildModuleWithInputs gives the workspace's tests and the release command on top: every
++// file esbuild read to make module.js, as a path from the module's folder with / between folders,
++// and how many bytes of module.js came from it, 0 for one that added nothing, and the bytes it
++// published, which stay this build's whatever another build puts in the folder afterwards.
+ export interface BuiltWithInputs extends Built {
+   inputs: Readonly<Record<string, number>>
++  published: PublicationFiles
+ }
+ 
+ // The one real build, which buildModule wraps. It checks the manifest and the sample data, type
+@@ -151,8 +154,10 @@ export async function buildModuleWithInputs(options: BuildModuleOptions): Promis
+   const codeSha256 = sha256(code)
+ 
+   const built = Buffer.from(`${JSON.stringify({ ...manifest, codeSha256 }, null, 2)}\n`)
+-  await publish(out, { code, manifest: built, sample }, { folder })
+-  return { out, codeSha256, bytes: code.length, validation, diagnostics, inputs: bundled.inputs }
++  const files: PublicationFiles = { code, manifest: built, sample }
++  await publish(out, files, { folder })
++  const outcome = { out, codeSha256, bytes: code.length, validation, diagnostics }
++  return { ...outcome, inputs: bundled.inputs, published: files }
+ }
+ 
+ // The build leaves only what it published in its out folder, so it has to be a folder of its own
+diff --git a/modules/framework/src/eir/index.ts b/modules/framework/src/eir/index.ts
+index 335afc08d74ccc3b26dcfaed764cea66fa0ddda7..8b9248a48f7a7d0c5648ab1f7aae6d0a5ff47a9e 100644
+--- a/modules/framework/src/eir/index.ts
++++ b/modules/framework/src/eir/index.ts
+@@ -1,9 +1,11 @@
+ // Eir, the module's remedies for what ModuleCompiler finds. Asked for one, such as raising the
+ // module's minimum of a capability, it works the change out from a fresh check, previews it
+ // through the compiler's simulate, says what it means for older hosts, and writes only when it's
+-// told to, and then only if nothing it rests on has changed: a plan's id is a digest of the
+-// inputs, the remedy, the change and the tools, worked out again on apply, so a stale plan is
+-// refused before anything's written and nothing has to be kept between runs. A write is
++// told to, and then only if nothing it rests on has changed: a plan's id is a digest of what the
++// check and the preview read, the remedy, the change and the tools, worked out again on apply, so
++// a stale plan is refused before anything's written and nothing has to be kept between runs. The
++// preview's own inputs count as well as the check's, as new settings can bring in a config the
++// module's check never read, and the plan rests on what the preview found there. A write is
+ // compare-and-swap, the module is checked again afterwards, and a second apply finds nothing left
+ // to do. Eir only produces data, which the formatter renders and the bifrost-module command prints.
+ //
+@@ -159,7 +161,7 @@ async function run(
+     if (proposal.kind === 'refused') {
+       return refused(shared, proposal.refusal, look.checked.diagnostics, proposal.details)
+     }
+-    const preview = await compiler.simulate(module, proposal.changes)
++    const preview = await compiler.simulate(module, proposal.changes, { fingerprint: true })
+     const refusal = refusalOf(request, preview)
+     if (refusal !== undefined)
+       return refused(shared, refusal, preview.diagnostics, proposal.details)
+@@ -168,8 +170,12 @@ async function run(
+       before: read.text,
+       after,
+     }))
++    if (preview.fingerprint === undefined) {
++      throw new Error('Eir internal error: the preview has no fingerprint.')
++    }
+     const planId = planIdOf({
+       inputs: look.checked.fingerprint.digest,
++      preview: preview.fingerprint.digest,
+       request,
+       changes: proposal.edits.map(({ file, read, after }) => ({
+         file,
+diff --git a/modules/framework/src/eir/plan-id.ts b/modules/framework/src/eir/plan-id.ts
+index f55707caa45dbbcc53e2d1545785465a917cb570..663f62a8e028d3be014f82c69f3ec058270c992b 100644
+--- a/modules/framework/src/eir/plan-id.ts
++++ b/modules/framework/src/eir/plan-id.ts
+@@ -1,9 +1,10 @@
+ // A plan's id: a digest of everything the plan rests on, the same for the same module, request,
+ // change and tools in any folder and any process, so apply can work it out again from what's there
+ // now and refuse a plan that no longer matches, with nothing kept between the two runs. It binds
+-// the fingerprint of every input the check read, the request, each change as the file it's in with
+-// the hashes of its bytes before and after, and the tools: the TypeScript that checked the module,
+-// this framework's version, and the catalogue and SDK binding it judged the module against.
++// the fingerprint of every input the check read and of every input the preview read, a config the
++// change newly extends among them, the request, each change as the file it's in with the hashes of
++// its bytes before and after, and the tools: the TypeScript that checked the module, this
++// framework's version, and the catalogue and SDK binding it judged the module against.
+ import { readFileSync } from 'node:fs'
+ 
+ import type { Catalogue, Fingerprint, SdkBinding } from '../build/compiler/index.ts'
+@@ -39,6 +40,7 @@ export function toolchainOf(
+ 
+ export interface Planned {
+   readonly inputs: string
++  readonly preview: string
+   readonly request: Request
+   readonly changes: readonly {
+     readonly file: string
+diff --git a/modules/framework/src/release/index.ts b/modules/framework/src/release/index.ts
+index dc9fbee86aa1d12ca094271e7525d3d14115f4b7..c23838da37852972b798769ed6737eefe2d9884f 100644
+--- a/modules/framework/src/release/index.ts
++++ b/modules/framework/src/release/index.ts
+@@ -4,12 +4,19 @@
+ // a release that hasn't got them, and then checks GitHub's checksum of each against the file it
+ // built. gh runs with its arguments as a list and no shell, in the module's folder, so it finds
+ // the repo there.
++//
++// What goes up is the bytes the build published, kept in memory, never the files in dist, as
++// another build can replace those while this one waits on GitHub. They go up as copies in a
++// private folder of their own, under the names Bifrost installs from, which goes once gh is done,
++// or when a signal ends the release meanwhile, and the out folder's lock is never held while gh
++// runs.
+ import { execFile } from 'node:child_process'
+-import { readFileSync } from 'node:fs'
+-import { join, relative, resolve } from 'node:path'
++import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
++import { tmpdir } from 'node:os'
++import { join, resolve } from 'node:path'
+ 
+ import type { Built } from '../build/index.ts'
+-import { buildModule, readManifest, sha256 } from '../build/index.ts'
++import { readManifest, sha256 } from '../build/index.ts'
+ import { checkTag, parseVersion } from '../build/version.ts'
+ 
+ export interface ReleaseOptions {
+@@ -45,9 +52,10 @@ interface Release {
+ }
+ 
+ // Checks the manifest and that the tag is its version before anything else, so a wrong tag
+-// builds nothing, then builds the module into dist, creates the release with the two files or
+-// uploads them to one that's there but hasn't got them, and reads it back to check each checksum.
+-// Gives the build it released.
++// builds nothing, then builds the module into dist and checks the tag again against the manifest
++// that build published, as the file can change while it builds. Then it creates the release with
++// the two files the build published or uploads them to one that's there but hasn't got them, and
++// reads it back to check each checksum. Gives the build it released.
+ export async function attachRelease(tag: string, options: ReleaseOptions): Promise<Built> {
+   const root = resolve(options.root)
+   const gh = options.gh ?? 'gh'
+@@ -55,25 +63,19 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
+     read: options.timeouts?.read ?? 30_000,
+     write: options.timeouts?.write ?? 120_000,
+   }
+-  const { version } = readManifest(root)
+-  if (!checkTag(tag, version)) {
+-    throw new ReleaseError(
+-      `The tag ${tag} doesn't match the manifest's version, ${version}, so nothing was ` +
+-        `released. Tag the commit v${version}, or change the version and tag again.`,
+-    )
+-  }
+-  const built = await buildModule({ root, allowUnchecked: options.allowUnchecked === true })
+-  const folder = relative(root, built.out)
+-  const paths = FILES.map(file => `${folder}/${file}`)
+-  const hashes = FILES.map(file => sha256(readFileSync(join(built.out, file))))
++  matchTag(tag, readManifest(root).version)
++  const { buildModuleWithInputs } = await import('../build/module-build.ts')
++  const { published, ...built } = await buildModuleWithInputs({
++    root,
++    allowUnchecked: options.allowUnchecked === true,
++  })
++  const content = { 'bifrost-module.json': published.manifest, 'module.js': published.code }
++  const { version } = JSON.parse(published.manifest.toString('utf8')) as { version: string }
++  matchTag(tag, version)
++  const hashes = FILES.map(file => sha256(content[file]))
+ 
+   const existing = await readRelease(gh, root, tag, limits.read)
+-  if (existing === null) {
+-    const prerelease = (parseVersion(version)?.prerelease.length ?? 0) > 0
+-    const flags = ['--verify-tag', '--generate-notes', ...(prerelease ? ['--prerelease'] : [])]
+-    const create = ['release', 'create', tag, ...paths, ...flags]
+-    await run(gh, create, root, `create the release ${tag}`, limits.write)
+-  } else {
++  if (existing !== null) {
+     const there = FILES.find(file => existing.assets.some(asset => asset.name === file))
+     if (there !== undefined) {
+       throw new ReleaseError(
+@@ -81,8 +83,41 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
+           "it's seen, so make a new version instead.",
+       )
+     }
+-    const upload = ['release', 'upload', tag, ...paths]
+-    await run(gh, upload, root, `upload to the release ${tag}`, limits.write)
++  }
++  const copies = mkdtempSync(join(tmpdir(), 'bifrost-release-'))
++  // A signal that ends the release while gh runs, a Ctrl-C or a cancelled CI job, skips the
++  // finally, so a handler takes the copies away too. It's only there while they are, and once
++  // it's gone it ends the process as the signal would have, unless something else listens for it.
++  const removeCopies = () => rmSync(copies, { recursive: true, force: true })
++  const onSignal = (signal: NodeJS.Signals) => {
++    stopListening()
++    removeCopies()
++    if (process.listenerCount(signal) === 0) process.kill(process.pid, signal)
++  }
++  const stopListening = () => {
++    process.off('SIGINT', onSignal)
++    process.off('SIGTERM', onSignal)
++  }
++  process.on('SIGINT', onSignal)
++  process.on('SIGTERM', onSignal)
++  try {
++    const paths = FILES.map(file => {
++      const path = join(copies, file)
++      writeFileSync(path, content[file], { flag: 'wx', mode: 0o600 })
++      return path
++    })
++    if (existing === null) {
++      const prerelease = (parseVersion(version)?.prerelease.length ?? 0) > 0
++      const flags = ['--verify-tag', '--generate-notes', ...(prerelease ? ['--prerelease'] : [])]
++      const create = ['release', 'create', tag, ...paths, ...flags]
++      await run(gh, create, root, `create the release ${tag}`, limits.write)
++    } else {
++      const upload = ['release', 'upload', tag, ...paths]
++      await run(gh, upload, root, `upload to the release ${tag}`, limits.write)
++    }
++  } finally {
++    stopListening()
++    removeCopies()
+   }
+ 
+   const after = await readRelease(gh, root, tag, limits.read)
+@@ -100,7 +135,17 @@ export async function attachRelease(tag: string, options: ReleaseOptions): Promi
+       )
+     }
+   })
+-  return built
++  const { out, codeSha256, bytes, validation, diagnostics } = built
++  return { out, codeSha256, bytes, validation, diagnostics }
++}
++
++// Refuses a tag that isn't the manifest's version, before anything goes up.
++function matchTag(tag: string, version: string): void {
++  if (checkTag(tag, version)) return
++  throw new ReleaseError(
++    `The tag ${tag} doesn't match the manifest's version, ${version}, so nothing was ` +
++      `released. Tag the commit v${version}, or change the version and tag again.`,
++  )
+ }
+ 
+ // The release for the tag as GitHub's API gives it, or null when there isn't one, which gh says
+diff --git a/modules/framework/test/eir/module-config.test.ts b/modules/framework/test/eir/module-config.test.ts
+index 5ae76a8f372e271d0917a1f1630939ecc1ffd9b9..609dcc4fcf45f5209376837e49b58a70a46d608a 100644
+--- a/modules/framework/test/eir/module-config.test.ts
++++ b/modules/framework/test/eir/module-config.test.ts
+@@ -319,3 +319,34 @@ test('anApplyAfterAnEditToTheTsconfigRefusesTheStalePlan', async () => {
+   assert.equal(result.refusal, 'stale-plan')
+   assert.equal(readFileSync(join(root, 'tsconfig.json'), 'utf8'), edited)
+ })
++
++// The plan's id is bound to what its preview read, and the module config the migration brings in
++// is read only by the preview, so a change to it is another plan. Here the SDK's module config
++// starts to refuse unused locals, which the preview then finds where it found nothing before, and
++// the plan from before is refused with every file as it was. The plan from after still applies,
++// and the same module in another folder has the same plan.
++test('aChangeToTheModuleConfigTheMigrationBringsInMakesTheOldPlanStale', async () => {
++  const unused = 'const unused = 1\nexport {}\n'
++  const files = { 'tsconfig.json': scaffold, 'src/unused.ts': unused }
++  const root = project(t, { files })
++  const unusedLocal = (result: Result) => result.diagnostics.some(each => each.code === 'TS6133')
++  const before = planned(await plan({ root }, migrate, options))
++  assert.equal(unusedLocal(before), false)
++  const elsewhere = project(t, { files })
++  assert.equal(planned(await plan({ root: elsewhere }, migrate, options)).planId, before.planId)
++  const sdkConfig = join(dirname(root), 'store', 'sdk', 'tsconfig.module.json')
++  const settings = JSON.parse(readFileSync(sdkConfig, 'utf8'))
++  settings.compilerOptions.noUnusedLocals = true
++  writeFileSync(sdkConfig, `${JSON.stringify(settings, null, 2)}\n`)
++  const after = planned(await plan({ root }, migrate, options))
++  assert.equal(unusedLocal(after), true)
++  assert.notEqual(after.planId, before.planId)
++  const folder = tree(dirname(root))
++  const stale = await apply({ root }, migrate, { ...options, plan: before.planId })
++  assert.equal(stale.outcome, 'refused', JSON.stringify(stale))
++  assert.equal(stale.refusal, 'stale-plan')
++  assert.deepEqual(tree(dirname(root)), folder)
++  const applied = await apply({ root }, migrate, { ...options, plan: after.planId })
++  assert.equal(applied.outcome, 'applied', JSON.stringify(applied))
++  assert.equal(applied.previewed, true)
++})
+diff --git a/modules/framework/test/eir/plan-id.test.ts b/modules/framework/test/eir/plan-id.test.ts
+index 316bab1fe56a627554e4f8671ae52994bf72444e..629e712ed3e2d43859e1149b9391f40902e2995a 100644
+--- a/modules/framework/test/eir/plan-id.test.ts
++++ b/modules/framework/test/eir/plan-id.test.ts
+@@ -1,7 +1,7 @@
+ // A plan's id: the same for the same inputs, request, change and tools, whatever order their keys
+ // come in, and another for another TypeScript, framework, catalogue or SDK binding, as each changes
+-// what the check finds. Vitest runs this file as it is: pnpm exec vitest run
+-// framework/test/eir/plan-id.test.ts, from modules/.
++// what the check finds, or for another preview of the same change. Vitest runs this file as it
++// is: pnpm exec vitest run framework/test/eir/plan-id.test.ts, from modules/.
+ import assert from 'node:assert/strict'
+ 
+ import { test } from 'vitest'
+@@ -13,8 +13,8 @@ import { catalogue, sdk } from '../module-compiler-fixture.ts'
+ const fingerprint: Fingerprint = { digest: 'a'.repeat(64), inputs: [], typescript: '7.1.2' }
+ const request = { remedy: 'raise-minimum', capability: 'slack', revision: 3 } as const
+ const changes = [{ file: 'bifrost-module.json', before: 'b'.repeat(64), after: 'c'.repeat(64) }]
+-const idWith = (toolchain = toolchainOf(fingerprint, catalogue, sdk)) =>
+-  planIdOf({ inputs: fingerprint.digest, request, changes, toolchain })
++const idWith = (toolchain = toolchainOf(fingerprint, catalogue, sdk), preview = 'd'.repeat(64)) =>
++  planIdOf({ inputs: fingerprint.digest, preview, request, changes, toolchain })
+ 
+ test('theSamePlanHasTheSameIdWhateverOrderItsKeysComeIn', () => {
+   const reordered = Object.fromEntries(Object.entries(sdk).reverse()) as typeof sdk
+@@ -46,3 +46,9 @@ test.each([
+ ])('another $what is another plan', ({ toolchain }) => {
+   assert.notEqual(idWith(toolchain), idWith())
+ })
++
++// The same change previewed from other inputs, such as a config it newly extends that's changed
++// since, is another plan.
++test('anotherPreviewIsAnotherPlan', () => {
++  assert.notEqual(idWith(undefined, 'e'.repeat(64)), idWith())
++})
+diff --git a/modules/framework/test/fake-gh.ts b/modules/framework/test/fake-gh.ts
+index 028555f353cee6461c8fb15cc60896609b8af576..41bc3c1adbf2902b85a4e8c211c8b48fcb8675b8 100644
+--- a/modules/framework/test/fake-gh.ts
++++ b/modules/framework/test/fake-gh.ts
+@@ -9,9 +9,11 @@
+ // - hang makes any call whose arguments start with it wait 30 seconds without answering, and
+ //   ignoreTerm makes it ignore SIGTERM while it waits, as a stuck gh can.
+ // - noList makes the release it prints leave out its assets.
++// - pause makes the first call whose arguments start with it wait until the test resumes it, so a
++//   test can change the module while the release waits on GitHub.
+ // - fail makes any call whose arguments start with it print a server error and exit 1.
+ // Anything else exits 1 too.
+-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
++import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+ import { tmpdir } from 'node:os'
+ import { join } from 'node:path'
+ 
+@@ -31,6 +33,7 @@ export interface FakeGhOptions {
+   hang?: string
+   ignoreTerm?: boolean
+   noList?: boolean
++  pause?: string
+ }
+ 
+ export interface FakeGh {
+@@ -38,11 +41,16 @@ export interface FakeGh {
+   readonly gh: string
+   // The arguments of every call so far, in order.
+   calls(): string[][]
++  // paused resolves once the call pause names is waiting, and resume lets it go on.
++  paused(): Promise<void>
++  resume(): void
++  // The release as it is now, null when there isn't one.
++  release(): { assets: FakeAsset[] } | null
+ }
+ 
+ const script = `
+ import { createHash } from 'node:crypto'
+-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
++import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+ import { basename, join } from 'node:path'
+ 
+ const folder = process.argv[2]
+@@ -57,6 +65,10 @@ const stop = text => {
+ if (state.fail && args.join(' ').startsWith(state.fail)) {
+   stop('gh: Server Error (HTTP 500)\\nThe server had a problem.')
+ }
++if (state.pause && args.join(' ').startsWith(state.pause) && !existsSync(join(folder, 'paused'))) {
++  writeFileSync(join(folder, 'paused'), '')
++  while (!existsSync(join(folder, 'resume'))) await new Promise(resolve => setTimeout(resolve, 10))
++}
+ if (state.hang && args.join(' ').startsWith(state.hang)) {
+   if (state.ignoreTerm) process.on('SIGTERM', () => {})
+   await new Promise(resolve => setTimeout(resolve, 30_000))
+@@ -94,6 +106,7 @@ export function fakeGh(t: TestContext, options: FakeGhOptions = {}): FakeGh {
+     hang: options.hang ?? null,
+     ignoreTerm: options.ignoreTerm ?? false,
+     noList: options.noList ?? false,
++    pause: options.pause ?? null,
+   }
+   writeFileSync(join(folder, 'state.json'), JSON.stringify(state))
+   writeFileSync(join(folder, 'gh.mjs'), script)
+@@ -117,5 +130,17 @@ export function fakeGh(t: TestContext, options: FakeGhOptions = {}): FakeGh {
+         .filter(line => line !== '')
+         .map(line => JSON.parse(line) as string[])
+     },
++    async paused() {
++      const end = Date.now() + 20_000
++      while (!existsSync(join(folder, 'paused'))) {
++        if (Date.now() > end) throw new Error('the fake gh never paused')
++        await new Promise(resolve => setTimeout(resolve, 10))
++      }
++    },
++    resume: () => writeFileSync(join(folder, 'resume'), ''),
++    release() {
++      const state = JSON.parse(readFileSync(join(folder, 'state.json'), 'utf8'))
++      return state.release as { assets: FakeAsset[] } | null
++    },
+   }
+ }
+diff --git a/modules/framework/test/release.test.ts b/modules/framework/test/release.test.ts
+index 7cd6711e6b6c591b393bbfbd20a7d0f1e0eaa086..3cefae8767bfad77e966a71690b6791382fe6bf8 100644
+--- a/modules/framework/test/release.test.ts
++++ b/modules/framework/test/release.test.ts
+@@ -2,21 +2,32 @@
+ // reaches the network or a real repo. Vitest runs this file as it is:
+ // pnpm exec vitest run framework/test/release.test.ts, from modules/.
+ import assert from 'node:assert/strict'
+-import { readdirSync } from 'node:fs'
+-import { join } from 'node:path'
++import { spawn } from 'node:child_process'
++import {
++  existsSync,
++  mkdirSync,
++  mkdtempSync,
++  readdirSync,
++  readFileSync,
++  rmSync,
++  writeFileSync,
++} from 'node:fs'
++import { tmpdir } from 'node:os'
++import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+ 
+ import type { TestContext } from 'vitest'
+ import { test } from 'vitest'
+ 
++import { buildModule, sha256 } from '../src/build/index.ts'
+ import { attachRelease } from '../src/release/index.ts'
+-import type { FakeGhOptions } from './fake-gh.ts'
++import type { FakeGh, FakeGhOptions } from './fake-gh.ts'
+ import { fakeGh } from './fake-gh.ts'
+-import { manifest, tempModule } from './temp-module.ts'
++import { code, manifest, tempModule } from './temp-module.ts'
+ 
+ const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
+ 
+ const read = ['api', 'repos/{owner}/{repo}/releases/tags/v1.2.0']
+-const files = ['dist/bifrost-module.json', 'dist/module.js']
++const files = ['bifrost-module.json', 'module.js']
+ const flags = (...more: string[]) => ['--verify-tag', '--generate-notes', ...more]
+ 
+ // A module at version (1.2.0 by default) with any other files given, and a fake gh.
+@@ -32,6 +43,15 @@ function setUp(
+ 
+ const refusal = (message: string) => ({ name: 'ReleaseError', message })
+ 
++// The private copies' folders in the temp folder.
++const leftovers = (folder = tmpdir()) =>
++  readdirSync(folder).filter(name => name.startsWith('bifrost-release-'))
++
++// The fake's calls with each file gh was given by its name, as the folder of private copies the
++// release gives gh is a new one every time (thePrivateCopiesGoWhenTheReleaseIsDone looks at it).
++const shown = (fake: FakeGh) =>
++  fake.calls().map(call => call.map(arg => (isAbsolute(arg) ? basename(arg) : arg)))
++
+ test('aTagThatIsntTheVersionStopsBeforeAnyBuild', async t => {
+   const { root, fake } = setUp(t, {}, '1.2.0', { 'dist/old.js': 'the last build' })
+   for (const tag of ['v1.2.1', 'V1.2.0', 'release-1.2.0', 'v1.2']) {
+@@ -44,19 +64,39 @@ test('aTagThatIsntTheVersionStopsBeforeAnyBuild', async t => {
+   assert.deepEqual(readdirSync(join(root, 'dist')), ['old.js'])
+ })
+ 
++// The manifest can change after the early check of the tag and before the build reads it, and the
++// tag is checked again against the manifest the build published, so nothing goes to gh and no
++// private copies are made. attachRelease checks the tag before its first await, so the edit lands
++// straight after the call.
++test('aManifestEditedAfterTheEarlyTagCheckIsRefused', async t => {
++  const { root, fake } = setUp(t)
++  const before = leftovers()
++  const releasing = attachRelease('v1.2.0', { root, gh: fake.gh })
++  writeFileSync(join(root, 'bifrost-module.json'), json(manifest({ version: '1.2.1' })))
++  await assert.rejects(
++    releasing,
++    refusal(
++      "The tag v1.2.0 doesn't match the manifest's version, 1.2.1, so nothing was released. " +
++        'Tag the commit v1.2.1, or change the version and tag again.',
++    ),
++  )
++  assert.deepEqual(fake.calls(), [])
++  assert.deepEqual(leftovers(), before)
++})
++
+ // The fake gives each file GitHub's checksum of what went up, so the release passing means each
+ // one matched the file that was built.
+ test('aNewReleaseGetsExactlyTheTwoFiles', async t => {
+   const { root, fake } = setUp(t)
+   await attachRelease('v1.2.0', { root, gh: fake.gh })
+   const create = ['release', 'create', 'v1.2.0', ...files, '--verify-tag', '--generate-notes']
+-  assert.deepEqual(fake.calls(), [read, create, read])
++  assert.deepEqual(shown(fake), [read, create, read])
+ })
+ 
+ test('aTagWithoutTheVIsTakenToo', async t => {
+   const { root, fake } = setUp(t)
+   await attachRelease('1.2.0', { root, gh: fake.gh })
+-  assert.deepEqual(fake.calls()[1], ['release', 'create', '1.2.0', ...files, ...flags()])
++  assert.deepEqual(shown(fake)[1], ['release', 'create', '1.2.0', ...files, ...flags()])
+ })
+ 
+ test('aStaleFileInDistNeverGoesUp', async t => {
+@@ -75,7 +115,7 @@ test('aStaleFileInDistNeverGoesUp', async t => {
+   // Even a module with sample data releases only the two files Bifrost installs from.
+   const sampled = setUp(t, {}, '1.2.0', { 'sample-data.json': '{"version": 1}' })
+   await attachRelease('v1.2.0', { root: sampled.root, gh: sampled.fake.gh })
+-  assert.deepEqual(sampled.fake.calls()[1], ['release', 'create', 'v1.2.0', ...files, ...flags()])
++  assert.deepEqual(shown(sampled.fake)[1], ['release', 'create', 'v1.2.0', ...files, ...flags()])
+ })
+ 
+ test('aReleaseThatAlreadyHasAFileIsRefused', async t => {
+@@ -98,7 +138,7 @@ test('anEmptyExistingReleaseGetsTheFilesUploaded', async t => {
+   for (const assets of [[], [{ name: 'notes.txt', digest: null }]]) {
+     const { root, fake } = setUp(t, { release: { assets } })
+     await attachRelease('v1.2.0', { root, gh: fake.gh })
+-    assert.deepEqual(fake.calls(), [read, ['release', 'upload', 'v1.2.0', ...files], read])
++    assert.deepEqual(shown(fake), [read, ['release', 'upload', 'v1.2.0', ...files], read])
+     assert.ok(!fake.calls().flat().includes('--clobber'))
+   }
+ })
+@@ -107,7 +147,7 @@ test('aPrereleaseVersionIsMarkedPrerelease', async t => {
+   const { root, fake } = setUp(t, {}, '1.0.0-beta.1')
+   await attachRelease('v1.0.0-beta.1', { root, gh: fake.gh })
+   const create = ['release', 'create', 'v1.0.0-beta.1', ...files, ...flags('--prerelease')]
+-  assert.deepEqual(fake.calls()[1], create)
++  assert.deepEqual(shown(fake)[1], create)
+ })
+ 
+ test('aDigestThatDoesntMatchFailsTheRelease', async t => {
+@@ -205,3 +245,104 @@ test('aGhThatIgnoresSigtermIsStillStopped', { timeout: 10_000 }, async t => {
+   )
+   assert.ok(Date.now() - started < 5_000, 'gh outlived its limit')
+ })
++
++// MARK: What goes up is what the release built
++
++// The files a call gave gh, by their full paths.
++const given = (call: readonly string[]) => call.slice(3).filter(arg => !arg.startsWith('--'))
++
++// A build into the same folder while the release waits on GitHub, as a second build or a dev
++// session beside it can make, never changes what goes up: the release still gets both files of the
++// build it made, under their own names, whether it's creating the release or adding to an empty
++// one, and GitHub's checksums match them.
++test.for([
++  { path: 'creating the release', release: null },
++  { path: 'adding to an empty release', release: { assets: [] } },
++])('aBuildWhileTheReleaseWaitsNeverChangesWhatGoesUp ($path)', async ({ release }, t) => {
++  const { root, fake } = setUp(t, { release, pause: 'api' })
++  const releasing = attachRelease('v1.2.0', { root, gh: fake.gh })
++  await fake.paused()
++  const built = ['bifrost-module.json', 'module.js'].map(name =>
++    readFileSync(join(root, 'dist', name)),
++  )
++  writeFileSync(join(root, 'bifrost-module.json'), json(manifest({ version: '1.2.1' })))
++  writeFileSync(join(root, 'src', 'module.tsx'), `${code}console.log('1.2.1')\n`)
++  const next = await buildModule({ root })
++  assert.notEqual(next.codeSha256, sha256(built[1] as Buffer))
++  fake.resume()
++  await releasing
++  const assets = fake.release()?.assets.map(({ name, digest }) => [name, digest])
++  assert.deepEqual(assets, [
++    ['bifrost-module.json', `sha256:${sha256(built[0] as Buffer)}`],
++    ['module.js', `sha256:${sha256(built[1] as Buffer)}`],
++  ])
++})
++
++// The release puts up copies of its own, kept apart from the out folder and gone once it's done,
++// whether gh went up, failed or was stopped for taking too long. Only the call that hangs gets the
++// short limit, as just starting the fake can take a while on a busy Mac.
++test.for([
++  { how: 'it went up', gh: {}, rejects: false, write: 120_000 },
++  { how: 'creating failed', gh: { fail: 'release create' }, rejects: true, write: 120_000 },
++  {
++    how: 'uploading failed',
++    gh: { release: { assets: [] }, fail: 'release upload' },
++    rejects: true,
++    write: 120_000,
++  },
++  { how: 'creating took too long', gh: { hang: 'release create' }, rejects: true, write: 1000 },
++])('thePrivateCopiesGoWhenTheReleaseIsDone ($how)', async ({ gh, rejects, write }, t) => {
++  const { root, fake } = setUp(t, gh)
++  const releasing = attachRelease('v1.2.0', { root, gh: fake.gh, timeouts: { write } })
++  if (rejects) await assert.rejects(releasing, { name: 'ReleaseError' })
++  else await releasing
++  const [, call = []] = fake.calls()
++  const paths = given(call)
++  assert.deepEqual(
++    paths.map(path => basename(path)),
++    ['bifrost-module.json', 'module.js'],
++  )
++  for (const path of paths) {
++    assert.ok(isAbsolute(path) && relative(join(root, 'dist'), path).startsWith('..'), path)
++    assert.ok(!existsSync(dirname(path)), `${dirname(path)} is still there`)
++  }
++})
++
++// A release that a signal ends while gh runs, a Ctrl-C or a cancelled CI job, takes its private
++// copies away too, and still ends as the signal would have. It runs in a Node of its own, with a
++// temp folder of its own, so the test can signal it and see what's left there.
++test.for(['SIGINT', 'SIGTERM'] as const)(
++  'thePrivateCopiesGoWhenASignalEndsTheRelease (%s)',
++  async (signal, t) => {
++    const { root, fake } = setUp(t, { pause: 'release create' })
++    const temp = mkdtempSync(join(tmpdir(), 'release-signal-'))
++    t.onTestFinished(() => rmSync(temp, { recursive: true, force: true }))
++    const release = join(import.meta.dirname, '..', 'src', 'release', 'index.ts')
++    const driver = join(temp, 'release.ts')
++    writeFileSync(
++      driver,
++      `import { attachRelease } from ${JSON.stringify(release)}\n` +
++        "await attachRelease('v1.2.0', { root: process.argv[2], gh: process.argv[3] })\n",
++    )
++    const copies = join(temp, 'tmp')
++    mkdirSync(copies)
++    const child = spawn(process.execPath, [driver, root, fake.gh], {
++      env: { ...process.env, TMPDIR: copies },
++      stdio: 'ignore',
++    })
++    const ended = new Promise<NodeJS.Signals | null>(done =>
++      child.once('exit', (_, by) => done(by)),
++    )
++    await fake.paused()
++    assert.equal(leftovers(copies).length, 1)
++    child.kill(signal)
++    assert.equal(await ended, signal)
++    assert.deepEqual(leftovers(copies), [])
++    // The paused gh goes on once it's let go, so it's gone before its folder is.
++    fake.resume()
++    const until = Date.now() + 20_000
++    while (fake.release() === null && Date.now() < until) {
++      await new Promise(resolve => setTimeout(resolve, 20))
++    }
++  },
++)

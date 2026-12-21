@@ -1059,15 +1059,19 @@ esbuild. If the Vite build ever has to go, reverting the joins that brought it o
 `feat/heimdall-integration`, and the joins built on it since, puts the esbuild build back. That's
 the first choice for as long as the branch is there, for this section and the next, so keep it
 after it's squashed onto main: on main the whole branch is one commit, so none of these hashes
-exist there. A clone of main without the branch can use the patch in `docs/rollback` instead,
-further down, which makes the same change. With the branch, make one of your own from it and
-revert the joins there, newest first, in one go:
+exist there. A clone of main without the branch can use the patches in `docs/rollback` instead,
+further down, which make the same change. With the branch, make one of your own from it, revert
+the joins there, newest first, in one go, and bring back what doesn't need Vite:
 
 ```sh
 git switch -c back-to-esbuild feat/heimdall-integration
 git revert --no-edit -m 1 $(git log --format=%h --merges --first-parent 382a9c4e..)
 git revert --no-edit -m 1 382a9c4e 91e14360 ec4e6a57 572512b9 23b7d696
-git cherry-pick 3c07019e 06fd1e82 4268b2a5 252575a5 861285b0
+git cherry-pick 3c07019e 06fd1e82 4268b2a5 252575a5 861285b0 f1778361 f9fe6373 afcd554f \
+  c7f72265 426cf8e3 b795b651 710c77d4 864c8b88 9ea53cf9 8a553a62 a15b5328 b843ac1d cbff5a63 \
+  bd1905a3 69b796b5 ef295c77 49875848 f315239c
+git show feat/heimdall-integration:docs/rollback/esbuild-ports.patch | git apply --3way
+git commit -m "fix(framework): port the fixes the cherry-picks can't take onto the esbuild build"
 ```
 
 The first revert takes out every join that came after D2's, newest first, as those lanes changed
@@ -1075,21 +1079,32 @@ lines the joins below brought, and a join's revert stops on a conflict when a la
 changed its lines. These are the joins it found when these steps were last tried, and it takes any
 made since as well:
 
-| Join | Lane | What it takes with it |
+| Join | Lane | What it brought |
 | --- | --- | --- |
-| After 882af00e | R2C | The patches in `docs/rollback`, these two sections as they are now, and the release doc's line on the build job's cache, which the last line picks back |
+| 92577450 and any after it | R2C | The patches in `docs/rollback`, these two sections as they are now, and the release doc's lines on the build job's cache |
+| 6f9e537e | R2E | The legacy read's second look taking the marker before the record, the release's private copies going when a signal ends it, the pins wording in the release workflow, dev counting a whole-second change time from the start of its second, the type check's view made only when the check found something, and two Swift test fixes |
 | 882af00e | R2D | BF-INP-010's approved words, and the type check's view, which keeps what's in a file outside the module and the packages it declares out of the type check's findings |
-| 0d47fa17 | R2B | The reader's second look that keeps a first publication into a legacy folder from handing Bifrost two builds at once, with the writer keeping its marker through a recovery (9ea53cf9), the Swift tests taking any TMPDIR and one bound on a child's stray QoS time, the tests that an Allow only answers the request it was shown, and the Release workflow's build job restoring no cache (252575a5, which the last line picks back) |
+| 0d47fa17 | R2B | The reader's second look that keeps a first publication into a legacy folder from handing Bifrost two builds at once, the Swift tests taking any TMPDIR and one bound on a child's stray QoS time, the tests that an Allow only answers the request it was shown, and the Release workflow's build job restoring no cache |
 | 16a91a90 | R2A | The release uploading the bytes the build made, dev checking what a build read before it publishes and building again once a missing local import is there, Eir's plan ID covering what its preview read and its check of a revision before calling it guaranteed, the Minimum Node job's usage check, BF-INP-009's approved words and `minimumReleaseAge` in the scaffold |
 | 98faa010 | N2 | The fix that keeps what's in a file outside the module's dependencies out of the bundler's findings |
-| b934be65 | FRF | The final review's fix round: worker imports refused, the build machine's environment kept out of `import.meta.env`, the publication marker and Eir never writing through links (06fd1e82 and 4268b2a5, which the last line picks back), the Swift tests no longer leaving folders behind, `new URL(..., import.meta.url)` refused from its text, the Minimum Node job's paths and the docs brought up to date |
+| b934be65 | FRF | The final review's fix round: worker imports refused, the build machine's environment kept out of `import.meta.env`, the publication marker and Eir never writing through links, the Swift tests no longer leaving folders behind, `new URL(..., import.meta.url)` refused from its text, the Minimum Node job's paths and the docs brought up to date |
 | 09debada | PF | One fake module host and CLI shared across the Swift tests, and the first version of these two sections |
 
-Any of their commits that doesn't depend on what the joins below take can be cherry-picked back
-afterwards, and the last line does that for 06fd1e82 and 4268b2a5, the two link fixes, and for
-252575a5 and 861285b0, so the release build still restores no cache and the release doc still says
-so, as well as 3c07019e. D2's join and those before it then come out in reverse order, and each
-takes everything its lane brought:
+What of theirs works without Vite comes back afterwards. The cherry-picks on the fourth line are
+the commits that apply cleanly to the esbuild build, in the order they were made: the link fixes,
+the release build restoring no cache and its doc lines, the reader's second look in both its fixes,
+Eir's check of a revision, and the Swift and TypeScript test fixes. `esbuild-ports.patch` then
+ports the four that don't apply as they are, which the patch's own first lines describe: the
+release uploading the bytes the build made, with its private copies going when a signal ends it, a
+plan ID covering what its preview read, and `minimumReleaseAge` in the scaffold. What doesn't come
+back is built on what the joins below take: the input rule's refusals and their words (worker
+imports, `new URL(..., import.meta.url)`, a module's own files out of its dependencies' reach, the
+dev command among the tools), the fix to Vite's `import.meta.env`, dev's fixes and its watcher
+test, the type check's view, the judging of the bundler's findings, the Minimum Node job's paths,
+whose test is held to D2's packed entry point fixture, and its usage check, which is mostly the
+tests of `test` and `analyze`, a refactor of the build's default file names, and the docs for
+those. D2's join and those before it then come out in reverse order, and each takes everything its
+lane brought:
 
 | Join | Lane | What it takes with it |
 | --- | --- | --- |
@@ -1104,32 +1119,41 @@ well as the Vite build, as they're all built on it, and a new module's tests go 
 runner. It also takes the input rule and the syntax guard, which only the Vite step calls, and with
 them every protection they give: the esbuild build checks nothing of what goes into `module.js`, so
 a file outside the module's dependencies, a package it doesn't declare, a build tool or one of
-Node's modules goes in unrefused, and a file outside that esbuild can't parse shows in the build's
-findings with the line it stopped on. Worker imports and `new URL(..., import.meta.url)` are Vite's
-to follow, and esbuild reads no file for either, but nothing refuses them. Nothing holds
-`module.js` to what JavaScriptCore on macOS 26.0 runs, and the type check shows its findings in a
-file outside the module again, text and all. The later fixes in the first table go too, the
-release upload, dev's checks and Eir's among them, and so does the reader's second look: 9ea53cf9
-cherry-picks cleanly onto the result, though `pnpm test` only covers its TypeScript half, so run the
-Swift suites before keeping it. Only go back to esbuild with that in mind.
+Node's modules goes in unrefused. Worker imports and `new URL(..., import.meta.url)` are Vite's to
+follow, and esbuild reads no file for either, but nothing refuses them, and nothing holds
+`module.js` to what JavaScriptCore on macOS 26.0 runs.
+
+Two of those gaps show what's in a file outside the module, so anyone who'll build an untrusted
+module with the esbuild build needs to know them. A file outside the module's dependencies that
+esbuild can't parse, such as a key file a dependency imports, shows in the build's findings, in
+text and in `--json`, with the line esbuild stopped on, as the fix that judged the bundler's
+findings was Rolldown's and Vite's. And the type check shows its findings in a file outside the
+module, text and all, such as a name TypeScript couldn't find in a `.ts` beside the module that a
+dependency's types re-export, as the type check's view is built on the input rule's ownership
+code. Neither cherry-picks back: closing them on the esbuild build means porting them by hand.
+Only go back to esbuild with all of that in mind.
+
 What's left is the tree as it was at 3bbfd540, V1b's join and the last one before Vite, so V1's rule
-that Bifrost only takes a whole build and its folder watcher stay. 3c07019e, on the last line, is
-the one commit of V2a's lane that has nothing to do with Vite: at 3bbfd540 the workspace's check
-that old-clients.sh runs every real-host suite failed on V1b's Build timing suite, which only runs
-when it's asked for, and 3c07019e made the check leave such suites out. Only joins come out first,
-so check `git log --oneline --no-merges --first-parent 382a9c4e..` for a commit made straight onto
-the branch since D2's join, and revert that first too.
+that Bifrost only takes a whole build and its folder watcher stay, with the fixes above on top.
+3c07019e, the first cherry-pick, is the one commit of V2a's lane that has nothing to do with Vite:
+at 3bbfd540 the workspace's check that old-clients.sh runs every real-host suite failed on V1b's
+Build timing suite, which only runs when it's asked for, and 3c07019e made the check leave such
+suites out. Only joins come out first, so check
+`git log --oneline --no-merges --first-parent 382a9c4e..` for a commit made straight onto the
+branch since D2's join, and revert that first too.
 
 Without `feat/heimdall-integration`, in a clone of main, `docs/rollback/back-to-esbuild.patch`
-makes the same change. It's the difference between the tree that was squashed onto main and the
-tree the steps above give, so on that tree it gives exactly what they give. On a later main,
-`git apply --3way` merges it with whatever main has changed since, and stops on a conflict where
+makes the same change as the reverts and the cherry-picks. It's the difference between the tree
+that was squashed onto main and the tree those steps give, so on that tree it gives exactly what
+they give, and `esbuild-ports.patch` goes on top as it does above. On a later main,
+`git apply --3way` merges each with whatever main has changed since, and stops on a conflict where
 main has changed the same lines, as a revert would: fix the files it names and `git add` them, then
-carry on with the last two lines. The patch can't take itself out, so the folder goes on its own:
+carry on with the next line. The patches can't take themselves out, so the folder goes on its own:
 
 ```sh
 git switch -c back-to-esbuild main
 git apply --3way docs/rollback/back-to-esbuild.patch
+git apply --3way docs/rollback/esbuild-ports.patch
 git rm -rq docs/rollback
 git commit -m "revert(framework): bundle modules with esbuild again"
 ```
