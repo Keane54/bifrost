@@ -12,8 +12,8 @@ Rules:
   the files below a folder named
   Fixtures, the files named LICENSE and the SVG files below a folder named Resources (a licence
   text and an icon file of an icon set stay as written), the files below
-  docs/archive/phase-records/, docs/archive/gates/, docs/explainers/ and docs/rollback/, and the
-  bundled files of Claude Code below App/Bifrost/Resources/live-mod/ and
+  docs/archive/phase-records/, docs/archive/gates/ and docs/explainers/, the *.patch files below
+  docs/rollback/, and the bundled files of Claude Code below App/Bifrost/Resources/live-mod/ and
   App/Bifrost/Resources/bifrost-skills/. It also skips the table rows of a Markdown file (the
   lines that start with "|"), the link definitions of a Markdown file ("[name]: address", because
   an address cannot wrap) and the setting lines of a *.xcconfig file (a build setting cannot
@@ -38,14 +38,17 @@ RELEASE_ID = re.compile(r"^\s*BIFROST_RELEASE_BUNDLE_ID\s*=\s*(\S+)\s*$", re.MUL
 # The long-line rule skips the files below these folders. The phase records and the results of
 # the gates are not edited.
 # An explainer page is one HTML file with inline SVG. Its lines are long by design.
-# A rollback patch holds other files' lines with a character in front of each, the lock files'
-# and fixtures' among them, so it can't keep to the limit they keep to.
 # Claude Code reads the bundled files of the mod and of the skills plugin as they are. A field of
 # the frontmatter of a SKILL.md and a JSON string cannot continue on the next line.
 SKIPPED_FOLDERS = (
-    "docs/archive/phase-records/", "docs/archive/gates/", "docs/explainers/", "docs/rollback/",
+    "docs/archive/phase-records/", "docs/archive/gates/", "docs/explainers/",
     "App/Bifrost/Resources/live-mod/", "App/Bifrost/Resources/bifrost-skills/",
 )
+# A rollback patch holds other files' lines with a character in front of each, so it can't keep to
+# the limit they keep to. Only the patches there are skipped, and anything else in the folder keeps
+# the rule.
+ROLLBACK_FOLDER = "docs/rollback/"
+PATCH_SUFFIX = ".patch"
 SKIPPED_SUFFIXES = (".pbxproj", ".xcscheme")
 # A build setting cannot continue on the next line, so only a comment line of a build
 # configuration file keeps the long-line rule.
@@ -115,6 +118,8 @@ def long_lines_apply(path):
     """True when the long-line rule applies to the file at this relative path."""
     parts = path.split("/")
     if path.startswith(SKIPPED_FOLDERS) or "Fixtures" in parts[:-1]:
+        return False
+    if path.startswith(ROLLBACK_FOLDER) and path.endswith(PATCH_SUFFIX):
         return False
     if (parts[-1] == LICENCE_NAME or parts[-1].endswith(ICON_SUFFIX)) and "Resources" in parts[:-1]:
         return False
