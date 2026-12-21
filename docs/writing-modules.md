@@ -1079,9 +1079,9 @@ git revert --no-edit \
   $(git log --format=%h --no-patch -L "$section:docs/writing-modules.md" 11d9eda4..) 11d9eda4
 ```
 
-The `git log` finds every commit since 11d9eda4 that changed this section, as the newest of them
-can't give its own hash, and the newest also wrapped a line of create-module's README that the move
-had made too long, so it has to go before the move does. The move is this one:
+The `git log` finds every commit since 11d9eda4 that changed this section, newest first, as the
+newest can't give its own hash. One of them also wrapped a line of create-module's README that the
+move had made too long, so it has to go before the move does. The move is this one:
 
 | Commit | Subject |
 | --- | --- |
@@ -1089,10 +1089,20 @@ had made too long, so it has to go before the move does. The move is this one:
 
 That leaves `bifrost-module test` and `bifrost-module analyze` in the framework, which is fine, as
 they're commands of their own that nothing else calls, so a module that doesn't use them is
-unaffected. To take them out too, revert 6a660660 (feat(framework): add bifrost-module test, which
-runs Vitest with the config the SDK ships) and then af139301 (feat(framework): add
-bifrost-module analyze, with each package's estimated bytes). Anything that has changed the same
-lines since has to come out first, or the revert stops on a conflict. Then run
+unaffected. To take them out too, revert these three as well, in this order:
+
+```sh
+git revert --no-edit c308d6b1 6a660660 af139301
+```
+
+| Commit | Subject |
+| --- | --- |
+| c308d6b1 | docs(framework): say test runs the module's own Vitest without leaning on the scaffold |
+| 6a660660 | feat(framework): add bifrost-module test, which runs Vitest with the config the SDK ships |
+| af139301 | feat(framework): add bifrost-module analyze, with each package's estimated bytes |
+
+The first only rewords the README's line about test, which the second adds. Anything else that has
+changed the same lines since has to come out first, or the revert stops on a conflict. Then run
 `pnpm install --frozen-lockfile --prefer-offline`, `pnpm seed-offline` with the network and
 `pnpm test` in `modules`. The workspace's lockfile doesn't change either way, as the workspace has
 always had Vitest.
