@@ -162,6 +162,7 @@ stops without it.
 | `package.json` | The scripts and the pinned versions |
 | `biome.json` | The lint rules and layout `pnpm lint` checks the code against |
 | `tsconfig.json` | The type check, with only what the host gives a module |
+| `pnpm-workspace.yaml` | Makes the module's folder a pnpm workspace of its own, so its lockfile and `node_modules` stay in it even inside another workspace |
 | `.github/workflows/release.yml` | Releases the module when you push a version tag |
 | `.gitignore`, `README.md` | Keep `node_modules` and `dist` out of git, and say how to work on the module |
 

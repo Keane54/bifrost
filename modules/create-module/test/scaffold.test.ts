@@ -83,6 +83,7 @@ test('theIdComesFromTheFolderName', async t => {
     'bifrost-module.json',
     'biome.json',
     'package.json',
+    'pnpm-workspace.yaml',
     'sample-data.json',
     'src/module.tsx',
     'test/module.test.ts',

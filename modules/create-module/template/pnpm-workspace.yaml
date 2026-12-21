@@ -1,0 +1,2 @@
+# Makes this folder a pnpm workspace of its own, so the module's lockfile and node_modules stay
+# here even when it sits inside another workspace.
