@@ -1050,16 +1050,21 @@ them there, newest first, in one go:
 
 ```sh
 git switch -c back-to-esbuild feat/heimdall-integration
-section='/^### Going back to the esbuild build/,/^3\. Run `pnpm remove vitest`/'
-git revert --no-edit \
-  $(git log --format=%h --no-patch -L "$section:docs/writing-modules.md" 382a9c4e..)
+git revert --no-edit -m 1 $(git log --format=%h --merges --first-parent 382a9c4e..)
 git revert --no-edit -m 1 382a9c4e 91e14360 ec4e6a57 572512b9 23b7d696
 git cherry-pick 3c07019e
 ```
 
-The first revert takes out whatever has changed these two sections since D2's join, newest first,
-including the commit that wrote them as they are now, so each join meets the text it left. The
-joins then come out in reverse order, and each takes everything its lane brought:
+The first revert takes out every join that came after D2's, newest first, as those lanes changed
+lines the joins below brought, and a join's revert stops on a conflict when a later commit has
+changed its lines. That's PF's lane, which wrote these two sections as they are now and shares one
+fake module host and CLI across the Swift tests, and the final review's fix round, which refuses
+worker imports, keeps the build machine's environment out of `import.meta.env`, stops the
+publication marker and Eir writing through links, stops the Swift tests leaving folders behind,
+widens the Minimum Node job's paths and brings the docs up to date. Any of their commits that
+doesn't depend on what the joins below take can be cherry-picked back afterwards, as 3c07019e is
+in the last line. D2's join and those before it then come out in reverse order, and each takes
+everything its lane brought:
 
 | Join | Lane | What it takes with it |
 | --- | --- | --- |
@@ -1072,14 +1077,12 @@ joins then come out in reverse order, and each takes everything its lane brought
 So going back to esbuild costs `bifrost-module dev`, `test` and `analyze` and all of D2's work as
 well as the Vite build, as they're all built on it, and a new module's tests go back to Node's own
 runner. What's left is the tree as it was at 3bbfd540, V1b's join and the last one before Vite,
-plus whatever else has come in since D2's join, so V1's rule that Bifrost only takes a whole build
-and its folder watcher stay. The last line puts back the one commit of V2a's lane that has nothing
-to do with Vite: at 3bbfd540 the workspace's check that old-clients.sh runs every real-host suite
-failed on V1b's Build timing suite, which only runs when it's asked for, and 3c07019e made the
-check leave such suites out. A join's revert stops on a conflict if a later commit changed the same
-lines, and only this section's own changes are taken out first, so check
-`git log --oneline 382a9c4e.. -- modules docs` for anything else that touched what the joins
-revert, and revert that first too.
+so V1's rule that Bifrost only takes a whole build and its folder watcher stay. The last line puts
+back the one commit of V2a's lane that has nothing to do with Vite: at 3bbfd540 the workspace's
+check that old-clients.sh runs every real-host suite failed on V1b's Build timing suite, which
+only runs when it's asked for, and 3c07019e made the check leave such suites out. Only joins come
+out first, so check `git log --oneline --no-merges --first-parent 382a9c4e..` for a commit made
+straight onto the branch since D2's join, and revert that first too.
 
 Then put the workspace back on esbuild and check it, from the repo's root:
 
@@ -1135,13 +1138,12 @@ it needs that branch kept after the squash as well:
 
 ```sh
 git switch -c back-to-node-test feat/heimdall-integration
-section='/^### Going back to the esbuild build/,/^3\. Run `pnpm remove vitest`/'
-git revert --no-edit \
-  $(git log --format=%h --no-patch -L "$section:docs/writing-modules.md" 382a9c4e..)
+git revert --no-edit -m 1 $(git log --format=%h --merges --first-parent 382a9c4e..)
 git revert --no-edit -m 1 382a9c4e 91e14360
 ```
 
-The first revert takes out this section's own later changes, as in the esbuild steps, and then:
+The first revert takes out every join since D2's, newest first, as in the esbuild steps, with the
+same cost and the same way to put back what doesn't depend on the two joins below, and then:
 
 | Join | Lane | What it takes with it |
 | --- | --- | --- |
@@ -1150,8 +1152,8 @@ The first revert takes out this section's own later changes, as in the esbuild s
 
 So it costs `bifrost-module test` and `analyze` and all of D2, the fix to where the bundler's
 findings point among it, and keeps the Vite build and `bifrost-module dev`. What's left is the tree
-as it was at ec4e6a57, V3a's join, plus whatever else has come in since D2's join, and the same
-check of `git log --oneline 382a9c4e.. -- modules docs` applies before the joins come out.
+as it was at ec4e6a57, V3a's join, and the same check for commits made straight onto the branch
+applies before the joins come out.
 
 Then, from the repo's root:
 
