@@ -350,11 +350,10 @@ test.for(['SIGINT', 'SIGTERM'] as const)(
     child.kill(signal)
     assert.equal(await ended, signal)
     assert.deepEqual(leftovers(copies), [])
-    // The paused gh goes on once it's let go, so it's gone before its folder is.
+    // The paused gh goes on once it's let go, and fails as its copies have gone, so the test waits
+    // for it to end, not for a release that never comes, and it's gone before its folder is.
     fake.resume()
-    const until = Date.now() + 20_000
-    while (fake.release() === null && Date.now() < until) {
-      await new Promise(resolve => setTimeout(resolve, 20))
-    }
+    await fake.finished()
+    assert.equal(fake.release(), null, 'gh found the copies the signal took away')
   },
 )

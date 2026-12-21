@@ -12,7 +12,8 @@
 // - pause makes the first call whose arguments start with it wait until the test resumes it, so a
 //   test can change the module while the release waits on GitHub.
 // - fail makes any call whose arguments start with it print a server error and exit 1.
-// Anything else exits 1 too.
+// Anything else exits 1 too. Each call notes its end, so a test can wait until none is running,
+// and a paused call whose folder has gone ends rather than waiting for ever.
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -44,6 +45,8 @@ export interface FakeGh {
   // paused resolves once the call pause names is waiting, and resume lets it go on.
   paused(): Promise<void>
   resume(): void
+  // finished resolves once every call so far has ended, however it ended.
+  finished(): Promise<void>
   // The release as it is now, null when there isn't one.
   release(): { assets: FakeAsset[] } | null
 }
@@ -56,6 +59,12 @@ import { basename, join } from 'node:path'
 const folder = process.argv[2]
 const args = process.argv.slice(3)
 appendFileSync(join(folder, 'calls.jsonl'), JSON.stringify(args) + '\\n')
+// The call notes its end however it ends, a crash included, unless its folder has already gone.
+process.on('exit', () => {
+  try {
+    appendFileSync(join(folder, 'ended'), 'ended\\n')
+  } catch {}
+})
 const statePath = join(folder, 'state.json')
 const state = JSON.parse(readFileSync(statePath, 'utf8'))
 const stop = text => {
@@ -67,7 +76,11 @@ if (state.fail && args.join(' ').startsWith(state.fail)) {
 }
 if (state.pause && args.join(' ').startsWith(state.pause) && !existsSync(join(folder, 'paused'))) {
   writeFileSync(join(folder, 'paused'), '')
-  while (!existsSync(join(folder, 'resume'))) await new Promise(resolve => setTimeout(resolve, 10))
+  // A test that ends without letting the call go takes the folder with it, and the call ends too.
+  while (!existsSync(join(folder, 'resume'))) {
+    if (!existsSync(folder)) process.exit(1)
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
 }
 if (state.hang && args.join(' ').startsWith(state.hang)) {
   if (state.ignoreTerm) process.on('SIGTERM', () => {})
@@ -116,6 +129,16 @@ export function fakeGh(t: TestContext, options: FakeGhOptions = {}): FakeGh {
   const run = [process.execPath, join(folder, 'gh.mjs'), folder].map(quote).join(' ')
   writeFileSync(gh, `#!/bin/sh\nexec ${run} "$@"\n`)
   chmodSync(gh, 0o755)
+  // The lines in one of the fake's files, none when it isn't there yet.
+  const lines = (name: string) => {
+    try {
+      return readFileSync(join(folder, name), 'utf8')
+        .split('\n')
+        .filter(line => line !== '')
+    } catch {
+      return []
+    }
+  }
   return {
     gh,
     calls() {
@@ -138,6 +161,13 @@ export function fakeGh(t: TestContext, options: FakeGhOptions = {}): FakeGh {
       }
     },
     resume: () => writeFileSync(join(folder, 'resume'), ''),
+    async finished() {
+      const end = Date.now() + 20_000
+      while (lines('ended').length < lines('calls.jsonl').length) {
+        if (Date.now() > end) throw new Error('a call to the fake gh never ended')
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+    },
     release() {
       const state = JSON.parse(readFileSync(join(folder, 'state.json'), 'utf8'))
       return state.release as { assets: FakeAsset[] } | null
