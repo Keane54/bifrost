@@ -1,13 +1,24 @@
 // What the build's readers and its bundle step share, kept apart from the bundler so the manifest's
 // and the sample data's readers, and anything that imports them, such as the module compiler, load
-// without Vite: the error a build refuses with, reading one of the module's files, and the hash a
-// built manifest gives its code.
+// without Vite: the names of the module's files when nothing names them, the error a build refuses
+// with, reading one of the module's files, and the hash a built manifest gives its code.
 import type { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import type { Finding } from '../format.ts'
+
+// The names a build reads and writes when its options leave them out, kept in this one place, which
+// loads no bundler, so the build, the dev command, the module compiler and Eir all read the same
+// ones and dev watches exactly the files a build reads.
+export const buildDefaults = Object.freeze({
+  entry: 'src/module.tsx',
+  manifest: 'bifrost-module.json',
+  sampleData: 'sample-data.json',
+  tsconfig: 'tsconfig.json',
+  out: 'dist',
+})
 
 // A module the build won't make, with the reason in plain words, and for a bundle it refused, what
 // it found, a finding each.

@@ -12,6 +12,7 @@ import type {
   ModuleCompiler,
   ModuleInput,
 } from '../build/compiler/index.ts'
+import { buildDefaults } from '../build/files.ts'
 import type { Manifest } from '../build/manifest.ts'
 import { parseManifest } from '../build/manifest.ts'
 import type { Read } from './files.ts'
@@ -63,12 +64,12 @@ export class Look {
 
   // The manifest's name from the module's folder.
   get manifestFile(): string {
-    return this.nameOf(this.module.manifest ?? 'bifrost-module.json')
+    return this.nameOf(this.module.manifest ?? buildDefaults.manifest)
   }
 
   // The module's own tsconfig's name from its folder.
   get tsconfigFile(): string {
-    return this.nameOf(this.module.tsconfig ?? 'tsconfig.json')
+    return this.nameOf(this.module.tsconfig ?? buildDefaults.tsconfig)
   }
 
   // A file as it's named from the module's folder, with / between folders, however it was given.
@@ -85,7 +86,10 @@ export class Look {
   // folders, as the compiler names a file, or its name as given when it isn't there.
   realNameOf(file: string): string {
     try {
-      const real = relative(realpathSync(resolve(this.module.root)), realpathSync(this.pathOf(file)))
+      const real = relative(
+        realpathSync(resolve(this.module.root)),
+        realpathSync(this.pathOf(file)),
+      )
       return real.split(sep).join('/')
     } catch {
       return this.nameOf(file)

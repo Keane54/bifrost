@@ -1839,8 +1839,9 @@ test('aMissingOrIncompatibleTypeScriptSaysWhatToInstall', t => {
 //
 // Eir, the remedies in src/eir, sits on top of the compiler, which never knows it's there. Eir
 // reaches the compiler only through its public face, compiler/index.ts, reads manifests through
-// the build's own reader in manifest.ts, and takes nothing else outside its folder but Node's own
-// modules, so it never loads TypeScript, a bundler, module-build.ts or the build entry. Only the
+// the build's own reader in manifest.ts and the names of the module's files from files.ts, which
+// that reader loads anyway, and takes nothing else outside its folder but Node's own modules, so
+// it never loads TypeScript, a bundler, module-build.ts or the build entry. Only the
 // bifrost-module command calls it: not the build, not the compiler and nothing a module bundles.
 //
 // The same goes for the bundler: only the Vite layer, build/vite.ts, imports Vite, Rolldown or
@@ -1894,7 +1895,11 @@ test('onlyTheModuleCompilersAdapterImportsTypeScript', () => {
             .join('/')
         : specifier,
     )
-  const eirMayReach = ['framework/src/build/compiler/index.ts', 'framework/src/build/manifest.ts']
+  const eirMayReach = [
+    'framework/src/build/compiler/index.ts',
+    'framework/src/build/manifest.ts',
+    'framework/src/build/files.ts',
+  ]
   let eirFiles = 0
   for (const file of files) {
     const name = relative(modules, file).split(sep).join('/')

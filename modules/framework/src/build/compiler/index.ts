@@ -45,6 +45,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { buildDefaults } from '../files.ts'
 import type { Manifest } from '../manifest.ts'
 import { byCodePoint, parseManifest } from '../manifest.ts'
 import { floorLimited, hostExcluded, minimumMacOS } from '../module-runtime.ts'
@@ -589,7 +590,7 @@ export class ModuleCompiler {
     const folder = resolve(module.root)
     if (!existsSync(folder)) throw new ModuleCompilerError(`There's no module folder at ${folder}.`)
     const root = realpathSync(folder)
-    const manifest = module.manifest ?? 'bifrost-module.json'
+    const manifest = module.manifest ?? buildDefaults.manifest
     const file = (name: string) => {
       const path = resolve(root, name)
       if (!existsSync(path)) throw new ModuleCompilerError(`There's no ${name} in ${root}.`)
@@ -602,8 +603,8 @@ export class ModuleCompiler {
     return {
       files: {
         root,
-        tsconfig: file(module.tsconfig ?? 'tsconfig.json'),
-        entry: file(module.entry ?? 'src/module.tsx'),
+        tsconfig: file(module.tsconfig ?? buildDefaults.tsconfig),
+        entry: file(module.entry ?? buildDefaults.entry),
       },
       name: relative(root, manifestPath).split(sep).join('/'),
       manifestPath,
