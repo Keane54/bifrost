@@ -1109,8 +1109,11 @@ test('theCheckStillShowsWhatsWrongInTheModuleAndWhatItDeclares', async t => {
     duplicates.map(({ code, message }) => ({ code, message })),
     [0, 1].map(() => ({ code: 'TS2300', message: "Duplicate identifier 'PropertyKey'." })),
   )
-  assert.match(String(duplicates[0]?.file), /\/lib\.es5\.d\.ts$/)
-  assert.equal(duplicates[1]?.file, 'src/globals.d.ts')
+  // TypeScript sorts them by full path, so which comes first depends on where the temporary folder
+  // is beside the checkout, and only the two places are held.
+  const places = duplicates.map(each => String(each.file))
+  assert.equal(places.filter(file => /\/lib\.es5\.d\.ts$/.test(file)).length, 1, places.join())
+  assert.equal(places.filter(file => file === 'src/globals.d.ts').length, 1, places.join())
 
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-base-')))
   t.onTestFinished(() => rmSync(base, { recursive: true, force: true }))
