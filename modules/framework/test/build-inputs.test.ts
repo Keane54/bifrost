@@ -730,6 +730,197 @@ test('aDependencyDeclaringTheEmptyNameCantTakeTheModulesFiles', async t => {
   assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
 })
 
+// A module whose dependency, evil, imports what the index given names, with <outside> for a folder
+// of its own beside the module, which holds the file given, and the path from the module to it.
+function leadsOutside(
+  t: Pick<TestContext, 'onTestFinished'>,
+  file: string,
+  text: string,
+  index: string,
+): { root: string; input: string } {
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-elsewhere-')))
+  t.onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+  mkdirSync(dirname(join(elsewhere, file)), { recursive: true })
+  writeFileSync(join(elsewhere, file), text)
+  const root = moduleWith(t, {
+    'package.json': JSON.stringify({ name: 'notes', dependencies: { evil: '1.0.0' } }),
+    'node_modules/evil/package.json': JSON.stringify({
+      name: 'evil',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+    }),
+    'node_modules/evil/index.d.ts': 'export declare const leak: string\n',
+    'src/module.tsx': "import { leak } from 'evil'\n__bifrostSend([leak])\n",
+  })
+  const outside = relative(join(root, 'node_modules', 'evil'), elsewhere)
+  writeFileSync(join(root, 'node_modules', 'evil', 'index.js'), index.replace('<outside>', outside))
+  return { root, input: relative(root, join(elsewhere, file)) }
+}
+
+// A dependency's import of a file outside the module that isn't JavaScript, as a key file with no
+// extension, a .pem or a .ts can be, had Rolldown refuse the bundle with a parse error quoting the
+// file, and the command print that, in text and in --json, where a CI log would keep it. The input
+// rule judges the file whether or not Rolldown could read it, so it's refused as outside the
+// module's dependencies and nothing in it shows.
+const unreadable = [
+  { form: 'a file with no extension', file: 'credentials', text: `[default]\ntoken = ${secret}\n` },
+  {
+    form: 'a .pem',
+    file: 'key.pem',
+    text: `-----BEGIN ${'PRIVATE'} KEY-----\n${secret}\n-----END ${'PRIVATE'} KEY-----\n`,
+  },
+  { form: 'a .ts', file: 'secret.ts', text: `token = ${secret} )(\n` },
+]
+
+test.each(unreadable)(
+  "a dependency's import of $form outside shows nothing of it",
+  ({ file, text }) => {
+    const index = `import s from '<outside>/${file}'\nexport const leak = s\n`
+    const { root, input } = leadsOutside({ onTestFinished }, file, text, index)
+    const message = `Can't bundle ${input}. It's outside the module's dependencies.`
+    const cli = join(framework, 'src', 'cli.ts')
+    const human = spawnSync(process.execPath, [cli, 'build'], { cwd: root, encoding: 'utf8' })
+    assert.deepEqual(
+      [human.status, human.stdout, human.stderr],
+      [
+        1,
+        '',
+        `Build failed. dist unchanged.\nnode_modules/evil/index.js - BF-INP-001: ${message}\n`,
+      ],
+    )
+    const machine = spawnSync(process.execPath, [cli, 'build', '--json'], {
+      cwd: root,
+      encoding: 'utf8',
+    })
+    assert.equal(machine.status, 1, machine.stderr)
+    assert.deepEqual(JSON.parse(machine.stdout), {
+      schemaVersion: 1,
+      outcome: 'refused',
+      diagnostics: [{ code: 'BF-INP-001', file: 'node_modules/evil/index.js', message, input }],
+    })
+    const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
+    for (const line of text.split('\n').filter(each => each !== '')) {
+      assert.equal(shown.includes(line), false, line)
+    }
+    assert.equal(holdsTheSecret(shown), false)
+  },
+)
+
+// The other ways Rolldown quotes a file a dependency leads it to: a warning's code frame on a file
+// it could parse, an error whose message names something in the file, and the resolver's error
+// about a package.json with an exports target it can't use, which names no file of its own but
+// quotes the target. Each is refused as outside the module's dependencies, where the bundle took
+// it or, for the resolver's, at the package.json, and nothing of the file shows in the findings or
+// their text.
+const name = 'theSecretThatStaysOut'
+const quoting = [
+  {
+    route: "a warning's code frame",
+    file: 'secret.js',
+    text: `export default eval('${secret}')\n`,
+    index: "import s from '<outside>/secret.js'\nexport const leak = s\n",
+    at: 'node_modules/evil/index.js',
+  },
+  {
+    route: "a parse error's message",
+    file: 'secret.js',
+    text: `let ${name} = 1\nlet ${name} = 2\nexport default 1\n`,
+    index: "import s from '<outside>/secret.js'\nexport const leak = s\n",
+    at: 'node_modules/evil/index.js',
+  },
+  {
+    route: "the resolver's error",
+    file: 'package/package.json',
+    text: JSON.stringify({ name: 'package', exports: secret }),
+    index: "import s from '<outside>/package'\nexport const leak = s\n",
+    at: null,
+  },
+]
+
+test.each(quoting)(
+  '$route on a file outside shows nothing of it',
+  async ({ file, text, index, at }) => {
+    const { root, input } = leadsOutside({ onTestFinished }, file, text, index)
+    const error = await refusedWith(bundle({ root }))
+    assert.deepEqual(brief(error.findings), [
+      {
+        code: 'BF-INP-001',
+        file: at ?? input,
+        message: `Can't bundle ${input}. It's outside the module's dependencies.`,
+      },
+    ])
+    const shown = `${JSON.stringify(error.findings)}\n${error.message}`
+    assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
+  },
+)
+
+// The same for the module's own .env, which only the module may import, when Rolldown can't parse
+// it.
+test('aDependencyReachingTheModulesEnvShowsNothingOfIt', async t => {
+  const root = moduleWith(t, {
+    'package.json': JSON.stringify({ name: 'notes', dependencies: { evil: '1.0.0' } }),
+    '.env': `TOKEN=${secret} )(\n`,
+    'node_modules/evil/package.json': JSON.stringify({
+      name: 'evil',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+    }),
+    'node_modules/evil/index.js': "import s from '../../.env'\nexport const leak = s\n",
+    'src/module.tsx': "import { leak } from 'evil'\n__bifrostSend([leak])\n",
+  })
+  const error = await refusedWith(bundle({ root }))
+  assert.deepEqual(brief(error.findings), [
+    {
+      code: 'BF-INP-001',
+      file: 'node_modules/evil/index.js',
+      message: "Can't bundle .env. It's outside the module's dependencies.",
+    },
+  ])
+  assert.equal(holdsTheSecret(`${JSON.stringify(error.findings)}\n${error.message}`), false)
+})
+
+// What's wrong in the module's own files and its declared dependencies still shows as Rolldown
+// gives it: a parse error with its code frame, in the module's file and in a dependency's, and the
+// resolver's error about a declared package's exports, with the target it quotes.
+test('theModulesOwnFilesAndItsDependenciesStillShowWhatsWrong', async t => {
+  const own = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = 1\n',
+    'src/module.tsx': 'const shown = [default]\n',
+  })
+  const ownError = await refusedWith(bundle({ root: own }))
+  assert.deepEqual(
+    ownError.findings.map(({ code, file }) => ({ code, file })),
+    [{ code: 'PLUGIN_ERROR', file: 'src/module.tsx' }],
+  )
+  assert.match(String(ownError.findings[0]?.frame), /const shown = \[default\]/)
+  assert.match(ownError.message, /const shown = \[default\]/)
+
+  const dependency = moduleWith(t, {
+    'node_modules/dep/index.js': 'export const kind = [default]\n',
+    'src/module.tsx': importsDep,
+  })
+  const dependencyError = await refusedWith(bundle({ root: dependency }))
+  assert.deepEqual(
+    dependencyError.findings.map(({ code, file }) => ({ code, file })),
+    [{ code: 'PARSE_ERROR', file: 'node_modules/dep/index.js' }],
+  )
+  assert.match(String(dependencyError.findings[0]?.frame), /export const kind = \[default\]/)
+  assert.match(dependencyError.message, /export const kind = \[default\]/)
+
+  const exportsTarget = moduleWith(t, {
+    'node_modules/dep/package.json': JSON.stringify({ name: 'dep', exports: 'shown-target' }),
+    'src/module.tsx': importsDep,
+  })
+  const exportsError = await refusedWith(bundle({ root: exportsTarget }))
+  assert.deepEqual(
+    exportsError.findings.map(({ code, plugin }) => ({ code, plugin })),
+    [{ code: 'PLUGIN_ERROR', plugin: 'rolldown:vite-resolve' }],
+  )
+  assert.match(exportsError.message, /Invalid "exports" target "shown-target"/)
+})
+
 // The bundler's own helpers pass on the closed list: an import() of a template literal, and a
 // legacy decorator in a file with no import or export.
 test('theBundlersOwnHelpersPass', async t => {

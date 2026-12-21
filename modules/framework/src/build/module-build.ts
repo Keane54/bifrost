@@ -9,14 +9,16 @@
 // read (inputs.ts) and the syntax guard on the code it made (syntax.ts), then the 4 MiB limit and
 // codeSha256 on module.js's real bytes, and only then does publish.ts put the build in the out
 // folder. Each refusal of the bundle step's is a finding with a stable code, Bifrost's own BF code
-// or Rolldown's as it came, all rendered by format.ts.
+// or Rolldown's as it came, all rendered by format.ts, apart from one about a file the input rule
+// didn't let in, as Rolldown's quote the code they're about, which gives way to the rule's refusal
+// of the file.
 //
 // The dev command builds through this same path for every edit, with a session (BuildSession) that
 // changes where the check runs, which lock the publication uses and when a newer edit makes the
 // build outdated, and hears what the bundle read, and nothing about the order or what stops a
 // build.
 import { Buffer } from 'node:buffer'
-import { lstatSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { moduleLimits } from '../blocks/schema.ts'
@@ -26,7 +28,7 @@ import type { Checked, Diagnose, Validation } from './check.ts'
 import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
 import { BuildError, buildDefaults, sha256 } from './files.ts'
-import type { Declarations, Judged, Owner } from './inputs.ts'
+import type { Declarations, InputRecord, Judged, Owner } from './inputs.ts'
 import { checkInputs, inputCodes } from './inputs.ts'
 import { byCodePoint, readManifest } from './manifest.ts'
 import type { HeldLock } from './publish.ts'
@@ -126,29 +128,46 @@ async function bundleStep(
   const refuse = (findings: readonly Finding[]): never => {
     throw new BuildError(options.heading ?? formatText({ findings }), findings)
   }
-  // Rolldown can refuse the bundle after the input rule has run, as when it writes the chunk, so
-  // what the rule found goes with Rolldown's errors.
+  // The rule's verdict on what the bundle read, as far as it got, or on nothing at all for one
+  // that stopped before the rule ran, which leaves only the module's own files to show.
+  const judged = bundled.inspected ?? (await checkInputs(nothingRead, rule, async () => null))
+  // Rolldown's logs, its changes and the guard's refusals each say which file they're about, and
+  // Rolldown's quote the code there, so one about a file the rule didn't let in is left out, and
+  // the file is refused in its place, unless the rule already refused it.
+  const refused = [...judged.findings]
+  const shownOnly = <T>(items: readonly T[], names: (item: T) => readonly (string | undefined)[]) =>
+    items.filter(item => {
+      const outside = names(item).flatMap(name => {
+        const finding = name === undefined ? null : judged.outside(name)
+        return finding === null ? [] : [finding]
+      })
+      for (const each of outside) {
+        if (!refused.some(finding => finding.input === each.input)) refused.push(each)
+      }
+      return outside.length === 0
+    })
+  const logs = shownOnly(bundled.logs, namesOf)
+  // Rolldown can refuse the bundle after the input rule has run, as when it writes the chunk, or
+  // before it, as when it can't parse a file, so what the rule found goes with Rolldown's errors.
   if (bundled.code === null || bundled.inspected === null) {
-    const judged = bundled.inspected?.findings ?? []
-    return refuse([
-      ...judged,
-      ...unreported(bundled.logs, judged).map(log => logFinding(log, shown)),
-    ])
+    return refuse([...refused, ...unreported(logs, refused).map(log => logFinding(log, shown))])
   }
-  const { code, map, inspected, changes, logs } = bundled
-  const owners = inspected.owners
+  const { code, map, changes } = bundled
+  const owners = judged.owners
   const parse = await parser()
-  const guarded = checkSyntax(code, parse).map(refusal => {
-    const place = whereIs(code, map, refusal.offset)
+  const placed = checkSyntax(code, parse).map(refusal => ({
+    refusal,
+    place: whereIs(code, map, refusal.offset),
+  }))
+  const guarded = shownOnly(placed, ({ place }) => [place.file]).map(({ refusal, place }) => {
     const owner = owners.get(place.file) ?? null
     const file = isAbsolute(place.file) ? shown(place.file) : place.file
     return syntaxFinding(refusal, { ...place, file }, owner?.module === false ? owner : null)
   })
-  const refusals = [
-    ...inspected.findings,
-    ...changes.map(change => changeFinding(change, shown, owners)),
-    ...guarded,
-  ]
+  const changed = shownOnly(changes, change => namesOf(change.log)).map(change =>
+    changeFinding(change, shown, owners),
+  )
+  const refusals = [...refused, ...changed, ...guarded]
   if (refusals.length > 0) {
     refuse([...refusals, ...unreported(logs, refusals).map(log => logFinding(log, shown))])
   }
@@ -172,6 +191,41 @@ function unreported(logs: readonly BundlerLog[], refusals: readonly Finding[]): 
     if (log.code === 'MISSING_GLOBAL_NAME') return !refused.has(log.id)
     return true
   })
+}
+
+// The files a log is about: where it is, the module it's about and, for an import, the module the
+// import names, or for a log with none of those, such as the resolver's error about a package.json,
+// every file its message names by its full path.
+function namesOf(log: BundlerLog): readonly (string | undefined)[] {
+  const named = [log.loc?.file, log.id, log.exporter]
+  return named.some(each => each !== undefined) ? named : pathsIn(log.message)
+}
+
+// Each file a message names by its full path: from a / that starts a word to the end of the line or
+// a quote, cut back a space at a time until it names a file, as a path can have spaces in it.
+function pathsIn(message: string): string[] {
+  const paths: string[] = []
+  for (const [text] of message.matchAll(/(?<![^\s"'`(])\/[^\n"'`]*/g)) {
+    for (let words = text; words !== ''; ) {
+      const path = words.replace(/[\s.,:;)]+$/, '')
+      if (existsSync(path)) {
+        paths.push(path)
+        break
+      }
+      const space = words.lastIndexOf(' ')
+      words = space <= 0 ? '' : words.slice(0, space)
+    }
+  }
+  return paths
+}
+
+const nothingRead: InputRecord = {
+  modules: [],
+  builtins: [],
+  standIns: [],
+  stylesheets: [],
+  workers: [],
+  assetUrls: [],
 }
 
 const owned = (owner: Owner): OwnedBy | null =>
