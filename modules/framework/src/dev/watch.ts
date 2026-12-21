@@ -22,6 +22,15 @@
 // only tells of names directly in it. Nothing below it is walked, so a missing import never has the
 // watcher look through the workspace or node_modules.
 //
+// The system can refuse a watch, as it does with EMFILE once descriptors run out, by throwing or
+// by an error once the watch is made, and asking again at once would only be refused again, so a
+// refused watch waits before it's tried again: 1 s after the first refusal, then twice as long each
+// time, up to 32 s. No look tries it before then, whatever asks for the look, and a timer asks for
+// one when the wait's over, so the watch comes back whether or not the poll runs. Meanwhile the
+// poll finds what the watch would have, at its usual interval. A watch that stays up for as long as
+// its last wait starts from 1 s again if it's ever refused. An error from a watch that's already
+// been replaced says nothing about the one there now, so it's ignored.
+//
 // Looks coalesce: a hint while one is waiting adds nothing, and the look clears it as it starts, so
 // a hint while it runs gives exactly one more. A file that joins the watched set gets a first
 // snapshot that reports nothing, unless it changed after the build that read it began. The out
@@ -131,6 +140,19 @@ function folderIdentity(path: string): string | null {
 
 const skipped = (name: string) => name.startsWith('.') || name.endsWith('~')
 
+// How long a watch waits before it's tried again after its count-th refusal in a row, in
+// milliseconds: 1 s, then twice as long each time, up to 32 s.
+function waitAfter(count: number): number {
+  return Math.min(1000 * 2 ** (count - 1), 32_000)
+}
+
+// Whether a watch threw because what it's on went between the look and the watch, which the next
+// look finds out, rather than because the system refused it.
+function isGone(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
 // Where a missing path would appear: the nearest folder above it that's there, and the first name
 // under that folder on the way to the path, less its extension.
 function nearest(path: string): { readonly folder: string; readonly stem: string } {
@@ -211,6 +233,11 @@ export function watchModule(
   const streams = new Map<string, { identity: string | null; watcher: FSWatcher | null }>()
   // The FSEvents watch on the nearest folder above each missing path, by the folder.
   const nearby = new Map<string, { identity: string | null; watcher: FSWatcher | null }>()
+  // Each watch the system refused, by its kind and path: how many times in a row, when it may be
+  // tried again, and when the last try the system took was made, if it took one since.
+  const refused = new Map<string, { count: number; due: number; tried: number | null }>()
+  // The timer that asks for a look when the soonest wait is over.
+  let retry: ReturnType<typeof setTimeout> | null = null
   let scheduled = false
   let closed = false
 
@@ -228,47 +255,91 @@ export function watchModule(
     armed.delete(path)
   }
 
+  // Whether a watch may be tried now: one the system hasn't refused, or one whose wait is over.
+  const due = (key: string) => (refused.get(key)?.due ?? 0) <= Date.now()
+
+  // Notes that the system refused a watch, so it waits its turn, and sets the timer for the soonest
+  // wait to end.
+  const refuse = (key: string) => {
+    const count = (refused.get(key)?.count ?? 0) + 1
+    refused.set(key, { count, due: Date.now() + waitAfter(count), tried: null })
+    schedule()
+  }
+
+  const schedule = () => {
+    if (retry !== null) clearTimeout(retry)
+    retry = null
+    if (closed) return
+    const now = Date.now()
+    const waits = [...refused.values()].flatMap(each => (each.due > now ? [each.due - now] : []))
+    if (waits.length === 0) return
+    retry = setTimeout(
+      () => {
+        retry = null
+        schedule()
+        hint()
+      },
+      Math.min(...waits),
+    )
+  }
+
   // A kqueue watch on the file, in place of any on an inode it no longer has, which says whether
-  // it made one.
+  // it made one. A refused one isn't tried again until its wait is over.
   const arm = (path: string, ino: bigint): boolean => {
     disarm(path)
-    if (!sources.kqueue) return false
+    const key = `file ${path}`
+    if (!sources.kqueue || !due(key)) return false
     try {
       const watcher = watch(path, { persistent: true }, () => hint())
       watcher.on('error', () => {
-        if (armed.get(path)?.watcher === watcher) disarm(path)
+        if (armed.get(path)?.watcher !== watcher) return
+        disarm(path)
+        refuse(key)
         hint()
       })
       armed.set(path, { watcher, ino })
+      const failed = refused.get(key)
+      if (failed !== undefined) failed.tried = Date.now()
       return true
-    } catch {
-      // Gone between the lstat and the watch. The look after the next hint finds out.
+    } catch (error) {
+      // Gone between the lstat and the watch, which the look after the next hint finds out, or
+      // refused.
+      if (!isGone(error)) refuse(key)
       return false
     }
   }
 
   // The folder's FSEvents stream, made again when the folder is a new one, into its subfolders for
-  // a source folder, and for the folder above a missing path, only of the names directly in it.
+  // a source folder, and for the folder above a missing path, only of the names directly in it. A
+  // refused one isn't tried again until its wait is over.
   const stream = (folder: string, recursive = true) => {
     const kept = recursive ? streams : nearby
+    const key = `${recursive ? 'folder' : 'nearby'} ${folder}`
     const identity = folderIdentity(folder)
     const known = kept.get(folder)
     if (known !== undefined && known.identity === identity) return
+    if (sources.fsevents && identity !== null && !due(key)) return
     known?.watcher?.close()
-    let watcher: FSWatcher | null = null
-    if (sources.fsevents && identity !== null) {
-      try {
-        watcher = watch(folder, { persistent: true, recursive }, () => hint())
-        watcher.on('error', () => {
-          watcher?.close()
-          kept.set(folder, { identity: null, watcher: null })
-          hint()
-        })
-      } catch {
-        watcher = null
-      }
+    if (!sources.fsevents || identity === null) {
+      kept.set(folder, { identity, watcher: null })
+      return
     }
-    kept.set(folder, { identity, watcher })
+    try {
+      const watcher = watch(folder, { persistent: true, recursive }, () => hint())
+      watcher.on('error', () => {
+        if (kept.get(folder)?.watcher !== watcher) return
+        watcher.close()
+        kept.set(folder, { identity: null, watcher: null })
+        refuse(key)
+        hint()
+      })
+      kept.set(folder, { identity, watcher })
+      const failed = refused.get(key)
+      if (failed !== undefined) failed.tried = Date.now()
+    } catch (error) {
+      kept.set(folder, { identity: null, watcher: null })
+      if (!isGone(error)) refuse(key)
+    }
   }
 
   // What stands in for a missing path in a look: the names that could be it, and their state,
@@ -284,6 +355,11 @@ export function watchModule(
     scheduled = false
     if (closed) return []
     counts.looks += 1
+    // A watch that's been up for as long as its last wait is one the system takes again.
+    const lookedAt = Date.now()
+    for (const [key, each] of refused) {
+      if (each.tried !== null && lookedAt - each.tried >= waitAfter(each.count)) refused.delete(key)
+    }
     for (const folder of set.folders) stream(folder)
     const paths = new Set(set.files.filter(path => !inNever(path)))
     for (const folder of set.folders) for (const path of filesIn(folder, never)) paths.add(path)
@@ -409,6 +485,9 @@ export function watchModule(
     close() {
       closed = true
       if (poll !== null) clearInterval(poll)
+      if (retry !== null) clearTimeout(retry)
+      retry = null
+      refused.clear()
       for (const path of [...armed.keys()]) disarm(path)
       for (const { watcher } of [...streams.values(), ...nearby.values()]) watcher?.close()
       streams.clear()
