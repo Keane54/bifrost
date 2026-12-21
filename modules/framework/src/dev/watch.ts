@@ -19,6 +19,10 @@
 // a hint while it runs gives exactly one more. A file that joins the watched set gets a first
 // snapshot that reports nothing, unless it changed after the build that read it began. The out
 // folder is never looked into or watched, so a publication never looks like an edit.
+//
+// A look costs an lstat a file on the main thread, and each file holds a kqueue descriptor.
+// Measured under --bench, 35 files take 1.4 ms a look and 2,000 files 12.7 ms, about 31 ms of CPU
+// a second while idle, with 2,013 descriptors open.
 import type { FSWatcher } from 'node:fs'
 import { lstatSync, readdirSync, statSync, watch } from 'node:fs'
 import { join, relative, sep } from 'node:path'

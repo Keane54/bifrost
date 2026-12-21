@@ -76,12 +76,16 @@ Run it in a module's folder, usually through the module's own scripts:
   same checks and the same publication as `build`, so a type error or a bundle the build would
   refuse leaves `dist` as it was, and when you save again before a build finishes, only the newest
   edit's build reaches `dist`. The type check runs in a worker thread beside the bundle. dev
-  watches `src`, the files the last build read, the manifest, the sample data and the config
-  files, through kqueue, with a poll every second for anything that misses, and never `dist`. It
-  holds `dist`'s lock while it runs, so a `bifrost-module build` beside it waits and then refuses.
-  Without `--json` it shows what each build found, as `build` does, and with it, each build is one
-  line of JSON on stdout, with what it built and how long the type check, the bundle and the
-  publication took, or why it stopped. It takes `--allow-unchecked` too.
+  watches `src`, the files the type check and the bundle read, the manifest, the sample data and
+  the config files, through kqueue, with a poll every second for anything that misses, and never
+  `dist`. Each watched file holds a file watch open and is looked at once a second, which costs a
+  few milliseconds of CPU a second for a scaffolded module's 35 files and about 30 for a module
+  whose build reads 2,000. It holds `dist`'s lock while it runs, so a `bifrost-module build`
+  beside it waits and then refuses. Without `--json` it shows what each build found, as `build`
+  does, and with it, each build is one line of JSON on stdout, with what it built and how long the
+  type check, the bundle and the publication took, or why it stopped. It takes
+  `--allow-unchecked` too. dev keeps the SDK it started with, so after you update the framework,
+  TypeScript or Vite, stop it and start it again.
 - `bifrost-module release <tag>` checks the tag is the manifest's version, builds, and attaches
   `bifrost-module.json` and `module.js` to the tag's GitHub release with `gh`, then checks GitHub's
   checksums match. It won't add files to a release that already has them, as Bifrost won't use
