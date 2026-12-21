@@ -419,7 +419,7 @@ test('theReleaseJobsKeepTheirRoles', () => {
   const publish = job('npm-publish')
   const publishKeys = jobKeys(publish)
   assert.equal(publishKeys.get('needs'), '[check, publish, npm-pack]')
-  assert.equal(publishKeys.get('if'), "inputs.mode == 'release'")
+  assert.equal(publishKeys.get('if'), "inputs.mode == 'release' && inputs.publish_npm == true")
   assert.equal(publishKeys.get('environment'), 'npm')
   assert.deepEqual(under(publish, 'permissions', 4), ['contents: read', 'id-token: write'])
   assert.equal(namesSecrets(publish), false)
@@ -547,12 +547,15 @@ test('thePackJobWritesTheReleasesVersionAndRepository', t => {
   }
 })
 
-// Runs one of npm-publish's steps with a fake npm, which logs what it's asked, answers --version
-// with the version given and view with the version only for the packages listed.
+// Runs one of npm-publish's steps with a fake npm, which logs what it's asked and answers
+// --version with the version given. view answers with the version for a package listed before the
+// step, or one the step published once npm has been asked about it lag more times (none when it's
+// left out, and never for a lag of -1), as the registry can take a moment to list what it's just
+// taken. sleep is a stand-in that logs and returns at once.
 function runPublishStep(
   t: TestContext,
   name: string,
-  options: { npmVersion?: string; listed?: string[]; tarballs?: string[] },
+  options: { npmVersion?: string; listed?: string[]; tarballs?: string[]; lag?: number },
 ) {
   const root = tempFolder(t)
   const bin = join(root, 'bin')
@@ -566,15 +569,28 @@ function runPublishStep(
       'case "$1" in',
       '  --version) echo "$FAKE_NPM_VERSION" ;;',
       '  view)',
-      '    case " $LISTED " in',
-      '      *" $2 "*) echo "${2##*@}" ;;',
-      '      *) echo "npm error code E404" >&2; exit 1 ;;',
-      '    esac ;;',
+      '    count="$NPM_STATE/$(echo "$2" | tr / _)"',
+      '    version=$(echo "$2" | sed "s/.*@//")',
+      '    case " $LISTED " in *" $2 "*) echo "$version"; exit 0 ;; esac',
+      '    if [ -f "$count" ] && [ "$FAKE_NPM_LAG" -ge 0 ]; then',
+      '      seen=$(cat "$count")',
+      '      if [ "$seen" -ge "$FAKE_NPM_LAG" ]; then echo "$version"; exit 0; fi',
+      '      echo $((seen + 1)) > "$count"',
+      '    fi',
+      '    echo "npm error code E404" >&2; exit 1 ;;',
+      '  publish)',
+      '    spec=$(basename "$2" .tgz | sed "s/^bifrost-modules-\\(.*\\)-\\([^-]*\\)$/\\1@\\2/")',
+      '    echo 0 > "$NPM_STATE/@bifrost-modules_$spec" ;;',
       'esac',
       '',
     ].join('\n'),
   )
   chmodSync(npm, 0o755)
+  const sleep = join(bin, 'sleep')
+  writeFileSync(sleep, '#!/bin/sh\necho "sleep $*" >> "$NPM_LOG"\n')
+  chmodSync(sleep, 0o755)
+  const state = join(root, 'npm-state')
+  mkdirSync(state)
   const packages = join(root, 'temp', 'npm')
   mkdirSync(packages, { recursive: true })
   const tarballs = options.tarballs ?? [
@@ -594,6 +610,8 @@ function runPublishStep(
       NPM_LOG: log,
       FAKE_NPM_VERSION: options.npmVersion ?? '11.6.2',
       LISTED: (options.listed ?? []).join(' '),
+      NPM_STATE: state,
+      FAKE_NPM_LAG: String(options.lag ?? 0),
     },
   })
   const calls = readFileSync(log, 'utf8')
@@ -626,13 +644,14 @@ test('aRerunPublishesOnlyWhatNpmHasntGot', t => {
   const publishOf = (packages: string, file: string) =>
     `publish ${join(packages, file)} --access public --provenance --ignore-scripts`
 
-  // The first run publishes the framework, then the scaffold.
+  // The first run publishes the framework, then, once npm lists it, the scaffold.
   const first = runPublishStep(t, step, {})
   assert.equal(first.status, 0)
   assert.deepEqual(first.calls, [
     view(framework),
     publishOf(first.packages, 'bifrost-modules-module-framework-1.4.0.tgz'),
     view(create),
+    view(framework),
     publishOf(first.packages, 'bifrost-modules-create-module-1.4.0.tgz'),
   ])
 
@@ -642,6 +661,7 @@ test('aRerunPublishesOnlyWhatNpmHasntGot', t => {
   assert.deepEqual(rerun.calls, [
     view(framework),
     view(create),
+    view(framework),
     publishOf(rerun.packages, 'bifrost-modules-create-module-1.4.0.tgz'),
   ])
   assert.match(rerun.stdout, /@bifrost-modules\/module-framework 1\.4\.0 is on npm already/)
@@ -658,6 +678,85 @@ test('aRerunPublishesOnlyWhatNpmHasntGot', t => {
     /The npm-packages artifact has no bifrost-modules-create-module-1\.4\.0\.tgz\./,
   )
 })
+
+// The scaffold pins the framework at its own version, the release's, so it only goes to npm once
+// npm lists that framework. npm can take a moment to list a version it's just taken, so the step
+// asks again every 10 seconds, and after two minutes it stops with the scaffold unpublished, which
+// a re-run finishes. An npm that can't be reached counts as not listing it.
+test('theScaffoldWaitsUntilNpmListsItsFramework', t => {
+  const step = 'Publish the packages'
+  const view = (spec: string) =>
+    `view @bifrost-modules/${spec}@1.4.0 version --userconfig /dev/null`
+  const framework = view('module-framework')
+  const scaffold = /^publish .*bifrost-modules-create-module-1\.4\.0\.tgz /
+
+  const late = runPublishStep(t, step, { lag: 3 })
+  assert.equal(late.status, 0, late.stdout)
+  const afterView = late.calls.slice(late.calls.indexOf(view('create-module')) + 1)
+  assert.deepEqual(afterView.slice(0, -1), [
+    framework,
+    'sleep 10',
+    framework,
+    'sleep 10',
+    framework,
+    'sleep 10',
+    framework,
+  ])
+  assert.match(afterView.at(-1) ?? '', scaffold)
+
+  const never = runPublishStep(t, step, { lag: -1 })
+  assert.equal(never.status, 1)
+  assert.ok(!never.calls.some(call => scaffold.test(call)), `${never.calls}`)
+  // The skip check, the first look and one after each of the 12 waits.
+  assert.equal(never.calls.filter(call => call === framework).length, 14)
+  assert.equal(never.calls.filter(call => call === 'sleep 10').length, 12)
+  assert.equal(
+    never.stdout.split('\n').at(-2),
+    "::error::npm doesn't list @bifrost-modules/module-framework 1.4.0, which the scaffold pins, " +
+      "so the scaffold wasn't published. Re-run this job once npm lists it.",
+  )
+})
+
+// The npm-publish job only runs for a release with publish_npm ticked, so a release leaves npm
+// alone unless it's asked, and a dry run never publishes whatever the box says. npm-pack still
+// builds and packs both packages either way.
+function runsFor(condition: string, inputs: Readonly<Record<string, string | boolean>>): boolean {
+  return condition.split(' || ').some(either =>
+    either.split(' && ').every(term => {
+      const found = /^inputs\.([a-z_]+)(?: == (?:'([^']*)'|(true|false)))?$/.exec(term.trim())
+      if (found === null) throw new Error(`The test can't read the condition ${term}`)
+      const [, name = '', text, flag] = found
+      const value = inputs[name]
+      if (text !== undefined) return value === text
+      if (flag !== undefined) return value === (flag === 'true')
+      return value === true
+    }),
+  )
+}
+
+test('thePublishNpmBoxIsOffUnlessTicked', () => {
+  const dispatch = under(under(workflow.split('\n'), 'on', 0), 'workflow_dispatch', 0)
+  assert.deepEqual(under(under(dispatch, 'inputs', 0), 'publish_npm', 0), [
+    'description: Publish module packages to npm',
+    'type: boolean',
+    'default: false',
+  ])
+  const pack = jobKeys(job('npm-pack')).get('if') ?? ''
+  assert.equal(pack, "needs.check.outputs.version != '' || inputs.mode == 'dry-run'")
+})
+
+test.for([
+  { mode: 'release', publish_npm: true, publishes: true },
+  { mode: 'release', publish_npm: false, publishes: false },
+  { mode: 'dry-run', publish_npm: true, publishes: false },
+  { mode: 'dry-run', publish_npm: false, publishes: false },
+])(
+  'npmPublishRunsOnlyForAReleaseWithTheBoxTicked (a $mode, publish_npm $publish_npm)',
+  ({ mode, publish_npm, publishes }) => {
+    const condition = jobKeys(job('npm-publish')).get('if') ?? ''
+    assert.equal(runsFor(condition, { mode, publish_npm }), publishes)
+  },
+)
 
 // Runs npm-pack's checksum step on two tarballs, then npm-publish's check with the job outputs it
 // wrote, as GitHub hands them over, after the test has had a chance to swap a tarball.
