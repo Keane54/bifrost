@@ -27,7 +27,7 @@ package final class SharedScript: Sendable {
     // nothing and exit 0", and waits for it, so this blocks for as long as the scanner takes.
     package init(_ name: String, text: String, warm: [String]) throws {
         try TestSandbox.require()
-        let parent = FileManager.default.temporaryDirectory.path(percentEncoded: false)
+        let parent = TemporaryFolder.parent
         let base = parent.hasSuffix("/") ? String(parent.dropLast()) : parent
         let gone = "\(TemporaryFolder.goneMark)\(UUID().uuidString)"
         let folder = "\(base)/bifrost-test-\(UUID().uuidString)\(gone)"

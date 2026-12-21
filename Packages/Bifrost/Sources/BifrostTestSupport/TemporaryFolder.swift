@@ -6,8 +6,10 @@ import Foundation
 // the test sandbox, the init records an issue and throws (TestSandbox), so no test writes a
 // real file outside the sandbox.
 //
-// The default folder is in the temp folder of the user. A short folder is /tmp/bk-<8 hex
-// characters>: a socket path in it stays below the limit of 103 bytes.
+// The default folder is in TMPDIR when it's set, so a run can be given a temp folder of its own,
+// and in the user's temp folder otherwise, as Foundation's temporaryDirectory always gives that
+// one whatever TMPDIR says. A short folder is /tmp/bk-<8 hex characters>: a socket path in it
+// stays below the limit of 103 bytes.
 package struct TemporaryFolder: Sendable {
     package struct Failure: Error {
         package var code: Int32
@@ -17,8 +19,7 @@ package struct TemporaryFolder: Sendable {
 
     package init(short: Bool = false) throws {
         try TestSandbox.require()
-        let parent =
-            short ? "/tmp" : FileManager.default.temporaryDirectory.path(percentEncoded: false)
+        let parent = short ? "/tmp" : Self.parent
         let base = parent.hasSuffix("/") ? String(parent.dropLast()) : parent
         while true {
             let name =
@@ -32,6 +33,21 @@ package struct TemporaryFolder: Sendable {
             let code = errno
             if code != EEXIST { throw Failure(code: code) }
         }
+    }
+
+    // Where a folder that isn't short goes: TMPDIR when it names a folder by its full path, and
+    // the user's temp folder otherwise. SharedScript puts its one copy here too, as a hard link to
+    // it has to be on the same disk as the test's folder.
+    package static var parent: String {
+        if let given = ProcessInfo.processInfo.environment["TMPDIR"], given.hasPrefix("/") {
+            var isFolder: ObjCBool = false
+            if FileManager.default.fileExists(atPath: given, isDirectory: &isFolder),
+                isFolder.boolValue
+            {
+                return given
+            }
+        }
+        return FileManager.default.temporaryDirectory.path(percentEncoded: false)
     }
 
     // The file URL of the folder.
