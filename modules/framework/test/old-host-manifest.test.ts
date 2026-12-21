@@ -5,7 +5,9 @@
 // written for today's SDK can be turned away by the one older host there is have to be ones only a
 // module that needs more than that host had would use: requires, which is how a hard requirement
 // keeps a module off a host that can't meet it, hosts, which goes only on open-links, and the
-// permissions of the capabilities that came after it. Every icon, model and range today's check
+// permissions of the capabilities that came after it. The one exception is optional, which any
+// permission can have. No released app ever ran modules on 1.7.0's check, only Bifrost Dev, and
+// the first released host reads it. Every icon, model and range today's check
 // takes is one 1.7.0 took, and everything 1.7.0 read is still read, so its modules still load. The
 // capabilities it had are the SameBundle fixture's testBaseline, which the compiler and host tests
 // call v1.7.0's surface, so a wrong claim there fails here too.
@@ -47,7 +49,12 @@ const recorded = JSON.parse(
 const levels = [
   { level: 'top', today: manifestRules.topKeys, unread: ['requires'], refused: 'requires' },
   { level: 'panel', today: manifestRules.panelKeys, unread: [], refused: 'none' },
-  { level: 'permission', today: manifestRules.permissionKeys, unread: ['hosts'], refused: 'hosts' },
+  {
+    level: 'permission',
+    today: manifestRules.permissionKeys,
+    unread: ['hosts', 'optional'],
+    refused: 'hosts and optional',
+  },
   { level: 'suggests', today: manifestRules.suggestsKeys, unread: [], refused: 'none' },
 ] as const
 

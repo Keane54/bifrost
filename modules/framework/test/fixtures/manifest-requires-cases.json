@@ -97,5 +97,510 @@
       "shown": "requires.discuss" },
     { "name": "a bad entry among good ones", "requires": { "slack": 3, "notify": 1, "Bad": 1 },
       "refusal": "badRequiresName", "shown": "requires.Bad" }
+  ],
+  "permissionCases": [
+    {
+      "name": "a permission it needs",
+      "permissions": [{ "id": "notify", "reason": "To help." }],
+      "refusal": null,
+      "known": ["notify"],
+      "unknown": []
+    },
+    {
+      "name": "an optional permission",
+      "permissions": [{ "id": "notify", "reason": "To help.", "optional": true }],
+      "refusal": null,
+      "known": ["notify?"],
+      "unknown": []
+    },
+    {
+      "name": "an optional one among ones it needs",
+      "permissions": [
+        { "id": "read-usage", "reason": "To help." },
+        { "id": "slack-read", "reason": "To help.", "optional": true },
+        { "id": "notify", "reason": "To help." }
+      ],
+      "refusal": null,
+      "known": ["read-usage", "slack-read?", "notify"],
+      "unknown": []
+    },
+    {
+      "name": "an optional open-links with its hosts",
+      "permissions": [
+        { "id": "open-links", "reason": "To help.", "hosts": ["example.com"], "optional": true }
+      ],
+      "refusal": null,
+      "known": ["open-links?"],
+      "unknown": []
+    },
+    {
+      "name": "an unknown optional one, with keys of its own",
+      "permissions": [
+        { "id": "notify", "reason": "To help." },
+        { "id": "calendar-read", "reason": "To help.", "optional": true, "calendars": ["work"] }
+      ],
+      "refusal": null,
+      "known": ["notify"],
+      "unknown": ["calendar-read?"],
+      "sdk": { "refusal": "unknownPermission", "shown": "calendar-read" }
+    },
+    {
+      "name": "an unknown one it needs",
+      "permissions": [{ "id": "calendar-read", "reason": "To help." }],
+      "refusal": "unknownPermission",
+      "shown": "calendar-read"
+    },
+    {
+      "name": "an unknown one it needs, with keys of its own",
+      "permissions": [{ "id": "calendar-read", "reason": "To help.", "calendars": ["work"] }],
+      "refusal": "unknownPermission",
+      "shown": "calendar-read"
+    },
+    {
+      "name": "optional false",
+      "permissions": [{ "id": "notify", "reason": "To help.", "optional": false }],
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "optional null",
+      "permissions": [{ "id": "notify", "reason": "To help.", "optional": null }],
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "optional as text",
+      "permissions": [{ "id": "notify", "reason": "To help.", "optional": "true" }],
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "optional as a number",
+      "permissions": [{ "id": "notify", "reason": "To help.", "optional": 1 }],
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "an unknown one with optional false",
+      "permissions": [{ "id": "calendar-read", "reason": "To help.", "optional": false }],
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "optional misspelt",
+      "permissions": [{ "id": "notify", "reason": "To help.", "optinal": true }],
+      "refusal": "unknownKey",
+      "shown": "permissions[0].optinal"
+    },
+    {
+      "name": "an unknown optional one with no reason",
+      "permissions": [{ "id": "calendar-read", "optional": true }],
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "an unknown one it needs with no reason",
+      "permissions": [{ "id": "calendar-read" }],
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "one it needs and the same one optional",
+      "permissions": [
+        { "id": "notify", "reason": "To help." },
+        { "id": "notify", "reason": "To help.", "optional": true }
+      ],
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "an unknown optional one twice",
+      "permissions": [
+        { "id": "calendar-read", "reason": "To help.", "optional": true },
+        { "id": "calendar-read", "reason": "To help.", "optional": true }
+      ],
+      "refusal": "badPermissions",
+      "sdk": { "refusal": "unknownPermission", "shown": "calendar-read" }
+    },
+    {
+      "name": "an id of 41 characters",
+      "permissions": [
+        { "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "reason": "To help.", "optional": true }
+      ],
+      "refusal": "unknownPermission",
+      "shown": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "an id in upper case",
+      "permissions": [{ "id": "Calendar", "reason": "To help.", "optional": true }],
+      "refusal": "unknownPermission",
+      "shown": "?alendar"
+    },
+    {
+      "name": "32 entries, the most it can have",
+      "permissions": [
+        { "id": "later-1", "reason": "To help.", "optional": true },
+        { "id": "later-2", "reason": "To help.", "optional": true },
+        { "id": "later-3", "reason": "To help.", "optional": true },
+        { "id": "later-4", "reason": "To help.", "optional": true },
+        { "id": "later-5", "reason": "To help.", "optional": true },
+        { "id": "later-6", "reason": "To help.", "optional": true },
+        { "id": "later-7", "reason": "To help.", "optional": true },
+        { "id": "later-8", "reason": "To help.", "optional": true },
+        { "id": "later-9", "reason": "To help.", "optional": true },
+        { "id": "later-10", "reason": "To help.", "optional": true },
+        { "id": "later-11", "reason": "To help.", "optional": true },
+        { "id": "later-12", "reason": "To help.", "optional": true },
+        { "id": "later-13", "reason": "To help.", "optional": true },
+        { "id": "later-14", "reason": "To help.", "optional": true },
+        { "id": "later-15", "reason": "To help.", "optional": true },
+        { "id": "later-16", "reason": "To help.", "optional": true },
+        { "id": "later-17", "reason": "To help.", "optional": true },
+        { "id": "later-18", "reason": "To help.", "optional": true },
+        { "id": "later-19", "reason": "To help.", "optional": true },
+        { "id": "later-20", "reason": "To help.", "optional": true },
+        { "id": "later-21", "reason": "To help.", "optional": true },
+        { "id": "later-22", "reason": "To help.", "optional": true },
+        { "id": "later-23", "reason": "To help.", "optional": true },
+        { "id": "later-24", "reason": "To help.", "optional": true },
+        { "id": "later-25", "reason": "To help.", "optional": true },
+        { "id": "later-26", "reason": "To help.", "optional": true },
+        { "id": "later-27", "reason": "To help.", "optional": true },
+        { "id": "later-28", "reason": "To help.", "optional": true },
+        { "id": "later-29", "reason": "To help.", "optional": true },
+        { "id": "later-30", "reason": "To help.", "optional": true },
+        { "id": "later-31", "reason": "To help.", "optional": true },
+        { "id": "later-32", "reason": "To help.", "optional": true }
+      ],
+      "refusal": null,
+      "known": [],
+      "unknown": [
+        "later-1?", "later-2?", "later-3?", "later-4?", "later-5?", "later-6?", "later-7?",
+        "later-8?", "later-9?", "later-10?", "later-11?", "later-12?", "later-13?",
+        "later-14?", "later-15?", "later-16?", "later-17?", "later-18?", "later-19?",
+        "later-20?", "later-21?", "later-22?", "later-23?", "later-24?", "later-25?",
+        "later-26?", "later-27?", "later-28?", "later-29?", "later-30?", "later-31?",
+        "later-32?"
+      ],
+      "sdk": { "refusal": "unknownPermission", "shown": "later-1" }
+    },
+    {
+      "name": "33 entries, as the count goes first",
+      "permissions": [
+        { "id": "later-1", "reason": "To help.", "optional": true },
+        { "id": "later-2", "reason": "To help.", "optional": true },
+        { "id": "later-3", "reason": "To help.", "optional": true },
+        { "id": "later-4", "reason": "To help.", "optional": true },
+        { "id": "later-5", "reason": "To help.", "optional": true },
+        { "id": "later-6", "reason": "To help.", "optional": true },
+        { "id": "later-7", "reason": "To help.", "optional": true },
+        { "id": "later-8", "reason": "To help.", "optional": true },
+        { "id": "later-9", "reason": "To help.", "optional": true },
+        { "id": "later-10", "reason": "To help.", "optional": true },
+        { "id": "later-11", "reason": "To help.", "optional": true },
+        { "id": "later-12", "reason": "To help.", "optional": true },
+        { "id": "later-13", "reason": "To help.", "optional": true },
+        { "id": "later-14", "reason": "To help.", "optional": true },
+        { "id": "later-15", "reason": "To help.", "optional": true },
+        { "id": "later-16", "reason": "To help.", "optional": true },
+        { "id": "later-17", "reason": "To help.", "optional": true },
+        { "id": "later-18", "reason": "To help.", "optional": true },
+        { "id": "later-19", "reason": "To help.", "optional": true },
+        { "id": "later-20", "reason": "To help.", "optional": true },
+        { "id": "later-21", "reason": "To help.", "optional": true },
+        { "id": "later-22", "reason": "To help.", "optional": true },
+        { "id": "later-23", "reason": "To help.", "optional": true },
+        { "id": "later-24", "reason": "To help.", "optional": true },
+        { "id": "later-25", "reason": "To help.", "optional": true },
+        { "id": "later-26", "reason": "To help.", "optional": true },
+        { "id": "later-27", "reason": "To help.", "optional": true },
+        { "id": "later-28", "reason": "To help.", "optional": true },
+        { "id": "later-29", "reason": "To help.", "optional": true },
+        { "id": "later-30", "reason": "To help.", "optional": true },
+        { "id": "later-31", "reason": "To help.", "optional": true },
+        { "id": "later-32", "reason": "To help.", "optional": true },
+        { "id": "later-33", "reason": "To help.", "optional": true }
+      ],
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "an optional llm-jobs-auto beside llm-jobs",
+      "permissions": [
+        { "id": "llm-jobs", "reason": "To help." },
+        { "id": "llm-jobs-auto", "reason": "To help.", "optional": true }
+      ],
+      "refusal": null,
+      "known": ["llm-jobs", "llm-jobs-auto?"],
+      "unknown": []
+    },
+    {
+      "name": "both llm-jobs optional",
+      "permissions": [
+        { "id": "llm-jobs", "reason": "To help.", "optional": true },
+        { "id": "llm-jobs-auto", "reason": "To help.", "optional": true }
+      ],
+      "refusal": null,
+      "known": ["llm-jobs?", "llm-jobs-auto?"],
+      "unknown": []
+    },
+    {
+      "name": "llm-jobs-auto that needs an optional llm-jobs",
+      "permissions": [
+        { "id": "llm-jobs", "reason": "To help.", "optional": true },
+        { "id": "llm-jobs-auto", "reason": "To help." }
+      ],
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "an optional llm-jobs-auto with no llm-jobs",
+      "permissions": [{ "id": "llm-jobs-auto", "reason": "To help.", "optional": true }],
+      "refusal": "badPermissions"
+    }
+  ],
+  "readingBase": { "framework": 1, "id": "notes", "name": "Notes", "version": "2.0.0",
+    "panels": [{ "id": "main", "title": "Notes" }] },
+  "readingCases": [
+    {
+      "name": "nothing strange",
+      "fields": {},
+      "reads": "taken",
+      "refusal": null
+    },
+    {
+      "name": "nothing strange, requires met",
+      "fields": { "requires": {"storage": 1} },
+      "reads": "taken",
+      "refusal": null
+    },
+    {
+      "name": "nothing strange, requires unmet",
+      "fields": { "requires": {"later-capability": 1} },
+      "reads": "incompatible",
+      "refusal": null,
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "a new key, nothing required",
+      "fields": { "theme": "dark" },
+      "reads": "refused",
+      "refusal": "unknownKey",
+      "shown": "theme"
+    },
+    {
+      "name": "a new key, requires met",
+      "fields": { "theme": "dark", "requires": {"storage": 1} },
+      "reads": "refused",
+      "refusal": "unknownKey",
+      "shown": "theme"
+    },
+    {
+      "name": "a new key, requires unmet",
+      "fields": { "theme": "dark", "requires": {"later-capability": 1} },
+      "reads": "incompatible",
+      "refusal": "unknownKey",
+      "shown": "theme",
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "a panel's new key, nothing required",
+      "fields": { "panels": [{"id": "main", "title": "Notes", "width": 2}] },
+      "reads": "refused",
+      "refusal": "unknownKey",
+      "shown": "panels[0].width"
+    },
+    {
+      "name": "a panel's new key, requires met",
+      "fields": {
+        "panels": [{"id": "main", "title": "Notes", "width": 2}],
+        "requires": {"storage": 1}
+      },
+      "reads": "refused",
+      "refusal": "unknownKey",
+      "shown": "panels[0].width"
+    },
+    {
+      "name": "a panel's new key, requires unmet",
+      "fields": {
+        "panels": [{"id": "main", "title": "Notes", "width": 2}],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "incompatible",
+      "refusal": "unknownKey",
+      "shown": "panels[0].width",
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "a new icon, nothing required",
+      "fields": { "panels": [{"id": "main", "title": "Notes", "icon": "hologram"}] },
+      "reads": "refused",
+      "refusal": "badIcon"
+    },
+    {
+      "name": "a new icon, requires met",
+      "fields": {
+        "panels": [{"id": "main", "title": "Notes", "icon": "hologram"}],
+        "requires": {"storage": 1}
+      },
+      "reads": "refused",
+      "refusal": "badIcon"
+    },
+    {
+      "name": "a new icon, requires unmet",
+      "fields": {
+        "panels": [{"id": "main", "title": "Notes", "icon": "hologram"}],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "incompatible",
+      "refusal": "badIcon",
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "a new model, nothing required",
+      "fields": { "suggests": {"model": "sonata"} },
+      "reads": "refused",
+      "refusal": "badSuggests"
+    },
+    {
+      "name": "a new model, requires met",
+      "fields": { "suggests": {"model": "sonata"}, "requires": {"storage": 1} },
+      "reads": "refused",
+      "refusal": "badSuggests"
+    },
+    {
+      "name": "a new model, requires unmet",
+      "fields": { "suggests": {"model": "sonata"}, "requires": {"later-capability": 1} },
+      "reads": "incompatible",
+      "refusal": "badSuggests",
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "a known permission's new key, nothing required",
+      "fields": { "permissions": [{"id": "notify", "reason": "To help.", "scope": "all"}] },
+      "reads": "refused",
+      "refusal": "unknownKey",
+      "shown": "permissions[0].scope"
+    },
+    {
+      "name": "a known permission's new key, requires met",
+      "fields": {
+        "permissions": [{ "id": "notify", "reason": "To help.", "scope": "all" }],
+        "requires": {"storage": 1}
+      },
+      "reads": "refused",
+      "refusal": "unknownKey",
+      "shown": "permissions[0].scope"
+    },
+    {
+      "name": "a known permission's new key, requires unmet",
+      "fields": {
+        "permissions": [{ "id": "notify", "reason": "To help.", "scope": "all" }],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "incompatible",
+      "refusal": "unknownKey",
+      "shown": "permissions[0].scope",
+      "logLine": ["notes 2.0.0 incompatible. Requires later-capability@1 (unavailable)."]
+    },
+    {
+      "name": "an unknown permission it needs, nothing required",
+      "fields": { "permissions": [{"id": "calendar-read", "reason": "To help."}] },
+      "reads": "incompatible",
+      "refusal": "unknownPermission",
+      "shown": "calendar-read",
+      "logLine": ["notes 2.0.0 incompatible. Asks for calendar-read (unavailable)."]
+    },
+    {
+      "name": "two unknown permissions it needs, requires unmet",
+      "fields": {
+        "permissions": [
+          { "id": "calendar-read", "reason": "To help." },
+          { "id": "contacts", "reason": "To help." }
+        ],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "incompatible",
+      "refusal": "unknownPermission",
+      "shown": "calendar-read",
+      "logLine": [
+        "notes 2.0.0 incompatible. Requires later-capability@1 (unavailable).",
+        " Asks for calendar-read (unavailable), contacts (unavailable)."
+      ]
+    },
+    {
+      "name": "a bad id, requires unmet",
+      "fields": { "id": "No", "requires": {"later-capability": 1} },
+      "reads": "refused",
+      "refusal": "badID"
+    },
+    {
+      "name": "a blank name, requires unmet",
+      "fields": { "name": " ", "requires": {"later-capability": 1} },
+      "reads": "refused",
+      "refusal": "badName"
+    },
+    {
+      "name": "no panels, requires unmet",
+      "fields": { "panels": [], "requires": {"later-capability": 1} },
+      "reads": "refused",
+      "refusal": "badPanels"
+    },
+    {
+      "name": "an icon that's a number, requires unmet",
+      "fields": {
+        "panels": [{"id": "main", "title": "Notes", "icon": 1}],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "refused",
+      "refusal": "badIcon"
+    },
+    {
+      "name": "a permission with no reason, requires unmet",
+      "fields": { "permissions": [{"id": "calendar-read"}], "requires": {"later-capability": 1} },
+      "reads": "refused",
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "a permission's bad id, requires unmet",
+      "fields": {
+        "permissions": [{ "id": "Calendar", "reason": "To help." }],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "refused",
+      "refusal": "unknownPermission",
+      "shown": "?alendar"
+    },
+    {
+      "name": "optional false, requires unmet",
+      "fields": {
+        "permissions": [{ "id": "notify", "reason": "To help.", "optional": false }],
+        "requires": {"later-capability": 1}
+      },
+      "reads": "refused",
+      "refusal": "badPermissions"
+    },
+    {
+      "name": "an empty model, requires unmet",
+      "fields": { "suggests": {"model": ""}, "requires": {"later-capability": 1} },
+      "reads": "refused",
+      "refusal": "badSuggests"
+    },
+    {
+      "name": "a daily cap of 0, requires unmet",
+      "fields": { "suggests": {"dailyCap": 0}, "requires": {"later-capability": 1} },
+      "reads": "refused",
+      "refusal": "badSuggests"
+    },
+    {
+      "name": "a version of one part, requires unmet",
+      "fields": { "version": "2", "requires": {"later-capability": 1} },
+      "reads": "refused",
+      "refusal": "badVersion"
+    },
+    {
+      "name": "a short code hash, requires unmet",
+      "fields": { "codeSha256": "abc", "requires": {"later-capability": 1} },
+      "reads": "refused",
+      "refusal": "badCodeHash"
+    },
+    {
+      "name": "a new key and a bad id, requires unmet",
+      "fields": { "theme": "dark", "id": "No", "requires": {"later-capability": 1} },
+      "reads": "refused",
+      "refusal": "unknownKey",
+      "shown": "theme"
+    }
   ]
 }
