@@ -149,91 +149,6 @@ private func priorityAndNice(_ pid: Int32) -> String {
     return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-// The hub a timing run watches the module's dist with, its panel open in sample mode and showing
-// the module's first label, and the Event log's lines with their times.
-@MainActor
-private final class TimingHub {
-    let hub: ModuleHub
-    let watcher: TimedWatcher
-    let id: String
-    let logged: Recorder<(String, Double)>
-    let log: Recorder<String>
-
-    init(dist: URL, work: URL) async throws {
-        let host = try RealModuleHost.require()
-        let clock = ContinuousClock()
-        let links = LinkCalls()
-        let log = Recorder<String>()
-        let logged = Recorder<(String, Double)>()
-        self.log = log
-        self.logged = logged
-        let core = HeimdallCore(
-            supportFolder: work.appending(path: "support"),
-            jobsRoot: work.appending(path: "jobs/bifrost-test"), links: links.links,
-            clock: clock, log: { log.record($0) })
-        let watcher = TimedWatcher(FolderWatcher())
-        let hub = ModuleHub(
-            config: ModuleHubConfig(
-                hostPath: host, storeFolder: work.appending(path: "support"),
-                environment: { HostEnvironment(locale: "en-GB", timeZone: "Europe/London") }),
-            developerMode: { true }, open: { _ in }, close: { _ in }, clock: clock,
-            ticker: SixtyHertz(),
-            log: { line in
-                log.record(line)
-                logged.record((line, epochMilliseconds()))
-            }, core: core, watcher: watcher)
-        self.watcher = watcher
-        self.hub = hub
-        hub.setDeveloperMode(true)
-
-        let load = Task { await hub.load(folder: dist) }
-        #expect(await waitUntil(within: .seconds(30)) { core.desk.current != nil })
-        if let item = core.desk.current { core.desk.answer(true, item: item.id) }
-        #expect(await load.value == nil)
-        let manifest = try JSONSerialization.jsonObject(
-            with: Data(contentsOf: dist.appending(path: "bifrost-module.json")))
-        id = try #require((manifest as? [String: Any])?["id"] as? String)
-        try #require(hub.entry(id) != nil)
-        hub.setSampleData(true, for: id)
-        let panel = PanelID.module(id: id, panel: "main")
-        hub.panelOpened(panel)
-        hub.panelShown(panel, true)
-        #expect(
-            await waitUntil(within: .seconds(30), every: .milliseconds(1)) { self.shows("Note") })
-    }
-
-    func shows(_ label: String) -> Bool {
-        guard let root = hub.sessions[id]?.mirror.root else { return false }
-        return find(root, label: label)
-    }
-
-    // Each edit's reloads and record reports, from its save to the next edit's save.
-    func countReloads(in rows: inout [[String: Double]], until end: Double) {
-        let reloadLine = "\(id): Reloaded after its files changed."
-        let starts = rows.compactMap { $0["saved"] }
-        for index in rows.indices {
-            let (from, to) = (starts[index], index + 1 < starts.count ? starts[index + 1] : end)
-            let within = { (time: Double) in time >= from && time < to }
-            let reloads = logged.values.filter { $0.0 == reloadLine && within($0.1) }
-            rows[index]["reloads"] = Double(reloads.count)
-            if let first = reloads.first { rows[index]["reloaded"] = first.1 }
-            let reports = watcher.reports.filter {
-                $0.name == PublicationRecord.fileName && within($0.at)
-            }
-            rows[index]["recordReports"] = Double(reports.count)
-            if let first = reports.first { rows[index]["recordReported"] = first.at }
-        }
-    }
-
-    // What every run writes beside its rows.
-    func output() -> [String: Any] {
-        [
-            "log": log.values, "logTimes": logged.values.map { [$0.0, $0.1] as [Any] },
-            "reports": watcher.reports.map { [$0.name, $0.at] as [Any] },
-        ]
-    }
-}
-
 // The settings every run reads from its environment.
 private struct TimingRun {
     let module: URL
@@ -459,4 +374,89 @@ private func stopDev(_ process: Process) {
     let alive = { all.filter { kill($0, 0) == 0 } }
     while !alive().isEmpty, Date() < end { usleep(10_000) }
     for pid in alive() { kill(pid, SIGKILL) }
+}
+
+// The hub a timing run watches the module's dist with, its panel open in sample mode and showing
+// the module's first label, and the Event log's lines with their times.
+@MainActor
+private final class TimingHub {
+    let hub: ModuleHub
+    let watcher: TimedWatcher
+    let id: String
+    let logged: Recorder<(String, Double)>
+    let log: Recorder<String>
+
+    init(dist: URL, work: URL) async throws {
+        let host = try RealModuleHost.require()
+        let clock = ContinuousClock()
+        let links = LinkCalls()
+        let log = Recorder<String>()
+        let logged = Recorder<(String, Double)>()
+        self.log = log
+        self.logged = logged
+        let core = HeimdallCore(
+            supportFolder: work.appending(path: "support"),
+            jobsRoot: work.appending(path: "jobs/bifrost-test"), links: links.links,
+            clock: clock, log: { log.record($0) })
+        let watcher = TimedWatcher(FolderWatcher())
+        let hub = ModuleHub(
+            config: ModuleHubConfig(
+                hostPath: host, storeFolder: work.appending(path: "support"),
+                environment: { HostEnvironment(locale: "en-GB", timeZone: "Europe/London") }),
+            developerMode: { true }, open: { _ in }, close: { _ in }, clock: clock,
+            ticker: SixtyHertz(),
+            log: { line in
+                log.record(line)
+                logged.record((line, epochMilliseconds()))
+            }, core: core, watcher: watcher)
+        self.watcher = watcher
+        self.hub = hub
+        hub.setDeveloperMode(true)
+
+        let load = Task { await hub.load(folder: dist) }
+        #expect(await waitUntil(within: .seconds(30)) { core.desk.current != nil })
+        if let item = core.desk.current { core.desk.answer(true, item: item.id) }
+        #expect(await load.value == nil)
+        let manifest = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: dist.appending(path: "bifrost-module.json")))
+        id = try #require((manifest as? [String: Any])?["id"] as? String)
+        try #require(hub.entry(id) != nil)
+        hub.setSampleData(true, for: id)
+        let panel = PanelID.module(id: id, panel: "main")
+        hub.panelOpened(panel)
+        hub.panelShown(panel, true)
+        #expect(
+            await waitUntil(within: .seconds(30), every: .milliseconds(1)) { self.shows("Note") })
+    }
+
+    func shows(_ label: String) -> Bool {
+        guard let root = hub.sessions[id]?.mirror.root else { return false }
+        return find(root, label: label)
+    }
+
+    // Each edit's reloads and record reports, from its save to the next edit's save.
+    func countReloads(in rows: inout [[String: Double]], until end: Double) {
+        let reloadLine = "\(id): Reloaded after its files changed."
+        let starts = rows.compactMap { $0["saved"] }
+        for index in rows.indices {
+            let (from, to) = (starts[index], index + 1 < starts.count ? starts[index + 1] : end)
+            let within = { (time: Double) in time >= from && time < to }
+            let reloads = logged.values.filter { $0.0 == reloadLine && within($0.1) }
+            rows[index]["reloads"] = Double(reloads.count)
+            if let first = reloads.first { rows[index]["reloaded"] = first.1 }
+            let reports = watcher.reports.filter {
+                $0.name == PublicationRecord.fileName && within($0.at)
+            }
+            rows[index]["recordReports"] = Double(reports.count)
+            if let first = reports.first { rows[index]["recordReported"] = first.at }
+        }
+    }
+
+    // What every run writes beside its rows.
+    func output() -> [String: Any] {
+        [
+            "log": log.values, "logTimes": logged.values.map { [$0.0, $0.1] as [Any] },
+            "reports": watcher.reports.map { [$0.name, $0.at] as [Any] },
+        ]
+    }
 }
