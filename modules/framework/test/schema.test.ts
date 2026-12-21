@@ -2,12 +2,17 @@
 // Heimdall's own Swift, read as text, so none of them can drift from what Bifrost checks and no
 // value is typed in here a second time.
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 
 import { test } from 'vitest'
 
+import { loadSpecs } from '../../protocol/src/check.ts'
+import type { PropForm } from '../../protocol/src/spec.ts'
+
 import * as components from '../src/blocks/blocks.ts'
-import type { BlockRule, BlockType } from '../src/blocks/schema.ts'
+import type { BlockRule, BlockType, PropRule } from '../src/blocks/schema.ts'
 import { blocks, icons, moduleLimits } from '../src/blocks/schema.ts'
+import type { SignalName } from '../src/client/signals.ts'
 import { cleanText, hiddenRanges, isHidden } from '../src/text.ts'
 import type { Environment, SwiftFile } from './swift-source.ts'
 import {
@@ -77,6 +82,56 @@ test('theLimitsMatchHeimdall', () => {
     assert.ok(standard.fields.has(key), `ModuleLimits has no ${key}`)
     assert.equal(value, standard.fields.get(key), key)
   }
+})
+
+// Both sides against ui.json, where the blocks, icons, tree caps and signals get their revision, so
+// neither can change without the lock seeing it. BlocksTests holds the Swift's blocks, icons and
+// caps to the same spec.
+test('swiftAndTypeScriptMatchTheUISpec', () => {
+  const root = join(import.meta.dirname, '..', '..', 'protocol')
+  const ui = loadSpecs(root).specs.find(spec => spec.capability === 'ui')
+  assert.ok(ui)
+  const most = (name: string) => {
+    const limit = ui.limits[name]
+    assert.ok(limit !== undefined && 'value' in limit, name)
+    return limit.value
+  }
+  const rule = (form: PropForm): PropRule => {
+    if (typeof form === 'string') return { kind: form }
+    if ('text' in form) {
+      return { kind: 'text', max: most(form.text), lines: form.lines === true }
+    }
+    if ('choice' in form) return { kind: 'choice', values: form.choice }
+    if ('line' in form) return { kind: 'line', min: form.line[0], max: form.line[1] }
+    if ('int' in form) return { kind: 'int', min: form.int[0], max: form.int[1] }
+    return { kind: 'options', min: form.options[0], max: form.options[1] }
+  }
+  const wanted = Object.entries(ui.blocks).map(([name, block]) => [
+    name,
+    plain({
+      ...block,
+      props: Object.fromEntries(
+        Object.entries(block.props).map(([prop, form]) => [prop, rule(form)]),
+      ),
+    }),
+  ])
+  const written = Object.entries<BlockRule>(blocks).map(([name, each]) => [name, plain(each)])
+  assert.deepEqual(Object.fromEntries(written), Object.fromEntries(wanted))
+  assert.deepEqual([...icons], ui.icons)
+  assert.deepEqual(
+    { ...moduleLimits },
+    Object.fromEntries(Object.keys(ui.limits).map(name => [name, most(name)])),
+  )
+
+  // Neither side lists its signals as data, so their names are read from where each is sent and
+  // from the type a listener names one by.
+  const signals = Object.keys(ui.signals).sort()
+  const hub = readSwift('Heimdall/UI/ModuleHub.swift').text
+  const runtime = readSwift('Heimdall/Services/ModuleRuntime.swift').text
+  const sent = [...`${hub}\n${runtime}`.matchAll(/\.signal\((?:name: )?"(\w+)"/g)]
+  assert.deepEqual([...new Set(sent.map(([, name]) => name))].sort(), signals)
+  const heard: Record<SignalName, true> = { refresh: true, panels: true, focus: true, update: true }
+  assert.deepEqual(Object.keys(heard).sort(), signals)
 })
 
 test('theHiddenCharactersMatchHeimdall', () => {

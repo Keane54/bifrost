@@ -53,6 +53,28 @@ struct BlocksTests {
         }
     }
 
+    // The blocks, icons and limits written by hand are the ones ui.json lists, which is where their
+    // revision comes from. schema.test.ts holds the TypeScript and both sides' signals to it.
+    @Test func swiftAndTypeScriptMatchTheUISpec() {
+        #expect(Set(BlockKind.allCases.map(\.rawValue)) == Set(UISpec.blocks.keys))
+        for kind in BlockKind.allCases {
+            let schema = BlockSchema.of(kind, limits: .standard)
+            guard let spec = UISpec.blocks[kind.rawValue] else { continue }
+            #expect(schema.props == spec.props, "\(kind)")
+            #expect(schema.required == spec.required, "\(kind)")
+            #expect(schema.exactlyOne == spec.exactlyOne, "\(kind)")
+            #expect(schema.children == spec.children, "\(kind)")
+        }
+        #expect(ModuleIcons.names == UISpec.icons)
+        let limits = Dictionary(
+            uniqueKeysWithValues: Mirror(reflecting: ModuleLimits.standard).children.compactMap {
+                child in child.label.map { ($0, child.value as? Int) }
+            })
+        for (name, value) in UISpec.limits {
+            #expect(limits[name] == .some(.some(value)), "\(name)")
+        }
+    }
+
     // A field's value goes back to the host in an event line, where every UTF-16 unit can take
     // six bytes as a JSON escape, and the line has to fit the host's cap.
     @Test func aFieldValueFitsTheHostLine() {
