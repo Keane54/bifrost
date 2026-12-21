@@ -200,32 +200,22 @@ type Change = import('./eir/index.ts').Change
 // refusal as a finding, or the findings of a refused bundle each as one.
 async function failed(error: unknown, command: Command): Promise<number> {
   const name = error instanceof Error ? error.name : ''
-  // esbuild's own failure, which carries its errors and its warnings, so another error with an
-  // errors list, such as an AggregateError, isn't taken for one. The build bundles with Vite now,
-  // which never throws one, and this goes when esbuild leaves the workspace.
-  const bundled = error instanceof Error && 'errors' in error && 'warnings' in error
   const toolchain = error instanceof Error && 'toolchain' in error && error.toolchain === true
-  const refused = (refusals.has(name) && !toolchain) || bundled
+  const refused = refusals.has(name) && !toolchain
   const code = refused ? exitCodes.refused : exitCodes.internal
   const checked = name === 'CheckError'
   const diagnostics = checked ? (error as { diagnostics: ModuleDiagnostic[] }).diagnostics : []
   const found = findingsOf(error)
   if (command.json) {
     const { format } = await formatter()
-    const findings = bundled
-      ? bundlerFindings(error)
-      : checked
-        ? []
-        : found.length > 0
-          ? found
-          : [finding(error)]
+    const findings = checked ? [] : found.length > 0 ? found : [finding(error)]
     const outcome = refused ? 'refused' : 'failed'
     console.log(format.formatJSON({ diagnostics, findings }, { outcome }))
     return code
   }
   // A refusal whose words aren't approved yet has none, and says nothing here, as --json has it.
   const message = error instanceof Error ? error.message : String(error)
-  if (!bundled && message !== '') console.error(message)
+  if (message !== '') console.error(message)
   await show(diagnostics, found)
   return code
 }
@@ -259,25 +249,6 @@ function findingsOf(error: unknown): readonly Finding[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-interface BundlerMessage {
-  readonly text: string
-  readonly location: {
-    readonly file: string
-    readonly line: number
-    readonly column: number
-  } | null
-}
-
-// esbuild's errors as findings, at their places, with esbuild's column counted from 1.
-function bundlerFindings(error: unknown): Finding[] {
-  const { errors } = error as { errors: readonly BundlerMessage[] }
-  return errors.map(({ text, location }) =>
-    location === null
-      ? { message: text }
-      : { file: location.file, line: location.line, column: location.column + 1, message: text },
-  )
 }
 
 const args = process.argv.slice(2)

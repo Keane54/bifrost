@@ -21,12 +21,14 @@ modules/create-module/lib/
 modules/host-check/dist-demo/
 modules/host-check/dist-slack/
 modules/coverage/
-# The folders the workspace's tests make for a moment and remove: host-check's bundle check builds
-# into the first two, and the type-check test's throwaway Vitest project is the third. A run that's
-# killed can leave one behind.
+# What the workspace's tests make for a moment and remove: host-check's bundle check builds into
+# the first two folders, the type-check test's throwaway Vitest project is the third, and the
+# framework's test bundles write each module's source to a file of its own. A run that's killed can
+# leave one behind.
 modules/host-check/bundle-inputs-*/
 modules/host-check/bundle-control-*/
 modules/vitest-typecheck-*/
+modules/framework/test/bundle-module-*.tsx
 *.tsbuildinfo
 
 # The design, the plans and the phase records stay on the machine that writes them.

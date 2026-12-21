@@ -39,12 +39,20 @@ export interface BundleOptions {
   entry?: string
 }
 
-// What only the workspace's own fixtures pass, never the command: what a module with no
-// package.json declares, and the aliases and plugins it's built with, as the SameBundle fixture
-// declares the framework it reaches by a relative path and loads its generated client.
+// What only the workspace's own fixtures pass, through bundleFixture, and never the command or the
+// build entry: what a module with no package.json declares, and the aliases and plugins it's built
+// with, as the SameBundle fixture declares the framework it reaches by a relative path and loads
+// its generated client.
 export interface FixtureOptions {
   declared?: Declarations
   fixture?: FixtureOverlay
+}
+
+// What the bundle step takes besides the module: the out folder the input rule keeps out of the
+// bundle, and the heading a refusal goes under.
+export type BundleStepOptions = BundleOptions & {
+  readonly out?: string
+  readonly heading?: string
 }
 
 // The code a limit of the build's own refuses with.
@@ -71,13 +79,27 @@ export interface OwnedBy {
 // made, with what Vite said that changes how the code runs refused as well. A refusal throws a
 // BuildError with every finding, the bundler's warnings among them, under the heading given, or
 // with no heading, as bundle() has no folder to name, the findings themselves as the formatter
-// renders them.
-export async function bundleChecked(
-  options: BundleOptions & FixtureOptions & { readonly out?: string; readonly heading?: string },
+// renders them. It takes no fixture options, so an object that carries them changes nothing here.
+export async function bundleChecked(options: BundleStepOptions): Promise<CheckedBundle> {
+  return bundleStep(options, {})
+}
+
+// The same bundle step for the workspace's own fixtures, with the fixture options given apart from
+// the module's, so they can't arrive in an options object. Nothing the package exports calls it.
+export async function bundleFixture(
+  options: BundleStepOptions,
+  fixtureOnly: FixtureOptions,
+): Promise<CheckedBundle> {
+  return bundleStep(options, fixtureOnly)
+}
+
+async function bundleStep(
+  options: BundleStepOptions,
+  { declared, fixture }: FixtureOptions,
 ): Promise<CheckedBundle> {
   const root = realpathSync.native(resolve(options.root))
   const entry = options.entry ?? 'src/module.tsx'
-  const { declared, fixture, out } = options
+  const { out } = options
   const rule = {
     root,
     ...(out === undefined ? {} : { out }),
@@ -205,9 +227,7 @@ export interface BuiltWithInputs extends Built {
 // The one real build, which buildModule wraps (see the top of this file for its order), so a build
 // that's refused leaves the last one as it was, and the out folder ends up holding only what it
 // published.
-export async function buildModuleWithInputs(
-  options: BuildModuleOptions & FixtureOptions,
-): Promise<BuiltWithInputs> {
+export async function buildModuleWithInputs(options: BuildModuleOptions): Promise<BuiltWithInputs> {
   const root = resolve(options.root)
   const entry = options.entry ?? 'src/module.tsx'
   const manifestName = options.manifest ?? 'bifrost-module.json'
@@ -220,9 +240,8 @@ export async function buildModuleWithInputs(
   const folder = relative(root, out).split(sep).join('/')
   const allowUnchecked = options.allowUnchecked === true
   const { diagnostics, validation } = await checkModule(module, { folder, allowUnchecked })
-  const { declared, fixture } = options
   const heading = buildFailed(folder)
-  const bundled = await bundleChecked({ root, entry, out, heading, declared, fixture })
+  const bundled = await bundleChecked({ root, entry, out, heading })
   const code = Buffer.from(bundled.code, 'utf8')
   if (code.length > moduleLimits.codeBytes) {
     const message = `module.js is ${code.length} bytes. Bifrost allows up to 4 MiB.`

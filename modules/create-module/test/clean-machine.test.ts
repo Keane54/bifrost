@@ -34,9 +34,9 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import type { TestContext } from 'vitest'
-import { test } from 'vitest'
+import { afterAll, beforeAll, describe, test } from 'vitest'
 
-import { FRAMEWORK, versions } from '../src/versions.ts'
+import { FRAMEWORK, packageManager, versions } from '../src/versions.ts'
 
 const workspace = join(import.meta.dirname, '..', '..')
 const closed = 'http://127.0.0.1:9'
@@ -128,26 +128,50 @@ async function run(
   return done.stdout
 }
 
+// The framework and the scaffold packed into <root>/npm, as npm would get them.
+async function packBoth(
+  root: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ framework: string; create: string }> {
+  const pack = ['scripts/pack.ts', '--out', join(root, 'npm')]
+  const packed = await run(process.execPath, pack, workspace, env)
+  const [framework = '', create = '', ...more] = packed.trim().split('\n')
+  assert.ok(framework.endsWith('module-framework-0.0.0.tgz') && more.length === 0, packed)
+  assert.ok(create.endsWith('create-module-0.0.0.tgz'), packed)
+  return { framework, create }
+}
+
+// A module made in the folder given from the packed scaffold, pinning the packed framework. dlx
+// needs nothing from the cache for a tarball with no dependencies, so it gets one of its own here,
+// which goes with the root rather than leaving an entry behind on each run.
+async function scaffoldFrom(
+  packed: { framework: string; create: string },
+  root: string,
+  folder: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const dlx = ['dlx', `file:${packed.create}`, folder, '--framework', `file:${packed.framework}`]
+  await run('pnpm', dlx, root, { ...env, pnpm_config_cache_dir: join(root, 'dlx-cache') })
+}
+
 test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 180_000 }, async t => {
   const root = tempRoot(t)
   const env = environment(root)
 
-  const pack = ['scripts/pack.ts', '--out', join(root, 'npm')]
-  const packed = await run(process.execPath, pack, workspace, env)
-  const [framework, create, ...more] = packed.trim().split('\n')
-  assert.ok(framework?.endsWith('module-framework-0.0.0.tgz') && more.length === 0, packed)
-  assert.ok(create?.endsWith('create-module-0.0.0.tgz'), packed)
-
-  // dlx needs nothing from the cache for a tarball with no dependencies, so it gets one of its
-  // own here, which goes with the folder rather than leaving an entry behind on each run.
   const folder = join(root, 'hello-module')
-  const dlx = ['dlx', `file:${create}`, folder, '--framework', `file:${framework}`]
-  await run('pnpm', dlx, root, { ...env, pnpm_config_cache_dir: join(root, 'dlx-cache') })
+  await scaffoldFrom(await packBoth(root, env), root, folder, env)
   assert.ok(existsSync(join(folder, '.gitignore')))
   assert.ok(existsSync(join(folder, '.github', 'workflows', 'release.yml')))
   assert.equal(existsSync(join(folder, 'pnpm-lock.yaml')), false)
 
   await run('pnpm', ['install', '--offline'], folder, env)
+  // The framework bundles with Vite, so the module installs no esbuild at all: pnpm finds no
+  // package of that name anywhere in the module's tree, and nothing it installed is esbuild or one
+  // of esbuild's platform packages.
+  assert.deepEqual(JSON.parse(await run('pnpm', ['why', 'esbuild', '--json'], folder, env)), [])
+  const packages = readdirSync(join(folder, 'node_modules', '.pnpm'))
+  const esbuild = packages.filter(name => /^(?:esbuild@|@esbuild\+)/.test(name))
+  assert.deepEqual(esbuild, [])
   // The framework's command finds TypeScript from where pnpm installed the framework, as Node does
   // for its import, and gets the module's own copy at the pinned version, so there's one compiler
   // in the module rather than a second one only the framework can see.
@@ -403,4 +427,42 @@ test('theClosedProxyFailsFastWithoutTheSeedOrOffline', { timeout: 60_000 }, asyn
     assert.ok(seconds < 10, `pnpm ${args.join(' ')} took ${seconds.toFixed(1)} s to fail`)
   }
   assert.equal(existsSync(join(project, 'node_modules', 'react')), false)
+})
+
+// A module made inside another pnpm workspace, as in a monorepo, is still a workspace of its own,
+// as its pnpm-workspace.yaml makes it one. So it installs offline with its own lockfile and
+// node_modules, which its release workflow and its author rely on, whether or not the outer
+// workspace's packages take in its folder, and the outer workspace is left as it was. The outer
+// root pins pnpm, as a pnpm 12 workspace does.
+describe('inside another workspace', () => {
+  let root = ''
+  let env: NodeJS.ProcessEnv = {}
+  let packed = { framework: '', create: '' }
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
+    env = environment(root)
+    packed = await packBoth(root, env)
+  }, 120_000)
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  test.each([
+    { glob: 'mods/*', takes: 'takes in', name: 'taking' },
+    { glob: 'packages/*', takes: 'leaves out', name: 'leaving' },
+  ])(
+    'a module whose folder the outer packages ($glob) $takes installs on its own',
+    { timeout: 120_000 },
+    async ({ glob, name }) => {
+      const outer = join(root, name)
+      mkdirSync(join(outer, 'mods'), { recursive: true })
+      const manifest = { name: 'outer', private: true, packageManager }
+      writeFileSync(join(outer, 'package.json'), JSON.stringify(manifest))
+      writeFileSync(join(outer, 'pnpm-workspace.yaml'), `packages:\n  - '${glob}'\n`)
+      const folder = join(outer, 'mods', 'hello-module')
+      await scaffoldFrom(packed, root, folder, env)
+      await run('pnpm', ['install', '--offline'], folder, env)
+      assert.ok(existsSync(join(folder, 'pnpm-lock.yaml')), 'the module has no lockfile')
+      assert.ok(existsSync(join(folder, 'node_modules', FRAMEWORK, 'package.json')))
+      assert.deepEqual(readdirSync(outer).sort(), ['mods', 'package.json', 'pnpm-workspace.yaml'])
+    },
+  )
 })

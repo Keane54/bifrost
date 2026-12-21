@@ -1,7 +1,9 @@
 // The workspace's test and build tools that must never reach what a module installs or runs:
-// Vitest, Vite, the coverage tools and their native parts. test/packages.test.ts holds what npm
-// gets to it, and host-check's bundle test each module.js.
-export const testTool = /^(?:vitest|vite|@vitest\/.+|rolldown|@rolldown\/.+|lightningcss(?:-.+)?)$/
+// Vitest, Vite, the coverage tools and their native parts, and esbuild, as the framework bundles
+// with Vite. test/packages.test.ts holds what npm gets to it, and host-check's bundle test each
+// module.js.
+export const testTool =
+  /^(?:vitest|vite|@vitest\/.+|rolldown|@rolldown\/.+|esbuild|@esbuild\/.+|lightningcss(?:-.+)?)$/
 
 // The one exception: the framework builds a module with Vite, so Vite is the framework's published
 // peer, which a module installs at its own pin, and only the framework's Vite layer, build/vite.js

@@ -25,7 +25,7 @@ name: Module host check
 #
 # The signed run has three jobs for the same reason as the Release workflow: no third-party code
 # ever runs next to the signing keys (user decision, 2026-11-19, docs/release.md). The build job
-# runs SwiftPM, pnpm and esbuild with no secrets, the sign job holds the secrets but only signs and
+# runs SwiftPM, pnpm and Vite with no secrets, the sign job holds the secrets but only signs and
 # notarises the app it's handed, and the check job runs the stapled app with no secrets at all. All
 # three check out the commit the run started on, so they use the same scripts, and the sign and
 # check jobs run scripts/release/check-zip.sh on each ZIP before ditto unpacks it, so an entry

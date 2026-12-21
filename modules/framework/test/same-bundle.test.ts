@@ -21,17 +21,17 @@ import { basename, dirname, join, relative } from 'node:path'
 import { test } from 'vitest'
 
 import type { Baseline } from '../../protocol/src/model.ts'
-import { bundleChecked } from '../src/build/module-build.ts'
+import { bundleFixture } from '../src/build/module-build.ts'
 import { checkSyntax } from '../src/build/syntax.ts'
 import { parser } from '../src/build/vite.ts'
 import type { Shown } from '../src/testing/index.ts'
 import { inventoryAt, runModule, sampleAnswers } from '../src/testing/index.ts'
+import { fixtureOnly } from './bundle.ts'
 import {
   builtFiles,
   bundleTextAgainst,
   clientFiles,
   fixture,
-  fixtureOnly,
   repo,
   sameBundle,
   source,
@@ -94,7 +94,7 @@ test('theFixturesClientDiffersOnlyInItsBaseline', () => {
 // module, byte for byte, with nothing but the fixture's declarations, so the fixture is the
 // framework's build with only the generated files changed.
 test('theFixtureIsTheFrameworksOwnBuildApartFromItsBaseline', async () => {
-  const { code: own } = await bundleChecked({ root: source, ...fixtureOnly })
+  const { code: own } = await bundleFixture({ root: source }, fixtureOnly)
   assert.ok(
     (await sameBundle())['module.js'] === own,
     "same-bundle.ts no longer bundles the module as the framework's bundle() does",

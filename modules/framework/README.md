@@ -122,10 +122,10 @@ the module.
 
 ## Versions
 
-The package needs Node 26.13 or later. React, Vite and esbuild are peer dependencies at exact
-versions, as the renderer's written against one React and the build bundles with Vite, so a module
-needs the same ones, and the scaffold pins them for you. TypeScript is a peer too, so the
-framework's build tools use the module's own compiler rather than installing a second one. The
-framework's published with each Bifrost release at the same version number, and
+The package needs Node 26.13 or later. React and Vite are peer dependencies at exact versions, as
+the renderer's written against one React and the build bundles with Vite, so a module needs the
+same ones, and the scaffold pins them for you. TypeScript is a peer too, so the framework's build
+tools use the module's own compiler rather than installing a second one. The framework's published
+with each Bifrost release at the same version number, and
 `pnpm update @bifrost-modules/module-framework --latest` moves a module onto the newest. If that
-release pins a different React, Vite, esbuild or TypeScript, update those to match.
+release pins a different React, Vite or TypeScript, update those to match.

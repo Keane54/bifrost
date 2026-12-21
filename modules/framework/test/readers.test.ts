@@ -143,13 +143,13 @@ function without(names: readonly string[], cwd: string, args: readonly string[])
 
 const src = join(import.meta.dirname, '..', 'src')
 const url = (path: string) => JSON.stringify(pathToFileURL(join(src, path)).href)
-const bundlers = ['vite', 'rolldown', 'esbuild']
+const bundlers = ['vite', 'rolldown']
 
 // The build entry's readers and the module compiler read a module with every bundler refused, and
 // only bundle reaches one, Vite, which shows the refusal works. The command's usage and a release
 // with a tag that isn't the version never get as far as a build, so they don't load one either,
-// and nor does fix, which goes through Eir and the compiler, while build does. A build never loads
-// esbuild at all: with only esbuild refused, it builds.
+// and nor does fix, which goes through Eir and the compiler, while build does, and builds with
+// nothing refused.
 test('onlyBundlingLoadsTheBundler', t => {
   const root = tempModule(t, { 'sample-data.json': '{"version": 1}' })
   const read = `
@@ -180,7 +180,7 @@ test('onlyBundlingLoadsTheBundler', t => {
     stdout: '',
     stderr: 'vite was loaded\n',
   })
-  const built = without(['esbuild'], root, [cli, 'build'])
+  const built = without([], root, [cli, 'build'])
   assert.equal(built.status, 0, built.stderr)
   assert.match(
     built.stdout,

@@ -1,4 +1,2 @@
-# esbuild's install script only checks its binary, which pnpm already installs from its platform
-# package, so it doesn't need to run.
-allowBuilds:
-  esbuild: false
+# Makes this folder a pnpm workspace of its own, so the module's lockfile and node_modules stay
+# here even when it sits inside another workspace.
