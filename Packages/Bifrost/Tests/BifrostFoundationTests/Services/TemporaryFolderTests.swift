@@ -16,6 +16,18 @@ private func parentPath(of path: String) -> String {
     (path as NSString).deletingLastPathComponent
 }
 
+// The user's temp folder as macOS gives it, the one a folder goes in without a usable TMPDIR.
+private func userTempFolder() -> String {
+    var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
+    let length = buffer.withUnsafeMutableBufferPointer { bytes in
+        bytes.withMemoryRebound(to: CChar.self) {
+            confstr(_CS_DARWIN_USER_TEMP_DIR, $0.baseAddress, $0.count)
+        }
+    }
+    guard length > 0 else { return "" }
+    return String(decoding: buffer.prefix(length - 1), as: UTF8.self)
+}
+
 @Suite("the temporary folder of a test", .testTimeLimit)
 struct TemporaryFolderTests {
     @Test func removeFreesThePathAtOnceAndThenRemovesTheContent() async throws {
@@ -51,7 +63,7 @@ struct TemporaryFolderTests {
             {
                 given
             } else {
-                FileManager.default.temporaryDirectory.path(percentEncoded: false)
+                userTempFolder()
             }
         #expect(realPath(of: parentPath(of: folder.path)) == realPath(of: expected))
     }
