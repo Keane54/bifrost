@@ -1103,13 +1103,15 @@ So going back to esbuild costs `bifrost-module dev`, `test` and `analyze` and al
 well as the Vite build, as they're all built on it, and a new module's tests go back to Node's own
 runner. It also takes the input rule and the syntax guard, which only the Vite step calls, and with
 them every protection they give: the esbuild build checks nothing of what goes into `module.js`, so
-a file outside the module's dependencies, a package it doesn't declare, a build tool, one of Node's
-modules, a worker or a `new URL(..., import.meta.url)` goes in unrefused, nothing holds
+a file outside the module's dependencies, a package it doesn't declare, a build tool or one of
+Node's modules goes in unrefused, and a file outside that esbuild can't parse shows in the build's
+findings with the line it stopped on. Worker imports and `new URL(..., import.meta.url)` are Vite's
+to follow, and esbuild reads no file for either, but nothing refuses them. Nothing holds
 `module.js` to what JavaScriptCore on macOS 26.0 runs, and the type check shows its findings in a
 file outside the module again, text and all. The later fixes in the first table go too, the
 release upload, dev's checks and Eir's among them, and so does the reader's second look: 9ea53cf9
-cherry-picks cleanly onto the result, but only the TypeScript half of it is tested there by
-`pnpm test`, so run the Swift suites before keeping it. Only go back to esbuild with that in mind.
+cherry-picks cleanly onto the result, though `pnpm test` only covers its TypeScript half, so run the
+Swift suites before keeping it. Only go back to esbuild with that in mind.
 What's left is the tree as it was at 3bbfd540, V1b's join and the last one before Vite, so V1's rule
 that Bifrost only takes a whole build and its folder watcher stay. 3c07019e, on the last line, is
 the one commit of V2a's lane that has nothing to do with Vite: at 3bbfd540 the workspace's check
