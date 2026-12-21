@@ -1,29 +1,23 @@
 // Measures what each B3 candidate costs, with the framework's own build, and prints a row per SDK:
 // the bundle of a module that only takes bifrost, with today's framework for reference, the
-// bundle of the author examples, the B3 runtime files minified (the client builder, the inventory
-// reader and the baseline table, which C2 needs whichever candidate wins, with the candidate's
-// helper), the helper alone, the lines of the candidate's types, and the lines of code in the
-// compiler's declarations for Slack 1. Sizes are bytes, raw / gzipped.
+// bundle of the author examples, the lines of the candidate's types, and the lines of code in the
+// compiler's declarations for Slack 1. Sizes are bytes, raw / gzipped. It doesn't minify each
+// candidate's runtime files on their own, as B3's report did with esbuild, since the workspace has
+// no minifier to run on a file alone now that Vite bundles every module.
 //
 // Usage: node src/b3/sizes.ts, once the framework's lib is built (pnpm build), as the row for
 // today's framework bundles it.
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
 import { clientDeclarations } from '../../../framework/src/build/compiler/declarations.ts'
 import { bundle } from '../../../framework/src/build/index.ts'
-import { esbuildTarget } from '../../../framework/test/esbuild.ts'
 import type { Candidate } from './emit.ts'
 import { candidates, compilerCatalogue, model } from './emit.ts'
 import { buildSdk, exampleFiles, moduleProject, removeWorkspace, workspace } from './workspace.ts'
 
-// esbuild is the framework's, as the lab doesn't install its own.
 const framework = join(import.meta.dirname, '..', '..', '..', 'framework')
-const { transformSync } = createRequire(join(framework, 'package.json'))(
-  'esbuild',
-) as typeof import('../../../framework/node_modules/esbuild/lib/main.js')
 
 const onlyBifrost = {
   'src/module.tsx': [
@@ -32,14 +26,6 @@ const onlyBifrost = {
     'Object.assign(globalThis, { bifrost })',
     '',
   ].join('\n'),
-}
-
-// The files each candidate adds to the client's runtime.
-const runtimeFiles: Record<Candidate, readonly string[]> = {
-  supports: ['b3-client.js', 'b3-support.js', 'b3-tables.js', 'b3-supports.js'],
-  'with-options': ['b3-client.js', 'b3-support.js', 'b3-tables.js', 'b3-with-options.js'],
-  revision: ['b3-client.js', 'b3-support.js', 'b3-tables.js', 'b3-revision.js'],
-  separate: ['b3-client.js', 'b3-support.js', 'b3-tables.js'],
 }
 
 // The files each candidate adds that hold its types, hand-written and generated. The helpers hold
@@ -70,31 +56,25 @@ function typeLines(text: string): number {
   }
   return count
 }
-const minified = (code: string) =>
-  transformSync(code, { minify: true, format: 'esm', target: esbuildTarget }).code
-
 const root = workspace()
 try {
   const rows: string[] = []
-  // The same module against today's framework, as the workspace's own build made it.
+  // The same module against today's framework, as the workspace's own build made it, declaring
+  // the framework as a scaffolded module does, which the build's input rule asks of it.
   const real = join(root, 'modules', 'today')
   mkdirSync(join(real, 'node_modules', '@bifrost-modules'), { recursive: true })
   mkdirSync(join(real, 'src'), { recursive: true })
   symlinkSync(framework, join(real, 'node_modules', '@bifrost-modules', 'module-framework'))
   for (const [path, text] of Object.entries(onlyBifrost)) writeFileSync(join(real, path), text)
-  rows.push(`| today's framework | ${size(await bundle({ root: real }))} | | | | | |`)
+  const declared = { dependencies: { '@bifrost-modules/module-framework': '0.0.0' } }
+  writeFileSync(join(real, 'package.json'), JSON.stringify({ name: 'today', ...declared }))
+  rows.push(`| today's framework | ${size(await bundle({ root: real }))} | | | |`)
   for (const candidate of candidates) {
     const examples = moduleProject(root, candidate, `examples-${candidate}`, {
       files: exampleFiles(candidate),
     })
     const only = moduleProject(root, candidate, `only-${candidate}`, { files: onlyBifrost })
     const sdk = buildSdk(root, candidate)
-    const read = (name: string) => readFileSync(join(sdk, 'lib', 'client', name), 'utf8')
-    const runtime = runtimeFiles[candidate].map(name => minified(read(name))).join('')
-    const helper = runtimeFiles[candidate]
-      .slice(3)
-      .map(name => minified(read(name)))
-      .join('')
     const types = typeFiles[candidate]
       .map(name => typeLines(readFileSync(join(sdk, 'src', 'client', name), 'utf8')))
       .reduce((sum, count) => sum + count, 0)
@@ -103,14 +83,11 @@ try {
     const minimums = Object.fromEntries(catalogue.capabilities.map(each => [each.name, 1]))
     const declarations = lines(clientDeclarations(catalogue, binding, minimums).text)
     const [alone, all] = [await bundle({ root: only }), await bundle({ root: examples })]
-    rows.push(
-      `| ${candidate} | ${size(alone)} | ${size(all)} | ${size(runtime)} | ${size(helper)} ` +
-        `| ${types} | ${declarations} |`,
-    )
+    rows.push(`| ${candidate} | ${size(alone)} | ${size(all)} | ${types} | ${declarations} |`)
   }
-  const columns = ['SDK', 'Only bifrost', 'Examples', 'B3 runtime', 'Helper', 'Types', 'Compiler']
+  const columns = ['SDK', 'Only bifrost', 'Examples', 'Types', 'Compiler']
   console.log(`| ${columns.join(' | ')} |`)
-  console.log('| --- | --- | --- | --- | --- | --- | --- |')
+  console.log('| --- | --- | --- | --- | --- |')
   for (const row of rows) console.log(row)
 } finally {
   removeWorkspace(root)
