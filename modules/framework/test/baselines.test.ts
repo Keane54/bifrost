@@ -5,7 +5,8 @@
 // runs in a folder of its own, with that client in place of the one the source was written against
 // and the client's own imports beside it, so it's tsc's verdict on exactly that pair. Then the same
 // guards run against each client: a name the baseline has always gets the call, whatever the
-// inventory says. Vitest runs this file as it is:
+// inventory says. Every check extends the SDK's module config, as an author's tsconfig does.
+// Vitest runs this file as it is:
 // pnpm exec vitest run framework/test/baselines.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -26,6 +27,9 @@ import { slackCalls as slackAt3 } from './fixtures/generated/slack-at3.ts'
 
 const fixtures = join(import.meta.dirname, 'fixtures')
 const options = join(import.meta.dirname, '..', 'src', 'client', 'options.ts')
+// The SDK's module config, with the target and the closed list of libraries every module's
+// tsconfig extends, so each check is the program an author's module gets.
+const moduleConfig = join(import.meta.dirname, '..', 'tsconfig.module.json')
 const tsc = join(import.meta.dirname, '..', '..', 'node_modules', '.bin', 'tsc')
 const scratch = mkdtempSync(join(tmpdir(), 'bifrost-baselines-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
@@ -59,9 +63,6 @@ function typeErrors(given: string, exact: boolean, source = author): string[] {
   const compilerOptions = {
     strict: true,
     noEmit: true,
-    target: 'es2022',
-    lib: ['es2022'],
-    types: [],
     module: 'nodenext',
     allowImportingTsExtensions: true,
     verbatimModuleSyntax: true,
@@ -69,7 +70,7 @@ function typeErrors(given: string, exact: boolean, source = author): string[] {
   }
   writeFileSync(
     join(folder, 'tsconfig.json'),
-    JSON.stringify({ compilerOptions, files: ['author.ts'] }),
+    JSON.stringify({ extends: moduleConfig, compilerOptions, files: ['author.ts'] }),
   )
   const done = spawnSync(tsc, ['-p', 'tsconfig.json', '--pretty', 'false'], {
     cwd: folder,
@@ -87,6 +88,20 @@ for (const [baseline, given] of clients) {
     })
   }
 }
+
+// The checks run in the program an author's module gets: an API from a later edition than ES2022
+// that the module config takes, such as toSorted or Error.isError, compiles, and fetch, which
+// the module runtime hasn't got and the config leaves out, doesn't.
+test('theChecksAreTheProgramAModuleGets', () => {
+  const later = 'export const later = [Error.isError(1), [2, 1].toSorted()]\n'
+  assert.deepEqual(typeErrors('slack.ts', false, later), [])
+  const errors = typeErrors(
+    'slack.ts',
+    false,
+    "export const page = fetch('https://example.com/')\n",
+  )
+  assert.match(errors.join('\n'), /error TS2304: Cannot find name 'fetch'/)
+})
 
 // The checks above see what they should: since passed directly to the slack 2 client, whose
 // baseline doesn't have it, is refused in each mode, and the same line is fine against the slack
