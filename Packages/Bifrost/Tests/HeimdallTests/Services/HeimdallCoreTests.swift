@@ -99,7 +99,9 @@ final class SecretList: Sendable {
 
 // A stand-in for the CLI of module jobs. It adds its arguments to claude-args, one a line, reads
 // its stdin, writes its pid to claude-pid, then prints a result, or sleeps as itself until it's
-// killed.
+// killed. Every fake shares the one script (SharedScript), linked into the test's folder as
+// bin/claude, so the Mac's endpoint scanner checks it once rather than once a test. It takes its
+// folder from the path it was started through, and sleeps when claude-sleeps is there.
 struct FakeJobClaude {
     let path: String
     let runner: ClaudeRunner
@@ -112,20 +114,8 @@ struct FakeJobClaude {
                 atPath: folder.appending(name), withIntermediateDirectories: true)
         }
         path = folder.appending("bin/claude")
-        let tail =
-            sleeps
-            ? "exec /bin/sleep 60"
-            : #"printf '%s' '{"type":"result","is_error":false,"result":"hi"}'"#
-        let script = """
-            #!/bin/sh
-            printf '%s\\n' "$@" >> '\(folder.appending("claude-args"))'
-            /bin/cat > /dev/null
-            echo $$ > '\(folder.appending("claude-pid"))'
-            \(tail)
-
-            """
-        try script.write(toFile: path, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        if sleeps { try Data().write(to: URL(filePath: folder.appending("claude-sleeps"))) }
+        try Self.script.get().link(at: path)
         runner = ClaudeRunner(
             path: path,
             baseEnvironment: ["PATH": "/usr/bin:/bin", "HOME": folder.appending("home")],
@@ -143,6 +133,24 @@ struct FakeJobClaude {
     var pid: pid_t? {
         FileManager.default.contents(atPath: folder.appending("claude-pid"))
             .flatMap { pid_t(String(decoding: $0, as: UTF8.self).trimmed()) }
+    }
+
+    // The script every fake links to, written and started once in the run. A job's arguments
+    // start with -p, so --warm only ever comes from that first start.
+    private static let script = Result {
+        try SharedScript(
+            "claude",
+            text: """
+                #!/bin/sh
+                [ "$1" = --warm ] && exit 0
+                folder=${0%/bin/claude}
+                printf '%s\\n' "$@" >> "$folder/claude-args"
+                /bin/cat > /dev/null
+                echo $$ > "$folder/claude-pid"
+                [ -e "$folder/claude-sleeps" ] && exec /bin/sleep 60
+                printf '%s' '{"type":"result","is_error":false,"result":"hi"}'
+
+                """, warm: ["--warm"])
     }
 }
 
