@@ -17,6 +17,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -311,6 +312,30 @@ test('aStaleMarkerWithAMatchingRecordGoesWithoutAWrite', async t => {
   mkdirSync(join(out, names.staging))
   assert.equal(readsAs(out), 'complete')
   assert.deepEqual((await publish(out, buildA)).changed, [])
+  assert.deepEqual(listing(out), withSample)
+})
+
+// A module's repo can carry a link in dist, as git keeps links, and building someone else's module
+// runs none of their code, so the marker never writes through one: a link with the marker's name,
+// to a file or to a folder, is replaced by the marker itself, and what it pointed at is left as it
+// was. The marker reads as unfinished while it's there, as ever.
+test.each(['a file', 'a folder'])('aMarkerLinkedTo %s is never written through', async kind => {
+  const out = folder({ onTestFinished })
+  mkdirSync(out)
+  const victim = join(out, '..', kind === 'a file' ? 'victim.txt' : 'victim')
+  if (kind === 'a file') writeFileSync(victim, 'keep me\n')
+  else mkdirSync(victim)
+  if (kind === 'a folder') writeFileSync(join(victim, 'kept.txt'), 'keep me\n')
+  symlinkSync(victim, join(out, names.marker))
+  let marker: string | null = null
+  await publish(out, buildA, {
+    afterStep: step => {
+      if (step === 'marked') marker = lstatSync(join(out, names.marker)).isFile() ? 'file' : 'not'
+    },
+  })
+  assert.equal(marker, 'file')
+  if (kind === 'a file') assert.equal(readFileSync(victim, 'utf8'), 'keep me\n')
+  else assert.deepEqual(readdirSync(victim), ['kept.txt'])
   assert.deepEqual(listing(out), withSample)
 })
 
