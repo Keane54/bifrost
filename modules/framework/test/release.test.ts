@@ -2,7 +2,17 @@
 // reaches the network or a real repo. Vitest runs this file as it is:
 // pnpm exec vitest run framework/test/release.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 
 import type { TestContext } from 'vitest'
@@ -33,6 +43,10 @@ function setUp(
 
 const refusal = (message: string) => ({ name: 'ReleaseError', message })
 
+// The private copies' folders in the temp folder.
+const leftovers = (folder = tmpdir()) =>
+  readdirSync(folder).filter(name => name.startsWith('bifrost-release-'))
+
 // The fake's calls with each file gh was given by its name, as the folder of private copies the
 // release gives gh is a new one every time (thePrivateCopiesGoWhenTheReleaseIsDone looks at it).
 const shown = (fake: FakeGh) =>
@@ -48,6 +62,26 @@ test('aTagThatIsntTheVersionStopsBeforeAnyBuild', async t => {
   }
   assert.deepEqual(fake.calls(), [])
   assert.deepEqual(readdirSync(join(root, 'dist')), ['old.js'])
+})
+
+// The manifest can change after the early check of the tag and before the build reads it, and the
+// tag is checked again against the manifest the build published, so nothing goes to gh and no
+// private copies are made. attachRelease checks the tag before its first await, so the edit lands
+// straight after the call.
+test('aManifestEditedAfterTheEarlyTagCheckIsRefused', async t => {
+  const { root, fake } = setUp(t)
+  const before = leftovers()
+  const releasing = attachRelease('v1.2.0', { root, gh: fake.gh })
+  writeFileSync(join(root, 'bifrost-module.json'), json(manifest({ version: '1.2.1' })))
+  await assert.rejects(
+    releasing,
+    refusal(
+      "The tag v1.2.0 doesn't match the manifest's version, 1.2.1, so nothing was released. " +
+        'Tag the commit v1.2.1, or change the version and tag again.',
+    ),
+  )
+  assert.deepEqual(fake.calls(), [])
+  assert.deepEqual(leftovers(), before)
 })
 
 // The fake gives each file GitHub's checksum of what went up, so the release passing means each
@@ -273,3 +307,42 @@ test.for([
     assert.ok(!existsSync(dirname(path)), `${dirname(path)} is still there`)
   }
 })
+
+// A release that a signal ends while gh runs, a Ctrl-C or a cancelled CI job, takes its private
+// copies away too, and still ends as the signal would have. It runs in a Node of its own, with a
+// temp folder of its own, so the test can signal it and see what's left there.
+test.for(['SIGINT', 'SIGTERM'] as const)(
+  'thePrivateCopiesGoWhenASignalEndsTheRelease (%s)',
+  async (signal, t) => {
+    const { root, fake } = setUp(t, { pause: 'release create' })
+    const temp = mkdtempSync(join(tmpdir(), 'release-signal-'))
+    t.onTestFinished(() => rmSync(temp, { recursive: true, force: true }))
+    const release = join(import.meta.dirname, '..', 'src', 'release', 'index.ts')
+    const driver = join(temp, 'release.ts')
+    writeFileSync(
+      driver,
+      `import { attachRelease } from ${JSON.stringify(release)}\n` +
+        "await attachRelease('v1.2.0', { root: process.argv[2], gh: process.argv[3] })\n",
+    )
+    const copies = join(temp, 'tmp')
+    mkdirSync(copies)
+    const child = spawn(process.execPath, [driver, root, fake.gh], {
+      env: { ...process.env, TMPDIR: copies },
+      stdio: 'ignore',
+    })
+    const ended = new Promise<NodeJS.Signals | null>(done =>
+      child.once('exit', (_, by) => done(by)),
+    )
+    await fake.paused()
+    assert.equal(leftovers(copies).length, 1)
+    child.kill(signal)
+    assert.equal(await ended, signal)
+    assert.deepEqual(leftovers(copies), [])
+    // The paused gh goes on once it's let go, so it's gone before its folder is.
+    fake.resume()
+    const until = Date.now() + 20_000
+    while (fake.release() === null && Date.now() < until) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  },
+)
