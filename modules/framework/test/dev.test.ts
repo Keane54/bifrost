@@ -322,6 +322,34 @@ test('aHelperALaterImportBringsInIsCheckedBeforeTheBuildPublishes', async () => 
   )
 })
 
+// A local import that isn't there yet stops the build with TypeScript's TS2307, and making the
+// file, in a folder that wasn't there either, is enough to build again, once: the poll finds it on
+// its own, and so do the file system's events with the poll held back. While nothing changes, the
+// session finds nothing to build.
+test.for([
+  { how: 'the poll alone', sources: { kqueue: false, fsevents: false, poll: true } },
+  { how: 'the events alone', sources: { kqueue: true, fsevents: true, poll: false } },
+])('aMissingImportThatAppearsIsBuiltOnce ($how)', async ({ sources }) => {
+  const root = tempModule(t, { 'src/module.tsx': usesLabels })
+  const running = await dev(root, { watch: { sources, pollInterval: 50 } })
+  const error = stopped(await running.next()) as Error & { diagnostics: { code: string }[] }
+  assert.deepEqual(
+    error.diagnostics.map(each => each.code),
+    ['TS2307'],
+  )
+  await pause(500)
+  assert.equal(running.events.length, 1)
+  mkdirSync(join(root, 'shared'))
+  writeFileSync(join(root, 'shared', 'labels.ts'), labels("'one'"))
+  built(await running.next())
+  assert.match(read(root, publicationNames.code).toString(), /one/)
+  await pause(500)
+  assert.deepEqual(
+    running.events.map(event => event.outcome),
+    ['stopped', 'built'],
+  )
+})
+
 // Edits made while a build runs make it outdated: it publishes nothing, and exactly one more build
 // follows, of the last edit, however many came.
 test('aBuildANewerEditOvertakesPublishesNothingAndExactlyOneMoreFollows', async () => {

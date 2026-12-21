@@ -365,6 +365,28 @@ export class CompilerSession {
     return [...new Set([...program.getSourceFileNames(), ...this.#configFiles()])]
   }
 
+  // The local imports the baseline's program looked for and didn't find, so a caller that watches
+  // what the check read can watch for them too: each import in the module's own files that starts
+  // with ./ or ../ and resolved to nothing, as the full path it names from its file's folder, which
+  // can be without an extension, as ../shared/labels can be for labels.ts. A package import isn't
+  // one, so nothing looks into node_modules, and an import whose file is there isn't asked about.
+  missing(): string[] {
+    const { root } = this.#require().files
+    const { program } = this.#requireBaseline()
+    const found = new Set<string>()
+    for (const name of program.getSourceFileNames()) {
+      if (!isModuleCode(root, name)) continue
+      for (const specifier of program.getSourceFile(name)?.imports ?? []) {
+        if (!isStringLiteral(specifier) && !isNoSubstitutionTemplateLiteral(specifier)) continue
+        if (!/^\.\.?(?:\/|$)/.test(specifier.text)) continue
+        const path = resolvePath(dirname(name), specifier.text)
+        if (isFile(path) || program.getResolvedModuleFromModuleSpecifier(specifier, name)) continue
+        found.add(path)
+      }
+    }
+    return [...found]
+  }
+
   // Reads the project's settings and finds the SDK's client file. With the module config's lib
   // list, each check also looks for declarations beyond it and their uses.
   load(files: ProjectFiles, sdk: SdkBinding, libs?: readonly string[]): void {
@@ -1832,6 +1854,15 @@ function onDisk(name: string): string | undefined {
     return readFileSync(name, 'utf8')
   } catch {
     return undefined
+  }
+}
+
+// Whether there's a file at the path, through a link if it's one.
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
   }
 }
 

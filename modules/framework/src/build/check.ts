@@ -99,8 +99,9 @@ async function openCompiler(): Promise<ModuleCompiler> {
 // still starts from a fresh project, as a build's does, so it finds exactly what a build's check
 // would, and closes its TypeScript process once it's done, so nothing is held between edits. What
 // stays loaded is the compiler's own code and TypeScript's API, in the worker that keeps it. A
-// check gives the full path of every file it read beside what it found, whatever that is, so the
-// dev command can watch what the check depends on as well as what the bundle does.
+// check gives the full path of every file it read beside what it found, whatever that is, and of
+// every local import it looked for and didn't find, so the dev command can watch what the check
+// depends on as well as what the bundle does, and build again once a missing import is there.
 export interface KeptCompiler {
   check(module: ModuleInput): Promise<KeptCheck>
   close(): void
@@ -109,6 +110,7 @@ export interface KeptCompiler {
 export interface KeptCheck {
   readonly diagnostics: readonly ModuleDiagnostic[]
   readonly files: readonly string[]
+  readonly missing: readonly string[]
 }
 
 export async function keepCompiler(): Promise<KeptCompiler> {
@@ -116,8 +118,9 @@ export async function keepCompiler(): Promise<KeptCompiler> {
   return {
     async check(module) {
       try {
-        const { diagnostics, files = [] } = await compiler.check(module, { files: true })
-        return { diagnostics, files }
+        const checked = await compiler.check(module, { files: true })
+        const { diagnostics, files = [], missing = [] } = checked
+        return { diagnostics, files, missing }
       } finally {
         try {
           compiler.close()

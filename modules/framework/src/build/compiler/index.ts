@@ -117,7 +117,8 @@ export interface CheckOptions {
   // Whether to give a fingerprint of what the check read, which reads each input it hasn't got in
   // memory once more, so it's only made when it's asked for.
   readonly fingerprint?: boolean
-  // Whether to give the full path of every file the check read, for a caller that watches them.
+  // Whether to give the full path of every file the check read, and of every local import it
+  // looked for and didn't find, for a caller that watches them.
   readonly files?: boolean
 }
 
@@ -305,6 +306,9 @@ export interface Diagnostics {
   // Where the check read from, when it was asked for: every file its program held, every tsconfig
   // its settings came from and the manifest, each by its full path, whatever the diagnostics say.
   readonly files?: readonly string[]
+  // The local imports in the module's own files that resolved to nothing, when files was asked
+  // for, each as the full path it names, which can be without an extension.
+  readonly missing?: readonly string[]
 }
 
 export interface ModuleCompilerOptions {
@@ -392,7 +396,9 @@ export class ModuleCompiler {
       const session = this.#session
       if (session === undefined) throw new Error('Module compiler internal error: no session.')
       const files =
-        options.files === true ? { files: [...session.files(), inputs.manifestPath] } : {}
+        options.files === true
+          ? { files: [...session.files(), inputs.manifestPath], missing: session.missing() }
+          : {}
       if (options.fingerprint !== true) return { ...checked, ...files }
       const read = [...session.inputs(), { name: inputs.name, sha256: inputs.manifestSha256 }]
       return { ...checked, ...files, fingerprint: fingerprintOf(read, typescript) }

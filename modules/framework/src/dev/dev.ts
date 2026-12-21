@@ -17,10 +17,11 @@
 // files the type check read, leaving out anything in node_modules, as an install shows up in the
 // lockfile and node_modules/.modules.yaml, and the bundle's input record, with the top folders of
 // the module's own files among them as source folders. That's as well as src, the manifest, the
-// sample data and the config files it always watches, and never the out folder. A file that joins
-// counts as changed when it changed after the build began, so the build that read it is outdated
-// before it can publish. A refused build only ever adds to what's watched, as the files it read are
-// the ones its fix will be in, and a build that went ahead sets it afresh.
+// sample data and the config files it always watches, and never the out folder. A local import the
+// check looked for and didn't find is watched for too, so making it is enough to build again. A
+// file that joins counts as changed when it changed after the build began, so the build that read
+// it is outdated before it can publish. A refused build only ever adds to what's watched, as the
+// files it read are the ones its fix will be in, and a build that went ahead sets it afresh.
 //
 // Each build starts from the environment the session started with. Vite sets NODE_ENV to
 // production in the process it builds in, so the session puts it back after every build rather
@@ -112,8 +113,10 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
   let timer: ReturnType<typeof setTimeout> | null = null
   let running: Promise<void> | null = null
   let closed = false
-  // What the builds so far read, by full path, which the watcher watches beside the files above.
+  // What the builds so far read, by full path, which the watcher watches beside the files above,
+  // and the local imports their checks looked for and didn't find, which it watches for.
   let read = new Set<string>()
+  let lookedFor = new Set<string>()
 
   const changed = () => {
     if (closed) return
@@ -126,7 +129,7 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
       start()
     }, quiet)
   }
-  const watcher = watchModule(watchSet(root, out, always, read), changed, options.watch)
+  const watcher = watchModule(watchSet(root, out, always, read, lookedFor), changed, options.watch)
 
   const restoreEnv = () => {
     if (env.NODE_ENV === undefined) Reflect.deleteProperty(process.env, 'NODE_ENV')
@@ -138,13 +141,15 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
   const buildOnce = async (generation: number, startedAt: number, seen: number) => {
     const stamp = { generation, seenAt: seen, startedAt }
     const reads = new Set<string>()
+    const missing = new Set<string>()
     // Looking again before each of the build's checks finds a change kqueue hasn't told of yet, so
     // the build stops rather than publish what it read before the change. What the build has read
     // so far joins the watch first, with a change since the build began counting, so a file it
     // read for the first time, such as a helper a new import brings in, stops it too when it
     // changed after the build began, rather than only start another build once this one's out.
     const current = () => {
-      watcher.watch(watchSet(root, out, always, new Set([...read, ...reads])), startedAt)
+      const now = watchSet(root, out, always, union(read, reads), union(lookedFor, missing))
+      watcher.watch(now, startedAt)
       return !closed && generation === wanted
     }
     const diagnose = async (module: Parameters<CheckWorker['check']>[0]) => {
@@ -152,6 +157,7 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
       for (const file of checked.files) {
         if (!file.split(sep).includes('node_modules')) reads.add(file)
       }
+      for (const path of checked.missing) missing.add(path)
       await options.hold?.(generation)
       return checked.diagnostics
     }
@@ -161,9 +167,11 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
     try {
       const built = await buildModuleWithInputs(build, { diagnose, lock, current, bundled })
       read = reads
+      lookedFor = missing
       options.report({ ...stamp, outcome: 'built', built })
     } catch (error) {
-      read = new Set([...read, ...reads])
+      read = union(read, reads)
+      lookedFor = union(lookedFor, missing)
       if (closed || error instanceof OutdatedBuild) {
         options.report({ ...stamp, outcome: 'outdated' })
       } else if (error instanceof CheckWorkerStopped) {
@@ -173,7 +181,7 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
       }
     } finally {
       restoreEnv()
-      watcher.watch(watchSet(root, out, always, read), startedAt)
+      watcher.watch(watchSet(root, out, always, read, lookedFor), startedAt)
     }
     return null
   }
@@ -226,14 +234,18 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
   }
 }
 
-// What the session watches: the files it always watches, what the builds so far read, and as
-// source folders, walked for new files, src and the top folder of every file read from inside the
-// module, other than node_modules, dot folders and the out folder.
+const union = (one: ReadonlySet<string>, other: ReadonlySet<string>) => new Set([...one, ...other])
+
+// What the session watches: the files it always watches, what the builds so far read, as source
+// folders, walked for new files, src and the top folder of every file read from inside the module,
+// other than node_modules, dot folders and the out folder, and the local imports the checks looked
+// for and didn't find.
 function watchSet(
   root: string,
   out: string,
   always: readonly string[],
   read: ReadonlySet<string>,
+  missing: ReadonlySet<string>,
 ): WatchSet {
   const files = new Set([...always, ...read])
   const folders = new Set([join(root, 'src')])
@@ -244,5 +256,5 @@ function watchSet(
     const folder = join(root, top)
     if (folder !== out) folders.add(folder)
   }
-  return { files: [...files], folders: [...folders], never: [out] }
+  return { files: [...files], folders: [...folders], never: [out], missing: [...missing] }
 }
