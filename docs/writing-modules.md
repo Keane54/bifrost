@@ -257,11 +257,12 @@ macOS 26.0 parses, so decorators, auto-accessors, `using` and `await using` decl
 `import.defer()`, `import.source()` and an `import()` the build couldn't resolve are each refused,
 at their place in your code or with the dependency they came from. `import.meta` is refused too,
 apart from what Vite replaces as it builds: `import.meta.env`, where `MODE` reads "production",
-`PROD` true, `DEV` false, `BASE_URL` "/" and anything else undefined, `import.meta.hot`, which is
-undefined, and `import.meta.glob`, which becomes ordinary imports the checks above judge. Regular
-expressions are checked with Node's own, which catches one that no engine takes but not every
-difference between the two. Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001,
-in the output and in `--json`, and none of them touches `dist`.
+`PROD` true, `DEV` and `SSR` false, `BASE_URL` "/" and anything else undefined, whatever the
+machine that builds it has in its environment, `import.meta.hot`, which is undefined, and
+`import.meta.glob`, which becomes ordinary imports the checks above judge. Regular expressions are
+checked with Node's own, which catches one that no engine takes but not every difference between
+the two. Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001, in the output and
+in `--json`, and none of them touches `dist`.
 
 `module.js` can be up to 4 MiB, and a build that's bigger is refused. `pnpm exec bifrost-module
 analyze` shows where the bytes go: it bundles the module as the build does, without the type check

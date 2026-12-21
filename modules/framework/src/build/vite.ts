@@ -251,6 +251,11 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
       'import.meta.env.DEV': 'false',
       'import.meta.env.PROD': 'true',
     },
+    // Vite puts every variable of the build's own environment whose name starts with the prefix
+    // into import.meta.env, VITE_ unless it's told otherwise, where any dependency can read it.
+    // No variable's name can start with =, as the first = in each entry ends its name, so none
+    // gets in, and import.meta.env is BASE_URL, MODE, DEV, PROD and SSR and nothing else.
+    envPrefix: '=',
     resolve: { conditions: ['module', 'browser', 'production'] },
     oxc: { jsx: { development: false } },
   }

@@ -6,9 +6,10 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import type { Plugin } from 'vite'
 import type { TestContext } from 'vitest'
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 
 import type { InputRecord } from '../src/build/inputs.ts'
 import { checkSyntax } from '../src/build/syntax.ts'
@@ -394,6 +395,35 @@ test('viteReplacesImportMetaEnvAndTheRestIsAChange', async t => {
     (await bundle(other)).changes.map(each => [each.form, each.log.code]),
     [['meta', 'EMPTY_IMPORT_META']],
   )
+})
+
+// Nothing from the environment of the machine that builds a module reaches module.js through
+// import.meta.env, a VITE_ value that Vite would otherwise put there for any dependency to read
+// included: the whole of import.meta.env is the fixed five values the guide gives.
+test('importMetaEnvHoldsNothingFromTheBuildMachine', async t => {
+  vi.stubEnv('VITE_BIFROST_PROBE', 'from-the-build-machine')
+  const root = folder(t, {
+    'package.json': JSON.stringify({ name: 'm', dependencies: { dep: '1' } }),
+    'src/module.ts': "import { env, probe } from 'dep'\nconsole.log(env, probe)\n",
+    ...dep(
+      'dep',
+      'export const env = JSON.stringify(import.meta.env)\n' +
+        'export const probe = import.meta.env.VITE_BIFROST_PROBE\n',
+    ),
+  })
+  const code = (await bundle(root)).code ?? ''
+  assert.doesNotMatch(code, /from-the-build-machine|VITE_/)
+  const logged: unknown[][] = []
+  runInNewContext(code, { console: { log: (...values: unknown[]) => logged.push(values) } })
+  const [[env, probe] = []] = logged
+  assert.deepEqual(JSON.parse(String(env)), {
+    BASE_URL: '/',
+    DEV: false,
+    MODE: 'production',
+    PROD: true,
+    SSR: false,
+  })
+  assert.equal(probe, undefined)
 })
 
 // bifrost-module test gives Vitest the base the build is built on, with the test settings on top
