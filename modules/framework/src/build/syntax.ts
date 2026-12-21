@@ -249,6 +249,12 @@ export function whereIs(code: string, map: SourceMap | null, offset: number): Pl
   const column = offset - (before.lastIndexOf('\n') + 1)
   const inModule = { file: 'module.js', line: line + 1, column: column + 1 }
   if (map === null) return inModule
+  return sourcePlace(map, line, column) ?? inModule
+}
+
+// The place in a source the map gives for a line and a column of the code it maps, both counted
+// from 0: the mapping at or before the column, or null when none there names a source.
+export function sourcePlace(map: SourceMap, line: number, column: number): Place | null {
   let found: Place | null = null
   let source = 0
   let sourceLine = 0
@@ -274,7 +280,7 @@ export function whereIs(code: string, map: SourceMap | null, offset: number): Pl
       }
     }
   }
-  return found ?? inModule
+  return found
 }
 
 const base64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'

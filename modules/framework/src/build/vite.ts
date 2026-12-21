@@ -13,20 +13,22 @@
 // this file never imports Vitest.
 import { readFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
-import { resolve } from 'node:path'
+import { isAbsolute, resolve, sep } from 'node:path'
 
 import type { InlineConfig, Logger, Plugin, Rollup } from 'vite'
 
 import type { BuiltinImport, InputRecord, RecordedModule, Resolve } from './inputs.ts'
 import { standInIds } from './inputs.ts'
 import type { Parse, SourceMap } from './syntax.ts'
+import { sourcePlace } from './syntax.ts'
 
 // The edition module.js is for. Vite 8.4.4, Rolldown 1.5.1 and Oxc all take ES2026, and the guard
 // refuses the one form they keep that macOS 26.0 can't parse.
 export const bundleTarget = 'es2026'
 
 // What a warning or an error from the bundler says, with Rolldown's own code and fields as they
-// came. level is error only when Rolldown refused the bundle.
+// came, apart from one about the module's own file, which is put back on the file as its author
+// wrote it (onSource). level is error only when Rolldown refused the bundle.
 export interface BundlerLog {
   readonly level: 'error' | 'warn'
   readonly message: string
@@ -223,8 +225,27 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
     resolve: { conditions: ['module', 'browser', 'production'] },
     oxc: { jsx: { development: false } },
   }
+  // The module's own files as Vite's transforms left them, each with the map back to what the
+  // author wrote, so a log Rolldown places in that code can be put back in the file (onSource).
+  // The filter keeps every dependency's code on Rolldown's side, so the hook costs nothing there.
+  const transformed = new Map<string, Transformed>()
+  const sources: Plugin = {
+    name: 'bifrost:sources',
+    transform: {
+      order: 'post',
+      filter: { id: { exclude: /\/node_modules\// } },
+      handler(code, id) {
+        if (isAbsolute(id) && !id.includes('?') && !id.split(sep).includes('node_modules')) {
+          const { sources, mappings } = this.getCombinedSourcemap()
+          transformed.set(id, { code, map: { sources: sources.map(each => each ?? ''), mappings } })
+        }
+        return null
+      },
+    },
+  }
+
   const release: InlineConfig = {
-    plugins: [recorder],
+    plugins: [recorder, sources],
     build: {
       write: false,
       outDir: 'dist',
@@ -271,7 +292,7 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
     if (found.failure !== undefined) throw found.failure.error
     if (!Array.isArray(errors)) throw error
     const refused = errors.map(each => plain('error', each as Rollup.RollupLog))
-    const logged = [...refused, ...logs].sort(byLog)
+    const logged = [...refused, ...logs].map(log => onSource(log, transformed)).sort(byLog)
     return { ...nothing, record: found.record ?? null, logs: logged }
   }
   if (found.failure !== undefined) throw found.failure.error
@@ -287,7 +308,8 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
   const map =
     raw === null ? null : { ...raw, sources: raw.sources.map(each => resolve(root, 'dist', each)) }
   const changes: SemanticChange[] = []
-  const kept = logs.filter(log => {
+  const located = logs.map(log => onSource(log, transformed))
+  const kept = located.filter(log => {
     const form = changedForm(log)
     if (form !== undefined) changes.push({ form, log })
     const covered = builtins.some(
@@ -372,6 +394,36 @@ function plain(level: BundlerLog['level'], log: Rollup.RollupLog): BundlerLog {
   const fields = { code, plugin, pluginCode, id, exporter, frame, pos, loc }
   const kept = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
   return { level, ...kept, message: String(log.message).replace(prefix, '') }
+}
+
+// A file of the module's own after Vite's transforms, with the map back to the file as written.
+interface Transformed {
+  readonly code: string
+  readonly map: SourceMap
+}
+
+// A log about one of the module's own files that Vite transformed, put back on the file as its
+// author wrote it. Rolldown places a log in the transformed code, where TypeScript's types and the
+// comments have gone and the lines have moved, so its line and column go back through the
+// transform's map, or are left off when the map has nothing there, and its code frame, which
+// shows that code with its own line numbers, is left off the message and the fields, as the place
+// in front of the message says where it is. Any other log is as Rolldown gave it.
+function onSource(log: BundlerLog, transformed: ReadonlyMap<string, Transformed>): BundlerLog {
+  const file = log.loc?.file ?? log.id
+  const seen = file === undefined ? undefined : transformed.get(file)
+  if (file === undefined || seen === undefined || log.loc === undefined) return log
+  let written: string
+  try {
+    written = readFileSync(file, 'utf8')
+  } catch {
+    return log
+  }
+  if (written === seen.code) return log
+  const { frame: _, pos: __, loc, ...rest } = log
+  const place = sourcePlace(seen.map, loc.line - 1, loc.column)
+  const message = log.message.split('\n')[0] ?? ''
+  if (place === null) return { ...rest, id: file, message }
+  return { ...rest, loc: { file, line: place.line, column: place.column - 1 }, message }
 }
 
 const byCodePoint = (one: string, other: string) => (one < other ? -1 : one > other ? 1 : 0)

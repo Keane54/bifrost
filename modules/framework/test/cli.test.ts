@@ -112,6 +112,65 @@ test('aBundlerWarningIsShownAndTheBuildGoesAhead', () => {
   )
 })
 
+// What the bundler finds about the module's imports, as build shows it and in its JSON. Rolldown
+// reads a .tsx with its types and comments gone, so what it says about the module's own file is
+// put back where it is in the file as written, with Rolldown's frame of the code it read left off,
+// and its own warnings about an import the input rule refuses are left out, as the refusal already
+// says it. The words after each code are the bundler's own, or the input rule's.
+const moved = (line: string) =>
+  ['type Count = number', '', 'const count: Count = 1', '// @ts-ignore', line].join('\n')
+test.each([
+  {
+    finding: 'a package that isnt installed',
+    code: `${moved("import { thing } from 'not-installed'")}\n__bifrostSend([thing, count])\n`,
+    status: 1,
+    stderr: [
+      /^Build failed\. dist unchanged\.$/,
+      /^src\/module\.tsx - BF-INP-001: Can't bundle not-installed\. It's outside the module's /,
+    ],
+    found: [{ code: 'BF-INP-001', file: 'src/module.tsx', input: 'not-installed' }],
+  },
+  {
+    finding: 'a file of its own that isnt there',
+    code: `${moved("import { thing } from './missing.ts'")}\n__bifrostSend([thing, count])\n`,
+    status: 1,
+    stderr: [
+      /^Build failed\. dist unchanged\.$/,
+      /^src\/module\.tsx:5:23 - UNRESOLVED_IMPORT: Could not resolve '\.\/missing\.ts'/,
+    ],
+    found: [{ code: 'UNRESOLVED_IMPORT', file: 'src/module.tsx', line: 5, column: 23 }],
+  },
+  {
+    finding: 'a warning below lines the bundler never saw',
+    code: `${moved("__bifrostSend([eval('1'), count])")}\n`,
+    status: 0,
+    stderr: [/^src\/module\.tsx:5:16 - EVAL: Use of direct `eval`/],
+    found: [{ code: 'EVAL', file: 'src/module.tsx', line: 5, column: 16 }],
+  },
+])('$finding reads where it is in the module', ({ code, status, stderr, found }) => {
+  const root = tempModule(t, { 'src/module.tsx': code })
+  const shown = command(root, 'build')
+  assert.equal(shown.status, status, shown.stderr)
+  const lines = shown.stderr.trimEnd().split('\n')
+  assert.equal(lines.length, stderr.length, shown.stderr)
+  for (const [index, line] of lines.entries()) assert.match(line, stderr[index] ?? /^$/)
+  const machine = command(root, 'build', '--json')
+  assert.equal(machine.status, status, machine.stderr)
+  const { diagnostics } = JSON.parse(machine.stdout)
+  assert.deepEqual(
+    diagnostics.map((each: Record<string, unknown>) =>
+      Object.fromEntries(Object.keys(found[0] ?? {}).map(key => [key, each[key]])),
+    ),
+    found,
+  )
+  // Rolldown's frame and its offset are in the code it read, so neither goes into the JSON, and
+  // the message is the one line the text shows.
+  for (const each of diagnostics) {
+    assert.equal('frame' in each || 'pos' in each, false, JSON.stringify(each))
+    assert.doesNotMatch(each.message, /\n/)
+  }
+})
+
 test('aBuildTheCheckStopsExits1WithWhatItFound', () => {
   const root = tempModule(t, { 'src/module.tsx': typeError, 'dist/old.js': 'the last build' })
   assert.deepEqual(command(root, 'build'), {
@@ -367,7 +426,7 @@ test('devShowsAWarningOnceUntilItChanges', async () => {
   const root = tempModule(t, { 'src/module.tsx': "__bifrostSend([eval('1')])\n" })
   const running = devCommand(root)
   const record = () => readFileSync(join(root, 'dist', 'bifrost-publication.json'), 'utf8')
-  // Each warning's first line, as its message carries Rolldown's code frame under it.
+  // Each warning is one line, as Rolldown's frame of the code it read is left off a module's own.
   const shown = () => lines(running.output.stderr).filter(line => /^src\/module\.tsx:/.test(line))
   await until(() => published(root) && shown().length === 1)
   assert.match(shown()[0] ?? '', /^src\/module\.tsx:1:16 - EVAL: Use of direct `eval` function/)
@@ -378,10 +437,11 @@ test('devShowsAWarningOnceUntilItChanges', async () => {
   renameSync(`${manifestFile}.saving`, manifestFile)
   await until(() => record() !== first)
   const second = record()
-  // The code frame under the warning shows the new line, so it's a warning that reads differently.
-  save(root, "__bifrostSend([eval('3')])\n")
+  // The same warning a line further down is somewhere else, so it reads differently.
+  save(root, "const three = '3'\n__bifrostSend([eval(three)])\n")
   await until(() => record() !== second && shown().length === 2)
-  assert.match(running.output.stderr, /eval\(["']3["']\)/)
+  assert.match(shown()[1] ?? '', /^src\/module\.tsx:2:16 - EVAL: Use of direct `eval` function/)
+  assert.equal(lines(running.output.stderr).length, 2, running.output.stderr)
   running.child.kill('SIGINT')
   assert.deepEqual(await running.ended, { code: 0, signal: null })
   assert.equal(running.output.stdout, '')
