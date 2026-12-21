@@ -21,8 +21,8 @@ Rules:
 - release-id: a line that holds the release bundle ID. The ID is the value of
   BIFROST_RELEASE_BUNDLE_ID in Config/Base.xcconfig. Only that file can hold it.
 - cutover-condition: a line of Config/*.xcconfig or of a project.pbxproj file that holds
-  BIFROST_CUTOVER. Only that condition lets the release build run (StartGuard), so no build
-  configuration can set it before cutover.
+  BIFROST_CUTOVER. Only that condition lets a release build run (StartGuard), and only the Release
+  workflow sets it, on the command line, so a Release build made any other way never starts.
 
 Exit 0: no finding. Exit 1: one or more findings, one line each. Exit 2: the check cannot run.
 """
