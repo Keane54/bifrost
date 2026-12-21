@@ -1,7 +1,8 @@
 // The module workspace's one Vitest config, with a project for each package's tests and one for
 // the workspace's own. Every test runs in Node and imports test, expect and vi itself, as globals
 // stay off. Spies, stubbed globals and env, and fake timers go back to normal between tests, so
-// nothing one test does reaches the next. Workers stay few, as builds share this machine and CI's.
+// nothing one test does reaches the next.
+import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 
 import { configDefaults, defineConfig } from 'vitest/config'
@@ -153,11 +154,18 @@ const coveredSource = [
   ...new Set(projects.map(project => project.test.name.replace(/:.*$/, ''))),
 ].map(name => (name === 'workspace' ? 'scripts' : `${name}/src`))
 
+// CI's runners are small, so CI keeps two workers. On a Mac the tests spend most of their time on
+// child processes, git and the compiler, so more workers help until the machine is busy: on a
+// 10-core Mac six were as quick as eight and used less memory. So it's the cores less four, from two
+// up to eight. VITEST_MAX_WORKERS or --maxWorkers picks another number either way.
+const onCI = !['', '0', 'false'].includes(process.env.CI ?? '')
+const maxWorkers = onCI ? 2 : Math.min(8, Math.max(2, availableParallelism() - 4))
+
 export default defineConfig({
   test: {
     environment: 'node',
     globals: false,
-    maxWorkers: 2,
+    maxWorkers,
     restoreMocks: true,
     unstubGlobals: true,
     unstubEnvs: true,

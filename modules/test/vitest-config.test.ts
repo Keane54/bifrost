@@ -9,9 +9,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 import type { TestProject, TestSpecification, Vitest } from 'vitest/node'
 import { createVitest } from 'vitest/node'
 
@@ -115,6 +116,17 @@ test('everyTestFileIsInAProgramPnpmTypecheckChecks', async () => {
     const unchecked = files.filter(each => !checked.has(realpathSync(each.moduleId))).map(fileOf)
     assert.deepEqual(unchecked, [])
   })
+})
+
+// CI's runners keep two workers whatever the machine, and a run anywhere else takes the cores less
+// four, from two up to eight, unless VITEST_MAX_WORKERS picks another number.
+test.each([
+  { where: 'on CI', ci: 'true', workers: 2 },
+  { where: 'off CI', ci: '', workers: Math.min(8, Math.max(2, availableParallelism() - 4)) },
+])('theWorkersSuitWhereTheSuiteRuns ($where)', async ({ ci, workers }) => {
+  vi.stubEnv('CI', ci)
+  vi.stubEnv('VITEST_MAX_WORKERS', undefined)
+  await withSearch(vitest => assert.equal(vitest.config.maxWorkers, workers))
 })
 
 // Every test file in a test folder runs, in a subfolder too, such as the framework's test/eir, as a
