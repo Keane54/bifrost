@@ -17,21 +17,23 @@
 // build.
 import { Buffer } from 'node:buffer'
 import { lstatSync, realpathSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { moduleLimits } from '../blocks/schema.ts'
 import type { Finding } from '../format.ts'
-import { buildFailed, formatText } from '../format.ts'
+import { buildFailed, formatText, sizeAgainstLimit } from '../format.ts'
 import type { Checked, Diagnose, Validation } from './check.ts'
 import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
 import { BuildError, sha256 } from './files.ts'
 import type { Declarations, Judged, Owner } from './inputs.ts'
 import { checkInputs, inputCodes } from './inputs.ts'
-import { readManifest } from './manifest.ts'
+import { byCodePoint, readManifest } from './manifest.ts'
 import type { HeldLock } from './publish.ts'
 import { publish } from './publish.ts'
 import { readSampleData } from './sample-data.ts'
+import { bytesBySource } from './sizes.ts'
+import type { SourceMap } from './syntax.ts'
 import { cantRun, checkSyntax, forms, syntaxCodes, syntaxFinding, whereIs } from './syntax.ts'
 import type { BundlerLog, FixtureOverlay, SemanticChange } from './vite.ts'
 import { bundleWithVite, parser } from './vite.ts'
@@ -69,11 +71,14 @@ export const limitCodes = Object.freeze({
 
 // A bundle the input rule and the guard let through: module.js, which package owns each file the
 // bundle read, by its path from the module's folder (null for the module's own), and the
-// bundler's warnings, which didn't stop it.
+// bundler's warnings, which didn't stop it. analyze reads the hidden source map and the owners by
+// the bundler's own ids too.
 export interface CheckedBundle {
   readonly code: string
   readonly inputs: Readonly<Record<string, OwnedBy | null>>
   readonly findings: readonly Finding[]
+  readonly map: SourceMap | null
+  readonly owners: ReadonlyMap<string, Owner>
 }
 
 export interface OwnedBy {
@@ -151,7 +156,7 @@ async function bundleStep(
   const inputs = Object.fromEntries(
     [...owners].map(([path, owner]) => [shown(path), owned(owner)] as const),
   )
-  return { code, inputs, findings: warnings }
+  return { code, inputs, findings: warnings, map, owners }
 }
 
 // Rolldown's warnings less the ones a refusal already says in its own words: an import the input
@@ -335,7 +340,7 @@ export async function buildModuleWithInputs(
   const { diagnostics, validation } = checked.value
   const code = Buffer.from(bundled.value.code, 'utf8')
   if (code.length > moduleLimits.codeBytes) {
-    const message = `module.js is ${code.length} bytes. Bifrost allows up to 4 MiB.`
+    const message = sizeAgainstLimit(code.length)
     const limit = {
       code: limitCodes.codeBytes,
       message,
@@ -362,6 +367,74 @@ export async function buildModuleWithInputs(
   const { changed } = published.value
   const bytes = code.length
   return { out, codeSha256, bytes, validation, diagnostics, findings, inputs, changed, timings }
+}
+
+// What bifrost-module analyze reports: module.js's real size, which is exact, the most Bifrost
+// takes, and an estimate of how many of its bytes each package accounts for (sizes.ts), the
+// module's own code as one of them, with the bytes the source map gives no package apart. The
+// estimates add up to the real size. Packages come largest first, then by name and version, so the
+// same bundle always reads the same, and one the map credits with nothing is left out.
+export interface Analysis {
+  readonly bytes: number
+  readonly limit: number
+  readonly packages: readonly PackageBytes[]
+  readonly unattributed: { readonly estimatedBytes: number }
+  // What the bundler said that didn't stop it, as build shows it.
+  readonly findings: readonly Finding[]
+}
+
+export interface PackageBytes {
+  // The package's name, the module's own from its package.json, or its folder's name when it has
+  // none.
+  readonly package: string
+  readonly version: string | null
+  // True for the module's own code.
+  readonly module: boolean
+  readonly estimatedBytes: number
+}
+
+// The build's own bundle step, with the input rule's out folder as build has it, and nothing else:
+// no type check, so a module with a type error can still be measured, and no publication, so it
+// writes nothing. A refused bundle throws as build's does, though with no heading, as analyze
+// leaves every folder as it was anyway.
+export async function analyzeModule(options: BuildModuleOptions): Promise<Analysis> {
+  const root = realpathSync.native(resolve(options.root))
+  const { entry } = buildFiles(options)
+  const out = buildOutFolder(options)
+  const { code, map, owners, findings } = await bundleChecked({ root, entry, out, heading: '' })
+  const { sources, unmapped } = bytesBySource(code, map)
+  const rows = new Map<string, PackageBytes>()
+  let unattributed = unmapped
+  for (const [index, estimatedBytes] of sources.entries()) {
+    const owner = owners.get(map?.sources[index] ?? '')
+    if (owner === undefined) {
+      unattributed += estimatedBytes
+      continue
+    }
+    const name = owner.module && owner.name === '' ? basename(root) : owner.name
+    const key = JSON.stringify([owner.module, name, owner.version])
+    const row = rows.get(key)
+    const sum = (row?.estimatedBytes ?? 0) + estimatedBytes
+    const { module, version } = owner
+    rows.set(key, { package: name, version, module, estimatedBytes: sum })
+  }
+  const packages = [...rows.values()].filter(row => row.estimatedBytes > 0).sort(byEstimate)
+  return {
+    bytes: Buffer.byteLength(code, 'utf8'),
+    limit: moduleLimits.codeBytes,
+    packages,
+    unattributed: { estimatedBytes: unattributed },
+    findings,
+  }
+}
+
+function byEstimate(one: PackageBytes, other: PackageBytes): number {
+  return (
+    other.estimatedBytes - one.estimatedBytes ||
+    byCodePoint(one.package, other.package) ||
+    byCodePoint(one.version ?? '', other.version ?? '') ||
+    Number(one.module) - Number(other.module)
+  )
 }
 
 interface Timed<T> {

@@ -63,6 +63,42 @@ export const buildFailed = (folder: string): string => `Build failed. ${folder} 
 // The size of a built module.js.
 export const moduleSize = (bytes: number): string => `module.js is ${bytes} bytes.`
 
+// The size of module.js against the most Bifrost takes, which the build refuses with when it's over
+// and analyze starts with whatever the size.
+export const sizeAgainstLimit = (bytes: number): string =>
+  `${moduleSize(bytes)} Bifrost allows up to 4 MiB.`
+
+// The heading over analyze's estimates.
+export const estimatedBytesHeading = 'Estimated bytes by package'
+
+// What analyze found, as an author reads it: the real size against the limit, then each package's
+// estimate in the order it came, as name@version, right-aligned under the heading, with the bytes
+// the source map gives no package last. That line is named with a dash until its words are
+// approved.
+export function formatAnalysis(analysis: {
+  readonly bytes: number
+  readonly packages: readonly {
+    readonly package: string
+    readonly version: string | null
+    readonly estimatedBytes: number
+  }[]
+  readonly unattributed: { readonly estimatedBytes: number }
+}): string {
+  const rows = [
+    ...analysis.packages.map(each => ({
+      bytes: each.estimatedBytes,
+      name: each.version === null ? each.package : `${each.package}@${each.version}`,
+    })),
+    { bytes: analysis.unattributed.estimatedBytes, name: '-' },
+  ]
+  const width = Math.max(...rows.map(row => String(row.bytes).length))
+  return [
+    sizeAgainstLimit(analysis.bytes),
+    estimatedBytesHeading,
+    ...rows.map(row => `  ${String(row.bytes).padStart(width)}  ${row.name}`),
+  ].join('\n')
+}
+
 // The report as an author reads it, a diagnostic at a time, or an empty string when it's empty.
 export function formatText(report: Report, options: FormatOptions = {}): string {
   return ordered(report)

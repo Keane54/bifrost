@@ -260,6 +260,15 @@ expressions are checked with Node's own, which catches one that no engine takes 
 difference between the two. Each of these has a code of its own, such as BF-INP-002 or BF-SYN-001,
 in the output and in `--json`, and none of them touches `dist`.
 
+`module.js` can be up to 4 MiB, and a build that's bigger is refused. `pnpm exec bifrost-module
+analyze` shows where the bytes go: it bundles the module as the build does, without the type check
+and without writing anything, and prints the real size against the limit, then an estimate for
+each package, your own code among them, largest first, with what no package accounts for, such as
+the bundler's wrapper, on the last line under a dash. Only the real size is exact, as the estimates
+come from the bundle's source map, which credits code the minifier merged to whichever source came
+just before it, but they always add up to the real size, and they're usually enough to tell which
+dependency to trim. `--json` gives the same as data, each estimate as `estimatedBytes`.
+
 ## Building blocks
 
 A module draws only with Bifrost's building blocks, which the framework exports as React
