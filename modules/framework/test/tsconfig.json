@@ -9,6 +9,7 @@
     "../src/build",
     "../src/release",
     "../src/eir",
+    "../src/dev",
     "../src/cli.ts",
     "../src/format.ts",
     "../src/renderer/reconciler.d.ts"

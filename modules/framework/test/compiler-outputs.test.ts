@@ -1,12 +1,12 @@
 // What the module compiler gives any caller beyond its diagnostics, which Eir builds on without the
 // compiler knowing it's there: the manifest a preview checks, on the compiler's public face; a
-// fingerprint of what a check read, the same for the same files in any folder and after a touch;
-// where each member is in a JSON or JSONC text, and what taking one out removes; and a preview of
-// a change to the module's tsconfig, read in place of the file on disk. Each case is the compiler
-// fixture's project. Vitest runs this file as it is: pnpm exec vitest run
-// framework/test/compiler-outputs.test.ts, from modules/.
+// fingerprint of what a check read, the same for the same files in any folder and after a touch,
+// and the full path of each file it read; where each member is in a JSON or JSONC text, and what
+// taking one out removes; and a preview of a change to the module's tsconfig, read in place of the
+// file on disk. Each case is the compiler fixture's project. Vitest runs this file as it is: pnpm
+// exec vitest run framework/test/compiler-outputs.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -75,6 +75,26 @@ test('aCheckHasAFingerprintOnlyWhenAskedForOne', async () => {
     names,
     [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   )
+})
+
+// A check gives the full path of every file it read when it's asked to, whatever it found, so a
+// caller can watch them: the module's own code, its tsconfig and the one it extends, the SDK's
+// declarations, TypeScript's libraries and the manifest.
+test('aCheckGivesTheFilesItReadOnlyWhenAskedForThem', async () => {
+  const root = realpathSync(project(t))
+  assert.equal('files' in (await compiler().check({ root })), false)
+  writeFileSync(join(root, 'src', 'label.ts'), "export const label: number = 'one'\n")
+  const { files, diagnostics } = await compiler().check({ root }, { files: true })
+  assert.ok(diagnostics.length > 0)
+  assert.ok(files !== undefined)
+  for (const name of ['bifrost-module.json', 'tsconfig.json', 'src/module.tsx', 'src/label.ts']) {
+    assert.ok(files.includes(join(root, name)), `${name} isn't among ${files.join(', ')}`)
+  }
+  const store = realpathSync(join(root, '..', 'store', 'sdk'))
+  assert.ok(files.includes(join(store, 'tsconfig.module.json')))
+  assert.ok(files.includes(join(store, 'lib', 'module-client.d.ts')))
+  assert.ok(files.some(file => file.endsWith('/lib.es5.d.ts')))
+  assert.equal(new Set(files).size, files.length)
 })
 
 test('theSameModuleInTwoFoldersAndAfterATouchHasOneFingerprint', async () => {

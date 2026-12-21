@@ -29,6 +29,7 @@ import { onTestFinished, test } from 'vitest'
 import { sha256 } from '../src/build/files.ts'
 import type { PublicationFiles, PublishStep } from '../src/build/publish.ts'
 import {
+  holdLock,
   PublishError,
   publicationNames,
   publicationRecord,
@@ -546,3 +547,112 @@ test.each(['module.js', 'sample-data.json', 'bifrost-module.json'] as const)(
     assert.deepEqual(listing(out), withSample)
   },
 )
+
+// MARK: A lock held across publications
+
+// The lock as this process writes it, which a lock it holds names.
+const thisProcess = { pid: process.pid, startedAt: new Date(performance.timeOrigin).toISOString() }
+const lockIn = (out: string) => JSON.parse(readFileSync(join(out, names.lock), 'utf8'))
+
+// The dev command holds the lock for its whole session, so publication after publication goes in
+// without one waiting on the lock the session itself holds, and the lock stays between them.
+test('aHeldLockServesEveryPublicationWithoutWaitingOnItself', async t => {
+  const out = folder(t)
+  const lock = await holdLock(out, { folder: 'dist' })
+  t.onTestFinished(() => lock.release())
+  const started = Date.now()
+  for (const each of [buildA, buildB, buildA, buildB]) {
+    await publish(out, each, { lock, lockWait: 5000, folder: 'dist' })
+    assert.deepEqual(lockIn(out), thisProcess)
+  }
+  assert.ok(Date.now() - started < 4000, 'a publication waited on the lock its own session holds')
+  assert.equal(holding(out, buildA, buildB), buildB)
+  assert.equal(readsAs(out), 'complete')
+  lock.release()
+  assert.ok(!existsSync(join(out, names.lock)))
+  assert.deepEqual(listing(out), withSample)
+})
+
+// Any other writer, even one in the same process, waits for a held lock and refuses once its wait
+// runs out, naming the holder, and the folder keeps the session's build.
+test('aWriterBesideAHeldLockWaitsAndThenRefuses', async t => {
+  const out = folder(t)
+  const lock = await holdLock(out)
+  t.onTestFinished(() => lock.release())
+  await publish(out, buildA, { lock })
+  const started = Date.now()
+  const error = await publish(out, buildB, { lockWait: 300, folder: 'dist' }).then(
+    () => assert.fail('the second writer went ahead'),
+    (thrown: unknown) => thrown,
+  )
+  assert.ok(Date.now() - started >= 300, 'it refused without waiting')
+  assert.ok(error instanceof PublishError)
+  assert.equal(error.code, publishCodes.locked)
+  assert.deepEqual(error.details, { folder: 'dist', lock: names.lock, ...thisProcess })
+  assert.equal(holding(out, buildA, buildB), buildA)
+})
+
+// A build in a process of its own, as `pnpm build` beside `pnpm dev` is, waits while the lock is
+// held and goes ahead once it's let go, or refuses when its wait runs out first.
+test('aWriterInAnotherProcessWaitsForAHeldLockOrRefuses', async t => {
+  const out = folder(t)
+  const lock = await holdLock(out)
+  t.onTestFinished(() => lock.release())
+  await publish(out, buildA, { lock })
+
+  const refused = writer(out, buildB, '--lock-wait', '300')
+  t.onTestFinished(() => void refused.child.kill('SIGKILL'))
+  assert.equal((await refused.ended).code, 1)
+  assert.equal(holding(out, buildA, buildB), buildA)
+
+  const waiting = writer(out, buildB, '--lock-wait', '20000')
+  t.onTestFinished(() => void waiting.child.kill('SIGKILL'))
+  await new Promise(resolve => setTimeout(resolve, 500))
+  assert.equal(holding(out, buildA, buildB), buildA, 'the other writer went ahead of the lock')
+  lock.release()
+  assert.equal(await waiting.next(), 'published module.js sample-data.json bifrost-module.json')
+  assert.deepEqual(await waiting.ended, { code: 0, signal: null })
+  assert.equal(holding(out, buildA, buildB), buildB)
+})
+
+// The folder can go while a session holds its lock, as when an author removes dist, and the next
+// publication takes the lock again rather than run without one.
+test('aHeldLockIsTakenAgainWhenTheFolderGoes', async t => {
+  const out = folder(t)
+  const lock = await holdLock(out)
+  t.onTestFinished(() => lock.release())
+  await publish(out, buildA, { lock })
+  rmSync(out, { recursive: true })
+  await publish(out, buildB, { lock, lockWait: 300 })
+  assert.deepEqual(lockIn(out), thisProcess)
+  assert.equal(holding(out, buildA, buildB), buildB)
+  lock.release()
+  assert.ok(!existsSync(join(out, names.lock)))
+})
+
+// Taking the lock for a session waits for a writer that has it, as a publication would.
+test('holdingALockWaitsForTheWriterThatHasIt', async t => {
+  const out = folder(t)
+  let resume = () => {}
+  const paused = new Promise<void>(resolve => {
+    resume = resolve
+  })
+  const first = publish(out, buildA, {
+    afterStep: async step => {
+      if (step === 'locked') await paused
+    },
+  })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  const error = await holdLock(out, { lockWait: 200, folder: 'dist' }).then(
+    () => assert.fail('the lock was taken from a live writer'),
+    (thrown: unknown) => thrown,
+  )
+  assert.ok(error instanceof PublishError)
+  assert.equal(error.code, publishCodes.locked)
+  const taking = holdLock(out, { lockWait: 5000 })
+  resume()
+  await first
+  const lock = await taking
+  t.onTestFinished(() => lock.release())
+  assert.deepEqual(lockIn(out), thisProcess)
+})

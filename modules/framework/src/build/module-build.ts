@@ -10,6 +10,11 @@
 // codeSha256 on module.js's real bytes, and only then does publish.ts put the build in the out
 // folder. Each refusal of the bundle step's is a finding with a stable code, Bifrost's own BF code
 // or Rolldown's as it came, all rendered by format.ts.
+//
+// The dev command builds through this same path for every edit, with a session (BuildSession) that
+// changes where the check runs, which lock the publication uses and when a newer edit makes the
+// build outdated, and hears what the bundle read, and nothing about the order or what stops a
+// build.
 import { Buffer } from 'node:buffer'
 import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -17,13 +22,14 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { moduleLimits } from '../blocks/schema.ts'
 import type { Finding } from '../format.ts'
 import { buildFailed, formatText } from '../format.ts'
-import type { Validation } from './check.ts'
+import type { Checked, Diagnose, Validation } from './check.ts'
 import { checkModule } from './check.ts'
 import type { ModuleDiagnostic } from './compiler/index.ts'
 import { BuildError, sha256 } from './files.ts'
 import type { Declarations, Judged, Owner } from './inputs.ts'
-import { checkInputs } from './inputs.ts'
+import { checkInputs, inputCodes } from './inputs.ts'
 import { readManifest } from './manifest.ts'
+import type { HeldLock } from './publish.ts'
 import { publish } from './publish.ts'
 import { readSampleData } from './sample-data.ts'
 import { cantRun, checkSyntax, forms, syntaxCodes, syntaxFinding, whereIs } from './syntax.ts'
@@ -98,7 +104,7 @@ async function bundleStep(
   { declared, fixture }: FixtureOptions,
 ): Promise<CheckedBundle> {
   const root = realpathSync.native(resolve(options.root))
-  const entry = options.entry ?? 'src/module.tsx'
+  const entry = options.entry ?? buildDefaults.entry
   const { out } = options
   const rule = {
     root,
@@ -119,7 +125,10 @@ async function bundleStep(
   // what the rule found goes with Rolldown's errors.
   if (bundled.code === null || bundled.inspected === null) {
     const judged = bundled.inspected?.findings ?? []
-    return refuse([...judged, ...bundled.logs.map(log => logFinding(log, shown))])
+    return refuse([
+      ...judged,
+      ...unreported(bundled.logs, judged).map(log => logFinding(log, shown)),
+    ])
   }
   const { code, map, inspected, changes, logs } = bundled
   const owners = inspected.owners
@@ -135,12 +144,29 @@ async function bundleStep(
     ...changes.map(change => changeFinding(change, shown, owners)),
     ...guarded,
   ]
+  if (refusals.length > 0) {
+    refuse([...refusals, ...unreported(logs, refusals).map(log => logFinding(log, shown))])
+  }
   const warnings = logs.map(log => logFinding(log, shown))
-  if (refusals.length > 0) refuse([...refusals, ...warnings])
   const inputs = Object.fromEntries(
     [...owners].map(([path, owner]) => [shown(path), owned(owner)] as const),
   )
   return { code, inputs, findings: warnings }
+}
+
+// Rolldown's warnings less the ones a refusal already says in its own words: an import the input
+// rule refuses as outside the module's dependencies is one Rolldown couldn't resolve, and it warns
+// that it couldn't (UNRESOLVED_IMPORT, with the importer's path from wherever the build ran) and
+// that it guessed a global for it (MISSING_GLOBAL_NAME), which only repeat the refusal.
+function unreported(logs: readonly BundlerLog[], refusals: readonly Finding[]): BundlerLog[] {
+  const refused = new Set(
+    refusals.filter(each => each.code === inputCodes.outside).map(each => each.input),
+  )
+  return logs.filter(log => {
+    if (log.code === 'UNRESOLVED_IMPORT') return !refused.has(log.exporter)
+    if (log.code === 'MISSING_GLOBAL_NAME') return !refused.has(log.id)
+    return true
+  })
 }
 
 const owned = (owner: Owner): OwnedBy | null =>
@@ -218,31 +244,96 @@ export interface Built {
   findings: readonly Finding[]
 }
 
-// What buildModuleWithInputs gives the workspace's tests on top: every file the bundle read, by
-// its path from the module's folder, with the package that owns it, or null for the module's own.
+// What buildModuleWithInputs gives the workspace's tests and the dev command on top: every file the
+// bundle read, by its path from the module's folder, with the package that owns it, or null for the
+// module's own, the names the publication changed, none when the folder already held the build,
+// and how long each part took.
 export interface BuiltWithInputs extends Built {
   inputs: Readonly<Record<string, OwnedBy | null>>
+  changed: readonly string[]
+  timings: BuildTimings
+}
+
+// How long a build's parts took, in milliseconds to a tenth: the type check and the bundle step
+// (Vite, the input rule and the guard), which overlap when the check runs in the dev command's
+// worker, the publication, and the whole build from the start of its reads.
+export interface BuildTimings {
+  readonly check: number
+  readonly bundle: number
+  readonly publish: number
+  readonly total: number
+}
+
+// What a long-lived caller, the dev command, changes about a build, and nothing else.
+export interface BuildSession {
+  // The type check run somewhere else, the dev command's worker, which frees this thread, so the
+  // bundle step runs beside it. What it finds is judged here all the same.
+  readonly diagnose?: Diagnose
+  // The out folder's lock, which the session holds for its whole life.
+  readonly lock?: HeldLock
+  // Whether the build is still the one wanted, asked before it bundles and again before it
+  // publishes. Once it isn't, the build throws an OutdatedBuild and publishes nothing.
+  readonly current?: () => boolean
+  // Told what the bundle step read as soon as it's done, whether or not the build goes on to
+  // publish, so the dev command can watch what a refused build read as well.
+  readonly bundled?: (inputs: Readonly<Record<string, OwnedBy | null>>) => void
+}
+
+// A build a newer edit made outdated before it published, which says nothing, as the newer one's
+// build is what counts.
+export class OutdatedBuild extends Error {
+  constructor() {
+    super('')
+    this.name = 'OutdatedBuild'
+  }
 }
 
 // The one real build, which buildModule wraps (see the top of this file for its order), so a build
 // that's refused leaves the last one as it was, and the out folder ends up holding only what it
-// published.
-export async function buildModuleWithInputs(options: BuildModuleOptions): Promise<BuiltWithInputs> {
+// published. A refusal from the check comes ahead of one from the bundle step, whichever finished
+// first.
+export async function buildModuleWithInputs(
+  options: BuildModuleOptions,
+  session: BuildSession = {},
+): Promise<BuiltWithInputs> {
+  const started = performance.now()
   const root = resolve(options.root)
-  const entry = options.entry ?? 'src/module.tsx'
-  const manifestName = options.manifest ?? 'bifrost-module.json'
-  const sampleName = options.sampleData ?? 'sample-data.json'
-  const out = outFolder(root, options.out ?? 'dist', [entry, manifestName, sampleName])
+  const { entry, manifest: manifestName, tsconfig } = buildFiles(options)
+  const out = buildOutFolder(options)
 
   const manifest = readManifest(root, manifestName)
   const sample = readSampleData(root, options.sampleData)
-  const module = { root, manifest: manifestName, entry, tsconfig: options.tsconfig }
+  const module = { root, manifest: manifestName, entry, tsconfig }
   const folder = relative(root, out).split(sep).join('/')
   const allowUnchecked = options.allowUnchecked === true
-  const { diagnostics, validation } = await checkModule(module, { folder, allowUnchecked })
   const heading = buildFailed(folder)
-  const bundled = await bundleChecked({ root, entry, out, heading })
-  const code = Buffer.from(bundled.code, 'utf8')
+  const stillWanted = () => {
+    if (session.current?.() === false) throw new OutdatedBuild()
+  }
+  const checking = timed(() => checkModule(module, { folder, allowUnchecked }, session.diagnose))
+  const bundle = () =>
+    timed(async () => {
+      const checkedBundle = await bundleChecked({ root, entry, out, heading })
+      session.bundled?.(checkedBundle.inputs)
+      return checkedBundle
+    })
+  // A build's own check holds this thread while it runs, so its bundle waits for it.
+  let bundling = session.diagnose === undefined ? null : bundle()
+  bundling?.catch(() => {})
+  let checked: Timed<Checked>
+  let bundled: Timed<CheckedBundle>
+  try {
+    checked = await checking
+    stillWanted()
+    bundling ??= bundle()
+    bundled = await bundling
+  } catch (error) {
+    // Nothing the build started outlives it.
+    await bundling?.catch(() => {})
+    throw error
+  }
+  const { diagnostics, validation } = checked.value
+  const code = Buffer.from(bundled.value.code, 'utf8')
   if (code.length > moduleLimits.codeBytes) {
     const message = `module.js is ${code.length} bytes. Bifrost allows up to 4 MiB.`
     const limit = {
@@ -251,14 +342,75 @@ export async function buildModuleWithInputs(options: BuildModuleOptions): Promis
       bytes: code.length,
       limit: moduleLimits.codeBytes,
     }
-    throw new BuildError(heading, [limit, ...bundled.findings])
+    throw new BuildError(heading, [limit, ...bundled.value.findings])
   }
   const codeSha256 = sha256(code)
 
   const built = Buffer.from(`${JSON.stringify({ ...manifest, codeSha256 }, null, 2)}\n`)
-  await publish(out, { code, manifest: built, sample }, { folder })
-  const { findings, inputs } = bundled
-  return { out, codeSha256, bytes: code.length, validation, diagnostics, findings, inputs }
+  stillWanted()
+  const lock = session.lock
+  const published = await timed(() =>
+    publish(out, { code, manifest: built, sample }, { folder, ...(lock ? { lock } : {}) }),
+  )
+  const { findings, inputs } = bundled.value
+  const timings = {
+    check: tenths(checked.ms),
+    bundle: tenths(bundled.ms),
+    publish: tenths(published.ms),
+    total: tenths(performance.now() - started),
+  }
+  const { changed } = published.value
+  const bytes = code.length
+  return { out, codeSha256, bytes, validation, diagnostics, findings, inputs, changed, timings }
+}
+
+interface Timed<T> {
+  readonly value: T
+  readonly ms: number
+}
+
+const tenths = (ms: number) => Math.round(ms * 10) / 10
+
+async function timed<T>(work: () => Promise<T>): Promise<Timed<T>> {
+  const started = performance.now()
+  const value = await work()
+  return { value, ms: performance.now() - started }
+}
+
+// The names a build reads and writes when its options leave them out, kept in one place, so the
+// dev command watches exactly the files a build reads.
+export const buildDefaults = Object.freeze({
+  entry: 'src/module.tsx',
+  manifest: 'bifrost-module.json',
+  sampleData: 'sample-data.json',
+  tsconfig: 'tsconfig.json',
+  out: 'dist',
+})
+
+// The files a build with these options reads and the folder it writes, from the module's folder.
+// The sample data is optional unless the options name it, but this is its name either way.
+export interface BuildFiles {
+  readonly entry: string
+  readonly manifest: string
+  readonly sampleData: string
+  readonly tsconfig: string
+  readonly out: string
+}
+
+export function buildFiles(options: BuildModuleOptions): BuildFiles {
+  return {
+    entry: options.entry ?? buildDefaults.entry,
+    manifest: options.manifest ?? buildDefaults.manifest,
+    sampleData: options.sampleData ?? buildDefaults.sampleData,
+    tsconfig: options.tsconfig ?? buildDefaults.tsconfig,
+    out: options.out ?? buildDefaults.out,
+  }
+}
+
+// The folder a build with these options writes, by its full path, refused as the build refuses it.
+export function buildOutFolder(options: BuildModuleOptions): string {
+  const { entry, manifest, sampleData, out } = buildFiles(options)
+  return outFolder(resolve(options.root), out, [entry, manifest, sampleData])
 }
 
 // The build leaves only what it published in its out folder, so it has to be a folder of its own

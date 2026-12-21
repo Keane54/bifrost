@@ -358,6 +358,13 @@ export class CompilerSession {
     return found
   }
 
+  // Where the baseline's check read from: every file its program holds and every tsconfig its
+  // settings came from, by full path, without reading any of them again.
+  files(): string[] {
+    const { program } = this.#requireBaseline()
+    return [...new Set([...program.getSourceFileNames(), ...this.#configFiles()])]
+  }
+
   // Reads the project's settings and finds the SDK's client file. With the module config's lib
   // list, each check also looks for declarations beyond it and their uses.
   load(files: ProjectFiles, sdk: SdkBinding, libs?: readonly string[]): void {

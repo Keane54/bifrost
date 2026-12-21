@@ -5,13 +5,14 @@
 // and that rename is the commit, so a folder whose files match its record is one build, whatever
 // order its files arrived in.
 //
-// A publication takes the folder's writer lock, so a second build waits for it, removes what an
-// interrupted one left in .staging, and writes nothing at all when the folder already holds the
-// build and its record. Otherwise it writes .bifrost-publishing, the in-progress marker, before it
-// touches anything else, stages each file whose bytes differ and the new record, renames them over
-// their names in the order module.js, sample-data.json (or unlinks it), bifrost-module.json, leaves
-// unchanged files alone and renames the record last. Only then does anything else in the folder go,
-// and the marker with it. The folder itself is never removed, so a watch on it carries on.
+// A publication takes the folder's writer lock, so a second build waits for it, or uses the one the
+// dev command holds for its whole session, removes what an interrupted one left in .staging, and
+// writes nothing at all when the folder already holds the build and its record. Otherwise it
+// writes .bifrost-publishing, the in-progress marker, before it touches anything else, stages each
+// file whose bytes differ and the new record, renames them over their names in the order
+// module.js, sample-data.json (or unlinks it), bifrost-module.json, leaves unchanged files alone
+// and renames the record last. Only then does anything else in the folder go, and the marker with
+// it. The folder itself is never removed, so a watch on it carries on.
 //
 // The marker is what keeps a part-written folder from reading as a legacy module, one an older SDK
 // built with no record. A folder with a record that doesn't match its files already reads as
@@ -76,6 +77,9 @@ export interface PublishOptions {
   // How long to wait for another writer's lock before refusing, in milliseconds, 10 seconds when
   // it's left out.
   readonly lockWait?: number
+  // The lock a long-lived writer already holds on the folder, from holdLock, which the publication
+  // uses rather than taking one of its own and leaves held when it's done.
+  readonly lock?: HeldLock
   // Called after each step, for the workspace's tests, which pause or stop a publication there.
   readonly afterStep?: (step: PublishStep) => void | Promise<void>
 }
@@ -132,9 +136,14 @@ export async function publish(
   const step = async (name: PublishStep) => {
     await options.afterStep?.(name)
   }
-  const lock = await writing(folder, () => {
+  const wait = options.lockWait ?? 10_000
+  const held = options.lock
+  const lock = await writing(folder, async () => {
     mkdirSync(out, { recursive: true })
-    return takeLock(out, options.lockWait ?? 10_000, folder)
+    if (held === undefined) return takeLock(out, wait, folder)
+    await held.confirm(wait, folder)
+    // The lock stays with its holder once this publication's done.
+    return { release: () => {} }
   })
   try {
     await step('locked')
@@ -252,6 +261,40 @@ const self: Holder = {
 
 interface Lock {
   release(): void
+}
+
+// A folder's lock that a writer keeps across publications, as the dev command does for its whole
+// session, so it never waits on itself between edits, and a second writer beside it, such as a
+// build, waits or refuses as it would for any other writer. A lock that names this process and
+// its start time is this one, and counts as held. When it's gone, as when the folder was removed,
+// the next publication takes it again, waiting for any writer that got there first.
+export interface HeldLock {
+  // Makes sure the folder's lock is this writer's, taking it again when it isn't.
+  confirm(wait: number, folder: string): Promise<void>
+  release(): void
+}
+
+// Takes the folder's lock and keeps it until release, making the folder if it's missing. Another
+// live writer's lock is waited for, as a publication waits, and the wait running out refuses.
+export async function holdLock(
+  out: string,
+  options: Pick<PublishOptions, 'folder' | 'lockWait'> = {},
+): Promise<HeldLock> {
+  const folder = options.folder ?? out
+  const path = join(out, publicationNames.lock)
+  let current = await writing(folder, () => {
+    mkdirSync(out, { recursive: true })
+    return takeLock(out, options.lockWait ?? 10_000, folder)
+  })
+  return {
+    async confirm(wait, folder) {
+      const found = readLock(path)
+      if (found?.holder?.pid !== self.pid || found.holder.startedAt !== self.startedAt) {
+        current = await takeLock(out, wait, folder)
+      }
+    },
+    release: () => current.release(),
+  }
 }
 
 // Takes the folder's lock, an exclusive file made with an atomic link, so it appears with its whole

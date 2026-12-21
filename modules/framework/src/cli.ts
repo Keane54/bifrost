@@ -7,19 +7,27 @@
 // formatter's versioned JSON and nothing else. What the check found goes to stderr as the
 // formatter renders it, so stdout keeps the one line it always had, or the JSON.
 //
+// dev builds the module as build does, then again after every edit until it's stopped with Ctrl-C,
+// so Bifrost Dev reloads it each time. It takes --allow-unchecked and --json, and with --json each
+// build's outcome goes to stdout as one line of the formatter's JSON as the build finishes. Without
+// it, what each build found goes to stderr as build shows it, and a build that went ahead says
+// nothing else until the words for it are approved.
+//
 // fix --require <capability>@<revision> asks Eir to raise the module's minimum of a capability.
 // With --dry-run it previews the change and writes nothing; with --apply it makes it, and with
 // --plan <planId> as well only if the plan a dry run gave is still the one the module gives. The
 // change goes to stdout as a diff and the preview's, or the fresh check's, diagnostics to stderr,
 // and --json gives the same as the formatter's JSON, with the planId.
 //
-// The exit codes: 0 when it built, released, planned, applied or found nothing to change, 1 when
-// it refused, as for a build the type check stopped, a manifest Bifrost wouldn't take or a fix
-// whose plan is stale, 2 for a usage it doesn't take, with the usage on stderr, and 3 when
-// something went wrong in the tools themselves rather than in the module, such as TypeScript
-// missing or a bug. With --json anywhere in the args, stdout holds one JSON document whatever
-// happens, a usage it doesn't take included.
+// The exit codes: 0 when it built, released, planned, applied or found nothing to change, or when
+// Ctrl-C stopped dev, 1 when it refused, as for a build the type check stopped, a manifest Bifrost
+// wouldn't take or a fix whose plan is stale, 2 for a usage it doesn't take, with the usage on
+// stderr, and 3 when something went wrong in the tools themselves rather than in the module, such
+// as TypeScript missing or a bug. With --json anywhere in the args, stdout holds one JSON document
+// whatever happens, a usage it doesn't take included, apart from dev, which gives a line of it for
+// each build.
 // Each command loads its own code only when it runs, so only building loads the bundler.
+import { realpathSync } from 'node:fs'
 import { relative } from 'node:path'
 
 const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>'
@@ -32,7 +40,7 @@ type ModuleDiagnostic = NonNullable<import('./format.ts').Report['diagnostics']>
 
 type Command =
   | {
-      readonly name: 'build' | 'release'
+      readonly name: 'build' | 'release' | 'dev'
       readonly tag: string
       readonly json: boolean
       readonly allowUnchecked: boolean
@@ -46,18 +54,21 @@ type Command =
       readonly plan: string | undefined
     }
 
-// The command the args ask for, or undefined for a usage it doesn't take: build with --json and
-// --allow-unchecked, each once at most, release with one tag and --allow-unchecked, or fix.
+// The command the args ask for, or undefined for a usage it doesn't take: build or dev with --json
+// and --allow-unchecked, each once at most, release with one tag and --allow-unchecked, or fix.
 function parse(args: readonly string[]): Command | undefined {
   const [name, ...rest] = args
   if (name === 'fix') return parseFix(rest)
   const flags = rest.filter(arg => arg.startsWith('--'))
   const given = rest.filter(arg => !arg.startsWith('--'))
-  const known = name === 'build' ? ['--json', '--allow-unchecked'] : ['--allow-unchecked']
+  const building = name === 'build' || name === 'dev'
+  const known = building ? ['--json', '--allow-unchecked'] : ['--allow-unchecked']
   if (new Set(flags).size !== flags.length || flags.some(flag => !known.includes(flag))) return
   const json = flags.includes('--json')
   const allowUnchecked = flags.includes('--allow-unchecked')
-  if (name === 'build' && given.length === 0) return { name, tag: '', json, allowUnchecked }
+  if ((name === 'build' || name === 'dev') && given.length === 0) {
+    return { name, tag: '', json, allowUnchecked }
+  }
   const [tag] = given
   if (name === 'release' && tag !== undefined && given.length === 1) {
     return { name, tag, json, allowUnchecked }
@@ -140,6 +151,7 @@ async function show(
 async function main(command: Command): Promise<number> {
   const root = process.cwd()
   if (command.name === 'fix') return fix(command, root)
+  if (command.name === 'dev') return dev(command, root)
   if (command.name === 'build') {
     const { buildModule } = await import('./build/index.ts')
     const built = await buildModule({ root, allowUnchecked: command.allowUnchecked })
@@ -195,28 +207,112 @@ async function fix(command: Extract<Command, { name: 'fix' }>, root: string): Pr
 
 type Change = import('./eir/index.ts').Change
 
+// The dev session, until Ctrl-C or a TERM stops it, with each build's outcome shown as build shows
+// its own: what a build that went ahead found, when it isn't what the last one showed, and a
+// refusal or a failure in full, or with --json, a line of JSON for each build. A Ctrl-C or a TERM
+// while it stops ends it at once.
+async function dev(
+  command: { readonly json: boolean; readonly allowUnchecked: boolean },
+  root: string,
+): Promise<number> {
+  const { startDev } = await import('./dev/dev.ts')
+  const { format, capabilities } = await formatter()
+  // The session works from the module folder's real path, so the out folder is named from it.
+  const real = realpathSync.native(root)
+  let shown = ''
+  const report = (event: DevEvent) => {
+    const { generation, seenAt, startedAt } = event
+    const stamp = { generation, seenAt, startedAt }
+    if (event.outcome === 'stopped') {
+      const failure = failureOf(event.error)
+      shown = ''
+      if (command.json) {
+        const fields = { outcome: failure.outcome, ...stamp }
+        console.log(JSON.stringify(format.machineReport(failure.json, fields)))
+        return
+      }
+      if (failure.message !== '') console.error(failure.message)
+      const text = format.formatText(failure.text, { capabilities })
+      if (text !== '') console.error(text)
+      return
+    }
+    if (event.outcome === 'outdated') {
+      if (command.json)
+        console.log(JSON.stringify(format.machineReport({}, { outcome: 'outdated', ...stamp })))
+      return
+    }
+    const { out, bytes, codeSha256, validation, diagnostics, findings, changed, timings } =
+      event.built
+    if (command.json) {
+      const fields = {
+        outcome: 'built',
+        ...stamp,
+        out: relative(real, out),
+        bytes,
+        codeSha256,
+        validation,
+        changed,
+        timings,
+      }
+      console.log(JSON.stringify(format.machineReport({ diagnostics, findings }, fields)))
+      return
+    }
+    const text = format.formatText({ diagnostics, findings }, { capabilities })
+    if (text !== shown && text !== '') console.error(text)
+    shown = text
+  }
+  const session = await startDev({ root, allowUnchecked: command.allowUnchecked, report })
+  await new Promise<void>(resolve => {
+    // Either signal stops the session, and both go back to Node's own handling at once, so a
+    // Ctrl-C after a TERM, or a second Ctrl-C, ends the process while it stops.
+    const stop = () => {
+      process.off('SIGINT', stop)
+      process.off('SIGTERM', stop)
+      resolve()
+    }
+    process.on('SIGINT', stop)
+    process.on('SIGTERM', stop)
+  })
+  await session.close()
+  return exitCodes.done
+}
+
+type DevEvent = import('./dev/dev.ts').DevEvent
+
+// What a refusal or a failure comes to, as the formatter reads it: the module's refusal or the
+// tools' own failure, its message, what to show under the message, and what goes into the JSON,
+// where a refusal is a finding, or a refused bundle's findings each one.
+function failureOf(error: unknown) {
+  const name = error instanceof Error ? error.name : ''
+  const toolchain = error instanceof Error && 'toolchain' in error && error.toolchain === true
+  const refused = refusals.has(name) && !toolchain
+  const checked = name === 'CheckError'
+  const diagnostics = checked ? (error as { diagnostics: ModuleDiagnostic[] }).diagnostics : []
+  const found = findingsOf(error)
+  const findings = checked ? [] : found.length > 0 ? found : [finding(error)]
+  return {
+    refused,
+    outcome: refused ? 'refused' : 'failed',
+    message: error instanceof Error ? error.message : String(error),
+    text: { diagnostics, findings: found },
+    json: { diagnostics, findings },
+  }
+}
+
 // What a failed command says and exits with. A refusal prints its text, and for a build the type
 // check stopped or a bundle the build refused, what it found. In JSON the same go on stdout, a
 // refusal as a finding, or the findings of a refused bundle each as one.
 async function failed(error: unknown, command: Command): Promise<number> {
-  const name = error instanceof Error ? error.name : ''
-  const toolchain = error instanceof Error && 'toolchain' in error && error.toolchain === true
-  const refused = refusals.has(name) && !toolchain
-  const code = refused ? exitCodes.refused : exitCodes.internal
-  const checked = name === 'CheckError'
-  const diagnostics = checked ? (error as { diagnostics: ModuleDiagnostic[] }).diagnostics : []
-  const found = findingsOf(error)
+  const failure = failureOf(error)
+  const code = failure.refused ? exitCodes.refused : exitCodes.internal
   if (command.json) {
     const { format } = await formatter()
-    const findings = checked ? [] : found.length > 0 ? found : [finding(error)]
-    const outcome = refused ? 'refused' : 'failed'
-    console.log(format.formatJSON({ diagnostics, findings }, { outcome }))
+    console.log(format.formatJSON(failure.json, { outcome: failure.outcome }))
     return code
   }
   // A refusal whose words aren't approved yet has none, and says nothing here, as --json has it.
-  const message = error instanceof Error ? error.message : String(error)
-  if (message !== '') console.error(message)
-  await show(diagnostics, found)
+  if (failure.message !== '') console.error(failure.message)
+  await show(failure.text.diagnostics, failure.text.findings)
   return code
 }
 
