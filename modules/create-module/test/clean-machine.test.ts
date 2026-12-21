@@ -1,9 +1,8 @@
 // A module made from the packed create package, in a folder outside the repo, installs with no
 // network, type-checks, lints, passes its own test through Vitest with no config file of its own,
 // builds, is analysed and runs dev until it's stopped, with the framework sharing the module's own
-// TypeScript and no compiler in the bundle. The packed command's build and fix, and its build
-// entry, all reach the one shared compiler and agree on what it found. It catches a module that
-// leans on something only this workspace has, or on a file npm leaves out of a package.
+// TypeScript and no compiler in the bundle. It catches a module that leans on something only this
+// workspace has, or on a file npm leaves out of a package.
 //
 // pnpm resolves a project with no lockfile from its metadata cache, even with --offline, and a
 // --frozen-lockfile install never fills that cache. So on a fresh machine, such as a CI runner,
@@ -36,7 +35,7 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import type { TestContext } from 'vitest'
-import { afterAll, beforeAll, describe, test } from 'vitest'
+import { afterAll, beforeAll, describe, onTestFinished, test } from 'vitest'
 
 import { FRAMEWORK, packageManager, versions } from '../src/versions.ts'
 
@@ -338,8 +337,6 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   }
   for (const file of [check, capability, permitted]) rmSync(file)
 
-  await everyEntryPointFindsTheSameCall(folder, env)
-
   // The module lints clean with the Biome it pins, and that Biome holds a non-null assertion and
   // an explicit any as errors, which fail the lint, rather than the warnings they'd be by default.
   // Each rule gets a probe file of its own, as a warning still prints its rule's name and the other
@@ -438,122 +435,6 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   // file's lstat, which is the same on every system, would find it a second later.
   await devBuildsAndRebuilds(folder, env)
 })
-
-// The packed command's build, a programmatic build through the packed build entry, fix's dry run
-// and fix's apply on the scaffolded module, each in a process of its own with the framework's
-// test hook (framework/test/fixtures/recording-hook.ts), which takes Slack and notify out of the
-// packed catalogue's baseline, as a host from before them had, and makes the packed
-// ModuleCompiler a recording adapter. Each has to reach the shared compiler with the framework's
-// own catalogue and SDK, ask it what D1 says, and give the same BF-CAP-001, by code, operation and
-// place, for an unguarded Slack call. The module is left as it was afterwards.
-async function everyEntryPointFindsTheSameCall(
-  folder: string,
-  env: NodeJS.ProcessEnv,
-): Promise<void> {
-  const hook = join(workspace, 'framework', 'test', 'fixtures', 'recording-hook.ts')
-  const cli = join(folder, 'node_modules', FRAMEWORK, 'lib', 'cli.js')
-  const manifest = join(folder, 'bifrost-module.json')
-  const saved = readFileSync(manifest, 'utf8')
-  const capability = join(folder, 'src', 'capability-check.ts')
-  writeFileSync(
-    capability,
-    [
-      "import { bifrost } from '@bifrost-modules/module-framework'",
-      'export const channels = () => bifrost.slack.channels()',
-      '',
-    ].join('\n'),
-  )
-  const programmatic = [
-    `const { buildModule } = await import('${FRAMEWORK}/build')`,
-    'try {',
-    '  await buildModule({ root: process.cwd() })',
-    '} catch (error) {',
-    '  console.log(JSON.stringify({ diagnostics: error.diagnostics }))',
-    '}',
-  ].join('\n')
-  const raise = { requires: { notify: 1 } }
-  const entries = [
-    { entry: 'build', args: [cli, 'build', '--json'], status: 1, asked: ['check'] },
-    {
-      entry: 'programmatic build',
-      args: ['--input-type=module', '--eval', programmatic],
-      status: 0,
-      asked: ['check'],
-    },
-    {
-      entry: 'dry run',
-      args: [cli, 'fix', '--require', 'notify@1', '--dry-run', '--json'],
-      status: 0,
-      asked: ['check', { call: 'simulate', changes: raise }],
-    },
-    {
-      entry: 'apply',
-      args: [cli, 'fix', '--require', 'notify@1', '--apply', '--json'],
-      status: 0,
-      asked: ['check', { call: 'simulate', changes: raise }, 'check'],
-    },
-  ]
-  const unguarded = {
-    code: 'BF-CAP-001',
-    operation: 'slack.channels',
-    file: 'src/capability-check.ts',
-    line: 2,
-    column: 45,
-  }
-  const brief = (each: Record<string, unknown>) => ({
-    code: each.code,
-    operation: each.operation ?? null,
-    file: each.file ?? null,
-    line: each.line ?? null,
-    column: each.column ?? null,
-  })
-  try {
-    for (const { entry, args, status, asked } of entries) {
-      const record = join(folder, '..', `record-${entry.replace(' ', '-')}.jsonl`)
-      writeFileSync(record, '')
-      const hooked = {
-        ...env,
-        BIFROST_TEST_BELOW_BASELINE: 'slack,notify',
-        BIFROST_TEST_RECORD: record,
-      }
-      const done = await promisify(execFile)(process.execPath, ['--import', hook, ...args], {
-        cwd: folder,
-        env: hooked,
-        encoding: 'utf8',
-      }).then(
-        ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
-        (error: { code?: number; stdout?: string; stderr?: string }) => ({
-          code: error.code ?? -1,
-          stdout: error.stdout ?? '',
-          stderr: error.stderr ?? '',
-        }),
-      )
-      assert.equal(done.code, status, `${entry}: ${done.stderr}`)
-      const reported = JSON.parse(done.stdout).diagnostics as Record<string, unknown>[]
-      assert.deepEqual(reported.map(brief), [unguarded], entry)
-      const [opened, ...calls] = readFileSync(record, 'utf8')
-        .trim()
-        .split('\n')
-        .map(line => JSON.parse(line))
-      assert.deepEqual(opened, { call: 'open', framework: true }, entry)
-      assert.deepEqual(
-        calls.map(each =>
-          each.changes === undefined ? each.call : { call: each.call, changes: each.changes },
-        ),
-        asked,
-        entry,
-      )
-      for (const each of calls) {
-        assert.equal(realpathSync(each.module.root), realpathSync(folder), entry)
-        assert.deepEqual(each.diagnostics, [unguarded], entry)
-      }
-    }
-    assert.match(readFileSync(manifest, 'utf8'), /"requires": \{ "notify": 1 \}/)
-  } finally {
-    writeFileSync(manifest, saved)
-    rmSync(capability)
-  }
-}
 
 // Runs the module's bifrost-module dev with --json until it has built twice, the second time after
 // an edit to src/module.tsx, then stops it with SIGINT, as Ctrl-C does, which exits 0.
@@ -659,6 +540,143 @@ describe('inside another workspace', () => {
       assert.ok(existsSync(join(folder, 'pnpm-lock.yaml')), 'the module has no lockfile')
       assert.ok(existsSync(join(folder, 'node_modules', FRAMEWORK, 'package.json')))
       assert.deepEqual(readdirSync(outer).sort(), ['mods', 'package.json', 'pnpm-workspace.yaml'])
+    },
+  )
+})
+
+// The packed command's build, a programmatic build through the packed build entry, fix's dry run
+// and fix's apply, on a module scaffolded and installed offline from the packed packages, each in
+// a process of its own with the framework's test hook (framework/test/fixtures/recording-hook.ts).
+// The hook takes Slack and notify out of the packed catalogue's baseline, as a host from before
+// them had, and makes the packed ModuleCompiler a recording adapter. Each entry point has to open
+// the shared compiler with the framework's own catalogue and SDK, ask it what D1 says, and give the
+// same BF-CAP-001, by code, operation and place, for an unguarded Slack call. Each case puts the
+// manifest back as it found it, so the apply changes nothing for the others.
+describe('every packed entry point', () => {
+  const hook = join(workspace, 'framework', 'test', 'fixtures', 'recording-hook.ts')
+  let root = ''
+  let folder = ''
+  let env: NodeJS.ProcessEnv = {}
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'bifrost-clean-machine-'))
+    env = environment(root)
+    folder = join(root, 'entry-points')
+    await scaffoldFrom(await packBoth(root, env), root, folder, env)
+    await run('pnpm', ['install', '--offline'], folder, env)
+    writeFileSync(
+      join(folder, 'src', 'capability-check.ts'),
+      [
+        "import { bifrost } from '@bifrost-modules/module-framework'",
+        'export const channels = () => bifrost.slack.channels()',
+        '',
+      ].join('\n'),
+    )
+  }, 180_000)
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  const programmatic = [
+    `const { buildModule } = await import('${FRAMEWORK}/build')`,
+    'try {',
+    '  await buildModule({ root: process.cwd() })',
+    '} catch (error) {',
+    '  console.log(JSON.stringify({ name: error.name, diagnostics: error.diagnostics }))',
+    '}',
+  ].join('\n')
+  const raise = { requires: { notify: 1 } }
+  const fix = ['fix', '--require', 'notify@1']
+
+  test.each([
+    {
+      entry: "the packed command's build",
+      args: (cli: string) => [cli, 'build', '--json'],
+      status: 1,
+      threw: undefined,
+      asked: ['check'],
+    },
+    {
+      entry: 'a programmatic build through the packed build entry',
+      args: () => ['--input-type=module', '--eval', programmatic],
+      status: 0,
+      threw: 'CheckError',
+      asked: ['check'],
+    },
+    {
+      entry: "the packed fix's dry run",
+      args: (cli: string) => [cli, ...fix, '--dry-run', '--json'],
+      status: 0,
+      threw: undefined,
+      asked: ['check', { call: 'simulate', changes: raise }],
+    },
+    {
+      entry: "the packed fix's apply",
+      args: (cli: string) => [cli, ...fix, '--apply', '--json'],
+      status: 0,
+      threw: undefined,
+      asked: ['check', { call: 'simulate', changes: raise }, 'check'],
+    },
+  ])(
+    '$entry goes through the shared compiler and finds the same call',
+    { timeout: 60_000 },
+    async ({ entry, args, status, threw, asked }) => {
+      const manifest = join(folder, 'bifrost-module.json')
+      const saved = readFileSync(manifest, 'utf8')
+      onTestFinished(() => writeFileSync(manifest, saved))
+      const record = join(root, `record-${entry.replace(/\W+/g, '-')}.jsonl`)
+      writeFileSync(record, '')
+      const cli = join(folder, 'node_modules', FRAMEWORK, 'lib', 'cli.js')
+      const hooked = {
+        ...env,
+        BIFROST_TEST_BELOW_BASELINE: 'slack,notify',
+        BIFROST_TEST_RECORD: record,
+      }
+      const done = await promisify(execFile)(process.execPath, ['--import', hook, ...args(cli)], {
+        cwd: folder,
+        env: hooked,
+        encoding: 'utf8',
+      }).then(
+        ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+        (error: { code?: number; stdout?: string; stderr?: string }) => ({
+          code: error.code ?? -1,
+          stdout: error.stdout ?? '',
+          stderr: error.stderr ?? '',
+        }),
+      )
+      assert.equal(done.code, status, `${entry}: ${done.stderr}`)
+      const reported = JSON.parse(done.stdout)
+      if (threw !== undefined) assert.equal(reported.name, threw)
+      const unguarded = {
+        code: 'BF-CAP-001',
+        operation: 'slack.channels',
+        file: 'src/capability-check.ts',
+        line: 2,
+        column: 45,
+      }
+      const brief = (each: Record<string, unknown>) => ({
+        code: each.code,
+        operation: each.operation ?? null,
+        file: each.file ?? null,
+        line: each.line ?? null,
+        column: each.column ?? null,
+      })
+      assert.deepEqual(reported.diagnostics.map(brief), [unguarded])
+      const [opened, ...calls] = readFileSync(record, 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line))
+      assert.deepEqual(opened, { call: 'open', framework: true })
+      assert.deepEqual(
+        calls.map(each =>
+          each.changes === undefined ? each.call : { call: each.call, changes: each.changes },
+        ),
+        asked,
+      )
+      for (const each of calls) {
+        assert.equal(realpathSync(each.module.root), realpathSync(folder))
+        assert.deepEqual(each.diagnostics, [unguarded])
+      }
+      // Only the apply writes, and it writes the requires the dry run previewed.
+      const written = /"requires": \{ "notify": 1 \}/.test(readFileSync(manifest, 'utf8'))
+      assert.equal(written, asked.length === 3)
     },
   )
 })
