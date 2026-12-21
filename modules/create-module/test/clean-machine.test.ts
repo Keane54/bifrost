@@ -375,24 +375,18 @@ test('aScaffoldedModuleInstallsTestsAndBuildsOutsideTheRepo', { timeout: 240_000
   }
 
   // The module's test runs with its own Vitest, at the scaffold's pin, through bifrost-module test
-  // and the framework's config, as the module has none of its own. The pin is read from the module,
-  // which scaffold.test.ts holds to versions.ts, so the module guide's way back to node:test, which
-  // puts the scaffold's own files back as they were, leaves this test needing no change: with no
-  // pin, the module's test runs on Node's own runner and only has to pass.
-  const pin = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')).devDependencies?.vitest
+  // and the framework's config, as the module has none of its own.
   const tested = await run('pnpm', ['test'], folder, env)
-  if (pin !== undefined) {
-    const vitest = JSON.parse(
-      readFileSync(join(folder, 'node_modules', 'vitest', 'package.json'), 'utf8'),
-    )
-    assert.equal(vitest.version, pin)
-    assert.deepEqual(
-      readdirSync(folder).filter(name => /^vite(?:st)?\.config\./.test(name)),
-      [],
-    )
-    assert.match(tested, new RegExp(`RUN {2}v${String(pin).replaceAll('.', '\\.')} `))
-    assert.match(tested, /Test Files {2}1 passed \(1\)/)
-  }
+  const vitest = JSON.parse(
+    readFileSync(join(folder, 'node_modules', 'vitest', 'package.json'), 'utf8'),
+  )
+  assert.equal(vitest.version, versions.vitest)
+  assert.deepEqual(
+    readdirSync(folder).filter(name => /^vite(?:st)?\.config\./.test(name)),
+    [],
+  )
+  assert.match(tested, new RegExp(`RUN {2}v${versions.vitest.replaceAll('.', '\\.')} `))
+  assert.match(tested, /Test Files {2}1 passed \(1\)/)
   // The bundler reads the module's tsconfig too, extends and all, and only warns if it can't
   // follow it, so the build has to say nothing about it.
   const building = await attempt('pnpm', ['build'], folder, env)
