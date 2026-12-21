@@ -42,6 +42,16 @@ final class ModuleEngine {
         // they found, so it goes in before the context starts.
         setenv("TZ", load.timeZone, 1)
         tzset()
+        // JavaScriptCore takes its default locale from the user's languages, which the sandbox
+        // keeps out, so the user's goes in as one the host was started with, and plain
+        // toLocaleString() and Intl follow it. WebKit looks the language up in an older list of
+        // macOS's own, so one that isn't there with its region, such as en-NZ, gets another
+        // region's formats. A locale it can't use leaves the default, US English, and never stops
+        // the module.
+        if let language = HostLocale.language(of: load.locale) {
+            UserDefaults.standard.setVolatileDomain(
+                ["AppleLanguages": [language]], forName: UserDefaults.argumentDomain)
+        }
         guard let context = JSContext() else { HostExitCode.engineFailed.end() }
         self.context = context
         context.exceptionHandler = { _, exception in

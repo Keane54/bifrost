@@ -4,11 +4,12 @@
 // Bifrost would refuse. sampleAnswers answers its calls from its sample data, replay plays raw
 // batches into a tree, and BatchChecker checks raw ops against Heimdall's rules.
 //
-// A few things differ from Bifrost. The clock's local time is the test process's own, as one Node
-// process has one time zone, so timeZone only reaches __bifrostEnvironment. A promise the module
-// rejects and never handles fails the test, where Bifrost would only drop it, so a module should
-// catch what its calls can refuse, as the hooks do. Bifrost's caps on how fast a module calls and
-// changes its panels aren't kept here, and nor is a text field's maxLength when a test edits it.
+// A few things differ from Bifrost. The clock's local time and the locale of a plain
+// toLocaleString() are the test process's own, as one Node process has one of each, so locale and
+// timeZone only reach __bifrostEnvironment. A promise the module rejects and never handles fails
+// the test, where Bifrost would only drop it, so a module should catch what its calls can refuse,
+// as the hooks do. Bifrost's caps on how fast a module calls and changes its panels aren't kept
+// here, and nor is a text field's maxLength when a test edits it.
 // A call whose permission the manifest doesn't ask for is turned down with not-allowed before
 // anything answers it, as Bifrost does with sample data or without.
 //

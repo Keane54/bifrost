@@ -674,7 +674,10 @@ Fixed layout a module's panel opens as a tab in the middle.
   hash Load or Reload recorded, so code that's been rebuilt since never runs unseen. An installed
   module's start checks both files against its record ("An installed module's files"). The host
   gets the code once, with your locale and time zone, as it has neither of its own, and with the
-  host inventory, what this build implements. The module finds all three on a frozen
+  host inventory, what this build implements. Your locale and time zone become the defaults for the
+  module's dates and numbers, though JavaScriptCore swaps in another region for a pairing it
+  doesn't know, such as the US for English in New Zealand, and uses US English for a locale it
+  can't use at all, which never stops a module starting. The module finds all three on a frozen
   `__bifrostEnvironment` before its first line runs, the inventory frozen all the way down, so its
   own SDK knows which calls to hand out. The inventory is the same for every module and every run,
   sample mode included, and says nothing about you: Heimdall still checks every call itself.

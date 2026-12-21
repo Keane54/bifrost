@@ -233,10 +233,10 @@ still says hello with the real outcomes, so Bifrost knows which probe got throug
 <div class="grid2">
   <div class="card go"><h3>The code line</h3><p>The code goes to the host once, as one line of up to 8 MiB that
   also carries your locale and time zone, because the host has an empty environment and its sandbox keeps
-  preferences out, and the host inventory, what this build implements. The host sets <code>TZ</code> before
-  its context starts, so dates come out in your time, and gives the module all three on a frozen
-  <code>__bifrostEnvironment</code>, the inventory frozen all the way down. After that, a line to the host can
-  be at most 64 KiB and a line from it at most 1 MiB.</p></div>
+  preferences out, and the host inventory, what this build implements. The host sets <code>TZ</code> and
+  your language before its context starts, so dates come out in your time and your format, and gives the
+  module all three on a frozen <code>__bifrostEnvironment</code>, the inventory frozen all the way down. After
+  that, a line to the host can be at most 64 KiB and a line from it at most 1 MiB.</p></div>
   <div class="card go"><h3>The globals</h3><p>The module gets <code>setTimeout</code>,
   <code>clearTimeout</code>, <code>queueMicrotask</code>, a <code>console</code> that sends log lines,
   <code>__bifrostSend</code> for its screen changes and <code>__bifrostCall</code> for calls to Bifrost, which
@@ -720,6 +720,15 @@ and can answer its calls from sample data, so an author never has to install the
   before it leaves the module, the hooks over the calls and signals, a test harness that runs a bundle the way
   the host does and checks each <a class="g" href="#g-batch">batch</a> against Heimdall's rules, and the
   <code>bifrost-module</code> command that builds <code>dist</code> and releases it.</p></div>
+  <div class="card go"><h3>Checking a module as it's built</h3><p>Every build goes through
+  <a class="g" href="#g-compiler">ModuleCompiler</a>, which type checks the module against the revisions its
+  manifest guarantees. A call from a later revision that the module makes without testing for it stops the
+  build, and so does an API that JavaScriptCore on the oldest macOS Bifrost runs on hasn't got, so the author
+  hears about it rather than someone with an older Bifrost.</p></div>
+  <div class="card win"><h3>Fixing what it finds</h3><p><a class="g" href="#g-eir">Eir</a> works out the change
+  that would put a finding right, such as raising the manifest's minimum of Slack, and shows it with what the
+  check would say afterwards. It only writes when it's told to with <code>bifrost-module fix --apply</code>,
+  and refuses if a file it rests on has changed since.</p></div>
   <div class="card win"><h3>The scaffold and a release</h3><p><code>pnpm create @bifrost-modules/module</code>
   makes a working module with one panel, a storage call, a module job, sample data, a test and a release
   workflow. A pushed version tag runs the workflow, which checks the tag is the version, tests the module and
@@ -808,8 +817,9 @@ authors.</p>
   module parts</td></tr>
   <tr><td>The module framework and the scaffold</td><td><code>modules/framework</code> (the building blocks,
   the renderer, the hooks, Slack's in <code>src/client/slack.ts</code>, the harness in <code>src/testing</code> and
-  the command in <code>src/cli.ts</code>,
-  <code>src/build</code> and <code>src/release</code>), <code>modules/create-module</code> and its
+  the command in <code>src/cli.ts</code>, <code>src/build</code>, <code>src/dev</code> and
+  <code>src/release</code>, with ModuleCompiler in <code>src/build/compiler</code> and Eir in
+  <code>src/eir</code>), <code>modules/create-module</code> and its
   <code>template</code>,
   <code>modules/scripts/pack.ts</code>, the npm jobs of <code>.github/workflows/release.yml</code></td></tr>
   <tr><td>The Release app's host</td><td><code>scripts/release/build-app.sh</code>, <code>add-host.sh</code>,
@@ -857,6 +867,9 @@ authors.</p>
   <dt id="g-devmode">Developer mode</dt><dd>The switch in Settings &gt; Modules, off by default, that lets Bifrost
   load a module from a folder, reload it as it's rebuilt and give it sample data. Installed modules don't need
   it.</dd>
+  <dt id="g-eir">Eir</dt><dd>The part of the module framework behind <code>bifrost-module fix</code>. It previews
+  a change to a module's manifest or settings through ModuleCompiler and applies it only if nothing it rests on
+  has changed.</dd>
   <dt id="g-frameclock">Frame clock</dt><dd><code>FrameClock</code>, which applies the batches waiting in every
   module's relay to its mirror tree at most once a frame, and only runs while a batch waits.</dd>
   <dt id="g-generation">Generation</dt><dd>The number of an attach. A mirror tree only takes batches sent under
@@ -871,6 +884,9 @@ authors.</p>
   from Bifrost's own copy of its two files whenever there's a host, and gets updates.</dd>
   <dt id="g-ime">Input method composing</dt><dd>When an input method, such as the one for Japanese, shows text
   you're still building with an underline. It isn't your text until you confirm it.</dd>
+  <dt id="g-compiler">ModuleCompiler</dt><dd>The framework's type check, which knows which revision brought each
+  call and what the manifest guarantees. Building, <code>bifrost-module dev</code> and Eir all go through
+  it.</dd>
   <dt id="g-job">Module job</dt><dd>A short text sent to the Claude Code CLI for a module, with no tools, files or
   web, started by <code>llm.job</code>.</dd>
   <dt id="g-jsc">JavaScriptCore</dt><dd>The JavaScript engine that comes with macOS. The host runs it with the

@@ -56,6 +56,19 @@ private final class GatedCalls: CallRouter {
     }
 }
 
+// A router that records the name of each call and holds them all, however many there are, until the
+// test opens the gate.
+private final class HeldCalls: CallRouter {
+    let calls = Recorder<String>()
+    let gate = TestGate()
+
+    func answer(name: String, args: WireValue) async -> CallOutcome {
+        calls.record(name)
+        await gate.pass()
+        return .value(.null)
+    }
+}
+
 // A router that records the name of each call and answers it with null.
 private struct RecordedCalls: CallRouter {
     let calls = Recorder<String>()
@@ -1041,30 +1054,132 @@ private let environmentProbe = Data(
     }));
     """.utf8)
 
+// A module whose first line says how plain toLocaleString() and Intl come out, with no locale
+// given, beside the same calls given the locale __bifrostEnvironment holds, or null for a locale
+// JavaScript turns down.
+private let localeProbe = Data(
+    """
+    const day = new Date(Date.UTC(2026, 11, 21, 15, 5));
+    const seen = (locale) => {
+      try {
+        return {
+          date: day.toLocaleDateString(locale), number: (1234567.891).toLocaleString(locale),
+          whole: day.toLocaleString(locale),
+          month: new Intl.DateTimeFormat(locale, { month: 'long' }).format(day),
+        };
+      } catch {
+        return null;
+      }
+    };
+    const { locale } = __bifrostEnvironment;
+    const [plain, given] = [seen(undefined), seen(locale)];
+    console.log('locale ' + JSON.stringify({ locale, plain, given }));
+    """.utf8)
+
+// A module with one text field and a button. It logs each event with its seq, and answers an edit
+// by giving the field the text in capitals with the seq it came with as valueSeq.
+private let fieldEcho = Data(
+    """
+    globalThis.__bifrostOnEvent = (handler, value, seq) => {
+      if (handler === 1) {
+        __bifrostSend([['update', 2, { value: value.toUpperCase(), valueSeq: seq ?? null }]]);
+      }
+      console.log(`${handler} ${JSON.stringify(value)} ${seq}`);
+    };
+    __bifrostSend([
+      ['create', 1, 'Panel', { id: 'main' }],
+      ['create', 2, 'TextField', { label: 'Name', value: '', onChange: { $fn: 1 } }],
+      ['create', 3, 'Button', { label: 'Clear', onPress: { $fn: 2 } }],
+      ['append', 1, 2], ['append', 1, 3], ['append', 0, 1],
+    ]);
+    console.log('drawn');
+    """.utf8)
+
+// A module that makes 33 calls at once, logs each one that's refused as it happens, and says how
+// many went each way once they've all settled.
+private let callFlood = Data(
+    """
+    let refused = 0;
+    const calls = Array.from({ length: 33 }, (_, index) =>
+      __bifrostCall('storage.get', { key: 'k' }).catch((error) => {
+        refused += 1;
+        console.log(`refused ${index + 1} ${error.code}`);
+      }));
+    Promise.all(calls).then(() => {
+      console.log(`settled ${calls.length - refused} answered, ${refused} refused`);
+    });
+    """.utf8)
+
+// A user's locale, and the day, the number and the month a module should show for it.
+private struct LocaleCase: Sendable, CustomTestStringConvertible {
+    let locale: String
+    let date: String
+    let number: String
+    let month: String
+
+    var testDescription: String { locale }
+
+    static let all = [
+        LocaleCase(
+            locale: "en-GB", date: "21/12/2026", number: "1,234,567.891", month: "December"),
+        LocaleCase(
+            locale: "de-DE", date: "21.12.2026", number: "1.234.567,891", month: "Dezember"),
+        LocaleCase(
+            locale: "en-US", date: "12/21/2026", number: "1,234,567.891", month: "December"),
+    ]
+}
+
 @MainActor
 @Suite(
     "Module runtime in the real host", .serialized, .testTimeLimit, .tags(.realProcess),
     .enabled(if: RealModuleHost.path != nil, "Needs a built host outside the test sandbox"))
 struct ModuleRuntimeRealHostTests {
-    // What the probe's first line saw in the real host, sent the inventory given.
-    private func firstLine(inventory: HostInventory?) async throws -> [String: WireValue] {
+    // The code running as a module in the real host, with every line it logged.
+    private struct Started {
+        let runtime: ModuleRuntime
+        let log: Recorder<String>
+        let run: Task<RuntimeEnd, Never>
+
+        // Stops the module, which has to have run until now.
+        func stop(sourceLocation: SourceLocation = #_sourceLocation) async {
+            await runtime.stop()
+            #expect(await ended(run) == .stopped, sourceLocation: sourceLocation)
+        }
+    }
+
+    private func start(
+        _ code: Data, locale: String = "en-GB", inventory: HostInventory? = .current,
+        router: any CallRouter = UnavailableCalls()
+    ) throws -> Started {
         let log = Recorder<String>()
         let host = try RealModuleHost.require()
         let runtime = ModuleRuntime(
-            manifest: manifest, code: moduleCode(environmentProbe), hostPath: host,
-            environment: HostEnvironment(locale: "en-GB", timeZone: "Europe/London"),
+            manifest: manifest, code: moduleCode(code), hostPath: host,
+            environment: HostEnvironment(locale: locale, timeZone: "Europe/London"),
             inventory: inventory, limits: .standard, relay: ScreenRelay(wake: {}),
-            clock: ManualClock(), log: { log.record($0) })
-        let run = Task { await runtime.run() }
-        let prefix = "environment "
+            router: router, clock: ManualClock(), log: { log.record($0) })
+        return Started(runtime: runtime, log: log, run: Task { await runtime.run() })
+    }
+
+    // What a probe's line saw in the real host: the JSON after the prefix, once the module has
+    // logged it. The module gets the locale and the inventory given.
+    private func line(
+        _ prefix: String, from probe: Data, locale: String = "en-GB",
+        inventory: HostInventory? = .current
+    ) async throws -> [String: WireValue] {
+        let module = try start(probe, locale: locale, inventory: inventory)
+        let log = module.log
         #expect(await waitUntil { log.values.contains { $0.hasPrefix(prefix) } })
-        await runtime.stop()
-        #expect(await ended(run) == .stopped)
+        await module.stop()
         let line = try #require(log.values.first { $0.hasPrefix(prefix) }, "\(log.values)")
         let json = Data(line.dropFirst(prefix.count).utf8)
         guard case .object(let fields) = try JSONDecoder().decode(WireValue.self, from: json)
         else { throw Unreadable() }
         return fields
+    }
+
+    private func firstLine(inventory: HostInventory?) async throws -> [String: WireValue] {
+        try await line("environment ", from: environmentProbe, inventory: inventory)
     }
 
     private struct Unreadable: Error {}
@@ -1083,5 +1198,65 @@ struct ModuleRuntimeRealHostTests {
         #expect(older["keys"] == .array([.string("locale"), .string("timeZone")]))
         #expect(older["frozen"] == .bool(true))
         #expect(older["inventory"] == .null)
+    }
+
+    // Plain toLocaleString() and Intl come out in the user's locale, the same as when a module
+    // passes the locale itself. The host's self-test has to pass before any of this runs.
+    @Test(arguments: LocaleCase.all)
+    fileprivate func plainDatesAndNumbersFollowTheUsersLocale(_ user: LocaleCase) async throws {
+        let seen = try await line("locale ", from: localeProbe, locale: user.locale)
+        #expect(seen["locale"] == .string(user.locale))
+        guard case .object(let plain)? = seen["plain"] else { throw Unreadable() }
+        #expect(plain["date"] == .string(user.date))
+        #expect(plain["number"] == .string(user.number))
+        #expect(plain["month"] == .string(user.month))
+        #expect(seen["plain"] == seen["given"])
+    }
+
+    // A locale that's empty, odd or unknown never stops a module starting. Dates and numbers then
+    // come out in US English, as JavaScriptCore has them with no locale to go by, and the module
+    // still gets the text as Bifrost sent it.
+    @Test(arguments: ["", "not a locale!", "zz-ZZ", "e\u{301}n-GB", "x-private"])
+    func aLocaleTheHostCantUseStillStartsTheModule(_ locale: String) async throws {
+        let seen = try await line("locale ", from: localeProbe, locale: locale)
+        #expect(seen["locale"] == .string(locale))
+        guard case .object(let plain)? = seen["plain"] else { throw Unreadable() }
+        #expect(plain["date"] == .string("12/21/2026"))
+        #expect(plain["number"] == .string("1,234,567.891"))
+    }
+
+    // A field edit's seq reaches the module with its text, and comes back as the field's valueSeq,
+    // which is how Bifrost tells the module's answer to the last edit from an older one. An event
+    // that isn't an edit, such as a press, has no seq.
+    @Test func aFieldEditsSeqComesBackAsTheFieldsValueSeq() async throws {
+        let module = try start(fieldEcho)
+        let log = module.log
+        await waitUntil { log.values.contains("drawn") }
+        #expect(module.runtime.send(ModuleEvent(handler: 1, value: .string("al"), seq: 7)))
+        #expect(module.runtime.send(ModuleEvent(handler: 1, value: .string("ali"), seq: 8)))
+        #expect(module.runtime.send(ModuleEvent(handler: 2, value: .null)))
+        await waitUntil { log.values.count >= 4 }
+        #expect(log.values == ["drawn", #"1 "al" 7"#, #"1 "ali" 8"#, "2 null undefined"])
+        let fields = await module.runtime.attach().snapshot.ops.compactMap { op in
+            if case .create(_, .textField, let props) = op { props } else { nil }
+        }
+        #expect(fields.map { $0["value"] } == [.string("ALI")])
+        #expect(fields.map { $0["valueSeq"] } == [.number(8)])
+        await module.stop()
+    }
+
+    // A module can have 32 calls waiting at once. The host turns the 33rd down itself with
+    // too-many-calls, so Bifrost never sees it, and the 32 still get their answers.
+    @Test func theThirtyThirdCallInFlightIsTurnedDown() async throws {
+        let router = HeldCalls()
+        defer { router.gate.openAll() }
+        let module = try start(callFlood, router: router)
+        let log = module.log
+        await router.gate.waitUntilHolding(32)
+        router.gate.openAll()
+        await waitUntil { log.values.contains { $0.hasPrefix("settled") } }
+        #expect(log.values == ["refused 33 too-many-calls", "settled 32 answered, 1 refused"])
+        #expect(router.calls.values == Array(repeating: "storage.get", count: 32))
+        await module.stop()
     }
 }

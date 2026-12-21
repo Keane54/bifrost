@@ -167,7 +167,7 @@ and the sign-in times out.
 | `Config/` | Build settings and the Debug app's Info.plist |
 | `scripts/` | The check script, the test sandbox, the smoke test and the fake `claude` and `gh` |
 | `tools/bench/` | The performance bench |
-| `modules/` | The module workspace: the framework and the scaffold that go to npm, and the host check's test modules |
+| `modules/` | The module workspace: `protocol`, the specs that the calls on both sides are generated from, the framework and the scaffold that go to npm, and the host check's test modules. The map in [`CLAUDE.md`](CLAUDE.md) says where each part is and what to run when you change it |
 | `tools/module-host-check/` | The host check app, which runs the real module host the way Bifrost does |
 
 ## Docs
