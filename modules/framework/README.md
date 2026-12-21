@@ -129,12 +129,11 @@ which gives a line of it for each build.
 ## Testing a module
 
 ```ts
-import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { test } from 'node:test'
 
 import { bundle } from '@bifrost-modules/module-framework/build'
 import { runModule, sampleAnswers } from '@bifrost-modules/module-framework/testing'
+import { expect, test } from 'vitest'
 
 const readJSON = (name: string) => JSON.parse(readFileSync(name, 'utf8'))
 
@@ -146,10 +145,13 @@ test('a press counts', async () => {
   await run.settle()
   run.press(run.find('Button', 'Press'))
   await run.settle()
-  assert.deepEqual(run.refusals, [])
+  expect(run.refusals).toEqual([])
   run.find('Text', 'Presses: 1')
 })
 ```
+
+`bifrost-module test` runs it with Vitest and the framework's own config, so the module needs no
+config file, and the scaffold's `pnpm test` builds the module first and then runs that.
 
 `run.refusals` says in plain words why Heimdall would refuse a batch, such as a `gap` outside its
 range, naming the block and the prop, so you find out in a test rather than when Bifrost pauses
@@ -160,7 +162,8 @@ the module.
 The package needs Node 26.13 or later. React and Vite are peer dependencies at exact versions, as
 the renderer's written against one React and the build bundles with Vite, so a module needs the
 same ones, and the scaffold pins them for you. TypeScript is a peer too, so the framework's build
-tools use the module's own compiler rather than installing a second one. The framework's published
-with each Bifrost release at the same version number, and
+tools use the module's own compiler rather than installing a second one. Vitest isn't a peer, as
+only `bifrost-module test` runs it, from the module's own install, and the scaffold pins it beside
+the others. The framework's published with each Bifrost release at the same version number, and
 `pnpm update @bifrost-modules/module-framework --latest` moves a module onto the newest. If that
 release pins a different React, Vite or TypeScript, update those to match.

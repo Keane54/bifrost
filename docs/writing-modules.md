@@ -176,7 +176,9 @@ build checks"). The build only rewrites the files that changed, and it writes
 `bifrost-publication.json` last, a record of the SHA-256 of each of the three files, so Bifrost can
 tell a build that's finished from one that's still being written and never loads half of one. Two
 builds into the same `dist` take turns, as the second waits for the first to finish.
-`pnpm test` builds and then runs every `test/*.test.ts` with Node, and `pnpm typecheck` runs `tsc`.
+`pnpm test` builds and then runs the module's tests with Vitest through `bifrost-module test`,
+which gives Vitest the framework's own config, so the module has no config file for Vite or Vitest,
+and `pnpm typecheck` runs `tsc`.
 `pnpm lint` runs Biome over the module's TypeScript with the rules in `biome.json`, which are
 Biome's recommended ones with a non-null assertion (`value!`) or an explicit `any` as an error
 rather than the warning Biome makes it by default. It checks the formatting too, using the layout
@@ -754,9 +756,12 @@ while writing a module is the pause after a refused update, and Resume starts th
 
 ## Testing with runModule
 
-`pnpm test` builds the module and runs every `test/*.test.ts` with Node's test runner. The
-scaffold's test shows the shape: it bundles the module, runs it, presses Save and Summarise, and
-checks what Bifrost would show at each step.
+`pnpm test` builds the module and runs its tests with Vitest, through `bifrost-module test`, which
+finds the test files as Vitest does by default, such as `test/module.test.ts`, and runs them with
+the config the framework ships: each file in Node, with `test`, `expect` and `vi` imported from
+`vitest` rather than global, and stubbed env, stubbed globals and spies put back after every test.
+A `vitest.config.ts` of your own is left alone. The scaffold's test shows the shape: it bundles
+the module, runs it, presses Save and Summarise, and checks what Bifrost would show at each step.
 
 ```ts
 const run = runModule(await bundle({ root }), {
@@ -767,7 +772,7 @@ await run.settle()
 run.press(run.find('Button', 'Summarise'))
 await run.settle()
 run.find('Text', 'A one-line note about trying Summarise.')
-assert.deepEqual(run.refusals, [])
+expect(run.refusals).toEqual([])
 ```
 
 `runModule(code, options)` runs the bundle in a `node:vm` context with only the host's globals,
@@ -804,8 +809,11 @@ const answer: Answer = (name, args, context) => {
 ```
 
 Either way, a call whose permission the manifest doesn't ask for gets `not-allowed` before your
-answer sees it, as in Bifrost. To run the tests yourself, quote the glob so Node expands it,
-`node --test 'test/*.test.ts'`.
+answer sees it, as in Bifrost. To run the tests without the build first, use
+`pnpm exec bifrost-module test`. Anything after `test` goes to Vitest, such as a file's name to run
+only that file, `-t Summarise` to run only the tests whose names match, or `--watch` to run them
+again whenever you save, apart from the options that would swap the framework's config or the
+module's folder for another, such as `--config` or `--root`.
 
 A run plays the Bifrost your framework version came with, by the host inventory it hands your
 module. To try an older one, pass `inventory`, and `inventoryAt` from the testing package makes it
@@ -920,7 +928,9 @@ Vite are peer dependencies at exact versions, as the renderer's written against 
 build bundles with Vite, and so is TypeScript, so the framework's build tools share your module's
 compiler. If the new framework pins different ones, pnpm says so and you update yours to match,
 with `pnpm add react@<version>`, `pnpm add -D vite@<version>` and
-`pnpm add -D typescript@<version>`.
+`pnpm add -D typescript@<version>`. The scaffold pins Vitest too, for `bifrost-module test`, but it
+isn't a peer, so pnpm won't say when it falls behind, and it's worth moving it to the version a new
+scaffold pins with `pnpm add -D vitest@<version>` when you update.
 
 The manifest's `framework` number is something else: the version of the contract between a module
 and Bifrost, which only changes when a module built for one Bifrost can't run on another. Every

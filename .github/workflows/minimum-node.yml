@@ -3,8 +3,9 @@ name: Minimum Node
 # Every other job in CI runs on the newest patch of the major in .node-version, so this one runs on
 # the oldest Node the packages accept, 26.13.0, where an author's machine may well be. It runs
 # create-module's whole suite through Vitest's create-module project, whatever that suite runs,
-# which scaffolds a module, installs it offline, type-checks, tests and builds it, and then checks
-# the framework's bifrost-module command gives its usage and builds a small module. A change that
+# which scaffolds a module, installs it offline, type-checks it, runs its tests with Vitest, builds
+# it, analyses it and runs dev on it, and then checks the framework's bifrost-module command gives
+# its usage and builds a small module. A change that
 # needs a newer Node fails here rather than on the author's machine. Nothing else is run twice: the
 # full workspace suite stays in CI on the newest 26.x. modules/test/minimum-node-workflow.test.ts
 # holds the version to every package's engines and create-module's oldestNode, and the paths to
@@ -81,7 +82,8 @@ jobs:
         run: pnpm --dir modules install --frozen-lockfile --ignore-scripts
 
       # The clean-machine test installs a new module offline, which pnpm resolves from its
-      # metadata cache, so the cache needs every package a scaffold installs first.
+      # metadata cache and fetches from its store, so both need every package a scaffold installs
+      # first.
       - name: Fill pnpm's cache for the offline test
         run: pnpm --dir modules seed-offline
 

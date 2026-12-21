@@ -278,10 +278,10 @@ refuse_release() {
     [ "$?" -eq 2 ]
 }
 
-# Installs the module workspace in modules/ from its lockfile, then fills pnpm's metadata cache with
-# what a scaffolded module installs, because the scaffold's clean-machine test installs a module
-# offline and pnpm resolves it from that cache (modules/scripts/seed-offline.ts). Both need the
-# network, so the step runs outside the test sandbox, as resolve does.
+# Installs the module workspace in modules/ from its lockfile, then fills pnpm's metadata cache and
+# store with what a scaffolded module installs, because the scaffold's clean-machine test installs a
+# module offline and pnpm resolves it from that cache (modules/scripts/seed-offline.ts). Both need
+# the network, so the step runs outside the test sandbox, as resolve does.
 modules_install() {
     pnpm --dir modules install --frozen-lockfile --ignore-scripts &&
         pnpm --dir modules seed-offline

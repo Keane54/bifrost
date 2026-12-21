@@ -9,8 +9,9 @@ says what it is and which permissions it asks for.
 
 - `pnpm install` fetches the framework and the tools. Commit `pnpm-lock.yaml` too, as the
   release workflow installs exactly what's in it.
-- `pnpm test` builds the module and runs its test, which loads it the way Bifrost does and
-  answers its calls from `sample-data.json`.
+- `pnpm test` builds the module and runs its test with Vitest, through `bifrost-module test`,
+  which brings the framework's own Vitest config, so the module needs none. The test loads the
+  module the way Bifrost does and answers its calls from `sample-data.json`.
 - `pnpm typecheck` checks the types. A module runs with no DOM and no Node, so `fetch`,
   `document` or `process` is a type error.
 - `pnpm lint` checks the code with Biome, using the rules in `biome.json`, and checks its

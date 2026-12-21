@@ -1,8 +1,8 @@
 // Checks the module's code as Bifrost runs it. The framework's tsconfig.module.json says what that
 // is: the language level and the built-ins JavaScriptCore has on the oldest macOS Bifrost runs on,
 // with no DOM and no Node, so fetch, process or Math.sumPrecise is a type error. Vite bundles the
-// module, hence the bundler settings. The test runs under Node, which strips its types, so
-// it's left out here.
+// module, hence the bundler settings. Vitest runs the test and strips its types without checking
+// them, so it's left out here.
 {
   "extends": "@bifrost-modules/module-framework/tsconfig.module.json",
   "compilerOptions": {
