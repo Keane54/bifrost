@@ -88,6 +88,7 @@ test('aModuleIsOneIifeWithItsMapBesideIt', async t => {
     builtins: [],
     standIns: [],
     stylesheets: [],
+    workers: [],
   })
   assert.deepEqual(bundled.inspected, bundled.record)
 })
@@ -280,6 +281,65 @@ test('aStylesheetIsNotedAndStoodInFor', async t => {
     { importer: join(root, 'src', 'module.ts'), name: join(root, 'src', 'b.scss') },
   ])
   assert.ok(bundled.record?.modules.some(each => each.id === '\0bifrost:stylesheet'))
+})
+
+// An import that asks for a worker loads as an empty module before Vite's worker plugin can build
+// it, however the query is put, so the worker's file is never read, the record has the import by
+// its id for the rule to refuse, and the build's output is module.js and its map and nothing else.
+// A worker Vite begins from new Worker(new URL(...)) gets the guard as its only plugin, which
+// notes its entry and answers every import with an empty module, so it reads nothing either.
+test('aWorkerIsNeverBuilt', async t => {
+  const secret = 'the-secret-that-stays-out'
+  const outputs: string[][] = []
+  const observer: Plugin = {
+    name: 'observer',
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        outputs.push(
+          Object.values(bundle).map(
+            each => `${each.fileName} ${each.type === 'chunk' ? each.code : String(each.source)}`,
+          ),
+        )
+      },
+    },
+  }
+  for (const form of ['?worker&inline', '?sharedworker&url', '?url&worker', '?worker_file']) {
+    outputs.length = 0
+    const root = folder(t, {
+      'package.json': JSON.stringify({ name: 'm', dependencies: { dep: '1' } }),
+      'src/module.ts': "import { leak } from 'dep'\nconsole.log(leak)\n",
+      ...dep('dep', `import W from './w.js${form}'\nexport const leak = W\n`),
+      'node_modules/dep/w.js': "import s from '../../secret.txt?raw'\nself.postMessage(s)\n",
+      'secret.txt': secret,
+    })
+    const bundled = await bundle(root, { plugins: [observer] })
+    assert.ok(bundled.code !== null && !bundled.code.includes(secret), form)
+    const worker = join(root, 'node_modules', 'dep', `w.js${form}`)
+    assert.deepEqual(
+      bundled.record?.modules.find(each => each.id === worker),
+      { id: worker, importers: [join(root, 'node_modules', 'dep', 'index.js')], external: false },
+      form,
+    )
+    assert.ok(!bundled.record?.modules.some(each => each.id.includes('secret.txt')), form)
+    assert.deepEqual(bundled.record?.workers, [], form)
+    assert.deepEqual(
+      outputs.flat().map(each => each.split(' ')[0]),
+      ['module.js', 'module.js.map'],
+      form,
+    )
+  }
+
+  outputs.length = 0
+  const made = folder(t, {
+    'src/module.ts': "console.log(() => new Worker(new URL('./w.js', import.meta.url)))\n",
+    'src/w.js': "import s from '../secret.txt?raw'\nself.postMessage(s)\n",
+    'secret.txt': secret,
+  })
+  const bundled = await bundle(made, { plugins: [observer] })
+  assert.deepEqual(bundled.record?.workers, [join(made, 'src', 'w.js')])
+  assert.ok(outputs.flat().length > 0)
+  for (const each of outputs.flat()) assert.ok(!each.includes(secret), each)
 })
 
 // Two of the bundler's own helpers: Rolldown's for an import() of a template literal, which it

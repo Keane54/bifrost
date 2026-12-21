@@ -18,7 +18,7 @@ import { isAbsolute, resolve, sep } from 'node:path'
 import type { InlineConfig, Logger, Plugin, Rollup } from 'vite'
 
 import type { BuiltinImport, InputRecord, RecordedModule, Resolve } from './inputs.ts'
-import { standInIds } from './inputs.ts'
+import { asksForWorker, standInIds } from './inputs.ts'
 import type { Parse, SourceMap } from './syntax.ts'
 import { sourcePlace } from './syntax.ts'
 
@@ -137,6 +137,27 @@ const externalized = (each: BuiltinImport) =>
 // in its own words.
 const styleLanguages = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)$/
 
+// What a module whose id asks for a worker loads as, in place of the worker Vite would build.
+const emptyModule = 'export default undefined\n'
+
+// A worker is a bundle Vite builds on its own, with only the plugins worker.plugins gives it, so
+// the recorder never sees what goes into it. This is the one plugin every such build gets, as a
+// second guard behind the recorder, which stands in for an import that asks for a worker before
+// Vite can build it: it notes the worker's entry for the rule to refuse and answers every import,
+// the entry's own included, with an empty module, so the worker's build reads nothing at all.
+function workerGuard(workers: string[]): Plugin {
+  const empty = '\0bifrost:worker'
+  return {
+    name: 'bifrost:workers',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (importer === undefined) workers.push(source.split('?')[0] ?? source)
+      return { id: empty, moduleSideEffects: false }
+    },
+    load: id => (id === empty ? emptyModule : null),
+  }
+}
+
 export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bundled<T>> {
   const { mergeConfig, build } = await vite()
   const root = resolve(request.root)
@@ -144,6 +165,7 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
   const builtins: BuiltinImport[] = []
   const standIns: BuiltinImport[] = []
   const stylesheets: BuiltinImport[] = []
+  const workers: string[] = []
   // What the plugin's hooks found, kept in one place as they run inside the build.
   const found: { record?: InputRecord; inspected?: T; failure?: { error: unknown } } = {}
 
@@ -168,8 +190,11 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
       if (resolved?.id.startsWith(builtinStandIn)) builtins.push({ importer, name: source })
       return null
     },
+    // A module whose id asks for a worker, however it got that id, loads as an empty module here,
+    // ahead of Vite's own worker plugin, so the worker is never built and the rule refuses it by
+    // its id.
     load(id) {
-      return id === standInIds.stylesheet ? 'export default undefined\n' : null
+      return id === standInIds.stylesheet || asksForWorker(id) ? emptyModule : null
     },
     async buildEnd(error) {
       if (error !== undefined) return
@@ -199,6 +224,7 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
         builtins: [...builtins].sort(byImport),
         standIns: [...standIns].sort(byImport),
         stylesheets: [...stylesheets].sort(byImport),
+        workers: [...new Set(workers)].sort(byCodePoint),
       }
       found.record = record
       const resolveName = nameResolver((name, importer) =>
@@ -252,6 +278,7 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
 
   const release: InlineConfig = {
     plugins: [recorder, sources],
+    worker: { plugins: () => [workerGuard(workers)] },
     build: {
       write: false,
       outDir: 'dist',

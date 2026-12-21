@@ -22,6 +22,8 @@
 //   own helpers. A Node built-in is refused, naming the importer and the built-in, unless the
 //   importing package maps it to false in its browser field, and so is a stylesheet; their
 //   stand-ins pass only for the imports the record says they stand in for.
+// - A worker is refused, whether it came as an import with a worker query or as a bundle of its
+//   own that Vite began, as the host has no Worker to start it with.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
@@ -47,6 +49,9 @@ export interface InputRecord {
   readonly builtins: readonly BuiltinImport[]
   readonly standIns: readonly BuiltinImport[]
   readonly stylesheets: readonly BuiltinImport[]
+  // The entry of each worker bundle Vite began on its own, such as for new Worker(new URL(...)),
+  // whose build read nothing, as the guard in it answers every import with an empty module.
+  readonly workers: readonly string[]
 }
 
 // Where a name leads from an importer, as the bundler's resolver finds it: the file's path, or
@@ -104,7 +109,22 @@ export const inputCodes = Object.freeze({
   // A stylesheet, which module.js has no use for, as the host has no page to style. Its words
   // aren't approved yet, so its message is empty and its fields say which file.
   stylesheet: 'BF-INP-008',
+  // A worker, which the host has no way to start. Its words aren't approved yet either, so its
+  // message is empty, file is where it's imported, or the worker itself when Vite began it from
+  // a URL, and input is the worker's file.
+  worker: 'BF-INP-009',
 })
+
+// The queries that make Vite build a file as a worker of its own, in whatever order the query has
+// its parts in: worker and sharedworker, which an import asks for, and worker_file, which Vite
+// gives a worker's own entry. A part with a value counts too, as nothing else should ever name it.
+const workerQuery = /(?:^|&)(?:worker|sharedworker|worker_file)(?:[=&]|$)/
+
+// Whether a module id's query asks for a worker.
+export function asksForWorker(id: string): boolean {
+  const query = id.indexOf('?')
+  return query !== -1 && workerQuery.test(id.slice(query + 1))
+}
 
 // The bundler's own helpers, by id, which the bundle may read without an owner: Rolldown's
 // runtime, its helper for an import() of a template literal, which it resolves to the files the
@@ -256,6 +276,12 @@ export async function checkInputs(
   for (const { id, importers, external } of [...record.modules].sort(byId)) {
     const first = [...importers].sort(compare).find(each => fileOf(each) !== null)
     const at = first === undefined ? null : shown(fileOf(first) ?? first)
+    if (asksForWorker(id)) {
+      const file = fileOf(id)
+      const input = file === null ? id.replace('\0', '') : shown(file)
+      refuse({ code: inputCodes.worker, file: at ?? input, message: '', input })
+      continue
+    }
     if (bundlerHelpers.includes(id) || standsIn(id, importers)) continue
     const file = external ? null : fileOf(id)
     const owner = file === null ? null : ownerOf(file)
@@ -323,6 +349,12 @@ export async function checkInputs(
     const file = fileOf(name)
     const input = file === null ? name.replace('\0', '') : shown(file)
     refuse({ code: inputCodes.stylesheet, file: importingFile(importer), message: '', input })
+  }
+  // A worker Vite began as a bundle of its own has no import in the record to name it by, so the
+  // worker's own file is where it's refused.
+  for (const entry of [...record.workers].sort(compare)) {
+    const input = importingFile(entry)
+    refuse({ code: inputCodes.worker, file: input, message: '', input })
   }
   return { findings: [...found.values()], owners }
 }
