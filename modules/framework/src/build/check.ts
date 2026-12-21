@@ -28,9 +28,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Finding } from '../format.ts'
-import { typeCheckFailed } from '../format.ts'
+import { cantShowTypeErrors, typeCheckFailed, typeDiagnosticsHidden } from '../format.ts'
 import type { ModuleCompiler, ModuleDiagnostic, ModuleInput } from './compiler/index.ts'
-import { typeView } from './inputs.ts'
+import { inputCodes, typeView } from './inputs.ts'
 
 export type { ModuleDiagnostic, ModuleInput } from './compiler/index.ts'
 
@@ -130,26 +130,28 @@ export function inView(folder: string, run: CheckRun, makeView = viewOf): Shown 
   if (run.diagnostics.length === 0) return { diagnostics: [], refusals: [] }
   const root = realpathSync(resolve(folder))
   const view = makeView(root)
-  const outside = (files: readonly string[]) => {
-    const found = new Map<string, Finding>()
-    for (const file of files) {
-      const refusal = view.outside(file)
-      if (refusal !== null) found.set(String(refusal.input), refusal)
-    }
-    return [...found.values()]
-  }
+  // The files outside the view, as they're shown, each once.
+  const outside = (files: readonly string[]) => [
+    ...new Set(files.flatMap(file => view.outside(file) ?? [])),
+  ]
+  const refusal = (message: string) => (file: string) => ({ code, file, message })
   const read = outside(run.sourceFiles ?? run.files)
-  if (read.length > 0) return { diagnostics: [], refusals: read }
+  if (read.length > 0)
+    return { diagnostics: [], refusals: read.map(refusal(typeDiagnosticsHidden)) }
   const settings = run.sourceFiles === undefined ? [] : outside(run.configFiles ?? [])
-  const refusals: Finding[] = []
+  const refused = new Set<string>()
   const diagnostics = run.diagnostics.filter(each => {
     const places = placesOf(each)
     const placed = places.length === 0 ? settings : outside(places.map(file => resolve(root, file)))
-    refusals.push(...placed.filter(one => !refusals.some(other => other.input === one.input)))
+    for (const file of placed) refused.add(file)
     return placed.length === 0
   })
-  return { diagnostics, refusals }
+  return { diagnostics, refusals: [...refused].map(refusal(cantShowTypeErrors)) }
 }
+
+// BF-INP-001, the code the bundle refuses a file outside the module's dependencies with, which the
+// type check's refusals keep, with words of their own.
+const code = inputCodes.outside
 
 // The files a diagnostic names, from the module's folder: its own, and the declaration a
 // BF-CAP-006 found an API in.

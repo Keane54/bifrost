@@ -419,8 +419,9 @@ export async function checkInputs(
 // package that declares it. A file outside every package is never in it. The check gives no
 // importers, so it's judged by owner alone.
 export interface TypeView {
-  // BF-INP-001 for a file outside the view, by its full path, or null for one in it.
-  readonly outside: (file: string) => Finding | null
+  // A file outside the view, by its full path, as it's shown from the module's folder, or null for
+  // one in it.
+  readonly outside: (file: string) => string | null
 }
 
 export function typeView(options: {
@@ -457,9 +458,7 @@ export function typeView(options: {
       // the nearest package.json above it is the module's.
       const shows =
         owner !== null && (owner.module || (owner.dir !== root && inView.has(owner.dir)))
-      if (shows) return null
-      const input = relative(root, file).split(sep).join('/')
-      return { code: inputCodes.outside, file: input, message: cantBundle(input), input }
+      return shows ? null : relative(root, file).split(sep).join('/')
     },
   }
 }

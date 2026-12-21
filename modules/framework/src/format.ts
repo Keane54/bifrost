@@ -57,6 +57,15 @@ export interface MachineReport {
 // The line a build that a type error stopped starts with, naming the folder it left as it was.
 export const typeCheckFailed = (folder: string): string => `Type check failed. ${folder} unchanged.`
 
+// BF-INP-001's words in the type check, as the bundle's name what it can't take and these don't
+// need to, as the place in front is the file. The first takes the place of one file's
+// diagnostics, the second of everything a check found once it read a file outside the module's
+// view, at that file.
+export const cantShowTypeErrors =
+  "Can't show type errors for this file. It's outside the module and its declared dependencies."
+export const typeDiagnosticsHidden =
+  'Type diagnostics hidden. The check read a file outside the module and its declared dependencies.'
+
 // The line a build whose bundle was refused starts with, naming the folder it left as it was.
 export const buildFailed = (folder: string): string => `Build failed. ${folder} unchanged.`
 

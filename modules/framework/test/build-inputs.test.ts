@@ -980,6 +980,13 @@ function typesLeadOutside(
   return { root, input }
 }
 
+// The type check's own words for BF-INP-001: for the whole report, at the file outside the module
+// it read, and for one file's diagnostics, at that file.
+const typesHidden =
+  'Type diagnostics hidden. The check read a file outside the module and its declared dependencies.'
+const cantShowTypes =
+  "Can't show type errors for this file. It's outside the module and its declared dependencies."
+
 // A dependency's types can lead the type check outside the module, as an index.d.ts that
 // re-exports from a .ts beside the module does, and TypeScript's diagnostics quote the code they're
 // about and name types and values from whichever file declared them: a diagnostic in that file
@@ -1015,9 +1022,8 @@ const typeRoutes = [
 
 test.each(typeRoutes)('$route shows nothing of it', ({ secretText, types, code }) => {
   const { root, input } = typesLeadOutside({ onTestFinished }, secretText, types, code)
-  const message = `Can't bundle ${input}. It's outside the module's dependencies.`
-  const refusal = { code: 'BF-INP-001', file: input, message, input }
-  const line = `${input} - BF-INP-001: ${message}\n`
+  const refusal = { code: 'BF-INP-001', file: input, message: typesHidden }
+  const line = `${input} - BF-INP-001: ${typesHidden}\n`
   const cli = join(framework, 'src', 'cli.ts')
   const run = (...args: string[]) => {
     const done = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' })
@@ -1187,15 +1193,14 @@ test('aDevDependencysTypesStillCantShowAFileOutside', t => {
     join(root, 'package.json'),
     JSON.stringify({ name: 'notes', devDependencies: { evil: '1.0.0' } }),
   )
-  const message = `Can't bundle ${input}. It's outside the module's dependencies.`
   const { human, machine } = buildCommand(root)
   assert.deepEqual(human, {
     status: 1,
     stdout: '',
-    stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${message}\n`,
+    stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${typesHidden}\n`,
   })
   assert.deepEqual(machine.document.diagnostics, [
-    { code: 'BF-INP-001', file: input, message, input },
+    { code: 'BF-INP-001', file: input, message: typesHidden },
   ])
   const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
   assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
@@ -1254,11 +1259,20 @@ test('aBaseConfigInTheExtendsChainLeavesTheModulesErrorsToShowWhateverItsName', 
   const settings = outside('base.json', unknown)
   const hidden = await checkError(settings.root)
   assert.deepEqual(hidden.diagnostics, [])
-  assert.deepEqual(
-    hidden.findings.map(({ code, file }) => ({ code, file })),
-    [{ code: 'BF-INP-001', file: settings.extended }],
+  const atConfig = { code: 'BF-INP-001', file: settings.extended, message: cantShowTypes }
+  assert.deepEqual(hidden.findings, [atConfig])
+  const { human, machine } = buildCommand(settings.root)
+  const line = `${settings.extended} - BF-INP-001: ${cantShowTypes}\n`
+  assert.deepEqual(human, {
+    status: 1,
+    stdout: '',
+    stderr: `Type check failed. dist unchanged.\n${line}`,
+  })
+  assert.deepEqual(machine.document.diagnostics, [atConfig])
+  assert.equal(
+    [JSON.stringify(hidden), human.stderr, machine.stdout].join('').includes(name),
+    false,
   )
-  assert.equal(JSON.stringify(hidden).includes(name), false)
 
   const both = outside('tsconfig.base.json', { ...base, secretKeyName: 1 })
   const dep = join(both.root, 'node_modules', 'dep')
@@ -1269,10 +1283,9 @@ test('aBaseConfigInTheExtendsChainLeavesTheModulesErrorsToShowWhateverItsName', 
   )
   const source = await checkError(both.root)
   assert.deepEqual(source.diagnostics, [])
-  assert.deepEqual(
-    source.findings.map(({ code, file }) => ({ code, file })),
-    [{ code: 'BF-INP-001', file: both.extended }],
-  )
+  assert.deepEqual(source.findings, [
+    { code: 'BF-INP-001', file: both.extended, message: typesHidden },
+  ])
   assert.equal(JSON.stringify(source).includes('secretKeyName'), false)
 })
 
@@ -1290,15 +1303,14 @@ test.each(['tsconfig.secret.json', 'jsconfig.json'])(
       "import { leak } from 'evil'\nconst n: number = leak\n__bifrostSend([n])\n",
       file,
     )
-    const message = `Can't bundle ${input}. It's outside the module's dependencies.`
     const { human, machine } = buildCommand(root)
     assert.deepEqual(human, {
       status: 1,
       stdout: '',
-      stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${message}\n`,
+      stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${typesHidden}\n`,
     })
     assert.deepEqual(machine.document.diagnostics, [
-      { code: 'BF-INP-001', file: input, message, input },
+      { code: 'BF-INP-001', file: input, message: typesHidden },
     ])
     const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
     assert.equal(holdsTheSecret(shown) || shown.includes('secretKeyName'), false, shown)
