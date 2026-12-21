@@ -434,7 +434,12 @@ export class CompilerSession {
       snapshot,
       program,
       declarations,
-      stamps: stampsOf(program, loaded.files.root, name => program.getSourceFile(name)?.text),
+      stamps: stampsOf(
+        program,
+        loaded.files.root,
+        name => program.getSourceFile(name)?.text,
+        loaded.sdk?.client,
+      ),
     }
     this.#confirmSdk(program, declarations)
   }
@@ -494,7 +499,7 @@ export class CompilerSession {
     if (loaded === undefined || baseline === undefined) return false
     const now = this.#read(files, sdk)
     if (now.settings !== loaded.settings) return false
-    return stampsOf(baseline.program, files.root, onDisk) === baseline.stamps
+    return stampsOf(baseline.program, files.root, onDisk, loaded.sdk?.client) === baseline.stamps
   }
 
   close(): void {
@@ -1843,15 +1848,19 @@ function checkDirective(text: string): 'check' | 'nocheck' | undefined {
 // their text, anything else, such as the SDK and the compiler's libraries, by size and time. A
 // baseline stamps its own files from the text the program holds rather than read them again, so
 // an edit that lands while the check runs leaves the session out of date, never taken for what
-// was checked.
+// was checked. The SDK's client file the program holds with other text in place of the file on
+// disk goes by size and time wherever it is, as its text in the program never matches the disk.
+// An SDK outside any node_modules, such as one a workspace links in, counts as the module's own,
+// so going by its text left every session out of date and every preview started afresh.
 function stampsOf(
   program: Program,
   root: string,
   textOf: (name: string) => string | undefined,
+  replaced: string | undefined,
 ): string {
   const hash = createHash('sha256')
   for (const name of program.getSourceFileNames()) {
-    if (isModuleCode(root, name)) {
+    if (isModuleCode(root, name) && name !== replaced) {
       const text = textOf(name)?.replace(/^\uFEFF/, '')
       const stamp = text === undefined ? 'gone' : createHash('sha256').update(text).digest('hex')
       hash.update(`${name}\0${stamp}\n`)

@@ -26,7 +26,7 @@ import type { FileSystemCallbacks } from 'typescript/fs'
 import { serverFS } from 'typescript/fs'
 import { API, Snapshot } from 'typescript/sync'
 import type { TestContext } from 'vitest'
-import { describe, test } from 'vitest'
+import { describe, test, vi } from 'vitest'
 
 import { CompilerSession } from '../src/build/compiler/adapter.ts'
 import { clientDeclarations } from '../src/build/compiler/declarations.ts'
@@ -642,6 +642,31 @@ test('aPreviewSeesAnEditToTheModuleItsSettingsOrItsManifest', async t => {
     const fresh = await compiler(t).check({ root: applied(t, root, saved.requires.slack) })
     assert.deepEqual(preview, fresh, name)
   }
+})
+
+// A preview straight after a check, with nothing changed, builds on the check's program: the
+// session is still current, so no new one is opened or loaded and the preview derives from the
+// check's baseline, and it answers as a fresh compiler's preview does. The fixture's SDK is linked
+// in from a store outside any node_modules, as a workspace's framework is, and the client file the
+// program holds in place of its own once left every such session out of date.
+test('aPreviewAfterACheckBuildsOnTheChecksProgram', async t => {
+  const root = project(t)
+  const opened = vi.spyOn(CompilerSession, 'open')
+  const current = vi.spyOn(CompilerSession.prototype, 'isCurrent')
+  const baselines = vi.spyOn(CompilerSession.prototype, 'baseline')
+  const derived = vi.spyOn(CompilerSession.prototype, 'derive')
+  const options = { files: true, fingerprint: true }
+  const service = compiler(t)
+  await service.check({ root }, options)
+  const preview = await service.simulate({ root }, { requires: { slack: 3 } }, options)
+  assert.deepEqual(
+    current.mock.results.map(each => each.value),
+    [true],
+  )
+  const counts = [opened, baselines, derived].map(spy => spy.mock.calls.length)
+  assert.deepEqual(counts, [1, 1, 1])
+  const fresh = await compiler(t).simulate({ root }, { requires: { slack: 3 } }, options)
+  assert.deepEqual(preview, fresh)
 })
 
 // What does and doesn't count as a call to the SDK. The module's calls, line by line.
