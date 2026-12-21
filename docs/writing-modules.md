@@ -1062,3 +1062,46 @@ pnpm add -D esbuild@<version>
 ```
 
 If that release no longer names Vite as a peer, `pnpm remove vite` takes it out of the module too.
+
+### Going back to node:test in the scaffold
+
+A new module runs its tests with Vitest through `bifrost-module test`. If the scaffold ever has to
+go back to Node's own test runner, reverting the commit that made the move puts it back: the
+template's test on `node:test`, `pnpm test` as `node --test 'test/*.test.ts'` after the build, no
+Vitest in a new module's `devDependencies`, the seed back to resolving without installing, and the
+docs and tests that go with them. Like the esbuild steps above, it needs a checkout of
+`feat/heimdall-integration`, as the hashes don't exist on main. Revert this section's own commit
+first, which the `git log` finds, as it can't give its own hash, then the move itself:
+
+```sh
+git revert --no-edit \
+  $(git log --format=%h -S'### Going back to node:test in the scaffold' 11d9eda4.. -- docs) \
+  11d9eda4
+```
+
+| Commit | Subject |
+| --- | --- |
+| 11d9eda4 | feat(create-module): scaffold modules on Vitest, with no config file |
+
+That leaves `bifrost-module test` and `bifrost-module analyze` in the framework, which is fine, as
+they're commands of their own that nothing else calls, so a module that doesn't use them is
+unaffected. To take them out too, revert 6a660660 (feat(framework): add bifrost-module test, which
+runs Vitest with the config the SDK ships) and then af139301 (feat(framework): add
+bifrost-module analyze, with each package's estimated bytes). Anything that has changed the same
+lines since has to come out first, or the revert stops on a conflict. Then run
+`pnpm install --frozen-lockfile --prefer-offline`, `pnpm seed-offline` with the network and
+`pnpm test` in `modules`. The workspace's lockfile doesn't change either way, as the workspace has
+always had Vitest.
+
+A module scaffolded while the scaffold used Vitest pins Vitest and runs `bifrost-module test`, and
+it keeps working for as long as it stays on the framework version it pins, as its lockfile holds
+that framework and Vitest. A later framework that still has `bifrost-module test` changes nothing
+for it either. Only if its author moves it onto a release without the command does `pnpm test`
+stop with the command's usage, and then three changes put Node's test runner back:
+
+1. In `package.json`, set the test script back to
+   `"test": "bifrost-module build && node --test 'test/*.test.ts'"`.
+2. In each test file, import `test` from `node:test` and `assert` from `node:assert/strict` in
+   place of `vitest`'s `expect` and `test`, and write `expect(a).toEqual(b)` as
+   `assert.deepEqual(a, b)` and `expect(a).toBe(b)` as `assert.equal(a, b)`.
+3. Run `pnpm remove vitest`.
