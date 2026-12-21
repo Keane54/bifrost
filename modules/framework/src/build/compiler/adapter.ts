@@ -360,16 +360,10 @@ export class CompilerSession {
     return found
   }
 
-  // Where the baseline's check read from: every file its program holds and every tsconfig its
-  // settings came from, by full path, without reading any of them again.
-  files(): string[] {
-    const { program } = this.#requireBaseline()
-    return [...new Set([...program.getSourceFileNames(), ...this.#configFiles()])]
-  }
-
-  // The same two kinds apart, as files() can't say which is which: the files the baseline's
-  // program holds as its sources, and the tsconfigs its settings came from. A file can be both,
-  // such as a JSON file the code imports that's also named in an extends, and it's in both lists.
+  // Where the baseline's check read from, by full path, without reading any of them again, as two
+  // lists: the files its program holds as its sources, and the tsconfigs its settings came from. A
+  // file can be both, such as a JSON file the code imports that's also named in an extends, and
+  // it's in both lists.
   sourceFiles(): string[] {
     return [...this.#requireBaseline().program.getSourceFileNames()]
   }
@@ -452,8 +446,9 @@ export class CompilerSession {
   }
 
   // The project with other client declarations, checked in a snapshot derived from the baseline,
-  // which keeps its own program and answer.
-  derive(declarations: string): Found {
+  // which keeps its own program and answer, with the sources that program holds, as the rebuild
+  // reads the disk again and can find a file the baseline's program didn't have.
+  derive(declarations: string): Found & { readonly sourceFiles: readonly string[] } {
     const loaded = this.#require()
     const baseline = this.#requireBaseline()
     // The layer marks the synthetic program dirty, and the snapshot only rebuilds a dirty program
@@ -483,7 +478,8 @@ export class CompilerSession {
         throw new Error("Module compiler internal error: a derived program wasn't rebuilt.")
       }
       this.#confirmSdk(project.program, declarations)
-      return this.#found(derived, project.program, declarations)
+      const found = this.#found(derived, project.program, declarations)
+      return { ...found, sourceFiles: [...project.program.getSourceFileNames()] }
     } finally {
       derived.dispose()
     }

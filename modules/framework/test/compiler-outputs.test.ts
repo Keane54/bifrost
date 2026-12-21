@@ -6,16 +6,30 @@
 // file on disk. Each case is the compiler fixture's project. Vitest runs this file as it is: pnpm
 // exec vitest run framework/test/compiler-outputs.test.ts, from modules/.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { onTestFinished, test } from 'vitest'
 
 import type { Diagnostics, JsonObjectLayout } from '../src/build/compiler/index.ts'
-import { ModuleCompiler, proposedManifest } from '../src/build/compiler/index.ts'
+import {
+  frameworkCatalogue,
+  frameworkSdk,
+  ModuleCompiler,
+  proposedManifest,
+} from '../src/build/compiler/index.ts'
 import { readManifest } from '../src/build/manifest.ts'
 import { catalogue, edit, project, sdk, tree } from './module-compiler-fixture.ts'
+import { tempModule } from './temp-module.ts'
 
 const t = { onTestFinished }
 
@@ -302,7 +316,7 @@ test('aPreviewOfTheTsconfigMatchesACheckOfItSaved', async () => {
 // sources, and the tsconfigs the project inherits, so a caller can tell a config the author chose
 // from code a package brought in. A preview gives its own, so a parent config that new settings
 // extend is in the preview's configs and not the check's, and a preview of requires reads what the
-// check read.
+// check read while nothing has changed.
 test('aCheckAndAPreviewEachSayWhichFilesAreSourcesAndWhichConfigs', async () => {
   const root = project(t)
   const parent = join(root, 'parent.json')
@@ -335,4 +349,32 @@ test('aCheckAndAPreviewEachSayWhichFilesAreSourcesAndWhichConfigs', async () => 
   const raised = await service.simulate({ root }, { requires: { slack: 3 } }, { files: true })
   assert.deepEqual(new Set(raised.sourceFiles), new Set(sources))
   assert.deepEqual(new Set(raised.configFiles), new Set(configs))
+})
+
+// A preview of other requires builds on the check's program and reads the disk again, so it gives
+// its own program's sources rather than the check's: a helper the module imports that wasn't there
+// for the check, outside the tsconfig's include so the settings are the same, and the declaration
+// outside the module it refers to, are in the preview's lists, so a caller judges the preview's
+// diagnostics by what the preview read. The module is the build tests' kind with the framework's
+// own catalogue, as the fixture's SDK, linked from outside any node_modules, makes every preview
+// start afresh.
+test('aPreviewOfRequiresGivesTheSourcesItRead', async () => {
+  const root = realpathSync(tempModule(t, { 'src/uses.ts': "import '../lib/helper'\n" }))
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-elsewhere-')))
+  onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+  const service = new ModuleCompiler({ catalogue: frameworkCatalogue, sdk: frameworkSdk })
+  onTestFinished(() => service.close())
+  const checked = await service.check({ root }, { files: true })
+  const helper = join(root, 'lib', 'helper.ts')
+  const outside = join(elsewhere, 'outside.d.ts')
+  assert.equal(checked.sourceFiles?.includes(helper), false)
+  writeFileSync(outside, 'declare const outside: NoSuchType\n')
+  mkdirSync(dirname(helper))
+  writeFileSync(helper, `/// <reference path="${outside}" />\nexport {}\n`)
+  const raised = await service.simulate({ root }, { requires: { slack: 1 } }, { files: true })
+  assert.ok(raised.diagnostics.some(each => each.code === 'TS2304'))
+  for (const file of [helper, outside]) {
+    assert.ok(raised.sourceFiles?.includes(file), `${file} isn't among the preview's sources`)
+    assert.ok(raised.files?.includes(file), `${file} isn't among the files the preview read`)
+  }
 })
