@@ -26,6 +26,7 @@ export interface ArgModel {
   default?: Json
   optional: boolean
   target?: string
+  whyNoTarget?: string
 }
 
 // A call's TypeScript signature: name(arg, arg, { arg, arg }).
@@ -132,7 +133,8 @@ function argModel(spec: Spec, name: string, arg: Arg): ArgModel {
   if (typeof arg === 'string') return { name, form: resolve(spec, arg), optional: false }
   const model: ArgModel = { name, form: resolve(spec, arg), optional: arg.optional === true }
   if (Object.hasOwn(arg, 'default')) model.default = arg.default
-  if (arg.target !== undefined) model.target = arg.target
+  if (typeof arg.target === 'string') model.target = arg.target
+  if (arg.whyNoTarget !== undefined) model.whyNoTarget = [arg.whyNoTarget].flat().join(' ')
   return model
 }
 

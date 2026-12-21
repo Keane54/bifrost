@@ -285,11 +285,11 @@ const formOptions: Record<FormKey, readonly string[]> = {
 }
 
 // Where a form sits decides what else its object can hold: an arg also takes how it's left out
-// and its target, and only an answer can be "null".
+// and its target, or why it has none, and only an answer can be "null".
 type Place = 'arg' | 'field' | 'answer' | 'inner'
 
 const placeOptions: Record<Place, readonly string[]> = {
-  arg: ['optional', 'default', 'target'],
+  arg: ['optional', 'default', 'target', 'whyNoTarget'],
   field: [],
   answer: [],
   inner: [],
@@ -871,6 +871,23 @@ function checkSpec(
     }
   }
 
+  // A target only holds a call's args to it through its format, so one with none would leave every
+  // call that needs the permission unchecked.
+  for (const [id, { target }] of scope.permissions) {
+    const needed = calls.some(
+      ([, call]) =>
+        isObject(call) &&
+        (has(call, 'permission') ? call.permission === id : scope.permissions.size === 1),
+    )
+    if (needed && isObject(target) && !has(target, 'format')) {
+      check.fail(
+        ['permissions', id, 'target'],
+        "needs a format, as calls need this permission and it's how the checker finds the args " +
+          'to hold to it',
+      )
+    }
+  }
+
   checkArgTexts(scope, spec.calls)
 
   const sampleNames = new Set<string>()
@@ -1141,10 +1158,7 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
     }
     checkForm(scope, [...path, 'args', arg], form, 'arg')
   }
-  const targeted = isObject(call.args)
-    ? Object.values(call.args).filter(form => isObject(form) && has(form, 'target'))
-    : []
-  if (targeted.length > 1) check.fail([...path, 'args'], 'only one arg of a call can have a target')
+  checkCallTargets(scope, path, call)
   if (has(call, 'answer')) checkForm(scope, [...path, 'answer'], call.answer, 'answer')
   if (has(call, 'doc')) check.doc([...path, 'doc'], call.doc)
   if (has(call, 'table')) {
@@ -1205,6 +1219,75 @@ function checkCall(scope: Scope, path: Path, name: string, raw: unknown): string
     'can only be "storage", the one other place sample-data.json holds ' + 'a sample',
   )
   return undefined
+}
+
+// Holds a call's args to the target of the permission it needs. The router checks the one arg with
+// a target against what the user chose, so an arg that holds what the permission targets and says
+// nothing about it would let a module name one the user didn't choose. It either says its target
+// or, with "target": null, why the call is safe without. Only the format's name shows that an arg
+// holds one, so an id taken as plain text gets past this.
+function checkCallTargets(scope: Scope, path: Path, call: Obj): void {
+  const { check } = scope
+  const args = isObject(call.args) ? Object.entries(call.args) : []
+  const targeted = args.filter(([, form]) => isObject(form) && typeof form.target === 'string')
+  if (targeted.length > 1) check.fail([...path, 'args'], 'only one arg of a call can have a target')
+  const id = has(call, 'permission')
+    ? call.permission
+    : scope.permissions.size === 1
+      ? [...scope.permissions.keys()][0]
+      : undefined
+  const target = scope.permissions.get(id as string)?.target
+  const format = isObject(target) ? target.format : undefined
+  for (const [arg, form] of args) {
+    const at = [...path, 'args', arg]
+    const holds = typeof format === 'string' && holdsFormat(scope, form, format)
+    if (isObject(form) && has(form, 'target')) {
+      if (form.target === null && !holds) {
+        check.fail(
+          [...at, 'target'],
+          "can only be null for an arg that holds the format its call's permission targets",
+        )
+      } else if (holds && form.target !== id && scope.permissions.has(form.target as string)) {
+        check.fail(
+          [...at, 'target'],
+          `is "${form.target}", but the call needs "${id}", whose choices are the ones to check`,
+        )
+      }
+      continue
+    }
+    if (!holds) continue
+    const own = form === format || (isObject(form) && (form.format ?? form.type) === format)
+    check.fail(
+      at,
+      own
+        ? `is a "${format}", which "${id}" targets, so it needs "target": "${id}", or ` +
+            'for a new arg only, "target": null with a "whyNoTarget"'
+        : `holds a "${format}", which "${id}" targets and can only check as an arg of its own, ` +
+            'so make it one, or for a new arg only, say "target": null with a "whyNoTarget"',
+    )
+  }
+}
+
+// Whether a form is the format or has it anywhere inside, through a list, a nullable, a map's key
+// or value, or a type's fields.
+function holdsFormat(scope: Scope, form: unknown, format: string, seen = new Set()): boolean {
+  if (typeof form === 'string') {
+    if (form === format) return true
+    if (seen.has(form)) return false
+    seen.add(form)
+    const fields = Object.values(scope.fields.get(form) ?? {})
+    return fields.some(field => holdsFormat(scope, field, format, seen))
+  }
+  if (!isObject(form)) return false
+  const { map } = form
+  return (
+    [form.format, form.type, form.list, form.nullable].some(inner =>
+      holdsFormat(scope, inner, format, seen),
+    ) ||
+    (isObject(map) &&
+      ((typeof map.key === 'string' && map.key.split('/').includes(format)) ||
+        holdsFormat(scope, map.value, format, seen)))
+  )
 }
 
 // A call's client signature, name(arg, arg, { arg, arg }), names every arg once. An arg that's
@@ -1419,7 +1502,28 @@ function argOptions(scope: Scope, path: Path, value: Obj, form: Resolved): void 
       : defaultProblem(scope, value.default, form)
     if (problem !== undefined) check.fail([...path, 'default'], problem)
   }
+  if (value.target === null) {
+    const why = ([] as unknown[]).concat(value.whyNoTarget)
+    if (!has(value, 'whyNoTarget')) {
+      check.fail(
+        path,
+        '"target": null needs a "whyNoTarget" beside it, saying why the call is safe without',
+      )
+    } else if (!why.every(line => typeof line === 'string' && line.trim() !== '') || !why.length) {
+      check.fail([...path, 'whyNoTarget'], 'needs to say why the call is safe without the target')
+    }
+    return
+  }
+  if (has(value, 'whyNoTarget')) {
+    check.fail([...path, 'whyNoTarget'], 'only goes beside "target": null')
+  }
   if (!has(value, 'target')) return
+  if (value.optional === true) {
+    check.fail(
+      path,
+      "an arg with a target can't be optional, as nothing checks a call that leaves it out",
+    )
+  }
   const id = value.target
   const permission = typeof id === 'string' ? scope.permissions.get(id) : undefined
   if (permission === undefined) {

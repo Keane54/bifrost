@@ -89,11 +89,14 @@ export interface MapForm {
 
 // What an arg adds to an object form: optional lets it be left out (null isn't left out),
 // default is its value when it is, and target names the permission whose chosen targets it must
-// be one of. A default for an int can name a value limit.
+// be one of. A default for an int can name a value limit. An arg that holds what its call's
+// permission targets can only go without with a null target, and whyNoTarget then says why the call
+// is safe, which the lock keeps and a person reviews.
 export interface ArgOptions {
   optional?: boolean
   default?: Json
-  target?: string
+  target?: string | null
+  whyNoTarget?: DocText
 }
 
 export type ObjectForm = Exclude<ValueForm, string>

@@ -161,6 +161,27 @@ An arg can also say `optional`, a `default` it takes when it's left out, and `ta
 permission whose chosen targets it has to be one of. `null` is never the same as leaving an arg
 out, so a `null` the call doesn't take is `bad-input`, on both sides.
 
+The router checks the one arg with a `target` against what the user chose, so the checker won't let
+a call forget it. Where the call's permission has a target with a `format`, an arg of that format
+has to say `"target": "<that permission>"`, and it can't be `optional`, as nothing would check a
+call that leaves it out. An arg that only holds the format somewhere inside, in a list, a
+`nullable`, a map's key or a type's field, can't have a target, so take the value as an arg of its
+own. A permission some call needs can't have a target without a `format` either. If an arg really
+is safe without the check, such as a second channel in one call whose service checks it itself, say
+so and say why:
+
+```json
+"place": { "format": "channel", "target": null,
+           "whyNoTarget": "SlackService holds it to the chosen channels itself." }
+```
+
+The reason can be a list of lines, like a `doc`. It goes into the lock under the call's policy and
+the run lists it under "Needs review", and changing its words later takes a revision and a review of
+its own. It's only for a new arg: one that already had a target keeps it (see "What earns a
+revision"). The checker goes by the format's name, so it can't tell when a call takes a channel as
+plain text, which is why an id a user chooses always gets a format, and `SlackService` checks the
+channel again whatever the router did.
+
 A pattern is a run of ASCII characters and classes of ASCII ranges, each with an optional count,
 `{n}`, `{n,m}` or the name of a range limit, as in `"[a-z0-9._-]{storageKey}"`. Nothing else is
 taken: no `.`, `|`, `\d`, `*`, `+`, `?`, anchors or groups. A pattern also has to match only one
@@ -210,10 +231,10 @@ surface a change is compared on, and the revision that brought each item a modul
 call and each of its args, refusal code, enum value, type field, limit and permission, and the
 core's codes, limits and buckets. A capability's fingerprint covers its surface, which is what its
 calls take and give, with the kind and unit of each limit they name, and its policy: each
-permission's tier and target, each call's bucket, secret filter and fit, each of its own limits
-with its kind, unit, `time` and `reviewOnly`, and its buckets. The core's covers its own refusal
-codes, the host's codes, its limits and its buckets, which hold the cap every module's calls run
-under.
+permission's tier and target, each call's bucket, secret filter and fit, with the reason for any arg
+that skips its target, each of its own limits with its kind, unit, `time` and `reviewOnly`, and its
+buckets. The core's covers its own refusal codes, the host's codes, its limits and its buckets,
+which hold the cap every module's calls run under.
 
 Wording isn't what a module relies on, so docs, titles, refusal messages, the core's included,
 examples, `client`, `sdk` and `swift` names, the `caps` rows and a call's `sample`, which only
@@ -238,29 +259,29 @@ back byte for byte, and a branch that's behind is planned against where it left 
 
 A revision says something a module or its user could notice has changed: a new call, arg, field,
 enum value, refusal code, limit or permission, an arg or cap that takes more, or a change of
-policy. Some changes would break a module, and the generator refuses them whatever else changes:
-a call, arg, answer field, type, format, enum value, permission or refusal code that goes; an arg
+policy. Some changes would break a module, and the generator refuses them whatever else changes: a
+call, arg, answer field, type, format, enum value, permission or refusal code that goes; an arg
 that has to be there now; an arg that takes less than it did, such as a smaller range or text cap;
-a changed pattern or default; an answer of another shape, down to the kind and value of a limit it
-names;
-a new value in an enum an answer can give, directly or through a type, a list or a map, as an
-installed module may handle each value it knew and nothing else, though an enum only args take can
-gain one; a permission's target that allows fewer than it did, as saved grants can already hold as
-many as the old limit allowed, so a lower one needs a migration for saved grants first, which is a
-change of its own, and so does any other change to a target, such as how it's chosen, or a
-permission that gains or loses one, as each changes what a saved grant means; a limit only the
-policy holds that's gone, which a rename is too, as nothing maps the old name to the new, or that
-allows less, unless it's `reviewOnly`, read the way it means it, so a lower value
+an arg that had a `target` and has none now, whether the key went, it's `null` with a reason or the
+arg changed shape, or whose target names another permission, as either would let a module past what
+the user chose; a changed pattern or default; an answer of another shape, down to the kind and
+value of a limit it names; a new value in an enum an answer can give, directly or through a type, a
+list or a map, as an installed module may handle each value it knew and nothing else, though an
+enum only args take can gain one; a permission's target that allows fewer than it did, as saved
+grants can already hold as many as the old limit allowed, so a lower one needs a migration for
+saved grants first, which is a change of its own, and so does any other change to a target, such as
+how it's chosen, or a permission that gains or loses one, as each changes what a saved grant means;
+a limit only the policy holds that's gone, which a rename is too, as nothing maps the old name to
+the new, or that allows less, unless it's `reviewOnly`, read the way it means it, so a lower value
 such as a smaller `storageBytes`, a range narrower at either end such as `dailyCapRange` going from
 1 to 500 to 1 to 400, which would also stop a saved manifest or setting outside it from loading, a
 shorter `"allowed"` time such as `jobWait`, or a longer `"wait"` such as `discussCooldown`, and one
-whose kind, unit or `time` changes, or that becomes `reviewOnly`; or a rate that lets a call be made
-less often, as a module paced to the old one
-would be refused more, whether a bucket gets a smaller burst or a slower refill, such as
-`notifyBurst` going from 10 to 9 or `notifyRefill` from 6s to 7s, or a call moves to a bucket
-that allows fewer, to one where it had none of its own, or to one another call already takes from,
-so the two share it. A bucket's limits are compared by value, and a refill of another kind counts
-as fewer. In `core.json` that's a code of the core's or the
+whose kind, unit or `time` changes, or that becomes `reviewOnly`; or a rate that lets a call be
+made less often, as a module paced to the old one would be refused more, whether a bucket gets a
+smaller burst or a slower refill, such as `notifyBurst` going from 10 to 9 or `notifyRefill` from
+6s to 7s, or a call moves to a bucket that allows fewer, to one where it had none of its own, or to
+one another call already takes from, so the two share it. A bucket's limits are compared by value,
+and a refill of another kind counts as fewer. In `core.json` that's a code of the core's or the
 host's that goes, or a limit or bucket that goes or allows less, such as a lower `callsPerSecond`.
 A spec that goes is refused too.
 
@@ -268,13 +289,14 @@ A change to a policy that was already there takes the next revision like any oth
 change what a user allowed or what a call does without changing what a module sends or reads, so
 both commands list it under "Needs review" for a person to look at: a permission's tier, a call's
 secret filter or fit, or a `reviewOnly` limit no arg, answer, type or bucket names, such as the
-default daily cap on jobs or when storage writes to disk. A change of unit on a limit an arg,
-answer or type names is listed there too: each form measures in its own way, whatever the unit
-says, so no module can tell, but the unit is what the docs say the limit counts. Such a limit
-can't change its kind on its own, as the checker holds each form to a value or a range limit, so
-it only changes with the forms that name it, which are compared like any other. A rate or limit
-that only allows more, such as a bigger burst, a call moved to a more generous bucket of its own
-or a wider range, needs no review.
+default daily cap on jobs or when storage writes to disk. An arg that skips its permission's target
+is listed there with its reason, in a new call or a new capability too. A change of unit on a limit
+an arg, answer or type names is listed there too: each form measures in its own way, whatever the
+unit says, so no module can tell, but the unit is what the docs say the limit counts. Such a limit
+can't change its kind on its own, as the checker holds each form to a value or a range limit, so it
+only changes with the forms that name it, which are compared like any other. A rate or limit that
+only allows more, such as a bigger burst, a call moved to a more generous bucket of its own or a
+wider range, needs no review.
 
 The base is the lock at a base commit, the one `--base` names or `origin/main` where your branch
 left it, rather than the checkout's own, which a change could rewrite to match itself. The

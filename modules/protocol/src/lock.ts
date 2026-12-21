@@ -6,25 +6,28 @@
 // buckets. A capability's surface is its calls with their permissions, args and answers, its types'
 // fields, its enums, formats, refusal codes and permissions, and every limit its args, answers and
 // types name, with its kind and unit, and its policy is the rest of what a module or its user could
-// notice: each permission's tier and target, each call's bucket, secret filter and fit, and each
-// of its own limits and buckets. The core's surface is its own refusal codes, the host's codes,
-// its limits and its buckets, which hold the cap every module's calls run under. Wording isn't in
-// any of it: docs, titles, refusal messages, examples and the sample settings only sample mode
-// reads can change without a new revision, though the generated files still have to match, and
-// nor is the order of anything a module reads by name or as a set, such as an enum's values.
+// notice: each permission's tier and target, each call's bucket, secret filter and fit and why any
+// arg of it skips its target, and each of its own limits and buckets. The core's surface is its
+// own refusal codes, the host's codes, its limits and its buckets, which hold the cap every
+// module's calls run under. Wording isn't in any of it: docs, titles, refusal messages, examples
+// and the sample settings only sample mode reads can change without a new revision, though the
+// generated files still have to match, and nor is the order of anything a module reads by name or
+// as a set, such as an enum's values.
 //
 // A change that narrows what a module can rely on is refused whatever else changes: a call, arg,
 // answer field, type, format, enum value, permission or refusal code that goes, an arg that's
-// needed now, an arg or a field of a type only args take that takes less than it did, a changed
-// pattern or default, an answer or a field of any other type of another shape, down to the value
-// of a limit it names, a new value in an enum an answer can give, any change to a permission's
-// target but a higher limit, a limit only the policy held that goes or allows less, read the way
-// it means it, or whose kind, unit or time changes, unless it's reviewOnly, or a rate that lets a
-// call be made less often, by a bucket that allows fewer calls or a call moved to such a bucket.
+// needed now, an arg or a field of a type only args take that takes less than it did, an arg whose
+// target goes, is null or names another permission, whatever reason it gives, a changed pattern or
+// default, an answer or a field of any other type of another shape, down to the value of a limit
+// it names, a new value in an enum an answer can give, any change to a permission's target but a
+// higher limit, a limit only the policy held that goes or allows less, read the way it means it,
+// or whose kind, unit or time changes, unless it's reviewOnly, or a rate that lets a call be made
+// less often, by a bucket that allows fewer calls or a call moved to such a bucket.
 // In the core, a code of its own or the host's that goes, and a limit or a bucket that goes or
 // allows less, are refused the same way. A change to a policy that was already there, such as a
 // tier, the secret filter, a fit, a reviewOnly limit or the unit of a limit a form names, takes the
-// next revision and is listed for a person to review.
+// next revision and is listed for a person to review, as is a new arg that skips the target of its
+// call's permission, with its reason.
 //
 // Nobody types a revision or a since: plan.ts works the next lock out from the lock at a base
 // commit and the specs, and this file holds what that lock is and how a change is compared.
@@ -255,13 +258,22 @@ export function surface(spec: Spec, core: Core = emptyCore): Surface {
 }
 
 // What a capability decides about its calls beyond what they take and give: each permission's
-// tier and its target, or null, each call's bucket, secret filter and fit, each of the spec's own
-// limits, and each of its buckets by the limits it takes from.
+// tier and its target, or null, each call's bucket, secret filter and fit, with the reason for each
+// arg that skips the target of the call's permission, each of the spec's own limits, and each of
+// its buckets by the limits it takes from.
 export interface Policy {
   permissions: Record<string, { tier: string; target: Json }>
-  calls: Record<string, { bucket: string | null; filterAnswer: boolean; fit: string | null }>
+  calls: Record<string, CallPolicy>
   limits: Record<string, PolicyLimit>
   buckets: Record<string, Record<string, string>>
+}
+
+// whyNoTarget is only there for a call with an arg that skips its target, by the arg's name.
+interface CallPolicy {
+  bucket: string | null
+  filterAnswer: boolean
+  fit: string | null
+  whyNoTarget?: Record<string, string>
 }
 
 export function policy(spec: Spec, core: Core = emptyCore): Policy {
@@ -271,14 +283,20 @@ export function policy(spec: Spec, core: Core = emptyCore): Policy {
       target: (permission.target ?? null) as unknown as Json,
     })),
     calls: Object.fromEntries(
-      capabilityModel(spec, core).calls.map(call => [
-        call.wire,
-        {
-          bucket: call.bucket ?? null,
-          filterAnswer: call.filterAnswer,
-          fit: call.fit ?? null,
-        },
-      ]),
+      capabilityModel(spec, core).calls.map(call => {
+        const reasons = call.args.flatMap(({ name, whyNoTarget }) =>
+          whyNoTarget === undefined ? [] : [[name, whyNoTarget]],
+        )
+        return [
+          call.wire,
+          {
+            bucket: call.bucket ?? null,
+            filterAnswer: call.filterAnswer,
+            fit: call.fit ?? null,
+            ...(reasons.length === 0 ? {} : { whyNoTarget: Object.fromEntries(reasons) }),
+          },
+        ]
+      }),
     ),
     limits: entries(spec.limits, policyLimit),
     buckets: entries(spec.buckets, bucket => ({ ...bucket }) as Record<string, string>),
@@ -589,9 +607,12 @@ const policyMembers: Members<Policy> = {
           isObjectJson(item) &&
           (item.bucket === null || typeof item.bucket === 'string') &&
           typeof item.filterAnswer === 'boolean' &&
-          (item.fit === null || typeof item.fit === 'string'),
+          (item.fit === null || typeof item.fit === 'string') &&
+          (item.whyNoTarget === undefined ||
+            recordOf(item.whyNoTarget, reason => typeof reason === 'string')),
       ),
-    'an object of calls, each with its bucket, secret filter and fit',
+    'an object of calls, each with its bucket, secret filter and fit, and the reason for each ' +
+      'arg that skips its target',
   ],
   limits: [
     value => recordOf(value, isPolicyLimit),
@@ -1217,6 +1238,20 @@ export function policyChanges(
   return lines
 }
 
+// Each arg that skips the target of its call's permission, with the reason the spec gives, where
+// the base doesn't have the same reason for it already. It's listed for a new call and a new
+// capability too, as nothing but a person can tell whether the reason holds.
+export function skippedTargets(old: Policy | undefined, nowSurface: Surface, now: Policy) {
+  return Object.entries(now.calls).flatMap(([call, { whyNoTarget = {} }]) =>
+    Object.entries(whyNoTarget)
+      .filter(([arg, reason]) => old?.calls[call]?.whyNoTarget?.[arg] !== reason)
+      .map(
+        ([arg, reason]) =>
+          `${call}'s arg ${arg} skips ${nowSurface.calls[call].permission}'s target: ${reason}`,
+      ),
+  )
+}
+
 // One limit that's there before and after, as the revision summary says what became of it: a
 // value or a time that's higher or lower, or a range that's wider or narrower. A limit whose kind
 // changed, or whose unit alone did, has a line of its own elsewhere, so it has none here.
@@ -1373,8 +1408,15 @@ function argNarrowing(
   ) {
     lines.push(`${what} has another default`)
   }
-  if (after.target !== undefined && after.target !== before.target) {
+  // The router only checks a call's target where the arg says it has one, so taking it away, or
+  // checking it against what the user chose for something else, would let every module past what
+  // the user allowed. No reason in the spec makes that all right for an arg that had one.
+  if (before.target === undefined && after.target !== undefined) {
     lines.push(`${what} has to be one of ${after.target}'s chosen targets now`)
+  } else if (after.target === undefined && before.target !== undefined) {
+    lines.push(`${what} lost its target, ${before.target}, which can't be taken away`)
+  } else if (before.target !== after.target) {
+    lines.push(`${what}'s target moved from ${before.target} to ${after.target}`)
   }
   if (!widens(before.form, old, after.form, now)) lines.push(`${what} takes less than it did`)
   return lines
