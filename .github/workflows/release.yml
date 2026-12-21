@@ -17,7 +17,9 @@ name: Release
 # framework and the scaffold with no secrets either, and npm-publish holds only the short-lived
 # token npm's trusted publishing swaps for GitHub's OIDC token, and runs just GitHub's own actions
 # and npm on the packed files. So no third-party code runs next to the signing keys or the npm
-# token.
+# token. npm-publish only runs for a release with publish_npm ticked, and then waits for the npm
+# environment's approval (user decisions, 2026-12-21), so a release leaves npm alone unless both
+# say otherwise.
 #
 # Each action is pinned by the SHA of its commit, because a tag can move. The comment gives the
 # tag of that commit.
@@ -34,14 +36,21 @@ on:
       mode:
         description: >-
           release: publish the next version with a signed DMG, the update ZIP, latest-mac.yml and
-          appcast.xml, and the module packages on npm. dry-run: build, sign and notarise the same
-          files and pack the module packages, and keep them as downloads, with no tag, no release
-          and nothing on npm.
+          appcast.xml, and the module packages on npm when publish_npm is ticked. dry-run: build,
+          sign and notarise the same files and pack the module packages, and keep them as
+          downloads, with no tag, no release and nothing on npm, whatever publish_npm says.
         type: choice
         options:
           - release
           - dry-run
         default: release
+      # The module packages only go to npm when this is ticked for a release, and the npm
+      # environment's approval comes after it (user decisions, 2026-12-21). Both packages are
+      # built and packed either way.
+      publish_npm:
+        description: Publish module packages to npm
+        type: boolean
+        default: false
 
 concurrency:
   group: release
@@ -708,7 +717,10 @@ jobs:
   npm-publish:
     name: Publish the npm packages
     needs: [check, publish, npm-pack]
-    if: inputs.mode == 'release'
+    # Only a release with publish_npm ticked, so a release leaves npm alone unless it's asked to
+    # and a dry run never publishes, whatever the box says. The npm environment then waits for the
+    # maintainer's approval, which its required reviewer setting enforces (docs/release.md).
+    if: inputs.mode == 'release' && inputs.publish_npm == true
     runs-on: ubuntu-latest
     # npm's trusted publisher for each package names this workflow and the npm environment, which
     # allows only main, and npm swaps the job's OIDC token for a short-lived publish token, so no
@@ -780,10 +792,18 @@ jobs:
       # The framework goes first, as the scaffold's modules depend on it. A version npm already
       # lists is skipped, so "Re-run failed jobs" after a publish that stopped halfway finishes
       # the job. The check reads npm with no config, so setup-node's placeholder token can't get
-      # in its way. npm runs no lifecycle script for a tarball today, and --ignore-scripts keeps
-      # it that way.
+      # in its way, and an npm it can't reach counts as not listing the version. The scaffold
+      # pins the framework at its own version, the release's, so it only goes once npm lists that
+      # framework: npm can take a moment to list a version it's just taken, so the step asks again
+      # every 10 seconds for two minutes, and then stops with the scaffold unpublished, which a
+      # re-run finishes. npm runs no lifecycle script for a tarball today, and --ignore-scripts
+      # keeps it that way.
       - name: Publish the packages
         run: |
+          listed() {
+            npm view "$1@$APP_VERSION" version --userconfig /dev/null 2> /dev/null || true
+          }
+          framework=@bifrost-modules/module-framework
           for package in module-framework create-module; do
             name="@bifrost-modules/$package"
             tarball="$RUNNER_TEMP/npm/bifrost-modules-$package-$APP_VERSION.tgz"
@@ -791,11 +811,22 @@ jobs:
               echo "::error::The npm-packages artifact has no $(basename "$tarball")."
               exit 1
             fi
-            listed=$(npm view "$name@$APP_VERSION" version --userconfig /dev/null \
-              2> /dev/null || true)
-            if [ "$listed" = "$APP_VERSION" ]; then
+            if [ "$(listed "$name")" = "$APP_VERSION" ]; then
               echo "$name $APP_VERSION is on npm already, so it's skipped."
               continue
+            fi
+            if [ "$package" = create-module ]; then
+              waited=0
+              until [ "$(listed "$framework")" = "$APP_VERSION" ]; do
+                if [ "$waited" -ge 12 ]; then
+                  message="npm doesn't list $framework $APP_VERSION, which the scaffold pins,"
+                  message="$message so the scaffold wasn't published."
+                  echo "::error::$message Re-run this job once npm lists it."
+                  exit 1
+                fi
+                sleep 10
+                waited=$((waited + 1))
+              done
             fi
             npm publish "$tarball" --access public --provenance --ignore-scripts
           done

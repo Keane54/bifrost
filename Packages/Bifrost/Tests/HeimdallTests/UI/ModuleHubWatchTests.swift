@@ -232,6 +232,41 @@ struct ModuleHubWatchTests {
         #expect(await waitUntil { rig.pids.count == 2 })
     }
 
+    // The note on development grants goes in the Event log once, when a folder's module is first
+    // loaded, and not at a Reload, a reload after a change or the next launch, which all keep the
+    // module's grants. A Reload that finds another module in the folder loads a new one, so that
+    // one gets the note too, once.
+    @Test func theGrantsNoteShowsOnceWhenAFoldersModuleIsLoaded() async throws {
+        let watcher = FakeFolderWatcher()
+        let rig = try HubRig(watcher: watcher)
+        defer { rig.remove() }
+        let hub = rig.hub
+        let told = { (id: String) in
+            rig.log.values.filter { $0 == "\(id): \(ModuleHub.grantsNote)" }.count
+        }
+        let folder = try rig.moduleFolder("ideas", asks: [.notify], code: "draw()")
+        #expect(try await rig.loadAllowing(folder) == nil)
+        #expect(told("ideas") == 1)
+
+        try rig.writeCode("draw(2)", in: folder)
+        #expect(await hub.reload("ideas") == nil)
+        try rig.writeCode("draw(3)", in: folder)
+        watcher.change("module.js", in: folder)
+        rig.clock.advance(by: .milliseconds(300))
+        #expect(await waitUntil { rig.reloads == 1 })
+        let next = rig.anotherHub()
+        defer { next.stopAll() }
+        await next.waitForOpen()
+        #expect(next.modules.map(\.id) == ["ideas"])
+        #expect(told("ideas") == 1)
+
+        try rig.writeManifest(id: "notes", in: folder)
+        #expect(await hub.reload("ideas") == nil)
+        #expect(hub.modules.map(\.id) == ["notes"])
+        #expect(told("notes") == 1)
+        #expect(told("ideas") == 1)
+    }
+
     // Developer mode going off stops the watch and drops a change still waiting for its files
     // to go quiet, and a report already on its way does nothing. Turning it on watches again.
     @Test func developerModeOffStopsWatching() async throws {
