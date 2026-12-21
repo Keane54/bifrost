@@ -12,11 +12,10 @@ import { join } from 'node:path'
 import { onTestFinished, test } from 'vitest'
 
 import { ManifestError } from '../../src/build/manifest.ts'
-import { manifest, tempModule } from '../temp-module.ts'
+import { manifest, tempModule, usageLine } from '../temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', '..', 'src', 'cli.ts')
 const t = { onTestFinished }
-const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>'
 const planId = 'a'.repeat(64)
 
 function command(root: string, ...args: string[]) {
@@ -181,7 +180,10 @@ test.each([
   { wrong: 'an argument left over', args: ['fix', '--require', 'slack@3', '--dry-run', 'now'] },
 ])('fix with $wrong is a usage it doesnt take', ({ args }) => {
   const root = tempModule(t)
-  assert.deepEqual(command(root, ...args), { status: 2, stdout: '', stderr: `${usage}\n` })
+  const done = command(root, ...args)
+  assert.deepEqual([done.status, done.stdout], [2, ''])
+  assert.match(done.stderr, usageLine)
+  const usage = done.stderr.trimEnd()
   assert.deepEqual(json(root, ...args), {
     status: 2,
     document: { schemaVersion: 1, outcome: 'usage', diagnostics: [{ message: usage }] },

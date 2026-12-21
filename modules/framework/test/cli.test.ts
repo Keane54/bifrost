@@ -12,7 +12,7 @@ import { onTestFinished, test } from 'vitest'
 
 import { sha256 } from '../src/build/index.ts'
 import { manifestRefusals } from '../src/build/manifest.ts'
-import { manifest, tempModule, tsconfig } from './temp-module.ts'
+import { manifest, tempModule, tsconfig, usageLine } from './temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
 const t = { onTestFinished }
@@ -47,6 +47,8 @@ registerHooks({
 })
 `)}`
 
+// The command's usage, word for word, which only theUsageIsWordForWord holds it to,
+// so a change of words is one change here. Every other test only checks it's the usage.
 const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>'
 
 const typeError = "const count: number = 'one'\n__bifrostSend([count])\n"
@@ -270,7 +272,12 @@ test.each([
   { wrong: 'no command at all', args: [] },
 ])('$wrong exits 2 with the usage alone', ({ args }) => {
   const done = command(tempModule(t), ...args)
-  assert.deepEqual(done, { status: 2, stdout: '', stderr: `${usage}\n` })
+  assert.deepEqual([done.status, done.stdout], [2, ''])
+  assert.match(done.stderr, usageLine)
+})
+
+test('theUsageIsWordForWord', () => {
+  assert.deepEqual(command(tempModule(t)), { status: 2, stdout: '', stderr: `${usage}\n` })
 })
 
 // A usage it doesn't take with --json anywhere in it still gives one JSON document on stdout.
@@ -282,12 +289,12 @@ test.each([
 ])('$wrong in JSON exits 2 with the usage as its one finding', ({ args }) => {
   const done = command(tempModule(t), ...args)
   assert.equal(done.status, 2)
+  assert.match(done.stderr, usageLine)
   assert.deepEqual(JSON.parse(done.stdout), {
     schemaVersion: 1,
     outcome: 'usage',
-    diagnostics: [{ message: usage }],
+    diagnostics: [{ message: done.stderr.trimEnd() }],
   })
-  assert.equal(done.stderr, `${usage}\n`)
 })
 
 // The tools' own failures exit 3, with their reason, whether a package won't load, as the bundler
@@ -661,7 +668,7 @@ test.each([
 ])('dev with $wrong exits 2 with the usage', ({ args }) => {
   const done = command(tempModule(t), ...args)
   assert.equal(done.status, 2)
-  assert.equal(done.stderr, `${usage}\n`)
+  assert.match(done.stderr, usageLine)
 })
 
 // A build run beside dev, as `pnpm build` in a second terminal is, waits for the lock the session

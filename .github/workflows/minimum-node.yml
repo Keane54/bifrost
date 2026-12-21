@@ -101,15 +101,19 @@ jobs:
       - name: Run create-module's tests
         run: pnpm --dir modules exec vitest run --project create-module
 
-      # The command gives its usage with nothing to do, and type checks and builds a module of one
-      # panel, whose tsconfig extends the framework's module config and which declares the one host
-      # global its code uses.
+      # The command gives its usage with nothing to do, exiting 2 with a usage line that names the
+      # build and release commands, whatever else its words say, as the framework's own tests hold
+      # them exactly. Then it type checks and builds a module of one panel, whose tsconfig extends
+      # the framework's module config and which declares the one host global its code uses.
       - name: Check the framework's command
         run: |
           cli="$GITHUB_WORKSPACE/modules/framework/lib/cli.js"
           if said=$(node "$cli" 2>&1); then status=0; else status=$?; fi
-          usage="Usage: bifrost-module build, or bifrost-module release <tag>"
-          if [ "$status" != 2 ] || [ "$said" != "$usage" ]; then
+          case "$said" in "Usage: bifrost-module "*) usage=true ;; *) usage=false ;; esac
+          for command in build release; do
+            case " $said " in *[!a-z-]"$command"[!a-z-]*) ;; *) usage=false ;; esac
+          done
+          if [ "$status" != 2 ] || [ "$usage" != true ]; then
             echo "::error::bifrost-module said \"$said\" with status $status, not its usage."
             exit 1
           fi

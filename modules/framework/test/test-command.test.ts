@@ -11,11 +11,10 @@ import { join } from 'node:path'
 
 import { onTestFinished, test } from 'vitest'
 
-import { linkVitest, tempModule } from './temp-module.ts'
+import { linkVitest, tempModule, usageLine } from './temp-module.ts'
 
 const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
 const t = { onTestFinished }
-const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>'
 
 // This run's environment less Vitest's own variables and the NODE_PATH pnpm exec sets, which would
 // find the workspace's Vitest from anywhere, as a module's tests start from an author's shell, not
@@ -161,16 +160,18 @@ test.each([
   { args: '--js' },
 ])('test $args is a usage it does not take', ({ args }) => {
   const done = command(withTests({ 'test/first.test.ts': passing }), ...args.split(' '))
-  assert.deepEqual(done, { status: 2, stdout: '', stderr: `${usage}\n` })
+  assert.deepEqual([done.status, done.stdout], [2, ''])
+  assert.match(done.stderr, usageLine)
 })
 
 test('testWithJsonGivesTheUsageAsJson', () => {
   const done = command(withTests({ 'test/first.test.ts': passing }), '--json')
   assert.equal(done.status, 2)
+  assert.match(done.stderr, usageLine)
   assert.deepEqual(JSON.parse(done.stdout), {
     schemaVersion: 1,
     outcome: 'usage',
-    diagnostics: [{ message: usage }],
+    diagnostics: [{ message: done.stderr.trimEnd() }],
   })
 })
 

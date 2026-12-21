@@ -22,7 +22,7 @@ import { checkSyntax } from '../src/build/syntax.ts'
 import { parser } from '../src/build/vite.ts'
 import { runModule } from '../src/testing/index.ts'
 import { findLet, readCaseTexts, readFields, readSwift, SwiftFields } from './swift-source.ts'
-import { manifest, code as moduleCode, tempModule } from './temp-module.ts'
+import { manifest, code as moduleCode, tempModule, usageLine } from './temp-module.ts'
 
 const listing = (folder: string) => readdirSync(folder).sort()
 
@@ -484,9 +484,10 @@ test('theCommandBuildsAndSaysHowToUseIt', async t => {
   const line = `Built dist: module.js is ${code.length} bytes, with codeSha256 ${sha256(code)}.\n`
   assert.equal(built.stdout, line)
 
-  const usage = 'Usage: bifrost-module build, or bifrost-module release <tag>\n'
   for (const args of [[], ['release'], ['build', 'now'], ['publish'], ['release', 'v1', 'v2']]) {
-    assert.deepEqual(command(root, ...args), { status: 2, stdout: '', stderr: usage }, `${args}`)
+    const done = command(root, ...args)
+    assert.deepEqual([done.status, done.stdout], [2, ''], `${args}`)
+    assert.match(done.stderr, usageLine, `${args}`)
   }
 
   // A refusal prints its text, and a tag that isn't the version stops before gh would run.
