@@ -27,7 +27,7 @@ import type { Baseline } from '../../protocol/src/model.ts'
 import { generatedFolders, outputs } from '../../protocol/src/outputs.ts'
 import { loadReleases } from '../../protocol/src/releases.ts'
 import { checkSampleData, readManifest, sha256 } from '../src/build/index.ts'
-import { bundleChecked } from '../src/build/module-build.ts'
+import { bundleFixture } from '../src/build/module-build.ts'
 import { bundle, fixtureOnly } from './bundle.ts'
 
 export const repo = realpathSync(join(import.meta.dirname, '..', '..', '..'))
@@ -117,7 +117,7 @@ export async function bundleAgainst(baseline: Baseline | undefined): Promise<str
   const served = new Set<string>()
   const plugins = [generatedClient(baseline, served)]
   const options = { ...fixtureOnly, fixture: { ...fixtureOnly.fixture, plugins } }
-  const { code } = await bundleChecked({ root: source, entry: 'src/module.tsx', ...options })
+  const { code } = await bundleFixture({ root: source, entry: 'src/module.tsx' }, options)
   checkServed(served)
   return code
 }

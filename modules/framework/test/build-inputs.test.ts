@@ -8,17 +8,26 @@
 // framework/test/build-inputs.test.ts, from modules/.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Plugin } from 'vite'
 import type { TestContext } from 'vitest'
-import { test } from 'vitest'
+import { onTestFinished, test } from 'vitest'
 
 import type { BuildError } from '../src/build/index.ts'
 import { buildModule, bundle } from '../src/build/index.ts'
-import { bundleChecked } from '../src/build/module-build.ts'
+import type { FixtureOptions } from '../src/build/module-build.ts'
+import { bundleChecked, bundleFixture } from '../src/build/module-build.ts'
 import type { Finding } from '../src/format.ts'
 import { formatText } from '../src/format.ts'
 import { tempModule } from './temp-module.ts'
@@ -159,7 +168,7 @@ test('aVirtualModuleCantPassAsTheBundlersOwn', async t => {
     resolveId: id => posing[id] ?? null,
     load: id => (Object.values(posing).includes(id) ? 'export const a = 1, b = 2\n' : null),
   }
-  const error = await refusedWith(bundleChecked({ root, fixture: { plugins: [plugin] } }))
+  const error = await refusedWith(bundleFixture({ root }, { fixture: { plugins: [plugin] } }))
   assert.deepEqual(brief(error.findings), [
     {
       code: 'BF-INP-001',
@@ -357,4 +366,51 @@ test('theBundlersOwnHelpersPass', async t => {
     ].join('\n'),
   })
   assert.match(await bundle({ root: decorated }), /Reflect\.decorate/)
+})
+
+// What a fixture with no package.json declares, and the aliases and plugins it's built with, only
+// reach the bundle through bundleFixture, which nothing public calls. The build entry's bundle and
+// buildModule take neither, even from an object that carries them, so a module with no
+// package.json that imports a package it has, without declaring it, is refused by both, while the
+// fixture entry builds it given what it declares, or a plugin that takes the import out.
+const importsDep = "import { kind } from 'dep'\n__bifrostSend([kind])\n"
+const takesTheImportOut: Plugin = {
+  name: 'takes-the-import-out',
+  enforce: 'pre',
+  load: id => (id.endsWith('/src/module.tsx') ? '__bifrostSend([1])\n' : null),
+}
+const fixtureCases: { through: string; fixtureOnly: FixtureOptions }[] = [
+  { through: 'what it declares', fixtureOnly: { declared: { dependencies: { dep: '1.0.0' } } } },
+  { through: 'a plugin', fixtureOnly: { fixture: { plugins: [takesTheImportOut] } } },
+]
+
+test.each(fixtureCases)('only the fixture entry takes $through', async ({ fixtureOnly }) => {
+  const root = tempModule(
+    { onTestFinished },
+    {
+      'node_modules/dep/package.json': JSON.stringify({
+        name: 'dep',
+        type: 'module',
+        main: 'index.js',
+      }),
+      'node_modules/dep/index.js': 'export const kind = 1\n',
+      'node_modules/dep/index.d.ts': 'export declare const kind: number\n',
+      'src/module.tsx': importsDep,
+    },
+  )
+  assert.match((await bundleFixture({ root }, fixtureOnly)).code, /__bifrostSend/)
+  const undeclared = {
+    code: 'BF-INP-002',
+    file: 'src/module.tsx',
+    message: "src/module.tsx doesn't declare dep as a dependency.",
+  }
+  const options = { root, ...fixtureOnly }
+  for (const build of [bundle, buildModule] as const) {
+    assert.deepEqual(brief((await refusedWith(build(options))).findings), [undeclared], build.name)
+  }
+  // Written out, the options don't type check either.
+  // @ts-expect-error The public build has no fixture options.
+  const written = buildModule({ root, declared: { dependencies: { dep: '1.0.0' } } })
+  assert.deepEqual(brief((await refusedWith(written)).findings), [undeclared])
+  assert.equal(existsSync(join(root, 'dist')), false)
 })

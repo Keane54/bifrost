@@ -14,13 +14,14 @@ import { join } from 'node:path'
 import type { Plugin } from 'vite'
 
 import type { FixtureOptions } from '../src/build/module-build.ts'
-import { bundleChecked } from '../src/build/module-build.ts'
+import { bundleFixture } from '../src/build/module-build.ts'
 
 const framework = join(import.meta.dirname, '..')
 
 // What a module with no package.json of its own that reaches the framework by a relative path
 // would declare, React and the framework, and where its declared framework is, as pnpm's link
-// would say. Only the workspace's fixtures pass these, never the command, and the rule is the same.
+// would say. Only the workspace's fixtures pass these, through bundleFixture, never the command or
+// the build entry, and the rule is the same.
 export const fixtureOnly: FixtureOptions = {
   declared: {
     dependencies: { react: '19.3.1', '@bifrost-modules/module-framework': 'workspace:*' },
@@ -35,12 +36,10 @@ export async function bundle(source: string, plugins: readonly Plugin[] = []): P
   writeFileSync(file, source)
   try {
     const fixture = { ...fixtureOnly.fixture, plugins }
-    const { code } = await bundleChecked({
-      root: import.meta.dirname,
-      entry,
-      ...fixtureOnly,
-      fixture,
-    })
+    const { code } = await bundleFixture(
+      { root: import.meta.dirname, entry },
+      { ...fixtureOnly, fixture },
+    )
     return code
   } finally {
     rmSync(file, { force: true })
