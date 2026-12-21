@@ -128,9 +128,9 @@ export const inputCodes = Object.freeze({
   // A stylesheet, which module.js has no use for, as the host has no page to style. Its words
   // aren't approved yet, so its message is empty and its fields say which file.
   stylesheet: 'BF-INP-008',
-  // A worker, which the host has no way to start. Its words aren't approved yet either, so its
-  // message is empty, file is where it's imported, or the worker itself when Vite began it from
-  // a URL, and input is the worker's file.
+  // A worker, which the host has no way to start. file is where it's imported, which the formatter
+  // shows as the place, so the message only names the worker. When Vite began the worker from a
+  // URL there's no import to name, so file is the worker itself. input is the worker's file.
   worker: 'BF-INP-009',
   // new URL('<path>', import.meta.url), which has Vite read the file the path names outside what
   // the rule judges. No words yet either: file is the module whose text holds it, and input the
@@ -310,7 +310,12 @@ export async function checkInputs(
     if (asksForWorker(id)) {
       const file = fileOf(id)
       const input = file === null ? id.replace('\0', '') : shown(file)
-      refuse({ code: inputCodes.worker, file: at ?? input, message: '', input })
+      refuse({
+        code: inputCodes.worker,
+        file: at ?? input,
+        message: cantBundleWorker(input),
+        input,
+      })
       continue
     }
     if (bundlerHelpers.includes(id) || standsIn(id, importers)) continue
@@ -406,7 +411,7 @@ export async function checkInputs(
   // worker's own file is where it's refused.
   for (const entry of [...record.workers].sort(compare)) {
     const input = importingFile(entry)
-    refuse({ code: inputCodes.worker, file: input, message: '', input })
+    refuse({ code: inputCodes.worker, file: input, message: cantBundleWorker(input), input })
   }
   for (const { importer, name } of [...record.assetUrls].sort(byImporter)) {
     const file = importingFile(importer)
@@ -438,6 +443,9 @@ export async function checkInputs(
 
 const cantBundle = (input: string) =>
   `Can't bundle ${input}. It's outside the module's dependencies.`
+
+const cantBundleWorker = (input: string) =>
+  `Can't bundle ${input}. Bifrost modules don't support workers.`
 
 // Whether a package.json declares a name: the module's dependencies and optionalDependencies, and
 // for any other package those, its peerDependencies and its bundledDependencies too. The empty
