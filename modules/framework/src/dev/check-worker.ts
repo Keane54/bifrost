@@ -74,8 +74,8 @@ export class CheckWorker {
     })
   }
 
-  // What the check found, as a build's own check gives it.
-  readonly diagnose: Diagnose = async module => (await this.check(module)).diagnostics
+  // What the check found and every file it read, as a build's own check gives them.
+  readonly diagnose: Diagnose = module => this.check(module)
 
   async close(): Promise<void> {
     const worker = this.#worker

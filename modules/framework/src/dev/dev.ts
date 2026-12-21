@@ -159,7 +159,7 @@ export async function startDev(options: DevOptions): Promise<DevSession> {
       }
       for (const path of checked.missing) missing.add(path)
       await options.hold?.(generation)
-      return checked.diagnostics
+      return checked
     }
     const bundled = (inputs: Readonly<Record<string, unknown>>) => {
       for (const path of Object.keys(inputs)) reads.add(resolve(root, path))

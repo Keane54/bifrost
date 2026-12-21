@@ -26,7 +26,13 @@ import type { TestContext } from 'vitest'
 import { test } from 'vitest'
 
 import type { Declarations, InputRecord, Resolve } from '../src/build/inputs.ts'
-import { bundlerHelpers, checkInputs, inputCodes, standInIds } from '../src/build/inputs.ts'
+import {
+  bundlerHelpers,
+  checkInputs,
+  inputCodes,
+  standInIds,
+  typeView,
+} from '../src/build/inputs.ts'
 import { nameResolver } from '../src/build/vite.ts'
 
 // A new folder with the files given, a link for each value that starts with ->, and the module in
@@ -727,6 +733,90 @@ test('onlyWhatTheRuleLetsInCanShow', async t => {
   }
   for (const [shown, name] of Object.entries(hidden)) {
     assert.deepEqual(judged.outside(name), {
+      code: inputCodes.outside,
+      file: shown,
+      message: `Can't bundle ${shown}. It's outside the module's dependencies.`,
+      input: shown,
+    })
+  }
+})
+
+// What the type check may show, by who owns each file it read: the module's own, a package it
+// declares, devDependencies among them, and what that declares in turn, the type package of a
+// declared one and what that declares, the TypeScript doing the check and the platform package it
+// declares, which holds its libs, and the framework doing it and its peers. Not a file in the
+// module's node_modules that no package there names, a package that's installed but not declared,
+// a file outside any package, or a package nothing declares.
+test('theTypeCheckSeesTheModuleWhatItDeclaresAndItsTools', t => {
+  const { root, at } = layout(t, {
+    ...installed,
+    'notes/package.json': pkg({
+      name: 'notes',
+      dependencies: { react: '1', 'dep-a': '1' },
+      devDependencies: { shapes: '1' },
+    }),
+    'notes/node_modules/shapes/package.json': pkg({ name: 'shapes' }),
+    'notes/node_modules/shapes/index.d.ts': '',
+    'notes/node_modules/@types/react': '->../.pnpm/@types+react@1/node_modules/@types/react',
+    'notes/node_modules/.pnpm/@types+react@1/node_modules/@types/react/package.json': pkg({
+      name: '@types/react',
+      dependencies: { csstype: '1' },
+    }),
+    'notes/node_modules/.pnpm/@types+react@1/node_modules/@types/react/index.d.ts': '',
+    'notes/node_modules/.pnpm/@types+react@1/node_modules/csstype':
+      '->../../csstype@1/node_modules/csstype',
+    'notes/node_modules/.pnpm/csstype@1/node_modules/csstype/package.json': pkg({
+      name: 'csstype',
+    }),
+    'notes/node_modules/.pnpm/csstype@1/node_modules/csstype/index.d.ts': '',
+    'notes/node_modules/stray/index.d.ts': '',
+    'notes/node_modules/devtool/package.json': pkg({ name: 'devtool' }),
+    'notes/node_modules/devtool/index.d.ts': '',
+    'tools/typescript/package.json': pkg({
+      name: 'typescript',
+      optionalDependencies: { '@typescript/native': '1' },
+    }),
+    'tools/typescript/node_modules/@typescript/native/package.json': pkg({
+      name: '@typescript/native',
+    }),
+    'tools/typescript/node_modules/@typescript/native/lib/lib.es5.d.ts': '',
+    'tools/framework/package.json': pkg({
+      name: '@bifrost-modules/module-framework',
+      peerDependencies: { vite: '1' },
+    }),
+    'tools/framework/lib/index.d.ts': '',
+    'tools/node_modules/vite/package.json': pkg({ name: 'vite' }),
+    'tools/node_modules/vite/index.d.ts': '',
+    'outside/secret.ts': '',
+    'other/package.json': pkg({ name: 'other' }),
+    'other/index.d.ts': '',
+  })
+  const view = typeView({
+    root,
+    framework: at('tools/framework'),
+    typescript: at('tools/typescript'),
+  })
+  const shows = [
+    'notes/src/module.tsx',
+    'notes/package.json',
+    'notes/node_modules/react/index.js',
+    'notes/node_modules/.pnpm/dep-a@1/node_modules/dep-b/index.js',
+    'notes/node_modules/shapes/index.d.ts',
+    'notes/node_modules/@types/react/index.d.ts',
+    'notes/node_modules/.pnpm/csstype@1/node_modules/csstype/index.d.ts',
+    'tools/typescript/node_modules/@typescript/native/lib/lib.es5.d.ts',
+    'tools/framework/lib/index.d.ts',
+    'tools/node_modules/vite/index.d.ts',
+  ]
+  for (const file of shows) assert.equal(view.outside(at(file)), null, file)
+  const hidden = {
+    'node_modules/stray/index.d.ts': 'notes/node_modules/stray/index.d.ts',
+    'node_modules/devtool/index.d.ts': 'notes/node_modules/devtool/index.d.ts',
+    '../outside/secret.ts': 'outside/secret.ts',
+    '../other/index.d.ts': 'other/index.d.ts',
+  }
+  for (const [shown, file] of Object.entries(hidden)) {
+    assert.deepEqual(view.outside(at(file)), {
       code: inputCodes.outside,
       file: shown,
       message: `Can't bundle ${shown}. It's outside the module's dependencies.`,

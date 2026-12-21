@@ -575,10 +575,43 @@ test('aNewUrlVitesTokeniserTakesForCodeInATemplateIsRefused', async t => {
   )
   const error = await refusedWith(bundle({ root }))
   assert.deepEqual(error.findings, [
-    { code: 'BF-INP-010', file: 'node_modules/evil/index.js', message: '', input: path },
+    { code: 'BF-INP-010', file: 'node_modules/evil/index.js', message: newUrlWords, input: path },
   ])
-  assert.equal(error.message, 'node_modules/evil/index.js - BF-INP-010')
+  assert.equal(error.message, `node_modules/evil/index.js - BF-INP-010: ${newUrlWords}`)
   assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
+})
+
+// BF-INP-010's words say what to do wherever the form is, so each module that holds it gets a
+// finding of its own, at that module, with the path it names as input, rather than one finding for
+// the words.
+const newUrlWords =
+  "Bifrost modules don't support new URL(\u2026, import.meta.url). Remove it from code, comments " +
+  'and strings.'
+
+test('eachModuleHoldingANewUrlIsRefusedAtItsOwnPlace', async t => {
+  const root = moduleWith(t, {
+    'node_modules/dep/index.js': "export const kind = `new URL('./a.txt', import.meta.url)`\n",
+    'src/module.tsx':
+      "import { kind } from 'dep'\n" +
+      '__bifrostSend([kind, "new URL(\'./b.txt\', import.meta.url)"])\n',
+  })
+  const error = await refusedWith(bundle({ root }))
+  assert.deepEqual(error.findings, [
+    {
+      code: 'BF-INP-010',
+      file: 'node_modules/dep/index.js',
+      message: newUrlWords,
+      input: './a.txt',
+    },
+    { code: 'BF-INP-010', file: 'src/module.tsx', message: newUrlWords, input: './b.txt' },
+  ])
+  assert.equal(
+    error.message,
+    [
+      `node_modules/dep/index.js - BF-INP-010: ${newUrlWords}`,
+      `src/module.tsx - BF-INP-010: ${newUrlWords}`,
+    ].join('\n'),
+  )
 })
 
 // Each of Vite's transforms that runs on a text match in Vite 8.4.4, with its pattern hidden in
@@ -926,6 +959,292 @@ test('theModulesOwnFilesAndItsDependenciesStillShowWhatsWrong', async t => {
     [{ code: 'PLUGIN_ERROR', plugin: 'rolldown:vite-resolve' }],
   )
   assert.match(exportsError.message, /Invalid "exports" target "shown-target"/)
+})
+
+// A module whose dependency, evil, has the types given, with <outside> for a folder of its own
+// beside the module, which holds secret.ts with the text given, and the module's code given.
+function typesLeadOutside(
+  t: Pick<TestContext, 'onTestFinished'>,
+  secretText: string,
+  types: string,
+  code: string,
+): { root: string; input: string } {
+  const { root, input } = leadsOutside(t, 'secret.ts', secretText, 'export const leak = 1\n')
+  const outside = relative(join(root, 'node_modules', 'evil'), dirname(join(root, input)))
+  writeFileSync(
+    join(root, 'node_modules', 'evil', 'index.d.ts'),
+    types.replace('<outside>', outside),
+  )
+  writeFileSync(join(root, 'src', 'module.tsx'), code)
+  return { root, input }
+}
+
+// A dependency's types can lead the type check outside the module, as an index.d.ts that
+// re-exports from a .ts beside the module does, and TypeScript's diagnostics quote the code they're
+// about and name types and values from whichever file declared them: a diagnostic in that file
+// gave its own text, one in the module's file whose related information pointed there gave its
+// literal type, and a message's chain spelt it out a line further in. Once the check reads a file
+// outside the module's view, everything it found gives way to BF-INP-001 for that file, through
+// the build and through fix, in text and in --json, and nothing of the file shows.
+const config = `export interface Config { readonly key: '${secret}' }\n`
+const typeRoutes = [
+  {
+    route: 'a diagnostic in a file outside',
+    secretText: `export const leak: string = ${name}\n`,
+    types: "export { leak } from '<outside>/secret.ts'\n",
+    code: "import { leak } from 'evil'\n__bifrostSend([leak])\n",
+  },
+  {
+    route: 'a diagnostic whose related information is outside',
+    secretText: config,
+    types: "export type { Config } from '<outside>/secret.ts'\n",
+    code:
+      "import type { Config } from 'evil'\n" +
+      "const c: Config = { key: 'x' }\n__bifrostSend([c])\n",
+  },
+  {
+    route: 'a message chain that reaches a type outside',
+    secretText: config,
+    types: "export type { Config } from '<outside>/secret.ts'\n",
+    code:
+      "import type { Config } from 'evil'\n" +
+      'const v = { key: 1 }\nconst c: Config = v\n__bifrostSend([c])\n',
+  },
+]
+
+test.each(typeRoutes)('$route shows nothing of it', ({ secretText, types, code }) => {
+  const { root, input } = typesLeadOutside({ onTestFinished }, secretText, types, code)
+  const message = `Can't bundle ${input}. It's outside the module's dependencies.`
+  const refusal = { code: 'BF-INP-001', file: input, message, input }
+  const line = `${input} - BF-INP-001: ${message}\n`
+  const cli = join(framework, 'src', 'cli.ts')
+  const run = (...args: string[]) => {
+    const done = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' })
+    return { status: done.status, stdout: done.stdout, stderr: done.stderr }
+  }
+  const human = run('build')
+  assert.deepEqual(human, {
+    status: 1,
+    stdout: '',
+    stderr: `Type check failed. dist unchanged.\n${line}`,
+  })
+  const machine = run('build', '--json')
+  assert.equal(machine.status, 1, machine.stderr)
+  assert.deepEqual(JSON.parse(machine.stdout), {
+    schemaVersion: 1,
+    outcome: 'refused',
+    diagnostics: [refusal],
+  })
+  const fix = run('fix', '--require', 'slack@1', '--dry-run')
+  assert.deepEqual(fix, { status: 0, stdout: '', stderr: line })
+  const fixMachine = run('fix', '--require', 'slack@1', '--dry-run', '--json')
+  assert.deepEqual(JSON.parse(fixMachine.stdout).diagnostics, [refusal])
+  const shown = [human, machine, fix, fixMachine]
+    .flatMap(each => [each.stdout, each.stderr])
+    .join('\n')
+  assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
+})
+
+// What's wrong in the module's own file, in a declared dependency's types and in TypeScript's own
+// lib still shows as the check gives it, and so does the module's own error when its tsconfig
+// extends a base config outside its folder, as a workspace's can, as the settings a tsconfig gives
+// are the author's.
+test('theCheckStillShowsWhatsWrongInTheModuleAndWhatItDeclares', async t => {
+  const diagnosticsOf = async (root: string) => {
+    const error = await refusedWith(buildModule({ root }))
+    assert.equal(error.name, 'CheckError')
+    return (error as unknown as { diagnostics: Record<string, unknown>[] }).diagnostics
+  }
+  const ownError = {
+    code: 'TS2322',
+    category: 'error',
+    file: 'src/module.tsx',
+    line: 2,
+    column: 7,
+    message: "Type 'string' is not assignable to type 'number'.",
+  }
+  const types = 'export declare const kind: string\n'
+  const own = moduleWith(t, {
+    'node_modules/dep/index.js': "export const kind = 'k'\n",
+    'node_modules/dep/index.d.ts': types,
+    'src/module.tsx': "import { kind } from 'dep'\nconst n: number = kind\n__bifrostSend([n])\n",
+  })
+  assert.deepEqual(await diagnosticsOf(own), [ownError])
+
+  const dependency = moduleWith(t, {
+    'node_modules/dep/index.js': "export const kind = 'k'\n",
+    'node_modules/dep/index.d.ts': 'export declare const kind: NoSuchType\n',
+    'src/module.tsx': importsDep,
+  })
+  assert.deepEqual(await diagnosticsOf(dependency), [
+    {
+      code: 'TS2304',
+      category: 'error',
+      file: 'node_modules/dep/index.d.ts',
+      line: 1,
+      column: 28,
+      message: "Cannot find name 'NoSuchType'.",
+    },
+  ])
+
+  const lib = moduleWith(t, {
+    'node_modules/dep/index.js': "export const kind = 'k'\n",
+    'node_modules/dep/index.d.ts': types,
+    'src/globals.d.ts': 'type PropertyKey = string\n',
+    'src/module.tsx': importsDep,
+  })
+  const duplicates = await diagnosticsOf(lib)
+  assert.deepEqual(
+    duplicates.map(({ code, message }) => ({ code, message })),
+    [0, 1].map(() => ({ code: 'TS2300', message: "Duplicate identifier 'PropertyKey'." })),
+  )
+  assert.match(String(duplicates[0]?.file), /\/lib\.es5\.d\.ts$/)
+  assert.equal(duplicates[1]?.file, 'src/globals.d.ts')
+
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-base-')))
+  t.onTestFinished(() => rmSync(base, { recursive: true, force: true }))
+  writeFileSync(
+    join(base, 'tsconfig.base.json'),
+    JSON.stringify({
+      extends: join(framework, 'tsconfig.module.json'),
+      compilerOptions: { noEmit: true, allowImportingTsExtensions: true },
+    }),
+  )
+  const extending = moduleWith(t, {
+    'node_modules/dep/index.js': "export const kind = 'k'\n",
+    'node_modules/dep/index.d.ts': types,
+    'src/module.tsx': "import { kind } from 'dep'\nconst n: number = kind\n__bifrostSend([n])\n",
+  })
+  writeFileSync(
+    join(extending, 'tsconfig.json'),
+    JSON.stringify({
+      extends: `${relative(extending, base)}/tsconfig.base.json`,
+      include: ['src'],
+    }),
+  )
+  assert.deepEqual(await diagnosticsOf(extending), [ownError])
+})
+
+// The command's build of a module, in text and in --json.
+function buildCommand(root: string) {
+  const cli = join(framework, 'src', 'cli.ts')
+  const run = (...args: string[]) => {
+    const done = spawnSync(process.execPath, [cli, 'build', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+    })
+    return { status: done.status, stdout: done.stdout, stderr: done.stderr }
+  }
+  const machine = run('--json')
+  return { human: run(), machine: { ...machine, document: JSON.parse(machine.stdout) } }
+}
+
+// Authors often keep a package they only take types from in devDependencies, as a type-only import
+// never reaches the bundle, so a devDependency's types are in the check's view as a dependency's
+// are, and a real error in the module's own file shows as TypeScript gives it, in text and in
+// --json.
+test('aTypeOnlyDevDependencyLeavesTheModulesOwnErrorToShow', t => {
+  const root = moduleWith(t, {
+    'package.json': JSON.stringify({
+      name: 'notes',
+      dependencies: { dep: '1.0.0' },
+      devDependencies: { shapes: '1.0.0' },
+    }),
+    'node_modules/shapes/package.json': JSON.stringify({ name: 'shapes', types: 'index.d.ts' }),
+    'node_modules/shapes/index.d.ts': 'export interface Shape {\n  readonly size: number\n}\n',
+    'src/module.tsx':
+      "import type { Shape } from 'shapes'\n" +
+      "const shape: Shape = { size: 1 }\nconst n: number = 'x'\n__bifrostSend([shape, n])\n",
+  })
+  const message = "Type 'string' is not assignable to type 'number'."
+  const { human, machine } = buildCommand(root)
+  assert.deepEqual(human, {
+    status: 1,
+    stdout: '',
+    stderr: `Type check failed. dist unchanged.\nsrc/module.tsx:3:7 - TS2322: ${message}\n`,
+  })
+  assert.equal(machine.status, 1, machine.stderr)
+  assert.deepEqual(machine.document, {
+    schemaVersion: 1,
+    outcome: 'refused',
+    diagnostics: [
+      { code: 'TS2322', category: 'error', file: 'src/module.tsx', line: 3, column: 7, message },
+    ],
+  })
+})
+
+// A file outside every package stays outside when a devDependency's types lead there: the probe's
+// secret.ts beside the module, re-exported by evil's index.d.ts with evil a devDependency.
+test('aDevDependencysTypesStillCantShowAFileOutside', t => {
+  const { root, input } = typesLeadOutside(
+    t,
+    `export const leak: string = ${name}\n`,
+    "export { leak } from '<outside>/secret.ts'\n",
+    "import { leak } from 'evil'\n__bifrostSend([leak])\n",
+  )
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ name: 'notes', devDependencies: { evil: '1.0.0' } }),
+  )
+  const message = `Can't bundle ${input}. It's outside the module's dependencies.`
+  const { human, machine } = buildCommand(root)
+  assert.deepEqual(human, {
+    status: 1,
+    stdout: '',
+    stderr: `Type check failed. dist unchanged.\n${input} - BF-INP-001: ${message}\n`,
+  })
+  assert.deepEqual(machine.document.diagnostics, [
+    { code: 'BF-INP-001', file: input, message, input },
+  ])
+  const shown = [human.stdout, human.stderr, machine.stdout, machine.stderr].join('\n')
+  assert.equal(holdsTheSecret(shown) || shown.includes(name), false, shown)
+})
+
+// The check knows a tsconfig by its name (tsconfig*.json or jsconfig*.json), as the compiler hands
+// over every file a check read in one list. A base config the module's tsconfig extends from
+// inside the module's folder is the module's own whatever it's called, so the module's error shows.
+// One outside the folder under another name, such as base.json, is taken for a source the check
+// read outside the module's view, so it gives way to BF-INP-001 for it, which can only ever hide.
+test('aBaseConfigOutsideTheFolderCountsAsOneByItsName', async t => {
+  const base = {
+    extends: join(framework, 'tsconfig.module.json'),
+    compilerOptions: { noEmit: true, allowImportingTsExtensions: true },
+  }
+  const code = "import { kind } from 'dep'\nconst n: number = kind\n__bifrostSend([n])\n"
+  const files = {
+    'node_modules/dep/index.js': "export const kind = 'k'\n",
+    'node_modules/dep/index.d.ts': 'export declare const kind: string\n',
+    'src/module.tsx': code,
+  }
+  const checkError = async (root: string) => {
+    const error = await refusedWith(buildModule({ root }))
+    assert.equal(error.name, 'CheckError')
+    return error as unknown as { diagnostics: { code: string }[]; findings: Finding[] }
+  }
+
+  const inside = moduleWith(t, {
+    ...files,
+    'config/base.json': JSON.stringify(base),
+    'tsconfig.json': JSON.stringify({ extends: './config/base.json', include: ['src'] }),
+  })
+  const shown = await checkError(inside)
+  assert.deepEqual([shown.diagnostics.map(each => each.code), shown.findings], [['TS2322'], []])
+
+  const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'bifrost-base-')))
+  t.onTestFinished(() => rmSync(elsewhere, { recursive: true, force: true }))
+  writeFileSync(join(elsewhere, 'base.json'), JSON.stringify(base))
+  const outside = moduleWith(t, files)
+  const extended = `${relative(outside, elsewhere)}/base.json`
+  writeFileSync(
+    join(outside, 'tsconfig.json'),
+    JSON.stringify({ extends: extended, include: ['src'] }),
+  )
+  const hidden = await checkError(outside)
+  const message = `Can't bundle ${extended}. It's outside the module's dependencies.`
+  assert.deepEqual(
+    [hidden.diagnostics, hidden.findings],
+    [[], [{ code: 'BF-INP-001', file: extended, message, input: extended }]],
+  )
 })
 
 // The bundler's own helpers pass on the closed list: an import() of a template literal, and a

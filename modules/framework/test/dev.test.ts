@@ -460,9 +460,9 @@ test('theWorkerFindsExactlyWhatTheBuildsCheckFinds', async () => {
   t.onTestFinished(() => compiler.close())
   const fresh = (await compiler.check(module)).diagnostics
   assert.ok(fresh.length > 0)
-  assert.deepEqual(await worker.diagnose(module), fresh)
+  assert.deepEqual((await worker.diagnose(module)).diagnostics, fresh)
   // A second check in the same worker finds the same, from a fresh project.
-  assert.deepEqual(await worker.diagnose(module), fresh)
+  assert.deepEqual((await worker.diagnose(module)).diagnostics, fresh)
   await assert.rejects(
     checkModule(module, { folder: 'dist', allowUnchecked: false }, worker.diagnose),
     {

@@ -9,9 +9,26 @@
 // Running the check and judging what it found are apart, so the dev command can run the same check
 // in a worker of its own (src/dev/check-worker.ts), with a compiler it keeps between checks, and
 // still judge what comes back here, the same way a build does.
+//
+// What the check found only shows while its program read nothing outside the module's view, the
+// input rule's for the types (typeView in inputs.ts), as a diagnostic quotes the code it's about
+// and TypeScript's messages, their chains among them, name types and values from whichever file
+// declared them. Once the program read a file outside, everything the check found gives way to
+// BF-INP-001 for each such file. A check that found nothing has nothing to show, so it goes ahead,
+// and the bundle judges what the module takes, with its own words for an undeclared package. A
+// tsconfig is the exception, as the settings it gives are the author's own choice, such as a
+// workspace's base config, so one outside the view only keeps a diagnostic about itself from
+// showing.
 
+import { realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import type { Finding } from '../format.ts'
 import { typeCheckFailed } from '../format.ts'
 import type { ModuleCompiler, ModuleDiagnostic, ModuleInput } from './compiler/index.ts'
+import { typeView } from './inputs.ts'
 
 export type { ModuleDiagnostic, ModuleInput } from './compiler/index.ts'
 
@@ -19,15 +36,23 @@ export type { ModuleDiagnostic, ModuleInput } from './compiler/index.ts'
 // BF-CAP-004 names, which a build that allows unchecked files lets through.
 export type Validation = 'full' | 'partial'
 
-// A build the check stopped. The message names the folder it left as it was, and the diagnostics
-// are every one the check gave, the ones that stopped it among them, for the command to show.
+// A build the check stopped. The message names the folder it left as it was, the diagnostics are
+// every one the check gave that can show, the ones that stopped it among them, and the findings
+// are the refusals of the files outside the module's view that the check read, for the command to
+// show.
 export class CheckError extends Error {
   readonly diagnostics: readonly ModuleDiagnostic[]
+  readonly findings: readonly Finding[]
 
-  constructor(folder: string, diagnostics: readonly ModuleDiagnostic[]) {
+  constructor(
+    folder: string,
+    diagnostics: readonly ModuleDiagnostic[],
+    findings: readonly Finding[] = [],
+  ) {
     super(typeCheckFailed(folder))
     this.name = 'CheckError'
     this.diagnostics = diagnostics
+    this.findings = findings
   }
 }
 
@@ -49,39 +74,105 @@ export interface Checked {
   readonly validation: Validation
 }
 
-// What the compiler found in the module, and nothing about whether it stops a build.
-export type Diagnose = (module: ModuleInput) => Promise<readonly ModuleDiagnostic[]>
+// What the compiler found in the module and every file its program read, by full path, its
+// tsconfigs among them, and nothing about whether it stops a build or what of it can show.
+export interface CheckRun {
+  readonly diagnostics: readonly ModuleDiagnostic[]
+  readonly files: readonly string[]
+}
+
+export type Diagnose = (module: ModuleInput) => Promise<CheckRun>
+
+// What of a check can show: the diagnostics, and the refusals that take the place of the ones that
+// can't.
+export interface Shown {
+  readonly diagnostics: readonly ModuleDiagnostic[]
+  readonly refusals: readonly Finding[]
+}
 
 // Checks the module, and throws a CheckError naming the out folder, as it's shown, when anything
-// the check found stops the build. What comes back is what didn't, such as warnings. The check is
-// a fresh compiler's, closed again afterwards, unless the caller runs it elsewhere and passes
-// diagnose.
+// the check found stops the build or the check read a file outside the module's view. What comes
+// back is what didn't, such as warnings. The check is a fresh compiler's, closed again afterwards,
+// unless the caller runs it elsewhere and passes diagnose.
 export async function checkModule(
   module: ModuleInput,
   options: { readonly folder: string; readonly allowUnchecked: boolean },
   diagnose: Diagnose = freshCheck,
 ): Promise<Checked> {
-  return judge(await diagnose(module), options)
+  return judge(inView(module.root, await diagnose(module)), options)
 }
 
 // Whether what the check found stops the build: a CheckError naming the out folder when it does,
-// and otherwise what's left and how much of the module the check could vouch for.
+// as a refusal always does, and otherwise what's left and how much of the module the check could
+// vouch for.
 export function judge(
-  diagnostics: readonly ModuleDiagnostic[],
+  shown: Shown,
   options: { readonly folder: string; readonly allowUnchecked: boolean },
 ): Checked {
-  if (diagnostics.some(each => blocks(each, options.allowUnchecked))) {
-    throw new CheckError(options.folder, diagnostics)
+  const { diagnostics, refusals } = shown
+  if (refusals.length > 0 || diagnostics.some(each => blocks(each, options.allowUnchecked))) {
+    throw new CheckError(options.folder, diagnostics, refusals)
   }
   const unchecked = diagnostics.some(each => each.code === 'BF-CAP-004')
   return { diagnostics, validation: unchecked ? 'partial' : 'full' }
 }
 
+// What of a check of the module in the folder can show (see the top of this file).
+export function inView(folder: string, run: CheckRun): Shown {
+  const root = realpathSync(resolve(folder))
+  const view = typeView({ root, framework, typescript: typescriptFolder() })
+  const outside = (files: readonly string[]) => {
+    const found = new Map<string, Finding>()
+    for (const file of files) {
+      const refusal = view.outside(file)
+      if (refusal !== null) found.set(String(refusal.input), refusal)
+    }
+    return [...found.values()]
+  }
+  if (run.diagnostics.length === 0) return { diagnostics: [], refusals: [] }
+  const read = outside(run.files.filter(file => !isConfig(file)))
+  if (read.length > 0) return { diagnostics: [], refusals: read }
+  const refusals: Finding[] = []
+  const diagnostics = run.diagnostics.filter(each => {
+    const placed = outside(placesOf(each).map(file => resolve(root, file)))
+    refusals.push(...placed.filter(one => !refusals.some(other => other.input === one.input)))
+    return placed.length === 0
+  })
+  return { diagnostics, refusals }
+}
+
+// The files a diagnostic names, from the module's folder: its own, and the declaration a
+// BF-CAP-006 found an API in.
+function placesOf(each: ModuleDiagnostic): string[] {
+  const declared = 'declaration' in each ? each.declaration?.file : undefined
+  return [each.file, declared].flatMap(file => (typeof file === 'string' ? [file] : []))
+}
+
+// A tsconfig, by its name, as the compiler hands over the files a check read, its sources and its
+// tsconfigs, in one list. A config under any other name, such as base.json, is judged as a source,
+// so the name can only ever keep something from showing, never let it show.
+const isConfig = (file: string) => /^[jt]sconfig(?:\.[^/]*)?\.json$/.test(basename(file))
+
+// The framework doing the check, whose own types a module's are checked against, and the
+// TypeScript it checks with, found as the compiler finds it.
+const here = dirname(fileURLToPath(import.meta.url))
+const framework = join(here, '..', '..')
+function typescriptFolder(): string | null {
+  try {
+    return dirname(
+      createRequire(join(here, 'compiler', 'index.js')).resolve('typescript/package.json'),
+    )
+  } catch {
+    return null
+  }
+}
+
 // A build's own check, with a compiler of its own that goes once it's done.
-async function freshCheck(module: ModuleInput): Promise<readonly ModuleDiagnostic[]> {
+async function freshCheck(module: ModuleInput): Promise<CheckRun> {
   const compiler = await openCompiler()
   try {
-    return (await compiler.check(module)).diagnostics
+    const { diagnostics, files = [] } = await compiler.check(module, { files: true })
+    return { diagnostics, files }
   } finally {
     // A compiler that fails to close mustn't take the place of what the check found.
     try {

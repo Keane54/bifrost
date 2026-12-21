@@ -306,6 +306,8 @@ export interface FixReport {
     readonly after: string
   }[]
   readonly diagnostics: readonly ModuleDiagnostic[]
+  // The files outside the module's view the check read, in place of what it found there.
+  readonly findings?: readonly Finding[]
 }
 
 // The refusals the diagnostics that come with them explain: the preview's BF-CAP-002 for a
@@ -316,7 +318,8 @@ const explained = new Set(['unsupported', 'unresolved'])
 // diagnostics that go with it, the preview's for a plan and the fresh check's after an apply. A
 // refusal has its diagnostics only when they're why it was refused. A stale plan or a file that
 // changed while fix ran has nothing to do with what the check finds, so its diagnostics would read
-// as the cause, and such a refusal reads as nothing until its own words are approved.
+// as the cause, and such a refusal reads as nothing until its own words are approved. A file
+// outside the module's view that the check read always shows, as nothing else of it can.
 export function formatFix(
   report: FixReport,
   options: FormatOptions = {},
@@ -326,7 +329,8 @@ export function formatFix(
     .filter(diff => diff !== '')
     .join('\n')
   const explains = report.outcome !== 'refused' || explained.has(String(report.refusal))
-  const err = explains ? formatText({ diagnostics: report.diagnostics }, options) : ''
+  const diagnostics = explains ? report.diagnostics : []
+  const err = formatText({ diagnostics, findings: report.findings ?? [] }, options)
   return { out, err }
 }
 
