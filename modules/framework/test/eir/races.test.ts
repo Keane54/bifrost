@@ -4,9 +4,9 @@
 // write but before its check afterwards, which the check finds and the result says wasn't what the
 // preview showed, a helper saved between the check and the preview, which only the preview reads,
 // so a plan resting on it goes stale when it changes, and a dependency or a tsconfig changed under
-// the compiler, between what it checked and the fingerprint, which mustn't let a stale plan through.
-// Vitest runs this file as it is: pnpm exec vitest run framework/test/eir/races.test.ts, from
-// modules/.
+// the compiler, between what it checked and the fingerprint, which mustn't let a stale plan
+// through. Vitest runs this file as it is: pnpm exec vitest run framework/test/eir/races.test.ts,
+// from modules/.
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
