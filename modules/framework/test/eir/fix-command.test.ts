@@ -253,9 +253,10 @@ const outsideFinding = {
 // disk, as a check after the write that read a file outside would.
 function fixtureCatalogue(unverified = false): string[] {
   const [sdk, check] = [url('../../src/build/compiler/sdk.ts'), url('../../src/build/check.ts')]
+  const fixture = url('../module-compiler-fixture.ts')
   const sdkStandIn = asModule(`
 export { catalogueFrom } from '${sdk}'
-export { catalogue as frameworkCatalogue, sdk as frameworkSdk } from '${url('../module-compiler-fixture.ts')}'
+export { catalogue as frameworkCatalogue, sdk as frameworkSdk } from '${fixture}'
 `)
   const checkStandIn = asModule(`
 import { readFileSync } from 'node:fs'
@@ -268,17 +269,24 @@ export function inView(folder, run, makeView) {
   return { diagnostics: [], refusals: [${JSON.stringify(outsideFinding)}] }
 }
 `)
+  const [sdkAt, standInAt, checkAt, judgedAt, cliAt] = [
+    sdk,
+    sdkStandIn,
+    check,
+    checkStandIn,
+    pathToFileURL(cli).href,
+  ].map(each => JSON.stringify(each))
   const hook = asModule(`
 import { registerHooks } from 'node:module'
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const resolved = nextResolve(specifier, context)
     const from = context.parentURL
-    if (resolved.url === ${JSON.stringify(sdk)} && from !== ${JSON.stringify(sdkStandIn)}) {
-      return { url: ${JSON.stringify(sdkStandIn)}, shortCircuit: true }
+    if (resolved.url === ${sdkAt} && from !== ${standInAt}) {
+      return { url: ${standInAt}, shortCircuit: true }
     }
-    if (${unverified} && resolved.url === ${JSON.stringify(check)} && from === ${JSON.stringify(pathToFileURL(cli).href)}) {
-      return { url: ${JSON.stringify(checkStandIn)}, shortCircuit: true }
+    if (${unverified} && resolved.url === ${checkAt} && from === ${cliAt}) {
+      return { url: ${judgedAt}, shortCircuit: true }
     }
     return resolved
   },
