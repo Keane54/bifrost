@@ -52,6 +52,7 @@ import { floorLimited, hostExcluded, minimumMacOS } from '../module-runtime.ts'
 
 import type {
   CompilerSession,
+  Derived,
   Found,
   FoundDiagnostic,
   Input,
@@ -411,8 +412,9 @@ export class ModuleCompiler {
   // changed. With files, where the preview read from, as a check gives it, so a caller can judge
   // the preview's diagnostics by what the preview itself read, a parent config the new settings
   // extend among it. A preview of other requires changes only the client file's text, held in
-  // memory, but its program reads the disk again, so its sources are its own program's, which
-  // can hold a file that's appeared since the check.
+  // memory, but its program reads the disk again, so its sources, the imports it didn't find and
+  // its fingerprint are its own program's, which can hold a file that's appeared or changed since
+  // the check, and nothing of them is gathered unless it's asked for.
   async simulate(
     module: ModuleInput,
     changes: ProposedChanges,
@@ -429,16 +431,18 @@ export class ModuleCompiler {
     return this.#guarded(() => {
       const inputs = this.#inputs(module)
       const proposed = proposedManifest(inputs.manifest, changes.requires)
-      let sources: readonly string[] | undefined
+      const preview: { derived?: Derived } = {}
+      const wanted = { files, inputs: fingerprint !== undefined }
       const previewed = this.#analyse(CompilerSession, inputs, proposed, (session, fresh) => {
         if (fresh) session.baseline(this.#declarations(inputs.manifest).text)
-        const derived = session.derive(this.#declarations(proposed).text)
-        sources = derived.sourceFiles
-        return derived
+        preview.derived = session.derive(this.#declarations(proposed).text, wanted)
+        return preview.derived
       })
-      const read = files ? this.#read(inputs, sources) : {}
+      const { derived } = preview
+      if (derived === undefined) throw new Error(unkept)
+      const read = files ? this.#read(inputs, derived) : {}
       if (fingerprint === undefined) return { ...previewed, ...read }
-      return { ...previewed, ...read, fingerprint: this.#fingerprint(inputs, fingerprint) }
+      return { ...previewed, ...read, fingerprint: this.#fingerprint(inputs, fingerprint, derived) }
     })
   }
 
@@ -516,29 +520,37 @@ export class ModuleCompiler {
   }
 
   // Where the session's last check or preview read from, as files gives it, with the program's
-  // sources and its tsconfigs apart beside it: the baseline's sources, or the ones a derived
-  // program held when it's given them.
+  // sources and its tsconfigs apart beside it: the baseline's, or a derived program's when it's
+  // given one, which has the baseline's tsconfigs.
   #read(
     inputs: Inputs,
-    sources?: readonly string[],
+    derived?: Derived,
   ): Pick<Diagnostics, 'files' | 'missing' | 'sourceFiles' | 'configFiles'> {
     const session = this.#session
     if (session === undefined) throw new Error('Module compiler internal error: no session.')
-    const sourceFiles = sources === undefined ? session.sourceFiles() : [...sources]
+    const own =
+      derived === undefined
+        ? { sourceFiles: session.sourceFiles(), missing: session.missing() }
+        : derived
+    if (own.sourceFiles === undefined || own.missing === undefined) throw new Error(unkept)
+    const sourceFiles = [...own.sourceFiles]
     const configFiles = session.configFiles()
     return {
       files: [...new Set([...sourceFiles, ...configFiles]), inputs.manifestPath],
-      missing: session.missing(),
+      missing: [...own.missing],
       sourceFiles,
       configFiles,
     }
   }
 
-  // What the session's last check or preview read, the manifest's bytes among it, as a fingerprint.
-  #fingerprint(inputs: Inputs, typescript: string): Fingerprint {
+  // What the session's last check or preview read, the manifest's bytes among it, as a fingerprint:
+  // the baseline's, or a derived program's when it's given one.
+  #fingerprint(inputs: Inputs, typescript: string, derived?: Derived): Fingerprint {
     const session = this.#session
     if (session === undefined) throw new Error('Module compiler internal error: no session.')
-    const read = [...session.inputs(), { name: inputs.name, sha256: inputs.manifestSha256 }]
+    const own = derived === undefined ? session.inputs() : derived.inputs
+    if (own === undefined) throw new Error(unkept)
+    const read = [...own, { name: inputs.name, sha256: inputs.manifestSha256 }]
     return fingerprintOf(read, typescript)
   }
 
@@ -762,6 +774,10 @@ function sha256(bytes: Uint8Array | string): string {
 
 // The inputs in code point order of their names, and of their hashes for two of one name, as a
 // program can hold two copies of a package, and the digest of the lot.
+// A preview whose program's answer, or what it was asked to keep of what that program read, didn't
+// come back, which can't happen while simulate asks derive for it.
+const unkept = "Module compiler internal error: a preview didn't keep what it read."
+
 function fingerprintOf(read: readonly Input[], typescript: string): Fingerprint {
   const inputs = [...read].sort(
     (one, other) => byCodePoint(one.name, other.name) || byCodePoint(one.sha256, other.sha256),

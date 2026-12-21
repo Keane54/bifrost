@@ -132,6 +132,13 @@ export interface FoundDiagnostic {
 
 export type Directive = 'ts-ignore' | 'ts-expect-error'
 
+// A preview's answer, with what its own program read when the caller asked for it.
+export type Derived = Found & {
+  readonly sourceFiles?: readonly string[]
+  readonly missing?: readonly string[]
+  readonly inputs?: readonly Input[]
+}
+
 // A module file the type check doesn't look at, by its full path: one that turns checking off
 // with // @ts-nocheck, JavaScript the settings don't check, or a file a referenced project holds,
 // which the program reads but leaves to that project, so a capability call in it can't be checked
@@ -327,16 +334,19 @@ export class CompilerSession {
     }
   }
 
-  // What the baseline's check read: every file its program holds and every tsconfig its settings
-  // came from, each by a name that doesn't depend on where the module is and the SHA-256 of its
-  // content, never its time. The module's own code is hashed as the program holds it, so an edit
-  // that lands while the check runs isn't taken for what was checked, and anything else as it is
-  // on disk. TypeScript's own libraries go by their file names, as the same compiler's are the
-  // same files whichever platform's package holds them.
+  // What the baseline's check read, as #inputsOf gives it.
   inputs(): Input[] {
-    const loaded = this.#require()
-    const { program } = this.#requireBaseline()
-    const { root } = loaded.files
+    return this.#inputsOf(this.#requireBaseline().program)
+  }
+
+  // What a program read: every file it holds and every tsconfig its settings came from, each by a
+  // name that doesn't depend on where the module is and the SHA-256 of its content, never its time.
+  // The module's own code is hashed as the program holds it, so an edit that lands while the check
+  // runs isn't taken for what was checked, and anything else as it is on disk. TypeScript's own
+  // libraries go by their file names, as the same compiler's are the same files whichever
+  // platform's package holds them.
+  #inputsOf(program: Program): Input[] {
+    const { root } = this.#require().files
     const packages = new PackageLookup()
     const names = program.getSourceFileNames()
     // The compiler's own libraries are the lib.*.d.ts files in the folder of the first one its
@@ -372,14 +382,18 @@ export class CompilerSession {
     return [...this.#configFiles()]
   }
 
-  // The local imports the baseline's program looked for and didn't find, so a caller that watches
-  // what the check read can watch for them too: each import in the module's own files that starts
-  // with ./ or ../ and resolved to nothing, as the full path it names from its file's folder, which
-  // can be without an extension, as ../shared/labels can be for labels.ts. A package import isn't
-  // one, so nothing looks into node_modules, and an import whose file is there isn't asked about.
+  // The local imports the baseline's program looked for and didn't find, as #missingOf gives them.
   missing(): string[] {
+    return this.#missingOf(this.#requireBaseline().program)
+  }
+
+  // The local imports a program looked for and didn't find, so a caller that watches what the
+  // check read can watch for them too: each import in the module's own files that starts with ./
+  // or ../ and resolved to nothing, as the full path it names from its file's folder, which can be
+  // without an extension, as ../shared/labels can be for labels.ts. A package import isn't one, so
+  // nothing looks into node_modules, and an import whose file is there isn't asked about.
+  #missingOf(program: Program): string[] {
     const { root } = this.#require().files
-    const { program } = this.#requireBaseline()
     const found = new Set<string>()
     for (const name of program.getSourceFileNames()) {
       if (!isModuleCode(root, name)) continue
@@ -451,9 +465,15 @@ export class CompilerSession {
   }
 
   // The project with other client declarations, checked in a snapshot derived from the baseline,
-  // which keeps its own program and answer, with the sources that program holds, as the rebuild
-  // reads the disk again and can find a file the baseline's program didn't have.
-  derive(declarations: string): Found & { readonly sourceFiles: readonly string[] } {
+  // which keeps its own program and answer. The rebuild reads the disk again, so it can find a file
+  // the baseline's program didn't have, or one with other text, and what the caller asks for of
+  // what it read comes from that program before its snapshot goes: with files, its sources and the
+  // local imports it didn't find, and with inputs, what a fingerprint of it takes in. Its settings
+  // are the baseline's, so the tsconfigs they came from are too.
+  derive(
+    declarations: string,
+    wanted: { readonly files?: boolean; readonly inputs?: boolean } = {},
+  ): Derived {
     const loaded = this.#require()
     const baseline = this.#requireBaseline()
     // The layer marks the synthetic program dirty, and the snapshot only rebuilds a dirty program
@@ -482,9 +502,16 @@ export class CompilerSession {
       if (project === undefined || project.dirty) {
         throw new Error("Module compiler internal error: a derived program wasn't rebuilt.")
       }
-      this.#confirmSdk(project.program, declarations)
-      const found = this.#found(derived, project.program, declarations)
-      return { ...found, sourceFiles: [...project.program.getSourceFileNames()] }
+      const { program } = project
+      this.#confirmSdk(program, declarations)
+      const found = this.#found(derived, program, declarations)
+      return {
+        ...found,
+        ...(wanted.files === true
+          ? { sourceFiles: [...program.getSourceFileNames()], missing: this.#missingOf(program) }
+          : {}),
+        ...(wanted.inputs === true ? { inputs: this.#inputsOf(program) } : {}),
+      }
     } finally {
       derived.dispose()
     }
