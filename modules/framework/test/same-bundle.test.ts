@@ -26,12 +26,12 @@ import { checkSyntax } from '../src/build/syntax.ts'
 import { parser } from '../src/build/vite.ts'
 import type { Shown } from '../src/testing/index.ts'
 import { inventoryAt, runModule, sampleAnswers } from '../src/testing/index.ts'
+import { fixtureOnly } from './bundle.ts'
 import {
   builtFiles,
   bundleTextAgainst,
   clientFiles,
   fixture,
-  fixtureOnly,
   repo,
   sameBundle,
   source,

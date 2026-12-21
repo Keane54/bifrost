@@ -19,9 +19,7 @@
 import { Buffer } from 'node:buffer'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import type { Plugin } from 'esbuild'
-import { build } from 'esbuild'
-import type { Plugin as VitePlugin } from 'vite'
+import type { Plugin } from 'vite'
 
 import { loadSpecs } from '../../protocol/src/check.ts'
 import { readLock } from '../../protocol/src/lock.ts'
@@ -29,9 +27,8 @@ import type { Baseline } from '../../protocol/src/model.ts'
 import { generatedFolders, outputs } from '../../protocol/src/outputs.ts'
 import { loadReleases } from '../../protocol/src/releases.ts'
 import { checkSampleData, readManifest, sha256 } from '../src/build/index.ts'
-import type { FixtureOptions } from '../src/build/module-build.ts'
 import { bundleChecked } from '../src/build/module-build.ts'
-import { esbuildTarget, isBuildFailure, report } from './esbuild.ts'
+import { bundle, fixtureOnly } from './bundle.ts'
 
 export const repo = realpathSync(join(import.meta.dirname, '..', '..', '..'))
 const protocol = join(repo, 'modules', 'protocol')
@@ -85,24 +82,12 @@ export function clientFiles(baseline?: Baseline): Map<string, string> {
   )
 }
 
-// What the fixture would declare in a package.json of its own, and where its declared framework
-// is, which only the workspace's fixtures pass.
-const framework = join(repo, 'modules', 'framework')
-export const fixtureOnly: FixtureOptions = {
-  declared: {
-    dependencies: { react: '19.3.1', '@bifrost-modules/module-framework': 'workspace:*' },
-  },
-  fixture: { alias: { '@bifrost-modules/module-framework': join(framework, 'src', 'index.ts') } },
-}
-
-// The fixture's module through the framework's own build path, with its client made against the
-// baseline given, or against the release table's when it's left out. The bundle has to have taken
-// the baseline and the Slack calls from the generator's files, or it isn't the client these tests
-// are about.
-export async function bundleAgainst(baseline: Baseline | undefined): Promise<string> {
+// Loads each of the client's generated files from the generator's own, made against the baseline
+// given, or against the release table's when it's left out, and records which it served. A
+// generated file the generator didn't make fails the build.
+function generatedClient(baseline: Baseline | undefined, served: Set<string>): Plugin {
   const files = clientFiles(baseline)
-  const served = new Set<string>()
-  const generated: VitePlugin = {
+  return {
     name: 'same-bundle-generated-client',
     enforce: 'pre',
     load(id) {
@@ -114,74 +99,40 @@ export async function bundleAgainst(baseline: Baseline | undefined): Promise<str
       return text
     },
   }
-  const plugins = [generated]
-  const options = { ...fixtureOnly, fixture: { ...fixtureOnly.fixture, plugins } }
-  const { code } = await bundleChecked({ root: source, entry: 'src/module.tsx', ...options })
+}
+
+// The bundle has to have taken the baseline and the Slack calls from the generator's files, or it
+// isn't the client these tests are about.
+function checkServed(served: ReadonlySet<string>): void {
   for (const name of ['baseline.ts', 'slack.ts']) {
     if (!served.has(`${clientFolder}/${name}`)) {
       throw new Error(`The bundle didn't load ${name} from the generator's files`)
     }
   }
+}
+
+// The fixture's module through the framework's own build path, with its client made against the
+// baseline given, or against the release table's when it's left out.
+export async function bundleAgainst(baseline: Baseline | undefined): Promise<string> {
+  const served = new Set<string>()
+  const plugins = [generatedClient(baseline, served)]
+  const options = { ...fixtureOnly, fixture: { ...fixtureOnly.fixture, plugins } }
+  const { code } = await bundleChecked({ root: source, entry: 'src/module.tsx', ...options })
+  checkServed(served)
   return code
 }
 
-// Loads each of the client's generated files from files rather than from disk, and records which
-// it served, for the esbuild bundle of a module given as text. A generated file the generator
-// didn't make fails the build.
-function generatedFrom(files: ReadonlyMap<string, string>, served: Set<string>): Plugin {
-  return {
-    name: 'same-bundle-generated-client',
-    setup(esbuild) {
-      esbuild.onLoad({ filter: /[\\/]framework[\\/]src[\\/]client[\\/]generated[\\/]/ }, args => {
-        const text = files.get(args.path)
-        if (text === undefined) {
-          return { errors: [{ text: `The generator made no ${relative(repo, args.path)}` }] }
-        }
-        served.add(relative(repo, args.path))
-        return { contents: text, loader: args.path.endsWith('.json') ? 'json' : 'ts' }
-      })
-    },
-  }
-}
-
 // A module's code as text bundled with its client made against the baseline given, its imports
-// resolving from this folder as the framework's other test bundles' do. It's esbuild's bundle, as
-// the test modules' own still are (esbuild.ts), with what esbuild says printed less its ES2026
-// target warning.
+// resolving from this folder as the framework's other test bundles' do, through the same build
+// path (bundle.ts).
 export async function bundleTextAgainst(
   baseline: Baseline | undefined,
   code: string,
 ): Promise<string> {
   const served = new Set<string>()
-  const result = await build({
-    stdin: {
-      contents: code,
-      loader: 'tsx' as const,
-      resolveDir: import.meta.dirname,
-      sourcefile: 'module.tsx',
-    },
-    write: false,
-    bundle: true,
-    format: 'iife',
-    target: esbuildTarget,
-    jsx: 'automatic',
-    minify: true,
-    define: { 'process.env.NODE_ENV': '"production"' },
-    logLevel: 'silent',
-    plugins: [generatedFrom(clientFiles(baseline), served)],
-  }).catch((error: unknown) => {
-    if (isBuildFailure(error)) report(error.warnings, error.errors)
-    throw error
-  })
-  report(result.warnings, [])
-  const [output] = result.outputFiles
-  if (output === undefined) throw new Error('esbuild gave no output for the module')
-  for (const name of ['baseline.ts', 'slack.ts']) {
-    if (!served.has(`${clientFolder}/${name}`)) {
-      throw new Error(`The bundle didn't load ${name} from the generator's files`)
-    }
-  }
-  return output.text
+  const bundled = await bundle(code, [generatedClient(baseline, served)])
+  checkServed(served)
+  return bundled
 }
 
 // The module's three built files, with its client made against the baseline given, or against

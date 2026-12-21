@@ -1,29 +1,48 @@
-// Bundles a test module from its source text into one script: an IIFE for ES2025 with React's
-// production build inside and nothing it would need to load later. The source is TSX written in
-// the test, and its imports resolve from this folder, so it can import the framework's own src.
-// It's still esbuild's bundle, as the build's is Vite's (esbuild.ts says what's left of esbuild).
-import { build } from 'esbuild'
+// Bundles a test module from its source text into one script, through the build's own bundle step,
+// so it's held to the input rule and the syntax guard as an author's module is: an IIFE for ES2026
+// with React's production build inside and nothing it would need to load later. The source is TSX
+// written in the test, and its imports resolve from this folder, so it can import the framework's
+// own src and the test fixtures.
+//
+// The input rule takes nothing from text, so the source goes in a file of its own in this folder
+// for as long as the bundle takes, under a name .gitignore leaves out in case a run is killed. The
+// folder has no package.json and reaches the framework by a relative path, as the SameBundle
+// fixture does, so it says what it declares and where its declared framework is the same way.
+import { randomUUID } from 'node:crypto'
+import { rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Plugin } from 'vite'
 
-import { esbuildTarget } from './esbuild.ts'
+import type { FixtureOptions } from '../src/build/module-build.ts'
+import { bundleChecked } from '../src/build/module-build.ts'
 
-export async function bundle(source: string): Promise<string> {
-  const result = await build({
-    stdin: {
-      contents: source,
-      loader: 'tsx',
-      resolveDir: import.meta.dirname,
-      sourcefile: 'module.tsx',
-    },
-    write: false,
-    bundle: true,
-    format: 'iife',
-    target: esbuildTarget,
-    jsx: 'automatic',
-    minify: true,
-    define: { 'process.env.NODE_ENV': '"production"' },
-    logLevel: 'silent',
-  })
-  const [output] = result.outputFiles
-  if (output === undefined) throw new Error('esbuild gave no output')
-  return output.text
+const framework = join(import.meta.dirname, '..')
+
+// What a module with no package.json of its own that reaches the framework by a relative path
+// would declare, React and the framework, and where its declared framework is, as pnpm's link
+// would say. Only the workspace's fixtures pass these, never the command, and the rule is the same.
+export const fixtureOnly: FixtureOptions = {
+  declared: {
+    dependencies: { react: '19.3.1', '@bifrost-modules/module-framework': 'workspace:*' },
+  },
+  fixture: { alias: { '@bifrost-modules/module-framework': join(framework, 'src', 'index.ts') } },
+}
+
+// The plugins are the fixture's own, such as one that serves the client's generated files.
+export async function bundle(source: string, plugins: readonly Plugin[] = []): Promise<string> {
+  const entry = `bundle-module-${randomUUID()}.tsx`
+  const file = join(import.meta.dirname, entry)
+  writeFileSync(file, source)
+  try {
+    const fixture = { ...fixtureOnly.fixture, plugins }
+    const { code } = await bundleChecked({
+      root: import.meta.dirname,
+      entry,
+      ...fixtureOnly,
+      fixture,
+    })
+    return code
+  } finally {
+    rmSync(file, { force: true })
+  }
 }
