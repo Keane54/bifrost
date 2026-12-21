@@ -1,9 +1,10 @@
-// A thin caller of the framework's module compiler, to show its diagnostics in a terminal before
-// the bifrost-module command takes them on. It checks a module against the compiler tests'
-// synthetic catalogue, where slack.search arrives in Slack 3, and prints each diagnostic as an
-// author reads it, or all of them as JSON with --json, with nothing else on stdout. --preview
-// slack@3 shows what the module would get with that minimum instead. It has no compiler code of
-// its own: selecting the inputs and printing the results is all it does.
+// A thin caller of the framework's module compiler, to show in a terminal what the bifrost-module
+// command can't yet, as every real call is in the baseline: a call that came in later, unguarded.
+// It checks a module against the compiler tests' synthetic catalogue, where slack.search arrives in
+// Slack 3, and prints each diagnostic in a readable form of its own, or all of them as JSON with
+// --json, with nothing else on stdout. --preview slack@3 shows what the module would get with that
+// minimum instead. bench.ts times it as a cold check. It has no compiler code of its own: selecting
+// the inputs and printing the results is all it does.
 //
 // Usage: node src/demo.ts [--json] [--manifest <file>] [--entry <file>]
 //   [--preview <capability>@<revision>] <module folder>
