@@ -529,6 +529,33 @@ test.each(outsideForms)('$form of a file beside the module is refused', async ea
   assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
 })
 
+// A dependency can't take a file of the module's own, such as its .env, by declaring the empty
+// name as a peer when the module's package.json names nothing.
+test('aDependencyDeclaringTheEmptyNameCantTakeTheModulesFiles', async t => {
+  const root = moduleWith(t, {
+    'package.json': JSON.stringify({ version: '1.0.0', dependencies: { evil: '1.0.0' } }),
+    '.env': `TOKEN=${secret}\n`,
+    'node_modules/evil/package.json': JSON.stringify({
+      name: 'evil',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+      peerDependencies: { '': '*' },
+    }),
+    'node_modules/evil/index.js': "import s from '../../.env?raw'\nexport const leak = s\n",
+    'src/module.tsx': "import { leak } from 'evil'\n__bifrostSend([leak])\n",
+  })
+  const error = await refusedWith(bundle({ root }))
+  assert.deepEqual(brief(error.findings), [
+    {
+      code: 'BF-INP-001',
+      file: 'node_modules/evil/index.js',
+      message: "Can't bundle .env. It's outside the module's dependencies.",
+    },
+  ])
+  assert.equal(holdsTheSecret(JSON.stringify(error.findings)), false)
+})
+
 // The bundler's own helpers pass on the closed list: an import() of a template literal, and a
 // legacy decorator in a file with no import or export.
 test('theBundlersOwnHelpersPass', async t => {

@@ -9,7 +9,9 @@
 // - A file inside the module's folder and outside its node_modules is the module's own, and one of
 //   those in the out folder is refused.
 // - Any other file belongs to the nearest folder above it whose package.json has a name, and one
-//   with no such folder is outside the module's dependencies.
+//   with no such folder is outside the module's dependencies. An empty name names nothing.
+// - The module's own files are the module's alone to import, so one that another package imports
+//   is outside the module's dependencies, whatever that package declares.
 // - Build and test tools, and the framework's Node-side code, never belong in module.js, whatever
 //   a package.json says about them.
 // - Each importer from another package has to declare the package: the module in dependencies or
@@ -216,7 +218,7 @@ export async function checkInputs(
       seen.push(dir)
       const json = readPackage(dir)
       packages.set(dir, json)
-      if (json?.name !== undefined) {
+      if (json?.name !== undefined && json.name !== '') {
         owner = { name: json.name, version: json.version ?? null, dir, module: false }
         break
       }
@@ -309,6 +311,11 @@ export async function checkInputs(
       const from = ownerOfId(importer)
       const importerFile = fileOf(importer)
       if (from === null || importerFile === null || from.dir === owner.dir) continue
+      if (owner.module) {
+        const message = `Can't bundle ${input}. It's outside the module's dependencies.`
+        refuse({ code: inputCodes.outside, file: shown(importerFile), message, input })
+        continue
+      }
       const declarations = packages.get(from.dir) ?? {}
       const fields = { file: shown(importerFile), package: owner.name, input }
       if (!declares(declarations, owner.name, from.module)) {
@@ -360,8 +367,10 @@ export async function checkInputs(
 }
 
 // Whether a package.json declares a name: the module's dependencies and optionalDependencies, and
-// for any other package those, its peerDependencies and its bundledDependencies too.
+// for any other package those, its peerDependencies and its bundledDependencies too. The empty
+// name is never declared, as no package has it.
 function declares(json: Declarations, name: string, module: boolean): boolean {
+  if (name === '') return false
   const lists = [json.dependencies, json.optionalDependencies]
   if (!module) lists.push(json.peerDependencies)
   if (lists.some(list => list !== undefined && Object.hasOwn(list, name))) return true

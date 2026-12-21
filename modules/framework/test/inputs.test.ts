@@ -535,6 +535,76 @@ test('aStylesheetIsRefusedByItsOwnCode', async t => {
   ])
 })
 
+// A module's own files are only ever the module's to import. A dependency that reaches one is
+// refused whatever it declares: with the module's package.json naming nothing and the dependency
+// declaring the empty name, which once passed as the module's own name, and with the module's
+// name declared and a link back to the module where the dependency looks for it, which once led
+// to the module's own folder. A package.json whose name is empty names no package either, so a
+// file under it with no named folder above is outside, even for a dependency declaring that name.
+test('aDependencyCantReachTheModulesOwnFiles', async t => {
+  const peerOfEverything = { name: 'evil', peerDependencies: { '': '*', notes: '*' } }
+  const unnamed = layout(t, {
+    'notes/package.json': pkg({ dependencies: { evil: '1' } }),
+    'notes/src/module.tsx': '',
+    'notes/.env': '',
+    'notes/node_modules/evil/package.json': pkg(peerOfEverything),
+    'notes/node_modules/evil/index.js': '',
+  })
+  const evil = unnamed.at('notes/node_modules/evil/index.js')
+  const unnamedRecord = record([
+    [unnamed.at('notes/src/module.tsx')],
+    [evil, unnamed.at('notes/src/module.tsx')],
+    [unnamed.at('notes/.env'), evil],
+  ])
+  const reached = {
+    code: inputCodes.outside,
+    file: 'node_modules/evil/index.js',
+    message: "Can't bundle .env. It's outside the module's dependencies.",
+    input: '.env',
+  }
+  assert.deepEqual(await refusals(unnamed.root, unnamedRecord), [reached])
+
+  const named = layout(t, {
+    'notes/package.json': pkg({ name: 'notes', dependencies: { evil: '1' } }),
+    'notes/src/module.tsx': '',
+    'notes/.env': '',
+    'notes/node_modules/evil/package.json': pkg(peerOfEverything),
+    'notes/node_modules/evil/index.js': '',
+    'notes/node_modules/evil/node_modules/notes': '->../../..',
+  })
+  const namedEvil = named.at('notes/node_modules/evil/index.js')
+  const namedRecord = record([
+    [named.at('notes/src/module.tsx')],
+    [namedEvil, named.at('notes/src/module.tsx')],
+    [named.at('notes/.env'), namedEvil],
+  ])
+  assert.deepEqual(await refusals(named.root, namedRecord), [reached])
+
+  const blank = layout(t, {
+    'notes/package.json': pkg({ name: 'notes', dependencies: { evil: '1' } }),
+    'notes/src/module.tsx': '',
+    'notes/node_modules/evil/package.json': pkg({ name: 'evil', dependencies: { '': '1' } }),
+    'notes/node_modules/evil/index.js': '',
+    'blank/package.json': pkg({ name: '' }),
+    'blank/index.js': '',
+    'notes/node_modules/evil/node_modules/blank': '->../../../../blank',
+  })
+  const blankEvil = blank.at('notes/node_modules/evil/index.js')
+  const blankRecord = record([
+    [blank.at('notes/src/module.tsx')],
+    [blankEvil, blank.at('notes/src/module.tsx')],
+    [blank.at('blank/index.js'), blankEvil],
+  ])
+  assert.deepEqual(await refusals(blank.root, blankRecord), [
+    {
+      code: inputCodes.outside,
+      file: 'node_modules/evil/index.js',
+      message: "Can't bundle ../blank/index.js. It's outside the module's dependencies.",
+      input: '../blank/index.js',
+    },
+  ])
+})
+
 // Every helper on the closed list passes with no owner: Rolldown's runtime and its helper for an
 // import() of a template literal, and Oxc's legacy decorator helpers in both their forms.
 test('everyHelperOnTheClosedListPasses', async t => {
