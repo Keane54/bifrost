@@ -65,8 +65,9 @@ export interface BundleRequest<T> {
   readonly root: string
   readonly entry: string
   readonly fixture?: FixtureOverlay
-  // Called with the record once the bundle has read every module, and with the bundler's own
-  // resolver, which only works while the bundle is open.
+  // Called with the record once the bundle has read every module, or as far as it got when
+  // Rolldown refused it, and with the bundler's own resolver, which only works while the bundle is
+  // open.
   readonly inspect: (record: InputRecord, resolve: Resolve) => Promise<T>
 }
 
@@ -75,6 +76,7 @@ export interface Bundled<T> {
   readonly code: string | null
   readonly map: SourceMap | null
   readonly record: InputRecord | null
+  // What inspect gave, whether or not Rolldown refused the bundle, or null when it never ran.
   readonly inspected: T | null
   readonly logs: readonly BundlerLog[]
   readonly changes: readonly SemanticChange[]
@@ -193,6 +195,9 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
   const stylesheets: BuiltinImport[] = []
   const workers: string[] = []
   const assetUrls: BuiltinImport[] = []
+  // Every module the recorder saw loaded, so one Rolldown read but then couldn't parse, which has
+  // no code either, isn't taken for an import it left out.
+  const loaded = new Set<string>()
   // What the plugin's hooks found, kept in one place as they run inside the build.
   const found: { record?: InputRecord; inspected?: T; failure?: { error: unknown } } = {}
 
@@ -221,10 +226,12 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
     // ahead of Vite's own worker plugin, so the worker is never built and the rule refuses it by
     // its id.
     load(id) {
+      loaded.add(id)
       return id === standInIds.stylesheet || asksForWorker(id) ? emptyModule : null
     },
-    async buildEnd(error) {
-      if (error !== undefined) return
+    // The rule judges what the bundle read even when Rolldown refused it, as Rolldown's errors
+    // quote the files they're about and the rule says which of those can show.
+    async buildEnd() {
       const ids = [...this.getModuleIds()]
       // Each module's importers, from both ends of each import, as Rolldown gives a module it
       // left out of the bundle no importers of its own, only the importer's importedIds.
@@ -244,7 +251,7 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
       const modules: RecordedModule[] = ids.map(id => ({
         id,
         importers: [...(importersOf.get(id) ?? [])].sort(byCodePoint),
-        external: this.getModuleInfo(id)?.code == null,
+        external: this.getModuleInfo(id)?.code == null && !loaded.has(id),
       }))
       const record = {
         modules: modules.sort((one, other) => byCodePoint(one.id, other.id)),
@@ -395,7 +402,8 @@ export async function bundleWithVite<T>(request: BundleRequest<T>): Promise<Bund
     if (!Array.isArray(errors)) throw error
     const refused = errors.map(each => plain('error', each as Rollup.RollupLog))
     const logged = [...refused, ...logs].map(log => onSource(log, transformed)).sort(byLog)
-    return { ...nothing, record: found.record ?? null, logs: logged }
+    const inspected = found.inspected ?? null
+    return { ...nothing, record: found.record ?? null, inspected, logs: logged }
   }
   if (found.failure !== undefined) throw found.failure.error
 

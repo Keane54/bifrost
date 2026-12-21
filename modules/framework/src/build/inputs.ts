@@ -29,6 +29,12 @@
 // - A module whose text holds new URL('<path>', import.meta.url) is refused, wherever the text
 //   is, as Vite reads the file that names outside the record and puts it in the code, and so is
 //   one whose code Vite was seen to rewrite that way.
+//
+// The rule also says whose text a finding can show, as Rolldown's errors and warnings quote the
+// code they're about: a file it let in from every importer that reached it, and a file the bundle
+// didn't read only when it's the module's own or belongs to a package the rule let in or a
+// declared one. Anything else is refused as outside the module's dependencies in place of whatever
+// would quote it.
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
@@ -104,6 +110,10 @@ export interface Judged {
   readonly findings: readonly Finding[]
   // The owner of every file the bundle read, by the file's path as the bundler gave it.
   readonly owners: ReadonlyMap<string, Owner>
+  // What to give in place of a log or a finding about a file, by its path or the bundler's id for
+  // it, when the file's text mustn't show: BF-INP-001 for the file, or null when it can show, as
+  // it can for a name that isn't a file's path, such as a bundler helper's id.
+  readonly outside: (name: string) => Finding | null
 }
 
 // The codes the rule refuses with.
@@ -218,6 +228,12 @@ export async function checkInputs(
     const key = message === '' ? `${code}\n${file}\n${input}` : `${code}\n${message}`
     if (!found.has(key)) found.set(key, finding)
   }
+  // Each file the bundle read, by its real path, with whether the rule let it in from every
+  // importer, and the folders of the packages, the module's among them, it let a file in from.
+  const letIn = new Map<string, boolean>()
+  const judge = (file: string, passed: boolean) =>
+    letIn.set(file, (letIn.get(file) ?? true) && passed)
+  const letInFrom = new Set<string>([root])
 
   // The nearest folder above a file whose package.json has a name, cached by folder.
   const named = new Map<string, Owner | null>()
@@ -302,8 +318,8 @@ export async function checkInputs(
     const owner = file === null ? null : ownerOf(file)
     if (file === null || owner === null) {
       const input = file === null ? id.replace('\0', '') : shown(file)
-      const message = `Can't bundle ${input}. It's outside the module's dependencies.`
-      refuse({ code: inputCodes.outside, file: at ?? input, message, input })
+      refuse({ code: inputCodes.outside, file: at ?? input, message: cantBundle(input), input })
+      if (file !== null) judge(file, false)
       continue
     }
     owners.set(id.split('?')[0] ?? id, owner)
@@ -312,21 +328,29 @@ export async function checkInputs(
     if (owner.module && out !== null && inside(out, file)) {
       const message = `Can't bundle ${input}. It's in the output folder.`
       refuse({ code: inputCodes.outFolder, file: where, message, input })
+      judge(file, false)
       continue
     }
     const inPackage = relative(owner.dir, file).split(sep).join('/')
     if (!owner.module && (tools.test(owner.name) || isFrameworkTool(owner, inPackage))) {
       const message = `Can't bundle ${owner.name}/${inPackage}. It's a build or test tool.`
       refuse({ code: inputCodes.tool, file: where, message, package: owner.name, input })
+      judge(file, false)
       continue
     }
+    let passed = true
     for (const importer of [...importers].sort(compare)) {
       const from = ownerOfId(importer)
       const importerFile = fileOf(importer)
       if (from === null || importerFile === null || from.dir === owner.dir) continue
       if (owner.module) {
-        const message = `Can't bundle ${input}. It's outside the module's dependencies.`
-        refuse({ code: inputCodes.outside, file: shown(importerFile), message, input })
+        refuse({
+          code: inputCodes.outside,
+          file: shown(importerFile),
+          message: cantBundle(input),
+          input,
+        })
+        passed = false
         continue
       }
       const declarations = packages.get(from.dir) ?? {}
@@ -340,13 +364,17 @@ export async function checkInputs(
           const message = `${importing} doesn't declare ${owner.name} as a dependency.`
           refuse({ code: inputCodes.undeclared, ...fields, importer: importing, message })
         }
+        passed = false
         continue
       }
       if ((await leadsTo(owner.name, importer, from)) !== owner.dir) {
         const message = `${input} resolves to a different copy of ${owner.name}.`
         refuse({ code: inputCodes.otherCopy, ...fields, message })
+        passed = false
       }
     }
+    judge(file, passed)
+    if (letIn.get(file) === true) letInFrom.add(owner.dir)
   }
   const importingFile = (importer: string) => {
     const file = fileOf(importer)
@@ -362,8 +390,12 @@ export async function checkInputs(
   }
   for (const { importer, name } of [...record.standIns].sort(byImporter)) {
     const input = name.replace('\0', '')
-    const message = `Can't bundle ${input}. It's outside the module's dependencies.`
-    refuse({ code: inputCodes.outside, file: importingFile(importer), message, input })
+    refuse({
+      code: inputCodes.outside,
+      file: importingFile(importer),
+      message: cantBundle(input),
+      input,
+    })
   }
   for (const { importer, name } of [...record.stylesheets].sort(byImporter)) {
     const file = fileOf(name)
@@ -380,8 +412,32 @@ export async function checkInputs(
     const file = importingFile(importer)
     refuse({ code: inputCodes.assetUrl, file, message: '', input: name === '' ? file : name })
   }
-  return { findings: [...found.values()], owners }
+  // A file the bundle read shows only when the rule let it in. One it didn't read, such as the
+  // package.json the resolver failed on, shows only when it belongs to the module, to a package
+  // the rule let a file in from, or to one that the module or such a package declares and that's
+  // where Node would find it from there.
+  const declaredBy = (owner: Owner) =>
+    [...letInFrom].some(dir => {
+      const json = packages.get(dir)
+      if (json == null || !declares(json, owner.name, dir === root)) return false
+      const found = installed(owner.name, join(dir, 'package.json'))
+      return found !== null && realPath(dirname(found)) === owner.dir
+    })
+  const outside = (name: string): Finding | null => {
+    const path = name.split('?')[0] ?? name
+    if (!isAbsolute(path)) return null
+    const file = realPath(path) ?? path
+    const owner = ownerOf(file)
+    const known = letIn.get(file)
+    if (known ?? (owner !== null && (letInFrom.has(owner.dir) || declaredBy(owner)))) return null
+    const input = shown(file)
+    return { code: inputCodes.outside, file: input, message: cantBundle(input), input }
+  }
+  return { findings: [...found.values()], owners, outside }
 }
+
+const cantBundle = (input: string) =>
+  `Can't bundle ${input}. It's outside the module's dependencies.`
 
 // Whether a package.json declares a name: the module's dependencies and optionalDependencies, and
 // for any other package those, its peerDependencies and its bundledDependencies too. The empty

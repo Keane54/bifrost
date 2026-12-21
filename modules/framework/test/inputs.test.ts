@@ -675,3 +675,62 @@ test('everyHelperOnTheClosedListPasses', async t => {
   const input = record([[module], ...bundlerHelpers.map(id => [id, module] as [string, string])])
   assert.deepEqual(await refusals(root, input), [])
 })
+
+// Whose text a log or a finding can show, by the rule's verdict: a file it let in, the module's own
+// or a declared package's, and one the bundle didn't read that belongs to the module, to a package
+// it let a file in from, or to one the module declares where Node would find it, such as a
+// package.json the resolver failed on. Not the module's own file a dependency reached, a file
+// outside any package, or a package nothing declares, read or not, each of which is BF-INP-001.
+// A name that isn't a path, such as a helper's id, isn't a file and can show.
+test('onlyWhatTheRuleLetsInCanShow', async t => {
+  const { root, at } = layout(t, {
+    ...installed,
+    'notes/package.json': pkg({
+      name: 'notes',
+      dependencies: { react: '1', 'dep-a': '1', 'dep-c': '1' },
+    }),
+    'notes/.env': '',
+    'notes/tsconfig.json': '',
+    'notes/node_modules/.pnpm/dep-a@1/node_modules/dep-a/README.md': '',
+    'notes/node_modules/dep-c': '->../node_modules/.pnpm/dep-c@1/node_modules/dep-c',
+    'notes/node_modules/.pnpm/dep-c@1/node_modules/dep-c/package.json': pkg({ name: 'dep-c' }),
+    'outside/secret': '',
+    'other/package.json': pkg({ name: 'other' }),
+    'other/index.js': '',
+  })
+  const depA = at('notes/node_modules/dep-a/index.js')
+  const input = installedRecord(
+    at,
+    [at('notes/.env'), depA],
+    [at('outside/secret'), depA],
+    [at('other/index.js'), depA],
+  )
+  const judged = await checkInputs(input, { root }, resolver())
+  const shows = [
+    at('notes/src/module.tsx'),
+    `${at('notes/src/panel.ts')}?raw`,
+    depA,
+    at('notes/node_modules/.pnpm/dep-a@1/node_modules/dep-b/index.js'),
+    at('notes/tsconfig.json'),
+    at('notes/node_modules/.pnpm/dep-a@1/node_modules/dep-a/README.md'),
+    join(root, 'node_modules', 'dep-c', 'package.json'),
+    '\0rolldown/runtime.js',
+    'virtual:x',
+  ]
+  for (const name of shows) assert.equal(judged.outside(name), null, name)
+  const hidden = {
+    '.env': at('notes/.env'),
+    '../outside/secret': at('outside/secret'),
+    '../outside/missing': join(root, '..', 'outside', 'missing'),
+    '../other/index.js': at('other/index.js'),
+    '../other/package.json': at('other/package.json'),
+  }
+  for (const [shown, name] of Object.entries(hidden)) {
+    assert.deepEqual(judged.outside(name), {
+      code: inputCodes.outside,
+      file: shown,
+      message: `Can't bundle ${shown}. It's outside the module's dependencies.`,
+      input: shown,
+    })
+  }
+})

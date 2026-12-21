@@ -293,7 +293,7 @@ same from one release to the next, so they're the thing to search for or branch 
 | BF-CAP-004 | A file the type check couldn't look at, which `--allow-unchecked` lets through |
 | BF-CAP-005 | Types that declare APIs Bifrost may not have, brought in by a dependency, a file of the module's own or its own `lib` or `types` setting, or a tsconfig that doesn't extend the framework's module settings, which is a warning |
 | BF-CAP-006 | An API the module runtime hasn't got, either not yet on the oldest macOS Bifrost runs on or never, such as `fetch` (see "Compatibility reference") |
-| BF-INP-001 to 010 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules, a stylesheet, a worker or a file named in `new URL(..., import.meta.url)` |
+| BF-INP-001 to 010 | Something the bundle can't take: a file outside the module's dependencies, a package it doesn't declare, a second copy of a package, a dev dependency, a build or test tool, a file in the output folder, one of Node's modules, a stylesheet, a worker or a file named in `new URL(..., import.meta.url)`. `new Worker(new URL(...))` is refused for its `new URL`, so it gives BF-INP-010, with BF-SYN-001 for its `import.meta`, rather than a worker's BF-INP-009 |
 | BF-SYN-001 to 004 | Code in `module.js` that JavaScriptCore on macOS 26.0 can't run: a form it hasn't got, a regular expression, other syntax it doesn't know, or `module.js` not parsing as a script |
 | BF-LIM-001 | `module.js` over 4 MiB |
 | BF-PUB-001, BF-PUB-002 | `dist` couldn't be written, as another build or `bifrost-module dev` holds it, or a write failed |
