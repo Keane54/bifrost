@@ -1,5 +1,5 @@
 // Hints that change nothing, for the module as a check found it: which permission set a minimum,
-// as asking for a permission guarantees the revision that brought it, and which requires entries
+// as needing a permission guarantees the revision that brought it and an optional one doesn't, and which requires entries
 // set none, as the baseline or a permission already guarantees as much. Each comes from the
 // compiler's own results, its minimums, their sources and permissions, and its redundant entries,
 // and none of them is a change Eir would make on its own.

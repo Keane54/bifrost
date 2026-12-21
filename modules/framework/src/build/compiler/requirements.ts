@@ -21,11 +21,12 @@ export class ModuleCompilerError extends Error {
 }
 
 // Where a capability's minimum comes from: the framework baseline, which every host a module can
-// run on has; a permission the manifest asks for, as a host refuses one it doesn't know, so it has
-// the revision that brought it; or the manifest's own requires. When two or more give the same
-// highest revision, the minimum comes from the first of them in that order, the one that would
-// still guarantee it if the others went, so a requires entry is
-// only the source when nothing else guarantees as much, and a tied one is redundant.
+// run on has; a permission the module needs, as a host that doesn't know it never starts the
+// module, so any that does has the revision that brought it; or the manifest's own requires. An
+// optional permission is never one, as a host starts the module without knowing it. When two or
+// more give the same highest revision, the minimum comes from the first of them in that order, the
+// one that would still guarantee it if the others went, so a requires entry is only the source
+// when nothing else guarantees as much, and a tied one is redundant.
 export type MinimumSource = 'baseline' | 'permission' | 'requires'
 
 export interface Minimum {
@@ -39,18 +40,20 @@ export interface Minimum {
 export type FloorManifest = Pick<Manifest, 'requires' | 'permissions'>
 
 // The effective floor: for each capability in the catalogue, the highest of the baseline, the
-// revision that brought each permission the manifest asks for, and the manifest's requires. A
-// requires entry above what the SDK supports still counts as it's written, as every host that
+// revision that brought each permission the module needs, leaving out the ones marked optional,
+// and the manifest's requires. None of it says what the user allows. A requires entry above what the SDK supports still counts as it's written, as every host that
 // runs the module has it, and comes back as BF-CAP-002 beside it rather than quietly lowered.
 export function floorOf(manifest: FloorManifest, catalogue: Catalogue): Record<string, Minimum> {
-  const asked = new Set<string>((manifest.permissions ?? []).map(({ id }) => id))
+  const needed = new Set<string>(
+    (manifest.permissions ?? []).filter(each => each.optional !== true).map(({ id }) => id),
+  )
   const requires = manifest.requires ?? {}
   return Object.fromEntries(
     catalogue.capabilities.map(({ name, baseline }) => {
       const candidates: Minimum[] = [
         { revision: baseline, source: 'baseline' },
         ...catalogue.permissions
-          .filter(each => each.capability === name && asked.has(each.id))
+          .filter(each => each.capability === name && needed.has(each.id))
           .map(
             (each): Minimum => ({
               revision: each.introduced,
@@ -80,8 +83,8 @@ export function permissionsOf(floor: Readonly<Record<string, Minimum>>): Record<
   )
 }
 
-// The requires entries that set no minimum, as the baseline or a permission already guarantees as
-// much or more, by capability name in code point order. One for a capability the catalogue
+// The requires entries that set no minimum, as the baseline or a permission the module needs
+// already guarantees as much or more, by capability name in code point order. One for a capability the catalogue
 // doesn't know isn't among them, as BF-CAP-002 covers it.
 export function redundantOf(
   requires: Readonly<Requires>,

@@ -166,6 +166,35 @@ test.each([
   },
 )
 
+// An optional permission guarantees nothing, so a raise to the revision that brought it is a real
+// change, whose entry is all that sets the minimum afterwards, and a raise short of that revision
+// stops where the author asked.
+test.each([
+  { revision: 2, left: ['slack.search'] },
+  { revision: 3, left: [] },
+])(
+  'a raise to $revision beside an optional permission from 3 is made as asked',
+  async ({ revision, left }) => {
+    const against = catalogueWith({ slackRead: 3 })
+    const root = project(t, { slack: null, permissions: ['slack-read?'] })
+    const result = await apply({ root }, raise('slack', revision), { catalogue: against, sdk })
+    assert.equal(result.outcome, 'applied', JSON.stringify(result))
+    const manifest = JSON.parse(manifestOf(root))
+    assert.deepEqual(manifest.requires, { slack: revision })
+    assert.deepEqual(manifest.permissions, [
+      { id: 'slack-read', reason: 'For the tests.', optional: true },
+    ])
+    assert.deepEqual(result.hints, [])
+    const calls = result.diagnostics.flatMap(each =>
+      each.code === 'BF-CAP-001' ? [[each.operation, each.minimum, each.source]] : [],
+    )
+    assert.deepEqual(
+      calls,
+      left.map(operation => [operation, revision, 'requires']),
+    )
+  },
+)
+
 // A revision this SDK can't meet, or a capability it doesn't know, is the preview's BF-CAP-002,
 // and refused with it.
 test.each([

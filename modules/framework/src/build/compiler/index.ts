@@ -155,7 +155,7 @@ export interface CapabilityDiagnostic {
   readonly source: MinimumSource
   // The manifest checked, whose permissions and requires the minimum was worked out from.
   readonly manifest: string
-  // When a permission the manifest asks for set the minimum, which one.
+  // When a permission the module needs set the minimum, which one.
   readonly permission?: string
   // Guard the call and choose a fallback, or require the newer revision.
   readonly fixes: readonly ['guard', 'raise-minimum']
@@ -297,7 +297,7 @@ export interface Diagnostics {
   // The revision of each capability the check counted on, and where each one came from.
   readonly minimums: Readonly<Record<string, number>>
   readonly sources: Readonly<Record<string, MinimumSource>>
-  // For each minimum a permission set, the permission, left out when none did.
+  // For each minimum a permission the module needs set, the permission, left out when none did.
   readonly permissions?: Readonly<Record<string, string>>
   // The manifest's requires entries that set no minimum, as the baseline or a permission already
   // guarantees as much, by name in code point order, left out when there are none. A fix can drop

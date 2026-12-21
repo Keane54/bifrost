@@ -14,8 +14,9 @@ export interface CatalogueCapability {
   readonly latest: number
 }
 
-// A permission a manifest can ask for. A host refuses a permission it doesn't know and never takes
-// one away, so asking for it guarantees its capability at the revision that brought it.
+// A permission a manifest can ask for. A host never starts a module that needs a permission it
+// doesn't know, and no later version takes one away, so needing it guarantees its capability at the
+// revision that brought it. Asking for it with optional guarantees nothing.
 export interface CataloguePermission {
   readonly id: string
   readonly capability: string

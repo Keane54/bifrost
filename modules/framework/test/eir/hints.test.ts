@@ -42,6 +42,12 @@ test.each([
     ],
   },
   { how: 'requires alone', changes: { slack: 2 }, against: catalogue, found: [] },
+  {
+    how: 'an optional permission, which sets none',
+    changes: { slack: null, permissions: ['slack-read?'] },
+    against: withPermission,
+    found: [],
+  },
 ])('the permission behind a minimum, with $how', async ({ changes, against, found }) => {
   assert.deepEqual(permissionHints((await checked(changes, against)).checked), found)
 })
@@ -76,6 +82,18 @@ test.each([
     ],
   },
   { how: 'above the baseline', changes: { slack: 2 }, against: catalogue, found: [] },
+  {
+    how: 'below an optional permission',
+    changes: { slack: 2, permissions: ['slack-read?'] },
+    against: withPermission,
+    found: [],
+  },
+  {
+    how: 'tied with an optional permission',
+    changes: { slack: 3, permissions: ['slack-read?'] },
+    against: withPermission,
+    found: [],
+  },
 ])('a requires entry $how', async ({ changes, against, found }) => {
   const { root, checked: result } = await checked(changes, against)
   assert.deepEqual(redundantHints(result, readManifest(root)), found)
