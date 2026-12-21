@@ -101,7 +101,7 @@ private func session(_ name: String, at time: Int, id: String? = nil) -> Session
 }
 
 @MainActor
-@Suite("Bifrost data service", .testTimeLimit)
+@Suite("Bifrost data service", .testTimeLimit, .waitsForCleanup)
 struct BifrostDataServiceTests {
     // A session Discuss started never shows, whether it's known by the short id it launched with
     // or by its row id, and the rest come newest first.

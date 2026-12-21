@@ -76,9 +76,12 @@ private final class ClearCore {
         await core.waitForOpen()
     }
 
+    // Stops the core and the reader, and takes the folder away once the core's stores have
+    // saved, as a quit waits for them.
     func stop() async {
         core.stopAll()
         await reader.stop()
+        await core.waitForWrites()
         folder.remove()
     }
 

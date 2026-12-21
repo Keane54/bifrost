@@ -1,5 +1,6 @@
 import Dispatch
 import Foundation
+import Testing
 
 // A new empty folder for one test, with mode 0700. The test removes it with remove(), for
 // example in a defer: the path is free at once, and the content goes in the background. Outside
@@ -79,6 +80,21 @@ package struct TemporaryFolder: Sendable {
             return
         }
         Self.removals.async { Self.removeContent(gone) }
+    }
+
+    // Removes the folder as remove() does, but only once the test's body has ended and wait has
+    // too, for a folder whose stores may still be saving into it, such as a rig's. A save that
+    // lands after the rename makes the folder's whole path again, which nothing would remove, so
+    // the rig waits for its stores' last saves as a quit does. It needs the waitsForCleanup trait
+    // on the test's suite (TestCleanup).
+    package func remove(
+        sourceLocation: SourceLocation = #_sourceLocation,
+        after wait: @escaping @Sendable () async -> Void
+    ) {
+        TestCleanup.afterTest(sourceLocation: sourceLocation) {
+            await wait()
+            remove()
+        }
     }
 
     // The queue of the removals of the renamed folders.

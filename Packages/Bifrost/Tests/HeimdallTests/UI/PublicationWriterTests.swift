@@ -162,7 +162,7 @@ private let writerCases = RunLimit(4)
 // while a Mac with no Node on its PATH skips it and says why.
 @MainActor
 @Suite(
-    "Module hub, the real writer", .testTimeLimit, .tags(.realProcess),
+    "Module hub, the real writer", .testTimeLimit, .waitsForCleanup, .tags(.realProcess),
     .enabled(
         if: RealWriter.node != nil || ProcessInfo.processInfo.environment["CI"] != nil,
         "Node isn't on the PATH, and the real writer runs in it."))

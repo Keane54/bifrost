@@ -98,7 +98,7 @@ extension HubRig {
 }
 
 @MainActor
-@Suite("Module hub, clearing data", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub, clearing data", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct ModuleHubClearTests {
     init() throws { try TestSandbox.require() }
 

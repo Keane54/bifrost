@@ -14,7 +14,7 @@ private let ideasPanel = PanelID.module(id: "ideas", panel: "main")
 private let notesPanel = PanelID.module(id: "notes", panel: "main")
 
 @MainActor
-@Suite("Module hub processes", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub processes", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct ModuleHubProcessesTests {
     init() throws { try TestSandbox.require() }
 

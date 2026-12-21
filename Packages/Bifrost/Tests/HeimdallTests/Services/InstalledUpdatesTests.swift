@@ -95,7 +95,7 @@ private func rewrite(_ folder: URL, with bytes: (manifest: Data, code: Data)) th
 private let movedCommit = String(repeating: "cd", count: 20)
 
 @MainActor
-@Suite("Installed module updates", .testTimeLimit)
+@Suite("Installed module updates", .testTimeLimit, .waitsForCleanup)
 struct InstalledUpdatesTests {
     // MARK: Checks
 

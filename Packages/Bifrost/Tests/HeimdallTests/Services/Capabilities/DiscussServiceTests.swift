@@ -90,7 +90,7 @@ private func card(_ label: String, _ text: String) -> WireValue {
 }
 
 @MainActor
-@Suite("Discuss service", .testTimeLimit)
+@Suite("Discuss service", .testTimeLimit, .waitsForCleanup)
 struct DiscussServiceTests {
     // A DiscussButton's cards are read by discuss.json's generated check, the one the call's
     // parse uses, so a button can only hold and open cards a call could send: each value is taken
@@ -171,12 +171,14 @@ struct DiscussServiceTests {
     // anything it waits for, as the core drops every desk item of a module it forgets.
     @Test func aRemoveDropsTheRequestAtOnce() async throws {
         let folder = try TemporaryFolder()
-        defer { folder.remove() }
         let core = HeimdallCore(
             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: LinkCalls().links, clock: ManualClock(), log: { _ in })
-        defer { core.stopAll() }
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
         let module = ideasEntry()
         core.listed = { $0 == module.id ? module : nil }
         let approval = Task { await core.approve(module, kind: .load) }
@@ -204,12 +206,14 @@ struct DiscussServiceTests {
     // DiscussButton after it shows nothing, as the service reads the grant again.
     @Test func turningDiscussOffDropsTheRequest() async throws {
         let folder = try TemporaryFolder()
-        defer { folder.remove() }
         let core = HeimdallCore(
             supportFolder: folder.url.appending(path: "support", directoryHint: .isDirectory),
             jobsRoot: folder.url.appending(path: "jobs/bifrost-test", directoryHint: .isDirectory),
             links: LinkCalls().links, clock: ManualClock(), log: { _ in })
-        defer { core.stopAll() }
+        defer {
+            core.stopAll()
+            folder.remove { await core.waitForWrites() }
+        }
         let module = ideasEntry()
         core.listed = { $0 == module.id ? module : nil }
         let approval = Task { await core.approve(module, kind: .load) }

@@ -89,7 +89,7 @@ private func storedValues(_ path: String) throws -> [String: WireValue]? {
 }
 
 @MainActor
-@Suite("Storage service", .testTimeLimit)
+@Suite("Storage service", .testTimeLimit, .waitsForCleanup)
 struct StorageServiceTests {
     // A forget closes the storage the module had, so a set that still holds it is refused, and
     // deletes its folder, so the module's next get starts from nothing.

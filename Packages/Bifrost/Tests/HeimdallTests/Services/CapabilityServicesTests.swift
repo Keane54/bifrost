@@ -14,7 +14,7 @@ private let channel = "C0123ABCD"
 private let sample = SampleData(slackChannels: [SlackChannel(id: channel, name: "team-chat")])
 
 @MainActor
-@Suite("Capability services")
+@Suite("Capability services", .waitsForCleanup)
 struct CapabilityServicesTests {
     // Field by field, each service a sample run gets is that capability's sample, and every field
     // there is holds a sample, so a capability added later can't slip a real service into the

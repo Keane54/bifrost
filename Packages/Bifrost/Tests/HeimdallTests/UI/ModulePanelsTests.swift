@@ -63,7 +63,7 @@ private func firstView<T: NSView>(_ type: T.Type, in root: NSView) -> T? {
 }
 
 @MainActor
-@Suite("Module panels", .testTimeLimit, .tags(.window, .realProcess))
+@Suite("Module panels", .testTimeLimit, .waitsForCleanup, .tags(.window, .realProcess))
 struct ModulePanelsTests {
     init() throws { try TestSandbox.require() }
 

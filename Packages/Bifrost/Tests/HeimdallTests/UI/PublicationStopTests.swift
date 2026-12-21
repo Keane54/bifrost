@@ -362,7 +362,7 @@ func publishedRig(sampleMode: Bool, first: PublishedBuild = publishedA) async th
 }
 
 @MainActor
-@Suite("Module hub, a stopped publication", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub, a stopped publication", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct PublicationStopTests {
     init() throws { try TestSandbox.require() }
 

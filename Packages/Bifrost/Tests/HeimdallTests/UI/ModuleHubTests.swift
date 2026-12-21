@@ -48,6 +48,8 @@ struct HubRig {
     let slackAccount: SlackAccount?
     let slackWeb: FakeSlackWeb?
     let hub: ModuleHub
+    // The hubs anotherHub made, whose stores save into the same folder.
+    let others = Recorder<ModuleHub>()
 
     init(
         afterCode: String = "", developerMode: Bool = true, told: Bool = true, host: Bool = true,
@@ -182,13 +184,15 @@ struct HubRig {
     ) -> ModuleHub {
         let core =
             installs ? Self.makeCore(folder: folder, clock: clock, links: links, log: log) : nil
-        return Self.makeHub(
+        let made = Self.makeHub(
             fake: fake, folder: folder, clock: clock, ticker: ManualTicker(), calls: calls,
             log: log, told: told, core: core,
             installed: core.map {
                 Self.makeInstalled(
                     folder: folder, core: $0, clock: clock, log: log, inventory: inventory)
             }, inventory: inventory)
+        others.record(made)
+        return made
     }
 
     // True once dev-modules.json holds the module, so a hub opened after this lists it.
@@ -210,10 +214,12 @@ struct HubRig {
         return await ended(load)
     }
 
-    // Kills whatever still runs, then takes the folder away.
+    // Kills whatever still runs, then takes the folder away once every hub the rig made has
+    // finished its stores' last saves, as a quit waits for them, so none lands after it's gone.
     func remove() {
         hub.stopAll()
-        folder.remove()
+        let hubs = [hub] + others.values
+        folder.remove { for each in hubs { await each.waitForWrites() } }
     }
 
     // MARK: Module folders
@@ -397,7 +403,7 @@ private let sidePanel = PanelID.module(id: "ideas", panel: "side")
 private let twoPanels = [("main", "Ideas"), ("side", "Side")]
 
 @MainActor
-@Suite("Module hub", .testTimeLimit, .tags(.realProcess))
+@Suite("Module hub", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct ModuleHubTests {
     init() throws { try TestSandbox.require() }
 

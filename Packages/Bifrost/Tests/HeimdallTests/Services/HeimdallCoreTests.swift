@@ -165,6 +165,8 @@ struct CoreRig {
     let lines = Recorder<String>()
     let claude: FakeJobClaude
     let core: HeimdallCore
+    // The other cores the rig made, whose stores save into its folder too.
+    let others = Recorder<HeimdallCore>()
     // A folder a Discuss session can start in.
     let work: URL
 
@@ -194,14 +196,19 @@ struct CoreRig {
     // Another core on the same folders, as Bifrost would make at its next launch. The test
     // stops it.
     func anotherCore() -> HeimdallCore {
-        HeimdallCore(
+        let made = HeimdallCore(
             supportFolder: Self.support(of: folder), jobsRoot: Self.jobsRoot(of: folder),
             links: links.links, clock: clock, log: { _ in })
+        others.record(made)
+        return made
     }
 
+    // Stops the core, then takes the folder away once every core the rig made has finished its
+    // stores' last saves, as a quit waits for them, so none lands after it's gone.
     func remove() {
         core.stopAll()
-        folder.remove()
+        let cores = [core] + others.values
+        folder.remove { for each in cores { await each.waitForWrites() } }
     }
 
     // hosts go on open-links when the module asks for it.
@@ -292,10 +299,12 @@ struct CoreRig {
 
     // A core of its own on Slack's parts, in folders of its own. The test stops it.
     func slackCore(_ parts: SlackParts) -> HeimdallCore {
-        HeimdallCore(
+        let made = HeimdallCore(
             supportFolder: folder.url.appending(path: "connected", directoryHint: .isDirectory),
             jobsRoot: folder.url.appending(path: "jobs/connected", directoryHint: .isDirectory),
             links: links.links, slack: parts, clock: clock, log: { _ in })
+        others.record(made)
+        return made
     }
 
     // Slack's fake, whose channel list holds general and random.
@@ -383,6 +392,7 @@ struct SlackBed {
             jobsRoot: rig.folder.url.appending(path: "jobs/\(name)", directoryHint: .isDirectory),
             links: rig.links.links, slack: SlackParts(account: account, reader: reader),
             clock: rig.clock, log: { lines.record($0) })
+        rig.others.record(core)
         let (updates, connections) = (updates, connections)
         core.slackService.onUpdate = { channels, connection in
             updates.record(channels)
@@ -411,7 +421,7 @@ struct SlackBed {
 }
 
 @MainActor
-@Suite("Heimdall's core", .testTimeLimit, .tags(.realProcess))
+@Suite("Heimdall's core", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct HeimdallCoreTests {
     init() throws { try TestSandbox.require() }
 

@@ -86,7 +86,7 @@ struct RequiresAbove: Sendable, CustomTestStringConvertible {
 }
 
 @MainActor
-@Suite("Same bundle fixture", .testTimeLimit, .tags(.realProcess))
+@Suite("Same bundle fixture", .testTimeLimit, .waitsForCleanup, .tags(.realProcess))
 struct SameBundleFixtureTests {
     init() throws { try TestSandbox.require() }
 
@@ -331,7 +331,8 @@ struct SameBundleRun: Sendable {
 
 @MainActor
 @Suite(
-    "Same bundle in the real host", .serialized, .testTimeLimit, .tags(.realProcess),
+    "Same bundle in the real host", .serialized, .testTimeLimit, .waitsForCleanup,
+    .tags(.realProcess),
     .enabled(
         if: RealModuleHost.path != nil,
         "Needs a built host outside the test sandbox (scripts/module-host-check/old-clients.sh)"))

@@ -72,7 +72,9 @@ extension HubRig {
 }
 
 @MainActor
-@Suite("Module hub, reloading after a change", .testTimeLimit, .tags(.realProcess))
+@Suite(
+    "Module hub, reloading after a change", .testTimeLimit, .waitsForCleanup,
+    .tags(.realProcess))
 struct ModuleHubWatchTests {
     init() throws { try TestSandbox.require() }
 

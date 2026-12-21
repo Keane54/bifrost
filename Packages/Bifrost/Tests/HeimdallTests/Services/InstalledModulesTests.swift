@@ -97,10 +97,17 @@ final class InstallRig {
         installed.changed = { [unowned self] in self.changes.append($0) }
     }
 
+    // Stops the checks and the core, and once installed.json and the core's stores have saved, as
+    // a quit waits for them, takes away the folder the rig owns. A rig on a hub's folder waits the
+    // same way, ahead of the hub's rig, which takes that folder away.
     func remove() {
         installed.stopAll()
         core.stopAll()
-        owned?.remove()
+        let (installed, owned) = (installed, owned)
+        TestCleanup.afterTest {
+            await installed.waitForWrites()
+            owned?.remove()
+        }
     }
 
     // A rig on the same support folder and core with another inventory and a fresh code host, as
@@ -196,7 +203,7 @@ func prepared(
 }
 
 @MainActor
-@Suite("Installed modules", .testTimeLimit)
+@Suite("Installed modules", .testTimeLimit, .waitsForCleanup)
 struct InstalledModulesTests {
     // The approval names the version and source before anything's written, and on Install the
     // version folder goes in, the record names it with the tag's commit, the module gets what
